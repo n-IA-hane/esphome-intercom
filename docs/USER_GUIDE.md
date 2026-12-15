@@ -9,7 +9,7 @@ network. An outside phone line and ESP hardware are optional.
 
 - **[How the pieces fit together](#how-the-pieces-fit-together)**
 - **[Your first call](#your-first-call)** · [Install Home Assistant VoIP Stack](#install-home-assistant-voip-stack) · [Add more accounts](#add-more-accounts) · [Add the dashboard phone](#add-the-dashboard-phone) · [Make local calls](#make-local-calls)
-- **[Choose your phones](#choose-your-phones)** · [Choose a card view](#choose-a-card-view) · [Read the phone card](#read-the-phone-card) · [Share one account across your phones](#share-one-account-across-your-phones) · [Account availability and closed browsers](#account-availability-and-closed-browsers) · [Receive calls over other Home Assistant views](#receive-calls-over-other-home-assistant-views) · [Android incoming calls](#android-incoming-calls) · [Add an ESPHome phone](#add-an-esphome-phone) · [Register a SIP client or IP phone](#register-a-sip-client-or-ip-phone) · [Set up a managed desk phone](#set-up-a-managed-desk-phone) · [Connect a door station](#connect-a-door-station)
+- **[Choose your phones](#choose-your-phones)** · [Choose a card view](#choose-a-card-view) · [Read the phone card](#read-the-phone-card) · [Share one account across your phones](#share-one-account-across-your-phones) · [Account availability and closed browsers](#account-availability-and-closed-browsers) · [Receive calls over other Home Assistant views](#receive-calls-over-other-home-assistant-views) · [Android incoming calls](#android-incoming-calls) · [Add an ESPHome phone](#add-an-esphome-phone) · [Register a SIP client or IP phone](#register-a-sip-client-or-ip-phone) · [Mobile SIP](#receive-calls-on-a-sleeping-sip-phone) · [Set up a managed desk phone](#set-up-a-managed-desk-phone) · [Connect a door station](#connect-a-door-station)
 - **[Contacts and directories](#contacts-and-directories)** · [Add a contact](#add-a-contact) · [Import contacts and sync an address book](#import-contacts-and-sync-an-address-book) · [Put the directory on a desk phone](#put-the-directory-on-a-desk-phone) · [Busy lamps on SIP phones](#busy-lamps-on-sip-phones)
 - **[Groups and queues](#groups-and-queues)** · [Ring groups](#ring-groups) · [Call queues](#call-queues) · [Paging groups](#paging-groups) · [Conferences](#conferences)
 - **[Outside lines](#outside-lines)** · [Configure a trunk](#configure-a-trunk) · [Route each incoming number](#route-each-incoming-number) · [Choose the outgoing caller ID](#choose-the-outgoing-caller-id) · [Control external calls](#control-external-calls)
@@ -255,6 +255,29 @@ the local registrar in VoIP Stack settings and open the SIP account to use.
 
 Save and check that the handset says **Registered**. Dial **101** from Office.
 If the password changes later, update every handset using that account.
+
+### Receive calls on a sleeping SIP phone
+
+Suppose the kitchen tablet and a mobile SIP app share **101**. The tablet
+rings first. If the app wakes up and registers while 101 is still ringing,
+you can pick up the same call on the mobile. Answer on either one and the
+other stops ringing.
+
+For an iPhone running Yak Phone, [Yak Phone Push](https://github.com/nonnname/ha-yakphone-push)
+provides the push notification. Register the app with the SIP account above.
+Configure the [VoIP Stack automation](https://github.com/nonnname/ha-yakphone-push#voip-stack-automation)
+for that account and select the iPhone. Away from home, the phone still needs
+a working route to your SIP server, for example through a VPN.
+
+**Keep the account reachable while the app wakes.** One way is to enable
+[call popups](#receive-calls-over-other-home-assistant-views) on the same
+account. That saved choice keeps the call open even with the page closed.
+If every receiver is offline, normal unavailable routing applies. A later
+registration cannot bring back a call that has already ended.
+
+See [registration while ringing](RINGING_POLICY.md#registration-changes-while-ringing)
+for time limits. Android Companion Phone uses its Home Assistant login
+and [its own setup](#android-incoming-calls).
 
 ### Set up a managed desk phone
 

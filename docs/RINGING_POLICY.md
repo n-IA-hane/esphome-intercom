@@ -40,7 +40,9 @@ the caller must hang up in that case.
 Open **Reconfigure > General settings > Advanced settings** to set **Initial
 SIP INVITE timeout** to a whole number from 1 to 32 seconds. New and existing
 installations use 8 seconds until you change it. This setting applies to
-outbound SIP contacts in account and group calls.
+outbound SIP contacts in account and group calls, including both sides of
+an account callback. Increasing it gives a silent phone more time to reply
+at its current address. It does not create an offer for an offline account.
 
 The wait starts with the first INVITE. Authentication challenges, address
 failover and 100 Trying do not restart the clock. When DNS supplies multiple
@@ -60,7 +62,15 @@ address. Other devices can still answer until one wins.
 
 A registration cannot reopen a finished step or recall a previous queue
 member. If no eligible attempt remains, the PBX continues normal routing.
-To wake a phone with a push notification, configure a separate automation.
+For example, if Kitchen has 20 seconds to ring and a mobile app registers
+after 3 seconds, that app has at most 17 seconds to answer. Ringing another
+account in the same group does not extend Kitchen's turn.
+
+A [mobile push automation](USER_GUIDE.md#receive-calls-on-a-sleeping-sip-phone)
+can use `voip_stack.call_received` for the receiving account. The new
+SIP attempt belongs to the existing call. It does not trigger a second
+notification for the same offer. An alert already delivered by a push
+provider may remain visible after another device answers.
 
 ## Accounts, groups, queues and parking
 

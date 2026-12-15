@@ -46,7 +46,7 @@
           "advanced": {
             "name": "Pokročilé nastavení",
             "data": {
-              "sip_invite_timeout": "Initial SIP INVITE timeout",
+              "sip_invite_timeout": "Časový limit úvodního SIP INVITE",
               "contact_step_timeout": "Krok mezi prioritami kontaktů SIP",
               "media_timeout": "Přehrávání zvuku a řeč",
               "dtmf_timeout": "Čekání na stisk kláves",
@@ -72,7 +72,7 @@
             },
             "data_description": {
               "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
-              "sip_invite_timeout": "Maximum seconds to wait for initial SIP progress on account and group calls (1-32). The default is 8 seconds. A shorter call limit takes precedence. After ringing starts, the call and step limits apply.",
+              "sip_invite_timeout": "Kolik sekund čekat, než telefon oznámí vyzvánění nebo průběh hovoru (1 až 32, výchozí hodnota 8). Platí pro účty a skupiny. Kratší limit má přednost. Po zahájení vyzvánění platí limity hovoru a aktuálního kroku.",
               "contact_step_timeout": "Doba pro každou prioritu registrace SIP před vyzkoušením další. Celkový limit vyzvánění stále platí.",
               "media_timeout": "Maximální doba jedné akce přehrávání nebo řeči, pokud není uveden její časový limit.",
               "dtmf_timeout": "Celkové časové okno pro akci Čekat na vstup z klávesnice v hovorech Automation, pokud časový limit není zadán. Přijetí číslice časové okno neobnoví.",
@@ -1942,7 +1942,7 @@
             "description": "{owner}\n\nNastavení ke kontrole:\n{error}\n\nČasy jsou v sekundách; pole bez jednotky vyjadřují počty. Prázdné pole znamená, že uloženou hodnotu nelze zobrazit jako číslo. Zadejte do něj platnou hodnotu. Ostatní předvyplněné hodnoty ponechte, pokud je nechcete změnit. Potvrzení uloží pouze tuto položku. Pokud zbývá další chyba, vrátíte se do seznamu; jinak se migrace automaticky zopakuje.",
             "data": {
               "advanced": "Nastavení této položky",
-              "sip_invite_timeout": "Initial SIP INVITE timeout",
+              "sip_invite_timeout": "Časový limit úvodního SIP INVITE",
               "contact_step_timeout": "Krok mezi prioritami kontaktů SIP",
               "media_timeout": "Přehrávání zvuku a řeč",
               "dtmf_timeout": "Čekání na stisk kláves",

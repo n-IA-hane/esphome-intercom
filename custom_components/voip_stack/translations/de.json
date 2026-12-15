@@ -46,7 +46,7 @@
           "advanced": {
             "name": "Erweiterte Einstellungen",
             "data": {
-              "sip_invite_timeout": "Initial SIP INVITE timeout",
+              "sip_invite_timeout": "Zeitlimit für das erste SIP-INVITE",
               "contact_step_timeout": "Schritt zwischen SIP-Kontaktprioritäten",
               "media_timeout": "Audiowiedergabe und Sprache",
               "dtmf_timeout": "Warten auf Tasteneingabe",
@@ -72,7 +72,7 @@
             },
             "data_description": {
               "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
-              "sip_invite_timeout": "Maximum seconds to wait for initial SIP progress on account and group calls (1-32). The default is 8 seconds. A shorter call limit takes precedence. After ringing starts, the call and step limits apply.",
+              "sip_invite_timeout": "Wartezeit in Sekunden, bis ein Telefon Klingeln oder einen anderen Anruffortschritt meldet (1 bis 32, Standard 8). Gilt für Konten und Gruppen. Ein kürzeres Zeitlimit hat Vorrang. Sobald es klingelt, gelten die Zeiten für den Anruf und den aktuellen Schritt.",
               "contact_step_timeout": "Zeit für jede SIP-Registrierungspriorität, bevor die nächste versucht wird. Die gesamte Klingeldauer gilt weiterhin.",
               "media_timeout": "Maximale Dauer einer Wiedergabe- oder Sprachausgabeaktion ohne explizite Zeitbegrenzung.",
               "dtmf_timeout": "Gesamtes Eingabefenster für Auf Tastatureingabe warten in Automation-Anrufen, wenn kein Zeitlimit angegeben ist. Eine empfangene Ziffer startet das Fenster nicht neu.",
@@ -1942,7 +1942,7 @@
             "description": "{owner}\n\nZu prüfende Einstellungen:\n{error}\n\nZeitangaben sind Sekunden; Werte ohne Einheit sind Anzahlen. Ein leeres Feld bedeutet, dass der gespeicherte Wert nicht als Zahl angezeigt werden kann. Dort einen gültigen Wert eintragen. Die anderen vorbelegten Werte unverändert lassen, sofern keine Anpassung erforderlich ist. Die Bestätigung speichert nur diesen Eintrag. Anschließend erscheint entweder der nächste fehlerhafte Eintrag oder die Migration wird automatisch erneut versucht.",
             "data": {
               "advanced": "Einstellungen dieses Eintrags",
-              "sip_invite_timeout": "Initial SIP INVITE timeout",
+              "sip_invite_timeout": "Zeitlimit für das erste SIP-INVITE",
               "contact_step_timeout": "Schritt zwischen SIP-Kontaktprioritäten",
               "media_timeout": "Audiowiedergabe und Sprache",
               "dtmf_timeout": "Warten auf Tasteneingabe",

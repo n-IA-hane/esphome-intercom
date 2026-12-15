@@ -46,7 +46,7 @@
           "advanced": {
             "name": "Advanced settings",
             "data": {
-              "sip_invite_timeout": "Initial SIP INVITE timeout",
+              "sip_invite_timeout": "Délai initial pour la requête SIP INVITE",
               "contact_step_timeout": "SIP Contact priority step",
               "media_timeout": "Audio playback and speech",
               "dtmf_timeout": "Wait for keypad input",
@@ -71,7 +71,7 @@
               "local_redirect_max_hops": "Maximum local redirect hops"
             },
             "data_description": {
-              "sip_invite_timeout": "Maximum seconds to wait for initial SIP progress on account and group calls (1-32). The default is 8 seconds. A shorter call limit takes precedence. After ringing starts, the call and step limits apply.",
+              "sip_invite_timeout": "Temps en secondes avant que le téléphone signale la sonnerie ou la progression de l'appel (1 à 32, 8 par défaut). Ce délai s'applique aux comptes et aux groupes. Le délai le plus court prime. Dès la sonnerie, les limites de l'appel et de l'étape en cours s'appliquent.",
               "contact_step_timeout": "Time given to each SIP registration priority before trying the next. The overall ringing limit still applies.",
               "media_timeout": "Maximum time for one playback or speech action when its timeout is omitted.",
               "dtmf_timeout": "Total input window for Automation Wait for keypad input when its timeout is omitted. Receiving a digit does not restart the window.",
@@ -1946,7 +1946,7 @@
             "description": "{owner}\n\nSettings to check:\n{error}\n\nDurations are in seconds; settings without a unit are counts. A blank box means the saved value cannot be shown as a number: enter a valid value there. Keep the other prefilled values unless you intend to change them. Confirming saves only this item. If another item still needs attention, you will return to the list; otherwise the migration is retried automatically.",
             "data": {
               "advanced": "Settings for this item",
-              "sip_invite_timeout": "Initial SIP INVITE timeout",
+              "sip_invite_timeout": "Délai initial pour la requête SIP INVITE",
               "contact_step_timeout": "SIP Contact priority step",
               "media_timeout": "Audio playback and speech",
               "dtmf_timeout": "Wait for keypad input",
