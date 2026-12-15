@@ -11,7 +11,6 @@ from ...pbx.plan.directory import DirectoryReference, GroupDestination, GroupKin
 from ...pbx.plan.phone_directory import PhoneDirectory, public_metadata
 from ...pbx.plan.directory_aliases import service_directory_reference
 from ...pbx.account.phone_endpoint import EndpointAvailability, PhoneEndpoint
-from .account_runtime import account_ha_route
 from .entries import assemble_directory_entries, merge_registered_entries
 from ...pbx.plan.roster import RosterEntry
 from ..runtime.entry import require_runtime_data, runtime_data
@@ -20,6 +19,18 @@ from ..runtime.entry import require_runtime_data, runtime_data
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
     from ...pbx.plan.peer import Peer
+
+
+def account_ha_route(runtime, endpoint) -> tuple[bool, bool]:
+    """Return saved association and HA route eligibility for one account.
+
+    A live document adds a route only for its lease. A saved dashboard keeps
+    its declared route while closed. Admission still requires a receiver.
+    """
+    bindings = runtime.ha_bindings
+    bound = endpoint.kind.is_legacy_browser or bool(bindings and bindings.has_binding(endpoint.endpoint_id))
+    return bound, bound or (endpoint.availability is not EndpointAvailability.UNAVAILABLE
+                            and runtime.browser_documents.count(endpoint.endpoint_id) > 0)
 
 
 def _ha_client_metadata(runtime, endpoint, row):

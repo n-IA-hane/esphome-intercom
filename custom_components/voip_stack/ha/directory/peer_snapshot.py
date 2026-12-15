@@ -30,7 +30,7 @@ def device_entity_state(hass: HomeAssistant, device: dict, key: str) -> str:
 async def async_build_peer_snapshot(hass: HomeAssistant) -> list[Peer]:
     """Project existing accounts over current Contact bindings or their HA client."""
     from ..configuration.config import async_advertise_host
-    from .account_runtime import account_ha_route
+    from .directory_runtime import account_ha_route
     from ...core import sip
     from .entries import registered_roster_entries
 
