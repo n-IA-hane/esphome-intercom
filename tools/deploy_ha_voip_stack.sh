@@ -7,7 +7,7 @@ HA_SERVICE="${HA_SERVICE:-home-assistant.service}"
 HA_BACKUP_ROOT="${HA_BACKUP_ROOT:-/var/lib/hass/.cache/voip_stack_deploy_backups}"
 HA_CREATE_BACKUP="${HA_CREATE_BACKUP:-0}"
 LOCAL_COMPONENT_DIR="custom_components/voip_stack"
-REMOTE_STAGE="/tmp/voip-stack-deploy-${USER:-codex}-$$"
+REMOTE_STAGE="/tmp/voip-stack-deploy-${USER:-deploy}-$$"
 
 usage() {
   cat <<'EOF'

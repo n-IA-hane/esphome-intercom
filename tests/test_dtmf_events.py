@@ -197,7 +197,7 @@ def test_direct_outbound_client_projects_info_from_callee(monkeypatch) -> None:
     hass = SimpleNamespace(bus=bus)
     registry = _registry()
     session = registry.upsert("outbound-call", state="in_call", ingress="extension",
-        direction="outgoing", route_kind="direct", caller="Casa", callee="Codex")
+        direction="outgoing", route_kind="direct", caller="Casa", callee="Kitchen")
     leg = registry.add_leg(session.call_id, "outbound-peer", kind=LegKind.SIP, role="callee", state="in_call")
     _retained_digits = bind_digits(hass, registry, dtmf_events)
     from .voip_phase1_support import _load_intercom_module
@@ -209,7 +209,7 @@ def test_direct_outbound_client_projects_info_from_callee(monkeypatch) -> None:
 
     payload = bus.events[0][1]
     assert payload["digit"] == "8"
-    assert payload["source"] == "Codex"
+    assert payload["source"] == "Kitchen"
     assert payload["source_leg"] == "callee"
     assert payload["side"] == "right"
     assert payload["transport"] == "sip_info"

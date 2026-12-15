@@ -42,8 +42,8 @@ ESP_AUTO_ANSWER_ENTITY = "switch.cucina_waveshare_s3_audio_auto_answer"
 ESP_CALL_STATE_ENTITY = "sensor.cucina_waveshare_s3_audio_voip_state"
 CALL_EVENT_ENTITY = "event.voip_stack_call"
 INBOUND_AUTOMATION = "automation.voip_inbound_trunk_to_rg_casa"
-DIRECT_AUTOMATION_ID = "codex_voip_video_route_matrix"
-DIRECT_AUTOMATION = "automation.codex_voip_video_direct_route_matrix"
+DIRECT_AUTOMATION_ID = "lab_voip_video_route_matrix"
+DIRECT_AUTOMATION = "automation.lab_voip_video_direct_route_matrix"
 RING_GROUP_NAME = os.environ.get("RING_GROUP_NAME", "RG Casa")
 
 
@@ -575,7 +575,7 @@ def main(*, output: Path | None = None) -> int:
                         f"/api/config/automation/config/{DIRECT_AUTOMATION_ID}",
                         {
                             "id": DIRECT_AUTOMATION_ID,
-                            "alias": "Codex VoIP video direct route matrix",
+                            "alias": "Lab VoIP video direct route matrix",
                             "description": (
                                 "Temporary video-preserving route qualification"
                             ),

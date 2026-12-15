@@ -287,7 +287,7 @@ def test_softphone_matrix_uses_the_public_device_selector() -> None:
     source = SOFTPHONE_MATRIX.read_text()
 
     assert '"device_id": phone_device_id' in source
-    assert '{"destination": "Codex", "endpoint_id": "default"}' not in source
+    assert '"endpoint_id": "default"' not in source
 
 
 def test_media_peer_requires_bye_acknowledgement() -> None:

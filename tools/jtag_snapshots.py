@@ -76,14 +76,14 @@ def _free_port() -> int:
 
 def _gdb_supports_python(executable: str) -> bool:
     probe = subprocess.run(
-        [executable, "--batch", "-ex", "python print('codex-gdb-python-ok')"],
+        [executable, "--batch", "-ex", "python print('probe-gdb-python-ok')"],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         timeout=10,
         check=False,
     )
-    return probe.returncode == 0 and "codex-gdb-python-ok" in probe.stdout
+    return probe.returncode == 0 and "probe-gdb-python-ok" in probe.stdout
 
 
 def _find_gdb(explicit: str | None, *, require_python: bool = False) -> str:

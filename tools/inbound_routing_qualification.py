@@ -41,9 +41,9 @@ HA_BASE = os.environ.get("HA_BASE", "http://127.0.0.1:18123").rstrip("/")
 WILDIX_CONFIG = configured_path("WILDIX_CONFIG")
 OLD_AUTOMATION = "automation.voip_ha_non_risponde_inoltra_ad_assist"
 INBOUND_AUTOMATION = "automation.voip_inbound_trunk_to_rg_casa"
-ROUTE_AUTOMATION_ID = "codex_voip_route_override_matrix"
+ROUTE_AUTOMATION_ID = "lab_voip_route_override_matrix"
 ROUTE_AUTOMATION = f"automation.{ROUTE_AUTOMATION_ID}"
-TIMEOUT_AUTOMATION_ID = "codex_voip_no_answer_matrix"
+TIMEOUT_AUTOMATION_ID = "lab_voip_no_answer_matrix"
 TIMEOUT_AUTOMATION = f"automation.{TIMEOUT_AUTOMATION_ID}"
 CALL_EVENT_ENTITY = "event.voip_stack_call"
 WS3_AUTO_ANSWER = "switch.cucina_waveshare_s3_audio_auto_answer"
@@ -640,7 +640,7 @@ def create_automations(api: HomeAssistantApi) -> None:
         f"/api/config/automation/config/{ROUTE_AUTOMATION_ID}",
         {
             "id": ROUTE_AUTOMATION_ID,
-            "alias": "Codex VoIP route override matrix",
+            "alias": "Lab VoIP route override matrix",
             "description": "Temporary native EventEntity qualification automation",
             "triggers": [
                 {
@@ -673,7 +673,7 @@ def create_automations(api: HomeAssistantApi) -> None:
         f"/api/config/automation/config/{TIMEOUT_AUTOMATION_ID}",
         {
             "id": TIMEOUT_AUTOMATION_ID,
-            "alias": "Codex VoIP no-answer matrix",
+            "alias": "Lab VoIP no-answer matrix",
             "description": "Temporary native state-for qualification automation",
             "triggers": [
                 {

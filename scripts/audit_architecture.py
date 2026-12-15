@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Whole-product dependency and ownership audit, without importing the product.
 
-This query is versioned independently from historical Claude measurements. It
-keeps literal module references and package/member normalization as distinct
+The audit keeps literal module references and package/member normalization as distinct
 graphs, including imports inside functions and separately identifying imports
 under TYPE_CHECKING. A policy assigns existing files explicitly; new files
 inherit only a declared target package boundary, never a filename heuristic.
