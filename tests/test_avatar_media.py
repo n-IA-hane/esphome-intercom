@@ -29,13 +29,19 @@ def test_shipped_avatar_clips(theme, side):
         position = HEADER.size + count * ENTRY.size
         for index in range(count):
             offset, delay = ENTRY.unpack_from(data, HEADER.size + index * ENTRY.size)
-            assert offset == position and delay == 125
+            # Only the P4 animations use the higher frame rate. A still
+            # never advances and keeps its original single entry.
+            expected_delay = 100 if side == 400 and file.stem in ANIMATED else 125
+            assert offset == position and delay == expected_delay
             length, = struct.unpack_from("<I", data, offset)
             position = offset + 4 + length
             assert position <= len(data)
             with Image.open(BytesIO(data[offset + 4:position])) as frame:
                 assert frame.size == (side, side) and frame.format == "JPEG"
                 assert not frame.info.get("progressive")
+                if side == 400:
+                    # The P4 decoder consumes baseline 4:2:0 JPEG frames.
+                    assert [c[1:3] for c in frame.layer] == [(2, 2), (1, 1), (1, 1)]
                 frame.load()
                 if side != 400:
                     assert max(frame.getpixel((0, 0))) <= 8
