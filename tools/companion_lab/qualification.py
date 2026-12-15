@@ -1,7 +1,7 @@
 """Optional cross-project tests. Use the actual Companion Lab checkout on PYTHONPATH."""
 
 import asyncio
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import aiortc as rtc
 from homeassistant.config_entries import ConfigEntryState
@@ -137,8 +137,13 @@ async def test_two_ws_phones(canonical_browser, handsets, action, record_propert
         session = owner.calls.get_session(result["call"]["call_id"])
         starts = await asyncio.gather(_event(a, "start"), _event(b, "start"))
         one, two = (msg["invitation_id"] for msg in starts)
-        assert one != two
-        assert not (await _command(b, 2, one, "answer"))["success"]
+        shared = hasattr(owner.hass.data["companion_lab"], "ended")
+        if shared:
+            assert one == two and UUID(one).version == 4 and one != session.call_id
+            assert not (await _command(b, 2, str(uuid4()), "answer"))["success"]
+        else:
+            assert one != two
+            assert not (await _command(b, 2, one, "answer"))["success"]
         if action == "cancel":
             await owner.hass.services.async_call(
                 "voip_stack",
@@ -187,6 +192,35 @@ async def test_two_ws_phones(canonical_browser, handsets, action, record_propert
         await asyncio.wait_for(session.terminated.wait(), 3)
         assert not provider.active
         assert resources(owner)["call_scoped_quiescent"]
+        if action == "cancel":
+            result = await owner.hass.services.async_call(
+                "voip_stack",
+                "call",
+                {"device_id": "browser-casa", "destination": "bedroom0"},
+                blocking=True,
+                return_response=True,
+            )
+            session = owner.calls.get_session(result["call"]["call_id"])
+            first, second = await asyncio.gather(_event(a, "start"), _event(b, "start"))
+            fresh = first["invitation_id"]
+            assert fresh not in (one, two)
+            assert (fresh == second["invitation_id"]) is shared
+            late = await _command(a, 2, one, "answer")
+            if shared:
+                assert late["result"] == {"state": "ended", "reason": "cancelled"}
+            else:
+                assert not late["success"]
+            assert (await _command(a, 3, fresh, "get"))["result"]["state"] == "ringing"
+            await owner.hass.services.async_call(
+                "voip_stack",
+                "hangup",
+                {"device_id": "browser-casa", "call_id": session.call_id},
+                blocking=True,
+            )
+            assert (await _event(a, "end"))["reason"] == "cancelled"
+            assert (await _event(b, "end"))["reason"] == "cancelled"
+            await asyncio.wait_for(session.terminated.wait(), 3)
+            assert not provider.active and resources(owner)["call_scoped_quiescent"]
     finally:
         await pc.close()
         if session and session.live:
@@ -229,7 +263,8 @@ async def test_mixed_account(
         first, second = await asyncio.gather(_event(a, "start"), _event(b, "start"))
         await asyncio.wait_for(source.invited.wait(), 2)
         assert not target.invites
-        assert first["invitation_id"] != second["invitation_id"]
+        shared = hasattr(owner.hass.data["companion_lab"], "ended")
+        assert (first["invitation_id"] == second["invitation_id"]) is shared
         ref = first["invitation_id"]
         if winner == "browser":
             command = asyncio.create_task(_answer(owner, session, "callback-race-one"))
@@ -282,7 +317,16 @@ async def test_mixed_account(
         assert (await _event(b, "end"))["reason"] == "answered_elsewhere"
         if both_answer:
             lost = await asyncio.wait_for(b.receive_json(), 2)
-            assert lost["id"] == 2 and not lost["success"]
+            assert lost["id"] == 2
+            if shared:
+                assert lost["result"] == {"state": "ended", "reason": "answered_elsewhere"}
+            else:
+                assert not lost["success"]
+        if shared:
+            for number, action in enumerate(("get", "answer"), 4):
+                assert (await _command(b, number, ref, action))["result"] == {
+                    "state": "ended", "reason": "answered_elsewhere"
+                }
         if winner == "ws":
             assert (await _command(a, 5, ref, "hangup"))["event"]["reason"] == "hangup"
             assert (await a.receive_json())["success"]
@@ -303,3 +347,34 @@ async def test_mixed_account(
         for browser in browsers:
             await browser.close()
         await pc.close()
+
+
+@pytest.mark.parametrize(
+    ("cause", "reason"),
+    [("declined", "declined_elsewhere"), ("timeout", "timeout"), ("media_error", "failed")],
+)
+async def test_terminal_decision(canonical_browser, handsets, cause, reason):
+    """Project the PBX's terminal decision to both ringing subscribers."""
+    from custom_components.voip_stack.pbx.call.causes import TerminalReason
+    from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+
+    owner = canonical_browser
+    provider, clients = handsets
+    result = await owner.hass.services.async_call(
+        "voip_stack",
+        "call",
+        {"device_id": "browser-casa", "destination": "bedroom0"},
+        blocking=True,
+        return_response=True,
+    )
+    session = owner.calls.get_session(result["call"]["call_id"])
+    starts = await asyncio.gather(*(_event(ws, "start") for ws in clients.values()))
+    await session.terminate(TerminationIntent(TerminalReason(cause)))
+    shared = hasattr(owner.hass.data["companion_lab"], "ended")
+    for ws, start in zip(clients.values(), starts, strict=True):
+        event = await _event(ws, "end")
+        assert event["reason"] == (reason if shared else "cancelled")
+        if shared:
+            result = await _command(ws, 2, start["invitation_id"], "get")
+            assert result["result"] == {"state": "ended", "reason": reason}
+    assert not provider.active and resources(owner)["call_scoped_quiescent"]

@@ -96,6 +96,23 @@ class CompanionReceiver:
         if receipt is None or receipt.leg is not self._prepared.leg or not self._lease.current:
             raise ConnectionError("The call was answered elsewhere")
 
+    @property
+    def offer_group(self):
+        """The exact Dial attempt owns all simultaneous offers, including callbacks."""
+        return self._offer.owner
+
+    def withdrawal_reason(self):
+        """A single device declining does not decide the outcome for its siblings."""
+        reason = self.offer_group.session.terminal_reason
+        if reason == TerminalReason.DECLINED:
+            return "declined_elsewhere"
+        if reason in (TerminalReason.TIMEOUT, TerminalReason.NO_ANSWER):
+            return "timeout"
+        if reason in ("", TerminalReason.CANCELLED, TerminalReason.LOCAL_HANGUP,
+                      TerminalReason.REMOTE_HANGUP, TerminalReason.FORWARDED):
+            return "cancelled"
+        return "failed"
+
     def answered_elsewhere(self):
         offer = self._offer
         return bool(offer and offer.owner.adoptions and not offer.owner.owns_adoption(offer.leg))

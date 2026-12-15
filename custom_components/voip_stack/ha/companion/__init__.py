@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 import logging
+from weakref import WeakKeyDictionary
 
 from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED
 from homeassistant.core import callback
@@ -31,6 +32,7 @@ class PhoneManager:
         self.calls = {}
         self.providers = {}
         self._phones = {}
+        self._lab_call_ids = WeakKeyDictionary()
         self._audio = None
         self._unsubscribe = []
         self._poll = None
@@ -131,9 +133,8 @@ class PhoneManager:
             from .lab import CallParticipant
 
             participant = CallParticipant(self, handler)
-            participant.invitation = self.hass.data["companion_lab"].ring(
-                device_id, handler.user_id, caller, min(timeout or 90, 90), participant)
-            return participant if participant.invitation is not None else None
+            return participant.ring(self.hass.data["companion_lab"], device_id, caller,
+                                    min(timeout or 90, 90), self._lab_call_ids)
         phone = self._phones.get(device_id)
         if not phone or phone.user_id != handler.user_id or phone.channel is None:
             return None

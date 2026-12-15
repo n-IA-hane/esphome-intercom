@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from inspect import signature
+from uuid import uuid4
+
 
 class CallParticipant:
     """Attach the same WebRTC peer used by the existing Companion Phone client."""
@@ -11,6 +14,20 @@ class CallParticipant:
         self.receiver = receiver
         self.invitation = None
         self.peer = None
+        self._shared = False
+
+    def ring(self, hub, device_id, caller, timeout, call_ids):
+        """Share a random reference for this Dial without exposing its PBX identity."""
+        group = getattr(self.receiver, "offer_group", None)
+        options = {}
+        # Check before dispatch. Retrying a failed ring could send a second wake.
+        if group is not None and "call_id" in signature(hub.ring).parameters:
+            self._shared = True
+            if group not in call_ids:
+                call_ids[group] = uuid4()
+            options["call_id"] = call_ids[group]
+        self.invitation = hub.ring(device_id, self.receiver.user_id, caller, timeout, self, **options)
+        return self if self.invitation is not None else None
 
     async def async_answer(self):
         await self.receiver.async_answer()
@@ -50,9 +67,12 @@ class CallParticipant:
                 await self.peer.close()
 
     async def cancel(self):
-        reason = (
-            "answered_elsewhere" if self.receiver.answered_elsewhere() else "cancelled"
-        )
+        if self.receiver.answered_elsewhere():
+            reason = "answered_elsewhere"
+        elif self._shared:
+            reason = self.receiver.withdrawal_reason()
+        else:
+            reason = "cancelled"
         await self.invitation.end(reason)
 
     async def end(self):
