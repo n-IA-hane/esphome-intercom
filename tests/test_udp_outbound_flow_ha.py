@@ -63,6 +63,25 @@ def reserve_udp_tcp_sockets(*, host="127.0.0.1", port=None):
     raise RuntimeError("No free UDP/TCP port in the SIP fixture range")
 
 
+def _reserve_media_pair():
+    """Hold an even RTP port and the adjacent RTCP port for this wire peer."""
+    for _ in range(128):
+        with ExitStack() as pending:
+            first, second = (pending.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                             for _ in range(2))
+            first.bind(("127.0.0.1", 0))
+            port = first.getsockname()[1]
+            try:
+                second.bind(("127.0.0.1", port ^ 1))
+            except OSError as err:
+                if err.errno == errno.EADDRINUSE:
+                    continue
+                raise
+            pending.pop_all()
+            return (second, first) if port % 2 else (first, second)
+    raise RuntimeError("No free RTP/RTCP pair for the SIP fixture")
+
+
 class WirePhone(asyncio.DatagramProtocol):
     """A wire peer can advertise another Contact while keeping its flow alive."""
 
@@ -70,11 +89,17 @@ class WirePhone(asyncio.DatagramProtocol):
         self.messages = asyncio.Queue()
         self.requests = []
         self.contact = None
+        self.media_pair = None
         self.audio_codecs = ("L16", "PCMA", "PCMU")
 
     def connection_made(self, transport):
         self.transport = transport
         self.address = transport.get_extra_info("sockname")[:2]
+
+    def connection_lost(self, exc):
+        if self.media_pair is not None:
+            for sock in self.media_pair:
+                sock.close()
 
     def respond(self, request, address, *, body=b"", headers=()):
         values = [(name, request.header(name)) for name in ("Via", "From", "Call-ID", "CSeq")]
@@ -103,7 +128,11 @@ class WirePhone(asyncio.DatagramProtocol):
                     message, 488, "Not Acceptable Here", to_tag="wire-phone")
                 self.transport.sendto(self.last_invite_response, address)
                 return
-            answer = sdp.build_answer_directional("127.0.0.1", "127.0.0.1", 35000,
+            # A fixed SDP port can be another peer's ephemeral SIP socket.
+            if self.media_pair is None:
+                self.media_pair = _reserve_media_pair()
+            audio_port = self.media_pair[0].getsockname()[1]
+            answer = sdp.build_answer_directional("127.0.0.1", "127.0.0.1", audio_port,
                 fmt, fmt, remote_sdp=message.body).encode()
             self.last_invite = message
             self.last_invite_size = len(raw)
@@ -1286,6 +1315,10 @@ async def test_new_udp_port_answers_existing_browser_call_without_receiver_docum
         assert lab.calls.resolve_session_id(second.header("Call-ID")) == call_id
         ack, _ = await wire.b.receive("ACK")
         assert ack.header("Call-ID") == second.header("Call-ID")
+        rtp_port, rtcp_port = (sock.getsockname()[1] for sock in wire.b.media_pair)
+        assert rtp_port % 2 == 0 and rtcp_port == rtp_port + 1
+        assert {rtp_port, rtcp_port}.isdisjoint({wire.a.address[1], wire.b.address[1], wire.listener[1]})
+        assert f"m=audio {rtp_port} ".encode() in sip.parse_message(wire.b.last_invite_response).body
         session = lab.calls.get_session(call_id)
         async with asyncio.timeout(3):
             while not session.answer_committed or any(
