@@ -2,6 +2,7 @@
 
 import asyncio
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -30,6 +31,12 @@ from .support.reference_driver import BackendFactory, PortDriver, prepare_connec
 
 class MobileAccountTest(unittest.IsolatedAsyncioTestCase):
     async def test_changed_port_can_answer_after_original_contact_expires(self):
+        await self._dial_mobile(move_again=False)
+
+    async def test_second_move_before_replacement_invite_keeps_the_account_offer(self):
+        await self._dial_mobile(move_again=True)
+
+    async def _dial_mobile(self, *, move_again):
         fixture = LiveAccountFixture()
         group = fixture.group
         registrar = fixture.registrar
@@ -43,6 +50,19 @@ class MobileAccountTest(unittest.IsolatedAsyncioTestCase):
         group.generation = session.generation
         group.operation.queue_offer = None
         group.operation.pickup_claim = None
+
+        def move(port):
+            registrar.registrations["desk"] = replace(
+                fixture.binding, source_port=port, contact_uri=f"sip:desk@192.0.2.2:{port}",
+                outbound=True, instance_id="mobile", reg_id=1, capability_generation=f"lease-{port}",
+            )
+            registrar._contacts_changed({"desk"})
+
+        if move_again:
+            move(5062)
+            ticket = SimpleNamespace(closed=False)
+            group.operation.queue_offer = QueueOfferObserver(
+                SimpleNamespace(reservations={"phone": ticket}), ticket)
 
         def port(identity, role):
             endpoints.register(PhoneEndpoint(identity, identity, kind="browser"))
@@ -70,6 +90,9 @@ class MobileAccountTest(unittest.IsolatedAsyncioTestCase):
             dialog = None
             last_sip_status_code = 0
 
+            def __init__(self, identity):
+                self.dialog_ids = SimpleNamespace(call_id=identity)
+
             async def invite(self, **kwargs):
                 sent.append(kwargs["remote_sip_port"])
                 if len(sent) == 1:
@@ -83,17 +106,20 @@ class MobileAccountTest(unittest.IsolatedAsyncioTestCase):
                 return "in_call"
 
             def request_cancel(self):
-                pass
+                if move_again and self.dialog_ids.call_id == "old":
+                    # The next REGISTER arrives as the superseded INVITE is cancelled,
+                    # before the scheduler starts the replacement at port 5678.
+                    move(6789)
 
         def new_leg(**kwargs):
             leg = fixture.leg(**kwargs)
-            leg.client = Client()
+            leg.client = Client(leg.candidate_id)
             leg.ports.released = False
             return leg
 
         fixture.prepare.side_effect = new_leg
         old = OutboundLeg(member="desk", endpoint_id="phone", candidate_id="old",
-                          uri=parse_sip_uri("sip:desk@192.0.2.2:5062"), client=Client(),
+                          uri=parse_sip_uri("sip:desk@192.0.2.2:5062"), client=Client("old"),
                           ports=Mock(released=False))
         group.candidates.attempts.append(old)
 
@@ -117,6 +143,22 @@ class MobileAccountTest(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(run_pickup_fork(session, candidates, payloads, invite=fixture.invite,
                                    adopt_winner=adopt, commit_winner=lambda *_: True, live=group.live))
         try:
+            if move_again:
+                async with asyncio.timeout(3):
+                    await started.wait()
+                    answer.set()
+                    move(5678)
+                    result, owner = await task
+                self.assertEqual(sent, [5062, 6789])
+                self.assertEqual([leg.uri.port for leg in group.candidates.attempts], sent)
+                self.assertFalse(group.candidates.preparing)
+                self.assertFalse(group.candidates.pending_sip("phone", {result.winner.candidate_id}))
+                self.assertIs(payloads[result.winner.candidate_id], owner.adoption.result().payload)
+                skipped = fixture.prepare.call_args_list[0].kwargs["candidate_id"]
+                self.assertNotIn(skipped, payloads)
+                self.assertCountEqual(closed, ["old", skipped])
+                self.assertFalse(registrar._contact_observers)
+                return
             async with asyncio.timeout(3):
                 await started.wait()
                 # A contact withdrawn before admission never became a pending queue attempt.

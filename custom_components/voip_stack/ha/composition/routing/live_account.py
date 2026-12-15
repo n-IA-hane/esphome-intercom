@@ -116,6 +116,10 @@ async def async_prepare_live_leg(
     # A still-active sibling, but never the redirected leg itself, can admit a Contact.
     sibling = inventory.active_sip_leg(ids)
     if sibling is None:
+        # A second move can invalidate an admitted replacement before its INVITE.
+        # The scheduler keeps its slot active for this refresh only.
+        sibling = next((leg for key, leg in inventory.preparing.items() if key in ids), None)
+    if sibling is None:
         sibling = next((leg for leg in inventory.browser_legs
                         if leg.endpoint_id == endpoint_id and leg.candidate_id in ids), None)
     if sibling is None:
@@ -237,25 +241,30 @@ def live_account_contacts(
                         and row.instance_id == binding.instance_id and row.reg_id == binding.reg_id
                         for row in _current_bindings(registrar, uri, binding.username))):
                     return DialOutcome(DialDisposition.CANCELLED)
-                inventory.preparing.discard(candidate.candidate_id)
+                inventory.preparing.pop(candidate.candidate_id, None)
                 return await candidate.dial()
 
-            async def close(mode: LegCloseMode) -> None:
-                try:
-                    await candidate.close(mode)
-                finally:
-                    inventory.preparing.discard(candidate.candidate_id)
-
-            guarded = replace(candidate, dial=dial_current, close=close)
+            guarded = replace(candidate, dial=dial_current)
             owner = group.dial_attempt
             if redirect:
                 bound = owner.extension_candidate(guarded, leg)
             else:
                 bound, = owner.bind_candidates(
                     [guarded], {guarded.candidate_id: leg}, group.adopt_winner, owner.owns_adoption)
+
+            async def close(mode: LegCloseMode) -> None:
+                # The redirect's inner offer can close before the scheduler
+                # releases its slot. Only the latter ends this preparation.
+                try:
+                    await bound.close(mode)
+                finally:
+                    inventory.preparing.pop(bound.candidate_id, None)
+                    if redirect:
+                        redirect.instance_targets.pop(bound.candidate_id, None)
+
             # Count prepared legs against the limit without exposing them as queue attempts.
-            inventory.preparing.add(bound.candidate_id)
-            return bound
+            inventory.preparing[bound.candidate_id] = leg
+            return replace(bound, close=close)
         except BaseException:
             await async_close_outbound_leg(leg)
             raise

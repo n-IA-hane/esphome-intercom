@@ -76,7 +76,7 @@ class GroupCandidates:
     preflight_failures: list[PreflightFailure] = field(default_factory=list)
     claims: dict[str, EndpointClaimReceipt] = field(default_factory=dict)
     superseded_call_ids: set[str] = field(default_factory=set)
-    preparing: set[str] = field(default_factory=set)
+    preparing: dict[str, OutboundLeg] = field(default_factory=dict)
 
     def active_sip_leg(self, candidate_ids: set[str]) -> OutboundLeg | None:
         """A task following a 302 may outlive its original physical SIP offer."""
