@@ -198,9 +198,12 @@ async def test_two_ws_phones(canonical_browser, handsets, action, record_propert
             )
 
 
-@pytest.mark.parametrize("winner", ["sip", "browser", "ws"])
+@pytest.mark.parametrize(
+    ("winner", "both_answer"),
+    [("sip", False), ("browser", False), ("ws", False), ("sip", True), ("ws", True)],
+)
 async def test_mixed_account(
-    canonical_browser, handsets, hass_ws_client, hass_admin_user, winner
+    canonical_browser, handsets, hass_ws_client, hass_admin_user, winner, both_answer
 ):
     """A single provider awards the call across two phones, SIP and open cards."""
     from tests.document_media_test_inputs import connected_document
@@ -243,6 +246,20 @@ async def test_mixed_account(
             assert (await _command(a, 2, ref, "answer"))["result"][
                 "state"
             ] == "connecting"
+            if both_answer:
+                # The account serializes its media preparations. B may press
+                # Answer while A sets up, but cannot take A's media grant.
+                await b.send_json(
+                    {
+                        "id": 2,
+                        "type": "companion_lab/call",
+                        "invitation_id": second["invitation_id"],
+                        "action": "answer",
+                    }
+                )
+                state = await _command(b, 3, second["invitation_id"], "get")
+                assert state["id"] == 3 and state["result"]["state"] == "connecting"
+                assert not session.answer_committed
             if winner == "sip":
                 source.answer()
             else:
@@ -263,6 +280,9 @@ async def test_mixed_account(
                 lambda: any(message.method == "CANCEL" for message in source.requests)
             )
         assert (await _event(b, "end"))["reason"] == "answered_elsewhere"
+        if both_answer:
+            lost = await asyncio.wait_for(b.receive_json(), 2)
+            assert lost["id"] == 2 and not lost["success"]
         if winner == "ws":
             assert (await _command(a, 5, ref, "hangup"))["event"]["reason"] == "hangup"
             assert (await a.receive_json())["success"]

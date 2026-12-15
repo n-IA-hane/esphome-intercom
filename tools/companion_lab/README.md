@@ -40,5 +40,8 @@ The optional checks connect two authenticated clients to HA's WebSocket API.
 They measure 650 Hz in one direction and 950 Hz in the other on a local
 WebRTC and SIP call. The other cases cover cancellation, decline, answering
 from a browser, a SIP phone or a lab subscriber, and reuse after hangup.
+Two more cases let both mobile clients press Answer before the SIP phone or
+the first mobile takes the call. The second phone waits for the account's media
+slot and receives `answered_elsewhere` with no duplicate adoption.
 The phones in these checks are test clients. Each platform's device tests
 are reported separately.
