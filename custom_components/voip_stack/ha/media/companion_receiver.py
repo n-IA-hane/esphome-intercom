@@ -96,6 +96,10 @@ class CompanionReceiver:
         if receipt is None or receipt.leg is not self._prepared.leg or not self._lease.current:
             raise ConnectionError("The call was answered elsewhere")
 
+    def answered_elsewhere(self):
+        offer = self._offer
+        return bool(offer and offer.owner.adoptions and not offer.owner.owns_adoption(offer.leg))
+
     async def async_decline(self):
         """Withdraw only this phone. Other clients of the same account keep ringing."""
         offer = self._offer

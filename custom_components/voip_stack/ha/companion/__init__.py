@@ -40,6 +40,8 @@ class PhoneManager:
         self._unsubscribe.append(async_dispatcher_connect(
             self.hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._changed))
         self._unsubscribe.append(self.hass.bus.async_listen("device_registry_updated", self._device))
+        self._unsubscribe.append(async_dispatcher_connect(
+            self.hass, "companion_lab_availability", self._lab_changed))
         self.refresh()
 
     @callback
@@ -80,14 +82,28 @@ class PhoneManager:
         other = self._phones.get(phone.device_id)
         return bool(other and other.registration == phone.registration and other.user_id == phone.user_id)
 
+    @callback
+    def _lab_changed(self, device_id):
+        self.hass.bus.async_fire("companion_phone_availability",
+                                 {"device_id": device_id, "available": self.available(device_id)})
+
+    def _lab_phone(self, device_id):
+        hub = self.hass.data.get("companion_lab")
+        return hub.target(device_id, "calls.audio") if hub is not None else None
+
     def devices(self):
-        return {key: item.name for key, item in self._phones.items()}
+        devices = {key: item.name for key, item in self._phones.items()}
+        if hub := self.hass.data.get("companion_lab"):
+            devices.update((key, item.name) for key, item in hub.targets("calls.audio").items())
+        return devices
 
     def user_id(self, device_id):
-        phone = self._phones.get(device_id)
+        phone = self._lab_phone(device_id) or self._phones.get(device_id)
         return phone.user_id if phone else None
 
     def available(self, device_id):
+        if self._lab_phone(device_id) is not None:
+            return True
         phone = self._phones.get(device_id)
         return bool(phone and phone.channel is not None)
 
@@ -109,9 +125,17 @@ class PhoneManager:
 
     async def ring_device(self, device_id, caller, timeout, handler):
         self.refresh()
+        if any(other.phone.device_id == device_id for other in self.calls.values()):
+            return None
+        if self._lab_phone(device_id) is not None:
+            from .lab import CallParticipant
+
+            participant = CallParticipant(self, handler)
+            participant.invitation = self.hass.data["companion_lab"].ring(
+                device_id, handler.user_id, caller, min(timeout or 90, 90), participant)
+            return participant if participant.invitation is not None else None
         phone = self._phones.get(device_id)
-        if not phone or phone.user_id != handler.user_id or phone.channel is None or any(
-                other.phone.device_id == device_id for other in self.calls.values()):
+        if not phone or phone.user_id != handler.user_id or phone.channel is None:
             return None
         call = Invitation(self, phone, caller, timeout, handler)
         self.calls[call.key] = call

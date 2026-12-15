@@ -151,3 +151,66 @@ async def test_companion_ice_ignores_invalid_urls_and_preserves_local_calls(hass
     servers = [web_rtc.RTCIceServer(["unsupported:", "stun:bad:70000", "stun:example.test:80"])]
     monkeypatch.setattr(web_rtc, "async_get_ice_servers", lambda _hass: servers)
     assert ice_configuration(hass).iceServers[0].urls == ["stun:example.test:80"]
+
+
+async def test_lab_phone_selection_follows_events_without_polling(doorbell, hass):
+    """Subscription loss changes availability without touching existing Local Push channels."""
+    from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+    manager, handler, phones, channel = doorbell
+    target = SimpleNamespace(user_id=handler.user_id, name="Hall")
+    active = {"hall": target}
+    hub = Mock()
+    hub.target.side_effect = lambda key, capability: active.get(key)
+    hub.targets.return_value = active
+    hass.data["companion_lab"] = hub
+    events = []
+    unsubscribe = hass.bus.async_listen(
+        "companion_phone_availability", lambda event: events.append(event.data))
+    try:
+        async_dispatcher_send(hass, "companion_lab_availability", "hall")
+        await hass.async_block_till_done()
+        assert events[-1] == {"device_id": "hall", "available": True}
+        assert manager.devices() == {"device": "Kitchen", "hall": "Hall"}
+        assert manager.user_id("hall") == target.user_id
+        handle = await manager.ring_device("hall", "Door", 120, handler)
+        hub.ring.assert_called_once_with("hall", target.user_id, "Door", 90, handle)
+        channel.async_send_notification.assert_not_called()
+        assert not manager.calls
+        handler.answered_elsewhere = Mock(return_value=True)
+        handle.invitation.end = AsyncMock()
+        await handle.cancel()
+        handle.invitation.end.assert_awaited_once_with("answered_elsewhere")
+        active.clear()
+        async_dispatcher_send(hass, "companion_lab_availability", "hall")
+        await hass.async_block_till_done()
+        assert events[-1] == {"device_id": "hall", "available": False}
+        assert not manager.available("hall") and manager.available("device")
+        assert manager.devices() == {"device": "Kitchen"}
+        assert await manager.ring_device("hall", "Door", 30, handler) is None
+        call = await manager.ring_device("device", "Door", 30, handler)
+        assert call is not None
+        channel.async_send_notification.assert_called_once()
+        await call.end()
+    finally:
+        unsubscribe()
+        hass.data.pop("companion_lab")
+
+
+async def test_legacy_and_lab_never_double_ring_one_device(doorbell, hass):
+    manager, handler, phones, channel = doorbell
+    original = await manager.ring_device("device", "Door", 20, handler)
+    hub = Mock()
+    hub.target.return_value = phones["device"]
+    hub.ring.return_value = None
+    hass.data["companion_lab"] = hub
+    try:
+        assert await manager.ring_device("device", "Second", 20, handler) is None
+        hub.ring.assert_not_called()
+        await original.end()
+        assert await manager.ring_device("device", "Busy", 20, handler) is None
+        hub.ring.assert_called_once()
+        assert [c.args[0]["data"]["call_action"]
+                for c in channel.async_send_notification.call_args_list] == ["ring", "cancel"]
+    finally:
+        hass.data.pop("companion_lab")
