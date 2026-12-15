@@ -177,6 +177,9 @@ async def test_noanswer_prepares_cold_archive_before_retiring_destination(
     generation = session.generation
     try:
         await asyncio.wait_for(fixture.archive_entered.wait(), 3)
+        # Keep archive loading blocked across the SIP leg's former second
+        # ringing deadline. Only the fork may retire this offer after preflight.
+        await asyncio.sleep(0.15)
         assert session.legs.get(original_leg.leg_id) is original_leg, (
             "Cold archive IO must finish before consuming the ringing destination"
         )

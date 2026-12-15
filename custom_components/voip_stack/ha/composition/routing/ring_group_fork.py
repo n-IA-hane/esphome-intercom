@@ -197,9 +197,11 @@ def build_ring_group_fork(
 
         if not attempt_owner.account_offered(outbound.endpoint_id):
             return DialOutcome(DialDisposition.CANCELLED)
-        outcome = await async_dial_outbound_leg(outbound,
-            invite_timeout=initial_budget,
-            ringing_timeout=ring_timeout, on_state=state_changed)
+        # The fork owns the ringing deadline and prepares any no-answer
+        # destination before retiring the offer. A second timer here could
+        # cancel this leg while voicemail is still loading its archive.
+        outcome = await async_dial_outbound_leg(
+            outbound, invite_timeout=initial_budget, on_state=state_changed)
         if outbound.client.last_sip_status_code == 302 and follow_redirect is not None:
             redirected = await follow_redirect(outbound, _dial_sip)
             if redirected is not None:
