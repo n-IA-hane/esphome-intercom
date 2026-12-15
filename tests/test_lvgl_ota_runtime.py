@@ -1,5 +1,6 @@
 """Render native OTA callbacks on LVGL's software renderer without polling the UI."""
 
+import importlib.util
 import os
 from pathlib import Path
 import subprocess
@@ -46,6 +47,15 @@ struct LvglComponent {
 };
 }
 """)
+    # Exercise the same external component file lookup and RGB565 encoder as
+    # an ESPHome build, without relying on the device YAML's working directory.
+    spec = importlib.util.spec_from_file_location("lvgl_ota", ROOT / "esphome/components/lvgl_ota/__init__.py")
+    component = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(component)
+    for side in (64, 96, 160):
+        data = component.encode_icon(side)
+        assert len(data) == 2 * side * side
+        (tmp_path / f"{side}.rgb565").write_bytes(data)
     binary = tmp_path / "ota"
     subprocess.run([
         "g++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
@@ -54,4 +64,4 @@ struct LvglComponent {
         f"-I{source}", f"-I{tmp_path}", f"-I{ROOT / 'esphome/components/lvgl_ota'}",
         str(ROOT / "tests/fixtures/lvgl_ota/runtime.cpp"), str(library), "-lm", "-o", str(binary),
     ], check=True)
-    subprocess.run([str(binary)], check=True, timeout=15)
+    subprocess.run([str(binary)], cwd=tmp_path, check=True, timeout=15)

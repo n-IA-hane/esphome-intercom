@@ -13,7 +13,16 @@ namespace esphome::lvgl_ota {
 // must refresh the existing display directly; a paused LVGL skips flushes.
 class OtaDisplay {
  public:
-  OtaDisplay(lvgl::LvglComponent *owner, font::Font *value) : owner_(owner), value_(value) {}
+  OtaDisplay(lvgl::LvglComponent *owner, font::Font *value, const uint8_t *pixels, uint16_t side)
+      : owner_(owner), value_(value) {
+    this->icon_.header.magic = LV_IMAGE_HEADER_MAGIC;
+    this->icon_.header.cf = LV_COLOR_FORMAT_RGB565;
+    this->icon_.header.w = side;
+    this->icon_.header.h = side;
+    this->icon_.header.stride = side * 2;
+    this->icon_.data_size = side * side * 2;
+    this->icon_.data = pixels;
+  }
   void set_caption_font(font::Font *caption) { this->caption_ = caption; }
 
 #ifdef USE_LVGL_BACKLIGHT_BLANK
@@ -170,30 +179,19 @@ class OtaDisplay {
       const lv_area_t bounds{x - 8 * u, top, x + 8 * u - 1, top + font->line_height - 1};
       lv_draw_label(layer, &dsc, &bounds);
     };
-    const int icon_y = y - 5 * u;
-    rectangle(x - 2 * u, icon_y - 2 * u, 4 * u, 4 * u, lv_color_hex(0x14384D));
-    auto stroke = [&](int ax, int ay, int bx, int by) {
-      lv_draw_line_dsc_t dsc;
-      lv_draw_line_dsc_init(&dsc);
-      dsc.p1.x = x + ax;
-      dsc.p1.y = icon_y + ay;
-      dsc.p2.x = x + bx;
-      dsc.p2.y = icon_y + by;
-      dsc.color = accent;
-      dsc.width = std::max(2, u / 4);
-      dsc.round_start = dsc.round_end = 1;
-      lv_draw_line(layer, &dsc);
-    };
-    if (ready) {
-      stroke(-u, 0, -u / 4, u * 3 / 4);
-      stroke(-u / 4, u * 3 / 4, u, -u * 3 / 4);
-    } else {
-      stroke(0, -u, 0, u / 3);
-      stroke(-u * 2 / 3, -u / 4, 0, u / 3);
-      stroke(u * 2 / 3, -u / 4, 0, u / 3);
-      stroke(-u, u, u, u);
-    }
     const auto *caption = self->caption_ ? self->caption_->get_lv_font() : LV_FONT_DEFAULT;
+    // Keep the square inside the round panel and above both the caption
+    // and the dirty area used for percentage updates. Pixels stay in flash.
+    const int side = self->icon_.header.w;
+    const int left = x - side / 2;
+    const int top = y - 9 * u;
+    if (side <= 6 * u && top + side <= y - 2 * u - caption->line_height / 2) {
+      lv_draw_image_dsc_t dsc;
+      lv_draw_image_dsc_init(&dsc);
+      dsc.src = &self->icon_;
+      const lv_area_t box{left, top, left + side - 1, top + side - 1};
+      lv_draw_image(layer, &dsc, &box);
+    }
     label(ready ? "Restarting" : "Updating", y - 2 * u, caption, lv_color_hex(0xBED1E6));
     label(self->text_, y + u / 2, self->value_->get_lv_font(), lv_color_hex(0xFFFFFF));
     const int width = 12 * u, height = std::max(5, u / 2);
@@ -207,6 +205,7 @@ class OtaDisplay {
   lvgl::LvglComponent *owner_;
   font::Font *value_;
   font::Font *caption_{nullptr};
+  lv_image_dsc_t icon_{};
   lv_obj_t *overlay_{nullptr};
   int cx_{}, cy_{}, unit_{}, percent_{-1};
 #ifdef USE_LVGL_BACKLIGHT_BLANK

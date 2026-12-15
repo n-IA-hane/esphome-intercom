@@ -2,12 +2,15 @@
 
 #include <cassert>
 #include <cstring>
+#include <fstream>
 #include <limits>
+#include <string>
 #include <vector>
 
 // The real LVGL flush callback renders strips into an RGB565 panel.
 static std::vector<uint16_t> panel;
 static unsigned flushed;
+static int first_row;
 
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *data) {
   auto *owner = static_cast<esphome::lvgl::LvglComponent *>(lv_display_get_user_data(display));
@@ -16,6 +19,7 @@ static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *data) {
     return;
   }
   const int width = lv_display_get_horizontal_resolution(display);
+  first_row = std::min(first_row, static_cast<int>(area->y1));
   const int count = lv_area_get_width(area);
   for (int y = area->y1; y <= area->y2; ++y) {
     std::memcpy(&panel[y * width + area->x1], data, 2 * count);
@@ -40,7 +44,11 @@ static void exercise(int width, int height) {
   esphome::lvgl::LvglComponent owner{display};
   lv_display_set_user_data(display, &owner);
   esphome::font::Font font;
-  esphome::lvgl_ota::OtaDisplay ota(&owner, &font);
+  const int side = width == 240 ? 64 : width == 360 ? 96 : 160;
+  std::vector<uint16_t> icon(side * side);
+  std::ifstream input(std::to_string(side) + ".rgb565", std::ios::binary);
+  assert(input.read(reinterpret_cast<char *>(icon.data()), 2 * side * side));
+  esphome::lvgl_ota::OtaDisplay ota(&owner, &font, reinterpret_cast<const uint8_t *>(icon.data()), side);
   ota.set_caption_font(&font);
   auto *layer = lv_display_get_layer_sys(display);
   const auto children = lv_obj_get_child_count(layer);
@@ -55,10 +63,23 @@ static void exercise(int width, int height) {
   assert(page == lv_display_get_screen_active(display) && panel != original);
   const auto zero = panel;
   const int unit = std::min({width, height, 600}) / 20;
+  const int left = width / 2 - side / 2;
+  const int top = height / 2 - 9 * unit;
+  assert(top + side <= height / 2 - 2 * unit - font.get_lv_font()->line_height / 2);
+  if (width == height) {
+    // The top corners are furthest away from the round panel center.
+    assert((side / 2) * (side / 2) + (9 * unit) * (9 * unit) < (width / 2) * (width / 2));
+  }
+  assert(std::count(icon.begin(), icon.end(), zero.front()) < side * side / 2);
+  for (int row = 0; row < side; ++row)
+    assert(std::equal(icon.begin() + row * side, icon.begin() + (row + 1) * side,
+                      zero.begin() + (top + row) * width + left));
   const int bar = (height / 2 + unit * 3 + 2) * width + width / 2;
   assert(zero[bar - 4 * unit] == zero[bar + 4 * unit]);
   flushed = 0;
+  first_row = height;
   ota.progress(50.7f);
+  assert(first_row >= top + side);
   assert(flushed && flushed < panel.size());
   assert(panel[bar - unit] != zero[bar - unit] && panel[bar + unit] == zero[bar + unit]);
   const auto half = panel;

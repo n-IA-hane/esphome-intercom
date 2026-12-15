@@ -4,5 +4,6 @@ external_components:
     components: [lvgl_ota]
 lvgl_ota:
   id: ota_display
+  icon_size: ${ 64 if (display_width | default(800) | int) <= 240 else 96 if (display_width | default(800) | int) <= 360 else 160 }
   value_font: ${ firmware_ota_value_font | default('font_title') }
   caption_font: ${ firmware_ota_caption_font | default('font_info') }
