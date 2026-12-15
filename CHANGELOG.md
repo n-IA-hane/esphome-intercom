@@ -18,7 +18,6 @@
   Send text or saved transcripts to registered phones with SIP MESSAGE.
 - Choose a local HA Media ringtone in the browser. Preserve settings made
   before the first account update, including when a previous value exists.
-  Based on [Al Tikhonau's contribution](https://github.com/n-IA-hane/esphome-intercom/pull/180).
 - Use the existing service device switch to enable a group. The editor
   keeps its setting and a disabled HA device blocks new calls.
 - Keep ordinary SIP ringing when a physical ESP phone lacks a line action.
@@ -26,8 +25,7 @@
 - Add examples for missing doorbell calls, a recorded visitor reply
   and a separate camera beside the account card.
 
-- Add optional two-way audio for live paging groups, based on
-  [James Talmage's contribution](https://github.com/n-IA-hane/esphome-intercom/pull/184).
+- Add optional two-way audio for live paging groups, with manual answer.
   Recipients answer individually. Only the caller hears their replies.
   Announcements and existing groups keep their one-way behavior.
 
@@ -44,8 +42,7 @@
 - Keep an incoming callback's popup and minimized call controls available when
   it becomes the calling leg and the user changes HA views. Normal outgoing
   calls continue to leave the incoming-call popup closed.
-- Add external contact sources, based on
-  [Omar Raad's contribution](https://github.com/n-IA-hane/esphome-intercom/pull/185).
+- Add external contact sources.
   Copy contacts one way from a CardDAV address
   book using the new **Address book**
   row on the integration page. Synced contacts name incoming callers by their
@@ -68,6 +65,16 @@
 - Make `add_contact` and `remove_contact` refuse to rewrite contacts that cannot
   be read. `set_contacts` and `clear_contacts` act on both the store and the
   subentries, Automation contacts included.
+
+### Fixes and thanks
+
+- A SIP phone can answer a call already ringing on its account after waking up
+  or changing ports. Thanks @nonnname for [#187](https://github.com/n-IA-hane/esphome-intercom/pull/187)
+  and for testing on a locked iPhone. See [mobile registration](docs/RINGING_POLICY.md#registration-changes-while-ringing).
+- Early card preferences survive the first account update. Thanks @alxtikhonov ([#180](https://github.com/n-IA-hane/esphome-intercom/pull/180)).
+- Two-way paging started with @jamestalmage ([#184](https://github.com/n-IA-hane/esphome-intercom/pull/184)).
+- Thanks @oraad for CardDAV address books ([#185](https://github.com/n-IA-hane/esphome-intercom/pull/185)).
+- Thanks @hruba202 for clearer Czech trunk and automation labels ([#188](https://github.com/n-IA-hane/esphome-intercom/pull/188)).
 
 ## 2026.12.0
 
