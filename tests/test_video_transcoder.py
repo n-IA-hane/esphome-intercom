@@ -868,10 +868,14 @@ class VideoTranscoderTests(unittest.IsolatedAsyncioTestCase):
             access_units = []
             deadline = loop.time() + 5.0
             while loop.time() < deadline and len(access_units) < (24 if restart_source else 8):
+                # Polling timeouts can cancel a read after recvfrom consumed the
+                # first keyframe fragment but before the task resumed.
                 try:
-                    raw, _addr = await asyncio.wait_for(loop.sock_recvfrom(output, 2048), 0.5)
+                    raw, _addr = await asyncio.wait_for(
+                        loop.sock_recvfrom(output, 2048), deadline - loop.time()
+                    )
                 except TimeoutError:
-                    continue
+                    break
                 packet = rtp.parse_packet(raw)
                 self.assertEqual(packet.payload_type, selected_output.payload_type)
                 packets += 1
