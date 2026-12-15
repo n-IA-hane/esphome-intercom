@@ -18,9 +18,28 @@ PROFILE = "yamls/full-experience/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-
 FIXTURE = ROOT / "tests/fixtures/lvgl_lz4"
 
 
+STATIC_STATES = ("loading", "listening", "thinking", "happy", "angry", "neutral",
+                 "error", "error_no_wifi", "error_no_ha", "timer_finished")
+
+
 def generate(directory, enabled):
     features = yaml_util.load_yaml(ROOT / PROFILE)["substitutions"]["firmware_features"]
-    config = device_config(directory, features, PROFILE, overrides={"lvgl_lz4_static": True} if enabled else {})
+    config = device_config(directory, features, PROFILE)
+    # Exercise optional static images alongside the real MJPEG avatar.
+    photos = ROOT / "assets/images/assistant/f_off"
+    images = [
+        {"id": f"fixture_{name}", "platform": "lvgl_lz4" if enabled else "file",
+         "file": str(photos / f"{name}.png"), "resize": "360x360",
+         "type": "RGB565", "transparency": "opaque"}
+        for name in STATIC_STATES
+    ]
+    extra = {"image": images}
+    if enabled:
+        extra["external_components"] = [
+            {"source": str(ROOT / "esphome/components"), "components": ["lvgl_lz4"]}
+        ]
+    with config.open("a") as out:
+        out.write("\n" + yaml.safe_dump(extra))
     subprocess.run([sys.executable, "-m", "esphome", "compile", "--only-generate", str(config)], check=True)
     return next((directory / ".esphome/build").glob("*/src"))
 
@@ -28,7 +47,7 @@ def generate(directory, enabled):
 def arrays(src):
     cpp = (src / "main.cpp").read_text()
     names = {symbol: (name, kind) for name, kind, symbol in re.findall(
-        r"new\((\w+)\) (image::Image|lvgl_lz4::StaticImage|lvgl_gif::GifAnimation)\((\w+),", cpp)}
+        r"new\((\w+)\) (image::Image|lvgl_lz4::StaticImage|lvgl_media::MediaClip)\((\w+),", cpp)}
     result = {}
     for symbol, values in re.findall(r"static constexpr uint8_t (\w+)\[\] PROGMEM = \{([^}]+)\};", cpp):
         if symbol in names:
@@ -44,15 +63,12 @@ def compare_sources(base, opt):
     for flag in ("LV_USE_LZ4", "LV_USE_LZ4_INTERNAL", "LV_BIN_DECODER_RAM_LOAD"):
         assert f"#define {flag} 1" in cfg
     original, candidate = arrays(base), arrays(opt)
-    # The idle avatar is now one compressed stream, independent of static LZ4.
-    animation = original.pop("idle_gif")
-    assert animation[0] == "lvgl_gif::GifAnimation" and animation[1]
-    assert candidate.pop("idle_gif") == animation
-    assert original.keys() == candidate.keys() == {
-        "assistant_gui_error", "assistant_gui_listening", "assistant_gui_thinking",
-        "assistant_gui_timer_finished", "assistant_gui_initializing", "error_no_wifi",
-        "error_no_ha", "mood_happy", "mood_neutral", "mood_angry",
-    }
+    clips = [name for name, (kind, _) in original.items() if kind == "lvgl_media::MediaClip"]
+    assert len(clips) == 11 and "idle_clip" in clips
+    for name in clips:
+        assert original[name][1].startswith(b"LJP1")
+        assert original.pop(name) == candidate.pop(name)
+    assert original.keys() == candidate.keys() == {f"fixture_{name}" for name in STATIC_STATES}
     stream = bytearray()
     for name, (kind, raw) in original.items():
         assert kind == "image::Image" and len(raw) == 360 * 360 * 2

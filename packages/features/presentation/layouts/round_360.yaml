@@ -82,68 +82,6 @@ font:
   id: font_page_counter
   size: 21
   glyphs: 0123456789/
-external_components: ${ [_ws3_lz4_provider] if _ws3_compress_static else [] }
-image:
-- platform: ${_ws3_static_platform}
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/error.png
-  id: assistant_gui_error
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: ${_ws3_static_platform}
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/listening.png
-  id: assistant_gui_listening
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: ${_ws3_static_platform}
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/thinking.png
-  id: assistant_gui_thinking
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: ${_ws3_static_platform}
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/timer_finished.png
-  id: assistant_gui_timer_finished
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: ${_ws3_static_platform}
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/loading.png
-  id: assistant_gui_initializing
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: ${_ws3_static_platform}
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/error_no_wifi.png
-  id: error_no_wifi
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: ${_ws3_static_platform}
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/error_no_ha.png
-  id: error_no_ha
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: ${_ws3_static_platform}
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/happy.png
-  id: mood_happy
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: ${_ws3_static_platform}
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/neutral.png
-  id: mood_neutral
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: ${_ws3_static_platform}
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/angry.png
-  id: mood_angry
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
 lvgl:
   displays:
   - s3_box_lcd
@@ -247,14 +185,9 @@ packages:
   avatar: !include
     file: ../round_avatar.yaml
     vars:
-      _avatar_size: 360x360
+      _avatar_side: 360
   phone_list_geometry: ${ _round_phone_list_geometry if 'voip' in firmware_features else {} }
 defaults:
-  _ws3_compress_static: ${ (lvgl_lz4_static | default(false) | string | lower) == 'true' }
-  _ws3_static_platform: ${ 'lvgl_lz4' if _ws3_compress_static else 'file' }
-  _ws3_lz4_provider:
-    source: ${ext_components_source}
-    components: [lvgl_lz4]
   _round_phone_list_geometry:
     phone_list_view:
     - id: !extend contacts_list_view
@@ -267,9 +200,14 @@ defaults:
     scrollable: false
     bg_color: 0
     widgets:
-    - image:
+    - clip_player:
+        id: loading_player
         align: CENTER
+        width: 360
+        height: 360
         src: assistant_gui_initializing
+        auto_start: false
+        lazy: true
   _round_page_idle_page:
   - id: idle_page
     scrollable: false
@@ -277,16 +215,17 @@ defaults:
     bg_color: 0
     on_swipe_up: ${_round_navigation_up}
     widgets:
-    - gif_player:
+    - clip_player:
         id: idle_anim
         align: CENTER
         width: 360
         height: 360
-        src: idle_gif
-        mode: ping_pong
-        end_delay: 2s
-        repeat_count: 1
+        src: idle_clip
         auto_start: false
+        lazy: true
+        mode: ${ 'loop' if ai_avatar in ['raven', 'n-IA-hane'] and idle_animation_file is undefined else 'ping_pong' }
+        end_delay: ${ '0ms' if ai_avatar in ['raven', 'n-IA-hane'] and idle_animation_file is undefined else '2s' }
+        repeat_count: 1
   _round_page_listening_page:
   - id: listening_page
     scrollable: false
@@ -294,9 +233,14 @@ defaults:
     bg_color: 16777215
     on_swipe_up: ${_round_navigation_up}
     widgets:
-    - image:
+    - clip_player:
+        id: listening_player
         align: CENTER
+        width: 360
+        height: 360
         src: assistant_gui_listening
+        auto_start: false
+        lazy: true
   _round_page_thinking_page:
   - id: thinking_page
     scrollable: false
@@ -304,9 +248,14 @@ defaults:
     bg_color: 16777215
     on_swipe_up: ${_round_navigation_up}
     widgets:
-    - image:
+    - clip_player:
+        id: thinking_player
         align: CENTER
+        width: 360
+        height: 360
         src: assistant_gui_thinking
+        auto_start: false
+        lazy: true
     - label:
         id: think_line_0
         align: TOP_MID
@@ -415,10 +364,14 @@ defaults:
     scrollbar_mode: 'off'
     on_swipe_up: ${_round_navigation_up}
     widgets:
-    - image:
+    - clip_player:
         id: mood_bg
         align: CENTER
+        width: 360
+        height: 360
         src: mood_neutral
+        auto_start: false
+        lazy: true
     - label:
         id: reply_line_0
         align: TOP_MID
@@ -534,9 +487,14 @@ defaults:
     bg_color: 0
     on_swipe_up: ${_round_navigation_up}
     widgets:
-    - image:
+    - clip_player:
+        id: error_player
         align: CENTER
+        width: 360
+        height: 360
         src: assistant_gui_error
+        auto_start: false
+        lazy: true
   _round_page_muted_page:
   - id: muted_page
     scrollable: false
@@ -550,9 +508,14 @@ defaults:
     on_swipe_down: ${_round_navigation_down}
     bg_color: 0
     widgets:
-    - image:
+    - clip_player:
+        id: error_no_ha_player
         align: CENTER
+        width: 360
+        height: 360
         src: error_no_ha
+        auto_start: false
+        lazy: true
   _round_page_no_wifi_page:
   - id: no_wifi_page
     on_swipe_up: ${_round_navigation_up}
@@ -560,9 +523,14 @@ defaults:
     on_swipe_down: ${_round_navigation_down}
     bg_color: 0
     widgets:
-    - image:
+    - clip_player:
+        id: error_no_wifi_player
         align: CENTER
+        width: 360
+        height: 360
         src: error_no_wifi
+        auto_start: false
+        lazy: true
   _round_page_settings_continuous_page: ${ _settings_page }
   _round_top_status:
   - label:
@@ -1080,9 +1048,14 @@ defaults:
   - id: timer_finished_page
     bg_color: 0
     widgets:
-    - image:
+    - clip_player:
+        id: timer_finished_player
         align: CENTER
+        width: 360
+        height: 360
         src: assistant_gui_timer_finished
+        auto_start: false
+        lazy: true
   _round_timer_overlay:
   - obj:
       id: timer_overlay

@@ -87,8 +87,8 @@ substitutions:
 
   assets_base: "https://github.com/n-IA-hane/esphome-intercom/raw/dev/"
 
-  # AI avatar folder (${assets_base}assets/images/assistant/<ai_avatar>/)
-  ai_avatar: default
+  # Animated avatars: raven or n-IA-hane. Existing avatar folders are supported.
+  ai_avatar: raven
 
   # Call layout proportions (relative to display_height)
   call_btn_size: "25%"

@@ -161,10 +161,10 @@ def device_config(directory: Path, features: list[str], profile_path: str = 'yam
         ('runtime_controller_components_source', Path(os.environ.get('RUNTIME_CONTROLLER_REPO', ROOT.parent / 'esphome-runtime-controller'))),
         ('esp_screenshot_components_source', Path(os.environ.get('ESP_SCREENSHOT_REPO', ROOT.parent / 'esphome-screenshot'))),
         ('esp_video_renderer_components_source', Path(os.environ.get('ESP_VIDEO_RENDERER_REPO', ROOT.parent / 'esphome-video-renderer'))),
-        ('lvgl_gif_components_source', Path(os.environ.get('LVGL_GIF_REPO', ROOT.parent / 'esphome-lvgl-gif'))),
+        ('lvgl_media_components_source', Path(os.environ.get('LVGL_MEDIA_REPO', ROOT.parent / 'esphome-lvgl-media'))),
         ('camera_components_source', Path(os.environ.get('ESP_VIDEO_CAMERA_REPO', ROOT.parent / 'esphome-esp-video-camera'))),
     ):
-        component_path = 'components' if key in ('camera_components_source', 'lvgl_gif_components_source') else 'esphome/components'
+        component_path = 'components' if key in ('camera_components_source', 'lvgl_media_components_source') else 'esphome/components'
         substitutions[key] = str(repository / component_path)
     directory.mkdir(parents=True, exist_ok=True)
     substitutions.update(overrides or {})

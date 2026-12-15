@@ -1,15 +1,6 @@
 # Loaded only by a presentation that actually owns avatar/pagination work.
 defaults:
-  _visibility_avatar_body: |-
-    if (id(display_visibility).is_visible(id(${_visibility_idle_widget_id})${ ".obj" if _visibility_gif else "" }) &&
-        id(current_mode) == 0 && !id(init_in_progress) &&
-        id(voice_assistant_phase) == ${voice_assist_idle_phase_id}) {
-      if (!id(ai_animation_loop).is_running()) id(ai_animation_loop).execute();
-    } else {
-      id(ai_animation_loop).stop();
-      ${ 'id(' ~ _visibility_idle_widget_id ~ ').stop();' if _visibility_gif else 'lv_animimg_delete(id(' ~ _visibility_idle_widget_id ~ '));' }
-    }
-
+  _visibility_avatar_body: id(sync_avatar).execute();
   _visibility_pager_body: |-
     if (id(display_visibility).is_visible(id(reply_line_0)) &&
         id(current_mode) == 0 && id(reply_total_pages) > 1 &&

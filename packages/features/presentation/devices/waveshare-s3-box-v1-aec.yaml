@@ -85,67 +85,6 @@ font:
   id: font_page_counter
   size: 14
   glyphs: 0123456789/
-image:
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/error.png
-  id: assistant_gui_error
-  resize: 360x360
-  type: RGB565
-  transparency: alpha_channel
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/listening.png
-  id: assistant_gui_listening
-  resize: 360x360
-  type: RGB565
-  transparency: alpha_channel
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/thinking.png
-  id: assistant_gui_thinking
-  resize: 360x360
-  type: RGB565
-  transparency: alpha_channel
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/timer_finished.png
-  id: assistant_gui_timer_finished
-  resize: 360x360
-  type: RGB565
-  transparency: alpha_channel
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/loading.png
-  id: assistant_gui_initializing
-  resize: 360x360
-  type: RGB565
-  transparency: alpha_channel
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/error_no_wifi.png
-  id: error_no_wifi
-  resize: 360x360
-  type: RGB565
-  transparency: alpha_channel
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/error_no_ha.png
-  id: error_no_ha
-  resize: 360x360
-  type: RGB565
-  transparency: alpha_channel
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/happy.png
-  id: mood_happy
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/neutral.png
-  id: mood_neutral
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/angry.png
-  id: mood_angry
-  resize: 360x360
-  type: RGB565
-  transparency: opaque
 lvgl:
   displays:
   - s3_box_lcd
@@ -197,15 +136,14 @@ script:
 - id: apply_media_artwork
   then:
   - lambda: !lambda |-
-      lv_img_set_src(id(mood_bg), id(mood_neutral));
-      lv_obj_invalidate(id(mood_bg));
+      id(mood_bg).set_src(id(mood_neutral));
 - id: !extend 'render_ui_state'
   then: ${ _v1_render_0 + _v1_render_1 + _v1_render_2 + (_v1_render_3 if _fw_voip else []) + _v1_render_4 }
 - id: !extend 'ui_tts_started'
   then:
   - lambda: !lambda |-
       std::string t = text;
-      esphome::image::Image *mood = id(mood_neutral);
+      auto *mood = id(mood_neutral);
       if (t.size() >= 3) {
         std::string prefix = t.substr(0, 3);
         if (prefix == ":-)") {
@@ -220,8 +158,12 @@ script:
           if (!t.empty() && t[0] == ' ') t = t.substr(1);
         }
       }
-      lv_img_set_src(id(mood_bg), mood);
+      if (id(mood_bg).get_src() != mood) id(mood_bg).set_src(mood);
       id(text_response).publish_state(t);
+      id(runtime_visual_source) = mood == id(mood_happy) ? 2 : mood == id(mood_angry) ? 3 : 1;
+      id(runtime_response_text_ready) = !t.empty();
+      // TTS can take over a visible Sendspin cover before the phase changes.
+      id(sync_avatar).execute();
   - script.stop: reply_pagination_timer
   - lambda: ${_round_display_hold}
   - if:
@@ -438,40 +380,56 @@ defaults:
   - id: initializing_page
     bg_color: 0
     widgets:
-    - image:
+    - clip_player:
+        id: loading_player
         align: CENTER
+        width: 360
+        height: 360
         src: assistant_gui_initializing
+        auto_start: false
+        lazy: true
   _v1_page_idle_page:
   - id: idle_page
     bg_color: 0
     on_swipe_up: ${ _v1_gesture_52 if _fw_voip else [] }
     widgets:
-    - gif_player:
+    - clip_player:
         id: idle_anim
         align: CENTER
         width: 360
         height: 360
-        src: idle_gif
-        mode: ping_pong
-        end_delay: 2s
-        repeat_count: 1
+        src: idle_clip
         auto_start: false
+        lazy: true
+        mode: ${ 'loop' if ai_avatar in ['raven', 'n-IA-hane'] and idle_animation_file is undefined else 'ping_pong' }
+        end_delay: ${ '0ms' if ai_avatar in ['raven', 'n-IA-hane'] and idle_animation_file is undefined else '2s' }
+        repeat_count: 1
   _v1_page_listening_page:
   - id: listening_page
     bg_color: 16777215
     on_swipe_up: ${ _v1_gesture_53 if _fw_voip else [] }
     widgets:
-    - image:
+    - clip_player:
+        id: listening_player
         align: CENTER
+        width: 360
+        height: 360
         src: assistant_gui_listening
+        auto_start: false
+        lazy: true
   _v1_page_thinking_page:
   - id: thinking_page
     bg_color: 16777215
     on_swipe_up: ${ _v1_gesture_54 if _fw_voip else [] }
     widgets:
-    - image:
+    - clip_player:
+        id: thinking_player
         align: CENTER
+        width: 360
+        height: 360
         src: assistant_gui_thinking
+        auto_start: false
+        lazy: true
     - label:
         id: think_line_0
         align: TOP_MID
@@ -578,10 +536,14 @@ defaults:
     scrollbar_mode: 'off'
     on_swipe_up: ${ _v1_gesture_55 if _fw_voip else [] }
     widgets:
-    - image:
+    - clip_player:
         id: mood_bg
         align: CENTER
+        width: 360
+        height: 360
         src: mood_neutral
+        auto_start: false
+        lazy: true
     - label:
         id: reply_line_0
         align: TOP_MID
@@ -695,9 +657,14 @@ defaults:
     bg_color: 0
     on_swipe_up: ${ _v1_gesture_56 if _fw_voip else [] }
     widgets:
-    - image:
+    - clip_player:
+        id: error_player
         align: CENTER
+        width: 360
+        height: 360
         src: assistant_gui_error
+        auto_start: false
+        lazy: true
   _v1_page_muted_page:
   - id: muted_page
     bg_color: 0
@@ -706,23 +673,38 @@ defaults:
   - id: timer_finished_page
     bg_color: 0
     widgets:
-    - image:
+    - clip_player:
+        id: timer_finished_player
         align: CENTER
+        width: 360
+        height: 360
         src: assistant_gui_timer_finished
+        auto_start: false
+        lazy: true
   _v1_page_no_ha_page:
   - id: no_ha_page
     bg_color: 0
     widgets:
-    - image:
+    - clip_player:
+        id: error_no_ha_player
         align: CENTER
+        width: 360
+        height: 360
         src: error_no_ha
+        auto_start: false
+        lazy: true
   _v1_page_no_wifi_page:
   - id: no_wifi_page
     bg_color: 0
     widgets:
-    - image:
+    - clip_player:
+        id: error_no_wifi_player
         align: CENTER
+        width: 360
+        height: 360
         src: error_no_wifi
+        auto_start: false
+        lazy: true
   _v1_page_call_idle_page:
   - id: call_idle_page
     scrollable: false
@@ -1437,15 +1419,8 @@ defaults:
           lv_disp_load_scr(target);
         }
       }
-      // The VA idle animation is stopped before page switches. Start the
-      // idle animation loop immediately when VA idle becomes the visible
-      // page, instead of waiting for the template binary_sensor refresh.
       id(display_visibility).reconcile();
-      if (target == id(idle_page)->obj && id(display_visibility).is_visible(id(idle_anim).obj)) {
-        if (!id(ai_animation_loop).is_running()) id(ai_animation_loop).execute();
-      } else if (id(ai_animation_loop).is_running()) {
-        id(ai_animation_loop).stop();
-      }
+      id(sync_avatar).execute();
       // Always consume the hint, even if no page change happened.
       id(nav_anim) = 0;
       id(nav_anim_ms) = 0;
@@ -1513,7 +1488,7 @@ packages:
   avatar: !include
     file: ../round_avatar.yaml
     vars:
-      _avatar_size: 360x360
+      _avatar_side: 360
   status_labels: !include ../round_status.yaml
   round_text: !include
     file: ${ '../round_text.yaml' if _fw_voice else '../../shared/absent.yaml' }
@@ -1534,9 +1509,7 @@ packages:
     file: ../visibility.yaml
     vars:
       _visibility_has_avatar: true
-      _visibility_gif: true
       _visibility_has_pagination: true
-      _visibility_idle_widget_id: idle_anim
       _visibility_extra_code: ${ 'id(update_voicemail_status).execute();' if _fw_voip and 'mwi' in firmware_features else '' }
   phase: !include '../phase.yaml'
   battery_saver_widget: ${ _legacy_saver.package if _fw_battery_saver else {} }

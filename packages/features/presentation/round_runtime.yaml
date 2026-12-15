@@ -130,7 +130,7 @@ script:
   then:
   - lambda: |-
       std::string t = text;
-      esphome::image::Image *mood = id(mood_neutral);
+      auto *mood = id(mood_neutral);
       if (t.size() >= 3) {
         std::string prefix = t.substr(0, 3);
         if (prefix == ":-)") {
@@ -145,11 +145,13 @@ script:
           if (!t.empty() && t[0] == ' ') t = t.substr(1);
         }
       }
-      lv_img_set_src(id(mood_bg), mood);
+      if (id(mood_bg).get_src() != mood) id(mood_bg).set_src(mood);
       id(text_response).publish_state(t);
       id(runtime_visual_source) = mood == id(mood_happy) ? 2 :
                                   mood == id(mood_angry) ? 3 : 1;
       id(runtime_response_text_ready) = !t.empty();
+      // TTS can take over a visible Sendspin cover before the phase changes.
+      id(sync_avatar).execute();
   - script.stop: reply_pagination_timer
   - lambda: ${_round_display_hold}
   - if:
@@ -197,7 +199,6 @@ packages:
     file: visibility.yaml
     vars:
       _visibility_has_avatar: true
-      _visibility_gif: true
       _visibility_has_pagination: true
       _visibility_extra_code: ${ 'id(update_voicemail_status).execute();' if _round_has_phone and 'mwi' in firmware_features else '' }
   phone_presentation: !include
@@ -318,15 +319,8 @@ defaults:
           lv_disp_load_scr(target);
         }
       }
-      // The VA idle animation is stopped before page switches. Start the
-      // idle animation loop immediately when VA idle becomes the visible
-      // page, instead of waiting for the template binary_sensor refresh.
       id(display_visibility).reconcile();
-      if (target == id(idle_page)->obj && id(display_visibility).is_visible(id(idle_anim).obj)) {
-        if (!id(ai_animation_loop).is_running()) id(ai_animation_loop).execute();
-      } else if (id(ai_animation_loop).is_running()) {
-        id(ai_animation_loop).stop();
-      }
+      id(sync_avatar).execute();
       // Always consume the hint, even if no page change happened.
       id(nav_anim) = 0;
       id(nav_anim_ms) = 0;

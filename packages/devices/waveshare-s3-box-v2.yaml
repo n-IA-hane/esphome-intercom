@@ -38,7 +38,7 @@ substitutions:
   audio_stack_components_source: github://n-IA-hane/esphome-audio-stack@dev
   runtime_controller_components_source: github://n-IA-hane/esphome-runtime-controller@dev
   assets_base: https://github.com/n-IA-hane/esphome-intercom/raw/dev/
-  ai_avatar: f_off
+  ai_avatar: raven
   settings_row_width: '255'
   settings_wide_width: '285'
   settings_mid_width: '255'

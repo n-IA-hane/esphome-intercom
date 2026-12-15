@@ -118,8 +118,8 @@ substitutions:
   display_width: "1280"
   display_height: "800"
 
-  # AI avatar folder (${assets_base}assets/images/assistant/<ai_avatar>/)
-  ai_avatar: f_off
+  # Animated avatars: raven or n-IA-hane. Existing avatar folders are supported.
+  ai_avatar: raven
   sendspin_artwork_resize: 400x400
 
   # P4 uses ES7210 hardware gain plus this post-AFE user trim for capture level.

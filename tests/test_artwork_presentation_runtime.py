@@ -1,7 +1,7 @@
 """Execute composed display/content lambdas with native media-state transitions.
 
-Only LVGL images, text publication and unrelated lighting/pagination actions are
-stubbed. The phase projection, TTS content, image callbacks and artwork writer
+Only the clip player and LVGL widgets, text publication and unrelated device
+actions are stubbed. The phase projection, TTS content, image callbacks and artwork writer
 come from each shipped profile through ESPHome's real package composition.
 """
 
@@ -69,16 +69,43 @@ enum MediaPlayerState { MEDIA_PLAYER_STATE_IDLE, MEDIA_PLAYER_STATE_PLAYING,
                        MEDIA_PLAYER_STATE_PAUSED, MEDIA_PLAYER_STATE_ANNOUNCING };
 }
 using esphome::image::Image;
-// Static LVGL images and Sendspin artwork share only the Image base class.
-struct StaticImage : Image {} neutral{{1}}, happy{{2}}, angry{{3}};
+// Clips and Sendspin images have different types. A lazy player does not
+// paint a selected clip until play() and relinquishes its canvas on stop().
+struct MediaClip {} neutral, happy, angry;
 struct ArtworkImageView : Image {} cover{{4}};
-StaticImage *mood_neutral=&neutral, *mood_happy=&happy, *mood_angry=&angry;
+MediaClip *mood_neutral=&neutral, *mood_happy=&happy, *mood_angry=&angry;
 ArtworkImageView *sendspin_cover_art=&cover;
-struct Widget { Image *source=&neutral; int invalidations=0; } background;
-Widget *mood_bg=&background;
-void lv_img_set_src(Widget *target, Image *source) { target->source=source; }
-Image *lv_img_get_src(Widget *target) { return target->source; }
+struct Widget { const void *source=nullptr; int invalidations=0; } background{&neutral};
+void lv_image_set_src(Widget *target, Image *source) { target->source=source; }
 void lv_obj_invalidate(Widget *target) { ++target->invalidations; }
+namespace esphome::lvgl_media {
+struct ClipPlayer {
+  Widget *obj=nullptr;
+  const MediaClip *src=&neutral;
+  bool playing=false;
+  operator ClipPlayer *() { return this; }
+  const MediaClip *get_src() const { return src; }
+  void set_src(const MediaClip *clip) { src=clip; if (playing) obj->source=src; }
+  bool is_playing() const { return playing; }
+  void play() { playing=true; obj->source=src; }
+  void pause() { playing=false; }
+  void stop() { pause(); if (obj) obj->source=nullptr; }
+};
+}
+using esphome::lvgl_media::ClipPlayer;
+ClipPlayer mood_bg{&background,&neutral,true}, idle_anim, loading_player, error_player,
+  error_no_wifi_player, error_no_ha_player, timer_finished_player, listening_player, thinking_player;
+struct Visibility {
+  Widget *visible=&background;
+  bool is_visible(Widget *obj) const { return obj && obj==visible; }
+} display_visibility;
+bool panel_on=true;
+struct Light { struct Values { bool is_on() const { return panel_on; } } current_values; } backlight, display_backlight;
+struct Phone { bool is_active() const { return false; } } phone;
+struct Loop { bool is_running() const { return false; } void stop() {} void execute() {} } ai_animation_loop;
+bool g_ota_in_progress=false, init_in_progress=false;
+std::string runtime_rendered_page;
+struct Sync { void execute(); } sync_avatar;
 struct Sensor { std::string state; void publish_state(const std::string &text) { state=text; } } text_response, text_request;
 struct Switch { bool state=false; } mute, battery_saver;
 struct Player { media_player::MediaPlayerState state=media_player::MEDIA_PLAYER_STATE_IDLE; } speaker_media_player;
@@ -91,6 +118,7 @@ struct BacklightTimer { void execute() {} void stop() {} } backlight_timer;
 struct BacklightOutput { void set_level(float) {} } backlight_pwm;
 """
     source += constants
+    source += "\nvoid Sync::execute() {\n" + scripts["sync_avatar"]["then"][0]["lambda"] + "\n}\n"
     source += "\nvoid apply_artwork_impl() {\n" + _actions(scripts["apply_media_artwork"]["then"]) + "\n}\n"
     source += "void project() {\n" + scripts["runtime_project_ui_phase"]["then"][0]["lambda"] + "\n}\n"
     # The first action is the production text/avatar selection on all renderers.
@@ -201,6 +229,35 @@ int main(int argc, char **argv) {
     for (unsigned n=0; n<100; ++n) project();
     assert(background.source==&neutral && runtime_visual_source==1);
     assert(background.invalidations==before);
+  } else if (scenario=="visibility_and_power") {
+    Widget listening, thinking;
+    listening_player.obj=&listening;
+    thinking_player.obj=&thinking;
+    display_visibility.visible=&listening;
+    sync_avatar.execute();
+    assert(!mood_bg.is_playing() && !background.source);
+    assert(listening_player.is_playing() && !thinking_player.is_playing());
+    display_visibility.visible=&thinking;
+    sync_avatar.execute();
+    assert(!listening_player.is_playing() && !listening.source && thinking_player.is_playing());
+    panel_on=false;
+    sync_avatar.execute();
+    assert(!thinking_player.is_playing() && !thinking.source);
+    panel_on=true;
+    sync_avatar.execute();
+    assert(thinking_player.is_playing());
+    g_ota_in_progress=true;
+    sync_avatar.execute();
+    assert(!thinking_player.is_playing() && !thinking.source);
+    g_ota_in_progress=false;
+    display_visibility.visible=nullptr;
+    sync_avatar.execute();
+    assert(!thinking_player.is_playing() && !listening_player.is_playing());
+    display_visibility.visible=&background;
+    tts_start(":-( Try again");
+    assert(mood_bg.is_playing() && background.source==&angry && runtime_visual_source==3);
+    tts_start(":-| That's fine");
+    assert(background.source==&neutral && runtime_visual_source==1);
   } else if (scenario=="other_owner_callbacks") {
     tts_start(":-) Response text");
     for (int owner : {ui_state_va_listening, ui_state_va_thinking, ui_state_va_replying,
@@ -229,7 +286,7 @@ int main(int argc, char **argv) {
 @pytest.mark.parametrize("scenario", [
     "direct_tts", "assist_pipeline_first", "assist_audio_first", "pending_tts_text",
     "cover_cleared_during_assist", "paused_and_idle", "other_owner_callbacks",
-    "replacement_cover", "stable_idle_projection",
+    "replacement_cover", "stable_idle_projection", "visibility_and_power",
 ])
 def test_artwork_respects_committed_content_owner(artwork_binary: Path, scenario):
     subprocess.run([str(artwork_binary), scenario], check=True, capture_output=True, text=True)

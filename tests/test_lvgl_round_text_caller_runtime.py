@@ -50,9 +50,12 @@ def test_actual_tts_route_preserves_previous_page_on_allocation_failure(round_te
 #undef main
 #include <functional>
 #define id(name) name
-#undef lv_img_set_src
-namespace esphome::image {{ struct Image {{}}; }}
-static void lv_img_set_src(void *, esphome::image::Image *) {{}}
+struct MediaClip {{}};
+struct ClipPlayer {{
+ const MediaClip *source;
+ const MediaClip *get_src() const {{return source;}}
+ void set_src(const MediaClip *clip) {{source=clip;}}
+}};
 struct CallerAdapter {{
  RoundText &core; const lv_font_t *font;
  void bind_reply(lv_obj_t *const *rows, lv_obj_t *counter) {{ core.bind_reply(rows,counter); }}
@@ -87,8 +90,11 @@ int main() {{
    void perform() {{}}
  }};
  [[maybe_unused]] Power battery_saver,backlight_timer,backlight;
- esphome::image::Image neutral,happy,angry,background;
- auto *mood_neutral=&neutral,*mood_happy=&happy,*mood_angry=&angry,*mood_bg=&background;
+ MediaClip neutral,happy,angry;
+ ClipPlayer mood_bg{{&neutral}};
+ struct Sync {{ void execute() {{}} }} sync_avatar;
+ (void)sync_avatar;
+ auto *mood_neutral=&neutral,*mood_happy=&happy,*mood_angry=&angry;
  Sensor text_response;
  text_response.callback=[&](const std::string &x) {{{callback}}};
  auto show_page=[&]() {{{render}}};

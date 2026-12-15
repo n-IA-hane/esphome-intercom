@@ -131,27 +131,44 @@ def test_all_maintained_display_families_bind_visibility(profile, tmp_path):
     if "voip-only" in profile:
         assert "runtime_controller" not in value
     change = str(value["lvgl_visibility"]["on_change"])
-    if "voip-only" in profile or "waveshare-p4" in profile:
-        assert "lvgl_gif" not in value
-        if "full-experience" in profile:
-            assert "lv_animimg_delete(id(idle_animation))" in change
+    assert "lvgl_gif" not in value
+    if "voip-only" in profile:
+        assert "lvgl_media" not in value
         return
 
-    size = 240 if "spotpear" in profile else 360
-    animation, = value["lvgl_gif"]
-    assert animation["resize"] == f"{size}x{size}"
-    assert "frames" not in animation and "frame_duration" not in animation
-    assert Path(animation["file"]).name == "idle.webp"
-    assert not any(str(item.get("id", "")).startswith("idle_") for item in value["image"])
-    idle = next(page for page in value["lvgl"]["pages"] if page["id"] == "idle_page")
-    player = idle["widgets"][0]["gif_player"]
-    assert player["src"] == animation["id"]
-    assert player["mode"] == "ping_pong"
-    assert player["repeat_count"] == 1
-    assert player["end_delay"] == "2s"
-    assert player["auto_start"] is False
-    assert "is_visible(id(idle_anim).obj)" in change
-    assert "id(idle_anim).stop();" in change
+    size = 240 if "spotpear" in profile else 400 if "waveshare-p4" in profile else 360
+    clips = value["lvgl_media"]
+    assert len(clips) == 11
+    assert {Path(item["preencoded"]).stem for item in clips} == {
+        "idle", "listening", "thinking", "happy", "angry", "neutral",
+        "error", "error_no_wifi", "error_no_ha", "loading", "timer_finished",
+    }
+    for clip in clips:
+        assert clip["encoding"] == "mjpeg"
+        assert Path(clip["preencoded"]).parent == ROOT / "assets/images/assistant/raven" / str(size)
+    assert "id(sync_avatar).execute()" in change
+    sync = next(script for script in value["script"] if script["id"] == "sync_avatar")
+    code = str(sync["then"])
+    assert "is_visible(id(idle_anim).obj)" in code
+    assert "id(idle_anim).stop();" in code
+    assert "current_values.is_on()" in code
+    assert "is_playing()" in code
+
+    def players(obj):
+        if isinstance(obj, dict):
+            if "clip_player" in obj:
+                yield obj["clip_player"]
+            for val in obj.values():
+                yield from players(val)
+        elif isinstance(obj, list):
+            for val in obj:
+                yield from players(val)
+
+    widgets = list(players(value["lvgl"]["pages"]))
+    idle, = [w for w in widgets if w["id"] == "idle_anim"]
+    assert idle["src"] == "idle_clip" and idle["mode"] == "loop"
+    assert idle["repeat_count"] == 1
+    assert all(w["lazy"] and not w["auto_start"] for w in widgets)
 
 
 @pytest.mark.parametrize("avatar", ["default", "f_off", "starfleet"])

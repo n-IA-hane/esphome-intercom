@@ -34,7 +34,7 @@ These assets retain Apache License 2.0; see `licenses/APACHE-2.0.txt`.
 
 ## Optional LVGL LZ4 decoder
 
-The WS3 `lvgl_lz4_static` option enables the
+The optional `lvgl_lz4` static image platform enables the
 [LZ4 decoder bundled with LVGL 9.6.0](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/src/libs/lz4/lz4.c).
 Its notice follows.
 

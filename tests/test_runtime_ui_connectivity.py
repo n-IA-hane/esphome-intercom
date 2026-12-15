@@ -119,13 +119,14 @@ struct RuntimeNetworkObservers {
  }
 } observer;
 auto &g_ha_api_clients=observer.api_clients_;
-int neutral=1;
-struct Widget { const void *source=nullptr; } background;
-Widget *mood_bg=&background;
-int *mood_neutral=&neutral;
-void lv_img_set_src(Widget *target, const void *source) { target->source=source; }
-const void *lv_img_get_src(Widget *target) { return target->source; }
-void lv_obj_invalidate(Widget *) {}
+struct MediaClip {} neutral;
+MediaClip *mood_neutral=&neutral;
+struct ClipPlayer {
+  const MediaClip *source=nullptr;
+  const MediaClip *get_src() const { return source; }
+  void set_src(const MediaClip *value) { source=value; }
+} mood_bg;
+Script sync_avatar;
 """
     source += source_event_body()
     source += constants
@@ -160,7 +161,7 @@ int main(int argc, char **argv) {
     assert(voice_assistant_phase==voice_assist_replying_phase_id);
     ui_state=ui_state_idle; runtime_response_text_ready=true; project();
     assert(voice_assistant_phase==voice_assist_idle_phase_id);
-    assert(!runtime_response_text_ready && background.source==mood_neutral);
+    assert(!runtime_response_text_ready && mood_bg.get_src()==mood_neutral);
     ui_state=ui_state_no_va; project();
     assert(voice_assistant_phase==voice_assist_not_ready_phase_id);
     ui_state=ui_state_va_listening; current_mode=1; project();

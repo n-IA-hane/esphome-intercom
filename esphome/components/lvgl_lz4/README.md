@@ -1,20 +1,27 @@
 # Optional static images for the 360-pixel display
 
-The default configuration uses ESPHome's file images. To enable lossless
-compression of the ten static assistant, error and mood pictures, set this
-substitution in the device YAML and regenerate with ESPHome 2026.12 and
-LVGL 9.6.0.
+For custom static LVGL widgets, select the image platform explicitly.
+The built-in assistant themes now use LVGL Media. The old
+`lvgl_lz4_static` substitution no longer changes their encoding.
 
 ```yaml
-substitutions:
-  lvgl_lz4_static: true
+external_components:
+  - source: github://n-IA-hane/esphome-intercom@dev
+    components: [lvgl_lz4]
+
+image:
+  - platform: lvgl_lz4
+    id: photo
+    file: photo.png
+    type: RGB565
+    resize: 360x360
+    transparency: opaque
 ```
 
 The build host needs a shared `liblz4` with the high-compression API. Each
 PNG is resized and converted with ESPHome's RGB565 encoder. Code generation
-checks that the LZ4 block decodes byte for byte before embedding it. The
-eight idle animation frames and Sendspin cover art keep their usual paths.
-Set the substitution to `false` or remove it to return to the default.
+checks that the LZ4 block decodes byte for byte before embedding it. Select
+`platform: file` to use ESPHome's uncompressed file image.
 
 Use these images only through LVGL widgets. The wrapper provides a compressed
 LVGL descriptor and leaves ESPHome's raw pixel plane empty. Direct pixel
@@ -34,5 +41,5 @@ continuity on the board before adopting this option.
 
 For the host comparison, set `LVGL_HOST_SOURCE` to the managed LVGL 9.6.0
 source directory and run `python -m pytest -q tests/test_lvgl_lz4.py`.
-The test generates the public WS3 configuration twice and uses LVGL's own
+The test generates the WS3 configuration with ten extra static fixtures twice and uses LVGL's own
 decoder to compare each static image with ESPHome's ordinary pixel data.

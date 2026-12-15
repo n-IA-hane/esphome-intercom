@@ -7,3 +7,6 @@ tests/fixtures/contacts/*.vcf -text whitespace=cr-at-eol
 tests/fixtures/contacts/*.csv -text whitespace=cr-at-eol
 # The folded phone number includes a literal space before the CRLF.
 tests/fixtures/contacts/v3_folded_qp.vcf -whitespace
+
+# Indexed JPEG streams are binary firmware assets.
+*.ljp binary

@@ -29,9 +29,9 @@ P4_VOIP_YAML_ROOT = ROOT / "yamls/voip-only/single-bus"
 URLS = {url: path for url, path in REPOS.values()}
 CAMERA_URLS = (CAMERA_URL, LEGACY_CAMERA_URL)
 URLS[LEGACY_CAMERA_URL] = CAMERA_ROOT
-GIF_URL = "github://" + SOURCE_RESOLVER["REPOSITORIES"]["esphome-lvgl-gif"]
-URLS[GIF_URL] = Path(os.environ.get("LVGL_GIF_REPO", ROOT.parent / "esphome-lvgl-gif")).resolve()
-ROOT_COMPONENT_URLS = (*CAMERA_URLS, GIF_URL)
+MEDIA_URL = "github://" + SOURCE_RESOLVER["REPOSITORIES"]["esphome-lvgl-media"]
+URLS[MEDIA_URL] = Path(os.environ.get("LVGL_MEDIA_REPO", ROOT.parent / "esphome-lvgl-media")).resolve()
+ROOT_COMPONENT_URLS = (*CAMERA_URLS, MEDIA_URL)
 OWNED_URLS = tuple(url for url in URLS if url != LEGACY_CAMERA_URL)
 EXACT_SOURCES = {}
 

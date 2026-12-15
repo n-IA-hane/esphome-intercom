@@ -78,67 +78,6 @@ font:
   id: font_page_counter
   size: 14
   glyphs: 0123456789/
-image:
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/error.png
-  id: assistant_gui_error
-  resize: 240x240
-  type: RGB565
-  transparency: alpha_channel
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/listening.png
-  id: assistant_gui_listening
-  resize: 240x240
-  type: RGB565
-  transparency: alpha_channel
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/thinking.png
-  id: assistant_gui_thinking
-  resize: 240x240
-  type: RGB565
-  transparency: alpha_channel
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/timer_finished.png
-  id: assistant_gui_timer_finished
-  resize: 240x240
-  type: RGB565
-  transparency: alpha_channel
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/loading.png
-  id: assistant_gui_initializing
-  resize: 240x240
-  type: RGB565
-  transparency: alpha_channel
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/error_no_wifi.png
-  id: error_no_wifi
-  resize: 240x240
-  type: RGB565
-  transparency: alpha_channel
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/error_no_ha.png
-  id: error_no_ha
-  resize: 240x240
-  type: RGB565
-  transparency: alpha_channel
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/happy.png
-  id: mood_happy
-  resize: 240x240
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/neutral.png
-  id: mood_neutral
-  resize: 240x240
-  type: RGB565
-  transparency: opaque
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/angry.png
-  id: mood_angry
-  resize: 240x240
-  type: RGB565
-  transparency: opaque
 lvgl:
   displays:
   - s3_box_lcd
@@ -237,7 +176,7 @@ packages:
   avatar: !include
     file: ../round_avatar.yaml
     vars:
-      _avatar_size: 240x240
+      _avatar_side: 240
   phone_list_geometry: ${ _round_phone_list_geometry if 'voip' in firmware_features else {} }
 defaults:
   _round_phone_list_geometry:
@@ -252,9 +191,14 @@ defaults:
     scrollable: false
     bg_color: 0
     widgets:
-    - image:
+    - clip_player:
+        id: loading_player
         align: CENTER
+        width: 240
+        height: 240
         src: assistant_gui_initializing
+        auto_start: false
+        lazy: true
   _round_page_idle_page:
   - id: idle_page
     scrollable: false
@@ -262,16 +206,17 @@ defaults:
     bg_color: 0
     on_swipe_up: ${_round_navigation_up}
     widgets:
-    - gif_player:
+    - clip_player:
         id: idle_anim
         align: CENTER
         width: 240
         height: 240
-        src: idle_gif
-        mode: ping_pong
-        end_delay: 2s
-        repeat_count: 1
+        src: idle_clip
         auto_start: false
+        lazy: true
+        mode: ${ 'loop' if ai_avatar in ['raven', 'n-IA-hane'] and idle_animation_file is undefined else 'ping_pong' }
+        end_delay: ${ '0ms' if ai_avatar in ['raven', 'n-IA-hane'] and idle_animation_file is undefined else '2s' }
+        repeat_count: 1
   _round_page_listening_page:
   - id: listening_page
     scrollable: false
@@ -279,9 +224,14 @@ defaults:
     bg_color: 16777215
     on_swipe_up: ${_round_navigation_up}
     widgets:
-    - image:
+    - clip_player:
+        id: listening_player
         align: CENTER
+        width: 240
+        height: 240
         src: assistant_gui_listening
+        auto_start: false
+        lazy: true
   _round_page_thinking_page:
   - id: thinking_page
     scrollable: false
@@ -289,9 +239,14 @@ defaults:
     bg_color: 16777215
     on_swipe_up: ${_round_navigation_up}
     widgets:
-    - image:
+    - clip_player:
+        id: thinking_player
         align: CENTER
+        width: 240
+        height: 240
         src: assistant_gui_thinking
+        auto_start: false
+        lazy: true
     - label:
         id: think_line_0
         align: TOP_MID
@@ -400,10 +355,14 @@ defaults:
     scrollbar_mode: 'off'
     on_swipe_up: ${_round_navigation_up}
     widgets:
-    - image:
+    - clip_player:
         id: mood_bg
         align: CENTER
+        width: 240
+        height: 240
         src: mood_neutral
+        auto_start: false
+        lazy: true
     - label:
         id: reply_line_0
         align: TOP_MID
@@ -519,9 +478,14 @@ defaults:
     bg_color: 0
     on_swipe_up: ${_round_navigation_up}
     widgets:
-    - image:
+    - clip_player:
+        id: error_player
         align: CENTER
+        width: 240
+        height: 240
         src: assistant_gui_error
+        auto_start: false
+        lazy: true
   _round_page_muted_page:
   - id: muted_page
     scrollable: false
@@ -535,9 +499,14 @@ defaults:
     on_swipe_down: ${_round_navigation_down}
     bg_color: 0
     widgets:
-    - image:
+    - clip_player:
+        id: error_no_ha_player
         align: CENTER
+        width: 240
+        height: 240
         src: error_no_ha
+        auto_start: false
+        lazy: true
   _round_page_no_wifi_page:
   - id: no_wifi_page
     on_swipe_up: ${_round_navigation_up}
@@ -545,9 +514,14 @@ defaults:
     on_swipe_down: ${_round_navigation_down}
     bg_color: 0
     widgets:
-    - image:
+    - clip_player:
+        id: error_no_wifi_player
         align: CENTER
+        width: 240
+        height: 240
         src: error_no_wifi
+        auto_start: false
+        lazy: true
   _round_page_settings_continuous_page: ${ _settings_page }
   _round_top_status:
   - label:
@@ -1043,9 +1017,14 @@ defaults:
   - id: timer_finished_page
     bg_color: 0
     widgets:
-    - image:
+    - clip_player:
+        id: timer_finished_player
         align: CENTER
+        width: 240
+        height: 240
         src: assistant_gui_timer_finished
+        auto_start: false
+        lazy: true
   _round_timer_overlay:
   - obj:
       id: timer_overlay

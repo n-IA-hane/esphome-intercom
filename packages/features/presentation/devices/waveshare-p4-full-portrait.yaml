@@ -101,175 +101,6 @@ font:
   - 󰙾
   - 󰙿
   - 󰼷
-image:
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/listening.png
-  id: img_listening
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/thinking.png
-  id: img_thinking
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/error.png
-  id: img_error
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/happy.png
-  id: mood_happy
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/neutral.png
-  id: mood_neutral
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/angry.png
-  id: mood_angry
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/error_no_wifi.png
-  id: error_no_wifi
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/error_no_ha.png
-  id: error_no_ha
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_00.png
-  id: idle_00
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_01.png
-  id: idle_01
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_02.png
-  id: idle_02
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_03.png
-  id: idle_03
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_04.png
-  id: idle_04
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_05.png
-  id: idle_05
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_06.png
-  id: idle_06
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_07.png
-  id: idle_07
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_08.png
-  id: idle_08
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_09.png
-  id: idle_09
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_10.png
-  id: idle_10
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_11.png
-  id: idle_11
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_12.png
-  id: idle_12
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_13.png
-  id: idle_13
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_14.png
-  id: idle_14
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_15.png
-  id: idle_15
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_16.png
-  id: idle_16
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_17.png
-  id: idle_17
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_18.png
-  id: idle_18
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
-- platform: file
-  file: ${assets_base}assets/images/assistant/${ai_avatar}/idle_19.png
-  id: idle_19
-  resize: 400x400
-  type: RGB565
-  byte_order: little_endian
 lvgl:
   displays:
   - main_display
@@ -391,6 +222,10 @@ esphome:
       (_p4_boot_m100_5) + (_p4_boot_m100_6 if _fw_wake_word else []) + (_p4_boot_m100_7) + (_p4_boot_m100_8 if _fw_wake_word
       else []) }
 packages:
+  avatar: !include
+    file: ../round_avatar.yaml
+    vars:
+      _avatar_side: 400
   in_call_keypad: !include
     file: ${ '../in_call_keypad.yaml' if _fw_voip else '../../shared/absent.yaml' }
     vars:
@@ -411,7 +246,6 @@ packages:
     vars:
       _visibility_has_avatar: true
       _visibility_has_pagination: false
-      _visibility_idle_widget_id: idle_animation
       _visibility_extra_code: ${ 'id(update_voicemail_status).execute();' if _fw_voip and 'mwi' in firmware_features else '' }
   phase: !include '../phase.yaml'
   cleanup: !include '../../../lvgl/p4_va_cleanup.yaml'
@@ -574,9 +408,7 @@ defaults:
       // Stop idle animation when leaving main page (prevents LVGL memory leak)
       auto stop_anim = [&]() {
         id(ai_animation_loop).stop();
-        lv_anim_del(id(idle_animation), nullptr);
-        lv_animimg_start(id(idle_animation));
-        lv_anim_del(id(idle_animation), nullptr);
+        id(idle_anim).stop();
       };
 
       // Overlay pages (full-screen, cover everything)
@@ -644,28 +476,7 @@ defaults:
 
       // === Update VoIP tile (top right) ===
       ${ _p4_call_drawing if _fw_voip else '' }
-  - if:
-      condition:
-        lambda: !lambda |-
-          std::string call_state = ${ 'id(phone).get_state_str()' if _fw_voip else 'std::string()' };
-          return id(display_visibility).is_visible(id(idle_animation)) &&
-                 id(current_mode) == 0 &&
-                 id(voice_assistant_phase) == ${voice_assist_idle_phase_id} &&
-                 !id(init_in_progress) &&
-                 (call_state == "idle" || call_state.empty());
-      then:
-      - if:
-          condition:
-            lambda: !lambda |-
-              return !id(ai_animation_loop).is_running();
-          then:
-          - script.execute: ai_animation_loop
-      else:
-      - script.stop: ai_animation_loop
-      - lambda: !lambda |-
-          lv_anim_del(id(idle_animation), nullptr);
-          lv_animimg_start(id(idle_animation));
-          lv_anim_del(id(idle_animation), nullptr);
+  - script.execute: sync_avatar
   _p4_draw_timer:
   - script.execute: update_timer_state
   _p4_base_scripts:
@@ -696,7 +507,7 @@ defaults:
     then:
     - lambda: !lambda |-
         std::string t = text;
-        esphome::image::Image *mood = id(mood_neutral);
+        auto *mood = id(mood_neutral);
         if (t.size() >= 3) {
           std::string prefix = t.substr(0, 3);
           if (prefix == ":-)") {
@@ -711,12 +522,13 @@ defaults:
             if (!t.empty() && t[0] == ' ') t = t.substr(1);
           }
         }
-        if (lv_img_get_src(id(mood_bg)) != mood)
-        lv_img_set_src(id(mood_bg), mood);
+        if (id(mood_bg).get_src() != mood) id(mood_bg).set_src(mood);
         id(text_response).publish_state(t);
         id(runtime_visual_source) = mood == id(mood_happy) ? 2 :
                                     mood == id(mood_angry) ? 3 : 1;
         id(runtime_response_text_ready) = !t.empty();
+        // TTS can take over a visible Sendspin cover before the phase changes.
+        id(sync_avatar).execute();
         ${ 'if (id(battery_saver).state) { id(backlight_timer).stop(); id(backlight_pwm).set_level(1.0f); }' if _fw_battery_saver else '' }
     - if:
         condition:
@@ -734,21 +546,6 @@ defaults:
   - id: draw_display
     mode: restart
     then: ${ _p4_draw_actions + (_p4_draw_timer if _fw_timers else []) + (_voicemail_draw if _fw_voip and 'mwi' in firmware_features else []) }
-  - id: ai_animation_loop
-    mode: single
-    then:
-    - lambda: !lambda |-
-        lv_anim_del(id(idle_animation), nullptr);
-        lv_animimg_set_repeat_count(id(idle_animation), 0);
-        lv_animimg_start(id(idle_animation));
-        lv_anim_del(id(idle_animation), nullptr);
-    - while:
-        condition:
-          lambda: !lambda |-
-            return id(display_visibility).is_visible(id(idle_animation));
-        then:
-        - lvgl.animimg.start: idle_animation
-        - delay: 25s
   - id: update_weather_display
     mode: restart
     then:
@@ -1005,8 +802,17 @@ defaults:
   - id: initializing_page
     bg_color: 0
     widgets:
+    - clip_player:
+        id: loading_player
+        align: CENTER
+        width: 400
+        height: 400
+        src: assistant_gui_initializing
+        auto_start: false
+        lazy: true
     - label:
         align: CENTER
+        y: -245
         text: Initializing...
         text_color: 8947848
         text_font: font_state
@@ -1026,10 +832,15 @@ defaults:
         text: Waiting for connection...
         text_color: 8947848
         text_font: font_body
-    - image:
+    - clip_player:
+        id: error_no_wifi_player
         align: CENTER
         y: 40
+        width: 400
+        height: 400
         src: error_no_wifi
+        auto_start: false
+        lazy: true
   _p4_widgets_12:
   - id: no_ha_page
     bg_color: 0
@@ -1046,23 +857,37 @@ defaults:
         text: Waiting for API connection...
         text_color: 8947848
         text_font: font_body
-    - image:
+    - clip_player:
+        id: error_no_ha_player
         align: CENTER
         y: 40
+        width: 400
+        height: 400
         src: error_no_ha
+        auto_start: false
+        lazy: true
   _p4_widgets_16:
   - id: timer_finished_page
     bg_color: 0
     widgets:
+    - clip_player:
+        id: timer_finished_player
+        align: CENTER
+        y: -30
+        width: 400
+        height: 400
+        src: assistant_gui_timer_finished
+        auto_start: false
+        lazy: true
     - label:
         align: CENTER
-        y: -40
+        y: -270
         text: Timer!
         text_color: 15965202
         text_font: font_state
     - button:
         align: CENTER
-        y: 60
+        y: 235
         width: 200
         height: 60
         bg_color: 15158332
@@ -1636,59 +1461,17 @@ defaults:
                 scrollbar_mode: 'off'
                 on_click: ${ _display_voice_action_0 if _fw_voice else [] }
                 widgets:
-                - animimg:
-                    id: idle_animation
+                - clip_player:
+                    id: idle_anim
                     align: CENTER
                     width: 400
                     height: 400
-                    src:
-                    - idle_00
-                    - idle_01
-                    - idle_02
-                    - idle_03
-                    - idle_04
-                    - idle_05
-                    - idle_06
-                    - idle_07
-                    - idle_08
-                    - idle_09
-                    - idle_10
-                    - idle_11
-                    - idle_12
-                    - idle_13
-                    - idle_14
-                    - idle_15
-                    - idle_16
-                    - idle_17
-                    - idle_18
-                    - idle_19
-                    - idle_19
-                    - idle_19
-                    - idle_19
-                    - idle_19
-                    - idle_19
-                    - idle_19
-                    - idle_19
-                    - idle_18
-                    - idle_17
-                    - idle_16
-                    - idle_15
-                    - idle_14
-                    - idle_13
-                    - idle_12
-                    - idle_11
-                    - idle_10
-                    - idle_09
-                    - idle_08
-                    - idle_07
-                    - idle_06
-                    - idle_05
-                    - idle_04
-                    - idle_03
-                    - idle_02
-                    - idle_01
-                    duration: 6750ms
+                    src: idle_clip
                     auto_start: false
+                    lazy: true
+                    mode: ${ 'loop' if ai_avatar in ['raven', 'n-IA-hane'] and idle_animation_file is undefined else 'ping_pong' }
+                    end_delay: ${ '0ms' if ai_avatar in ['raven', 'n-IA-hane'] and idle_animation_file is undefined else '2s' }
+                    repeat_count: 1
         - obj:
             id: va_listening_group
             width: 780
@@ -1706,10 +1489,15 @@ defaults:
                 text: Listening...
                 text_color: 3066993
                 text_font: font_state
-            - image:
+            - clip_player:
+                id: listening_player
                 align: BOTTOM_MID
                 y: -10
-                src: img_listening
+                width: 400
+                height: 400
+                src: assistant_gui_listening
+                auto_start: false
+                lazy: true
         - obj:
             id: va_thinking_group
             width: 780
@@ -1737,10 +1525,15 @@ defaults:
                 text: Thinking...
                 text_color: 15965202
                 text_font: font_state
-            - image:
+            - clip_player:
+                id: thinking_player
                 align: BOTTOM_MID
                 y: -10
-                src: img_thinking
+                width: 400
+                height: 400
+                src: assistant_gui_thinking
+                auto_start: false
+                lazy: true
         - obj:
             id: va_replying_group
             width: 780
@@ -1763,11 +1556,15 @@ defaults:
                 text_font: font_response
                 long_mode: WRAP
                 text_align: CENTER
-            - image:
+            - clip_player:
                 id: mood_bg
                 align: BOTTOM_MID
                 y: -10
+                width: 400
+                height: 400
                 src: mood_neutral
+                auto_start: false
+                lazy: true
         - obj:
             id: va_error_group
             width: 780
@@ -1785,10 +1582,15 @@ defaults:
                 text: Error
                 text_color: 15158332
                 text_font: font_state
-            - image:
+            - clip_player:
+                id: error_player
                 align: BOTTOM_MID
                 y: -10
-                src: img_error
+                width: 400
+                height: 400
+                src: assistant_gui_error
+                auto_start: false
+                lazy: true
         - obj:
             id: va_muted_group
             width: 780

@@ -34,13 +34,14 @@ substitutions:
   name: waveshare-s3-touch-lcd-185c-v2
   friendly_name: Waveshare S3 Touch LCD 1.85C V2
   firmware_features: [voice, wake_word, voip, directory, blf, mwi, music, sendspin, timers, display, battery_saver, diagnostics]
+  ai_avatar: raven  # Or n-IA-hane, default, f_off or starfleet.
   # idle_animation_file: idle.gif  # Place one animated file beside this YAML.
   # firmware_timer_stop_word: true  # Experimental. Say "Stop" to silence a ringing timer.
   # audio_adaptive_volume: true     # Experimental. Add the Adaptive volume switch to Home Assistant.
   audio_processor: aec
   mic_mix: average
   voip_transport: udp
-  # Optional overrides: mic_id, ai_avatar, component source refs, pins and buffers.
+  # Optional overrides: mic_id, component source refs, pins and buffers.
 
 packages:
   device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-s3-box-v2.yaml@dev

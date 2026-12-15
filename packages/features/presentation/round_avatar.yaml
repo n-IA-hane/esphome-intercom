@@ -1,9 +1,171 @@
-# One forward stream per display. The player supplies the hold and return path.
+# Shared by the round and P4 layouts. Only the chosen avatar goes into flash.
 external_components:
-  - source: ${ lvgl_gif_components_source | default("github://n-IA-hane/esphome-lvgl-gif@dev") }
-    components: [lvgl_gif]
+  - source: ${ lvgl_media_components_source | default("github://n-IA-hane/esphome-lvgl-media@dev") }
+    components: [lvgl_media]
 
-lvgl_gif:
-  - id: idle_gif
-    file: ${ idle_animation_file | default(assets_base ~ 'assets/images/assistant/' ~ ai_avatar ~ '/idle.webp') }
-    resize: ${_avatar_size}
+defaults:
+  _avatar_backlight: ${ 'display_backlight' if _avatar_side == 400 else 'backlight' }
+  _avatar_landscape: false
+  _avatar_base: ${assets_base}assets/images/assistant/${ai_avatar}
+  _avatar_preencoded: ${ ai_avatar in ['raven', 'n-IA-hane'] }
+  _avatar_states:
+    - id: assistant_gui_initializing
+      preencoded: ${_avatar_base}/${_avatar_side}/loading.ljp
+      encoding: mjpeg
+    - id: assistant_gui_error
+      preencoded: ${_avatar_base}/${_avatar_side}/error.ljp
+      encoding: mjpeg
+    - id: error_no_wifi
+      preencoded: ${_avatar_base}/${_avatar_side}/error_no_wifi.ljp
+      encoding: mjpeg
+    - id: error_no_ha
+      preencoded: ${_avatar_base}/${_avatar_side}/error_no_ha.ljp
+      encoding: mjpeg
+    - id: assistant_gui_timer_finished
+      preencoded: ${_avatar_base}/${_avatar_side}/timer_finished.ljp
+      encoding: mjpeg
+    - id: assistant_gui_listening
+      preencoded: ${_avatar_base}/${_avatar_side}/listening.ljp
+      encoding: mjpeg
+    - id: assistant_gui_thinking
+      preencoded: ${_avatar_base}/${_avatar_side}/thinking.ljp
+      encoding: mjpeg
+    - id: mood_neutral
+      preencoded: ${_avatar_base}/${_avatar_side}/neutral.ljp
+      encoding: mjpeg
+    - id: mood_happy
+      preencoded: ${_avatar_base}/${_avatar_side}/happy.ljp
+      encoding: mjpeg
+    - id: mood_angry
+      preencoded: ${_avatar_base}/${_avatar_side}/angry.ljp
+      encoding: mjpeg
+  _avatar_idle:
+    - id: idle_clip
+      preencoded: ${_avatar_base}/${_avatar_side}/idle.ljp
+      encoding: mjpeg
+  _avatar_custom_idle:
+    - id: idle_clip
+      file: ${ idle_animation_file | default(_avatar_base ~ '/idle.webp') }
+      resize: ${_avatar_side}x${_avatar_side}
+      ping_pong: true
+  _avatar_pictures:
+    - id: assistant_gui_initializing
+      file: ${_avatar_base}/loading.png
+      resize: ${_avatar_side}x${_avatar_side}
+      encoding: mjpeg
+      quality: 90
+    - id: assistant_gui_error
+      file: ${_avatar_base}/error.png
+      resize: ${_avatar_side}x${_avatar_side}
+      encoding: mjpeg
+      quality: 90
+    - id: error_no_wifi
+      file: ${_avatar_base}/error_no_wifi.png
+      resize: ${_avatar_side}x${_avatar_side}
+      encoding: mjpeg
+      quality: 90
+    - id: error_no_ha
+      file: ${_avatar_base}/error_no_ha.png
+      resize: ${_avatar_side}x${_avatar_side}
+      encoding: mjpeg
+      quality: 90
+    - id: assistant_gui_timer_finished
+      file: ${_avatar_base}/timer_finished.png
+      resize: ${_avatar_side}x${_avatar_side}
+      encoding: mjpeg
+      quality: 90
+    - id: assistant_gui_listening
+      file: ${_avatar_base}/listening.png
+      resize: ${_avatar_side}x${_avatar_side}
+      encoding: mjpeg
+      quality: 90
+    - id: assistant_gui_thinking
+      file: ${_avatar_base}/thinking.png
+      resize: ${_avatar_side}x${_avatar_side}
+      encoding: mjpeg
+      quality: 90
+    - id: mood_neutral
+      file: ${_avatar_base}/neutral.png
+      resize: ${_avatar_side}x${_avatar_side}
+      encoding: mjpeg
+      quality: 90
+    - id: mood_happy
+      file: ${_avatar_base}/happy.png
+      resize: ${_avatar_side}x${_avatar_side}
+      encoding: mjpeg
+      quality: 90
+    - id: mood_angry
+      file: ${_avatar_base}/angry.png
+      resize: ${_avatar_side}x${_avatar_side}
+      encoding: mjpeg
+      quality: 90
+lvgl_media: >-
+  ${ (_avatar_states if _avatar_preencoded else _avatar_pictures)
+     + (_avatar_idle if _avatar_preencoded and idle_animation_file is undefined else _avatar_custom_idle) }
+
+esphome:
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: |-
+            // Battery saver also makes temporary, unpublished light transitions.
+            id(${_avatar_backlight}).add_target_state_reached_callback([]() {
+              id(sync_avatar).execute();
+            });
+            id(sync_avatar).execute();
+
+script:
+  # No polling. Reconcile after LVGL screen and layout changes and after a draw.
+  # Release hidden canvases before starting the visible clip.
+  - id: sync_avatar
+    then:
+      - lambda: |-
+          using Player = esphome::lvgl_media::ClipPlayer;
+          Player *players[] = {
+            id(loading_player), id(error_player), id(error_no_wifi_player), id(error_no_ha_player),
+            ${ 'id(timer_finished_player),' if 'timers' in firmware_features else '' }
+            id(listening_player), id(thinking_player), id(mood_bg)
+          };
+          const bool awake = !id(g_ota_in_progress) && id(${_avatar_backlight}).current_values.is_on();
+          Player *active = nullptr;
+          for (auto *player : players) {
+            if (awake && id(display_visibility).is_visible(player->obj) &&
+                !(player == id(mood_bg) && id(runtime_visual_source) == 4)) {
+              active = player;
+            } else if (player->is_playing()) {
+              player->stop();
+            }
+          }
+          const bool show_idle = awake && active == nullptr &&
+              id(display_visibility).is_visible(id(idle_anim).obj);
+          const bool animate = show_idle && id(current_mode) == 0 && !id(init_in_progress) &&
+              id(voice_assistant_phase) == ${voice_assist_idle_phase_id} &&
+              ${ 'id(runtime_rendered_page).rfind("main:idle:", 0) == 0 &&' if _avatar_landscape else '' }
+              ${ '!id(phone).is_active()' if 'voip' in firmware_features else 'true' };
+          if (animate) {
+            if (!id(ai_animation_loop).is_running()) id(ai_animation_loop).execute();
+          } else {
+            id(ai_animation_loop).stop();
+            if (show_idle) {
+              // P4 keeps the idle panel on screen during an audio call.
+              id(idle_anim).pause();
+            } else {
+              id(idle_anim).stop();
+            }
+          }
+          if (active != nullptr && !active->is_playing()) active->play();
+
+  - id: ai_animation_loop
+    mode: single
+    then:
+      - while:
+          condition:
+            lambda: |-
+              return id(display_visibility).is_visible(id(idle_anim).obj) &&
+                     !id(g_ota_in_progress) && id(${_avatar_backlight}).current_values.is_on() &&
+                     id(current_mode) == 0 &&
+                     id(voice_assistant_phase) == ${voice_assist_idle_phase_id} &&
+                     !id(init_in_progress);
+          then:
+            - lambda: id(idle_anim).restart();
+            - delay: 25s

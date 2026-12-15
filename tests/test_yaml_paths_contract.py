@@ -431,13 +431,13 @@ def test_round_avatar_provider_switches_with_component_sources(tmp_path, monkeyp
     package.write_text((ROOT / "packages/features/presentation/round_avatar.yaml").read_text())
     paths.rewrite_sources(package, "local")
     local = package.read_text()
-    assert str(paths.URLS[paths.GIF_URL] / "components") in local
+    assert str(paths.URLS[paths.MEDIA_URL] / "components") in local
     assert "esphome/components" not in local
     paths.rewrite_sources(package, "dev")
-    assert "github://n-IA-hane/esphome-lvgl-gif@dev" in package.read_text()
+    assert "github://n-IA-hane/esphome-lvgl-media@dev" in package.read_text()
     assert not list(paths.source_errors(package, "dev", True))
-    paths.EXACT_SOURCES["esphome-lvgl-gif"] = (paths.GIF_URL, "a" * 40)
+    paths.EXACT_SOURCES["esphome-lvgl-media"] = (paths.MEDIA_URL, "a" * 40)
     paths.rewrite_sources(package, "dev")
-    assert paths.GIF_URL + "@" + "a" * 40 in package.read_text()
+    assert paths.MEDIA_URL + "@" + "a" * 40 in package.read_text()
     paths.rewrite_sources(package, "local")
     assert package.read_text() == local

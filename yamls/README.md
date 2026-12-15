@@ -201,20 +201,39 @@ examples and migration of older includes. These firmware choices do not gate
 Home Assistant's PBX services. Standalone phones keep their lightweight callback
 path; FULL devices use the shared runtime coordinator.
 
-## Use your own idle animation on a round display
+## Choose an Assist avatar
 
-For a FULL Waveshare S3 Touch LCD or Spotpear Ball V2 profile, put an animated
-GIF beside the device YAML. Add this line to the existing `substitutions:` block
-and rebuild the firmware.
+FULL Waveshare S3 Touch LCD, Spotpear Ball V2 and Waveshare P4 profiles use
+Raven by default. To switch to n-IA-hane, change the existing line under
+`substitutions:` and rebuild.
+
+```yaml
+  ai_avatar: n-IA-hane
+```
+
+Both avatars have animations for idle, listening, thinking and three reply
+moods. Start a reply with `:-)`, `:-|` or `:-(` to choose happy, neutral or
+angry. Without a prefix, replies use neutral. Startup, connection problems,
+errors and a ringing timer use still pictures. Sendspin cover art takes over
+during music playback when available.
+
+The firmware includes only the selected size and avatar. The built-in
+animations use pre-encoded MJPEG at 8 fps, with a circular crop on Spotpear
+(240 px) and Waveshare S3 (360 px) and a square on P4 (400 px). No video
+conversion tools are needed. The idle animation runs once every 25 seconds.
+Hidden pages release their animation buffers.
+
+The existing `default`, `f_off` and `starfleet` folders still work.
+They use their animated idle WebP and separate PNG state pictures. To replace
+only the idle animation, put an animated GIF beside the device YAML and add
+this line under `substitutions:`.
 
 ```yaml
   idle_animation_file: idle.gif
 ```
 
-ESPHome reads the timing from the file and resizes it for the display. The player
-runs the animation forward and backward. You only need the forward sequence.
-Leave the line commented to use the selected avatar's lossless animated WebP.
-The separate listening, thinking and error pictures still follow `ai_avatar`.
+ESPHome reads the frame timing and resizes the file for the display. The player
+runs this custom animation forward and backward, so supply the forward sequence.
 
 ## Package map
 

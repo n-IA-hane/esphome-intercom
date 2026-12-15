@@ -570,7 +570,8 @@ def test_p4_production_profiles_keep_video_debug_off_and_safe_mode_on() -> None:
 def test_p4_idle_animation_uses_rendered_page_state() -> None:
     config = profile(P4_LANDSCAPE_FULL_AFE)
     draw = by_id(config['script'], 'draw_display')
-    conditions = [node['lambda'] for node in nodes(draw) if 'lambda' in node
+    sync = by_id(config['script'], 'sync_avatar')
+    conditions = [node['lambda'] for node in nodes(sync) if 'lambda' in node
                   and 'main:idle:' in str(node['lambda'])]
     assert len(conditions) == 1
     assert 'id(runtime_rendered_page).rfind("main:idle:", 0) == 0' in conditions[0]

@@ -9,8 +9,6 @@ lvgl_visibility:
 defaults:
   _visibility_extra_code: ""
   _visibility_has_avatar: false
-  _visibility_gif: false
   _visibility_has_pagination: false
-  _visibility_idle_widget_id: idle_anim
 packages:
   voice_work: !include ${ 'visibility_voice.yaml' if _visibility_has_avatar or _visibility_has_pagination else '../shared/absent.yaml' }

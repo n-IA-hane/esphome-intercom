@@ -29,9 +29,9 @@
       "path": "../esphome-screenshot",
       "repository": "n-IA-hane/esphome-screenshot"
     },
-    "esphome-lvgl-gif": {
-      "path": "../esphome-lvgl-gif",
-      "repository": "n-IA-hane/esphome-lvgl-gif"
+    "esphome-lvgl-media": {
+      "path": "../esphome-lvgl-media",
+      "repository": "n-IA-hane/esphome-lvgl-media"
     }
   },
   "phone_profiles": {
