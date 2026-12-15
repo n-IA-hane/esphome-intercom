@@ -57,17 +57,29 @@ async def document_snapshot(lab, client):
 @pytest.fixture
 async def shared_account(canonical_browser, registered_phones, tmp_path):
     """Reuse existing bareSIP configurations, with two real REGISTER Contacts."""
-    runtime = canonical_browser
+    provision_shared_account(canonical_browser)
+    async with registered_handsets(canonical_browser, tmp_path, count=2) as peers:
+        yield canonical_browser, registered_phones[0], peers
+
+
+def provision_shared_account(runtime):
+    data = runtime.browser_subentry.data
+    username = data["username"]
+    registrar = _integration_services(runtime.hass).get("registrar")
+    registrar.update_accounts([*registrar.accounts.values(), SipAccount(username, data["name"], data["password"],
+        extension=str(data.get("extension") or ""))])
+
+
+@asynccontextmanager
+async def registered_handsets(runtime, tmp_path, *, count):
     data = runtime.browser_subentry.data
     username, password = data["username"], data["password"]
     registrar = _integration_services(runtime.hass).get("registrar")
-    registrar.update_accounts([*registrar.accounts.values(), SipAccount(username, data["name"], password,
-        extension=str(data.get("extension") or ""))])
     peers = []
     sip_ports = set()
     try:
         original = (tmp_path / "transfer_b" / "config").read_text()
-        for index in range(2):
+        for index in range(count):
             config = tmp_path / f"shared-contact-{index}"
             config.mkdir(mode=0o700)
             # Each copied UA owns a distinct UDP/TCP listener. The source
@@ -93,12 +105,12 @@ async def shared_account(canonical_browser, registered_phones, tmp_path):
             accounts.chmod(0o600)
             peers.append(await asyncio.to_thread(BareSip, config))
             sip_ports.add(sip_port)
-        assert len(registrar.registered_contacts(username)) == 2
-        assert len(sip_ports) == 2
+        assert len(registrar.registered_contacts(username)) == count
+        assert len(sip_ports) == count
         assert {sip.parse_sip_uri(contact.contact_uri).port
                 for contact in registrar.registered_contacts(username)} == sip_ports
         assert runtime.runtime.ha_bindings.has_binding(runtime.browser_endpoint_id)
-        yield runtime, registered_phones[0], peers
+        yield peers
     finally:
         for peer in peers:
             if peer.proc.poll() is None:

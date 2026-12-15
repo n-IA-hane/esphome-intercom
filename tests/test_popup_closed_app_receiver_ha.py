@@ -70,7 +70,7 @@ async def closed_popup_receiver(canonical_browser, hass_ws_client):
 @pytest.mark.parametrize("logical_browser", [{"ringing_timeout": 8}], indirect=True)
 @pytest.mark.parametrize("response", [
     "answer_after_ready", "decline_without_frontend", "caller_cancel_then_open",
-    "timeout_fallback",
+    "timeout_fallback", "first_sip_registration",
 ])
 async def test_closed_popup_receiver_holds_incoming_call_until_its_response(
     closed_popup_receiver, registered_phones, hass_ws_client, hass_admin_user,
@@ -82,6 +82,12 @@ async def test_closed_popup_receiver_holds_incoming_call_until_its_response(
     lab = closed_popup_receiver
     caller, unavailable, noanswer = registered_phones
     endpoint = lab.browser_endpoint_id
+    if response == "first_sip_registration":
+        from .test_shared_account_fork_ha import provision_shared_account, registered_handsets
+        from custom_components.voip_stack.ha.runtime.entry import sip_registrar
+
+        provision_shared_account(lab)
+        assert not sip_registrar(lab.hass).registered_contacts(lab.browser_subentry.data["username"])
     client = answer = None
     received = []
     sent_responses = []
@@ -181,7 +187,24 @@ async def test_closed_popup_receiver_holds_incoming_call_until_its_response(
         generation = ringing["calls"][0]["generation"]
         assert [(event["call_id"], event["generation"]) for event in received] == [(call_id, generation)]
 
-        if response == "decline_without_frontend":
+        if response == "first_sip_registration":
+            # The incoming-call trigger is the wakeup boundary. There was no
+            # SIP contact or connected document before it fired.
+            async with registered_handsets(lab, tmp_path, count=1) as (handset,):
+                await asyncio.to_thread(handset.wait_for, "Incoming call", 4)
+                await asyncio.to_thread(handset.command, "/accept")
+                await asyncio.to_thread(caller.wait_for, "Call established", 3)
+                await asyncio.to_thread(handset.wait_for, "Call established", 3)
+                connected = await public_phone(lab)
+                assert connected["state"] == "in_call"
+                assert connected["calls"][0]["call_id"] == call_id
+                assert connected["calls"][0]["generation"] == generation
+                assert lab.runtime.browser_documents.count(endpoint) == 0
+                assert_no_browser_media_owner(lab)
+                await end_call(lab, caller)
+                await lab.hass.async_block_till_done()
+                assert len(received) == 1
+        elif response == "decline_without_frontend":
             # The native HA API remains supported independently of the
             # notification recipe, whose only public action is Answer.
             await lab.hass.services.async_call("voip_stack", "decline", {
