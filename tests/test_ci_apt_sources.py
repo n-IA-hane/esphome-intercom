@@ -137,6 +137,7 @@ def test_job_dropin_applies_under_sudo_without_apt_config_environment():
     assert 'test "$(apt-config shell selected_parts Dir::Etc::sourceparts)"' in script
     assert 'cat "$ubuntu_apt/selection.json"' in script
     assert "APT_CONFIG=" not in script
+    assert 'Acquire::Languages "none";' in script
     assert 'Acquire::Retries "1";' in script
     assert 'Acquire::http::Timeout "15";' in script and 'Acquire::https::Timeout "15";' in script
     assert "AllowUnauthenticated" not in script and "Verify-Peer" not in script

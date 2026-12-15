@@ -14,7 +14,10 @@ runs:
         cat /etc/apt/apt-mirrors.txt
         # Match actions/runner-images e06ccbf configure-apt.sh. This filename
         # sorts after its zz-retries, so the verified bounds remain effective.
+        # Translation indexes can lag behind signed package indexes during
+        # mirror sync. CI only needs package metadata and dependencies.
         sudo tee /etc/apt/apt.conf.d/zz-voip-stack-network >/dev/null <<'EOF'
+        Acquire::Languages "none";
         Acquire::Retries "1";
         Acquire::http::Timeout "15";
         Acquire::https::Timeout "15";
@@ -66,7 +69,7 @@ runs:
         # stay intact; the disposable hosted VM owns this configuration.
         sudo install -m 0644 "$ubuntu_apt/apt.conf" /etc/apt/apt.conf.d/zz-voip-stack-sources
         echo 'Effective APT acquisition configuration'
-        apt-config dump Acquire::Retries Acquire::http::Timeout Acquire::https::Timeout
+        apt-config dump Acquire::Languages Acquire::Retries Acquire::http::Timeout Acquire::https::Timeout
         echo 'Effective job APT sources'
         apt-config dump Dir::Etc::sourcelist Dir::Etc::sourceparts
         test "$(apt-config shell selected_list Dir::Etc::sourcelist)" = "selected_list='$ubuntu_apt/empty.list'"
