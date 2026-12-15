@@ -37,7 +37,12 @@ def test_battery_saver_is_optional_on_each_panel(tmp_path, profile, enabled):
     boot = yaml_util.dump(data["esphome"].get("on_boot", []))
     box_v2 = "waveshare-s3-touch-lcd-1.85c-box-v2-" in profile
     assert ("-DUSE_LVGL_BACKLIGHT_BLANK" in data["esphome"].get("build_flags", [])) == box_v2
-    assert ("add_target_state_reached_callback" in boot) == box_v2
+    # The V2 blanking callback and avatar playback both follow backlight transitions.
+    avatar = "lvgl_media" in data
+    assert boot.count("add_target_state_reached_callback") == int(box_v2) + int(avatar)
+    assert ("id(backlight).add_target_state_reached_callback(sync);" in boot) == box_v2
+    assert ("id(ota_display).set_screen_on(id(backlight).current_values.is_on());" in boot) == box_v2
+    assert ("id(sync_avatar).execute();" in boot) == avatar
     if box_v2:
         assert "id(backlight).current_values.is_on()" in boot
         assert "resume_on_input: false" in yaml_util.dump(data["lvgl"])

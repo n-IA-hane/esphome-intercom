@@ -467,7 +467,11 @@ def test_spotpear_presentation_follows_features(tmp_path: Path, features: list[s
                         yield from events(child)
             assert not {'wake_word', 'manual_voice_toggle', 'voice_stop'} & set(events(document['lvgl']))
         assert ('call_idle_page' in pages) is ('voip' in features)
-        assert ('timer_finished_page' in pages) is ('voice' in features and 'timers' in features)
+        timers = 'voice' in features and 'timers' in features
+        assert ('timer_finished_page' in pages) is timers
+        assert ('assistant_gui_timer_finished' in {clip['id'] for clip in document['lvgl_media']}) is timers
+        sync = next(script for script in document['script'] if script['id'] == 'sync_avatar')
+        assert ('id(timer_finished_player)' in str(sync['then'])) is timers
     generated = subprocess.run(
         [sys.executable, '-m', 'esphome', 'compile', '--only-generate', str(config)],
         capture_output=True, text=True, timeout=180,

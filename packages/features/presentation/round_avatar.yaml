@@ -21,9 +21,6 @@ defaults:
     - id: error_no_ha
       preencoded: ${_avatar_base}/${_avatar_side}/error_no_ha.ljp
       encoding: mjpeg
-    - id: assistant_gui_timer_finished
-      preencoded: ${_avatar_base}/${_avatar_side}/timer_finished.ljp
-      encoding: mjpeg
     - id: assistant_gui_listening
       preencoded: ${_avatar_base}/${_avatar_side}/listening.ljp
       encoding: mjpeg
@@ -38,6 +35,10 @@ defaults:
       encoding: mjpeg
     - id: mood_angry
       preencoded: ${_avatar_base}/${_avatar_side}/angry.ljp
+      encoding: mjpeg
+  _avatar_timer_state:
+    - id: assistant_gui_timer_finished
+      preencoded: ${_avatar_base}/${_avatar_side}/timer_finished.ljp
       encoding: mjpeg
   _avatar_idle:
     - id: idle_clip
@@ -69,11 +70,6 @@ defaults:
       resize: ${_avatar_side}x${_avatar_side}
       encoding: mjpeg
       quality: 90
-    - id: assistant_gui_timer_finished
-      file: ${_avatar_base}/timer_finished.png
-      resize: ${_avatar_side}x${_avatar_side}
-      encoding: mjpeg
-      quality: 90
     - id: assistant_gui_listening
       file: ${_avatar_base}/listening.png
       resize: ${_avatar_side}x${_avatar_side}
@@ -99,8 +95,15 @@ defaults:
       resize: ${_avatar_side}x${_avatar_side}
       encoding: mjpeg
       quality: 90
+  _avatar_timer_picture:
+    - id: assistant_gui_timer_finished
+      file: ${_avatar_base}/timer_finished.png
+      resize: ${_avatar_side}x${_avatar_side}
+      encoding: mjpeg
+      quality: 90
 lvgl_media: >-
   ${ (_avatar_states if _avatar_preencoded else _avatar_pictures)
+     + ((_avatar_timer_state if _avatar_preencoded else _avatar_timer_picture) if _fw_timers else [])
      + (_avatar_idle if _avatar_preencoded and idle_animation_file is undefined else _avatar_custom_idle) }
 
 esphome:
@@ -123,7 +126,7 @@ script:
           using Player = esphome::lvgl_media::ClipPlayer;
           Player *players[] = {
             id(loading_player), id(error_player), id(error_no_wifi_player), id(error_no_ha_player),
-            ${ 'id(timer_finished_player),' if 'timers' in firmware_features else '' }
+            ${ 'id(timer_finished_player),' if _fw_timers else '' }
             id(listening_player), id(thinking_player), id(mood_bg)
           };
           const bool awake = !id(g_ota_in_progress) && id(${_avatar_backlight}).current_values.is_on();
