@@ -3888,7 +3888,8 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         client.dialog = types.SimpleNamespace()  # type: ignore[assignment]
         client.transport = types.SimpleNamespace()  # type: ignore[assignment]
 
-        async def send_in_dialog_request(_method: str, *, timeout: float):
+        async def send_in_dialog_request(_method: str, *, timeout: float, on_sent=None):
+            self.assertIsNone(on_sent)
             raise RuntimeError("reader invariant")
 
         client._send_in_dialog_request = send_in_dialog_request  # type: ignore[method-assign]
