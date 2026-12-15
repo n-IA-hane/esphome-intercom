@@ -326,3 +326,25 @@ async def test_linked_account_answer_requires_a_browser_document(lab):
         await _hangup(lab, session)
         await asyncio.wait_for(session.terminated.wait(), 2)
     assert_call_resources_released(lab)
+
+
+async def test_callback_uses_the_initial_invite_budget_for_both_accounts(lab, monkeypatch):
+    from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+
+    lab.runtime.transport_config["sip_invite_timeout"] = 17
+    invite = SipCallClient.invite
+    budgets = []
+
+    async def observe(client, *args, **kwargs):
+        budgets.append(kwargs["timeout"])
+        return await invite(client, *args, **kwargs)
+
+    monkeypatch.setattr(SipCallClient, "invite", observe)
+    result = await _start(lab)
+    session = lab.calls.get_session(result["call"]["call_id"])
+    try:
+        await _until(lambda: session.answer_committed)
+        assert budgets == [17, 17]
+    finally:
+        await _hangup(lab, session)
+        await asyncio.wait_for(session.terminated.wait(), 2)

@@ -17,6 +17,7 @@ from ...drivers.sip.dialog_observations import confirmed_outgoing_dialog
 from ...drivers.sip.outbound_attempts import OutboundLeg, async_close_outbound_leg
 from ...drivers.sip.outbound_dial import async_dial_outbound_leg
 from ...drivers.sip.sip_participation_driver import SipLegDriver
+from ...drivers.sip.sip_registration_policy import SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD
 from ...drivers.ws.dial import BrowserLeg, DocumentOffers
 from ...drivers.ws.document_connections import DocumentAdmission, PreparedDocumentEndpoint
 from ...drivers.ws.web_participation_driver import WebLegDriver
@@ -66,6 +67,7 @@ class CallbackContact:
     timeout: float | None
     capabilities: SourceMediaCapabilities
     answer_mode: str
+    invite_timeout: float
     attempt: OutboundLeg | None = None
     participant: CallLeg | None = None
 
@@ -106,7 +108,8 @@ class CallbackContact:
         driver.bind_originating_account(self.source_user)
         bind_invite_audio(client, attempt.ports)
         return await async_dial_outbound_leg(
-            attempt, display_name=target.member, ringing_timeout=self.timeout, answer_mode=self.answer_mode,
+            attempt, display_name=target.member, invite_timeout=self.invite_timeout,
+            ringing_timeout=self.timeout, answer_mode=self.answer_mode,
         )
 
     def prepare_close(self, mode: LegCloseMode) -> None:
@@ -193,6 +196,9 @@ class AccountCallback:
             displayed_number = destination if digits.isascii() and digits.isdigit() else "pbx"
         timeout = resolve_ringing_timeout(self.runtime.transport_config, account=endpoint)
         step_timeout = resolve_service_timeout(call.hass, "contact_step_timeout")
+        initial = self.runtime.transport_config.get(SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD.default)
+        if timeout is not None:
+            initial = min(initial, timeout)
         capabilities = callback_capabilities(
             send=request.send_video, receive=call.data.get("receive_video", True)
         )
@@ -217,6 +223,7 @@ class AccountCallback:
                 target.candidate_id: CallbackContact(
                     operation, self.dialer, target, destination, displayed_number, endpoint.sip_uri_user,
                     peers, entries, timeout, capabilities, "" if phone.physical_fallback else "Auto",
+                    invite_timeout=initial,
                 )
                 for target in contacts
             }
