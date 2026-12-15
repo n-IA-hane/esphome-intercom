@@ -224,6 +224,10 @@ during music playback when available.
 
 ![Raven's idle animation](../docs/images/raven-idle.gif)
 
+**Spotpear Ball V2 between animations**
+
+![Raven at rest on a round display with the time and status icons](../docs/images/spotpear-raven-idle.jpg)
+
 **Raven when the reply starts with `:-)`**
 
 ![Raven's happy reply](../docs/images/raven-happy.gif)
