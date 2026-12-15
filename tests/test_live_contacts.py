@@ -73,12 +73,46 @@ class LiveContactsTest(unittest.IsolatedAsyncioTestCase):
         self.prepared.append((leg, binding.source_port))
         return leg
 
-    def observer(self, *legs, prepare=None):
+    def observer(self, *legs, prepare=None, probes=None):
         usernames = {"a": "Alice", "b": "Bob"}
         initial = [types.SimpleNamespace(endpoint_id=item.endpoint_id, candidate_id=item.candidate_id,
                    uri=sip.parse_sip_uri(f"sip:{usernames[item.endpoint_id]}@{HOST}:{port}")) for item, port in legs]
         return LiveContacts(self.registrar, usernames, initial,
-                            prepare or self.prepare, lambda _: self.current)
+                            prepare or self.prepare, lambda _: self.current, probes=probes)
+
+    async def test_late_contact_uses_only_its_current_probe_and_rechecks_registration(self):
+        await self.register(6002)
+        binding, = self.registrar.registered_contacts("Alice")
+        probe = asyncio.create_task(asyncio.Event().wait())
+        key = ("alice", binding.capability_generation)
+        source = self.observer(probes={key: probe})
+        refresh = asyncio.create_task(source.refresh((candidate("browser"),)))
+        try:
+            await asyncio.sleep(0)
+            self.assertFalse(refresh.done())
+            self.assertFalse(self.prepared)
+            await self.register(6002, expires=0)
+            probe.cancel()
+            self.assertEqual(await refresh, [])
+            self.assertFalse(self.prepared)
+        finally:
+            refresh.cancel()
+            probe.cancel()
+            await asyncio.gather(refresh, probe, return_exceptions=True)
+
+    async def test_silent_options_does_not_block_dial_or_lose_the_registrar_task(self):
+        await self.register(6002)
+        binding, = self.registrar.registered_contacts("Alice")
+        probe = asyncio.create_task(asyncio.Event().wait())
+        source = self.observer(probes={("alice", binding.capability_generation): probe})
+        try:
+            async with asyncio.timeout(1):
+                addition, = await source.refresh((candidate("browser"),))
+            self.assertTrue(addition.admit())
+            self.assertFalse(probe.done())
+        finally:
+            probe.cancel()
+            await asyncio.gather(probe, return_exceptions=True)
 
     async def test_refresh_retransmission_removal_and_ordinary_new_contact(self):
         await self.register(6001)

@@ -20,7 +20,7 @@ from .group_candidates import (
     GroupOfferSource,
     prepare_group_contact,
 )
-from .live_contacts import LiveContacts
+from .live_contacts import LiveContacts, ProbeTasks
 
 if TYPE_CHECKING:
     from ....core.sip import SipUri
@@ -193,6 +193,7 @@ def live_account_contacts(
     get_registrar: Callable[[], SipRegistrar | None],
     *,
     redirect: RedirectOffers | None = None,
+    probes: ProbeTasks | None = None,
 ) -> LiveContacts | None:
     """Retain the original account claim, Dial operation and queue reservation."""
     registrar = get_registrar()
@@ -275,5 +276,5 @@ def live_account_contacts(
     )
     # Check again at cancellation time. A superseded SIP leg may now be
     # hosting an independent redirected fork under the same scheduler task.
-    return LiveContacts(registrar, accounts, inventory.attempts, prepare, current, registered=registered,
+    return LiveContacts(registrar, accounts, inventory.attempts, prepare, current, registered=registered, probes=probes,
                         try_retire=inventory.try_retire_superseded)

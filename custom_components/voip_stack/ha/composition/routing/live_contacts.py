@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ....core.sip import sip_default_port
 from ....core.task_cleanup import async_wait_for_cleanup
@@ -19,6 +19,10 @@ if TYPE_CHECKING:
     from ....drivers.sip.sip_registrar import SipRegistrar, SipRegistration
 
 _LOGGER = logging.getLogger(__name__)
+ProbeTasks = Mapping[tuple[str, str], asyncio.Task[Any]]
+# Allow one short OPTIONS round trip for all newly arrived contacts combined.
+# Existing ringing branches and the enclosing Dial deadline run independently.
+_LATE_OPTIONS_WINDOW = 0.25
 Destination = tuple[str, str, str, int]
 DeviceFlow = tuple[str, str, int]
 Prepare = Callable[[str, "SipRegistration", tuple[DialCandidate, ...]], Awaitable[DialCandidate | None]]
@@ -58,9 +62,11 @@ class LiveContacts:
         current: Callable[[str], bool],
         *,
         registered: frozenset[tuple[str, str]] = frozenset(),
+        probes: ProbeTasks | None = None,
         try_retire: Callable[[str], bool] | None = None,
     ) -> None:
         self._registrar = registrar
+        self._probes = probes
         self._accounts = dict(accounts)
         self._prepare = prepare
         self._current = current
@@ -157,23 +163,35 @@ class LiveContacts:
             try:
                 endpoints = dict.fromkeys(item.endpoint_id for item in active
                                           if not item.candidate_id.startswith("preflight:"))
-                for endpoint in endpoints:
-                    username = self._accounts.get(endpoint)
-                    if not username or not self._current(endpoint):
+                arrivals = [
+                    (endpoint, binding)
+                    for endpoint in endpoints
+                    if (username := self._accounts.get(endpoint)) and self._current(endpoint)
+                    for binding in self._registrar.registered_contacts(username)
+                    if _destination(binding) not in self._destinations.values()
+                    and _destination(binding) not in self._reserved
+                ]
+                if self._probes:
+                    # REGISTER already owns discovery. Never launch a second probe,
+                    # cancel the shared task, or carry evidence across generations.
+                    probes = {
+                        task for _, binding in arrivals if not binding.capabilities_fresh
+                        and (task := self._probes.get((binding.username.casefold(),
+                                                      binding.capability_generation))) is not None
+                    }
+                    if probes:
+                        await asyncio.wait(probes, timeout=_LATE_OPTIONS_WINDOW)
+                for endpoint, binding in arrivals:
+                    dest = _destination(binding)
+                    if dest in pending or not self._valid(endpoint, binding):
                         continue
-                    for binding in self._registrar.registered_contacts(username):
-                        dest = _destination(binding)
-                        if dest in self._destinations.values() or dest in pending or dest in self._reserved:
-                            continue
-                        if not self._valid(endpoint, binding):
-                            continue
-                        try:
-                            candidate = await self._prepare(endpoint, binding, active)
-                        except Exception:
-                            _LOGGER.exception("Could not prepare an additional SIP contact")
-                            continue
-                        if candidate is not None:
-                            pending[dest] = (candidate, binding)
+                    try:
+                        candidate = await self._prepare(endpoint, binding, active)
+                    except Exception:
+                        _LOGGER.exception("Could not prepare an additional SIP contact")
+                        continue
+                    if candidate is not None:
+                        pending[dest] = (candidate, binding)
 
                 # Any await during preparation can invalidate earlier offers.
                 while stale := [dest for dest, (candidate, binding) in pending.items()

@@ -319,7 +319,8 @@ class LocalAccountRedirect:
                 redirect = RedirectOffers(prepared, policy, path[0],
                     {rank: priority[1] for priority, rank in ranked.items()}, instance_targets)
                 live = live_account_contacts(self.group, add_contact,
-                    lambda: sip_registrar(self.hass), redirect=redirect)
+                    lambda: sip_registrar(self.hass), redirect=redirect,
+                    probes=require_runtime_data(self.hass).capability_probes)
 
             result = await dial.extend(candidates, payloads, live=live,
                 overall_timeout=self.overall_timeout, step_timeout=policy.step_timeout)

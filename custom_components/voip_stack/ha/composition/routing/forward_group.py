@@ -429,11 +429,12 @@ class ForwardGroup:
             raise
 
     def _bind_live_sip(self, add_contact):
-        from ...runtime.entry import sip_registrar
+        from ...runtime.entry import require_runtime_data, sip_registrar
         from .live_account import live_account_contacts
 
         self.live_contacts = live_account_contacts(
-            self, add_contact, partial(sip_registrar, self.operation.runtime.hass))
+            self, add_contact, partial(sip_registrar, self.operation.runtime.hass),
+            probes=require_runtime_data(self.operation.runtime.hass).capability_probes)
 
     async def select_winner(self):
         self.route_future = asyncio.get_running_loop().create_future()

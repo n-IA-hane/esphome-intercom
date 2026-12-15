@@ -1242,14 +1242,15 @@ async def test_unknown_pcm_only_contact_refuses_the_initial_baseline_and_release
     assert not wire.manager.udp_server.endpoint._reused_dialog_keys
 
 
-@pytest.mark.parametrize(("outbound", "late_status", "bye_mode"), [
-    (False, 480, "normal"), (True, 480, "normal"), (True, 200, "normal"),
-    pytest.param(True, 480, "start_failure", id="failed-bye"),
-    pytest.param(True, 480, "write_failure", id="failed-bye-write"),
-    pytest.param(True, 200, "delayed", id="blocked-bye-writer"),
+@pytest.mark.parametrize(("outbound", "late_status", "bye_mode", "pcm_only"), [
+    (False, 480, "normal", False), (True, 480, "normal", False), (True, 200, "normal", False),
+    pytest.param(False, 480, "normal", True, id="late-pcm-only"),
+    pytest.param(True, 480, "start_failure", False, id="failed-bye"),
+    pytest.param(True, 480, "write_failure", False, id="failed-bye-write"),
+    pytest.param(True, 200, "delayed", False, id="blocked-bye-writer"),
 ])
 async def test_new_udp_port_answers_existing_browser_call_without_receiver_document(
-    wire_lab, monkeypatch, hass_admin_user, outbound, late_status, bye_mode,
+    wire_lab, monkeypatch, hass_admin_user, outbound, late_status, bye_mode, pcm_only,
 ):
     from custom_components.voip_stack.ha.services import browser_originate
     from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
@@ -1308,9 +1309,13 @@ async def test_new_udp_port_answers_existing_browser_call_without_receiver_docum
         call_id = document.media.call_id
         assert lab.calls.resolve_session_id(first.header("Call-ID")) == call_id
         assert not lab.runtime.browser_documents.count(target.endpoint_id)
+        if pcm_only:
+            wire.b.audio_codecs = ("L16",)
         await register_phone(wire, phone=wire.b, outbound=outbound, cseq=3, discover=False,
                              expected_contacts=1 if outbound else 2)
         second, _ = await wire.b.receive("INVITE")
+        if pcm_only:
+            assert any(fmt.encoding == "L16" for fmt in sdp.offered_pcm_formats(second.body))
         assert second.header("Call-ID") != first.header("Call-ID")
         assert lab.calls.resolve_session_id(second.header("Call-ID")) == call_id
         ack, _ = await wire.b.receive("ACK")
