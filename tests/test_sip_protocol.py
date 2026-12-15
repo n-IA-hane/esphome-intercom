@@ -815,6 +815,14 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         except ConnectionAbortedError as err:
             return str(err) or "remote_hangup"
 
+    async def _refresh_result(self, refresh, sent, *, expected_updates=1):
+        # The response is already queued. Bound a stuck test independently
+        # of runner scheduling and check the actual UPDATE count on the wire.
+        result = await asyncio.wait_for(refresh, timeout=2)
+        updates = sum(sip.parse_message(raw).method == "UPDATE" for raw, _ in sent)
+        self.assertEqual(updates, expected_updates)
+        return result
+
     async def test_outbound_session_refresh_uses_owned_update_transaction(self) -> None:
         client, dialog, sent, _negotiated = self._confirmed_audio_client()
         dialog.session_timer.interval = 1800
@@ -837,7 +845,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(
-            await asyncio.wait_for(refresh, timeout=0.2),
+            await self._refresh_result(refresh, sent),
             "refreshed",
         )
         self.assertEqual(dialog.session_timer.interval, 900)
@@ -860,7 +868,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(
-            await asyncio.wait_for(refresh, timeout=0.2),
+            await self._refresh_result(refresh, sent),
             "remote_hangup",
         )
         self.assertIsNone(client.dialog)
@@ -883,7 +891,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-        self.assertEqual(await asyncio.wait_for(refresh, timeout=0.2), "refreshed")
+        self.assertEqual(await self._refresh_result(refresh, sent), "refreshed")
         self.assertEqual(dialog.session_timer.interval, 0)
         self.assertEqual(dialog.session_timer.deadline, 0.0)
 
@@ -940,7 +948,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-        self.assertEqual(await asyncio.wait_for(refresh, timeout=0.2), "refreshed")
+        self.assertEqual(await self._refresh_result(refresh, sent, expected_updates=2), "refreshed")
 
     @staticmethod
     def _response_to_request(
