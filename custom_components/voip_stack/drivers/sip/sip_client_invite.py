@@ -934,9 +934,10 @@ class SipInviteTransactions:
                 continue
             sip.mark_sip_event(self, "SIP_RESPONSE", int(msg.status_code or 0), msg.reason)
             _LOGGER.debug("SIP RX %s %s from %s:%s", msg.status_code, msg.reason, addr[0], addr[1])
-            # A responding target owns the remaining budget. A proceeding
-            # transaction has already handed its deadline to the ringing policy.
-            if transaction.deadline is not None:
+            # Only the first response releases the time reserved for other
+            # addresses. Later provisionals must preserve the ringing policy
+            # or the outstanding INVITE wait after CANCEL (RFC 3261, 9.1).
+            if not self._received_provisional and not self._cancel_sent:
                 transaction.reset_deadline(max(0.0, deadline - loop.time()))
             if msg.status_code is not None and 100 <= msg.status_code < 200:
                 result = await self._handle_invite_provisional(exchange, transaction, msg, addr)

@@ -2137,8 +2137,8 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(client._closed)
 
     async def test_udp_via_routes_provisional_and_cancel_independently_of_contact(self) -> None:
-        for supports_rport in (False, True):
-            with self.subTest(supports_rport=supports_rport):
+        for supports_rport, late_ringing in ((False, False), (True, False), (True, True)):
+            with self.subTest(supports_rport=supports_rport, late_ringing=late_ringing):
                 received = []
                 misrouted = []
                 acked = asyncio.Event()
@@ -2171,6 +2171,8 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
                             self.invite = request
                             self.respond(request, addr, 180, "Ringing")
                         elif request.method == "CANCEL":
+                            if late_ringing:
+                                self.respond(self.invite, addr, 180, "Ringing")
                             self.respond(request, addr, 200, "OK")
                             self.respond(self.invite, addr, 487, "Request Terminated")
                         elif request.method == "ACK":
@@ -2191,6 +2193,10 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(sip.parse_sip_uri(invite.header("Contact")).port, main_port)
                     self.assertEqual(sip.parse_via(invite.header("Via")).port, source[1])
                     self.assertNotEqual(source[1], main_port)
+                    # After progress, the initial one-second timeout can elapse
+                    # before a retransmitted 180 crosses our CANCEL on the wire.
+                    if late_ringing:
+                        await asyncio.sleep(1.05)
                     await client.close()
                     await asyncio.wait_for(acked.wait(), 1)
                     self.assertEqual([request.method for request, _ in received], ["INVITE", "CANCEL", "ACK"])
