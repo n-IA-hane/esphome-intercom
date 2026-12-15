@@ -951,9 +951,9 @@ another SIP account, `tts_say` answers the original caller and releases the ring
 phone. Subsequent actions use that same call. A notification alone leaves the
 phone ringing and does not acquire control. The caller can still hang up.
 
-For example, this branch supports the following rule for a SIP account named
-`Kitchen`. The explicit duration works even without a timeout configured on
-the phone:
+If nobody answers the `Kitchen` account within 30 seconds, this automation
+plays a greeting and hangs up. The trigger sets its own delay, so it also
+works when the phone has no configured timeout.
 
 ```yaml
 alias: Kitchen unanswered greeting

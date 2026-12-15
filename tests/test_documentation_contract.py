@@ -41,7 +41,7 @@ CURRENT_SERVICE_DOCS = (
     *(
         path for path in sorted(DOCS.glob("*.md"))
         if not path.name.startswith("WHATS_NEW_")
-        and path.name not in {"BREAKING_CHANGES.md", "PBX_DEVELOPMENT.md"}
+        and path.name != "BREAKING_CHANGES.md"
     ),
 )
 
@@ -203,14 +203,22 @@ def test_local_markdown_links_resolve() -> None:
 
 def test_every_documentation_image_is_embedded() -> None:
     embedded: set[str] = set()
+    linked_videos: set[Path] = set()
     for document in (*MARKDOWN_FILES, ROOT / "CHANGELOG.md"):
         text = document.read_text()
         for target in (*MARKDOWN_IMAGE.findall(text), *HTML_IMAGE.findall(text)):
             embedded.add(Path(urlsplit(target).path).name)
+        # GitHub displays GIFs inline, but MP4 previews need a video link.
+        for match in MARKDOWN_LINK.finditer(text):
+            if match[0].startswith("!"):
+                continue
+            url = urlsplit(match[1])
+            if not url.scheme and not url.netloc and url.path.endswith(".mp4"):
+                linked_videos.add((document.parent / unquote(url.path)).resolve())
     orphaned = sorted(
         image.relative_to(DOCS / "images").as_posix()
         for image in (DOCS / "images").rglob("*")
-        if image.is_file() and image.name not in embedded
+        if image.is_file() and image.name not in embedded and image not in linked_videos
     )
     assert not orphaned, "Unembedded docs/images assets: " + ", ".join(orphaned)
 
@@ -414,7 +422,8 @@ def test_internal_reports_are_not_in_public_checkout() -> None:
             path.startswith(("docs/audits/", "docs/ESP_AUDIT_", "docs/ESP_COMPONENT_CONSOLIDATION_"))
             or path.startswith((".secrets/", ".codex/", "docs/internal/"))
             or path in ("docs/COMMUNITY_REGRESSIONS.md", "docs/FORK_RETIREMENT.md",
-                        "docs/USER_CONTRACT.md", "qualification/recovery_inventory.json")
+                        "docs/PBX_DEVELOPMENT.md", "docs/USER_CONTRACT.md",
+                        "qualification/recovery_inventory.json")
         )
     ]
     assert not forbidden, f"Internal reports must remain private: {forbidden}"

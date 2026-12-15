@@ -217,10 +217,27 @@ angry. Without a prefix, replies use neutral. Startup, connection problems,
 errors and a ringing timer use still pictures. Sendspin cover art takes over
 during music playback when available.
 
-The firmware includes only the selected size and avatar. The built-in
-animations use pre-encoded MJPEG at 8 fps, with a circular crop on Spotpear
-(240 px) and Waveshare S3 (360 px) and a square on P4 (400 px). No video
-conversion tools are needed. The idle animation runs once every 25 seconds.
+<details>
+<summary>Preview Raven and n-IA-hane</summary>
+
+**Raven at rest** [Watch the MP4](../docs/images/raven-idle.mp4)
+
+![Raven's idle animation](../docs/images/raven-idle.gif)
+
+**Raven when the reply starts with `:-)`**
+
+![Raven's happy reply](../docs/images/raven-happy.gif)
+
+**n-IA-hane at rest** [Watch the MP4](../docs/images/n-IA-hane-idle.mp4)
+
+![n-IA-hane's idle animation](../docs/images/n-IA-hane-idle.gif)
+
+</details>
+
+The firmware includes only the selected size and avatar. The round displays
+use circular MJPEG clips at 8 fps on Spotpear (240 px) and Waveshare S3
+(360 px). The P4 uses square 400 px clips at 10 fps. No video conversion
+tools are needed. The idle animation runs once every 25 seconds.
 Hidden pages release their animation buffers.
 
 The existing `default`, `f_off` and `starfleet` folders still work.

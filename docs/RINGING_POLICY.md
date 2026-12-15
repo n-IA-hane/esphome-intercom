@@ -89,9 +89,7 @@ provider may remain visible after another device answers.
   account/PBX setting. Zero is unlimited even when the PBX value is positive;
   a missing value inherits the destination account, then the PBX. The return
   watchdog remains a backstop and does not race the forward or no-answer owner.
-  Parking residence time is a separate setting. This follows the owner's latest
-  zero/inheritance decision, superseding the earlier proposal to cap all returns
-  by the account/PBX value.
+  Parking residence time is a separate setting.
 
 ## Actions
 

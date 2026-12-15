@@ -1,9 +1,8 @@
 # Local VoIP Stack lab
 
-This directory contains the reproducible Home Assistant Core laboratory used by
-the VoIP Stack integration tests.  It deliberately runs in the existing Codex
-host, on loopback-only HTTP and isolated SIP/RTP ports.  It is not an addon,
-runtime dependency, or supported deployment topology for the integration.
+Use this Home Assistant Core instance to test VoIP Stack locally. It serves
+HTTP on loopback and uses separate SIP and RTP ports. The lab is for integration
+tests only. Running VoIP Stack in production does not require the lab.
 
 Bootstrap the external working directory once:
 
@@ -17,7 +16,7 @@ The default root is `$HOME/ha-voip-lab`. Set `HA_VOIP_LAB_ROOT`,
 bootstrap when the service must run elsewhere, under another local account or
 against another supported Home Assistant release. The bootstrap installs the
 exact requested Home Assistant version and renders the systemd unit from the
-checked-in template; no developer home path is embedded in the repository.
+checked-in template.
 
 The service listens on `127.0.0.1:18123`.  SIP uses port `15060`; the initial
 RTP port is `44000`.  The custom component is linked directly from the current

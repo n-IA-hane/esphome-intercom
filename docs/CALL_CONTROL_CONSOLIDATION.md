@@ -1,10 +1,5 @@
 # Call control and participant boundaries
 
-This document describes the ownership rules implemented by the consolidation.
-A green subset of tests is development evidence, not qualification of a delivered
-commit. The delivery report must identify the exact source tree and the commands
-executed on it, including independent-peer and browser cases that could not run.
-
 ## Authority is an object belonging to the existing session
 
 `CallSession` in [`pbx/call/session.py`](../custom_components/voip_stack/pbx/call/session.py) remains the conversation owner. Its `control` is a revocable

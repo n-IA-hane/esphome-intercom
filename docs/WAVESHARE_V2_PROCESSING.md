@@ -164,9 +164,8 @@ by 20,000 bytes and was not flashed.
 The normal image without capture/PGA bench controls is 7,685,568 OTA bytes,
 with 440,896 bytes of headroom and 185,423 bytes of static RAM.
 
-Local evidence retains image/config/source identities, PCM WAVs, PCAPs, native
-regressions and separate build/runtime results. The codec-free I2S example also
-compiled and linked completely; it was not flashed onto matching standalone
-MEMS hardware. Natural wake-word recognition during playback, independent
-near-end speech/double-talk, long uptime and physical LCD rendering are not
-qualified by this session. The headless WS3 and P4 were not reflashed.
+The codec-free I2S example compiled and linked but was not flashed onto
+matching standalone MEMS hardware. The tests did not cover natural wake-word
+recognition during playback, independent near-end speech or double-talk,
+long uptime or physical LCD rendering. The headless WS3 and P4 were not
+reflashed.
