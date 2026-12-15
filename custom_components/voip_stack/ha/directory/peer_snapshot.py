@@ -10,7 +10,7 @@ from ...pbx.account.phone_endpoint import (
     EndpointAvailability,
     EndpointKind,
 )
-from ..runtime.entry import endpoint_directory
+from ..runtime.entry import require_runtime_data
 from .esphome_phone_inventory import device_is_phonebook_available as device_is_phonebook_available
 from .esphome_phone_inventory import (
     _get_voip_devices, device_transport,
@@ -30,12 +30,13 @@ def device_entity_state(hass: HomeAssistant, device: dict, key: str) -> str:
 async def async_build_peer_snapshot(hass: HomeAssistant) -> list[Peer]:
     """Project existing accounts over current Contact bindings or their HA client."""
     from ..configuration.config import async_advertise_host
-    from .account_runtime import account_has_ha_binding
+    from .account_runtime import account_ha_route
     from ...core import sip
     from .entries import registered_roster_entries
 
     physical = {row["endpoint_id"]: row for row in await _get_voip_devices(hass)}
-    registry = endpoint_directory(hass)
+    runtime = require_runtime_data(hass)
+    registry = runtime.endpoints
     cfg = transport_config(hass)
     result, registered = [], set()
     for row in registered_roster_entries(hass):
@@ -59,8 +60,10 @@ async def async_build_peer_snapshot(hass: HomeAssistant) -> list[Peer]:
     local_ip = await async_advertise_host(hass)
     for endpoint in registry.endpoints:
         if (endpoint.kind is not EndpointKind.SIP_ACCOUNT or endpoint.endpoint_id in registered
-                or endpoint.availability is EndpointAvailability.UNAVAILABLE
-                or not account_has_ha_binding(hass, endpoint.endpoint_id)):
+                or endpoint.availability is EndpointAvailability.UNAVAILABLE):
+            continue
+        _, route = account_ha_route(runtime, endpoint)
+        if not route:
             continue
         result.append(Peer(device={"device_id": endpoint.device_id, "endpoint_id": endpoint.endpoint_id,
                 "endpoint_type": EndpointKind.SIP_ACCOUNT.value, "sip_transport": "tcp"},

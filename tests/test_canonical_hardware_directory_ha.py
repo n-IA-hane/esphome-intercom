@@ -152,6 +152,130 @@ async def test_native_api_online_without_contact_keeps_account_offline_and_sends
     assert endpoint.availability.value == "offline" and endpoint.account_device_id == native_id
 
 
+@pytest.fixture
+async def managed_card(managed, hass_admin_user, hass_ws_client):
+    """Open an authenticated card after the last offline directory refresh."""
+    from custom_components.voip_stack.ha.composition.endpoint_call_routing import compose_call_routing
+    from custom_components.voip_stack.ha.composition.native_services import register_native_services
+    from custom_components.voip_stack.ha.composition.routing.endpoint_dialing import EndpointDialer
+    from custom_components.voip_stack.ha.composition.routing.endpoint_routing import EndpointRouteResolver
+    from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.ha.sip.ingress import SipIngressPolicy
+    from custom_components.voip_stack.ha.sip.signaling import enable_reused_tcp_connection, uri_transport
+    from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
+    from .native_document_test_inputs import register_documents
+    from .test_browser_logical_availability_ha import browser_snapshot, open_browser_ws, ws_request
+
+    lab = managed
+    await lab.controller.async_sync()
+    runtime = lab.runtime
+    target = phone_record(lab).username
+    assert not lab.registrar.registered_contacts(target)
+    er.async_get(lab.hass).async_get_or_create("event", "voip_stack", "voip_stack_call_event",
+                                               config_entry=lab.entry)
+    er.async_get(lab.hass).async_get_or_create("event", "voip_stack", "managed-account-call",
+        config_entry=lab.entry, device_id=runtime.endpoints.require(target).ha_device_id)
+    await register_native_services(lab.hass)
+    cfg = runtime.transport_config
+    host = cfg["advertise_host"]
+    resolver = EndpointRouteResolver(lab.hass, host, cfg["sip_port"])
+    dialer = EndpointDialer(lab.hass, host, cfg, resolver, uri_transport, enable_reused_tcp_connection)
+    compose_call_routing(dialer=dialer, ingress=SipIngressPolicy(lab.hass, cfg, host, lab.registrar),
+                         calls=runtime.sip, integration=runtime)
+    lab.calls, lab.roster = runtime.sip, []
+    caller = PhoneEndpoint("caller", "Caller", "sip_account", username="caller", device_id="caller-device",
+                           capabilities=frozenset({"audio", "dtmf"}))
+    runtime.ha_bindings = HaCardBindings(lab.hass, lab.entry, runtime,
+        lambda ids: recompute_account_availability(lab.hass, ids))
+    await runtime.ha_bindings.async_start()
+    client = await open_browser_ws(lab, hass_ws_client)
+    try:
+        context = await register_documents(lab, (caller,), hass_admin_user, ("calling-document",))
+        assert not runtime.directory.get(target).addressing.local_delivery
+        await ws_request(client, "voip_stack/subscribe_browser_terminal", endpoint_id=target,
+                         document_id="dynamic-incoming-card", connection_epoch=1)
+        state = await browser_snapshot(client, target)
+        assert state["available"] and state["connected_documents"] == 1
+        assert not runtime.ha_bindings.has_binding(target)
+        yield lab, caller, target, context, client
+    finally:
+        await client.close()
+        runtime.browser_documents.close()
+        await runtime.ha_bindings.async_close()
+
+
+async def test_live_card_receives_managed_account_call_without_saved_binding(managed_card):
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory, routing_snapshot
+    from custom_components.voip_stack.ha.directory.peer_snapshot import async_build_peer_snapshot
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
+    from .native_document_test_inputs import begin_call, drain_tasks, until
+
+    lab, caller, target, context, client = managed_card
+    runtime = lab.runtime
+    document, = runtime.browser_documents.documents_for(target)
+    tasks = []
+    try:
+        session, _, command = await begin_call(lab, caller, target, "calling-document", context, tasks)
+        await until(lambda: _account_state(lab.hass, target)["state"] == "ringing", command=command)
+        await command
+        assert _account_state(lab.hass, target)["call_id"] == session.call_id
+        offer, = session.artifacts.dial_attempt.offers.pending.values()
+        assert offer.leg.presence_record is document and not offer.leg.popup_pending
+        await lab.hass.services.async_call("voip_stack", "hangup", {
+            "device_id": caller.device_id, "call_id": session.call_id,
+        }, blocking=True, context=context)
+        await until(lambda: not lab.calls.sessions)
+    finally:
+        await drain_tasks(tasks)
+    peers = await async_build_peer_snapshot(lab.hass)
+    assert [peer.is_ha for peer in peers if peer.endpoint_id == target] == [True]
+    await async_refresh_directory(lab.hass, peers=peers)
+    row = runtime.directory.get(target)
+    assert row.addressing.local_delivery and not row.metadata["ha_binding"]
+    await client.close()
+    await lab.hass.async_block_till_done()
+    assert not runtime.browser_documents.count(target)
+    assert runtime.browser_documents.count(caller.endpoint_id) == 1
+    stale = next(row for row in routing_snapshot(runtime) if row.id == target)
+    assert not stale.addressing.local_delivery
+    assert not runtime.ha_bindings.has_binding(target)
+    assert not lab.calls.endpoint_claims_snapshot() and not runtime.rtp_port_pool.snapshot().used_ports
+
+
+@pytest.mark.parametrize(("setting", "error"), [
+    ({"availability": "unavailable"}, "phone_unavailable"),
+    ({"dnd": True}, "phone_busy"),
+    ({}, "phone_unavailable"),
+])
+async def test_live_card_keeps_managed_account_admission_checks(managed_card, setting, error):
+    from homeassistant.exceptions import ServiceValidationError
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from .test_ha_bindings_ha import dashboard
+
+    lab, caller, target, context, client = managed_card
+    if setting:
+        lab.runtime.endpoints.update(target, **setting)
+    else:
+        # A saved dashboard still declares an HA route but has no receiver
+        # when closed, even if another account has a live document.
+        dashboard(lab.hass, {"views": [{"cards": [
+            {"type": "custom:voip-stack-dashboard-card", "endpoint_id": target}]}]})
+        await lab.runtime.ha_bindings.async_reload()
+        await client.close()
+        await lab.hass.async_block_till_done()
+        await async_refresh_directory(lab.hass)
+        row = lab.runtime.directory.get(target)
+        assert row.metadata["ha_binding"] and row.addressing.local_delivery
+        assert lab.runtime.endpoints.require(target).availability.value == "offline"
+    with pytest.raises(ServiceValidationError) as rejected:
+        await lab.hass.services.async_call("voip_stack", "call", {
+            "device_id": caller.device_id, "destination": target, "media_client_id": "calling-document",
+        }, blocking=True, context=context)
+    assert rejected.value.translation_key == error
+    assert not lab.calls.sessions and not lab.calls.endpoint_claims_snapshot()
+
+
 async def test_phonebook_sensor_keeps_its_native_identity_with_six_field_account_projection(managed):
     from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
     from custom_components.voip_stack.sensor import VoipPhonebookSensor

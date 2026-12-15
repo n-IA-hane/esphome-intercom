@@ -11,6 +11,7 @@ from ...pbx.plan.directory import DirectoryReference, GroupDestination, GroupKin
 from ...pbx.plan.phone_directory import PhoneDirectory, public_metadata
 from ...pbx.plan.directory_aliases import service_directory_reference
 from ...pbx.account.phone_endpoint import EndpointAvailability, PhoneEndpoint
+from .account_runtime import account_ha_route
 from .entries import assemble_directory_entries, merge_registered_entries
 from ...pbx.plan.roster import RosterEntry
 from ..runtime.entry import require_runtime_data, runtime_data
@@ -19,6 +20,13 @@ from ..runtime.entry import require_runtime_data, runtime_data
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
     from ...pbx.plan.peer import Peer
+
+
+def _ha_client_metadata(runtime, endpoint, row):
+    """Keep saved associations independent of the current HA delivery path."""
+    bound, route = account_ha_route(runtime, endpoint)
+    # Accounts with SIP Contacts include their HA receivers in the common fork.
+    return {"ha_client_supported": True, "ha_binding": bound, "local_ha": route and not row.sip_contacts.declared}
 
 
 def routing_snapshot(runtime, *, entries=None):
@@ -31,15 +39,12 @@ def routing_snapshot(runtime, *, entries=None):
                       if row.metadata.get('configured_video_enabled') is False}
     sip_runtime = getattr(runtime, "sip", None)
     registrar = runtime.services.get("registrar") if sip_runtime is not None else None
-    if registrar is None:
-        return entries
-
-    registered = registrar.registered_roster_entries()
+    registered = registrar.registered_roster_entries() if registrar is not None else ()
     configured = []
     for row in entries:
         endpoint = runtime.endpoints.get(row.reference.endpoint_id)
         username = endpoint.username if endpoint is not None else row.id
-        if username.casefold() in registrar.accounts and (
+        if registrar is not None and username.casefold() in registrar.accounts and (
                 row.sip_contacts.registered or row.sip_contacts.declared):
             # An old derived view cannot retain a departed Contact or lend its
             # learned capabilities to another registration of the same account.
@@ -54,10 +59,7 @@ def routing_snapshot(runtime, *, entries=None):
         if endpoint is not None and endpoint.endpoint_id in video_disabled:
             row = replace(row, metadata={**row.metadata, 'configured_video_enabled': False, 'sip_video_codec': ''})
         if endpoint is not None and endpoint.supports_ha_client:
-            bindings = runtime.ha_bindings
-            bound = endpoint.kind.is_legacy_browser or bool(bindings and bindings.has_binding(endpoint.endpoint_id))
-            row = replace(row, metadata={**row.metadata, "ha_client_supported": True, "ha_binding": bound,
-                                        "local_ha": bound and not bool(row.sip_contacts.declared)})
+            row = replace(row, metadata={**row.metadata, **_ha_client_metadata(runtime, endpoint, row)})
         result.append(row)
     return result
 
@@ -130,7 +132,6 @@ def compose_directory_entries(hass, peers, registered):
             kind = "service"
             identity = service_directory_reference(row)
         elif isinstance(endpoint, PhoneEndpoint):
-            from .account_runtime import account_has_ha_binding
             from ..configuration.account_records import phone_subentry_by_endpoint_id
 
             kind, identity = endpoint.kind.value, endpoint.endpoint_id
@@ -142,11 +143,7 @@ def compose_directory_entries(hass, peers, registered):
             if account is not None and account.data.get('video_enabled') is False:
                 metadata.update(configured_video_enabled=False, sip_video_codec='')
             if endpoint.supports_ha_client:
-                bound = endpoint.kind.is_legacy_browser or account_has_ha_binding(hass, identity)
-                # A bare account routes to the deferred HA offer; one with
-                # Contacts is composed by the common fork instead.
-                metadata.update(ha_client_supported=True, ha_binding=bound,
-                                local_ha=bound and not bool(row.sip_contacts.declared))
+                metadata.update(_ha_client_metadata(runtime, endpoint, row))
         else:
             # Explicit static phone metadata may declare its account context.
             # Unknown contacts never become phones because of a URI or label.

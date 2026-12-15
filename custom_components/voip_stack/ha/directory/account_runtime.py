@@ -2,15 +2,30 @@
 
 from homeassistant.core import callback
 
+from ...pbx.account.phone_endpoint import EndpointAvailability
 from ..runtime.account_availability import has_saved_receiver, project_account_availability
 from ..runtime.entry import runtime_data
 
 
+def _has_binding(runtime, endpoint_id):
+    bindings = runtime.ha_bindings if runtime is not None else None
+    return bool(bindings is not None and bindings.has_binding(str(endpoint_id)))
+
+
 def account_has_ha_binding(hass, endpoint_id):
     """Read configured HA associations from their single entry-owned tracker."""
-    runtime = runtime_data(hass)
-    bindings = getattr(runtime, "ha_bindings", None) if runtime is not None else None
-    return bool(bindings is not None and bindings.has_binding(str(endpoint_id)))
+    return _has_binding(runtime_data(hass), endpoint_id)
+
+
+def account_ha_route(runtime, endpoint) -> tuple[bool, bool]:
+    """Return saved association and HA route eligibility for one account.
+
+    A live document adds a route only for its lease. A saved dashboard keeps
+    its declared route while closed. Admission still requires a receiver.
+    """
+    bound = endpoint.kind.is_legacy_browser or _has_binding(runtime, endpoint.endpoint_id)
+    return bound, bound or (endpoint.availability is not EndpointAvailability.UNAVAILABLE
+                            and runtime.browser_documents.count(endpoint.endpoint_id) > 0)
 
 
 def account_has_ha_receiver(hass, endpoint_id):
