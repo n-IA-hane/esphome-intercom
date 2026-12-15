@@ -233,7 +233,9 @@ class SipDialogRequests:
         )
 
 
-    async def _run_bye_transaction(self, dialog: SipDialog, timeout: float) -> str:
+    async def _run_bye_transaction(
+        self, dialog: SipDialog, timeout: float, *, on_sent: Callable[[], None] | None = None,
+    ) -> str:
         """Own the confirmed-dialog BYE and publish its terminal outcome."""
 
         if not self._dialog_is_current(dialog) or not self._has_signaling_path():
@@ -241,7 +243,7 @@ class SipDialogRequests:
         self._uas_invite_2xx.cancel()
         outcome = "transport_unreachable"
         try:
-            response = await self._send_in_dialog_request("BYE", timeout=timeout)
+            response = await self._send_in_dialog_request("BYE", timeout=timeout, on_sent=on_sent)
             if response is None:
                 outcome = "timeout"
             elif 200 <= int(response.status_code or 0) < 300 or response.status_code == 481:
@@ -257,7 +259,9 @@ class SipDialogRequests:
         return outcome
 
 
-    def _start_bye_transaction(self, timeout: float = SIP_TIMER_F) -> asyncio.Task[str] | None:
+    def _start_bye_transaction(
+        self, timeout: float = SIP_TIMER_F, *, on_sent: Callable[[], None] | None = None,
+    ) -> asyncio.Task[str] | None:
         """Start exactly one BYE owner for the current confirmed dialog."""
 
         task = self._dialog_termination_task
@@ -267,7 +271,7 @@ class SipDialogRequests:
         if dialog is None or not self._has_signaling_path():
             return None
         task = create_deferred_task(
-            self._run_bye_transaction(dialog, timeout),
+            self._run_bye_transaction(dialog, timeout, on_sent=on_sent),
             name=f"voip-sip-client-bye-{self.dialog_ids.call_id}",
         )
         self._dialog_termination_task = task
@@ -284,10 +288,27 @@ class SipDialogRequests:
             return "bye_pending"
 
 
-    def bye(self) -> bool:
-        """Compatibility entry point that delegates to the single BYE owner."""
+    def bye(self, *, sent: asyncio.Future[bool] | None = None) -> bool:
+        """Start the single BYE owner and optionally report its first successful write."""
+        if sent is None:
+            return self._start_bye_transaction() is not None
 
-        return self._start_bye_transaction() is not None
+        def report(success: bool) -> None:
+            if not sent.done():
+                sent.set_result(success)
+
+        # A previous owner may already have written without this observer.
+        # Only a witnessed send can authorize an early account release.
+        if self._dialog_termination_task is not None:
+            report(False)
+            return True
+        task = self._start_bye_transaction(on_sent=lambda: report(True))
+        if task is None:
+            report(False)
+            return False
+        # Also covers cancellation before the deferred task starts.
+        task.add_done_callback(lambda _task: report(False))
+        return True
 
 
     def bye_or_cancel(self) -> None:

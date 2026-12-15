@@ -151,7 +151,7 @@ class SipTerminationPreparation:
     sent: list[SipResponseObservation] = field(default_factory=list)
     _ran: bool = False
     outgoing: tuple[Any, Any] | None = None
-    bye_started: asyncio.Future[bool] | None = None
+    bye_sent: asyncio.Future[bool] | None = None
     redial_endpoint_id: str = ""
 
     def validate(self, session):
@@ -171,18 +171,21 @@ class SipTerminationPreparation:
             return
         self._ran = True
         errors = []
-        bye_started = False
+        observing_bye = False
         # A silent losing INVITE can retain its sockets until Timer B.
         # Start the selected client's single BYE owner before draining Dial.
         if self.outgoing is not None:
             leg, client = self.outgoing
             if self.session.legs.get(leg.leg_id) is leg and leg.dialog is client and client.dialog is not None:
                 try:
-                    bye_started = client.bye()
+                    if self.bye_sent is None:
+                        client.bye()
+                    else:
+                        observing_bye = client.bye(sent=self.bye_sent)
                 except Exception as error:
                     errors.append(error)
-        if self.bye_started is not None and not self.bye_started.done():
-            self.bye_started.set_result(bye_started)
+        if not observing_bye and self.bye_sent is not None and not self.bye_sent.done():
+            self.bye_sent.set_result(False)
         for action in self.incoming:
             try:
                 observed = await action.run()

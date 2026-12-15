@@ -1213,12 +1213,14 @@ async def test_unknown_pcm_only_contact_refuses_the_initial_baseline_and_release
     assert not wire.manager.udp_server.endpoint._reused_dialog_keys
 
 
-@pytest.mark.parametrize(("outbound", "late_status", "bye_fails"), [
-    (False, 480, False), (True, 480, False), (True, 200, False),
-    pytest.param(True, 480, True, id="failed-bye"),
+@pytest.mark.parametrize(("outbound", "late_status", "bye_mode"), [
+    (False, 480, "normal"), (True, 480, "normal"), (True, 200, "normal"),
+    pytest.param(True, 480, "start_failure", id="failed-bye"),
+    pytest.param(True, 480, "write_failure", id="failed-bye-write"),
+    pytest.param(True, 200, "delayed", id="blocked-bye-writer"),
 ])
 async def test_new_udp_port_answers_existing_browser_call_without_receiver_document(
-    wire_lab, monkeypatch, hass_admin_user, outbound, late_status, bye_fails,
+    wire_lab, monkeypatch, hass_admin_user, outbound, late_status, bye_mode,
 ):
     from custom_components.voip_stack.ha.services import browser_originate
     from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
@@ -1292,33 +1294,69 @@ async def test_new_udp_port_answers_existing_browser_call_without_receiver_docum
                 await asyncio.sleep(0)
         original_context = lab.calls.ha_context(call_id)
         assert original_context is not None
-        if bye_fails:
-            failed = asyncio.Event()
-
-            def refuse_bye():
+        client = session.artifacts.dial_attempt.selected_payload.client
+        failed = asyncio.Event()
+        if bye_mode == "start_failure":
+            def refuse_bye(**_kwargs):
                 failed.set()
                 return False
 
-            monkeypatch.setattr(session.artifacts.dial_attempt.selected_payload.client, "bye", refuse_bye)
+            monkeypatch.setattr(client, "bye", refuse_bye)
+        elif bye_mode == "write_failure":
+            send = client._send_dialog_request
+
+            def refuse_write(raw, *args, **kwargs):
+                if sip.parse_message(raw).method == "BYE":
+                    failed.set()
+                    return False
+                return send(raw, *args, **kwargs)
+
+            monkeypatch.setattr(client, "_send_dialog_request", refuse_write)
+        elif bye_mode == "delayed":
+            await client._dialog_request_lock.acquire()
+            respond = wire.b.respond
+
+            def withhold_bye_response(request, address, **kwargs):
+                if request.method != "BYE" or request.header("Call-ID") != second.header("Call-ID"):
+                    return respond(request, address, **kwargs)
+
+            monkeypatch.setattr(wire.b, "respond", withhold_bye_response)
+
+        def assert_claims_retained():
+            assert not hangup.done()
+            assert lab.runtime.endpoints.require(source.endpoint_id).active_call_id == call_id
+            assert lab.runtime.endpoints.require(target.endpoint_id).active_call_id == call_id
+
         hangup = asyncio.create_task(lab.hass.services.async_call("voip_stack", "hangup", {
             "device_id": source.device_id, "call_id": call_id,
         }, blocking=True, context=context))
         try:
             await asyncio.wait_for(session.termination_started.wait(), 3)
-            if bye_fails:
+            if bye_mode in {"start_failure", "write_failure"}:
                 await asyncio.wait_for(failed.wait(), 2)
                 # The silent INVITE still owns the cleanup barrier.
                 await asyncio.wait((hangup,), timeout=0.1)
-                assert not hangup.done()
-                assert lab.runtime.endpoints.require(source.endpoint_id).active_call_id == call_id
-                assert lab.runtime.endpoints.require(target.endpoint_id).active_call_id == call_id
+                assert_claims_retained()
                 return
-            bye, _ = await wire.b.receive("BYE")
+            if bye_mode == "delayed":
+                try:
+                    async with asyncio.timeout(2):
+                        while client._dialog_termination_task is None:
+                            await asyncio.sleep(0)
+                    await asyncio.wait((hangup,), timeout=0.1)
+                    assert_claims_retained()
+                finally:
+                    client._dialog_request_lock.release()
+            bye, bye_address = await wire.b.receive("BYE")
             assert bye.header("Call-ID") == second.header("Call-ID")
             states = observer.previous
             assert states[source.endpoint_id]["state"] != "in_call"
             assert states[target.endpoint_id]["state"] != "in_call"
-            await asyncio.wait_for(asyncio.shield(hangup), 2)
+            try:
+                await asyncio.wait_for(asyncio.shield(hangup), 2)
+            finally:
+                if bye_mode == "delayed":
+                    respond(bye, bye_address)
             assert not session.terminated.is_set()
             assert not lab.runtime.endpoints.require(source.endpoint_id).active_call_id
             assert not lab.runtime.endpoints.require(target.endpoint_id).active_call_id

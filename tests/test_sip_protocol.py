@@ -3201,6 +3201,25 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual(responses[-1].status_code, 200)
 
+    async def test_cancelled_bye_owner_denies_early_release_before_its_first_write(self) -> None:
+        client, _current, requests, _negotiated = self._confirmed_audio_client()
+        sent = asyncio.get_running_loop().create_future()
+        duplicate = asyncio.get_running_loop().create_future()
+        try:
+            self.assertTrue(client.bye(sent=sent))
+            owner = client._dialog_termination_task
+            self.assertFalse(sent.done())
+            self.assertTrue(client.bye(sent=duplicate))
+            self.assertIs(client._dialog_termination_task, owner)
+            self.assertFalse(duplicate.result())
+            owner.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await owner
+            self.assertFalse(await asyncio.wait_for(sent, 1))
+            self.assertEqual(requests, [])
+        finally:
+            await client.close()
+
     async def test_local_bye_completes_the_existing_dialog_observer(self) -> None:
         client, _current, sent, _negotiated = self._confirmed_audio_client()
         watcher = asyncio.create_task(client.wait_for_dialog_termination())

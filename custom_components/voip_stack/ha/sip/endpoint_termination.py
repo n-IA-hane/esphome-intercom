@@ -26,7 +26,7 @@ def _redial_pair(session, prepared):
     from ...drivers.sip.outbound_attempts import OutboundLeg
     from ...pbx.call.claims import EndpointClaimPhase, EndpointClaimReceipt
 
-    if not session.answer_committed or prepared.outgoing is None or prepared.bye_started is not None:
+    if not session.answer_committed or prepared.outgoing is None or prepared.bye_sent is not None:
         return ()
     dial = session.artifacts.dial_attempt
     selected = getattr(dial, "selected_payload", None)
@@ -158,12 +158,12 @@ class _EndpointTerminationHandler:
                 _LOGGER.exception("Could not verify early redial eligibility")
                 claims = ()
             if claims:
-                prepared.bye_started = asyncio.get_running_loop().create_future()
+                prepared.bye_sent = asyncio.get_running_loop().create_future()
                 barrier = registry.request_termination(call_id, intent, generation=generation)
-                if barrier is not None:
-                    done, _ = await asyncio.wait((barrier, prepared.bye_started),
+                if barrier is not None and not session.cleanup_waits_for(asyncio.current_task()):
+                    done, _ = await asyncio.wait((barrier, prepared.bye_sent),
                                                  return_when=asyncio.FIRST_COMPLETED)
-                    if barrier not in done and prepared.bye_started.result():
+                    if barrier not in done and not prepared.bye_sent.cancelled() and prepared.bye_sent.result():
                         # Keep physical ports and late responses with the old generation.
                         for resource in claims:
                             await resource.close(intent.reason.value)

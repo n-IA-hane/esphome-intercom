@@ -160,7 +160,7 @@ async def test_early_redial_requires_one_pair_and_its_own_silent_contact(command
                          endpoint_id="bedroom")
     dial = SimpleNamespace(selected_payload=winner, acceptance_limit=1, attempts=[winner, silent])
     monkeypatch.setattr(session.artifacts, "dial_attempt", dial)
-    prepared = SimpleNamespace(outgoing=(target, winner.client), bye_started=None)
+    prepared = SimpleNamespace(outgoing=(target, winner.client), bye_sent=None)
     assert {claim.value.endpoint_id for claim in _redial_pair(session, prepared)} == {"kitchen", "bedroom"}
 
     dial.acceptance_limit = 2
