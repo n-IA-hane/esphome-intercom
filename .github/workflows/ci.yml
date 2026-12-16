@@ -378,10 +378,12 @@ jobs:
       - name: Install browser and media fixtures
         run: |
           sudo apt-get update
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb xauth ffmpeg wireshark-common sip-tester cmake libssl-dev libsndfile1-dev zlib1g-dev \
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb xauth ffmpeg wireshark-common tshark tcpdump sip-tester cmake libssl-dev libsndfile1-dev zlib1g-dev \
             libopus-dev libspandsp-dev libavcodec-dev libavfilter-dev libavformat-dev \
             libswscale-dev libavdevice-dev libavutil-dev
           command -v capinfos
+          command -v tshark
+          command -v tcpdump
           command -v sipp
           python -m playwright install --with-deps chromium
           mkdir -p "$RUNNER_TEMP/browser-bin"
