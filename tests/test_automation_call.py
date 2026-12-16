@@ -93,19 +93,25 @@ async def application(hass, monkeypatch, socket_enabled):
     peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     peer.bind(("127.0.0.1", 0))
     peer.setblocking(False)
-    # Let the production allocator check both RTP and RTCP before admission.
+    # Keep one shared reservation for the caller and any pre-answer packets.
+    # The real allocator checks both RTP and RTCP for each media leg.
     released = []
     pool = configured.runtime_data.rtp_port_pool
+    reservation = media_ports.reserve_rtp_ports(hass)
+    port = reservation.ports[0]
     close_stream = MediaStream.close
     closed_legs = set()
     async def observe_close(stream):
-        first = stream.lease is not None and stream.lease.pool is pool and stream not in closed_legs
+        first = stream.local_port == port and id(stream) not in closed_legs
         if first:
-            closed_legs.add(stream)
+            closed_legs.add(id(stream))
         await close_stream(stream)
         if first:
             released.append(stream.local_port)
     monkeypatch.setattr(MediaStream, "close", observe_close)
+    allocate = pool.reserve
+    monkeypatch.setattr(pool, "reserve", lambda bounds, **kwargs: (
+        reservation if not reservation.released else allocate(bounds, **kwargs)))
     monkeypatch.setattr(module, "call_registry", lambda _h: registry)
     from custom_components.voip_stack.ha.sip import signaling as sip_runtime
     monkeypatch.setattr(sip_runtime, "send_final_response", Mock(return_value=True))
@@ -143,6 +149,7 @@ async def application(hass, monkeypatch, socket_enabled):
         yield app, registry, peer, released
     finally:
         await registry.shutdown()
+        reservation.release()
         peer.close()
 
 
