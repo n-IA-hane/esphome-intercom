@@ -44,6 +44,7 @@ def prepare(page, held_name=None, failed_name=None, entry_name='voip-stack-card.
             route.abort('failed')
         elif name == held_name:
             held.append(route)
+            page.evaluate("window.moduleRequestHeld = true")
         else:
             fulfill(route)
 
@@ -141,7 +142,9 @@ def test_uri_answer_does_not_wait_for_optional_editor(cold_page, held_name):
         window.loadedEditor=editor;editorReady=true;
       });
     }""")
-    page.wait_for_timeout(50)
+    # The dashboard editor is a transitive import. Synchronize on the route
+    # handler after the answer assertions, even if its parent loads slowly.
+    page.wait_for_function('window.moduleRequestHeld === true')
     assert held, 'The optional module request must be genuinely held'
     if held_name == 'voip-stack-card-editor.js':
         assert page.evaluate('editorReady') is False
