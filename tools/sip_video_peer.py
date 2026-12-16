@@ -29,7 +29,7 @@ import types
 ROOT = Path(__file__).resolve().parents[1]
 PKG_NAME = "custom_components.voip_stack"
 PKG_DIR = ROOT / "custom_components" / "voip_stack"
-CORE_MODULES = {"rtp", "sdp", "sip", "sip_auth", "video_rtcp", "video_rtp"}
+CORE_MODULES = {"rtp", "sdp", "sip", "sip_auth", "sip_stun", "video_rtcp", "video_rtp"}
 
 
 async def _repeat_udp_bye(sock, request, destination, *, t1=0.5, t2=4.0):
@@ -73,6 +73,7 @@ def _load(name: str):
 
 sip = _load("sip")
 sip_auth = _load("sip_auth")
+sip_stun = _load("sip_stun")
 sdp = _load("sdp")
 rtp = _load("rtp")
 video_rtp = _load("video_rtp")
@@ -793,6 +794,8 @@ async def _relay_video(
         try:
             raw, _addr = await asyncio.wait_for(loop.sock_recvfrom(sock, 65535), 0.5)
         except TimeoutError:
+            continue
+        if sip_stun.is_stun_message(raw):
             continue
         packet = rtp.parse_packet(raw)
         # The address advertised in SDP can differ from the packet source

@@ -588,3 +588,42 @@ def test_peer_audio_publication_obeys_committed_inactive_direction(monkeypatch, 
             payload_type=96, frame_samples=160, frame_bytes=320, frame_ms=10)
         assert len(sent) == counters["audio_tx_packets"] == (2 if enabled else 0)
     asyncio.run(scenario())
+
+
+def test_video_relay_ignores_stun_binding_indication_before_rtp(monkeypatch):
+    peer = _load_tool()
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        stopped = asyncio.Event()
+        remote = ("192.0.2.1", 40000)
+        capture = ("127.0.0.1", 42000)
+        indication = bytes.fromhex("00110000 2112a442 000102030405060708090a0b")
+        media = peer.rtp.build_packet(peer.rtp.RtpPacket(26, 42, 9000, 1, b"frame", marker=True))
+        packets = iter([indication, media])
+        sent = []
+
+        async def receive(sock, size):
+            raw = next(packets)
+            if raw == media:
+                stopped.set()
+            return raw, remote
+
+        async def send(sock, raw, address):
+            sent.append((raw, address))
+
+        monkeypatch.setattr(loop, "sock_recvfrom", receive)
+        monkeypatch.setattr(loop, "sock_sendto", send)
+        counters = {"video_rx_packets": 0, "video_rx_bytes": 0, "video_rx_marker_packets": 0}
+        await peer._relay_video(
+            object(), remote, stopped, counters, send_enabled=True, capture_destination=capture
+        )
+        assert sent == [(media, capture)]
+        assert counters == {
+            "video_rx_packets": 1,
+            "video_rx_bytes": len(media),
+            "video_rx_marker_packets": 1,
+            "video_rx_last_sequence": 42,
+        }
+
+    asyncio.run(scenario())
