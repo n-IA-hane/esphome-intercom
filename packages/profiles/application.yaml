@@ -31,6 +31,10 @@ substitutions:
   _fw_announcements: ${ _fw_voice or _fw_timers or _fw_ringtone }
   _fw_playback: ${ _fw_music or _fw_announcements }
   _fw_mixed: ${ ((_fw_announcements | int) + (_fw_music | int) + (_fw_voip | int) + (_fw_wake_filter | default(false) | int)) >= 2 }
+  _fw_feedback: ${ _fw_mixed and (_fw_voip or _fw_wake_word) }
+  _fw_feedback_package: !include ../features/shared/feedback.yaml
+  _fw_answer_sound_package: !include ../features/voip/answer_sound.yaml
+  _fw_wake_sound_package: !include ../features/wake_word/sound.yaml
   _fw_core_package: !include ../features/shared/runtime.yaml
   _fw_mixer_package: !include ../features/shared/mixer.yaml
   _fw_player_package: !include ../features/shared/player.yaml
@@ -50,6 +54,9 @@ substitutions:
 packages:
   runtime: ${ _fw_core_package }
   mixer: ${ _fw_mixer_package if _fw_mixed else {} }
+  feedback: ${ _fw_feedback_package if _fw_feedback else {} }
+  answer_sound: ${ _fw_answer_sound_package if _fw_feedback and _fw_voip else {} }
+  wake_sound: ${ _fw_wake_sound_package if _fw_feedback and _fw_wake_word else {} }
   playback: ${ _fw_player_package if _fw_playback else {} }
   music: ${ _fw_music_package if _fw_music else {} }
   music_binding: ${ firmware_music_binding if _fw_music else {} }

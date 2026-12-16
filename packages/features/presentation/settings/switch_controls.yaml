@@ -70,3 +70,17 @@ battery_saver: !include
     control_label: Battery saver
     widget_id: ui_battery_saver_sw
     sync_id: settings_sync_battery_saver
+wake_word_sound: !include
+  file: switch_control.yaml
+  vars:
+    switch_id: wake_word_sound
+    control_label: Wake word sound
+    widget_id: ui_wake_word_sound_sw
+    sync_id: settings_sync_wake_word_sound
+auto_answer_sound: !include
+  file: switch_control.yaml
+  vars:
+    switch_id: auto_answer_sound
+    control_label: Auto-answer sound
+    widget_id: ui_auto_answer_sound_sw
+    sync_id: settings_sync_auto_answer_sound

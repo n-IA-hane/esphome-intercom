@@ -228,6 +228,25 @@ and reference calibration; keep saved gains unless a level measurement calls
 for a change. See the [Box V2 controls](../docs/WAVESHARE_V2_PROCESSING.md#physical-buttons)
 for the distinction between its programmable button and hardware RESET.
 
+### Audible feedback
+
+On a device with a mixer, open the device's **Configuration** in Home Assistant
+or **Options** on a FULL display. Both switches start off and remember your choice.
+
+* **Voice > Wake word sound** plays a soft 60 ms tone when a wake word starts
+  Assist. Keep speaking naturally. You do not need to wait for the sound.
+  AEC is recommended so the microphone picks up less of the tone. Starting
+  Assist with a button or silencing a timer with Stop stays quiet.
+* **VoIP > Auto-answer sound** adds a second note when the phone automatically
+  answers a call with an outgoing microphone path. The call connects immediately.
+  Manual answers, outgoing calls and listen-only pages stay quiet. Muting the
+  speaker silences both cues. If you need to approve every call before anyone
+  can hear the room, leave auto answer off.
+
+The tones play locally through the mixer. A device with the wake filter shares
+its calibration input. Cues are suppressed during calibration. Direct output
+profiles without a mixer omit these controls.
+
 Wake word and Sendspin pairing controls appear only with their features.
 The final **VoIP** section contains auto answer, Do not disturb, conference
 ringing and video sending where a video pipeline is present. Removing `voip`

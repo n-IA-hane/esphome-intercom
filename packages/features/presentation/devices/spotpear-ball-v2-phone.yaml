@@ -1069,6 +1069,25 @@ defaults:
             id: aec_mode_select
             index: !lambda |-
               return x;
+    - label:
+        align: TOP_MID
+        y: 174
+        width: ${settings_wide_width}
+        text: Auto-answer sound
+        text_color: 16777215
+        text_font: ${settings_label_font}
+        text_align: CENTER
+    - switch:
+        id: ui_auto_answer_sound_sw
+        align: TOP_MID
+        y: 198
+        width: ${settings_switch_width}
+        height: ${settings_switch_height}
+        state:
+          checked: !lambda return id(auto_answer_sound).state;
+        on_value:
+        - lambda: |-
+            if (x != id(auto_answer_sound).state) id(auto_answer_sound).control(x);
 globals:
 - id: peer_name
   type: std::string
@@ -1125,3 +1144,10 @@ esphome:
   - priority: 600
     then: ${ _phone_boot_start + (_phone_boot_led_off if firmware_phone_has_status_led | default(false) else []) + _phone_boot_rest
       }
+  - priority: -100
+    then:
+      - lambda: |-
+          id(auto_answer_sound).add_on_state_callback([](bool enabled) {
+            if (enabled) lv_obj_add_state(id(ui_auto_answer_sound_sw), LV_STATE_CHECKED);
+            else lv_obj_remove_state(id(ui_auto_answer_sound_sw), LV_STATE_CHECKED);
+          });

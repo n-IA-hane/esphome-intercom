@@ -1,0 +1,17 @@
+switch:
+  - platform: template
+    name: Auto-answer sound
+    id: auto_answer_sound
+    icon: mdi:phone-incoming
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+voip_stack:
+  on_in_call:
+    - if:
+        condition:
+          lambda: return id(auto_answer_sound).state && id(phone).was_auto_answered();
+        then:
+          - script.execute:
+              id: play_feedback
+              call: true

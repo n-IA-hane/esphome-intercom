@@ -1,0 +1,15 @@
+switch:
+  - platform: template
+    name: Wake word sound
+    id: wake_word_sound
+    icon: mdi:bullhorn
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+runtime_controller:
+  actions:
+    wake_voice_start:
+      - script.stop: runtime_voice_transition
+      - script.execute:
+          id: runtime_voice_start
+          from_wake: true

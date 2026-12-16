@@ -2,6 +2,10 @@
 defaults:
   _settings_switches: !include switch_controls.yaml
 substitutions:
+  _settings_auto_answer_sound_package: ${ _settings_switches['auto_answer_sound']['package'] }
+  _settings_auto_answer_sound_widgets: ${ _settings_switches['auto_answer_sound']['widgets'] }
+  _settings_auto_answer_sound_refresh: ${ _settings_switches['auto_answer_sound']['refresh'] }
+  _settings_auto_answer_sound_callback: ${ _settings_switches['auto_answer_sound']['callback'] }
   _settings_auto_answer_widgets: ${ _settings_switches['auto_answer']['widgets'] }
   _settings_auto_answer_package: ${ _settings_switches['auto_answer']['package'] }
   _settings_auto_answer_callback: ${ _settings_switches['auto_answer']['callback'] }
@@ -24,13 +28,14 @@ substitutions:
         text_color: 8956671
         text_font: ${_settings_font}
         long_mode: WRAP
-  _settings_voip_controls: ${ _settings_auto_answer_widgets + _settings_dnd_widgets }
-  _settings_voip_sync: ${ _settings_auto_answer_refresh + _settings_dnd_refresh }
+  _settings_voip_controls: ${ _settings_auto_answer_widgets + (_settings_auto_answer_sound_widgets if _fw_feedback | default(false) else []) + _settings_dnd_widgets }
+  _settings_voip_sync: ${ _settings_auto_answer_refresh + (_settings_auto_answer_sound_refresh if _fw_feedback | default(false) else []) + _settings_dnd_refresh }
   _settings_video_widgets: ${ _settings_switches['video']['widgets'] }
   _settings_video_sync: ${ _settings_switches['video']['refresh'] }
   _settings_video_package: ${ _settings_switches['video']['package'] }
   _settings_video_callback: ${ _settings_switches['video']['callback'] }
   _settings_voip_callback: !lambda |-
+    ${ _settings_auto_answer_sound_callback if _fw_feedback | default(false) else '' }
     ${ _settings_auto_answer_callback }
     ${ _settings_dnd_callback }
     ${ _settings_video_callback if _settings_video else '' }
@@ -63,4 +68,5 @@ substitutions:
     else []) }
 script: ${ _settings_auto_answer_package['script'] + _settings_dnd_package['script'] }
 packages:
+  auto_answer_sound: ${ _settings_auto_answer_sound_package if _fw_feedback | default(false) else {} }
   video: ${ _settings_video_package if _settings_video else {} }

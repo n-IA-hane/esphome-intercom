@@ -7,7 +7,9 @@ runtime_controller:
   actions:
     voice_start:
     - script.stop: runtime_voice_transition
-    - script.execute: runtime_voice_start
+    - script.execute:
+        id: runtime_voice_start
+        from_wake: false
     voice_cancel_response:
     - script.execute: ui_va_barge_start
     - script.execute:
@@ -52,6 +54,8 @@ runtime_controller:
         active: 1
 script:
 - id: runtime_voice_start
+  parameters:
+    from_wake: bool
   mode: restart
   then:
   - if:
@@ -69,6 +73,8 @@ script:
       - voice_assistant.start:
           wake_word: !lambda |-
             return id(g_last_wake_word);
+      - lambda: |-
+          ${ 'if (from_wake && id(wake_word_sound).state) id(play_feedback).execute(false);' if _fw_feedback | default(false) and _fw_wake_word else 'return;' }
       else:
       - runtime_controller.event:
           id: runtime
@@ -104,7 +110,9 @@ script:
           condition:
             lambda: return restart_after_stop;
           then:
-          - script.execute: runtime_voice_start
+          - script.execute:
+              id: runtime_voice_start
+              from_wake: true
       else:
       - logger.log:
           level: ERROR

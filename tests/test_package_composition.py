@@ -364,10 +364,19 @@ def test_ws3_native_feature_composition(tmp_path: Path, features: list[str]) -> 
     speakers = [str(speaker.get('id')) for speaker in document['speaker']]
     inputs = int(has_music) + int(has_voice or 'voip' in features) + int('voip' in features)
     assert speakers.count('audio_mixer') == int(inputs >= 2)
+    cues = inputs >= 2 and ('voip' in features or (has_voice and 'wake_word' in features))
+    controls = {str(item.get('id')): item for item in document.get('switch', [])}
+    assert ('play_feedback' in scripts) is cues
+    for name, enabled in [('wake_word_sound', has_voice and 'wake_word' in features),
+                          ('auto_answer_sound', 'voip' in features)]:
+        assert (name in controls) is (cues and enabled)
+        if name in controls:
+            assert controls[name]['restore_mode'] == 'RESTORE_DEFAULT_OFF'
     if inputs >= 2:
         mixer = next(speaker for speaker in document['speaker'] if speaker.get('id') == 'audio_mixer')
         expected_inputs = (
-            (['media_mixer_input'] if has_music else [])
+            (['feedback_speaker'] if cues else [])
+            + (['media_mixer_input'] if has_music else [])
             + (['tts_mixer_input'] if has_voice or 'voip' in features else [])
             + (['voip_mixer_input'] if 'voip' in features else [])
         )

@@ -1,5 +1,8 @@
 # Shared maintenance without an additional runtime coordinator.
 defaults:
+  _fw_feedback: ${ 'voip' in firmware_features and firmware_phone_has_ringtone | default(false) }
+  _phone_feedback: !include feedback.yaml
+  _phone_answer_sound: !include ../voip/answer_sound.yaml
   _fw_voice: false
   _fw_wake_word: false
   _fw_timers: false
@@ -12,5 +15,7 @@ defaults:
   firmware_maintenance_stop_animation: []
   firmware_maintenance_redraw: ${ firmware_phone_redraw | default([]) }
 packages:
+  feedback: ${ _phone_feedback if _fw_feedback else {} }
+  answer_sound: ${ _phone_answer_sound if _fw_feedback else {} }
   lifecycle: !include 'maintenance.yaml'
   state: !include 'ota_state.yaml'

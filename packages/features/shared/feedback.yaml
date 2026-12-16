@@ -1,0 +1,57 @@
+# The mixer accepts raw 48 kHz mono. Never claim the announcement player
+# while Assist is listening or starting a call. Reuse the calibration port.
+defaults:
+  _cue_port: ${ 'wake_calibration_speaker' if _fw_wake_filter | default(false) else 'feedback_speaker' }
+  _cue_input:
+    speaker:
+      - id: !extend audio_mixer
+        source_speakers:
+          - id: feedback_speaker
+            timeout: 500ms
+            buffer_duration: 100ms
+            sample_rate: 48000
+            bits_per_sample: 16
+            num_channels: 1
+packages:
+  port: ${ {} if _fw_wake_filter | default(false) else _cue_input }
+script:
+  - id: play_feedback
+    mode: restart
+    parameters:
+      call: bool
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return !id(g_ota_in_progress) && !id(${_cue_port}).get_mute_state() &&
+                     ${ '!id(wake_dsp).is_calibrating()' if _fw_wake_filter | default(false) else 'true' };
+          then:
+            - lambda: |-
+                id(${_cue_port}).set_audio_stream_info(audio::AudioStreamInfo(16, 1, 48000));
+                id(${_cue_port}).start();
+            - wait_until:
+                condition:
+                  lambda: return id(${_cue_port}).is_running();
+                timeout: 100ms
+            - lambda: |-
+                auto &port = *id(${_cue_port});
+                if (!port.is_running() || port.get_mute_state() || id(g_ota_in_progress) ||
+                    ${ 'id(wake_dsp).is_calibrating() ||' if _fw_wake_filter | default(false) else '' }
+                    (call && ${ '!id(phone).was_auto_answered()' if _fw_voip else 'true' })) return;
+                // One 60 ms soft ping for Assist. Append a higher note for a call.
+                // Computed at compile time. Both notes have a smooth amplitude envelope.
+                static constexpr auto samples = [] {
+                  std::array<int16_t, 4608> pcm{};
+                  for (int i = 0; i < 4608; ++i) {
+                    const int j = i < 2880 ? i : i - 2880;
+                    const float phase = j * (i < 2880 ? 900 : 1200) / 48000.0f;
+                    const float x = 2 * (phase - int(phase)) - 1;
+                    const float wave = 4 * x * (1 - (x < 0 ? -x : x));
+                    const float t = float(j) / (i < 2880 ? 2880 : 1728);
+                    pcm[i] = int16_t(5800 * wave * 16 * t * t * (1-t) * (1-t));
+                  }
+                  return pcm;
+                }();
+                const size_t bytes = (call ? samples.size() : 2880) * sizeof(int16_t);
+                if (port.play(reinterpret_cast<const uint8_t *>(samples.data()), bytes, 0) != bytes)
+                  ESP_LOGW("feedback", "Mixer could not accept the full cue");

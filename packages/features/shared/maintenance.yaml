@@ -54,7 +54,10 @@ defaults:
   # Cancel each playback buffer before its output disappears. These are ordinary
   # speaker commands; STOP remains pending across a later source FINISH callback.
   # VoIP Stack stops its own speaker chain through the preceding voip_stack.stop.
-  _fw_stop_audio: ${ ((firmware_maintenance_stop_inputs | default(_fw_default_stop_audio_inputs)) if _fw_announcements or _fw_music else []) + _fw_stop_audio_hardware }
+  _fw_stop_feedback:
+  - script.stop: play_feedback
+  - speaker.stop: ${ 'wake_calibration_speaker' if _fw_wake_filter | default(false) else 'feedback_speaker' }
+  _fw_stop_audio: ${ (_fw_stop_feedback if _fw_feedback | default(false) else []) + ((firmware_maintenance_stop_inputs | default(_fw_default_stop_audio_inputs)) if _fw_announcements or _fw_music else []) + _fw_stop_audio_hardware }
   _fw_stop_audio_hardware:
   - speaker.stop: hw_speaker
   - esp_audio_stack.stop: {}
