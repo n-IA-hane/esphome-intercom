@@ -22,7 +22,9 @@ redial dialog and cleanup snapshots. Session times must fit the wrapper's
 observed local monotonic interval. The final verifier independently derives
 claims from the hashed inputs; a manually supplied claim file is insufficient.
 These transport observations do not establish decoded audio or acoustic quality.
-Other HIL scenarios fail closed until their measured validators are implemented.
+The [hardware validator](../tools/hil_measurement.py) also checks version 2
+receipts for registered SIP to ESP, ESP to ESP and both P4 video scenarios.
+A missing receipt or an unsupported scenario fails validation.
 
 Use the existing systemd-owned HA lab through
 `scripts/with_ha_lab_candidate.sh -- command ...` with `HA_LAB_ROOT` pointing to

@@ -256,10 +256,12 @@ menus and established-call DTMF have their own tests.
 ### Full qualification tooling limits
 
 The full plan still requires its selected software, browser, peer, firmware and
-physical-device scenarios. Current automated HIL validation accepts a bound
-transport measurement only for `esp-to-ha-answer-hangup`. The other selected
-S3/P4 scenarios lack measured validators and fail closed; the maintained device
-actors also do not yet produce the receipt expected by the HIL wrapper. Real
+physical-device scenarios. The hardware validator accepts version 2 receipts for
+five scenarios. They cover ESP to Home Assistant, registered SIP to ESP,
+ESP to ESP, adding bidirectional video to a P4 audio call, and a landscape
+P4 JPEG call. Only the ESP to Home Assistant scenario also accepts the older
+version 1 receipt. Each run must produce evidence tied to the candidate,
+the devices and the calls under test. Real
 captures and device observations remain useful evidence, but cannot be
 relabeled as a passing full qualification manifest.
 
