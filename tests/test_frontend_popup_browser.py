@@ -3045,7 +3045,7 @@ def test_popup_size_resize_keeps_the_same_video_view_and_call(popup_page):
     incoming(page)
     dialog = page.locator("voip-stack-phone-dialog dialog")
     assert dialog.bounding_box()["width"] == 560
-    page.evaluate("""() => {
+    immediate = page.evaluate("""() => {
       const presenter = __voipStackPopup;
       window.savedPopupView = presenter.dialog._phone;
       const view = savedPopupView;
@@ -3059,7 +3059,13 @@ def test_popup_size_resize_keeps_the_same_video_view_and_call(popup_page):
       view._measureLayout();
       localStorage.setItem('voip_stack_popup_size', 'fullscreen');
       window.dispatchEvent(new StorageEvent('storage', {key:'voip_stack_popup_size'}));
+      // Inspect the same layout pass as the resize, before ResizeObserver runs.
+      const canvas = e.videoCanvas.getBoundingClientRect();
+      const button = e.hangupBtn.getBoundingClientRect();
+      return { bottom: canvas.bottom, top: button.top, width: canvas.width };
     }""")
+    assert immediate["width"] > 1200
+    assert abs(immediate["bottom"] - immediate["top"]) <= 1, immediate
     page.wait_for_function("savedPopupView._els.videoCanvas.clientHeight > 610")
     assert page.evaluate("savedPopupView === __voipStackPopup.dialog._phone")
     assert page.evaluate("savedPopupView._els.videoCanvas.clientWidth > 1200")

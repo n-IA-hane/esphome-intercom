@@ -76,6 +76,12 @@ class VoipStackPhoneDialog extends HTMLElement {
     this._close.setAttribute("aria-label", translate(value, "Minimize call"));
     if (this._phone) this._phone.hass = value;
   }
+  syncSize() {
+    this._dialog.setAttribute("data-size", popupSize());
+    // Resolve the new toolbar height before the resized video can overlap it.
+    if (this._dialog.open) this._phone?._measureLayout?.();
+  }
+
   async showDialog({ presenter, callId }) {
     const generation = this._generation = (this._generation || 0) + 1;
     this._presenter = presenter;
@@ -87,7 +93,7 @@ class VoipStackPhoneDialog extends HTMLElement {
     };
     if (!current()) return;
     this._opening = true;
-    this._dialog.setAttribute("data-size", popupSize());
+    this.syncSize();
     this._title.textContent = presenter.phone.name;
     this._error.textContent = "";
     try {
@@ -324,7 +330,7 @@ export class VoipStackPopup extends HTMLElement {
     } catch (error) { this.error = error?.message || String(error); }
   }
   syncSize() {
-    this.dialog?._dialog.setAttribute("data-size", popupSize());
+    this.dialog?.syncSize();
     window.dispatchEvent(new CustomEvent("voip-stack-popup-size-changed"));
   }
   async bindPhone(phone, enabled) {
