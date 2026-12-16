@@ -7,6 +7,7 @@ import math
 from typing import TYPE_CHECKING
 
 from .account_records import phone_subentry_by_endpoint_id
+from .const import CONF_VOICEMAIL_STT_ENTITY_ID, CONF_VOICEMAIL_STT_LANGUAGE
 from .entry import config_entry
 
 if TYPE_CHECKING:
@@ -27,6 +28,26 @@ def mailbox_settings(hass: HomeAssistant, endpoint_id: str) -> dict[str, object]
     return {}
 
 
+def effective_transcription(
+    hass: HomeAssistant, settings: Mapping[str, object]
+) -> tuple[str, str] | None:
+    """Resolve the whole override or the current default, never mix providers."""
+    if "stt_entity_id" in settings or "stt_language" in settings:
+        entity = settings.get("stt_entity_id")
+        language = settings.get("stt_language")
+    else:
+        entry = config_entry(hass)
+        if entry is None:
+            return None
+        entity = entry.data.get(CONF_VOICEMAIL_STT_ENTITY_ID)
+        language = entry.data.get(CONF_VOICEMAIL_STT_LANGUAGE)
+    if not isinstance(entity, str) or not entity.startswith("stt.") or not entity[4:]:
+        return None
+    if not isinstance(language, str) or not language.strip() or len(language) > 64:
+        return None
+    return entity, language.strip()
+
+
 def validate_mailbox_settings(data) -> dict:
     """Validate saved mailbox durations without choosing a runtime value."""
     if not isinstance(data, Mapping):
@@ -42,7 +63,7 @@ def validate_mailbox_settings(data) -> dict:
         raise ValueError("Choose WAV or Opus for new voicemail messages")
     if "transcription_enabled" in result and not isinstance(result["transcription_enabled"], bool):
         raise ValueError("Invalid voicemail transcription setting")
-    if result.get("transcription_enabled"):
+    if result.get("transcription_enabled") and ("stt_entity_id" in result or "stt_language" in result):
         entity = result.get("stt_entity_id")
         language = result.get("stt_language")
         if not isinstance(entity, str) or not entity.startswith("stt.") or not entity[4:]:

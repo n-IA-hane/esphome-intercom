@@ -237,6 +237,14 @@
           "tts_entity_id": "Entidade TTS"
         }
       },
+      "voicemail_transcription": {
+        "title": "Transcrição do correio de voz",
+        "description": "Escolha o serviço de reconhecimento de fala e o idioma padrão. Ative a transcrição em cada conta SIP. Um serviço em nuvem recebe o áudio.",
+        "data": {
+          "voicemail_stt_entity_id": "Serviço de reconhecimento de fala",
+          "voicemail_stt_language": "Idioma da transcrição"
+        }
+      },
       "voicemail_language": {
         "title": "Idioma do correio de voz",
         "data": {
@@ -275,6 +283,7 @@
           "user": "Configurações gerais",
           "parking": "Estacionamento de chamadas",
           "voicemail": "Voz do correio de voz",
+          "voicemail_transcription": "Transcrição do correio de voz",
           "phone_services": "Diretório LDAP",
           "phone_provisioning": "Descoberta e provisionamento de telefones",
           "esphome_enrollment": "Re-enroll an ESPHome phone"
@@ -469,14 +478,16 @@
               "dnd": "Não perturbe",
               "video_enabled": "Permitir videochamadas",
               "auto_answer": "Atender automaticamente no navegador",
-              "voicemail_enabled": "Correio de voz"
+              "voicemail_enabled": "Correio de voz",
+              "voicemail_transcription_enabled": "Transcrever novas mensagens"
             },
             "data_description": {
               "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
               "dnd": "Impedir que esta conta toque ao receber chamadas.",
               "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
               "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
-              "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
+              "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
+              "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
             }
           }
         }
@@ -563,7 +574,12 @@
       "trunk_destination_invalid": "Select a current VoIP Stack destination.",
       "advanced_policy_invalid": "Correct the advanced policy values.",
       "trunk_section_invalid": "Verifique os campos desta seção.",
-      "invalid_external_number": "Insira um número por linha com dígitos e um + inicial opcional."
+      "invalid_external_number": "Insira um número por linha com dígitos e um + inicial opcional.",
+      "voicemail_stt_pair": "Selecione o serviço e o idioma ou limpe os dois campos.",
+      "voicemail_stt_unsupported": "Escolha um serviço disponível que aceite o idioma escolhido e áudio PCM mono de 16 kHz.",
+      "voicemail_stt_in_use": "Algumas caixas usam essas opções. Antes de limpar os campos, desative a transcrição nessas caixas ou atribua um serviço e um idioma a cada uma.",
+      "phone_transcription_requires_voicemail": "Ative o correio de voz antes de ativar a transcrição.",
+      "phone_transcription_unavailable": "Escolha um serviço e idioma compatíveis em Reconfigurar > Transcrição do correio de voz ou verifique as configurações desta caixa."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack reconfigurado com sucesso.",
@@ -675,14 +691,16 @@
                 "dnd": "Não perturbe",
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
-                "voicemail_enabled": "Correio de voz"
+                "voicemail_enabled": "Correio de voz",
+                "voicemail_transcription_enabled": "Transcrever novas mensagens"
               },
               "data_description": {
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
-                "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
+                "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
+                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
               }
             }
           }
@@ -766,14 +784,16 @@
                 "dnd": "Não perturbe",
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
-                "voicemail_enabled": "Correio de voz"
+                "voicemail_enabled": "Correio de voz",
+                "voicemail_transcription_enabled": "Transcrever novas mensagens"
               },
               "data_description": {
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
-                "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
+                "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
+                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
               }
             }
           }
@@ -794,7 +814,9 @@
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
         "phone_mailbox_required": "Choose an account with voicemail enabled.",
-        "invalid_external_number": "Insira um número por linha com dígitos e um + inicial opcional."
+        "invalid_external_number": "Insira um número por linha com dígitos e um + inicial opcional.",
+        "phone_transcription_requires_voicemail": "Ative o correio de voz antes de ativar a transcrição.",
+        "phone_transcription_unavailable": "Escolha um serviço e idioma compatíveis em Reconfigurar > Transcrição do correio de voz ou verifique as configurações desta caixa."
       },
       "abort": {
         "reconfigure_successful": "Telefone reconfigurado com sucesso.",
@@ -1396,14 +1418,16 @@
                 "dnd": "Não perturbe",
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
-                "voicemail_enabled": "Correio de voz"
+                "voicemail_enabled": "Correio de voz",
+                "voicemail_transcription_enabled": "Transcrever novas mensagens"
               },
               "data_description": {
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
-                "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia."
+                "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
+                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
               }
             }
           }
@@ -1455,7 +1479,9 @@
         "phone_ldap_mode_unsupported": "Este perfil de telefone não oferece suporte ao modo de conexão LDAP configurado.",
         "invalid_phone_key_order": "Choose each existing key exactly once.",
         "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
-        "invalid_external_number": "Insira um número por linha com dígitos e um + inicial opcional."
+        "invalid_external_number": "Insira um número por linha com dígitos e um + inicial opcional.",
+        "phone_transcription_requires_voicemail": "Ative o correio de voz antes de ativar a transcrição.",
+        "phone_transcription_unavailable": "Escolha um serviço e idioma compatíveis em Reconfigurar > Transcrição do correio de voz ou verifique as configurações desta caixa."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",

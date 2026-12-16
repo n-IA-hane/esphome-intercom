@@ -665,10 +665,17 @@ for another mailbox. Set its PIN before trying this from another phone.
 Read the address or booking number someone left without replaying the
 entire message. First configure a speech-to-text provider in Home Assistant.
 
-1. In **Configure voicemail**, choose the mailbox and turn on **Transcribe new messages**.
-2. Select the **Speech-to-text provider** and **Transcription language** and run the action.
-3. Leave a new message. Once the recording is saved, Home Assistant sends
-   it to the selected provider. A cloud provider processes the audio off site.
+1. In **Settings > Devices & services > VoIP Stack**, open **Reconfigure**
+   on the integration entry and choose **Voicemail transcription**.
+2. Select your **Speech-to-text provider** and a **Transcription language**
+   it supports. Save once for all accounts that use these defaults.
+3. Edit the SIP account. Under **Settings**, enable **Voicemail** and tick
+   **Transcribe new messages** directly below it. Save and leave a new message.
+
+Only accounts you enable send new recordings for transcription. A cloud
+provider processes them off site. Accounts with their own provider and
+language keep those settings. To stop transcription without losing messages,
+turn off **Transcribe new messages** and leave **Voicemail** on.
 
 The transcript appears beside the recording. The audio remains available
 if recognition fails. Transcription leaves the message unread.

@@ -11,7 +11,7 @@ from ...apps.voicemail import MailboxAccess
 from ..media.announcement_media import async_audio_stream, tts_audio_output
 from ..configuration.const import EVENT_VOICEMAIL_CHANGED, EVENT_VOICEMAIL_RECEIVED, EVENT_VOICEMAIL_TRANSCRIBED
 from ..media.mailbox import message_audio_reference, verify_pin
-from ..configuration.mailbox_config import mailbox_settings
+from ..configuration.mailbox_config import effective_transcription, mailbox_settings
 from ..configuration.duration_policy import resolve_service_timeout
 from ..media.mailbox_actions import transcribe_message
 from ..runtime.entry import require_runtime_data
@@ -70,9 +70,8 @@ class MailboxServices:
             **message_audio_reference(self.__hass, self.archive, entry)})
         self.changed(identity)
         settings = mailbox_settings(self.__hass, identity)
-        if settings.get("transcription_enabled") and settings.get("stt_entity_id") and settings.get("stt_language"):
-            language = str(settings["stt_language"])
-            entity_id = str(settings["stt_entity_id"])
+        if settings.get("transcription_enabled") and (selection := effective_transcription(self.__hass, settings)):
+            entity_id, language = selection
             timeout = resolve_service_timeout(self.__hass, "transcription_timeout", None)
             def completed():
                 message = self.archive.message(entry["id"], identity)

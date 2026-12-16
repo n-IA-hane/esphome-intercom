@@ -133,11 +133,16 @@ not an active call.
 
 #### Save transcripts on new messages
 
-In the automation editor, choose **VoIP Stack: Configure voicemail**, select
-the SIP account by name and enable automatic transcription. Select a Home
-Assistant STT entity and enter a language code it supports, such as `it`.
+Choose **Reconfigure > Voicemail transcription** on the VoIP Stack entry,
+select a Home Assistant speech-to-text provider and a supported language,
+and save. Edit each SIP account that should receive transcripts. Under
+**Settings**, enable **Voicemail** and **Transcribe new messages**.
+
 Transcription is off by default. It runs after the recording is saved and
-preserves the unread count. Each mailbox keeps its own settings.
+preserves the unread count. Changing the defaults affects future messages
+for accounts that use them. A provider and language previously set through
+**Configure voicemail** still take priority. You can continue to use that
+action to configure an individual mailbox. No automation is required.
 
 A failed or timed-out job leaves the recording playable. At most two jobs use
 STT simultaneously and up to sixteen jobs can be outstanding across the archive.

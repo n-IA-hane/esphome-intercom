@@ -1120,9 +1120,12 @@ Existing audio and media references remain valid. See
 [Saved files and format](VOICEMAIL.md#saved-files-and-format).
 
 `transcription_enabled` enables automatic transcription for future deposits in
-this mailbox. Choose the native HA provider with `stt_entity_id` and set
-`stt_language` to a language supported by that entity. The account card shows
-the saved transcript alongside the original audio.
+this mailbox. To use the defaults from **Reconfigure > Voicemail transcription**,
+enable it without specifying a provider on a mailbox that has no override.
+Supplying `stt_entity_id` and `stt_language` sets a persistent override for this
+mailbox. Omitting these fields later preserves the override. Set
+`transcription_enabled: false` to stop transcription and keep the messages.
+The account card shows saved transcripts alongside the original audio.
 
 `max_seconds` limits each message, from 1 to 3600 seconds (initially 180), or
 accepts explicit `0` for no message-duration deadline. Hangup, storage quota

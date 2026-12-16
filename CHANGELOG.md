@@ -2,6 +2,11 @@
 
 ## 2026.12.1-dev
 
+- Set a speech-to-text provider and language once in **Reconfigure > Voicemail
+  transcription**. Enable **Transcribe new messages** under **Voicemail** on
+  each SIP account. Existing per-account provider and language settings
+  continue to take priority.
+
 - **Firmware breaking change.** Development profiles require ESPHome 2026.12.0
   and select ESP-IDF 6.1.1 on S3 and P4. See [migration and downgrade
   notes](docs/BREAKING_CHANGES.md#development-firmware-for-esphome-202612).

@@ -237,6 +237,14 @@
           "tts_entity_id": "Entité TTS"
         }
       },
+      "voicemail_transcription": {
+        "title": "Transcription des messages vocaux",
+        "description": "Choisissez le moteur de reconnaissance vocale et la langue par défaut. Activez la transcription pour chaque compte SIP. Un service cloud reçoit les enregistrements audio.",
+        "data": {
+          "voicemail_stt_entity_id": "Moteur de reconnaissance vocale",
+          "voicemail_stt_language": "Langue de transcription"
+        }
+      },
       "voicemail_language": {
         "title": "Langue de la messagerie vocale",
         "data": {
@@ -275,6 +283,7 @@
           "user": "Réglages généraux",
           "parking": "Parking d'appels",
           "voicemail": "Voix de la messagerie vocale",
+          "voicemail_transcription": "Transcription des messages vocaux",
           "phone_services": "LDAP directory",
           "phone_provisioning": "Phone discovery and provisioning",
           "esphome_enrollment": "Re-enroll an ESPHome phone"
@@ -469,14 +478,16 @@
               "dnd": "Do not disturb",
               "video_enabled": "Allow video calls",
               "auto_answer": "Answer automatically in browsers",
-              "voicemail_enabled": "Voicemail"
+              "voicemail_enabled": "Voicemail",
+              "voicemail_transcription_enabled": "Transcrire les nouveaux messages"
             },
             "data_description": {
               "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
               "dnd": "Prevent this account from ringing for incoming calls.",
               "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
               "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
-              "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox."
+              "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
+              "voicemail_transcription_enabled": "Les valeurs par défaut s’appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
             }
           }
         }
@@ -563,7 +574,12 @@
       "trunk_destination_invalid": "Select a current VoIP Stack destination.",
       "advanced_policy_invalid": "Correct the advanced policy values.",
       "trunk_section_invalid": "Check the fields in this section.",
-      "invalid_external_number": "Saisissez un numéro par ligne avec des chiffres et un éventuel + initial."
+      "invalid_external_number": "Saisissez un numéro par ligne avec des chiffres et un éventuel + initial.",
+      "voicemail_stt_pair": "Choisissez un moteur et une langue ou videz les deux champs.",
+      "voicemail_stt_unsupported": "Choisissez un moteur disponible compatible avec la langue sélectionnée et le son PCM mono à 16 kHz.",
+      "voicemail_stt_in_use": "Certaines boîtes utilisent ces valeurs. Désactivez leur transcription ou attribuez à chacune un moteur et une langue avant de vider les deux champs.",
+      "phone_transcription_requires_voicemail": "Activez d’abord la messagerie vocale.",
+      "phone_transcription_unavailable": "Choisissez un moteur et une langue compatibles dans Reconfigurer > Transcription des messages vocaux ou vérifiez les paramètres de cette boîte."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack reconfiguré avec succès.",
@@ -675,14 +691,16 @@
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
-                "voicemail_enabled": "Voicemail"
+                "voicemail_enabled": "Voicemail",
+                "voicemail_transcription_enabled": "Transcrire les nouveaux messages"
               },
               "data_description": {
                 "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
-                "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox."
+                "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
+                "voicemail_transcription_enabled": "Les valeurs par défaut s’appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
               }
             }
           }
@@ -766,14 +784,16 @@
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
-                "voicemail_enabled": "Voicemail"
+                "voicemail_enabled": "Voicemail",
+                "voicemail_transcription_enabled": "Transcrire les nouveaux messages"
               },
               "data_description": {
                 "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
-                "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox."
+                "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
+                "voicemail_transcription_enabled": "Les valeurs par défaut s’appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
               }
             }
           }
@@ -794,7 +814,9 @@
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
         "phone_mailbox_required": "Choose an account with voicemail enabled.",
-        "invalid_external_number": "Saisissez un numéro par ligne avec des chiffres et un éventuel + initial."
+        "invalid_external_number": "Saisissez un numéro par ligne avec des chiffres et un éventuel + initial.",
+        "phone_transcription_requires_voicemail": "Activez d’abord la messagerie vocale.",
+        "phone_transcription_unavailable": "Choisissez un moteur et une langue compatibles dans Reconfigurer > Transcription des messages vocaux ou vérifiez les paramètres de cette boîte."
       },
       "abort": {
         "reconfigure_successful": "Téléphone reconfiguré avec succès.",
@@ -1335,14 +1357,16 @@
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
-                "voicemail_enabled": "Voicemail"
+                "voicemail_enabled": "Voicemail",
+                "voicemail_transcription_enabled": "Transcrire les nouveaux messages"
               },
               "data_description": {
                 "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
-                "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox."
+                "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
+                "voicemail_transcription_enabled": "Les valeurs par défaut s’appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
               }
             }
           }
@@ -1394,7 +1418,9 @@
         "phone_ldap_mode_unsupported": "This phone profile does not support the configured LDAP connection mode.",
         "invalid_phone_key_order": "Choose each existing key exactly once.",
         "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
-        "invalid_external_number": "Saisissez un numéro par ligne avec des chiffres et un éventuel + initial."
+        "invalid_external_number": "Saisissez un numéro par ligne avec des chiffres et un éventuel + initial.",
+        "phone_transcription_requires_voicemail": "Activez d’abord la messagerie vocale.",
+        "phone_transcription_unavailable": "Choisissez un moteur et une langue compatibles dans Reconfigurer > Transcription des messages vocaux ou vérifiez les paramètres de cette boîte."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",

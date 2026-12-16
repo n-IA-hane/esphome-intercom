@@ -154,6 +154,61 @@ async def test_received_voicemail_automatically_transcribed_only_when_enabled(ma
     assert archive.counts("kitchen") == (1, 0)
 
 
+async def test_transcription_defaults_only_apply_to_opted_in_mailboxes(mailbox_lab, speech_entity):
+    from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.ha.configuration.mailbox_config import effective_transcription, mailbox_settings
+    from custom_components.voip_stack.ha.services.mailbox_services import MailboxServices
+
+    lab = mailbox_lab
+    entry = config_entry(lab.hass)
+
+    def defaults(entity):
+        lab.hass.config_entries.async_update_entry(entry, data={
+            **entry.data, "voicemail_stt_entity_id": entity, "voicemail_stt_language": "en",
+        })
+
+    async def configure(**fields):
+        await lab.hass.services.async_call("voip_stack", "set_voicemail_settings", {
+            "device_id": "mailbox-device", **fields,
+        }, blocking=True)
+
+    defaults(speech_entity.entity_id)
+    archive = await get_archive(lab.hass)
+    provider = MailboxServices(lab.hass, archive, {})
+    pcm = struct.pack("<640h", *range(640))
+
+    async def receive():
+        writer = await archive.begin("kitchen", caller="Delivery")
+        assert writer.offer(pcm, AudioFormat(16000, frame_ms=20))
+        message = await writer.finish()
+        await provider.received("kitchen", message)
+        return message["id"]
+
+    first = await receive()
+    assert not archive._transcriptions
+    await configure(transcription_enabled=True)
+    saved = mailbox_settings(lab.hass, "kitchen")
+    assert not {"stt_entity_id", "stt_language"} & saved.keys()
+    second = await receive()
+    await asyncio.wait_for(archive._transcriptions[second], 5)
+    assert archive.message(second, "kitchen")["transcription"]["text"] == "A package arrived"
+    assert "transcription" not in archive.message(first, "kitchen")
+    defaults("stt.other")
+    assert effective_transcription(lab.hass, saved) == ("stt.other", "en")
+    assert effective_transcription(lab.hass, {"stt_language": "en"}) is None
+    assert effective_transcription(lab.hass, {"stt_entity_id": "stt.gone"}) is None
+    await configure(stt_entity_id=speech_entity.entity_id, stt_language="en")
+    third = await receive()
+    await asyncio.wait_for(archive._transcriptions[third], 5)
+    assert archive.message(third, "kitchen")["transcription"]["status"] == "complete"
+    await configure(transcription_enabled=False)
+    fourth = await receive()
+    assert fourth not in archive._transcriptions
+    assert len(speech_entity.received) == 2
+    assert archive.counts("kitchen") == (4, 0)
+    assert archive.message(second, "kitchen")["transcription"]["text"] == "A package arrived"
+
+
 async def test_message_reference_uses_existing_ha_media_file(mailbox_lab, tmp_path):
     from homeassistant.components import media_source
     from homeassistant.setup import async_setup_component

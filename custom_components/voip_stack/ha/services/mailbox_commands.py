@@ -10,7 +10,7 @@ from ..configuration.account_records import phone_subentry_by_endpoint_id
 from ..configuration.const import EVENT_VOICEMAIL_CHANGED
 from ..configuration.duration_policy import resolve_service_timeout
 from ..configuration.entry import config_entry
-from ..configuration.mailbox_config import initial_mailbox_settings
+from ..configuration.mailbox_config import effective_transcription, initial_mailbox_settings
 from ..configuration.phone_config import update_phone_subentry
 from ..media.mailbox import _pin_hash, async_remove_mailbox, get_archive, message_audio_reference
 from ..media.mailbox_actions import current_message, transcribe_message, transcription_provider
@@ -49,7 +49,12 @@ async def async_set_voicemail_settings(call: ServiceCall) -> None:
         raise ServiceValidationError(str(error)) from error
     if settings.get("transcription_enabled") and any(
             key in call.data for key in ("transcription_enabled", "stt_entity_id", "stt_language")):
-        transcription_provider(call.hass, settings["stt_entity_id"], settings["stt_language"])
+        selection = effective_transcription(call.hass, settings)
+        if selection is None:
+            raise ServiceValidationError(
+                "Choose a provider and language in Reconfigure > Voicemail transcription or in this action"
+            )
+        transcription_provider(call.hass, *selection)
     if call.data.get("clear_greeting"):
         settings["greeting_media"] = ""
     elif "greeting_media" in call.data:

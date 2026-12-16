@@ -237,6 +237,14 @@
           "tts_entity_id": "Entità TTS"
         }
       },
+      "voicemail_transcription": {
+        "title": "Trascrizione della segreteria",
+        "description": "Scegli il motore di riconoscimento vocale e la lingua predefiniti. Attiva la trascrizione sui singoli account SIP. Se scegli un servizio cloud, riceverà l’audio.",
+        "data": {
+          "voicemail_stt_entity_id": "Motore di riconoscimento vocale",
+          "voicemail_stt_language": "Lingua della trascrizione"
+        }
+      },
       "voicemail_language": {
         "title": "Lingua della segreteria",
         "data": {
@@ -275,6 +283,7 @@
           "user": "Impostazioni generali",
           "parking": "Parcheggio chiamate",
           "voicemail": "Voce della segreteria",
+          "voicemail_transcription": "Trascrizione della segreteria",
           "phone_services": "Rubrica LDAP",
           "phone_provisioning": "Rilevamento e provisioning telefoni",
           "esphome_enrollment": "Re-enroll an ESPHome phone"
@@ -469,14 +478,16 @@
               "dnd": "Non disturbare",
               "video_enabled": "Consenti videochiamate",
               "auto_answer": "Risposta automatica nei browser",
-              "voicemail_enabled": "Segreteria"
+              "voicemail_enabled": "Segreteria",
+              "voicemail_transcription_enabled": "Trascrivi i nuovi messaggi"
             },
             "data_description": {
               "enabled": "Consenti all'account di effettuare e ricevere chiamate. Disattivandolo, l'account e le sue impostazioni vengono conservati.",
               "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
               "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
               "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
-              "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota."
+              "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
+              "voicemail_transcription_enabled": "Usa le impostazioni di Riconfigura, salvo se questa casella ha già un motore e una lingua propri. Disattivando la trascrizione conservi registrazioni e testi."
             }
           }
         }
@@ -563,7 +574,12 @@
       "trunk_destination_invalid": "Seleziona una destinazione VoIP Stack esistente.",
       "advanced_policy_invalid": "Correggi i valori delle impostazioni avanzate.",
       "trunk_section_invalid": "Controlla i campi di questa sezione.",
-      "invalid_external_number": "Inserisci un numero per riga con sole cifre e un eventuale + iniziale."
+      "invalid_external_number": "Inserisci un numero per riga con sole cifre e un eventuale + iniziale.",
+      "voicemail_stt_pair": "Scegli sia il motore sia la lingua oppure svuota entrambi i campi.",
+      "voicemail_stt_unsupported": "Scegli un motore disponibile che supporti la lingua selezionata e l’audio PCM mono a 16 kHz.",
+      "voicemail_stt_in_use": "Alcune caselle usano queste impostazioni. Prima di rimuoverle, disattiva la trascrizione su quelle caselle o assegna a ciascuna un motore e una lingua.",
+      "phone_transcription_requires_voicemail": "Attiva la segreteria prima di abilitare la trascrizione.",
+      "phone_transcription_unavailable": "Scegli un motore e una lingua compatibili in Riconfigura > Trascrizione della segreteria oppure controlla le impostazioni della casella."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack riconfigurato correttamente.",
@@ -675,14 +691,16 @@
                 "dnd": "Non disturbare",
                 "video_enabled": "Consenti videochiamate",
                 "auto_answer": "Risposta automatica nei browser",
-                "voicemail_enabled": "Segreteria"
+                "voicemail_enabled": "Segreteria",
+                "voicemail_transcription_enabled": "Trascrivi i nuovi messaggi"
               },
               "data_description": {
                 "enabled": "Consenti all'account di effettuare e ricevere chiamate. Disattivandolo, l'account e le sue impostazioni vengono conservati.",
                 "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
-                "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota."
+                "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
+                "voicemail_transcription_enabled": "Usa le impostazioni di Riconfigura, salvo se questa casella ha già un motore e una lingua propri. Disattivando la trascrizione conservi registrazioni e testi."
               }
             }
           }
@@ -766,14 +784,16 @@
                 "dnd": "Non disturbare",
                 "video_enabled": "Consenti videochiamate",
                 "auto_answer": "Risposta automatica nei browser",
-                "voicemail_enabled": "Segreteria"
+                "voicemail_enabled": "Segreteria",
+                "voicemail_transcription_enabled": "Trascrivi i nuovi messaggi"
               },
               "data_description": {
                 "enabled": "Consenti all'account di effettuare e ricevere chiamate. Disattivandolo, l'account e le sue impostazioni vengono conservati.",
                 "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
-                "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota."
+                "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
+                "voicemail_transcription_enabled": "Usa le impostazioni di Riconfigura, salvo se questa casella ha già un motore e una lingua propri. Disattivando la trascrizione conservi registrazioni e testi."
               }
             }
           }
@@ -794,7 +814,9 @@
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
         "phone_mailbox_required": "Choose an account with voicemail enabled.",
-        "invalid_external_number": "Inserisci un numero per riga con sole cifre e un eventuale + iniziale."
+        "invalid_external_number": "Inserisci un numero per riga con sole cifre e un eventuale + iniziale.",
+        "phone_transcription_requires_voicemail": "Attiva la segreteria prima di abilitare la trascrizione.",
+        "phone_transcription_unavailable": "Scegli un motore e una lingua compatibili in Riconfigura > Trascrizione della segreteria oppure controlla le impostazioni della casella."
       },
       "abort": {
         "reconfigure_successful": "Telefono riconfigurato.",
@@ -1396,14 +1418,16 @@
                 "dnd": "Non disturbare",
                 "video_enabled": "Consenti videochiamate",
                 "auto_answer": "Risposta automatica nei browser",
-                "voicemail_enabled": "Segreteria"
+                "voicemail_enabled": "Segreteria",
+                "voicemail_transcription_enabled": "Trascrivi i nuovi messaggi"
               },
               "data_description": {
                 "enabled": "Consenti all'account di effettuare e ricevere chiamate. Disattivandolo, l'account e le sue impostazioni vengono conservati.",
                 "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
-                "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota."
+                "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
+                "voicemail_transcription_enabled": "Usa le impostazioni di Riconfigura, salvo se questa casella ha già un motore e una lingua propri. Disattivando la trascrizione conservi registrazioni e testi."
               }
             }
           }
@@ -1455,7 +1479,9 @@
         "phone_ldap_mode_unsupported": "Questo profilo del telefono non supporta la modalità di connessione LDAP configurata.",
         "invalid_phone_key_order": "Seleziona ogni tasto esistente esattamente una volta.",
         "invalid_phone_admin_credentials": "Inserisci credenziali amministrative valide per questo telefono.",
-        "invalid_external_number": "Inserisci un numero per riga con sole cifre e un eventuale + iniziale."
+        "invalid_external_number": "Inserisci un numero per riga con sole cifre e un eventuale + iniziale.",
+        "phone_transcription_requires_voicemail": "Attiva la segreteria prima di abilitare la trascrizione.",
+        "phone_transcription_unavailable": "Scegli un motore e una lingua compatibili in Riconfigura > Trascrizione della segreteria oppure controlla le impostazioni della casella."
       },
       "abort": {
         "configure_pbx_first": "Configura prima il PBX e abilita il provisioning dei telefoni fisici.",
