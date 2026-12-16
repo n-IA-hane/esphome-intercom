@@ -93,25 +93,19 @@ async def application(hass, monkeypatch, socket_enabled):
     peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     peer.bind(("127.0.0.1", 0))
     peer.setblocking(False)
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    # Let the production allocator check both RTP and RTCP before admission.
     released = []
     pool = configured.runtime_data.rtp_port_pool
-    reservation = pool.admit((port, port + 2))
     close_stream = MediaStream.close
     closed_legs = set()
     async def observe_close(stream):
-        first = stream.local_port == port and id(stream) not in closed_legs
+        first = stream.lease is not None and stream.lease.pool is pool and stream not in closed_legs
         if first:
-            closed_legs.add(id(stream))
+            closed_legs.add(stream)
         await close_stream(stream)
         if first:
             released.append(stream.local_port)
     monkeypatch.setattr(MediaStream, "close", observe_close)
-    allocate = pool.reserve
-    monkeypatch.setattr(pool, "reserve", lambda bounds, **kwargs: (
-        reservation if not reservation.released else allocate(bounds, **kwargs)))
     monkeypatch.setattr(module, "call_registry", lambda _h: registry)
     from custom_components.voip_stack.ha.sip import signaling as sip_runtime
     monkeypatch.setattr(sip_runtime, "send_final_response", Mock(return_value=True))
@@ -149,7 +143,6 @@ async def application(hass, monkeypatch, socket_enabled):
         yield app, registry, peer, released
     finally:
         await registry.shutdown()
-        reservation.release()
         peer.close()
 
 
@@ -394,6 +387,9 @@ async def test_browser_announcement_waits_for_current_connection(application, mo
     try:
         async with asyncio.timeout(2):
             while not app.answered:
+                if task.done():
+                    task.result()
+                    pytest.fail("Announcement ended before the call was answered")
                 await asyncio.sleep(0)
         app.playback.ready(old_connection)
         await asyncio.sleep(0)
