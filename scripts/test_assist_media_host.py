@@ -13,7 +13,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-ESPHOME_REVISION = "ab3a972e4143dc1e7255253b0943829ee3fae25b"
+ESPHOME_REVISION = "96ac1ea5ace2297abaa705608b70e30861b324ae"
 DECODER_SOURCES = (
     "audio_decoder", "audio_reader", "decoder_source", "md_transfer_buffer", "ring_buffer", "types",
 )

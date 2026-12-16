@@ -41,8 +41,8 @@
   "official_sources": {
     "esphome": {
       "repository": "esphome/esphome",
-      "revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
-      "version": "2026.12.0b3"
+      "revision": "96ac1ea5ace2297abaa705608b70e30861b324ae",
+      "version": "2026.12.0"
     },
     "home_assistant_development": {
       "repository": "home-assistant/core",

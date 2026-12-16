@@ -1,10 +1,10 @@
 {
   "repository": "esphome/esphome",
-  "revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
+  "revision": "96ac1ea5ace2297abaa705608b70e30861b324ae",
   "components": {
     "speaker_source": {
       "local_repository": "esphome-intercom",
-      "upstream_revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
+      "upstream_revision": "96ac1ea5ace2297abaa705608b70e30861b324ae",
       "adaptations": [
         "Retire a terminal source error through the existing STOP and IDLE cleanup",
         "Preserve queued media and replacement ownership without retrying failed items"
@@ -34,7 +34,7 @@
     },
     "voice_assistant": {
       "local_repository": "esphome-intercom",
-      "upstream_revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
+      "upstream_revision": "96ac1ea5ace2297abaa705608b70e30861b324ae",
       "adaptations": [
         "Emit on_idle once on a real noncontinuous transition to IDLE",
         "Publish desired state before callbacks so a newly started run retains its owner"
@@ -60,7 +60,7 @@
     },
     "mipi_dsi": {
       "local_repository": "esphome-intercom",
-      "upstream_revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
+      "upstream_revision": "96ac1ea5ace2297abaa705608b70e30861b324ae",
       "adaptations": [
         "Driver-owned RGB565 output with one public PPA scale/conversion/rotation transaction and bounded logical input",
         "128-byte PPA bursts for paired rotation and 16 bytes for single-buffer transforms",
@@ -119,12 +119,12 @@
     }
   },
   "build_baseline": {
-    "esphome": "2026.12.0b3",
+    "esphome": "2026.12.0",
     "esp_idf": "6.1.1",
     "sendspin": "0.10.0",
     "audio_libs": "4.1.0",
     "micro_decoder": "0.4.0",
-    "esphome_revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
+    "esphome_revision": "96ac1ea5ace2297abaa705608b70e30861b324ae",
     "esp_idf_selection": "framework_version",
     "esp_idf_qualification_reference": {
       "repository": "espressif/esp-idf",
@@ -152,8 +152,8 @@
   ],
   "native_provider_baseline": {
     "distribution": "esphome",
-    "version": "2026.12.0b3",
-    "revision": "ab3a972e4143dc1e7255253b0943829ee3fae25b",
+    "version": "2026.12.0",
+    "revision": "96ac1ea5ace2297abaa705608b70e30861b324ae",
     "source_policy": "Use the official ESPHome distribution with the ESP-IDF version in the S3 and P4 packages. The manifest separates local runtime adaptations from SDK fixes applied only in the build directory."
   },
   "retired_local_providers": [
@@ -217,8 +217,8 @@
       "outside_supported_version": "no_build_hook; fix presence and qualification must be checked separately for each SDK tag",
       "adaptation": "Reset SDMMC before memory-bus and other peripheral resets using a build-local system_internal.c copy",
       "source_sha256": {
-        "__init__.py": "7a21e8e104c87c36a316e779fade6dfab9e3a6595d2c10a42c9b74b40571c370",
-        "p4_sdmmc_reset.cmake": "18d76fb6cd1778fa6ca1c73273bc477ed6479012060b7daa47aeedf93bfcc704"
+        "__init__.py": "012b42351e084496ea938688630242b50a18207e59bd23d1ed210e33c2342082",
+        "p4_sdmmc_reset.cmake": "4db203682d78ba44e49bc3e3ea42bd1528e37d27016d8d72509847a7c441d06f"
       },
       "removal_condition": "The ESPHome-recommended official SDK contains and qualifies this fix, making the build-local backport unnecessary",
       "source_references": {
@@ -256,8 +256,8 @@
       "outside_supported_version": "no_build_hook; fix presence and qualification must be checked separately for each SDK tag",
       "adaptation": "Apply the official PPA engine completion and rotated SRM DMA fixes to verified build-local sources.",
       "source_sha256": {
-        "__init__.py": "8bd815436a28c7f99802f5b73e2feaf2e9e2b9edae4102b1b69f850e0c3fe3be",
-        "p4_ppa_backport.cmake": "5dd5416809421c26e4767cf21d5376074f5b213d2051a8a5e5fbc1d3ef19fefc",
+        "__init__.py": "2754d88fad5e4de8e1d069ba08b89dc759a173ff0db9b4b9f11cc95a3c68071b",
+        "p4_ppa_backport.cmake": "5a325078f26853ac1b5385095be527b1439da4d38cab8a87f7d504b36483e1c3",
         "9da8ff53.patch": "9e504cbcf1878dee91aa16fcafa6cf763799d5300df32de89479eb265daf25f6",
         "p4_ppa_backport.json": "3e23b5d3885374103bad766800b47e4120d9a1bad589a574c3ac324f8902f411",
         "e106b16b.patch": "bcb49e498c81c87a67609a7b988fdc8842b11edcde5e7fc7b0d6be0e7c82d031",

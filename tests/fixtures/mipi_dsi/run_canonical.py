@@ -10,7 +10,7 @@ import sys
 
 import esphome
 
-ESPHOME_REVISION = "ab3a972e4143dc1e7255253b0943829ee3fae25b"
+ESPHOME_REVISION = "96ac1ea5ace2297abaa705608b70e30861b324ae"
 
 
 def source_identity() -> dict:

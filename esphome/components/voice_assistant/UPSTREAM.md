@@ -1,7 +1,7 @@
 # Upstream alignment
 
-ESPHome 2026.12.0b3 source commit
-`ab3a972e4143dc1e7255253b0943829ee3fae25b`,
+ESPHome 2026.12.0 source commit
+`96ac1ea5ace2297abaa705608b70e30861b324ae`,
 `esphome/components/voice_assistant`. The machine-readable reference, original
 upstream hashes and exact local file hashes are in `esphome/upstream_sources.json`.
 

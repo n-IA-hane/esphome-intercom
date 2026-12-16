@@ -58,7 +58,7 @@ DMA to release the old buffer before reusing it. The phone-only profile keeps
 one buffer. Resolution, panel timing and video quality settings are unchanged.
 
 The MIPI adaptation is aligned with official ESPHome commit
-`ab3a972e4143dc1e7255253b0943829ee3fae25b`, whose base matches the recorded
+`96ac1ea5ace2297abaa705608b70e30861b324ae`, whose base matches the recorded
 ESPHome baseline. Its [upstream notes](../esphome/components/mipi_dsi/UPSTREAM.md)
 record the remaining owner/API delta. With `lvgl_id`, screenshots automatically
 select this owner's public composed-frame copy when advertised. They do not

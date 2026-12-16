@@ -1,7 +1,7 @@
 # Assist media lifecycle host tests
 
 The thirteen C++ cases compile the maintained `speaker_source` and native
-`audio_http` with the ESPHome 2026.12.0b3 host runner and main entrypoint.
+`audio_http` with the ESPHome 2026.12.0 host runner and main entrypoint.
 AudioReader, DecoderSource, the FLAC decoder and pthread creation and joining
 run on the host. Fixtures stand in for HTTP transport, the speaker sink and
 the FreeRTOS queue interface. The speaker tests include an idle output with
@@ -13,7 +13,7 @@ failed sanitizer run fail the job.
 
 CI pins the following dependencies.
 
-- ESPHome 2026.12.0b3 at `ab3a972e4143dc1e7255253b0943829ee3fae25b`
+- ESPHome 2026.12.0 at `96ac1ea5ace2297abaa705608b70e30861b324ae`
 - micro-decoder 0.4.0 at `4d06df93a1ee69788dfc7d8676cbd66371b3eae9`
 - micro-flac 0.3.2 at `23246b7a8c266b4e5341a279a5d403a1acd5262d`
 

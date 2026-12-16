@@ -1,7 +1,7 @@
 # Upstream alignment
 
-Base revision for ESPHome 2026.12.0b3 is
-`ab3a972e4143dc1e7255253b0943829ee3fae25b` under
+Base revision for ESPHome 2026.12.0 is
+`96ac1ea5ace2297abaa705608b70e30861b324ae` under
 `esphome/components/mipi_dsi`. The driver retains the upstream DCS brightness
 commands, panel models and PSRAM execution checks. Original and local hashes
 are recorded in `esphome/upstream_sources.json`. Model tables, clocks, timings,

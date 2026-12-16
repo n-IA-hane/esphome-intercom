@@ -2,8 +2,7 @@
 
 ## Development firmware for ESPHome 2026.12
 
-Use ESPHome 2026.12.0 or newer. The first qualification builder is
-2026.12.0b3. The S3 and P4 packages explicitly select ESP-IDF 6.1.1.
+Use ESPHome 2026.12.0 or newer. The S3 and P4 packages explicitly select ESP-IDF 6.1.1.
 Remove copied framework source overrides and old audio HTTP and wake-word
 component pins. Update the device package and external components together.
 The Home Assistant integration keeps its separate Core requirement.

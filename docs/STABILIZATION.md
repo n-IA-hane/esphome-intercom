@@ -9,7 +9,7 @@ configuration, see the [migration instructions](BREAKING_CHANGES.md).
 
 The development profiles target ESPHome 2026.12. The beta test
 builder is pinned to official source revision
-`ab3a972e4143dc1e7255253b0943829ee3fae25b` (2026.12.0b3) in
+`96ac1ea5ace2297abaa705608b70e30861b324ae` (2026.12.0) in
 [`requirements-firmware-test.txt`](../requirements-firmware-test.txt).
 Use the existing board YAML in Device Builder; its shared packages select the
 additional components it needs.
