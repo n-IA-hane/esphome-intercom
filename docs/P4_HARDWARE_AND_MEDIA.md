@@ -16,7 +16,7 @@ binary library.
 
 ## SDK selection and official build-local fixes
 
-The development profiles select ESP-IDF 6.1.1, commit
+The P4 profiles select ESP-IDF 6.1.1, commit
 `051e4c4eb20346e043cdd47bc388fde75ff8af63`. The P4 SDMMC hook verifies
 the exact source, moves the SDMMC reset before MSPI reset and checks the
 resulting build-local file. It leaves the installed SDK untouched.
@@ -103,15 +103,14 @@ Compare those with the selected SDK's compatibility requirement. Use a supported
 update or ROM recovery only when that identified mismatch requires it; an audio
 problem alone is not evidence that the coprocessor needs reflashing.
 
-## Camera source in the preview
+<a id="camera-source-in-the-preview"></a>
 
-Dev profiles and coordinated CI use the
-[project camera fork on `dev`](https://github.com/n-IA-hane/esphome-esp-video-camera/tree/dev).
-It includes the shared hardware-JPEG frame admission submitted in
-[upstream PR #9](https://github.com/Psix-anp/esphome-esp-video-camera/pull/9).
-The existing 14 November P4 JPEG firmware was built with that same C++ code;
-changing the public profile reference does not itself update installed firmware.
-Main/stable profiles continue to use the upstream component on `main`.
+## Camera source for the P4
+
+The stable profiles use [our camera fork](https://github.com/n-IA-hane/esphome-esp-video-camera).
+It builds on [youkorr's original component](https://github.com/esphome/esphome/pull/16944)
+and [Psix-anp's hardware fixes](https://github.com/Psix-anp/esphome-esp-video-camera).
+The fork includes the shared frame admission from [PR #9](https://github.com/Psix-anp/esphome-esp-video-camera/pull/9).
 
 For `device: jpeg` with hardware JPEG encoding, the camera makes one admission
 decision before RAW callbacks, PPA and encoding. Dedicated `device: csi` RAW

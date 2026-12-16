@@ -85,7 +85,7 @@ for codec-free wiring and actual channel-count limitations.
 FULL display profiles also include a separate JPEG receive
 path with VoIP. It does not create a camera or an H.264 decoder on this S3 board.
 See [S3 receive display](SIP_VIDEO.md#esp32-s3-receive-display) and
-[preview sources](DEPLOYMENT_GUIDE.md#development-preview-firmware). Negotiated
+[stable firmware sources](DEPLOYMENT_GUIDE.md#esphome-external-components). Negotiated
 video pauses the wake-word recognizer without changing its saved enable choice.
 
 ## One physical calibration for this board

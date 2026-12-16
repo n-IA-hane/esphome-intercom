@@ -1,8 +1,8 @@
 # ESP screenshot
 
 `esp_screenshot` is maintained in the standalone
-[ESP Screenshot repository](https://github.com/n-IA-hane/esphome-screenshot/tree/dev).
-Its [canonical guide](https://github.com/n-IA-hane/esphome-screenshot/blob/dev/README.md)
+[ESP Screenshot repository](https://github.com/n-IA-hane/esphome-screenshot/tree/main).
+Its [canonical guide](https://github.com/n-IA-hane/esphome-screenshot/blob/main/README.md)
 covers standalone LVGL capture and coherent P4 display readback, HTTP access,
 Home Assistant image helpers and resource settings.
 
@@ -10,7 +10,7 @@ Intercom keeps the optional [diagnostic controls](../packages/diagnostics/screen
 Load `esp_screenshot` from its repository and use the display provider declared
 by the coordinated configuration.
 Use the selected
-[coordinated source channel](DEPLOYMENT_GUIDE.md#development-preview-firmware).
+[coordinated source channel](DEPLOYMENT_GUIDE.md#esphome-external-components).
 
 Configure `lvgl_id` with the existing LVGL owner. For the compatible P4 MIPI
 display, capability metadata automatically selects public

@@ -3,7 +3,7 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-# Development preview: three views of an existing Home Assistant phone.
+# Three dashboard views of an existing Home Assistant phone.
 # Replace the device ID with your existing logical phone, or choose it in
 # the visual editor. These cards control the same phone in this browser.
 # The optional global call popup is enabled separately for that phone.

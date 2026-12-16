@@ -1,6 +1,8 @@
 # Breaking changes
 
-## Development firmware for ESPHome 2026.12
+<a id="development-firmware-for-esphome-202612"></a>
+
+## Firmware requirements for 2026.12.1
 
 Use ESPHome 2026.12.0 or newer. The S3 and P4 packages explicitly select ESP-IDF 6.1.1.
 Remove copied framework source overrides and old audio HTTP and wake-word

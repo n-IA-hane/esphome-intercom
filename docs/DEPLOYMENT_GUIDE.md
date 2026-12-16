@@ -5,7 +5,7 @@ This guide covers installation, firmware selection and network settings.
 and video use UDP in both cases.
 
 VoIP Stack requires Home Assistant 2026.11.1 or newer and
-the current development firmware requires ESPHome 2026.12.0 or newer with ESP-IDF 6.1.1. See
+the firmware requires ESPHome 2026.12.0 or newer with ESP-IDF 6.1.1. See
 [stabilization](STABILIZATION.md). The earlier 2026.11.0 release retains its Home Assistant
 2026.7 and ESPHome 2026.10 requirements. HA and ESP firmware do not need matching version
 numbers: a HACS update and a device firmware update are separate operations.
@@ -217,12 +217,11 @@ The available pages follow the selected board and firmware features.
 ### Install the integration
 
 1. In **Settings > Marketplace**, search for **VoIP Stack** and select **Install**.
-   For the stable release on Home Assistant versions before 2026.11, select **Download** in HACS.
 2. Restart Home Assistant.
 3. Open **Settings → Devices & services → Add integration**.
 4. Select **VoIP Stack** and complete the config flow.
 
-To install or refresh the rolling **2026.12.1-dev** preview, follow the
+To install or refresh a prerelease, follow the
 [Marketplace prerelease walkthrough](../README.md#install-a-prerelease).
 Restart HA after updating and reload the frontend. The stable release
 includes shared SIP accounts, the Dashboard, optional call popups, queues,

@@ -43,7 +43,7 @@ words and media playback. Choose the profile for the job you need.
 
 ## How to use
 
-Development profiles require ESPHome 2026.12.0 or newer and select ESP-IDF 6.1.1. Select
+These profiles require ESPHome 2026.12.0 or newer and select ESP-IDF 6.1.1. Select
 the YAML for your board as usual. The earlier Intercom 2026.11.0 profiles use
 ESPHome 2026.10. See the [builder instructions](../docs/STABILIZATION.md#build-the-maintained-recipes).
 
@@ -220,9 +220,16 @@ during music playback when available.
 <details>
 <summary>Preview Raven and n-IA-hane</summary>
 
-**Raven at rest** [Watch the MP4](../docs/images/raven-idle.mp4)
+**Raven at rest** The seven-second idle animation shows Raven with a black rose.
+Here is a frame captured on a Spotpear Ball V2 running this release.
 
-![Raven's idle animation](../docs/images/raven-idle.gif)
+![Raven holding a black rose above the clock and status icons](../docs/images/spotpear-raven-rose.jpg)
+
+The following clips show the earlier animation.
+
+[Watch the earlier MP4](../docs/images/raven-idle.mp4)
+
+![Earlier Raven idle animation](../docs/images/raven-idle.gif)
 
 **Spotpear Ball V2 between animations**
 

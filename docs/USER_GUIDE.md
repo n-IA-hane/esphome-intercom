@@ -207,7 +207,7 @@ notification workflow described above.
 1. Sign in to the server running VoIP Stack. Give the phone a distinct name.
 2. **Check Incoming calls before opening the SIP account editor.** In Companion
    Phone open **Settings > Companion app > your server > Security**. Turn on
-   **Incoming calls** if it is off. The first preview requires this step.
+   **Incoming calls** if it is off. The earliest Companion Phone APK requires this step.
 3. Allow microphone access and notifications. Set **Persistent connection**
    to **Always** so HA can deliver calls while the dashboard is closed.
 4. In VoIP Stack settings, edit Kitchen, select the device in **Companion phones**

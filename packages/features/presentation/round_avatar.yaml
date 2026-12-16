@@ -5,7 +5,7 @@
 
 # Shared by the round and P4 layouts. Only the chosen avatar goes into flash.
 external_components:
-  - source: ${ lvgl_media_components_source | default("github://n-IA-hane/esphome-lvgl-media@dev") }
+  - source: ${ lvgl_media_components_source | default("github://n-IA-hane/esphome-lvgl-media@main") }
     components: [lvgl_media]
 
 defaults:

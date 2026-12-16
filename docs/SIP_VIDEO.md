@@ -28,7 +28,7 @@ dialog and browser audio remain active whenever audio negotiation succeeded.
 The S3 receive renderer and current managed account/directory paths belong to
 the coordinated firmware. Stable camera-only firmware does not gain a receive
 display through a HACS update. Follow
-[preview source selection](DEPLOYMENT_GUIDE.md#development-preview-firmware).
+[stable firmware source selection](DEPLOYMENT_GUIDE.md#esphome-external-components).
 
 ## Start with one picture
 
@@ -407,6 +407,12 @@ If one direction already has an exact codec contract, that direction remains a
 direct RTP/RTCP relay.
 
 ### Adding video to an established audio call
+
+When you call from an ESP, keep video enabled for the directions you want
+to use later. If the other phone answers with audio only, it can request
+video during the call. With the native `start_call_on_line` action, setting
+both `send_video` and `receive_video` to `false` explicitly requests an audio-only
+call. The camera privacy switch still controls whether the ESP may send video.
 
 A standard SIP endpoint may begin with audio and later add video with an
 in-dialog re-INVITE. For a SIP-to-SIP bridge, HA acts as the B2BUA for both
