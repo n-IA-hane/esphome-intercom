@@ -51,13 +51,50 @@ def counter_delta(before, after):
     return result
 
 
-def peer_window(path, pcap, contract, first_packet, stop_packet, packet_count):
-    """Prove the decoder's recorded prefix, then require the complete stall span.
+def recorded_window(values, reference, quantum, first_packet, stop_packet):
+    """Match the entire recording before extracting the wire-indexed window."""
+    assert 0 <= first_packet < stop_packet <= len(reference) // quantum
+    assert 0 < len(values) <= len(reference)
+    # Baresip can drop a queued silent startup packet before its sndfile
+    # filter runs. G.711 silence decodes to +/-8 in A-law and 0 in mu-law.
+    # Only the very first 20 ms may be absent. Never realign within the dump.
+    offset = 0
+    if np.max(np.abs(values - reference[:len(values)])) > 2:
+        assert first_packet > 0 and np.all(np.abs(reference[:quantum]) <= 8)
+        offset = quantum
+        assert offset + len(values) <= len(reference)
+        assert np.max(np.abs(values - reference[offset:offset + len(values)])) <= 2
+    start, stop = first_packet * quantum - offset, stop_packet * quantum - offset
+    assert len(values) >= stop, 'The independent peer dump misses critical audio'
+    return values[start:stop].reshape(-1, quantum), offset // quantum
 
-    Baresip can still have decoded audio queued when BYE closes its dump. The
-    dump need not contain the call's last packets. Its actual recorded prefix
-    must match an independent decoder, and must cover every critical packet.
-    """
+
+def test_peer_recording_only_allows_a_silent_startup_quantum():
+    quantum = 160
+    silence = np.full(quantum, 8.0)
+    signal = np.arange(1000, 1000 + 5 * quantum, dtype=float)
+    wire = np.concatenate((silence, signal))
+    for skipped in (0, 1):
+        dump = wire[skipped * quantum:-quantum]
+        frames, offset = recorded_window(dump, wire, quantum, 2, 5)
+        assert offset == skipped
+        np.testing.assert_array_equal(frames.ravel(), wire[2 * quantum:5 * quantum])
+    broken = wire[quantum:].copy()
+    broken[2 * quantum] += 3
+    for dump, ref, start in (
+        (signal[quantum:], signal, 2),  # lost voice at the start
+        (wire[2 * quantum:], wire, 2),  # two lost packets
+        (np.delete(wire, np.s_[2 * quantum:3 * quantum]), wire, 2),
+        (broken, wire, 2),  # one changed sample
+        (wire[quantum:5 * quantum - 1], wire, 2),  # last critical sample missing
+        (wire[quantum:], wire, 0),  # missing packet is part of the window
+    ):
+        with pytest.raises(AssertionError):
+            recorded_window(dump, ref, quantum, start, 5)
+
+
+def peer_window(path, pcap, contract, first_packet, stop_packet, packet_count):
+    """Prove wire continuity and require the complete stall span in the peer WAV."""
     with wave.open(str(path), 'rb') as audio:
         assert audio.getsampwidth() == 2 and audio.getnchannels() == 1
         rate = audio.getframerate()
@@ -65,7 +102,8 @@ def peer_window(path, pcap, contract, first_packet, stop_packet, packet_count):
     quantum = rate // 50
     trace = subprocess.run(['tshark', '-r', '-', '-Y',
         f"udp.srcport == {contract['local_port']} && udp.dstport == {contract['remote_port']} && rtp",
-        '-T', 'fields', '-e', 'rtp.p_type', '-e', 'rtp.payload'],
+        '-T', 'fields', '-e', 'rtp.p_type', '-e', 'rtp.payload',
+        '-e', 'rtp.seq', '-e', 'rtp.timestamp', '-e', 'rtp.ssrc'],
         input=Path(pcap).read_bytes(), capture_output=True)
     stderr = trace.stderr.decode(errors='replace')
     Path(pcap).with_name('tshark-peer-window.stderr').write_text(stderr)
@@ -74,19 +112,20 @@ def peer_window(path, pcap, contract, first_packet, stop_packet, packet_count):
     assert len(packets) == packet_count
     assert {int(row[0]) for row in packets} == {contract['payload_type']}
     assert contract['encoding'] in {'PCMU', 'PCMA'} and rate == 8000
-    wire = b''.join(bytes.fromhex(row[1].replace(':', '')) for row in packets)
+    assert len({row[4] for row in packets}) == 1
+    for index, row in enumerate(packets):
+        assert int(row[2]) == (int(packets[0][2]) + index) % (1 << 16)
+        assert int(row[3]) == (int(packets[0][3]) + index * quantum) % (1 << 32)
+    payloads = [bytes.fromhex(row[1].replace(':', '')) for row in packets]
+    assert all(len(payload) == quantum for payload in payloads)
+    wire = b''.join(payloads)
     independent = subprocess.run(['ffmpeg', '-v', 'error', '-f',
         'mulaw' if contract['encoding'] == 'PCMU' else 'alaw', '-ar', str(rate), '-ac', '1',
         '-i', 'pipe:0', '-f', 's16le', 'pipe:1'], input=wire, capture_output=True, check=True).stdout
     reference = np.frombuffer(independent, dtype='<i2').astype(float)
-    assert len(reference) == packet_count * quantum and len(values) <= len(reference)
-    # Independent G.711 decoders differ by at most2LSB for signed zero.
-    # This proves the prefix mapping, not an allowance for missing PCM.
-    assert np.max(np.abs(values - reference[:len(values)])) <= 2
-    assert len(values) >= stop_packet * quantum, 'The independent peer dump misses critical audio'
-    assert 0 <= first_packet < stop_packet <= packet_count
-    frames = values[first_packet * quantum:stop_packet * quantum].reshape(-1, quantum)
-    return rate, frames
+    assert len(reference) == packet_count * quantum
+    frames, offset = recorded_window(values, reference, quantum, first_packet, stop_packet)
+    return rate, frames, offset
 
 
 @pytest.mark.parametrize('trunks', [True], indirect=True)
@@ -216,8 +255,9 @@ async def test_real_duplex_media_survives_renderer_stall_and_retires_its_generat
             waves = list((tmp_path / 'transfer_a').glob('*-dec.wav'))
             assert waves
             decoded = max(waves, key=lambda path: path.stat().st_size)
-            rate, frames = peer_window(decoded, tmp_path / 'wire.pcap', report['peer_rtp_contract'],
+            rate, frames, offset = peer_window(decoded, tmp_path / 'wire.pcap', report['peer_rtp_contract'],
                 *report['emitted_packet_range'], first_packets)
+            report['independent_peer_start_packet'] = offset
             report['independent_peer_wav'] = str(decoded)
             # Keep the actual failing quanta in the report, without changing
             # the signal gate or admitting a lower-amplitude fixture.
