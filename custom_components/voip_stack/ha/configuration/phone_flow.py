@@ -47,6 +47,8 @@ from ...pbx.plan.trunk_policy import EXTERNAL_CALL_ALLOWED_NUMBERS, validate_ext
 from ...drivers.sip.sip_registrar import generate_password, normalize_username
 from .form_fields import _group_route_values, flatten_form_sections, SectionedSchema
 
+CONF_VOICEMAIL_TRANSCRIPTION_ENABLED = "voicemail_transcription_enabled"
+
 ACCOUNT_FORM_SECTIONS = {
     "routing": {"forward_route", "busy_route", "unavailable_route", "no_answer_route",
                 "ringing_timeout", "inherit_ringing_timeout"},
@@ -54,7 +56,7 @@ ACCOUNT_FORM_SECTIONS = {
                    CONF_PHONE_CONFERENCE_RING},
     "identity": {"outbound_caller_id", "outbound_caller_name", "allow_external_calls", EXTERNAL_CALL_ALLOWED_NUMBERS},
     "settings": {CONF_PHONE_ENABLED, CONF_PHONE_DND, CONF_PHONE_VIDEO_ENABLED,
-                 CONF_PHONE_AUTO_ANSWER, "voicemail_enabled"},
+                 CONF_PHONE_AUTO_ANSWER, "voicemail_enabled", CONF_VOICEMAIL_TRANSCRIPTION_ENABLED},
 }
 
 
@@ -212,7 +214,11 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             if selected.get(device) == user_id])] = SelectSelector({
                 "options": [{"value": key, "label": name} for key, (name, _) in self._companion_options.items()],
                 "multiple": True, "mode": "dropdown" if self._companion_options else "list"})
-        fields[vol.Optional("voicemail_enabled", default=bool(current.get("voicemail", {}).get("enabled")))] = BooleanSelector()
+        voicemail = current.get("voicemail", {})
+        fields[vol.Optional("voicemail_enabled", default=bool(voicemail.get("enabled")))] = BooleanSelector()
+        fields[vol.Optional(CONF_VOICEMAIL_TRANSCRIPTION_ENABLED, default=bool(
+            voicemail.get("transcription_enabled")
+        ))] = BooleanSelector()
         return SectionedSchema(vol.Schema(fields), ACCOUNT_FORM_SECTIONS,
             errors=errors, error_key="phone_policy_invalid")
 
@@ -249,6 +255,40 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 exclude_subentry_id=current_id,
             ),
         )
+
+    def _mailbox_settings(
+        self, current: Mapping[str, Any], user_input: Mapping[str, Any], errors: dict[str, str]
+    ) -> dict[str, Any]:
+        """Keep action-supplied speech settings local and resolve defaults only on activation."""
+        from .mailbox_config import effective_transcription, initial_mailbox_settings
+
+        mailbox = dict(current.get("voicemail", {}))
+        was_enabled = bool(mailbox.get("enabled"))
+        was_transcribing = bool(mailbox.get("transcription_enabled"))
+        if "voicemail_enabled" in user_input:
+            mailbox["enabled"] = bool(user_input["voicemail_enabled"])
+        requested = user_input.get(CONF_VOICEMAIL_TRANSCRIPTION_ENABLED, was_transcribing)
+        if requested and not mailbox.get("enabled"):
+            # Switching off an existing mailbox removes all its settings in _finish.
+            if not was_transcribing:
+                errors[CONF_VOICEMAIL_TRANSCRIPTION_ENABLED] = "phone_transcription_requires_voicemail"
+        elif requested and not (was_enabled and was_transcribing):
+            from homeassistant.exceptions import ServiceValidationError
+            from ..media.mailbox_actions import transcription_provider
+
+            speech = effective_transcription(self.hass, mailbox)
+            if speech is None:
+                errors[CONF_VOICEMAIL_TRANSCRIPTION_ENABLED] = "phone_transcription_unavailable"
+            else:
+                try:
+                    transcription_provider(self.hass, *speech)
+                except ServiceValidationError:
+                    errors[CONF_VOICEMAIL_TRANSCRIPTION_ENABLED] = "phone_transcription_unavailable"
+                else:
+                    mailbox["transcription_enabled"] = True
+        elif not requested and was_transcribing:
+            mailbox["transcription_enabled"] = False
+        return initial_mailbox_settings(mailbox) if mailbox else {}
 
     def _normalized_common(
         self,
@@ -297,12 +337,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         unavailable = persisted_phone_policy(current).unavailable
         previous_offline_target = unavailable.target if unavailable is not None else ""
         offline_target = str(user_input.get(CONF_PHONE_OFFLINE_FORWARD_TARGET, previous_offline_target) or "").strip()
-        voicemail = dict(current.get("voicemail", {}))
-        if "voicemail_enabled" in user_input:
-            voicemail["enabled"] = bool(user_input["voicemail_enabled"])
-        if voicemail:
-            from .mailbox_config import initial_mailbox_settings
-            voicemail = initial_mailbox_settings(voicemail)
+        voicemail = self._mailbox_settings(current, user_input, errors)
         name = str(values.get(CONF_PHONE_NAME) or "").strip()
         extension = str(values.get(CONF_PHONE_EXTENSION) or "").strip()
         username = ""
