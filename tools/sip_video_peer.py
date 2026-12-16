@@ -761,6 +761,8 @@ async def _receive_rtcp(
             raw, _addr = await asyncio.wait_for(loop.sock_recvfrom(sock, 4096), 0.5)
         except TimeoutError:
             continue
+        if sip_stun.is_stun_message(raw):
+            continue
         counters["video_rtcp_rx_packets"] += 1
         try:
             parsed = video_rtcp.parse_compound(raw)

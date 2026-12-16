@@ -627,3 +627,32 @@ def test_video_relay_ignores_stun_binding_indication_before_rtp(monkeypatch):
         }
 
     asyncio.run(scenario())
+
+
+def test_video_rtcp_ignores_stun_but_counts_truncated_reports(monkeypatch):
+    peer = _load_tool()
+
+    async def scenario():
+        stopped = asyncio.Event()
+        indication = bytes.fromhex("00110000 2112a442 000102030405060708090a0b")
+        report = bytes.fromhex("80c90001 01020304")
+        packets = iter([indication, report[:4], report])
+
+        async def receive(sock, size):
+            raw = next(packets)
+            if raw == report:
+                stopped.set()
+            return raw, ("192.0.2.1", 40001)
+
+        monkeypatch.setattr(asyncio.get_running_loop(), "sock_recvfrom", receive)
+        counters = {
+            "video_rtcp_rx_packets": 0,
+            "video_rtcp_invalid_packets": 0,
+            "video_rtcp_packet_types": [],
+        }
+        await peer._receive_rtcp(object(), stopped, counters)
+        assert counters["video_rtcp_rx_packets"] == 2
+        assert counters["video_rtcp_invalid_packets"] == 1
+        assert counters["video_rtcp_packet_types"] == [[[201, 0]]]
+
+    asyncio.run(scenario())
