@@ -260,3 +260,12 @@ def test_p4_wake_filter_is_an_explicit_separate_microphone(tmp_path, orientation
     assert 'mic_afe' in str(document['voice_assistant']['microphone'])
     assert 'mic_afe' in str(document['voip_stack']['microphone'])
     assert 'wake_calibration_start' in str(document['button'])
+
+
+@pytest.mark.parametrize("path", [
+    LEGACY_PROFILES["afe"],
+    "voip-only/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-voip.yaml",
+])
+def test_box_v2_avoids_direct_psram_qspi_underflow(path):
+    panel = next(item for item in profile(path)["display"] if item.get("id") == "s3_box_lcd")
+    assert panel["psram_dma"] is False

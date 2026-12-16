@@ -19,6 +19,12 @@ include PSRAM DMA and persistent HTTP ring buffers through PRs
 Spotpear enables `psram_dma: true` on its display, rather than changing SPI
 behavior for every device.
 
+Keep `psram_dma: false` on the Waveshare S3 LCD V2 (ST77916, quad SPI at
+80 MHz). Direct transfers from PSRAM caused repeated `DMA TX underflow`
+errors during 360×360 MJPEG playback on ESP-IDF 6.1.1. The LVGL screenshot
+still looked correct because it captures the image before SPI transmission.
+Check the serial log as well as the display when qualifying this setting.
+
 Audio, HTTP, Micro Wake Word, mixer, resampler, microphone, speaker and OTA
 use the native ESPHome providers. The local `speaker_source` and Voice
 Assistant adaptations preserve terminal error handling and callback ordering.
