@@ -239,7 +239,7 @@
       },
       "voicemail_transcription": {
         "title": "Trascrizione della segreteria",
-        "description": "Scegli il motore di riconoscimento vocale e la lingua predefiniti. Attiva la trascrizione sui singoli account SIP. Se scegli un servizio cloud, riceverà l’audio.",
+        "description": "Scegli il motore di riconoscimento vocale e la lingua predefiniti. Attiva la trascrizione sui singoli account SIP. Se scegli un servizio cloud, riceverà l'audio.",
         "data": {
           "voicemail_stt_entity_id": "Motore di riconoscimento vocale",
           "voicemail_stt_language": "Lingua della trascrizione"
@@ -487,7 +487,7 @@
               "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
               "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
               "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
-              "voicemail_transcription_enabled": "Usa le impostazioni di Riconfigura, salvo se questa casella ha già un motore e una lingua propri. Disattivando la trascrizione conservi registrazioni e testi."
+              "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi."
             }
           }
         }
@@ -576,7 +576,7 @@
       "trunk_section_invalid": "Controlla i campi di questa sezione.",
       "invalid_external_number": "Inserisci un numero per riga con sole cifre e un eventuale + iniziale.",
       "voicemail_stt_pair": "Scegli sia il motore sia la lingua oppure svuota entrambi i campi.",
-      "voicemail_stt_unsupported": "Scegli un motore disponibile che supporti la lingua selezionata e l’audio PCM mono a 16 kHz.",
+      "voicemail_stt_unsupported": "Scegli un motore disponibile che supporti la lingua selezionata e l'audio PCM mono a 16 kHz.",
       "voicemail_stt_in_use": "Alcune caselle usano queste impostazioni. Prima di rimuoverle, disattiva la trascrizione su quelle caselle o assegna a ciascuna un motore e una lingua.",
       "phone_transcription_requires_voicemail": "Attiva la segreteria prima di abilitare la trascrizione.",
       "phone_transcription_unavailable": "Scegli un motore e una lingua compatibili in Riconfigura > Trascrizione della segreteria oppure controlla le impostazioni della casella."
@@ -700,7 +700,7 @@
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
                 "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
-                "voicemail_transcription_enabled": "Usa le impostazioni di Riconfigura, salvo se questa casella ha già un motore e una lingua propri. Disattivando la trascrizione conservi registrazioni e testi."
+                "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi."
               }
             }
           }
@@ -793,7 +793,7 @@
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
                 "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
-                "voicemail_transcription_enabled": "Usa le impostazioni di Riconfigura, salvo se questa casella ha già un motore e una lingua propri. Disattivando la trascrizione conservi registrazioni e testi."
+                "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi."
               }
             }
           }
@@ -1427,7 +1427,7 @@
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
                 "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
-                "voicemail_transcription_enabled": "Usa le impostazioni di Riconfigura, salvo se questa casella ha già un motore e una lingua propri. Disattivando la trascrizione conservi registrazioni e testi."
+                "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi."
               }
             }
           }

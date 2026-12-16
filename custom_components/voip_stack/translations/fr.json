@@ -487,7 +487,7 @@
               "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
               "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
               "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
-              "voicemail_transcription_enabled": "Les valeurs par défaut s’appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
+              "voicemail_transcription_enabled": "Les valeurs par défaut s'appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
             }
           }
         }
@@ -578,7 +578,7 @@
       "voicemail_stt_pair": "Choisissez un moteur et une langue ou videz les deux champs.",
       "voicemail_stt_unsupported": "Choisissez un moteur disponible compatible avec la langue sélectionnée et le son PCM mono à 16 kHz.",
       "voicemail_stt_in_use": "Certaines boîtes utilisent ces valeurs. Désactivez leur transcription ou attribuez à chacune un moteur et une langue avant de vider les deux champs.",
-      "phone_transcription_requires_voicemail": "Activez d’abord la messagerie vocale.",
+      "phone_transcription_requires_voicemail": "Activez d'abord la messagerie vocale.",
       "phone_transcription_unavailable": "Choisissez un moteur et une langue compatibles dans Reconfigurer > Transcription des messages vocaux ou vérifiez les paramètres de cette boîte."
     },
     "abort": {
@@ -700,7 +700,7 @@
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
-                "voicemail_transcription_enabled": "Les valeurs par défaut s’appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
+                "voicemail_transcription_enabled": "Les valeurs par défaut s'appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
               }
             }
           }
@@ -793,7 +793,7 @@
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
-                "voicemail_transcription_enabled": "Les valeurs par défaut s’appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
+                "voicemail_transcription_enabled": "Les valeurs par défaut s'appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
               }
             }
           }
@@ -815,7 +815,7 @@
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
         "phone_mailbox_required": "Choose an account with voicemail enabled.",
         "invalid_external_number": "Saisissez un numéro par ligne avec des chiffres et un éventuel + initial.",
-        "phone_transcription_requires_voicemail": "Activez d’abord la messagerie vocale.",
+        "phone_transcription_requires_voicemail": "Activez d'abord la messagerie vocale.",
         "phone_transcription_unavailable": "Choisissez un moteur et une langue compatibles dans Reconfigurer > Transcription des messages vocaux ou vérifiez les paramètres de cette boîte."
       },
       "abort": {
@@ -1366,7 +1366,7 @@
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
-                "voicemail_transcription_enabled": "Les valeurs par défaut s’appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
+                "voicemail_transcription_enabled": "Les valeurs par défaut s'appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
               }
             }
           }
@@ -1419,7 +1419,7 @@
         "invalid_phone_key_order": "Choose each existing key exactly once.",
         "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
         "invalid_external_number": "Saisissez un numéro par ligne avec des chiffres et un éventuel + initial.",
-        "phone_transcription_requires_voicemail": "Activez d’abord la messagerie vocale.",
+        "phone_transcription_requires_voicemail": "Activez d'abord la messagerie vocale.",
         "phone_transcription_unavailable": "Choisissez un moteur et une langue compatibles dans Reconfigurer > Transcription des messages vocaux ou vérifiez les paramètres de cette boîte."
       },
       "abort": {
