@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Immutable, persisted phone policies, independent of call execution.
 
 Policies describe defaults for future calls. They do not own timers, media or

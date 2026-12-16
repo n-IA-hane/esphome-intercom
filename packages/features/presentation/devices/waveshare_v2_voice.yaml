@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # The HTTPS reader runs at priority 2. On the S3 it can keep the priority-1
 # ESPHome loop waiting through the TLS handshake. Share that priority only
 # during startup, for the first URL of a response. Both callbacks execute

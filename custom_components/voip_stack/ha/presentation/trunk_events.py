@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Resolve configured trunk display names for Home Assistant call events."""
 
 from ..configuration.trunk_names import trunk_display_name as trunk_display_name, trunk_titles

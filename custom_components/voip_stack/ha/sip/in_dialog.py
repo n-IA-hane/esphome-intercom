@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Deliver in-dialog SIP INFO and RFC 4733 digits to the current Call and relay."""
 
 from __future__ import annotations

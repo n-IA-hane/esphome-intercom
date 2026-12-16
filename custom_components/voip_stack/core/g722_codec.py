@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Optional HA-side G.722 RTP codec backed by PyAV/FFmpeg."""
 
 from __future__ import annotations

@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Reconfigure the one AFE owner after selected consumers are quiescent.
 defaults:
   afe_mode_options: ${ afe_mode_options | default(["sr_low_cost", "sr_high_perf"]) }

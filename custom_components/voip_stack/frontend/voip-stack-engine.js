@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-intercom
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 const WS_SUBSCRIBE_CALL_EVENTS = "voip_stack/subscribe_call_events";
 const WS_SUBSCRIBE_ACCOUNT = "voip_stack/subscribe_account_state";
 const WS_SUBSCRIBE_PHONE_STATES = "voip_stack/subscribe_phone_states";

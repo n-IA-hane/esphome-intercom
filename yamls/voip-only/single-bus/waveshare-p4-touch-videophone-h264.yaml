@@ -1,7 +1,11 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # ==============================================================================================
 # Waveshare ESP32-P4 Touch 10.1 / SIP videophone / H264
 # Status: experimental H.264 profile
-# Support: https://github.com/sponsors/n-IA-hane
 #
 # Device package: packages/devices/waveshare-p4-phone-h264.yaml
 # Features: edit the firmware_features list below.

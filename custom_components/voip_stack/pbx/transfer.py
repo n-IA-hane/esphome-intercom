@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Blind and attended transfer of canonical call participations.
 
 Signaling ingress translates REFER/Replaces or HA commands into participant

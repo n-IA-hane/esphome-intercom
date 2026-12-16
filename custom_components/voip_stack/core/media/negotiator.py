@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Public media negotiation API, independent of calls, sockets and Home Assistant.
 
 The SIP adapters supply local capabilities and the exact descriptions exchanged.

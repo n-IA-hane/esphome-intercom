@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Authenticated self-service queue keys and their existing BLF projection."""
 from ....pbx.call.causes import TerminalReason
 from ....apps.queue.agent import QueueAgent, queue_agent_address

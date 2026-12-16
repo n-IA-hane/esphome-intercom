@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Compatibility entrypoint. The caller still selects JPEG or H.264 separately.
 defaults:
   firmware_features: ${ firmware_features | default(["voip", "display", "video"]) }

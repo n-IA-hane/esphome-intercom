@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Include only on FULL endpoints with voice + wake_word enabled.
 # Video suspends the recognizer, never the user's persisted Wake Word choice.
 voip_stack:

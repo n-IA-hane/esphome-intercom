@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # GENERIC ESP32-S3 FULL AUDIO + VIDEO: one shared I2S bus, AEC and a DVP JPEG camera.
 # Edit the substitutions below for your board, microphone, amplifier and camera.
 # Reference hardware: Freenove FNK0085 N8R8, INMP441 and MAX98357A.

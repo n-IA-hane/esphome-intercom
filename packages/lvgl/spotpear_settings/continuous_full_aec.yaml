@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Spotpear round-display settings surface for full AEC builds.
 # One vertical scroll view; swipe down exits only at the top of the scroll.
 id: settings_continuous_page

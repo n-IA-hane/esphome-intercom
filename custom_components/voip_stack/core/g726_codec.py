@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Stateful RFC 3551 G.726: optional SpanDSP TX and PyAV g726le RX."""
 
 from __future__ import annotations

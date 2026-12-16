@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Inspect and edit only stored duration fields while a migration is blocked.
 
 This is a configuration boundary. The ordinary migration remains the sole

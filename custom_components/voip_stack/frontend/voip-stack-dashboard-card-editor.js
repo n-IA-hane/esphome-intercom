@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-intercom
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 const VERSION = (() => { try { return new URL(import.meta.url).searchParams.get("v") || "dev"; } catch (_) { return "dev"; } })();
 const { normaliseDashboardConfig, dashboardTranslate } = await import(`./voip-stack-dashboard-model.js?v=${encodeURIComponent(VERSION)}`);
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VERSION)}`);

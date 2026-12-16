@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Bounded, unauthenticated STUN discovery on the actual media UDP sockets.
 
 RFC 8489 sections 5, 6.2.1, 6.3.3, 14.2 and 14.7 apply. Call before

@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Live account/document contacts, independent of call and media permissions.
 
 A document is a contact while its authenticated HA connection owns an unexpired

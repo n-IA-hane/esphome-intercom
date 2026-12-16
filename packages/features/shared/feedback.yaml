@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # The mixer accepts raw 48 kHz mono. Never claim the announcement player
 # while Assist is listening or starting a call. Reuse the calibration port.
 defaults:

@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """One settled outcome for a locally initiated offer on either dialog role.
 
 Both the original caller and the original callee are UAC of their own

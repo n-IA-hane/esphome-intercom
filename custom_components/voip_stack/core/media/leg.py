@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Leg negotiation: the single owner of the media contract of one SIP leg.
 
 Owns directional selection and negotiated receiver contracts on top

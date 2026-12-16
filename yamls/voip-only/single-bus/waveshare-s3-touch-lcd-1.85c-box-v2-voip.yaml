@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Waveshare ESP32-S3-Touch-LCD-1.85C-BOX V2 (SKU 30684), standalone phone.
 # Uses the shared V2 board/display wiring and calibrated mono AEC audio path.
 # Rich phone UI, contacts, BLF and MWI; no Assist, MWW, music or Sendspin.

@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Official SDMMC reset ordering fix dd47ea36 (release6 counterpart 2c454e88).
 # https://github.com/espressif/esp-idf/commit/dd47ea3696b419fdb19cf747a6b96e2c4f6abcc5
 # Change only the per-build copy. Never modify IDF_PATH or replace its component.

@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # ESP32-S3-BOX-3 / FULL / experimental dual-microphone AFE
 # Derived from the contributor-tested AEC profile by mwhdc (issue #80).
 # Dual-mic request: https://github.com/n-IA-hane/esphome-intercom/issues/116
@@ -21,7 +26,6 @@
 # SR High Performance uses both microphones, AEC and noise suppression.
 # This first candidate requires measurements of channel levels, echo, available
 # internal/DMA memory and concurrent Assist/VoIP/media operation on real hardware.
-# Support: https://github.com/sponsors/n-IA-hane
 
 substitutions:
   # Outgoing calls and REFER attempts: 0s leaves ringing unlimited.

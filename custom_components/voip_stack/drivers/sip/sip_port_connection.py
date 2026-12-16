@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """SIP negotiation of a permanent audio port connected to native frame media.
 
 The peer owns its accepted SDP and transports. Its PCM consumer can change

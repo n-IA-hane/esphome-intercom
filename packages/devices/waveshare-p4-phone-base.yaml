@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Complete standalone telephone composition with the shared OTA lifecycle.
 substitutions:
   _fw_battery_saver: ${ 'battery_saver' in firmware_features and 'display' in firmware_features and 'voip' in firmware_features }

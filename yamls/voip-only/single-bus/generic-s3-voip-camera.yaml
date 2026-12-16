@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # GENERIC ESP32-S3 SIP AUDIO + VIDEO: shared I2S, software AEC and native DVP JPEG.
 # Standalone VoIP callbacks own the phone; no Voice Assistant, wake word or FULL runtime.
 # Reference wiring: Freenove FNK0085 N8R8, INMP441 and MAX98357A.

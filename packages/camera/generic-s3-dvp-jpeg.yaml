@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Native ESPHome DVP/JPEG capture and the existing VoIP camera adapter, no display required.
 i2c:
   - id: camera_i2c

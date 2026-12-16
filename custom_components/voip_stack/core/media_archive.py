@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Bounded media storage shared by mailboxes and call recordings.
 
 SIP sessions own their recording handles. This module only owns queued disk

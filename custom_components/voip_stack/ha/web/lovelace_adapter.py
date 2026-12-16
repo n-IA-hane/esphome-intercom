@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Access Lovelace's installed card resources and saved dashboard declarations.
 
 This compatibility boundary uses HA 2026.11's LovelaceData dashboard exports.

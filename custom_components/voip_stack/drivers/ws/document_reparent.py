@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Move a document driver's descriptors with its core-owned participation.
 
 The core selects and moves the leg, claims and controller grant. This adapter

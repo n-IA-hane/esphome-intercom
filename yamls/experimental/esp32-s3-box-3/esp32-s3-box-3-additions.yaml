@@ -1,7 +1,11 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # ==============================================================================================
 # ESP32-S3-BOX-3 / display, touch and optional sensor-dock additions
 # Status: optional contributor-tested overlay; no audio path is declared here
-# Support: https://github.com/sponsors/n-IA-hane
 #
 # Compatibility only: current full profiles already include display and sensor_dock.
 # Do not add this overlay to those profiles. Select those firmware_features instead.

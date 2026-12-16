@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Composition-owned service lifetimes, independent of the Call registry.
 
 Home Assistant composes listeners, registration, applications and projection

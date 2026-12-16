@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Own parking admission, slot claims, attachment commit and exact retirement.
 
 The lot reserves an existing Call; it never owns that Call's physical media.

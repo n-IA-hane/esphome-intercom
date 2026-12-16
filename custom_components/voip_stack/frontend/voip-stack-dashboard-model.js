@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-intercom
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 /** Pure projections for the operator dashboard. Call state stays in HA. */
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 const { phoneCallPresentation, publicDialTarget, publicDisplayName } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);

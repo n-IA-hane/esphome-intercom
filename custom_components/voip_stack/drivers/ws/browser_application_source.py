@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """A document's native PCM participation when a plan starts an application.
 
 No local SIP offer or RTP loopback is needed to attach an application to a

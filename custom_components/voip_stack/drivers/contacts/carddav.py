@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """CardDAV client: discovery (RFC 6764/6352) and one-way sync (RFC 6578 or ctag/etag)."""
 
 from __future__ import annotations

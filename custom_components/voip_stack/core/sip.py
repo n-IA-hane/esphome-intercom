@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Strict SIP/2.0 helpers for the VoIP Stack profile.
 
 This module intentionally implements a small standards-aligned subset of

@@ -1,7 +1,11 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # ==============================================================================================
 # Spotpear Ball v2 / VoIP and LVGL / ES8311
 # Status: maintained VoIP-only board profile
-# Support: https://github.com/sponsors/n-IA-hane
 #
 # Device package: packages/devices/spotpear-ball-v2-phone.yaml
 # Features: edit the firmware_features list below.

@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Neutral SDP audio facts, mapping helpers and telephone-event parsing.
 
 This layer reads advertised wire facts without choosing a media contract. It

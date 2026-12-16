@@ -1,7 +1,11 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # ==============================================================================================
 # Generic ESP32-S3 / native ESPHome audio / Full duplex
 # Status: native-I2S regression/wiring example; Freenove FNK0085 pins below
-# Support: https://github.com/sponsors/n-IA-hane
 #
 # Device package: packages/devices/generic-s3-phone-native.yaml
 # Features: edit the firmware_features list below.

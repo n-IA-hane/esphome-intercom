@@ -1,7 +1,11 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # ==============================================================================================
 # ESP32-S3-BOX-3 / Assist + VoIP / single active ADC microphone
 # Status: contributor-tested (mwhdc); not hardware-qualified by the maintainer
-# Support: https://github.com/sponsors/n-IA-hane
 #
 # Device package: packages/devices/esp32-s3-box-3-aec.yaml
 # Features: edit the firmware_features list below.

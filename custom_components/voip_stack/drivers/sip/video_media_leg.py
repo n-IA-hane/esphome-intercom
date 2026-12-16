@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Video contract and receive state owned by the permanent media leg.
 
 A hold is a packet consumer on the existing RTP/RTCP pair. It has no second

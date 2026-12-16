@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Stateless RFC 5626 section 8 keep-alives on the SIP UDP transport.
 
 This usage has no STUN credentials or allocation: the response reports only the

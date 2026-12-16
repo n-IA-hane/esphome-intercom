@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Capture terminal SIP work before the core revokes a call's mutations.
 
 Wire responses and received observations belong to the SIP adapter. The core

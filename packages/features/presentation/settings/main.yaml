@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # One settings page, composed at configuration time from the available controls.
 # Round displays: Assist, contacts, dialer, Options, with absent features skipped.
 # Swipe up to advance and down to go back, without wrapping at either endpoint.

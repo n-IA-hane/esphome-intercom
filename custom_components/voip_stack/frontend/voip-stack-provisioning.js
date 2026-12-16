@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-intercom
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 import { voipStackTranslate } from "./voip-stack-i18n.js";
 
 // HA opens this admin panel from the physical device's configuration link.

@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Official ESP-IDF PPA fixes for engine admission and rotated SRM completion.
 # Build-local copies only. Preserve the original component target and public API.
 include_guard(GLOBAL)

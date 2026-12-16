@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Keep each address-book source's partition of the contact store current.
 
 One-way sync: the remote is the master. A failed sync keeps the last good

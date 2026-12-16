@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Optional BOX-3-SENSOR dock entities. Requires external_i2c.
 binary_sensor:
 - id: radar_sensor

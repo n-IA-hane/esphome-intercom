@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Prepare and persist native group membership declarations from any HA editor."""
 
 from homeassistant.config_entries import ConfigSubentry

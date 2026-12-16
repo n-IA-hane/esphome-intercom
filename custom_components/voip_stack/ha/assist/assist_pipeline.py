@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """HA pipeline turns and VAD/TTS adaptation behind a restricted policy port.
 
 The public audio pipeline accepts microphone input. A telephone's text-first

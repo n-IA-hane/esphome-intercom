@@ -1,10 +1,14 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # =============================================================================
 # GENERIC ESP32-S3 VOIP + VA - Single I2S bus, no hardware codec
 # Profile: UNTESTED / shared I2S / single-mic AFE
 # Composition: Preset + component bindings + shared mono mixer/player; verify this board profile.
 # Runtime facts: native media/VoIP/Wi-Fi/mute listeners; shared VA/MWW callbacks.
 # YAML keeps user controls, board wiring and presentation hooks.
-# Support: https://github.com/sponsors/n-IA-hane
 # =============================================================================
 #
 # CAPTURE: software playback reference; mic output is 16 kHz mono.

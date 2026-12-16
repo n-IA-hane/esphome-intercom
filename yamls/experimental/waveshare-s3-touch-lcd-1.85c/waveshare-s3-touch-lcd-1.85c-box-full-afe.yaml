@@ -1,7 +1,11 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # ==============================================================================================
 # Waveshare S3 Touch LCD 1.85C-BOX V2 / Assist + VoIP
 # Status: experimental V2/BOX profile; V1 has different audio hardware
-# Support: https://github.com/sponsors/n-IA-hane
 #
 # Device package: packages/devices/waveshare-s3-box-v1-aec.yaml
 # Features: edit the firmware_features list below.

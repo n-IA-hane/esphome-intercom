@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """One SIP audio leg's RTP, codec, DTMF and RTCP state.
 
 Connections consume encoded packets or PCM. They never own the socket, codec

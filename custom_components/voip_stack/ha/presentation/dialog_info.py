@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """RFC 4235 full-state documents derived from the existing call registry."""
 
 from ...drivers.ws.participants import find_document_participant

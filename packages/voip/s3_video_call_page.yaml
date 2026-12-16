@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # FULL round-display receive page. The transport/decoder stays independently reusable.
 substitutions:
   _round_video_pages: ${_round_video_pages}

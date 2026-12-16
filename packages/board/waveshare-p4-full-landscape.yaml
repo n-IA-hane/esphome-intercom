@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # P4 audio-board hardware and connectivity; display and camera are selected separately.
 esphome:
   min_version: 2026.12.0

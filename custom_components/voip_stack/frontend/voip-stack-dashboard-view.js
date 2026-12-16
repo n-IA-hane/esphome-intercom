@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-intercom
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 /** Static, theme-aware DOM for the operator dashboard. */
 export function dashboardElement(tag, className = "", text = "") {
   const node = document.createElement(tag);

@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Queue admission, FIFO and agent reservations without host or transport owners.
 
 One coordinator arbitrates tickets across queues. The host supplies immutable

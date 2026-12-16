@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # WS3 V2 dual-mic FULL AFE and P4 FULL use slots 0 and 2 for microphones.
 packages:
   levels: !include afe_levels.yaml

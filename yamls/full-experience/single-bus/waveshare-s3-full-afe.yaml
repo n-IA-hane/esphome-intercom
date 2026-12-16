@@ -1,10 +1,14 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # =============================================================================
 # Waveshare ESP32-S3-AUDIO-Board: VA + VoIP + MWW (no display)
 # Profile: FULL / averaged AFE / LED and physical buttons
 # Composition: Preset + component bindings + shared mono mixer/player; codec/AFE bindings below.
 # Runtime facts: native media/VoIP/Wi-Fi/mute listeners; shared VA/MWW callbacks.
 # YAML keeps user controls, board wiring and presentation hooks.
-# Support: https://github.com/sponsors/n-IA-hane
 # =============================================================================
 #
 # CAPTURE: hardware feedback and two physical microphones, 4-slot TDM.

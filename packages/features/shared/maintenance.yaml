@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # One cancellable operation owns both maintenance phases. A new phase cancels
 # pending waits from the old phase through ESPHome's restart script semantics.
 # Native ESPHome OTA blocks the main loop. Update the overlay synchronously

@@ -1,10 +1,14 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # =============================================================================
 # SPOTPEAR BALL V2 - VOICE ASSISTANT + VOIP + WAKE WORD (esp_afe pipeline)
 # Profile: FULL / single-mic AFE / round LVGL display
 # Composition: Preset + component bindings + shared mixer/UI projection; player + LVGL stay here.
 # Runtime facts: native media/VoIP/Wi-Fi/mute listeners; shared VA/MWW callbacks.
 # YAML keeps user controls, board wiring and presentation hooks.
-# Support: https://github.com/sponsors/n-IA-hane
 # =============================================================================
 #
 # CAPTURE: ES8311 stereo RX; one microphone and the hardware DAC reference.

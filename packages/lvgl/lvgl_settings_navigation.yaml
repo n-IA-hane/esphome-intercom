@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # =============================================================================
 # Shared settings registry, retaining the legacy page-list API.
 # FULL round profiles use round_navigate from round_runtime for this sequence:

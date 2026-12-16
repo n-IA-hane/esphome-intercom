@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """RFC 3891 dialog matching and authorization at the SIP boundary.
 
 The pending incoming transaction stages one permanent leg. Both incoming

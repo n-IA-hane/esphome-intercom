@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Capabilities: what one peer can send and receive, as stated by the peer itself.
 
 A capability lists only combinations that exist. Packet times stay attached to the mapping they

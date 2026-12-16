@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Explicit provider-neutral called-party policy for an identified SIP trunk.
 
 RFC 3261 separates Request-URI routing from the logical To recipient. RFC

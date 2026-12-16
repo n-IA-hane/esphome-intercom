@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-intercom
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 /** Read-only identifiers from saved 2026.11 cards and device metadata. */
 export const LEGACY_ACCOUNT_CARD_MODE = "ha_softphone";
 export const LEGACY_ACCOUNT_DEVICE_MODEL = "home assistant softphone";

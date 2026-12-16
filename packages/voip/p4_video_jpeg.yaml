@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Compile-time JPEG video path for ESP32-P4 videophone profiles.
 #
 # Do not include this together with the H.264 package. Only the selected

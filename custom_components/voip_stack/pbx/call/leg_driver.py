@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Permanent participant operations, independent of signaling technology.
 
 A driver belongs to a CallLeg for its lifetime. Routing applications select

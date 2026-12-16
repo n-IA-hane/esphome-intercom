@@ -1,10 +1,14 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # =============================================================================
 # Waveshare ESP32-P4 WiFi6 Touch LCD: VA + VoIP + MWW (LVGL)
 # Profile: FULL / averaged AFE / P4 portrait LVGL display
 # Composition: Preset + component bindings + common UI projection; mixer/player + LVGL stay here.
 # Runtime facts: native media/VoIP/Wi-Fi/mute listeners; shared VA/MWW callbacks.
 # YAML keeps user controls, board wiring and presentation hooks.
-# Support: https://github.com/sponsors/n-IA-hane
 # =============================================================================
 #
 # CAPTURE: hardware feedback and two physical microphones, 4-slot TDM.

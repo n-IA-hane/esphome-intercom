@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Experimental 4 MB profile with a dedicated dual-OTA partition table.
 # Keeps Voice Assistant, wake word, HTTP media, TTS, VoIP and runtime controller.
 # Keep partitions_4mb_lite_dual_ota.csv beside this main YAML before compiling.
@@ -10,7 +15,6 @@
 # Composition: Preset + component bindings + shared mono mixer/player; board owns I2S + esp_aec.
 # Runtime facts: native media/VoIP/Wi-Fi/mute listeners; shared VA/MWW callbacks.
 # YAML keeps user controls, board wiring and presentation hooks.
-# Support: https://github.com/sponsors/n-IA-hane
 # =============================================================================
 #
 # CAPTURE: software playback reference; mic output is 16 kHz mono.

@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Event-driven runtime-controller observability for full Voice Assistant + VoIP
 # devices. The controller invokes output_script after each committed reduction;
 # no interval or realtime audio-loop work is introduced.

@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Spotpear round-display settings surface for full AFE builds.
 # The page is one vertical scroll view: swipe down exits to VoIP only when
 # the scroll position is already at the top. Widget IDs intentionally match the

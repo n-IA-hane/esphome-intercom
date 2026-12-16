@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Entry-owned directory refresh and Home Assistant presentation."""
 
 from ...core.legacy_identifiers import LEGACY_ACCOUNT_CARD_MODE

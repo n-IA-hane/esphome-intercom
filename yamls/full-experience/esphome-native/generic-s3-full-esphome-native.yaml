@@ -1,10 +1,14 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # =============================================================================
 # GENERIC ESP32-S3 FULL NATIVE - ESPHome native audio, no ESP AEC
 # Profile: FULL / native ESPHome audio / no software AEC
 # Composition: Preset + component bindings + shared mono mixer/player; native I2S endpoints below.
 # Runtime facts: native media/VoIP/Wi-Fi/mute listeners; shared VA/MWW callbacks.
 # YAML keeps user controls, board wiring and presentation hooks.
-# Support: https://github.com/sponsors/n-IA-hane
 # =============================================================================
 #
 # CAPTURE: native ESPHome I2S at 16 kHz; no esp_audio_stack or software AEC.

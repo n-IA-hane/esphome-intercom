@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """One call leg's RFC 3550 audio reports and owned RTCP UDP lifetime.
 
 RTP owners call observe_receive/observe_send only after admitting or sending an

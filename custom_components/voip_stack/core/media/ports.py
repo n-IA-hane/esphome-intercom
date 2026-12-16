@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Counted RTP allocations and their exact, independently releasable leases.
 
 The allocator owns port claims and sockets that have not been promoted to a

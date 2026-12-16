@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-intercom
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 // A document's account associations and one renewable HA connection lease.
 // Views, permissions and media readiness do not own or filter these contacts.
 const MODULE_VERSION = (() => {

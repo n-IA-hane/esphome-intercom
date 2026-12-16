@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Persistent contact store: manual contacts plus per-source synced partitions.
 
 Manual contacts are authoritative. Synced partitions are a cache that a

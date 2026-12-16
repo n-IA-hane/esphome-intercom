@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Standalone V2 phone: reuse board/audio calibration and the existing phone UI.
 # No Runtime Controller, Assist, MWW, Sendspin or FULL application composition.
 defaults:

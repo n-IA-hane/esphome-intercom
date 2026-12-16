@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Committed operation facts that cannot be inferred from a call's phase.
 
 These are domain occurrences, not requests to render a phone or publish a

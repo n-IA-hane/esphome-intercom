@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Bounded BroadSoft DND XML, using the existing authenticated event dialog."""
 
 from xml.etree import ElementTree as ET

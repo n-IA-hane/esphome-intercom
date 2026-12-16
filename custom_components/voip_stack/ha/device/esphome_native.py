@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Borrow ESPHome's native phone inventory and its exact API connection.
 
 HA resolves ordinary actions by service name and emits their parameters on the

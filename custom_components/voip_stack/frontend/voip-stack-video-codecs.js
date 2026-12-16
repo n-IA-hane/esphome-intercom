@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-intercom
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 // Stateless codec support shared by the video resource owners.
 export const VIDEO_ACCESS_UNIT = 1;
 export const VIDEO_HEADER_BYTES = 6;

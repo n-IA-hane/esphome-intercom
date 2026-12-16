@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Loaded only by a presentation that actually owns avatar/pagination work.
 defaults:
   _visibility_avatar_body: id(sync_avatar).execute();

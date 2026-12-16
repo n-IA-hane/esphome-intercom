@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Call-only gain, after the processed microphone fan-out. Does not change AEC,
 # its reference, Assist or microWakeWord. VoIP owns processing and persistence.
 substitutions:

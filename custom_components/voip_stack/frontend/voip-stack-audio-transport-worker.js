@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-intercom
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 // Media transport only: one audio WebSocket and direct PCM ports.
 // The controller sends user intentions to the PBX and owns call presentation.
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";

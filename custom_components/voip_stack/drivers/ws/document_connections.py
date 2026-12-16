@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Prepare document media before a Dial offer may commit its participation.
 
 The account/document grant, permanent frame port and READY descriptor have one

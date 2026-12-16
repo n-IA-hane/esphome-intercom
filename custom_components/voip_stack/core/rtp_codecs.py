@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """Codec registry: RTP identity facts and implemented audio codec geometry.
 
 Every module that needs to know how wide a sample is on the wire, which static

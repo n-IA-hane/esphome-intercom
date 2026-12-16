@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Receive JPEG on an S3 LVGL display. The caller supplies call_video_surface.
 # Add a camera_id to voip_stack.video separately when the board also has a camera.
 substitutions:

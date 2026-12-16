@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Shared maintenance without an additional runtime coordinator.
 defaults:
   _fw_feedback: ${ 'voip' in firmware_features and firmware_phone_has_ringtone | default(false) }

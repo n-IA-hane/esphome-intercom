@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # Optional standard ESPHome entity platforms for a full-duplex VoIP endpoint.
 # Keep these outside the core component: upstream ESPHome does not permit a
 # component to AUTO_LOAD primary entity platforms.
