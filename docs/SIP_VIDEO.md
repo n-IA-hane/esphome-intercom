@@ -144,16 +144,10 @@ existing VoIP video sink and LVGL call surface. It decodes complete JPEG images
 and returns the display to its ordinary UI after the video session ends.
 A board may configure a camera source independently if it has one.
 
-Spotpear FULL accepts JPEG up to 240×240 and Waveshare 1.85C BOX V2 FULL
-up to 360×360. Both request up to 10 FPS. The generic receiver defaults to
-320×240 at 2 FPS. Select display and VoIP to receive video on either round
-FULL profile. Adding a local camera is optional.
-
-The round layouts center the complete picture and fit its diagonal to the
-screen diameter. All four corners stay visible and the uncovered parts of
-the page remain black. For example, on a 360-pixel panel a square uses
-about 254×254 pixels and a 4:3 caller uses about 288×216. The renderer
-recalculates the scale only when the decoded dimensions change.
+Spotpear FULL and Box V2 FULL configure a square 240x240 receive envelope.
+Their device packages request up to 10 FPS. The generic receive package retains
+its separate 320x240 and 2 FPS defaults. Display plus VoIP selects
+this receive path on those supported FULL boards; no camera is inferred.
 
 The selected dimensions and `framerate` bound resource use and admission; they
 do not guarantee an achieved panel frame rate. A camera-only S3 installation

@@ -19,7 +19,6 @@ font:
         glyphs:
           - "\U000F03F5"
 esp_video_renderer:
-  round_display_diameter: ${display_width}
   on_first_frame:
     - script.execute: draw_display
   on_video_ended:
