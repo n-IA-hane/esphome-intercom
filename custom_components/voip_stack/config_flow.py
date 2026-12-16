@@ -58,6 +58,8 @@ from .ha.configuration.const import (
     CONF_VIDEO_CAMERA_SEND,
     CONF_VIDEO_TRANSCODING,
     CONF_PHONEBOOK_CONTACTS,
+    CONF_VOICEMAIL_STT_ENTITY_ID,
+    CONF_VOICEMAIL_STT_LANGUAGE,
     CONF_REGISTRAR_ENABLED,
     DOMAIN,
     VOIP_STACK_RTP_PORT,
@@ -191,7 +193,13 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_reconfigure(self, user_input=None):
         """Reconfigure the existing VoIP Stack entry from HA's native menu."""
-        return self.async_show_menu(step_id="reconfigure", menu_options=["user", "parking", "voicemail", "phone_services", "phone_provisioning", "esphome_enrollment"])
+        return self.async_show_menu(
+            step_id="reconfigure",
+            menu_options=[
+                "user", "parking", "voicemail", "voicemail_transcription",
+                "phone_services", "phone_provisioning", "esphome_enrollment",
+            ],
+        )
 
     async def async_step_esphome_enrollment(self, user_input=None):
         """Explicitly re-enroll an ESP whose managed account was removed."""
@@ -581,6 +589,66 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _finish_optional_features(self, data):
         return self._store_entry(data)
+
+    async def async_step_voicemail_transcription(self, user_input=None):
+        """Set the shared STT pair independently of the telephone menu voice."""
+        from homeassistant.components import stt
+        from homeassistant.exceptions import ServiceValidationError
+
+        from .ha.configuration.account_records import phone_subentries
+        from .ha.media.mailbox_actions import transcription_provider
+
+        entry = self._get_reconfigure_entry()
+        errors = {}
+        if user_input is not None:
+            entity = user_input.get(CONF_VOICEMAIL_STT_ENTITY_ID, "")
+            language = user_input.get(CONF_VOICEMAIL_STT_LANGUAGE, "").strip()
+            data = dict(entry.data)
+            if bool(entity) != bool(language):
+                errors["base"] = "voicemail_stt_pair"
+            elif len(language) > 64:
+                errors["base"] = "voicemail_stt_unsupported"
+            elif entity:
+                previous = data.get(CONF_VOICEMAIL_STT_ENTITY_ID), data.get(CONF_VOICEMAIL_STT_LANGUAGE)
+                if (entity, language) != previous:
+                    try:
+                        transcription_provider(self.hass, entity, language)
+                    except ServiceValidationError:
+                        errors["base"] = "voicemail_stt_unsupported"
+                data[CONF_VOICEMAIL_STT_ENTITY_ID] = entity
+                data[CONF_VOICEMAIL_STT_LANGUAGE] = language
+            else:
+                for account in phone_subentries(entry):
+                    mailbox = account.data.get("voicemail", {})
+                    if (mailbox.get("enabled") and mailbox.get("transcription_enabled")
+                            and "stt_entity_id" not in mailbox and "stt_language" not in mailbox):
+                        errors["base"] = "voicemail_stt_in_use"
+                        break
+                data.pop(CONF_VOICEMAIL_STT_ENTITY_ID, None)
+                data.pop(CONF_VOICEMAIL_STT_LANGUAGE, None)
+            if not errors:
+                return self.async_update_and_abort(entry, data=data, reason="reconfigure_successful")
+
+        # HA's language picker hides its clear button. Offer the STT language
+        # tags in a clearable selector and check the chosen engine on submit.
+        languages = set()
+        if stt.DATA_COMPONENT in self.hass.data:
+            for entity_id in self.hass.states.async_entity_ids(stt.DOMAIN):
+                if engine := stt.async_get_speech_to_text_entity(self.hass, entity_id):
+                    languages.update(engine.supported_languages)
+        schema = vol.Schema({
+            vol.Optional(CONF_VOICEMAIL_STT_ENTITY_ID): EntitySelector(EntitySelectorConfig(domain="stt")),
+            vol.Optional(CONF_VOICEMAIL_STT_LANGUAGE): SelectSelector(
+                SelectSelectorConfig(options=sorted(languages), mode="dropdown", custom_value=True)
+            ),
+        })
+        return self.async_show_form(
+            step_id="voicemail_transcription",
+            errors=errors,
+            data_schema=self.add_suggested_values_to_schema(
+                schema, entry.data if user_input is None else user_input
+            ),
+        )
 
     async def async_step_voicemail(self, user_input=None):
         """Configure the shared IVR voice independently of basic phone setup."""
