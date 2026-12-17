@@ -2089,7 +2089,8 @@ the phone's routing, automation and no-answer rules. Opening the receiving card
 while it is ringing can then permit auto-answer. Once a browser call is
 established, changing HA views or removing its card keeps the page-owned media
 running. Closing the page or mobile background suspension remains a limit.
-For independent browser phones, use separate browser tabs or devices.
+To test both ends of a call, use two devices or two different browsers.
+Switching dashboard views in the same tab keeps the first call active.
 
 ## Refresh the editor after updating
 

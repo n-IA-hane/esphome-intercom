@@ -2,13 +2,15 @@
 
 Call the kitchen from a tablet, answer the door from the office or read a
 voicemail while everyone else is asleep. Home Assistant runs the phone system.
-You can make your [first call](#your-first-call) with two browsers on the same
-network. An outside phone line and ESP hardware are optional.
+For your [first call](#your-first-call), call from a computer and answer on
+your phone. You can be on different networks, even in different countries.
+Both devices need access to the same Home Assistant server. An outside phone
+line and ESP hardware are optional.
 
 ## Contents
 
 - **[How the pieces fit together](#how-the-pieces-fit-together)**
-- **[Your first call](#your-first-call)** · [Install Home Assistant VoIP Stack](#install-home-assistant-voip-stack) · [Add more accounts](#add-more-accounts) · [Add the dashboard phone](#add-the-dashboard-phone) · [Make local calls](#make-local-calls)
+- **[Your first call](#your-first-call)** · [Install Home Assistant VoIP Stack](#install-home-assistant-voip-stack) · [Add more accounts](#add-more-accounts) · [Add the dashboard phone](#add-the-dashboard-phone) · [Call another extension](#call-another-extension)
 - **[Choose your phones](#choose-your-phones)** · [Choose a card view](#choose-a-card-view) · [Read the phone card](#read-the-phone-card) · [Share one account across your phones](#share-one-account-across-your-phones) · [Account availability and closed browsers](#account-availability-and-closed-browsers) · [Receive calls over other Home Assistant views](#receive-calls-over-other-home-assistant-views) · [Android incoming calls](#android-incoming-calls) · [Add an ESPHome phone](#add-an-esphome-phone) · [Register a SIP client or IP phone](#register-a-sip-client-or-ip-phone) · [Mobile SIP](#receive-calls-on-a-sleeping-sip-phone) · [Set up a managed desk phone](#set-up-a-managed-desk-phone) · [Connect a door station](#connect-a-door-station)
 - **[Contacts and directories](#contacts-and-directories)** · [Add a contact](#add-a-contact) · [Import contacts and sync an address book](#import-contacts-and-sync-an-address-book) · [Put the directory on a desk phone](#put-the-directory-on-a-desk-phone) · [Busy lamps on SIP phones](#busy-lamps-on-sip-phones)
 - **[Groups and queues](#groups-and-queues)** · [Ring groups](#ring-groups) · [Call queues](#call-queues) · [Paging groups](#paging-groups) · [Conferences](#conferences)
@@ -60,8 +62,8 @@ Devices & services > VoIP Stack** in Home Assistant (HA). A phone card's
    extension. In this example, use **Kitchen** and **101**.
 
 If a phone registers but cannot reach the address HA announces, set
-**Advertise host** to an address that phone can reach. Start on your local
-network before adding a provider.
+**Advertise host** to an address that SIP phone can reach. Dashboard cards
+use your existing Home Assistant connection.
 
 ### Add more accounts
 
@@ -78,30 +80,37 @@ later under **Settings > System > Repairs**.
 1. Open a dashboard, edit it and add **VoIP Stack Card**.
 2. Under **Card Mode**, choose **SIP account**. In the **SIP account** list
    below it, select **Kitchen (101)** and save.
-3. On a second dashboard view, add another card for **Office**.
-4. Open Kitchen on one device and Office on another. Keep both views open.
-   Allow microphone access when prompted. Use HTTPS for a browser on the network.
+3. Add a second card on another dashboard view. Select **Office (102)** and save.
+4. On your computer, open the **Office** view. On your phone, open **Kitchen**
+   in the Home Assistant Companion app or a browser. Keep both cards open and
+   allow microphone access on each device. Use HTTPS for browser microphone access.
+
+**Using one computer?** Open Office in Chrome and Kitchen in Firefox.
+Use headphones to avoid feedback. Each browser tab handles one call at a time.
+If you switch from Office to Kitchen in the calling tab, Office stays on the
+call and Kitchen cannot answer it there.
 
 Set **Card Name** to **Office** to show the name above the destination
 list. Here **Office** is ready to call **Kitchen**.
 
 <img src="images/phone-cards/softphone-ready.png" width="360" alt="Office phone ready to call Kitchen with the keypad and options below">
 
-### Make local calls
+<a id="make-local-calls"></a>
 
-On Office, select **Kitchen** from the contacts or open the keypad and enter
+### Call another extension
+
+On the computer, open the **Office** card. Select **Kitchen** from the
+contacts or open the keypad and enter
 **101**. Press **Call**.
 
 <img src="images/phone-cards/softphone-dial.png" width="360" alt="Keypad with extension 101 entered and the green Call button">
 
-On Kitchen, press **Answer**.
+On your phone, press **Answer** on the **Kitchen** card.
 
 <img src="images/phone-cards/softphone-ringing.png" width="360" alt="Kitchen ringing with Answer and Decline controls">
 
 Say something from each end, then hang up. Both cards should return to idle.
-Now call **102** from Kitchen. If you have only one computer, use separate
-browser profiles and headphones. Two cards on the same page share that page's
-microphone and speaker.
+Now call **102** from Kitchen on your phone and answer on the computer.
 
 If neither card rings, first check that they point to *different* accounts,
 both are enabled and Do Not Disturb is off. If you can answer but hear nothing,
@@ -207,7 +216,7 @@ notification workflow described above.
 1. Sign in to the server running VoIP Stack. Give the phone a distinct name.
 2. **Check Incoming calls before opening the SIP account editor.** In Companion
    Phone open **Settings > Companion app > your server > Security**. Turn on
-   **Incoming calls** if it is off. The first preview requires this step.
+   **Incoming calls** if it is off. The earliest Companion Phone APK requires this step.
 3. Allow microphone access and notifications. Set **Persistent connection**
    to **Always** so HA can deliver calls while the dashboard is closed.
 4. In VoIP Stack settings, edit Kitchen, select the device in **Companion phones**
@@ -217,8 +226,8 @@ notification workflow described above.
 to the same server and has permission to receive calls there. Close the account
 editor and reopen it. The picker appears once a compatible phone reports support.
 
-Test with both devices on the same network first. A ringing phone has received
-the invitation. The conversation needs a separate WebRTC audio connection.
+Native Android calls also work away from home. If the phone rings but you
+hear no audio, the invitation arrived. Check the separate WebRTC audio connection.
 On mobile networks you may need a VPN or a TURN relay. Check the
 [Android setup and known installation limits](https://github.com/n-IA-hane/companion-phone#give-your-phone-an-extension)
 before relying on it away from home.
@@ -847,6 +856,7 @@ selection follow the change. Update any IDs typed into YAML or templates.
 | Symptom | First check |
 | --- | --- |
 | No phone rings | Call the extension directly. Check registration, Do Not Disturb, forwarding and the account's enabled switch. |
+| `This browser is already handling another phone call.` | The calling tab is busy. Answer on another device or in a different browser. |
 | A card works only on one view | Enable [call popups](#receive-calls-over-other-home-assistant-views) on that browser. |
 | The call connects but nobody hears you | Check the selected microphone, browser permission, HTTPS and mute. Test a local call before trying the trunk. |
 | Video arrives but the visitor cannot see you | Enable Send Camera and allow camera access if you want to send video. |

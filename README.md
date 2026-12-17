@@ -40,9 +40,12 @@ Both devices ring when a visitor calls. Pick up on one and the other falls silen
 
 ![Doorbell and room-to-room calling, illustrated with the project's original characters](docs/images/voip-doorbell-room-to-room.png)
 
-Give the browser in your office its own extension, **102**. Now you can
-call the kitchen by dialing **101**, or call the office from the tablet
-by dialing **102**. You can [try this with two browsers](docs/USER_GUIDE.md#your-first-call).
+Open **Office (102)** on your computer and **Kitchen (101)** on the tablet.
+Dial **101** from Office and answer on the tablet. Away from home? You can
+answer on your phone over mobile data using the dashboard in the Home Assistant
+Companion app. Both devices need access to the same Home Assistant server.
+
+[Set up your first call](docs/USER_GUIDE.md#your-first-call)
 
 If the visitor is here for someone upstairs, transfer the call.
 **A decent improvement over shouting "IT'S FOR YOU" through three walls.**
@@ -543,18 +546,18 @@ paths.
 <a id="home-assistant-through-hacs"></a>
 
 VoIP Stack requires **Home Assistant 2026.11.1 or newer**.
-The development firmware requires **ESPHome Device Builder 2026.12.0** or newer.
+Building the ESP firmware requires **ESPHome Device Builder 2026.12.0** or newer.
 Use the [migration guide](docs/BREAKING_CHANGES.md) for existing device
 profiles. Each profile loads its required components, including the selected
-December backports. The [component compatibility reference](docs/STABILIZATION.md) lists
+ESP-IDF compatibility fixes. The [component compatibility reference](docs/STABILIZATION.md) lists
 their sources. The earlier **VoIP Stack 2026.11.0** release retains its
 Home Assistant 2026.7 and ESPHome 2026.10 requirements.
 
 | Channel | Version | Starting point |
 | --- | --- | --- |
-| [Stable](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.0) | **2026.12.0** | Shared SIP accounts, Dashboard, popups, queues, paging, phone provisioning and coordinated firmware from `main`. |
-| [Previous release](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.11.0) | **2026.11.0** | Earlier requirements and its original installation and migration guidance. |
-| [Development channel](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.1-dev) | **2026.12.1-dev** | Optional rolling builds; use the prerelease installation guide below. |
+| [Stable](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.1) | **2026.12.1** | Voicemail transcription, two-way paging, CardDAV and coordinated firmware from `main`. |
+| [Previous release](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.0) | **2026.12.0** | Shared SIP accounts, Dashboard, popups and desk-phone provisioning. |
+| [Development channel](https://github.com/n-IA-hane/esphome-intercom/releases) | When available | See the prerelease guide below for testing upcoming changes. |
 
 To test a fix on the development channel, follow the [illustrated prerelease guide](#install-a-prerelease).
 
@@ -572,10 +575,13 @@ to create a second calling identity and add its card:
 | Previous **2026.11.0** | **Add phone**, keep **Phone type** at `browser`, then complete **Home Assistant softphone**. | Choose **Home Assistant softphone** mode, then select the phone by name in **Home Assistant phone**. |
 | **2026.12** | **Add SIP account** | Choose **SIP account** mode, then select the account's Device in **SIP account**. **VoIP Dashboard** uses **Calling phone** instead. |
 
-Give each phone or account a recognizable name and optional extension. Open its
-card on a separate device or browser session, allow microphone access and call
-the other phone from the shared phonebook. Answer, speak in both directions,
-hang up and call again.
+For your first call, open **Office (102)** on your computer and **Kitchen (101)**
+in the Companion app on your phone. Allow microphone access on both. Call
+**101** from the computer and press **Answer** on the phone.
+
+**Using one computer?** Open Office in Chrome and Kitchen in Firefox.
+A browser tab handles one call at a time. Switching dashboard views in the
+calling tab keeps the call active, so you cannot answer it there.
 
 The cards register automatically. Keep the default network settings unless
 another service conflicts; see the [deployment guide](docs/DEPLOYMENT_GUIDE.md)
@@ -646,8 +652,8 @@ external components retain their own licenses.
 
 Home Assistant 2026.11 moved HACS into **Settings > Marketplace**. The
 Marketplace offers stable releases by default. To try a fix from the
-development branch, enable prereleases for **VoIP Stack**. The preview
-shown here, **v2026.12.0-dev**, requires Home Assistant **2026.11.1 or newer**.
+development branch, enable prereleases for **VoIP Stack**. The screenshots
+show a previous update. Check the version and requirements on the release you choose.
 
 1. Sign in as an administrator and open **Settings > Marketplace**. On your
    first visit, read the notice, check **I understand the risks and agree** if
@@ -716,7 +722,7 @@ then select **Install**. Restart Home Assistant if prompted.
 <summary>Already on the dev version and testing a newer fix?</summary>
 
 The project publishes new builds under the same dev tag, so the installed
-version can still say **v2026.12.0-dev** after a fix is published. On the
+version can stay the same after a fix is published. On the
 **VoIP Stack** page, open the three-dot menu, select **Reinstall** and confirm
 with **Reinstall**. Restart Home Assistant as in step 6.
 
