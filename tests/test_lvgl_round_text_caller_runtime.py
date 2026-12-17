@@ -33,7 +33,7 @@ def _text_actions(actions):
 
 
 @pytest.mark.parametrize("relative", PROFILES)
-def test_actual_tts_route_preserves_previous_page_on_allocation_failure(round_text_binary, tmp_path, relative):
+def test_actual_tts_route_visibility_pagination_and_allocation_failure(round_text_binary, tmp_path, relative):
     config = profile(relative)
     scripts = {item["id"]: item for item in config["script"]}
     sensor = by_id(config["text_sensor"], "text_response")
@@ -41,6 +41,8 @@ def test_actual_tts_route_preserves_previous_page_on_allocation_failure(round_te
     render = next(item["lambda"] for item in scripts["update_replying_text"]["then"] if "lambda" in item)
     tts = _text_actions(scripts["ui_tts_started"]["then"])
     pagination = _text_actions(scripts["reply_pagination_timer"]["then"])
+    visibility = next(item["lambda"] for item in nodes(config["lvgl_visibility"]["on_change"])
+                      if "reply_pagination_timer" in item.get("lambda", ""))
     constants = "\n".join(f"constexpr int {key}={value};" for key, value in config["substitutions"].items()
                             if key.startswith(("ui_state_", "voice_assist_")))
     source = tmp_path / "caller.cpp"
@@ -68,7 +70,7 @@ struct CallerAdapter {{
 }};
 struct Sensor {{ std::function<void(const std::string &)> callback;
  void publish_state(const std::string &value) {{ callback(value); }} }};
-struct Visibility {{ bool is_visible(lv_obj_t *) const {{ return true; }} }};
+struct Visibility {{ bool visible=true; bool is_visible(lv_obj_t *) const {{ return visible; }} }};
 {constants}
 int main() {{
  Scene scene; scene.chords.fill(40);
@@ -100,9 +102,40 @@ int main() {{
  auto show_page=[&]() {{{render}}};
  auto tts=[&](const std::string &text) {{{tts}}};
  auto pager=[&]() {{{pagination}}};
+ struct Timer {{
+   bool running=false;
+   bool is_running() const {{ return running; }}
+   void execute() {{ running=true; }}
+   void stop() {{ running=false; }}
+ }} reply_pagination_timer;
+ struct Update {{ std::function<void()> execute; }} update_replying_text{{show_page}};
+ [[maybe_unused]] Sync update_voicemail_status;
+ auto on_visibility=[&]() {{{visibility}}};
+ // TTS may populate the buffer before the runtime commits the replying screen.
+ scene.text.clear();
+ voice_assistant_phase=voice_assist_listening_phase_id;
+ text_response.publish_state("...");
+ voice_assistant_phase=voice_assist_replying_phase_id;
+ on_visibility();
+ assert(scene.visible()[0].empty());
+ ui_state=ui_state_va_thinking; voice_assistant_phase=voice_assist_thinking_phase_id;
+ display_visibility.visible=false;
+ tts("OK");
+ assert(reply_total_pages==1 && scene.visible()[0].empty());
+ ui_state=ui_state_va_replying; voice_assistant_phase=voice_assist_replying_phase_id;
+ display_visibility.visible=true; on_visibility();
+ assert(scene.visible()[0]=="OK" && !reply_pagination_timer.is_running());
+ tts("Yes");
+ assert(scene.visible()[0]=="Yes");
  std::string previous;
  for (unsigned i=0;i<30;++i) previous += "word"+std::to_string(i)+" ";
  text_response.publish_state(previous);
+ on_visibility();
+ assert(reply_pagination_timer.is_running());
+ display_visibility.visible=false; on_visibility();
+ assert(!reply_pagination_timer.is_running());
+ display_visibility.visible=true; on_visibility();
+ assert(reply_pagination_timer.is_running());
  assert(reply_total_pages>1); reply_page_index=1; show_page();
  const auto visible=scene.visible();
  const size_t bytes=scene.allocations.bytes();

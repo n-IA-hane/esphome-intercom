@@ -7,14 +7,15 @@
 defaults:
   _visibility_avatar_body: id(sync_avatar).execute();
   _visibility_pager_body: |-
-    if (id(display_visibility).is_visible(id(reply_line_0)) &&
-        id(current_mode) == 0 && id(reply_total_pages) > 1 &&
-        id(voice_assistant_phase) == ${voice_assist_replying_phase_id}) {
-      if (!id(reply_pagination_timer).is_running()) {
-        id(update_replying_text).execute();
-        id(reply_pagination_timer).execute();
-      }
-    } else {
+    // TTS may arrive before the replying screen loads. Even a single page
+    // needs its first render, but only longer replies need the timer.
+    const bool show_reply = id(runtime_response_text_ready) &&
+        id(current_mode) == 0 && id(voice_assistant_phase) == ${voice_assist_replying_phase_id} &&
+        id(display_visibility).is_visible(id(reply_line_0));
+    if (show_reply && !id(reply_pagination_timer).is_running()) {
+      id(update_replying_text).execute();
+      if (id(reply_total_pages) > 1) id(reply_pagination_timer).execute();
+    } else if (!show_reply) {
       id(reply_pagination_timer).stop();
     }
 substitutions:
