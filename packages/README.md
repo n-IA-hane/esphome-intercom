@@ -133,6 +133,18 @@ Noise suppression restores the saved selection and defaults to on.
 Standalone AEC profiles do not load AFE controls. The optional telephone
 NSNet stage is absent from the maintained YAMLs.
 
+### Barge-in at high volume
+
+If the wake word works in a quiet room but gets lost over a podcast, music
+or an Assist reply, check **Master Volume** and the **media player volume**.
+On some devices, setting both to 100% makes barge-in much less reliable,
+even with echo cancellation and a calibrated wake filter.
+
+Leave the player at your usual level and lower **Master Volume** one step,
+for example from 100% to 95%. Replay the same passage and say the wake word
+several times from your usual spot. Try a second passage with overlapping
+voices. The best setting depends on the speaker, microphones and enclosure.
+
 ### Optional wake filter on Box V2 FULL
 
 Add `wake_filter` to the existing `firmware_features` list alongside `voice`
@@ -163,6 +175,11 @@ until the status changes. The panel shows progress and offers **Cancel**.
 In Home Assistant the same controls are **Calibrate wake filter (plays sound)**
 and **Cancel wake filter calibration**. The **Wake filter calibration** sensor
 shows progress and the final result. Playback requires an explicit start.
+
+If you hear only the first test sound and see **Clipping**, an input reached
+its limit. Lower **Master Volume** and press **Start** again. The test sounds
+use a separate mixer input, so turning down the media player alone may leave
+them just as loud. Wait for both sounds and **Calibrated**.
 
 ## Battery saver
 

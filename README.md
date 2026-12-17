@@ -146,6 +146,10 @@ for previous themes and custom GIFs.
   </tr>
 </table>
 
+**Barge-in** lets you interrupt a spoken reply by saying the wake word.
+On some devices this becomes much less reliable with both volume controls
+at 100%. If you have to repeat yourself, [try lowering Master Volume one step](packages/README.md#barge-in-at-high-volume).
+
 P4 videophone profiles provide camera and receive-display paths. S3 camera
 transmission and JPEG receive display are separate capabilities: reception
 requires the matching display/renderer package, and S3 does not decode H.264.
