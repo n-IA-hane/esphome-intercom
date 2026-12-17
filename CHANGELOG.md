@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.2-dev
 
 - Show short Assist replies on round displays even when the text arrives
   before the response screen opens.
@@ -8,6 +8,8 @@
   tab cannot also answer the call.
 - On ESP32-S3, the development video renderer uses `esp_new_jpeg` by default
   and falls back to `esp_jpeg` when needed. Display geometry stays unchanged.
+- Audio Stack preserves the hardware volume curve on startup when
+  `master_volume_min_db` is omitted. Maximum volume is unchanged.
 
 ## 2026.12.1
 
