@@ -363,7 +363,7 @@ by the ESP and 48 kHz PCM received by it. Keep the maintained full profile's
 existing audio capabilities; its AFE microphone remains at 16 kHz. For this
 configuration, use the component and package revisions matching the installed
 release. The complete coordinated
-[source overrides](DEPLOYMENT_GUIDE.md#development-preview-firmware) belong in
+[source overrides](DEPLOYMENT_GUIDE.md#esphome-external-components) belong in
 the maintained YAML's existing substitutions; selecting only one new component
 can mix incompatible generations.
 

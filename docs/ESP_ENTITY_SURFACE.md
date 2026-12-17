@@ -37,7 +37,7 @@ substitutions:
 The device gains an **Adaptive volume** switch in Home Assistant. Turn it on
 to play more quietly at night. Sustained room noise raises playback towards
 your chosen Master level. Master at 0% stays muted. The switch starts off on
-first use. [Audio Stack settings](https://github.com/n-IA-hane/esphome-audio-stack/blob/dev/esphome/components/esp_audio_stack/README.md#adaptive-playback-volume)
+first use. [Audio Stack settings](https://github.com/n-IA-hane/esphome-audio-stack/blob/main/esphome/components/esp_audio_stack/README.md#adaptive-playback-volume)
 describe threshold tuning for custom boards.
 
 ## One stack per ESP

@@ -6,7 +6,7 @@ The built-in assistant themes now use LVGL Media. The old
 
 ```yaml
 external_components:
-  - source: github://n-IA-hane/esphome-intercom@dev
+  - source: github://n-IA-hane/esphome-intercom@main
     components: [lvgl_lz4]
 
 image:

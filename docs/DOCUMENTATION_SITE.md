@@ -17,10 +17,9 @@ Links to firmware and source files lead to the repository. Mermaid source remain
 readable and links to the GitHub-rendered diagram without requiring third-party
 JavaScript in the site.
 
-Source-file and YAML links use `extra.source_ref` in `mkdocs.yml`. This branch
-uses `dev`; set it to the corresponding stable tag when building documentation
-for a fixed release. This keeps a new example from incorrectly linking to an
-older file on `main`. Navigation groups first-call instructions, everyday PBX
+Source-file and YAML links use `extra.source_ref` in `mkdocs.yml`. The stable site
+uses `main`. For a fixed release, use its tag. Use `dev` only for a site
+built from the development branch. Navigation groups first-call instructions, everyday PBX
 features, ESP firmware and protocol/developer references separately.
 
 ## Before publishing main

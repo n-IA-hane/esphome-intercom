@@ -1,13 +1,22 @@
 # Changelog
 
-## 2026.12.1-dev
+## Unreleased
+
+- Show short Assist replies on round displays even when the text arrives
+  before the response screen opens.
+- Clarify how to call another extension across networks and why the calling
+  tab cannot also answer the call.
+- On ESP32-S3, the development video renderer uses `esp_new_jpeg` by default
+  and falls back to `esp_jpeg` when needed. Display geometry stays unchanged.
+
+## 2026.12.1
 
 - Set a speech-to-text provider and language once in **Reconfigure > Voicemail
   transcription**. Enable **Transcribe new messages** under **Voicemail** on
   each SIP account. Existing per-account provider and language settings
   continue to take priority.
 
-- **Firmware breaking change.** Development profiles require ESPHome 2026.12.0
+- **Firmware breaking change.** The firmware profiles require ESPHome 2026.12.0
   and select ESP-IDF 6.1.1 on S3 and P4. See [migration and downgrade
   notes](docs/BREAKING_CHANGES.md#development-firmware-for-esphome-202612).
 

@@ -12,7 +12,7 @@ phone in Home Assistant. It needs no profile catalog. To hide these suggestions,
 turn off phone discovery. You can still manage an adopted phone manually.
 
 Provisioning is off by default. Enabling provisioning downloads the catalog index from
-[`voip-stack-phone-profiles`](https://github.com/n-IA-hane/voip-stack-phone-profiles/tree/dev).
+[`voip-stack-phone-profiles`](https://github.com/n-IA-hane/voip-stack-phone-profiles).
 A model bundle is downloaded only when that model is selected. Each phone keeps
 an immutable catalog commit, with schema and SHA256 checks. Editing an existing
 phone does not silently update its model profile. Select **Update profile** to

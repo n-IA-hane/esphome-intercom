@@ -64,7 +64,7 @@ For a conventional PBX, configure a manual account as below. It does not require
 HA provisioning. With automatic HA enrollment enabled, leave one capacity slot
 for `ha` and use a different account ID for each manual line. The default capacity
 is two accounts, with a supported range of one through four. See
-[preview source selection](DEPLOYMENT_GUIDE.md#development-preview-firmware).
+[stable firmware source selection](DEPLOYMENT_GUIDE.md#esphome-external-components).
 
 ```yaml
 voip_stack:

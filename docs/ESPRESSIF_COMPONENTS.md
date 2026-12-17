@@ -28,7 +28,7 @@ Check the serial log as well as the display when qualifying this setting.
 Audio, HTTP, Micro Wake Word, mixer, resampler, microphone, speaker and OTA
 use the native ESPHome providers. The local `speaker_source` and Voice
 Assistant adaptations preserve terminal error handling and callback ordering.
-The development builder supplies esp-audio-libs 4.1.0, micro-decoder 0.4.0,
+The ESPHome 2026.12.0 builder supplies esp-audio-libs 4.1.0, micro-decoder 0.4.0,
 micro-flac 0.3.2 and sendspin-cpp 0.10.0. Tests compare these versions with
 the dependencies emitted by the ESPHome generator.
 
@@ -43,7 +43,8 @@ the existing LVGL display refreshes from the OTA callbacks. Only the progress
 area changes during transfer. The screen shows 100% and "Restarting" after
 the image is accepted. An error or abort removes the overlay and restores the
 configured backlight and normal maintenance recovery. The overlay uses the
-existing fonts and adds no image asset, task or framebuffer. Profiles without
+existing fonts and a small RGB565 icon stored in flash. It shares the
+display framebuffer and runs without a dedicated task. Profiles without
 LVGL omit the display callbacks.
 
 P4 uses an explicitly recorded `mipi_dsi` adaptation of the official ESPHome
@@ -59,7 +60,7 @@ it is rejected during configuration when that capability is absent.
 The GMF dependency constraint used by AFE also remains separately documented
 below; retiring ESPHome audio providers does not remove that vendor pin.
 
-### Development P4 SDK policy
+### P4 SDK policy
 
 The S3 and P4 profiles select ESP-IDF 6.1.1. For the engineering-sample
 P4, the [SDMMC reset](https://github.com/espressif/esp-idf/blob/v6.1.1/components/esp_system/port/soc/esp32p4/system_internal.c#L84-L116)
@@ -105,7 +106,7 @@ The current audio stack uses these Espressif components:
 | `espressif/esp_audio_effects` | `esp_audio_stack` | Espressif MIT-style license, restricted to Espressif products | Provides `esp_ae_rate_cvt`, `esp_ae_bit_cvt` and data weaver APIs used for RX/TX conversion and layout. |
 | `espressif/esp_codec_dev` | `esp_audio_stack` codec-backed builds | Apache-2.0 | Provides codec control and shared I2S device configuration; Audio Stack owns TX DMA refill and completion. P4 and WS3 use ES7210/ES8311 through it; Spotpear single-mic uses ES8311 input/output through it. The generic codec wrapper also exposes ES8388, ES8374 and ES8389 where the board wiring matches those drivers. Generic no-codec builds use `esp_driver_i2s` directly. |
 
-The optional development P4 H.264 profile selects the
+The optional P4 H.264 profile selects the
 [maintained candidate branch](https://github.com/n-IA-hane/esp-h264-component/tree/fix/hw-encoder-db-spiram)
 at `176cda67716c24deef0e76e4451048981e154bd4`, based on official
 `08a0b6588fa02bc1b16351fa7a0afc7ade1dc657` (`esp_h264` 1.5.0). Its one

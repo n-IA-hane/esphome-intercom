@@ -7,8 +7,8 @@ configuration, see the [migration instructions](BREAKING_CHANGES.md).
 
 ## ESPHome builder
 
-The development profiles target ESPHome 2026.12. The beta test
-builder is pinned to official source revision
+The firmware requires ESPHome 2026.12.0 or newer. The test builder
+uses the official source revision
 `96ac1ea5ace2297abaa705608b70e30861b324ae` (2026.12.0) in
 [`requirements-firmware-test.txt`](../requirements-firmware-test.txt).
 Use the existing board YAML in Device Builder; its shared packages select the
@@ -66,7 +66,7 @@ On ESP32, ESPHome 2026.12 can rewrite settings up to eight bytes in a
 compact NVS format. If you downgrade to 2026.11 or earlier, changed values
 such as volume or microphone gain may return to their defaults. Record the
 settings you need before updating and check them again after a rollback.
-See [ESPHome's release notes](https://beta.esphome.io/blog/2026/12/16/esphome-2026-12/).
+See [ESPHome's release notes](https://esphome.io/blog/2026/12/16/esphome-2026-12/).
 
 ## Rendering and SDK compatibility
 

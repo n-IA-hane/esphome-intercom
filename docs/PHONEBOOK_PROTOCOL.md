@@ -21,9 +21,8 @@ address books, import and sharing.
 
 ## Standard LDAP directory
 
-LDAP and the persistent managed-phone directory are part of **2026.12.0-dev**;
-use matching firmware for managed ESP directory provisioning. SIP BLF,
-presence and voicemail MWI are separate services already present in stable.
+Use matching firmware for managed ESP directory provisioning. SIP BLF,
+presence and voicemail MWI work independently of LDAP.
 
 Home Assistant owns one persistent directory. The phonebook sensor, JSON
 export and LDAP service are projections of the same contacts,

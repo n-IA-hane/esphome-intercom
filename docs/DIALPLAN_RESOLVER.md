@@ -24,12 +24,12 @@ previews. They do not supply SIP routes, extensions or media capabilities. An
 API connection does not make an unregistered SIP account reachable. Routing reads
 the canonical directory; it never parses `sensor.voip_phonebook`.
 
-In **2026.12.0-dev**, losing connectivity or a REGISTER binding does not
+Losing connectivity or a REGISTER binding does not
 remove a saved phone identity. Routing still checks availability, DND and the
 phone's policy. Removing the configured phone removes that identity. A dynamic
 group exists while a configured endpoint or manual contact declares it. See
 [the directory contract](PHONEBOOK_PROTOCOL.md#standard-ldap-directory) for the
-preview scope and the distinction between a record and a reachable phone.
+distinction between a record and a reachable phone.
 
 ## Target classes
 
@@ -170,8 +170,7 @@ Conference group:
 
 - `MobileOffice` by name: HA forwards to its active Contact.
 - `210`: HA resolves to `MobileOffice`.
-- If it unregisters: its SIP Contact is no longer callable. In the preview,
-  its saved directory identity remains and its unavailable policy can apply.
+- If it unregisters: its SIP Contact is no longer callable. Its saved directory identity remains and its unavailable policy can apply.
 
 `Daniele` is a manual contact with `number: 418`:
 
