@@ -118,8 +118,12 @@ jobs:
           set -o pipefail
           PYTHON=python scripts/test_suite.sh software-full --keep-going \
             | tee "test-results/software-selection-${{ matrix.shard }}.txt" | tail -n 3
+      - name: Prepare verified fonts for ESPHome schema tests
+        timeout-minutes: 5
+        run: python tests/fixtures/offline_schema/schema_fonts.py "${{ runner.temp }}/schema-fonts"
       - name: Run software suite shard
         env:
+          VOIP_SCHEMA_FONT_CACHE: ${{ runner.temp }}/schema-fonts
           PYTEST_ADDOPTS: --junitxml=test-results/software-shard-${{ matrix.shard }}-of-${{ env.SOFTWARE_SHARDS }}.xml -ra -vv
           VOIP_PHONE_PROFILE_CATALOG_PATH: ${{ github.workspace }}/../voip-stack-phone-profiles
           AUDIO_STACK_REPO: ${{ github.workspace }}/../esphome-audio-stack

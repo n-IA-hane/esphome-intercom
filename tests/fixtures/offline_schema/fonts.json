@@ -1,0 +1,31 @@
+{
+  "aliases": {
+    "https://github.com/Templarian/MaterialDesign-Webfont/raw/master/fonts/materialdesignicons-webfont.ttf": "https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/57b567a448bd579892174cd47c47f9e187ea56c6/fonts/materialdesignicons-webfont.ttf",
+    "https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/master/fonts/materialdesignicons-webfont.ttf": "https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/57b567a448bd579892174cd47c47f9e187ea56c6/fonts/materialdesignicons-webfont.ttf"
+  },
+  "css": {
+    "https://fonts.googleapis.com/css2?family=Figtree:ital,wght@0,300": "@font-face {\n  font-family: 'Figtree';\n  font-style: normal;\n  font-weight: 300;\n  src: url(https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_chQF5e.ttf) format('truetype');\n}\n",
+    "https://fonts.googleapis.com/css2?family=Figtree:ital,wght@0,400": "@font-face {\n  font-family: 'Figtree';\n  font-style: normal;\n  font-weight: 400;\n  src: url(https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_d_QF5e.ttf) format('truetype');\n}\n",
+    "https://fonts.googleapis.com/css2?family=Figtree:ital,wght@0,500": "@font-face {\n  font-family: 'Figtree';\n  font-style: normal;\n  font-weight: 500;\n  src: url(https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_dNQF5e.ttf) format('truetype');\n}\n",
+    "https://fonts.googleapis.com/css2?family=Figtree:ital,wght@0,600": "@font-face {\n  font-family: 'Figtree';\n  font-style: normal;\n  font-weight: 600;\n  src: url(https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_ehR15e.ttf) format('truetype');\n}\n",
+    "https://fonts.googleapis.com/css2?family=Figtree:ital,wght@0,700": "@font-face {\n  font-family: 'Figtree';\n  font-style: normal;\n  font-weight: 700;\n  src: url(https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_eYR15e.ttf) format('truetype');\n}\n",
+    "https://fonts.googleapis.com/css2?family=Noto Sans:ital,wght@0,400": "@font-face {\n  font-family: 'Noto Sans';\n  font-style: normal;\n  font-weight: 400;\n  font-stretch: normal;\n  src: url(https://fonts.gstatic.com/s/notosans/v42/o-0mIpQlx3QUlC5A4PNB6Ryti20_6n1iPHjcz6L1SoM-jCpoiyD9A99d.ttf) format('truetype');\n}\n",
+    "https://fonts.googleapis.com/css2?family=Noto Sans:ital,wght@0,500": "@font-face {\n  font-family: 'Noto Sans';\n  font-style: normal;\n  font-weight: 500;\n  font-stretch: normal;\n  src: url(https://fonts.gstatic.com/s/notosans/v42/o-0mIpQlx3QUlC5A4PNB6Ryti20_6n1iPHjcz6L1SoM-jCpoiyDPA99d.ttf) format('truetype');\n}\n",
+    "https://fonts.googleapis.com/css2?family=Noto Sans:ital,wght@0,600": "@font-face {\n  font-family: 'Noto Sans';\n  font-style: normal;\n  font-weight: 600;\n  font-stretch: normal;\n  src: url(https://fonts.gstatic.com/s/notosans/v42/o-0mIpQlx3QUlC5A4PNB6Ryti20_6n1iPHjcz6L1SoM-jCpoiyAjBN9d.ttf) format('truetype');\n}\n",
+    "https://fonts.googleapis.com/css2?family=Noto Sans:ital,wght@0,700": "@font-face {\n  font-family: 'Noto Sans';\n  font-style: normal;\n  font-weight: 700;\n  font-stretch: normal;\n  src: url(https://fonts.gstatic.com/s/notosans/v42/o-0mIpQlx3QUlC5A4PNB6Ryti20_6n1iPHjcz6L1SoM-jCpoiyAaBN9d.ttf) format('truetype');\n}\n",
+    "https://fonts.googleapis.com/css2?family=Roboto Mono:ital,wght@0,400": "@font-face {\n  font-family: 'Roboto Mono';\n  font-style: normal;\n  font-weight: 400;\n  src: url(https://fonts.gstatic.com/s/robotomono/v31/L0xuDF4xlVMF-BfR8bXMIhJHg45mwgGEFl0_3vqPQw.ttf) format('truetype');\n}\n"
+  },
+  "ttf": {
+    "https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_chQF5e.ttf": "47d75e2033127e17a48559def6877a4e6078833f1252ed268faa4cc64af489b4",
+    "https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_dNQF5e.ttf": "f8a90c01bc4c31aa84be5cbff3e80784bfc0da37e5aaa23eb9e05108b9ba0ece",
+    "https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_d_QF5e.ttf": "81f3fc9d8d4e307e5ae0dd43a03d22eb90d50b6cc72241552c460a59b6731b31",
+    "https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_eYR15e.ttf": "88aad0bfccf47bc631abd1351a0c815be98edf58c2c8706f72deb24a531639d6",
+    "https://fonts.gstatic.com/s/figtree/v9/_Xmz-HUzqDCFdgfMsYiV_F7wfS-Bs_ehR15e.ttf": "b5d3fe714f8283b072579c9318c6cbe9e028ca51d6ba33eed0412a828ec331da",
+    "https://fonts.gstatic.com/s/notosans/v42/o-0mIpQlx3QUlC5A4PNB6Ryti20_6n1iPHjcz6L1SoM-jCpoiyAaBN9d.ttf": "9f0ce911354e554bbac00c399dcea71c785962cebfd86e965656f0bd011dfca9",
+    "https://fonts.gstatic.com/s/notosans/v42/o-0mIpQlx3QUlC5A4PNB6Ryti20_6n1iPHjcz6L1SoM-jCpoiyAjBN9d.ttf": "d28e6da8972668eff5b2faacb865cab11195aba6b0683aee040d20a04928817b",
+    "https://fonts.gstatic.com/s/notosans/v42/o-0mIpQlx3QUlC5A4PNB6Ryti20_6n1iPHjcz6L1SoM-jCpoiyD9A99d.ttf": "5be701a9511117e73603bdab95947feef4f18bd1851dbddc30659370b26c69f1",
+    "https://fonts.gstatic.com/s/notosans/v42/o-0mIpQlx3QUlC5A4PNB6Ryti20_6n1iPHjcz6L1SoM-jCpoiyDPA99d.ttf": "94499fa8e77fbb927426767aa48e98f96e94dc4919d7bb7d98732ee985e2afe3",
+    "https://fonts.gstatic.com/s/robotomono/v31/L0xuDF4xlVMF-BfR8bXMIhJHg45mwgGEFl0_3vqPQw.ttf": "329949c551e04130eeb43580e149a2d548090e71359d05d925329ae123fac5c9",
+    "https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/57b567a448bd579892174cd47c47f9e187ea56c6/fonts/materialdesignicons-webfont.ttf": "61e8aba5a4e981fe22cf7c8e8bcdbea00476e75c62c37f01bf7ee33361d68428"
+  }
+}

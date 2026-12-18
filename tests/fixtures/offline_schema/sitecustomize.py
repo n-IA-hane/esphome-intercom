@@ -1,4 +1,4 @@
-"""Only schema-test ESPHome subprocesses replace the model HTTP boundary.
+"""Only schema-test ESPHome subprocesses replace pinned HTTP responses.
 
 The real provider/parser/codegen runs unchanged. Downloads of the recorded
 official models return hash-verified original bytes, including on a cold cache.
@@ -34,3 +34,25 @@ if os.environ.get("VOIP_SCHEMA_MODEL_FIXTURES") and "esphome" in sys.orig_argv:
         return data if kwargs.get("return_content", True) else b""
 
     external_files.download_content = _fixture_download
+
+    if _cache := os.environ.get("VOIP_SCHEMA_FONT_CACHE"):
+        from io import BytesIO
+
+        from requests import Response
+        from schema_fonts import font_bytes
+
+        _http_request = external_files.http_request
+
+        def _fixture_request(method, url, **kwargs):
+            # Serve at the HTTP layer so ESPHome still owns both prefetch
+            # phases, cache freshness, CSS parsing and glyph validation.
+            data = font_bytes(Path(_cache), url)
+            if data is None:
+                return _http_request(method, url, **kwargs)
+            response = Response()
+            response.url = url
+            response.status_code = 200
+            response.raw = BytesIO(data if method == "GET" else b"")
+            return response
+
+        external_files.http_request = _fixture_request
