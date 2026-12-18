@@ -10,6 +10,7 @@ from tests.test_lvgl_round_text_runtime import ROOT, round_text_binary as round_
 
 pytestmark = [pytest.mark.diagnostic_reference, pytest.mark.integration, pytest.mark.timeout(180)]
 PROFILES = [
+    "full-experience/single-bus/spotpear-ball-v2-full-afe.yaml",
     "full-experience/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-full-afe.yaml",
     "experimental/waveshare-s3-touch-lcd-1.85c/waveshare-s3-touch-lcd-1.85c-box-full-afe.yaml",
 ]
@@ -29,6 +30,10 @@ def _text_actions(actions):
                           _text_actions(branch["then"]) + "}")
         elif action_id(action, "script.execute") == "update_replying_text":
             result.append("show_page();")
+        elif action_id(action, "script.execute") == "reply_pagination_timer":
+            result.append("reply_pagination_timer.execute();")
+        elif action_id(action, "script.stop") == "reply_pagination_timer":
+            result.append("reply_pagination_timer.stop();")
     return "\n".join(result)
 
 
@@ -100,14 +105,14 @@ int main() {{
  Sensor text_response;
  text_response.callback=[&](const std::string &x) {{{callback}}};
  auto show_page=[&]() {{{render}}};
- auto tts=[&](const std::string &text) {{{tts}}};
- auto pager=[&]() {{{pagination}}};
  struct Timer {{
    bool running=false;
    bool is_running() const {{ return running; }}
    void execute() {{ running=true; }}
    void stop() {{ running=false; }}
  }} reply_pagination_timer;
+ auto tts=[&](const std::string &text) {{{tts}}};
+ auto pager=[&]() {{{pagination}}};
  struct Update {{ std::function<void()> execute; }} update_replying_text{{show_page}};
  [[maybe_unused]] Sync update_voicemail_status;
  auto on_visibility=[&]() {{{visibility}}};
@@ -121,14 +126,27 @@ int main() {{
  ui_state=ui_state_va_thinking; voice_assistant_phase=voice_assist_thinking_phase_id;
  display_visibility.visible=false;
  tts("OK");
- assert(reply_total_pages==1 && scene.visible()[0].empty());
+ assert(runtime_response_text_ready && reply_total_pages==1 && scene.visible()[0].empty());
+ assert(!reply_pagination_timer.is_running());
  ui_state=ui_state_va_replying; voice_assistant_phase=voice_assist_replying_phase_id;
  display_visibility.visible=true; on_visibility();
  assert(scene.visible()[0]=="OK" && !reply_pagination_timer.is_running());
+ // Streaming intent progress can open the same screen before TTS supplies text.
+ scene.text.clear();
+ runtime_response_text_ready=false;
+ on_visibility();
+ assert(scene.visible()[0].empty());
+ tts(":-) OK");
+ assert(scene.visible()[0]=="OK" && mood_bg.get_src()==mood_happy);
+ assert(!reply_pagination_timer.is_running());
  tts("Yes");
  assert(scene.visible()[0]=="Yes");
  std::string previous;
  for (unsigned i=0;i<30;++i) previous += "word"+std::to_string(i)+" ";
+ tts(previous);
+ assert(reply_pagination_timer.is_running());
+ tts("OK");
+ assert(scene.visible()[0]=="OK" && !reply_pagination_timer.is_running());
  text_response.publish_state(previous);
  on_visibility();
  assert(reply_pagination_timer.is_running());
