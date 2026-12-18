@@ -337,6 +337,18 @@ Its roster entry has `number` (or `sip_uri`) but no `extension` or `address`, an
 `metadata.endpoint_kind` is `contact` with `metadata.contact_source` naming its
 source. Never dial its name.
 
+A contact's `photo` is empty or the id of a stored photo: the first 20 bytes
+of the SHA-256 of the stored JPEG, as 40 lowercase hex characters. The photo
+files are kept outside the store, one per id, under
+`.storage/voip_stack_contact_photos/<entry id>/`. The admin command
+`voip_stack/contacts/set_photo` takes `contact_id` and `data`, a base64 image
+or `null`, and sets or removes the photo of a manual contact. The server
+always decodes and re-encodes the image. `list` and `save` return the panel
+link as `photo_url`; `save` never changes the photo. LDAP publishes a photo
+link and the categories, see
+[LDAP phones](LDAP_PHONES.md#contact-photos). Photo and categories are part of
+what a managed ESP sees, so changing only those refreshes it.
+
 Sharing is decided per contact: its override (`share` or `hide`), otherwise
 its source's mode. The modes are `caller_id_only`, `all` and `categories`. The
 manual source is always `all`. See

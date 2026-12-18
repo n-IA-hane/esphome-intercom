@@ -2,6 +2,11 @@
 
 ## 2026.12.2-dev
 
+- Contacts can have a photo. Choose and crop it in **Contacts**, or bring it
+  along from a vCard import or a CardDAV address book. Phones find a link to
+  the photo in the LDAP directory, and contact categories are published as
+  `businessCategory`. See [contact photos](docs/CONTACT_SOURCES.md#contact-photos).
+
 - Show short Assist replies on round displays even when the text arrives
   before the response screen opens.
 - Clarify how to call another extension across networks and why the calling

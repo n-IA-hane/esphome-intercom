@@ -104,8 +104,9 @@ address books.
 
 VoIP Stack reads vCard 3.0 and 4.0: the name, organization, telephone numbers
 with their type and preferred flag, SIP addresses from `IMPP` or `X-SIP`, and
-categories. Group cards in the Apple style give their members a category. Photos
-and other properties are ignored.
+categories and the embedded photo. Group cards in the Apple style give their
+members a category. A photo given as a URL is never fetched. Other properties
+are ignored. See [Contact photos](#contact-photos).
 
 ## Dialing a synced contact
 
@@ -207,14 +208,14 @@ The panel is in the sidebar for administrators. It has three tabs.
 
 - Search by name, number or category, and filter by source and by shared or not
   shared. Results load in pages.
-- **Add contact** and **Edit** work on panel contacts with name, numbers with a
-  label and a preferred flag, extension, SIP address, categories, enabled, and
-  the share override.
+- **Add contact** and **Edit** work on panel contacts with photo, name, numbers
+  with a label and a preferred flag, extension, SIP address, categories,
+  enabled, and the share override.
 - Select several manual contacts and use **Delete selected**.
 - Synced and native contacts are read-only here. **Add SIP device
   contact** and the **Edit** link on those rows open the integration page.
 - Badges show the source, whether the contact is shared, disabled contacts, and
-  duplicates.
+  duplicates. A contact with a photo shows it next to the name.
 
 **Import**
 
@@ -223,8 +224,10 @@ The panel is in the sidebar for administrators. It has three tabs.
 2. Choose **Merge** or **Replace manual contacts**.
 3. Review the preview, then import.
 
-Photos, logos, sounds and keys inside a vCard are removed in the browser before
-upload. The file must be under 3 MiB after that. Split larger files.
+Before upload, the browser turns the first embedded photo of each card into a
+small square JPEG, and removes logos, sounds, keys and photos given as a URL.
+The file must be under 3 MiB after that. When only the photos make it larger,
+they are left out and the panel says so. Split the file to keep them.
 
 The preview lists the contacts it found, those that match an existing manual
 contact, and any problems in the file. **Merge** updates a contact that matches
@@ -248,6 +251,23 @@ listed afterwards.
   integration page. Arrows change precedence.
 - The ESP summary, the number of contacts shared with desk phones, and the
   settings for the home region and the ESP reserve.
+
+## Contact photos
+
+A contact can have one photo.
+
+- For a panel contact, choose **Choose photo** in the editor. Zoom and move
+  the square to crop it, then save the contact. **Remove photo** removes it.
+- An imported or synced vCard brings its embedded photo along. A synced
+  contact's photo follows its address book and cannot be changed here.
+
+Home Assistant keeps each photo as a 256 × 256 JPEG without metadata, in
+`.storage/voip_stack_contact_photos/<entry id>/`, so backups include them.
+A photo that no contact uses any more is deleted after about an hour.
+Removing the integration deletes all of them.
+
+Shared contacts reach phones with a link to their photo, see
+[LDAP phones](LDAP_PHONES.md#contact-photos).
 
 ## Existing services
 
