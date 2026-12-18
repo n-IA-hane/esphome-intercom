@@ -85,12 +85,14 @@ def remote_roster_entry(contact: Contact) -> dict[str, Any]:
 def shared_set_signature(book: ContactBook | None, esp_reserve: int) -> str:
     """Stable digest of the contact set a managed ESP can see.
 
-    It covers the shared contacts (identity, name, what is dialed) and the ESP
-    reserve, so a delivery is repeated only when the visible set changes. It is
-    deliberately not the book's rebuild counter: a no-op sync must not count.
+    It covers the shared contacts (identity, name, what is dialed, photo,
+    categories) and the ESP reserve, so a delivery is repeated only when the
+    visible set changes. It is deliberately not the book's rebuild counter: a
+    no-op sync must not count.
     """
     rows = [] if book is None else [
-        [c.source_id, c.id, c.display_name(), *remote_dial_target(c), list(remote_numbers(c))]
+        [c.source_id, c.id, c.display_name(), *remote_dial_target(c), list(remote_numbers(c)),
+         c.photo, sorted(c.categories)]
         for c in book.shared()
     ]
     payload = json.dumps([int(esp_reserve), rows], separators=(",", ":"), ensure_ascii=False)
