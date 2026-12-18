@@ -37,20 +37,22 @@
       "upstream_revision": "96ac1ea5ace2297abaa705608b70e30861b324ae",
       "adaptations": [
         "Emit on_idle once on a real noncontinuous transition to IDLE",
-        "Publish desired state before callbacks so a newly started run retains its owner"
+        "Publish desired state before callbacks so a newly started run retains its owner",
+        "Retry a refused Assist stop while local microphone shutdown continues. Retire the stop on RUN_END or unsubscribe and keep a queued restart behind the retry and its run-end wait."
       ],
       "public_proposal": true,
       "source_sha256": {
         "__init__.py": "7f705fbd9fdc504c7d2bfdfb25b4847674fb3efcd169fdfa88ee7a16c97da7dd",
-        "voice_assistant.cpp": "20f9614d5dcde5a021cafdb0db8f6b5c657a0ce4d915125f904ac15c9450fea0",
-        "voice_assistant.h": "6c068c427442dacb47b56392564db62a2c0b5e88b92c3e8d341874a38234bbc2"
+        "voice_assistant.cpp": "28e8926848a05b17f2bd8c83269663d6ae25c4c359528a45fe0ac9192b773d46",
+        "voice_assistant.h": "2df8ac35d1adc7f8b8175c6543f5234db0c9883b6b56b926c443573b123bafa4"
       },
       "upstream_source_sha256": {
         "__init__.py": "7f705fbd9fdc504c7d2bfdfb25b4847674fb3efcd169fdfa88ee7a16c97da7dd",
         "voice_assistant.cpp": "082ff19f8c4c7531fb8cdf5d49a96b6bb12c57a5086b9fc501ed143dc9688ddd",
         "voice_assistant.h": "6c068c427442dacb47b56392564db62a2c0b5e88b92c3e8d341874a38234bbc2"
       },
-      "removal_condition": "An official ESPHome revision includes PR22782 or equivalent noncontinuous IDLE notification and reentrant desired-state ordering; qualify Speaker/MediaPlayer completion, restart callbacks and existing disconnect policy, then remove this provider and its external selection together.",
+      "removal_condition": "Require an official ESPHome revision with equivalent noncontinuous IDLE notification, reentrant callback ordering and reliable cancellation under API backpressure. Qualify Speaker and MediaPlayer completion, restart after a refused stop and disconnect safety before removing this provider and its external selection together.",
+      "proposal_scope": "PR22782 covers the idle notification and callback ordering. Retrying a refused stop is a separate local adaptation.",
       "proposal_status": "open",
       "proposal_url": "https://github.com/esphome/esphome/pull/22782",
       "proposal_head": "a0df8ac2286173112b66bb85826db6a834f3ad42",

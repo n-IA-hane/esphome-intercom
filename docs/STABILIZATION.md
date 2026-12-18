@@ -42,7 +42,7 @@ users do not need to copy their source into a device configuration.
 | `micro_wake_word` | Native [model reload reset](https://github.com/esphome/esphome/pull/22781) and [optional inference core selection](https://github.com/esphome/esphome/pull/20126) |
 | `ring_buffer` | Native [wait handling for oversized partial writes](https://github.com/esphome/esphome/pull/21058) |
 | `spi` | Native [per-device PSRAM DMA](https://github.com/esphome/esphome/pull/18699), enabled on the Spotpear display |
-| `voice_assistant` | Local noncontinuous IDLE and callback restart ordering. Retains the [configurable TTS start timeout](https://github.com/esphome/esphome/pull/18707), 15 seconds by default in this builder |
+| `voice_assistant` | Local noncontinuous IDLE, callback restart ordering and [retry of refused Assist stops](../esphome/components/voice_assistant/UPSTREAM.md#local-stop-retry). Retains the [configurable TTS start timeout](https://github.com/esphome/esphome/pull/18707), 15 seconds by default in this builder |
 | `speaker_source` | Local terminal-error and replacement handling. Retains [playback accounting during writes](https://github.com/esphome/esphome/pull/19499) and [stopping pending sources without playlist advance](https://github.com/esphome/esphome/pull/19501) |
 | `mipi_dsi` | Display-owner support for serialized transforms, UI/video writes and composed readback |
 | Espressif H.264 | Pinned fork with an optional deblocking-buffer placement setting; reference and temporary DMA buffers retain their existing allocation policy |

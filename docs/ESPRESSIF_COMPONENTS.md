@@ -28,6 +28,7 @@ Check the serial log as well as the display when qualifying this setting.
 Audio, HTTP, Micro Wake Word, mixer, resampler, microphone, speaker and OTA
 use the native ESPHome providers. The local `speaker_source` and Voice
 Assistant adaptations preserve terminal error handling and callback ordering.
+Voice Assistant also retries a stop when the native API send buffer is full.
 The ESPHome 2026.12.0 builder supplies esp-audio-libs 4.1.0, micro-decoder 0.4.0,
 micro-flac 0.3.2 and sendspin-cpp 0.10.0. Tests compare these versions with
 the dependencies emitted by the ESPHome generator.

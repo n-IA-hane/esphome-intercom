@@ -13,7 +13,7 @@ ESPHome's license is included in `licenses/ESPHOME-LICENSE.txt`.
 
 | Local path | Upstream | Notes |
 |---|---|---|
-| `esphome/components/voice_assistant/` | ESPHome `96ac1ea5ace2297abaa705608b70e30861b324ae` | Noncontinuous idle completion and callback ordering. |
+| `esphome/components/voice_assistant/` | ESPHome `96ac1ea5ace2297abaa705608b70e30861b324ae` | Noncontinuous idle completion, callback ordering and retry of stop requests refused by the native API. |
 | `esphome/components/speaker_source/` | ESPHome `96ac1ea5ace2297abaa705608b70e30861b324ae` | Terminal source error cleanup through the existing player owner. |
 | `esphome/components/mipi_dsi/` | ESPHome `96ac1ea5ace2297abaa705608b70e30861b324ae` | Display-owned transforms, serialized UI/video writes and composed readback. |
 | `tests/fixtures/official_esphome/` | Exact official revisions and file hashes in its `sources.json` | Historical Micro Wake Word regression fixture from before the model reload fix. |
