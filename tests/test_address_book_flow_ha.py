@@ -288,10 +288,15 @@ def test_every_translation_has_the_address_book_strings():
     import json
 
     root = Path(__file__).parents[1] / "custom_components" / "voip_stack"
+    def shape(value):
+        if isinstance(value, dict):
+            return {key: shape(item) for key, item in value.items()}
+        return None
+
     base = json.loads((root / "strings.json").read_text())["config_subentries"]["address_book"]
-    for name in ("en", "cs", "de", "it", "pt-BR"):
+    for name in ("ar", "en", "cs", "de", "it", "pt-BR"):
         data = json.loads((root / "translations" / f"{name}.json").read_text())
-        assert data["config_subentries"]["address_book"] == base
+        assert shape(data["config_subentries"]["address_book"]) == shape(base)
         assert "address_book_share_mode" in data["selector"]
 
 

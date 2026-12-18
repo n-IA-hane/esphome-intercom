@@ -51,6 +51,12 @@ const checks = [
   [{{ language: "cs" }}, "Call with *42 $& {{name}} ended.", "Hovor s *42 $& {{name}} skončil."],
   [{{ language: "de" }}, "Call with *42 $& {{name}} ended.", "Gespräch mit *42 $& {{name}} beendet."],
   [{{ language: "pt" }}, "Call with *42 $& {{name}} ended.", "Chamada com *42 $& {{name}} encerrada."],
+  [{{ language: "ar" }}, "Answer", "ردّ"],
+  [{{ language: "ar-LB" }}, "Call popups", "نوافذ المكالمات المنبثقة"],
+  [{{ language: "ar" }}, "No messages", "لا توجد رسائل"],
+  [{{ language: "ar" }}, "Calling Answer...", "جارٍ الاتصال بـ Answer..."],
+  [{{ language: "ar" }}, "Call with *42 $& {{name}} ended.", "انتهت المكالمة مع *42 $& {{name}}."],
+  [{{ language: "ar" }}, "Reason: Busy", "السبب: مشغول"],
   [{{ language: "fr" }}, "Call popups", "Call popups"],
   [{{ language: "cs" }}, "Unknown provider response", "Unknown provider response"],
 ];

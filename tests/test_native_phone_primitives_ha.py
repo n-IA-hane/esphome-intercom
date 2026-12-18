@@ -39,7 +39,7 @@ async def test_native_services_expose_all_registered_actions_in_each_language(ha
     base = Path(__file__).resolve().parents[1] / "custom_components" / "voip_stack"
     source = json.loads((base / "strings.json").read_text())["services"]
     assert set(hass.services.async_services()["voip_stack"]) == set(source)
-    for language in ("en", "it", "cs", "de", "pt-BR"):
+    for language in ("ar", "en", "it", "cs", "de", "pt-BR"):
         document = json.loads((base / "translations" / f"{language}.json").read_text())
         expected = {
             f"component.voip_stack.services.{path}": value
