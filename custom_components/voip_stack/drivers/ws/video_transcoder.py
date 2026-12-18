@@ -520,6 +520,7 @@ class FfmpegVideoTranscoder:
                 f"rtp://127.0.0.1:{int(self.output_port)}?pkt_size=1200",
             ]
             for attempt in range(_FFMPEG_INPUT_BIND_ATTEMPTS):
+                started = time.monotonic()
                 self.input_port = _available_udp_port()
                 self.stderr_tail.clear()
                 process = await asyncio.create_subprocess_exec(
@@ -539,14 +540,34 @@ class FfmpegVideoTranscoder:
                 try:
                     await _wait_for_udp_listener(process, self.input_port)
                 except VideoTranscoderError:
-                    if process.returncode is None:
-                        raise
-                    await stderr_task
-                    # FFmpeg binds its own sockets after the parent's probes close.
-                    # Retry only when another socket claimed the pair in that gap.
-                    if (attempt + 1 == _FFMPEG_INPUT_BIND_ATTEMPTS or not any(
-                        "bind failed: Address already in use" in line for line in self.stderr_tail
-                    )):
+                    status = process.returncode
+                    if status is not None:
+                        await stderr_task
+                    # FFmpeg binds after the probe sockets close. Only retry
+                    # EADDRINUSE, whose wording differs between glibc and musl.
+                    collision = any(
+                        "bind failed: Address already in use" in line
+                        or "bind failed: Address in use" in line
+                        for line in self.stderr_tail
+                    )
+                    reason = "ownership_timeout" if status is None else "early_exit"
+                    tail = " ".join(self.stderr_tail).lower()
+                    category = next(
+                        (label for marker, label in (
+                            ("bind failed", "bind"),
+                            ("permission denied", "permission"),
+                            ("unknown encoder", "encoder"),
+                            ("invalid data", "invalid_input"),
+                        ) if marker in tail),
+                        "other" if tail else "empty",
+                    )
+                    _LOGGER.debug(
+                        "FFmpeg RTP input failed: attempt=%d elapsed_ms=%d reason=%s "
+                        "returncode=%s stderr=%s",
+                        attempt + 1, round(1000 * (time.monotonic() - started)),
+                        reason, status, category,
+                    )
+                    if status is None or attempt + 1 == _FFMPEG_INPUT_BIND_ATTEMPTS or not collision:
                         raise
                     await process.wait()
                     _LOGGER.debug("FFmpeg input port pair already in use, selecting another pair")
