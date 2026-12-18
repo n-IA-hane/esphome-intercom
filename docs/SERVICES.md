@@ -1143,7 +1143,7 @@ each mailbox. An available TTS entity and supported prompt language are needed
 for spoken mailbox access and navigation. Depositing a message with the recording
 tone or recorded greeting does not require TTS, and there is no global voicemail
 enable switch. Current prompt translations cover
-English, Italian, German and Portuguese, filtered against the selected engine's
+English, Italian, German, Portuguese and Arabic, filtered against the selected engine's
 supported languages.
 
 Dial `*97` or `mailbox` to access the calling phone's own mailbox without a PIN.

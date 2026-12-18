@@ -12,7 +12,7 @@ and recording tone; it does not require a TTS provider.
 
 For spoken mailbox navigation, open **VoIP Stack > Reconfigure > Voicemail voice**
 and choose an existing Home Assistant TTS entity and language. English, Italian,
-German and Portuguese are supported when offered by that provider. When several
+German, Portuguese and Arabic are supported when offered by that provider. When several
 voices are available, select one or keep **TTS default voice**. HA installation
 and ordinary calls do not depend on configuring this voice. A missing or
 unavailable provider produces a configuration error for spoken-menu operations.

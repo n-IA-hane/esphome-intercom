@@ -9,7 +9,7 @@ from homeassistant.exceptions import ServiceValidationError
 
 from .entry import config_entry
 
-IVR_LANGUAGES = frozenset({"en", "it", "de", "pt"})
+IVR_LANGUAGES = frozenset({"en", "it", "de", "pt", "ar"})
 
 
 def voice_engine(hass, identity):

@@ -1,0 +1,84 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+# Responses are rendered by Home Assistant. See docs/ASSIST_INTENTS.md.
+language: ar
+intents:
+  VoipCall:
+    data:
+    - sentences:
+      - اتصل بـ{target}
+      - اتصل بـ {target}
+      - اتصل ب{target}
+      - اتصل ب {target}
+      - أجر مكالمة مع {target}
+      - اجر مكالمة مع {target}
+      slots:
+        voip_response: template
+      response: default
+  VoipHangup:
+    data:
+    - sentences:
+      - أنه المكالمة
+      - انه المكالمة
+      - انهي المكالمة
+      - أنهي المكالمة
+      - أغلق الخط
+      - اغلق الخط
+      slots:
+        voip_response: template
+      response: default
+  VoipAnswer:
+    data:
+    - sentences:
+      - رد
+      - رد على المكالمة
+      - أجب
+      - اجب
+      - أجب على المكالمة
+      - اجب على المكالمة
+      slots:
+        voip_response: template
+      response: default
+  VoipDecline:
+    data:
+    - sentences:
+      - ارفض
+      - ارفض المكالمة
+      slots:
+        voip_response: template
+      response: default
+lists:
+  target:
+    wildcard: true
+
+responses:
+  intents:
+    VoipCall:
+      default: &voip_response >-
+        {% set messages = {
+          "unknown_origin": "لا أعرف أي جهاز VoIP استلم الأمر.",
+          "missing_target": "بأي جهة اتصال VoIP أتصل؟",
+          "not_found": "لم أجد جهة اتصال VoIP باسم " ~ slots.target ~ ".",
+          "ambiguous": "الاسم " ~ slots.target ~ " يطابق أكثر من جهة اتصال VoIP.",
+          "ambiguous_area": "الاسم " ~ slots.target ~ " يطابق أكثر من منطقة في Home Assistant.",
+          "area_empty": "المنطقة " ~ slots.target ~ " في Home Assistant لا تحتوي على أجهزة VoIP.",
+          "ambiguous_area_device": "المنطقة " ~ slots.target ~ " في Home Assistant تحتوي على أكثر من جهاز VoIP.",
+          "call_failed": "تعذر الاتصال بـ" ~ slots.target ~ ".",
+          "hangup_failed": "تعذر إنهاء المكالمة.",
+          "answer_failed": "تعذر الرد على المكالمة.",
+          "decline_failed": "تعذر رفض المكالمة.",
+          "VoipCall": "جارٍ الاتصال بـ" ~ slots.target ~ ".",
+          "VoipHangup": "حسنًا.",
+          "VoipAnswer": "جارٍ الرد على المكالمة.",
+          "VoipDecline": "جارٍ رفض المكالمة."
+        } %}
+        {{ messages.get(slots.error or slots.action, messages.call_failed) }}
+    VoipHangup:
+      default: *voip_response
+    VoipAnswer:
+      default: *voip_response
+    VoipDecline:
+      default: *voip_response
