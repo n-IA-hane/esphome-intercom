@@ -23,7 +23,7 @@ import tempfile
 import time
 
 from homeassistant.core import HomeAssistant
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageOps
 
 from ...pbx.contacts.model import valid_photo_id
 from ...pbx.contacts.vcard import MAX_PHOTO_INPUT
@@ -67,7 +67,9 @@ def normalize_photo(data: bytes) -> bytes:
             square = ImageOps.fit(
                 upright.convert("RGB"), (PHOTO_SIZE, PHOTO_SIZE), Image.Resampling.LANCZOS
             )
-    except (UnidentifiedImageError, OSError, Image.DecompressionBombError, SyntaxError) as err:
+    except ValueError:
+        raise
+    except Exception as err:  # noqa: BLE001 - a malformed image can make a decoder raise anything
         raise ValueError("photo is not a readable image") from err
     out = io.BytesIO()
     square.save(out, format="JPEG", quality=PHOTO_QUALITY, optimize=True)

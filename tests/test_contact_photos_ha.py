@@ -76,6 +76,41 @@ def test_normalize_rejects_garbage_and_bombs(monkeypatch):
         photos.normalize_photo(image_bytes((8, 8), ["red"]))
 
 
+@pytest.mark.parametrize("error", ["struct", "index", "zero", "eof"])
+def test_normalize_turns_any_decoder_failure_into_value_error(monkeypatch, error):
+    """A malformed image can make a Pillow plugin raise almost anything."""
+    import struct
+
+    from custom_components.voip_stack.ha.contacts import photos
+
+    raised = {"struct": struct.error("bad EXIF"), "index": IndexError("tag"),
+              "zero": ZeroDivisionError("ratio"), "eof": EOFError("short")}[error]
+
+    def broken(image):
+        raise raised
+
+    monkeypatch.setattr(photos.ImageOps, "exif_transpose", broken)
+    with pytest.raises(ValueError):
+        photos.normalize_photo(image_bytes((20, 20), ["red"]))
+
+
+async def test_store_many_survives_any_decoder_failure(hass, photos, monkeypatch):
+    import struct
+
+    from custom_components.voip_stack.ha.contacts import photos as photo_module
+
+    real = photo_module.ImageOps.exif_transpose
+
+    def broken_for_blue(image):
+        if image.getpixel((0, 0))[:3] == (0, 0, 255):
+            raise struct.error("bad EXIF")
+        return real(image)
+
+    monkeypatch.setattr(photo_module.ImageOps, "exif_transpose", broken_for_blue)
+    ids = await photos.async_store_many([image_bytes((20, 20), ["blue"]), image_bytes((20, 20), ["red"])])
+    assert ids[0] == "" and ids[1]
+
+
 async def test_store_is_content_addressed_and_idempotent(hass, photos):
     from custom_components.voip_stack.pbx.contacts.model import valid_photo_id
 
