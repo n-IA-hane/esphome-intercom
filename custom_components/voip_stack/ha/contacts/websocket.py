@@ -16,6 +16,8 @@ installed by ``ha/composition/contact_commands.py``.
 
 from __future__ import annotations
 
+import base64
+import binascii
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -41,7 +43,8 @@ from ...pbx.contacts.legacy import (
 )
 from ...pbx.contacts.model import MANUAL_SOURCE, Contact, ContactNumber
 from ...pbx.contacts.numbers import dialable, with_e164
-from ...pbx.contacts.vcard import cards_to_contacts, parse_contacts_csv, parse_vcards
+from ...pbx.contacts.vcard import ParsedCard, cards_to_contacts, parse_contacts_csv, parse_vcards
+from .photo_http import photo_path
 from .projection import is_publishable
 from .runtime import (
     ADDRESS_BOOK_SUBENTRY,
@@ -58,6 +61,8 @@ PREFIX = "voip_stack/contacts/"
 DATA_KEY = "voip_stack_contact_command_ports"
 # HA's websocket frame limit is about 4 MiB; leave room for the JSON envelope.
 MAX_IMPORT_BYTES = 3 * 1024 * 1024
+# Base64 characters of one uploaded photo. The panel sends at most 512x512.
+MAX_PHOTO_UPLOAD = 2 * 1024 * 1024
 MAX_PAGE = 500
 MAX_BATCH = 5000
 MAX_CONFLICTS_NAMED = 5
@@ -78,8 +83,10 @@ _CONTACT_KEYS = frozenset({
     "categories", "share_override", "enabled",
 })
 # Fields the list returns. A client may send an edited list item straight back.
+# ``photo`` is echoed but never taken from a save: only ``set_photo`` attaches a photo.
 _ECHO_KEYS = frozenset({
     "source_id", "remote_uid", "remote_etag", "display_name", "shared", "kind", "duplicate_of",
+    "photo", "photo_url",
 })
 
 
@@ -124,7 +131,7 @@ def async_register_contact_commands(hass: HomeAssistant, ports: ContactCommandPo
     for handler in (
         websocket_list, websocket_save, websocket_delete, websocket_set_share,
         websocket_import_preview, websocket_import_commit, websocket_sources,
-        websocket_sync_now, websocket_reorder_sources, websocket_settings,
+        websocket_sync_now, websocket_reorder_sources, websocket_settings, websocket_set_photo,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -162,7 +169,7 @@ def _command(schema: dict) -> Callable:
             if resolved is None:
                 return
             if (not resolved[1].contacts.manual_readable and
-                    (handler in (websocket_save, websocket_delete, websocket_set_share)
+                    (handler in (websocket_save, websocket_delete, websocket_set_share, websocket_set_photo)
                      or handler is websocket_import_commit and msg["mode"] == "merge")):
                 connection.send_error(msg["id"], "invalid_contact", "Some saved contacts cannot be read.")
                 return
@@ -277,10 +284,22 @@ def _duplicate_finder(rows: Iterable[_Row]) -> Callable[[Contact], str]:
     return find
 
 
-def _item(row: _Row, duplicate_of: str) -> dict[str, Any]:
+def _photo_url(runtime, pid: str) -> str:
+    """The panel's URL of a stored photo, or ``""``."""
+    if not pid or getattr(runtime, "contact_photos", None) is None:
+        return ""
+    return photo_path(runtime.contacts.photo_token(), pid)
+
+
+def _contact_item(runtime, contact: Contact) -> dict[str, Any]:
+    return {**contact.to_dict(), "photo_url": _photo_url(runtime, contact.photo)}
+
+
+def _item(row: _Row, duplicate_of: str, photo_url: str) -> dict[str, Any]:
     item = row.contact.to_dict()
     item.update(
         display_name=row.contact.display_name(), shared=row.shared, kind=row.kind, duplicate_of=duplicate_of,
+        photo_url=photo_url,
     )
     if row.subentry_id:
         item["subentry_id"] = row.subentry_id
@@ -403,6 +422,7 @@ def _incoming_contact(raw: dict[str, Any], region: str, previous: Contact | None
         enabled=bool(raw.get("enabled", True)),
         remote_uid=previous.remote_uid if previous else "",
         remote_etag=previous.remote_etag if previous else "",
+        photo=previous.photo if previous else "",
     )
 
 
@@ -463,7 +483,7 @@ async def websocket_list(hass, connection, msg, entry, runtime):
     page = matched[msg["offset"]: msg["offset"] + msg["limit"]]
     duplicate_of = _duplicate_finder(rows) if page else None
     connection.send_result(msg["id"], {
-        "items": [_item(row, duplicate_of(row.contact)) for row in page],
+        "items": [_item(row, duplicate_of(row.contact), _photo_url(runtime, row.contact.photo)) for row in page],
         "total": len(matched),
     })
 
@@ -506,7 +526,7 @@ async def websocket_save(hass, connection, msg, entry, runtime):
         connection.send_error(msg["id"], "namespace_conflict", str(err))
         return
     store.upsert_manual([contact])
-    connection.send_result(msg["id"], {"contact": contact.to_dict()})
+    connection.send_result(msg["id"], {"contact": _contact_item(runtime, contact)})
 
 
 @_command({vol.Required("ids"): vol.All([str], vol.Length(max=MAX_BATCH))})
@@ -539,6 +559,40 @@ async def websocket_set_share(hass, connection, msg, entry, runtime):
     connection.send_result(msg["id"], {})
 
 
+@_command({
+    # Not "id": that key is the websocket message id.
+    vol.Required("contact_id"): str,
+    # Base64 image data, or null to remove the photo.
+    vol.Required("data"): vol.Any(None, str),
+})
+async def websocket_set_photo(hass, connection, msg, entry, runtime):
+    store, photos = runtime.contacts, getattr(runtime, "contact_photos", None)
+    contact_id = msg["contact_id"]
+    current = next((c for c in store.contacts(MANUAL_SOURCE) if c.id == contact_id), None)
+    if current is None:
+        if contact_id.casefold() in _taken_ids(hass, entry, runtime):
+            connection.send_error(msg["id"], "not_address_book", "Only manual address-book contacts can have a photo here")
+        else:
+            connection.send_error(msg["id"], "not_found", "Unknown contact")
+        return
+    if photos is None:
+        connection.send_error(msg["id"], "not_loaded", "VoIP Stack is not loaded")
+        return
+    pid = ""
+    if msg["data"] is not None:
+        try:
+            if len(msg["data"]) > MAX_PHOTO_UPLOAD:
+                raise ValueError("photo is too large")
+            pid = await photos.async_store(base64.b64decode(msg["data"], validate=True))
+        except (binascii.Error, ValueError):
+            connection.send_error(msg["id"], "invalid_photo", "The photo is too large or not an image")
+            return
+    updated = replace(current, photo=pid)
+    if updated != current:
+        store.upsert_manual([updated])
+    connection.send_result(msg["id"], {"contact": _contact_item(runtime, updated)})
+
+
 # -- import -------------------------------------------------------------------------------------
 
 
@@ -546,16 +600,32 @@ def _too_large(content: str) -> bool:
     return len(content) > MAX_IMPORT_BYTES or len(content.encode("utf-8", "replace")) > MAX_IMPORT_BYTES
 
 
-def _parse_import(kind: str, content: str, region: str) -> tuple[list[Contact], list[str]]:
-    cards, errors = parse_vcards(content) if kind == "vcf" else parse_contacts_csv(content)
+def _parse_cards(kind: str, content: str) -> tuple[list[ParsedCard], list[str]]:
+    return parse_vcards(content) if kind == "vcf" else parse_contacts_csv(content)
+
+
+def _import_contacts(
+    cards: list[ParsedCard], errors: list[str], region: str, photo_for: Callable[[ParsedCard], str] | None
+) -> tuple[list[Contact], list[str]]:
     errors = list(errors)
     contacts = []
-    for contact in cards_to_contacts(cards, source_id=MANUAL_SOURCE, region=region):
+    for contact in cards_to_contacts(cards, source_id=MANUAL_SOURCE, region=region, photo_for=photo_for):
         if contact.display_name() and (contact.numbers or contact.sip_uris):
             contacts.append(contact)
         else:
             errors.append(f"skipped {contact.display_name() or 'a card'}: no name or no number")
     return contacts, errors
+
+
+async def _store_card_photos(runtime, cards: list[ParsedCard]) -> Callable[[ParsedCard], str] | None:
+    """Keep the photos of these cards; the card-to-photo-id lookup, or None without photos."""
+    photos = getattr(runtime, "contact_photos", None)
+    with_photo = [card for card in cards if card.photo and not card.is_group]
+    if photos is None or not with_photo:
+        return None
+    ids = await photos.async_store_many([card.photo for card in with_photo])
+    by_card = {id(card): pid for card, pid in zip(with_photo, ids, strict=True)}
+    return lambda card: by_card.get(id(card), "")
 
 
 class _Matcher:
@@ -599,7 +669,10 @@ async def websocket_import_preview(hass, connection, msg, entry, runtime):
         connection.send_error(msg["id"], "content_too_large", "The file is too large to import")
         return
     region = _region(runtime)
-    contacts, errors = await hass.async_add_executor_job(_parse_import, msg["format"], msg["content"], region)
+    cards, errors = await hass.async_add_executor_job(_parse_cards, msg["format"], msg["content"])
+    # A preview stores photo files, never contacts: an unused file is pruned later.
+    photo_for = await _store_card_photos(runtime, cards)
+    contacts, errors = await hass.async_add_executor_job(_import_contacts, cards, errors, region, photo_for)
     stored = [in_region(c, region) for c in runtime.contacts.contacts(MANUAL_SOURCE)]
     matcher = _Matcher(stored)
     duplicates = []
@@ -630,6 +703,7 @@ def _merge(existing: Contact, incoming: Contact) -> Contact:
         sip_uris=incoming.sip_uris or existing.sip_uris,
         categories=incoming.categories or existing.categories,
         remote_uid=incoming.remote_uid or existing.remote_uid,
+        photo=incoming.photo or existing.photo,
     )
 
 
@@ -654,6 +728,11 @@ async def websocket_import_commit(hass, connection, msg, entry, runtime):
     except _Invalid as err:
         connection.send_error(msg["id"], "invalid_contact", str(err))
         return
+    # A photo id only counts when its file is here: a client cannot attach another file.
+    photos = getattr(runtime, "contact_photos", None)
+    wanted = {c.photo for c in incoming if c.photo}
+    present = await photos.async_existing(wanted) if photos is not None and wanted else set()
+    incoming = [c if c.photo in present or not c.photo else replace(c, photo="") for c in incoming]
 
     existing = [in_region(c, region) for c in store.contacts(MANUAL_SOURCE)]
     stored = {c.id: c for c in existing}

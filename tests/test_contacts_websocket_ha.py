@@ -104,6 +104,7 @@ async def test_non_admin_rejected(hass, ws, hass_ws_client, hass_read_only_acces
         "set_share": {"contact_id": "keep", "value": "hide"}, "import_preview": {"format": "vcf", "content": ""},
         "import_commit": {"contacts": [], "mode": "replace"}, "sources": {}, "sync_now": {"source_id": ws.source_id},
         "reorder_sources": {"source_ids": [ws.source_id]}, "settings": {"esp_reserve": 0},
+        "set_photo": {"contact_id": "keep", "data": None},
     }
     for kind, payload in requests.items():
         await client.send_json_auto_id({"type": PREFIX + kind, **payload})
@@ -691,3 +692,163 @@ async def test_import_replace_removes_dropped_contacts_from_conference_groups(ha
     assert {c.id for c in ws.store.contacts("manual")} == {"u-new", "u-old"}
     # "u-old" is in the new set and stays a member; "gone" is dropped.
     assert conference_members(ws, group) == ["u-old"]
+
+
+# -- photos -------------------------------------------------------------------------------------
+
+
+def png_b64(color="red", size=(64, 64)):
+    import base64
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", size, color).save(out, format="PNG")
+    return base64.b64encode(out.getvalue()).decode()
+
+
+@pytest.fixture
+def photo_ws(hass, ws, tmp_path):
+    from custom_components.voip_stack.ha.contacts.photos import PhotoStore
+
+    hass.config.config_dir = str(tmp_path)
+    ws.runtime.contact_photos = PhotoStore(hass, ws.entry.entry_id)
+    return ws
+
+
+def photo_url(ws, pid):
+    return f"/api/voip_stack/contact_photo/{ws.store.photo_token()}/{pid}.jpg"
+
+
+async def test_set_photo_and_remove(hass, photo_ws):
+    from custom_components.voip_stack.pbx.contacts.model import valid_photo_id
+
+    ws = photo_ws
+    ws.store.upsert_manual([manual("alice", "Alice Example", "+9613000001")])
+    ws.writes.clear()
+    item = ok(await ws.call("set_photo", contact_id="alice", data=png_b64()))["contact"]
+    pid = ws.store.contacts("manual")[0].photo
+    assert valid_photo_id(pid) and item["photo"] == pid and item["photo_url"] == photo_url(ws, pid)
+    assert ws.runtime.contact_photos.has(pid) and len(ws.writes) == 1
+    listed = ok(await ws.call("list"))["items"]
+    assert [(i["id"], i["photo_url"]) for i in listed] == [("alice", photo_url(ws, pid))]
+
+    removed = ok(await ws.call("set_photo", contact_id="alice", data=None))["contact"]
+    assert removed["photo"] == "" and removed["photo_url"] == ""
+    assert ws.store.contacts("manual")[0].photo == ""
+
+
+async def test_list_items_carry_photo_url_for_synced_contacts(hass, photo_ws):
+    from dataclasses import replace
+
+    ws = photo_ws
+    pid = await ws.runtime.contact_photos.async_store(__import__("base64").b64decode(png_b64("blue")))
+    ws.store.replace_partition(ws.source_id, [
+        replace(remote(ws.source_id, "r1", "Remote Example", "+9613000009"), photo=pid)])
+    ws.store.upsert_manual([manual("bob", "Bob Example", "+9613000002")])
+    items = {i["name"]: i["photo_url"] for i in ok(await ws.call("list"))["items"]}
+    assert items == {"Bob Example": "", "Remote Example": photo_url(ws, pid)}
+
+
+async def test_set_photo_refuses_synced_and_subentry_contacts(hass, photo_ws):
+    ws = photo_ws
+    ws.store.replace_partition(ws.source_id, [remote(ws.source_id, "r1", "Remote", "+9613000009")])
+    ws.hass.config_entries.async_add_subentry(ws.entry, ConfigSubentry(
+        subentry_type="contact", title="Doorbell", unique_id="contact:Doorbell",
+        data=row("Doorbell", "Doorbell", sip_uri="sip:8001@192.0.2.20")))
+    failed(await ws.call("set_photo", contact_id=f"{ws.source_id}:r1", data=png_b64()), "not_address_book")
+    failed(await ws.call("set_photo", contact_id="Doorbell", data=png_b64()), "not_address_book")
+    failed(await ws.call("set_photo", contact_id="nobody", data=png_b64()), "not_found")
+    assert ws.store.photo_ids() == set()
+
+
+async def test_set_photo_rejects_garbage_and_oversized(hass, photo_ws, monkeypatch):
+    import base64
+
+    from custom_components.voip_stack.ha.contacts import websocket
+
+    ws = photo_ws
+    ws.store.upsert_manual([manual("alice", "Alice Example", "+9613000001")])
+    ws.writes.clear()
+    failed(await ws.call("set_photo", contact_id="alice", data="not*base64!"), "invalid_photo")
+    failed(await ws.call("set_photo", contact_id="alice", data=base64.b64encode(b"garbage").decode()), "invalid_photo")
+    monkeypatch.setattr(websocket, "MAX_PHOTO_UPLOAD", 16)
+    failed(await ws.call("set_photo", contact_id="alice", data=png_b64()), "invalid_photo")
+    assert ws.store.contacts("manual")[0].photo == "" and ws.writes == []
+
+
+async def test_save_keeps_the_photo(hass, photo_ws):
+    ws = photo_ws
+    ws.store.upsert_manual([manual("alice", "Alice Example", "+9613000001")])
+    pid = ok(await ws.call("set_photo", contact_id="alice", data=png_b64()))["contact"]["photo"]
+    item = ok(await ws.call("list"))["items"][0]
+    saved = ok(await ws.call("save", contact={**item, "name": "Alice Renamed"}))["contact"]
+    assert saved["photo"] == pid and saved["photo_url"] == photo_url(ws, pid)
+    ok(await ws.call("save", contact={"id": "alice", "name": "Alice Again", "numbers": ["+9613000001"]}))
+    ok(await ws.call("save", contact={"id": "alice", "name": "Alice Forged", "numbers": ["+9613000001"],
+                                      "photo": "b" * 40}))
+    assert ws.store.contacts("manual")[0].photo == pid
+    new = ok(await ws.call("save", contact={"name": "Carol Example", "numbers": ["+9613000003"], "photo": pid}))
+    assert new["contact"]["photo"] == ""  # only set_photo attaches a photo
+
+
+PHOTO_VCF = """BEGIN:VCARD\r
+VERSION:3.0\r
+UID:u-alice\r
+FN:Alice Example\r
+TEL:+9613000001\r
+PHOTO;ENCODING=b;TYPE=PNG:{photo}\r
+END:VCARD\r
+BEGIN:VCARD\r
+VERSION:3.0\r
+UID:u-bob\r
+FN:Bob Example\r
+TEL:+9613000002\r
+END:VCARD\r
+"""
+
+
+async def test_import_preview_stores_photos_and_commit_keeps_them(hass, photo_ws):
+    ws = photo_ws
+    ws.writes.clear()
+    preview = ok(await ws.call("import_preview", format="vcf", content=PHOTO_VCF.format(photo=png_b64())))
+    photos = {c["name"]: c["photo"] for c in preview["contacts"]}
+    assert photos["Bob Example"] == "" and ws.runtime.contact_photos.has(photos["Alice Example"])
+    assert ws.writes == []  # a preview stores the photo file, never a contact
+    ok(await ws.call("import_commit", contacts=preview["contacts"], mode="merge"))
+    stored = {c.name: c.photo for c in ws.store.contacts("manual")}
+    assert stored == photos
+
+
+async def test_import_without_a_photo_store_still_imports(hass, ws):
+    preview = ok(await ws.call("import_preview", format="vcf", content=PHOTO_VCF.format(photo=png_b64())))
+    assert [c["photo"] for c in preview["contacts"]] == ["", ""]
+
+
+async def test_import_with_a_broken_photo_keeps_the_contact(hass, photo_ws):
+    preview = ok(await photo_ws.call("import_preview", format="vcf", content=PHOTO_VCF.format(photo="Z2FyYmFnZQ==")))
+    assert [(c["name"], c["photo"]) for c in preview["contacts"]] == [("Alice Example", ""), ("Bob Example", "")]
+
+
+async def test_import_commit_drops_unknown_photo_ids(hass, photo_ws):
+    ws = photo_ws
+    preview = ok(await ws.call("import_preview", format="vcf", content=VCF))
+    forged = [{**c, "photo": "c" * 40} for c in preview["contacts"]]
+    ok(await ws.call("import_commit", contacts=forged, mode="merge"))
+    assert {c.photo for c in ws.store.contacts("manual")} == {""}
+
+
+async def test_import_merge_keeps_existing_photo_without_new_one(hass, photo_ws):
+    ws = photo_ws
+    ws.store.upsert_manual([manual("alice", "Alice Example", "+9613000001")])
+    pid = ok(await ws.call("set_photo", contact_id="alice", data=png_b64()))["contact"]["photo"]
+    without = PHOTO_VCF.replace("PHOTO;ENCODING=b;TYPE=PNG:{photo}\r\n", "")
+    preview = ok(await ws.call("import_preview", format="vcf", content=without))
+    ok(await ws.call("import_commit", contacts=preview["contacts"], mode="merge"))
+    assert {c.id: c.photo for c in ws.store.contacts("manual")}["alice"] == pid
+
+    preview = ok(await ws.call("import_preview", format="vcf", content=PHOTO_VCF.format(photo=png_b64("lime"))))
+    ok(await ws.call("import_commit", contacts=preview["contacts"], mode="merge"))
+    newer = {c.id: c.photo for c in ws.store.contacts("manual")}["alice"]
+    assert newer and newer != pid

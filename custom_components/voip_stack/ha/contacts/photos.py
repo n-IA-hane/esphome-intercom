@@ -158,6 +158,10 @@ class PhotoStore:
             return []
         return await self._hass.async_add_executor_job(self._write_many, items)
 
+    async def async_existing(self, ids: Collection[str]) -> set[str]:
+        """The ids among ``ids`` that have a stored file."""
+        return await self._hass.async_add_executor_job(lambda: {pid for pid in ids if self.has(pid)})
+
     async def async_read(self, pid: str) -> bytes | None:
         return await self._hass.async_add_executor_job(self._read, pid)
 
