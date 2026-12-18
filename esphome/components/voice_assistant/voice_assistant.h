@@ -285,6 +285,7 @@ class VoiceAssistant final : public Component {
   /// Stop a playing or queued response and tell Home Assistant when the TTS stream is still open
   void cancel_response_();
   bool start_udp_socket_();
+  bool try_send_stop_();
   void signal_stop_();
   void start_playback_timeout_(uint32_t timeout_ms);
 
@@ -365,6 +366,7 @@ class VoiceAssistant final : public Component {
   // producing entirely would hang streaming forever. This records when such an imbalance began so a
   // prolonged one can be detected and stopped; 0 means no imbalance is currently being timed.
   uint32_t audio_channel_stall_start_{0};
+  uint32_t retried_stop_at_{0};
 
   float volume_multiplier_;
   uint32_t conversation_timeout_;
@@ -406,6 +408,9 @@ class VoiceAssistant final : public Component {
   bool end_pending_{false};
   // Set on RUN_START; cleared by RUN_END, the next start or an unsubscribe
   bool run_active_{false};
+  // Only used when the API refused a stop. A stop carries no run identifier.
+  enum class StopDelivery : uint8_t { NONE, PENDING, WAITING_FOR_END };
+  StopDelivery stop_delivery_{StopDelivery::NONE};
   bool silence_detection_;
   bool continue_conversation_{false};
   bool udp_socket_running_{false};

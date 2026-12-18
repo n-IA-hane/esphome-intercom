@@ -374,6 +374,25 @@ void VoiceAssistant::loop() {
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   this->update_wake_word_audio_();
 #endif
+  // Stop local capture immediately even when the API cannot accept the stop.
+  // Retry once per loop, including while idle. Keep a restart requested by an
+  // idle callback behind the old stop and its RUN_END (or the usual fallback).
+  if (this->stop_delivery_ != StopDelivery::NONE) {
+    const uint32_t now = App.get_loop_component_start_time();
+    if (this->stop_delivery_ == StopDelivery::PENDING) {
+      if (this->api_client_ != nullptr && this->try_send_stop_()) {
+        this->stop_delivery_ = StopDelivery::WAITING_FOR_END;
+        this->retried_stop_at_ = now;
+        ESP_LOGI(TAG, "Deferred stop request accepted by API");
+      }
+    } else if (now - this->retried_stop_at_ >= RUN_END_TIMEOUT_MS) {
+      this->stop_delivery_ = StopDelivery::NONE;
+    }
+    if (this->stop_delivery_ != StopDelivery::NONE &&
+        (this->state_ == State::START_MICROPHONE || this->state_ == State::START_PIPELINE)) {
+      return;
+    }
+  }
   switch (this->state_) {
     case State::IDLE: {
       if (this->continuous_ && this->desired_state_ == State::IDLE) {
@@ -792,6 +811,9 @@ void VoiceAssistant::set_state_(State state) {
 }
 
 void VoiceAssistant::end_run_() {
+  // Both RUN_END and unsubscribe retire the request, even if a subsequent
+  // subscription reuses the same API connection.
+  this->stop_delivery_ = StopDelivery::NONE;
   this->run_active_ = false;
   this->cancel_timeout(RUN_END_TIMEOUT_ID);
 }
@@ -989,16 +1011,21 @@ void VoiceAssistant::cancel_response_() {
 #endif
 }
 
+bool VoiceAssistant::try_send_stop_() {
+  api::VoiceAssistantRequest msg;
+  msg.start = false;
+  return this->api_client_->send_message(msg);
+}
+
 void VoiceAssistant::signal_stop_() {
   memset(&this->dest_addr_, 0, sizeof(this->dest_addr_));
-  if (this->api_client_ == nullptr) {
+  if (this->api_client_ == nullptr || this->stop_delivery_ != StopDelivery::NONE) {
     return;
   }
   ESP_LOGD(TAG, "Signaling stop");
-  api::VoiceAssistantRequest msg;
-  msg.start = false;
-  if (!this->api_client_->send_message(msg)) {
-    API_LOG_MSG_DROPPED(TAG, "Stop request");
+  if (!this->try_send_stop_()) {
+    this->stop_delivery_ = StopDelivery::PENDING;
+    ESP_LOGW(TAG, "Stop request deferred, API send buffer busy");
   }
 }
 
