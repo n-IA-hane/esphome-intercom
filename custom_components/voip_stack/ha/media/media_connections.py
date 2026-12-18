@@ -257,6 +257,19 @@ class PreparedMediaConnection:
     def deferred_video(self) -> bool:
         return self.video_destination is not None
 
+    @staticmethod
+    async def _prepare_optional_video(video, media, source) -> bool:
+        """Return False only when an unanswered initial offer can decline video."""
+        try:
+            await video.prepare()
+        except VideoTranscoderError:
+            if not getattr(media, "initial_offer", False) or source.initial_response_sent:
+                raise
+            await video.stop()
+            _LOGGER.debug("Video transcoder unavailable, answering with audio only")
+            return False
+        return True
+
     @classmethod
     async def prepare(cls, media, remote_invite, *, reservation=None,
                       right_port=None, destination_leg_id=None,
@@ -367,18 +380,10 @@ class PreparedMediaConnection:
                         if destination_update is not None else None),
                     enable_transcoding=transcoding)
                 if video is not None:
-                    try:
-                        await video.prepare()
-                    except VideoTranscoderError:
-                        if not getattr(media, "initial_offer", False) or source.initial_response_sent:
-                            raise
-                        # Only an unanswered source can still decline video.
-                        # Keep the destination's accepted video contract on hold below.
-                        await video.stop()
-                        video = source_video_answer = video_answer = None
-                        _LOGGER.debug("Video transcoder unavailable, answering with audio only")
-                    else:
+                    if await cls._prepare_optional_video(video, media, source):
                         relay.attach_video_relay(video)
+                    else:
+                        video = source_video_answer = video_answer = None
             if video is None and not provisional:
                 # Optional video never invalidates the accepted audio pair.
                 # Keep each actual video contract on its own held stream when
