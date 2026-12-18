@@ -22,9 +22,16 @@ const LABELS = ["cell", "home", "work", "fax", "other"];
 const OVERRIDES = ["inherit", "share", "hide"];
 // A vCard line that starts one of the embedded binary properties.
 const MEDIA_PROPERTY = /^(?:[A-Za-z0-9-]+\.)?(?:PHOTO|LOGO|SOUND|KEY)[;:]/i;
+const PHOTO_PROPERTY = /^(?:[A-Za-z0-9-]+\.)?PHOTO[;:]/i;
+// A photo upload is a square JPEG of at most this many pixels a side. The
+// server keeps 256 x 256, so an import never sends more than that.
+const PHOTO_SIDE = 512;
+const IMPORT_PHOTO_SIDE = 256;
+const PHOTO_QUALITY = 0.9;
+const PREVIEW_SIDE = 160;
 
-// Embedded photos, logos, sounds and keys can be megabytes. The importer never
-// reads them, so they are dropped, folded continuation lines included.
+// Embedded photos, logos, sounds and keys can be megabytes. This drops them
+// all, folded continuation lines included.
 export function stripVcardMedia(text) {
   const kept = [];
   let skipping = false;
@@ -38,6 +45,93 @@ export function stripVcardMedia(text) {
 
 export function utf8Size(text) {
   return new TextEncoder().encode(text).length;
+}
+
+const unit = (value) => Math.max(-1, Math.min(1, Number(value) || 0));
+
+// The square part of `image` to keep: `zoom` 1 is the largest centered square,
+// `offsetX`/`offsetY` move it from -1 (left/top edge) to 1 (right/bottom edge).
+// The result is at most `size` pixels a side and never scaled up.
+export function cropSquare(image, { zoom = 1, offsetX = 0, offsetY = 0, size = PHOTO_SIDE } = {}) {
+  const side = Math.min(image.width, image.height) / Math.max(1, Number(zoom) || 1);
+  const x = ((image.width - side) / 2) * (1 + unit(offsetX));
+  const y = ((image.height - side) / 2) * (1 + unit(offsetY));
+  const out = Math.max(1, Math.round(Math.min(size, side)));
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = out;
+  const context = canvas.getContext("2d");
+  // Transparency becomes white, as on the server.
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, out, out);
+  context.imageSmoothingQuality = "high";
+  context.drawImage(image, x, y, side, side, 0, 0, out, out);
+  return canvas;
+}
+
+function jpegBase64(canvas) {
+  return canvas.toDataURL("image/jpeg", PHOTO_QUALITY).split(",")[1];
+}
+
+async function readImage(blob) {
+  return createImageBitmap(blob, { imageOrientation: "from-image" });
+}
+
+// The base64 data of an inline vCard PHOTO, or "" for a URL or no data.
+function inlinePhoto(line) {
+  const colon = line.indexOf(":");
+  const params = line.slice(0, colon);
+  let value = line.slice(colon + 1).trim();
+  if (/^data:/i.test(value)) {
+    const comma = value.indexOf(",");
+    if (comma < 0 || !/;base64$/i.test(value.slice(0, comma))) return "";
+    value = value.slice(comma + 1);
+  } else if (!/;ENCODING=(?:b|base64)(?:[;:]|$)/i.test(params + ":")) {
+    return "";
+  }
+  return value.replace(/\s+/g, "");
+}
+
+async function shrinkPhoto(data, side) {
+  let image;
+  try {
+    const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+    image = await readImage(new Blob([bytes]));
+    return jpegBase64(cropSquare(image, { size: side }));
+  } catch {
+    return "";
+  } finally {
+    image?.close();
+  }
+}
+
+// Keeps the first inline photo of each card as a small square JPEG, folded at
+// 75 octets. A photo by URL, one the browser cannot decode, and all logos,
+// sounds and keys are dropped. Every other line is kept as it was.
+export async function shrinkVcardPhotos(text, { maxSide = IMPORT_PHOTO_SIDE } = {}) {
+  const properties = [];
+  for (const line of String(text).split(/\r\n|\n|\r/)) {
+    if (/^[ \t]/.test(line) && properties.length) properties.at(-1).push(line);
+    else properties.push([line]);
+  }
+  const kept = [];
+  let hasPhoto = false;
+  for (const lines of properties) {
+    const first = lines[0];
+    if (/^BEGIN:VCARD\s*$/i.test(first)) hasPhoto = false;
+    if (!MEDIA_PROPERTY.test(first)) {
+      kept.push(...lines);
+      continue;
+    }
+    if (!PHOTO_PROPERTY.test(first) || hasPhoto) continue;
+    const data = inlinePhoto(lines[0] + lines.slice(1).map((line) => line.slice(1)).join(""));
+    const jpeg = data ? await shrinkPhoto(data, maxSide) : "";
+    if (!jpeg) continue;
+    hasPhoto = true;
+    const photo = "PHOTO;ENCODING=b;TYPE=JPEG:" + jpeg;
+    kept.push(photo.slice(0, 75));
+    for (let index = 75; index < photo.length; index += 74) kept.push(" " + photo.slice(index, index + 74));
+  }
+  return kept.join("\r\n");
 }
 
 function h(tag, props = {}, ...children) {
@@ -84,7 +178,7 @@ class ContactsPanel extends HTMLElement {
     this.busyOrder = false;
     this.settingsDirty = false;
     this.settingsMessage = "";
-    this.imp = { mode: "merge", format: "", content: "", name: "", preview: null, error: "", busy: false, result: null };
+    this.imp = { mode: "merge", format: "", content: "", name: "", preview: null, error: "", notice: "", busy: false, result: null };
     this.draft = null;
     this.build();
   }
@@ -370,6 +464,7 @@ class ContactsPanel extends HTMLElement {
     } else {
       actions.push(this.shareSelect(item, name));
     }
+    const photo = item.photo_url ? h("img", { class: "avatar", src: item.photo_url, alt: "", loading: "lazy" }) : "";
     return h("li", { class: "row", "data-id": item.id },
       manual
         ? h("input", {
@@ -380,6 +475,7 @@ class ContactsPanel extends HTMLElement {
           },
         })
         : h("span", { class: "spacer" }),
+      photo,
       h("div", { class: "main" },
         h("strong", { textContent: name }),
         h("span", { class: "muted", textContent: this.summary(item) }),
@@ -459,9 +555,69 @@ class ContactsPanel extends HTMLElement {
         id: "", name: "", organization: "", numbers: [{ raw: "", label: "cell", preferred: true }],
         extension: "", sip_uris: [], categories: [], enabled: true, share_override: "inherit",
       };
+    // A photo change is sent with set_photo only when the contact is saved.
+    this.draft.photo = { url: item?.photo_url || "", image: null, zoom: 1, x: 0, y: 0, remove: false, error: "" };
     if (!this.draft.numbers.length) this.draft.numbers.push({ raw: "", label: "cell", preferred: true });
+    const draft = this.draft;
+    this.editDialog.onclose = () => draft.photo.image?.close();
     this.renderEditor("");
     this.editDialog.showModal();
+  }
+
+  async pickPhoto(file) {
+    const photo = this.draft?.photo;
+    if (!photo || !file) return;
+    let image;
+    try {
+      image = await readImage(file);
+    } catch {
+      photo.error = this.translate("The file could not be read as an image.");
+      this.renderEditor("");
+      return;
+    }
+    photo.image?.close();
+    Object.assign(photo, { image, zoom: 1, x: 0, y: 0, remove: false, error: "" });
+    this.renderEditor("");
+  }
+
+  photoField() {
+    const t = (text) => this.translate(text);
+    const photo = this.draft.photo;
+    const parts = [];
+    if (photo.image) {
+      const canvas = h("canvas", { class: "photo", role: "img", "aria-label": t("Photo preview"), width: PREVIEW_SIDE, height: PREVIEW_SIDE });
+      const draw = () => canvas.getContext("2d").drawImage(
+        cropSquare(photo.image, { zoom: photo.zoom, offsetX: photo.x, offsetY: photo.y }), 0, 0, PREVIEW_SIDE, PREVIEW_SIDE);
+      const slider = (label, key, min, max) => {
+        const input = h("input", {
+          type: "range", min, max, step: 0.01, value: photo[key], "aria-label": t(label),
+          oninput: () => { photo[key] = Number(input.value); draw(); },
+        });
+        return h("label", { class: "field" }, h("span", { textContent: t(label) }), input);
+      };
+      draw();
+      parts.push(canvas, slider("Zoom", "zoom", 1, 4), slider("Horizontal position", "x", -1, 1),
+        slider("Vertical position", "y", -1, 1));
+    } else if (photo.url) {
+      parts.push(h("img", { class: "photo", src: photo.url, alt: t("Photo preview") }));
+    }
+    const input = h("input", {
+      type: "file", accept: "image/*", "aria-label": t("Choose photo"),
+      onchange: () => this.pickPhoto(input.files?.[0]),
+    });
+    parts.push(input);
+    if (photo.image || photo.url) {
+      parts.push(h("button", {
+        type: "button", textContent: t("Remove photo"),
+        onclick: () => {
+          photo.image?.close();
+          Object.assign(photo, { image: null, url: "", remove: true, error: "" });
+          this.renderEditor("");
+        },
+      }));
+    }
+    if (photo.error) parts.push(h("p", { role: "alert", class: "error", textContent: photo.error }));
+    return h("fieldset", { class: "photo-field" }, h("legend", { textContent: t("Photo") }), parts);
   }
 
   renderEditor(error) {
@@ -513,6 +669,7 @@ class ContactsPanel extends HTMLElement {
     const errorBox = error ? h("p", { role: "alert", class: "error", textContent: error }) : "";
     this.editDialog.replaceChildren(
       h("h2", { id: "edit-title", textContent: t(draft.id ? "Edit contact" : "Add contact") }),
+      this.photoField(),
       field(t("Name"), name),
       field(t("Organization"), organization),
       h("fieldset", {}, h("legend", { textContent: t("Numbers") }), numbers,
@@ -548,11 +705,27 @@ class ContactsPanel extends HTMLElement {
       share_override: draft.share_override,
     };
     if (draft.id) contact.id = draft.id;
+    let saved;
     try {
-      await this.call("save", { contact });
+      saved = (await this.call("save", { contact }))?.contact;
     } catch (error) {
       this.renderEditor(this.errorText(error));
       return;
+    }
+    // A retry after a failed photo upload updates this contact, never adds another.
+    draft.id = saved?.id || draft.id;
+    const photo = draft.photo;
+    if (photo.image || photo.remove) {
+      const data = photo.image
+        ? jpegBase64(cropSquare(photo.image, { zoom: photo.zoom, offsetX: photo.x, offsetY: photo.y }))
+        : null;
+      try {
+        await this.call("set_photo", { contact_id: draft.id, data });
+      } catch (error) {
+        this.renderEditor(`${this.translate("The contact was saved, but the photo was not.")} ${this.errorText(error)}`);
+        this.loadList({ keep: true });
+        return;
+      }
     }
     this.editDialog.close();
     this.say(this.translate("Contact saved."));
@@ -578,7 +751,7 @@ class ContactsPanel extends HTMLElement {
       h("span", {}, h("strong", { textContent: t(label) }), " ", h("span", { class: "muted", textContent: t(hint) })));
     this.importBox = h("div");
     this.sections.import.append(
-      h("p", { class: "muted", textContent: t("Choose a .vcf or .csv file. Embedded photos and keys are removed before upload.") }),
+      h("p", { class: "muted", textContent: t("Choose a .vcf or .csv file. Embedded photos are made smaller; logos, sounds and keys are removed before upload.") }),
       h("label", { class: "field" }, h("span", { textContent: t("Contact file") }), this.fileInput),
       h("fieldset", {}, h("legend", { textContent: t("Import mode") }),
         mode("merge", "Merge", "Update contacts that match by UID, else by name plus number, and add the rest."),
@@ -592,7 +765,9 @@ class ContactsPanel extends HTMLElement {
     this.imp.preview = null;
     this.imp.result = null;
     this.imp.error = "";
+    this.imp.notice = "";
     this.imp.content = "";
+    const pick = this.pickToken = (this.pickToken || 0) + 1;
     if (!file) { this.renderImport(); return; }
     const format = /\.csv$/i.test(file.name) ? "csv" : "vcf";
     let content;
@@ -603,7 +778,16 @@ class ContactsPanel extends HTMLElement {
       this.renderImport();
       return;
     }
-    if (format === "vcf") content = stripVcardMedia(content);
+    if (format === "vcf") {
+      const plain = stripVcardMedia(content);
+      this.imp.busy = true;
+      this.renderImport();
+      const shrunk = await shrinkVcardPhotos(content);
+      this.imp.busy = false;
+      if (pick !== this.pickToken) return;
+      content = utf8Size(shrunk) <= MAX_IMPORT_BYTES ? shrunk : plain;
+      if (content !== shrunk) this.imp.notice = this.translate("Photos are left out: with them the file is larger than 3 MiB.");
+    }
     if (utf8Size(content) > MAX_IMPORT_BYTES) {
       this.imp.error = this.translate("The file is larger than 3 MiB, even without embedded photos. Split it into smaller files.");
       this.fileInput.value = "";
@@ -647,13 +831,14 @@ class ContactsPanel extends HTMLElement {
   renderImport() {
     if (!this.importBox) return;
     const t = (text) => this.translate(text);
-    const { preview, error, busy, result } = this.imp;
+    const { preview, error, busy, result, notice } = this.imp;
     for (const radio of this.modeRadios || []) {
       radio.disabled = busy;
       radio.checked = radio.value === this.imp.mode;
     }
     const parts = [];
     if (error) parts.push(h("p", { role: "alert", class: "error", textContent: error }));
+    if (notice && !error) parts.push(h("p", { role: "status", class: "notice", textContent: notice }));
     if (busy) parts.push(h("p", { class: "muted", textContent: t("Loading...") }));
     if (preview) parts.push(...this.renderPreview(preview));
     if (result) parts.push(this.renderResult(result));
@@ -948,6 +1133,9 @@ const STYLE = `
   .toolbar input[type=search] { flex:1 1 16rem }
   .list { list-style:none; margin:8px 0; padding:0 }
   .row { display:flex; gap:12px; align-items:center; padding:10px 0; border-bottom:1px solid var(--divider-color, #888) }
+  .avatar { width:40px; height:40px; border-radius:50%; object-fit:cover; flex:none }
+  .photo { width:160px; height:160px; border-radius:8px; object-fit:cover; display:block }
+  .photo-field { display:flex; flex-direction:column; gap:6px; align-items:flex-start }
   .row .main { flex:1; display:flex; flex-direction:column; gap:4px; min-width:0; overflow-wrap:anywhere }
   .row .actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center }
   .spacer { display:inline-block; width:20px; flex:none }

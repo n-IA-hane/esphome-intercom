@@ -492,3 +492,208 @@ def test_in_flight_preview_cannot_restore_an_imported_file():
         for radio in page.get_by_role("radio").all():
             expect(radio).to_be_enabled()
         browser.close()
+
+
+# -- photos -------------------------------------------------------------------------------------
+
+
+def image_bytes(size, fmt="PNG", noise=False, color=(200, 80, 40)):
+    import io
+    import os
+
+    from PIL import Image
+
+    image = Image.frombytes("RGB", size, os.urandom(size[0] * size[1] * 3)) if noise else Image.new("RGB", size, color)
+    out = io.BytesIO()
+    image.save(out, format=fmt, quality=95)
+    return out.getvalue()
+
+
+def decoded_image(data):
+    import base64
+    import io
+
+    from PIL import Image
+
+    image = Image.open(io.BytesIO(base64.b64decode(data)))
+    image.load()
+    return image
+
+
+def vcard_photo_values(content):
+    """The base64 PHOTO values of an unfolded vCard text."""
+    unfolded = content.replace("\r\n ", "").replace("\r\n\t", "")
+    return [line.split(":", 1)[1] for line in unfolded.split("\r\n") if line.upper().startswith("PHOTO")]
+
+
+def with_photo(page, photo_url="/api/voip_stack/contact_photo/token/" + "a" * 40 + ".jpg"):
+    page.evaluate(
+        """(url) => { const {pizza, mom} = fixtures;
+            handlers.list = async () => ({items: [{...pizza, photo: 'a'.repeat(40), photo_url: url}, mom], total: 2});
+            handlers.set_photo = async (req) => ({contact: {...pizza, photo: req.data ? 'b'.repeat(40) : '',
+                                                            photo_url: req.data ? url : ''}}); }""",
+        photo_url,
+    )
+
+
+def test_list_shows_photo_thumbnail():
+    from playwright.sync_api import expect, sync_playwright
+
+    url = "/api/voip_stack/contact_photo/token/" + "a" * 40 + ".jpg"
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        with_photo(page, url)
+        mount(page)
+        rows = page.get_by_role("listitem")
+        expect(rows).to_have_count(2)
+        expect(rows.filter(has_text="Pizza").locator("img")).to_have_attribute("src", url)
+        expect(rows.filter(has_text="Mom").locator("img")).to_have_count(0)
+        browser.close()
+
+
+def test_editor_uploads_cropped_photo():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("() => { handlers.set_photo = async (req) => ({contact: {...fixtures.pizza, photo: 'b'.repeat(40)}}); }")
+        mount(page)
+        page.get_by_role("listitem").filter(has_text="Pizza").get_by_role("button", name="Edit").click()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_label("Choose photo").set_input_files(
+            files=[{"name": "face.png", "mimeType": "image/png", "buffer": image_bytes((800, 600))}])
+        expect(dialog.get_by_role("img", name="Photo preview")).to_be_visible()
+        dialog.get_by_label("Zoom").fill("2")
+        dialog.get_by_label("Horizontal position").fill("1")
+        assert calls(page, "set_photo") == []  # nothing is uploaded before Save
+        dialog.get_by_role("button", name="Save").click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/set_photo'))")
+        expect(dialog).to_have_count(0)
+        order = page.evaluate("requests.map(r => r.type.replace('voip_stack/contacts/', ''))")
+        assert order.index("save") < order.index("set_photo")
+        assert "photo" not in calls(page, "save")[0]["contact"]
+        request = calls(page, "set_photo")[0]
+        assert request["contact_id"] == "pizza"
+        photo = decoded_image(request["data"])
+        assert photo.format == "JPEG" and photo.width == photo.height <= 512
+        assert photo.width == 300  # zoom 2 on the 600 px short side, never scaled up
+        browser.close()
+
+
+def test_editor_photo_for_a_new_contact_uses_the_saved_id():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("""() => {
+            handlers.save = async (req) => ({contact: {...req.contact, id: 'new_one', source_id: 'manual'}});
+            handlers.set_photo = async (req) => ({contact: {...fixtures.pizza, id: req.contact_id}}); }""")
+        mount(page)
+        page.get_by_role("button", name="Add contact").click()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_label("Name", exact=True).fill("New One")
+        dialog.get_by_label("Number", exact=True).fill("+391000")
+        dialog.get_by_label("Choose photo").set_input_files(
+            files=[{"name": "face.jpg", "mimeType": "image/jpeg", "buffer": image_bytes((1600, 1600), "JPEG")}])
+        dialog.get_by_role("button", name="Save").click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/set_photo'))")
+        request = calls(page, "set_photo")[0]
+        assert request["contact_id"] == "new_one"
+        assert decoded_image(request["data"]).size == (512, 512)
+        browser.close()
+
+
+def test_editor_removes_photo_only_on_save():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        with_photo(page)
+        mount(page)
+        rows = page.get_by_role("listitem")
+        rows.filter(has_text="Pizza").get_by_role("button", name="Edit").click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog.get_by_role("img", name="Photo preview")).to_be_visible()
+        dialog.get_by_role("button", name="Remove photo").click()
+        expect(dialog.get_by_role("img", name="Photo preview")).to_have_count(0)
+        dialog.get_by_role("button", name="Cancel").click()
+        assert calls(page, "set_photo") == []
+
+        rows.filter(has_text="Pizza").get_by_role("button", name="Edit").click()
+        dialog.get_by_role("button", name="Remove photo").click()
+        dialog.get_by_role("button", name="Save").click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/set_photo'))")
+        assert calls(page, "set_photo") == [
+            {"type": "voip_stack/contacts/set_photo", "contact_id": "pizza", "data": None}]
+        browser.close()
+
+
+def test_editor_refuses_a_file_that_is_not_an_image():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        mount(page)
+        page.get_by_role("listitem").filter(has_text="Pizza").get_by_role("button", name="Edit").click()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_label("Choose photo").set_input_files(
+            files=[{"name": "notes.png", "mimeType": "image/png", "buffer": b"not an image"}])
+        expect(dialog.get_by_role("alert")).to_contain_text("could not be read as an image")
+        dialog.get_by_role("button", name="Save").click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/save'))")
+        assert calls(page, "set_photo") == []
+        browser.close()
+
+
+def test_import_keeps_shrunk_vcard_photo():
+    import base64
+
+    from playwright.sync_api import expect, sync_playwright
+
+    photo = base64.b64encode(image_bytes((2000, 2000), noise=True)).decode()
+    folded = "\r\n ".join(photo[i:i + 74] for i in range(0, len(photo), 74))
+    vcf = ("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Anna\r\nTEL:+391111\r\n"
+           f"PHOTO;ENCODING=b;TYPE=PNG:{folded}\r\nLOGO;ENCODING=b;TYPE=PNG:{photo[:400]}\r\nEND:VCARD\r\n"
+           "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Bruno\r\nTEL:+392222\r\n"
+           f"PHOTO:data:image/png;base64,{base64.b64encode(image_bytes((40, 80))).decode()}\r\n"
+           "END:VCARD\r\n")
+    assert len(vcf.encode()) > 3 * 1024 * 1024
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("(anna) => { handlers.import_preview = async () => ({contacts: [anna], duplicates: [], conflicts: [], errors: []}); }", anna())
+        mount(page)
+        page.get_by_role("tab", name="Import").click()
+        page.set_input_files("input[accept*='.vcf']",
+                             files=[{"name": "people.vcf", "mimeType": "text/vcard", "buffer": vcf.encode()}])
+        expect(page.get_by_role("table")).to_contain_text("Anna")
+        content = calls(page, "import_preview")[-1]["content"]
+        assert len(content.encode()) < 3 * 1024 * 1024
+        assert "LOGO" not in content and "image/png" not in content
+        photos = [decoded_image(value) for value in vcard_photo_values(content)]
+        assert [(p.format, p.size) for p in photos] == [("JPEG", (256, 256)), ("JPEG", (40, 40))]
+        assert all(len(line.encode()) <= 75 for line in content.split("\r\n"))
+        browser.close()
+
+
+def test_import_leaves_photos_out_when_the_file_stays_too_large():
+    import base64
+
+    from playwright.sync_api import expect, sync_playwright
+
+    cards = []
+    for index in range(80):
+        photo = base64.b64encode(image_bytes((300, 300), "JPEG", noise=True)).decode()
+        cards.append(f"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Person {index}\r\nTEL:+39{index:06d}\r\n"
+                     f"PHOTO;ENCODING=b;TYPE=JPEG:{photo}\r\nEND:VCARD\r\n")
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("(anna) => { handlers.import_preview = async () => ({contacts: [anna], duplicates: [], conflicts: [], errors: []}); }", anna())
+        mount(page)
+        page.get_by_role("tab", name="Import").click()
+        page.set_input_files("input[accept*='.vcf']",
+                             files=[{"name": "people.vcf", "mimeType": "text/vcard", "buffer": "".join(cards).encode()}])
+        expect(page.get_by_role("table")).to_contain_text("Anna")
+        expect(page.get_by_text("Photos are left out")).to_be_visible()
+        content = calls(page, "import_preview")[-1]["content"]
+        assert "PHOTO" not in content and content.count("BEGIN:VCARD") == 80
+        browser.close()
