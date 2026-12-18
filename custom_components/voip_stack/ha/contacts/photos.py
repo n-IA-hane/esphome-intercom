@@ -1,0 +1,169 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+"""Contact photos: one small square JPEG file per photo, apart from the contact store.
+
+A photo is re-encoded before it is kept, so what is stored and served is always a
+256x256 baseline JPEG without metadata. Its file name is its content id, which the
+contact references: the same picture is stored once, and a changed picture gets a
+new id (and URL), so clients can cache it forever.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection
+import hashlib
+import io
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import time
+
+from homeassistant.core import HomeAssistant
+from PIL import Image, ImageOps, UnidentifiedImageError
+
+from ...pbx.contacts.model import valid_photo_id
+from ...pbx.contacts.vcard import MAX_PHOTO_INPUT
+
+PHOTO_SIZE = 256
+PHOTO_QUALITY = 85
+# A larger picture is refused before it is decoded.
+MAX_PHOTO_PIXELS = 40_000_000
+# An unreferenced file younger than this survives a prune: an import preview
+# stores its photos before the admin commits the import.
+PRUNE_MIN_AGE = 3600.0
+_SUFFIX = ".jpg"
+
+
+def photo_id(jpeg: bytes) -> str:
+    """The content id of a stored photo: 20 bytes of SHA-256 as hex."""
+    return hashlib.sha256(jpeg).hexdigest()[:40]
+
+
+def normalize_photo(data: bytes) -> bytes:
+    """Any common image as a 256x256 JPEG, cropped square from the center.
+
+    Applies the EXIF orientation, flattens transparency onto white and drops all
+    metadata. Blocking: run it in the executor. Raises ``ValueError`` for data that
+    is empty, too large or not an image.
+    """
+    if not data or len(data) > MAX_PHOTO_INPUT:
+        raise ValueError("photo is empty or too large")
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            width, height = image.size
+            if width < 1 or height < 1 or width * height > MAX_PHOTO_PIXELS:
+                raise ValueError("photo has too many pixels")
+            image.seek(0)
+            upright = ImageOps.exif_transpose(image)
+            if upright.mode in ("RGBA", "LA") or (upright.mode == "P" and "transparency" in upright.info):
+                rgba = upright.convert("RGBA")
+                flat = Image.new("RGB", rgba.size, "white")
+                flat.paste(rgba, mask=rgba.getchannel("A"))
+                upright = flat
+            square = ImageOps.fit(
+                upright.convert("RGB"), (PHOTO_SIZE, PHOTO_SIZE), Image.Resampling.LANCZOS
+            )
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError, SyntaxError) as err:
+        raise ValueError("photo is not a readable image") from err
+    out = io.BytesIO()
+    square.save(out, format="JPEG", quality=PHOTO_QUALITY, optimize=True)
+    return out.getvalue()
+
+
+class PhotoStore:
+    """The photo folder of one config entry."""
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self._hass = hass
+        self.root = Path(hass.config.path(".storage", "voip_stack_contact_photos", entry_id))
+
+    def _path(self, pid: str) -> Path | None:
+        return self.root / f"{pid}{_SUFFIX}" if valid_photo_id(pid) else None
+
+    def has(self, pid: str) -> bool:
+        path = self._path(pid)
+        return path is not None and path.is_file()
+
+    # -- blocking helpers, run in the executor ---------------------------------------
+
+    def _write(self, data: bytes) -> str:
+        jpeg = normalize_photo(data)
+        pid = photo_id(jpeg)
+        path = self.root / f"{pid}{_SUFFIX}"
+        if path.is_file():
+            os.utime(path)  # A re-used photo counts as fresh for the prune grace period.
+            return pid
+        self.root.mkdir(parents=True, exist_ok=True)
+        handle, temp = tempfile.mkstemp(dir=self.root, prefix=".tmp-", suffix=_SUFFIX)
+        try:
+            with os.fdopen(handle, "wb") as out:
+                out.write(jpeg)
+            os.replace(temp, path)
+        except BaseException:
+            Path(temp).unlink(missing_ok=True)
+            raise
+        return pid
+
+    def _write_many(self, items: list[bytes]) -> list[str]:
+        out = []
+        for data in items:
+            try:
+                out.append(self._write(data))
+            except (ValueError, OSError):
+                out.append("")
+        return out
+
+    def _read(self, pid: str) -> bytes | None:
+        path = self._path(pid)
+        try:
+            return path.read_bytes() if path is not None else None
+        except OSError:
+            return None
+
+    def _prune(self, referenced: frozenset[str], min_age: float) -> int:
+        try:
+            entries = list(os.scandir(self.root))
+        except FileNotFoundError:
+            return 0
+        cutoff = time.time() - min_age
+        removed = 0
+        for item in entries:
+            name = item.name
+            pid = name[: -len(_SUFFIX)] if name.endswith(_SUFFIX) else ""
+            # A temp file left by a crash is swept with the same grace period.
+            temp = name.startswith(".tmp-")
+            if not temp and (not valid_photo_id(pid) or pid in referenced):
+                continue
+            try:
+                if item.stat().st_mtime < cutoff:
+                    Path(item.path).unlink(missing_ok=True)
+                    removed += not temp
+            except FileNotFoundError:
+                continue
+        return removed
+
+    # -- async API ----------------------------------------------------------------------
+
+    async def async_store(self, data: bytes) -> str:
+        """Normalize and keep one photo; its content id. ``ValueError`` for a bad image."""
+        return await self._hass.async_add_executor_job(self._write, data)
+
+    async def async_store_many(self, items: list[bytes]) -> list[str]:
+        """Keep several photos in one executor job; ``""`` for each one that failed."""
+        if not items:
+            return []
+        return await self._hass.async_add_executor_job(self._write_many, items)
+
+    async def async_read(self, pid: str) -> bytes | None:
+        return await self._hass.async_add_executor_job(self._read, pid)
+
+    async def async_prune(self, referenced: Collection[str], *, min_age: float = PRUNE_MIN_AGE) -> int:
+        """Delete photo files no contact references; the number removed."""
+        return await self._hass.async_add_executor_job(self._prune, frozenset(referenced), min_age)
+
+    async def async_remove_all(self) -> None:
+        await self._hass.async_add_executor_job(shutil.rmtree, self.root, True)

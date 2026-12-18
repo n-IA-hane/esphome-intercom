@@ -15,6 +15,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 import logging
+import re
+import secrets
 from typing import Any
 
 from homeassistant.helpers.storage import Store
@@ -30,6 +32,7 @@ _VALID = object()
 _SAVE_DELAY = 1.0
 _ESP_RESERVE_RANGE = range(0, 57)
 _OVERRIDE_VALUES = ("inherit", "share", "hide")
+_PHOTO_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +135,9 @@ class ContactStore:
             and reserve in _ESP_RESERVE_RANGE
         ):
             self._settings["esp_reserve"] = reserve
+        token = stored.get("photo_token")
+        if isinstance(token, str) and _PHOTO_TOKEN.fullmatch(token):
+            self._settings["photo_token"] = token
 
     def _require_loaded(self) -> None:
         if not self._loaded:
@@ -208,6 +214,23 @@ class ContactStore:
             home_region=region,
             esp_reserve=int(self._settings.get("esp_reserve", DEFAULT_ESP_RESERVE)),
         )
+
+    def photo_ids(self) -> set[str]:
+        """Every photo id a stored contact references, manual or synced."""
+        ids = {c.photo for c in self._manual.values() if c.photo}
+        for bucket in self._partitions.values():
+            ids.update(c.photo for c in bucket.values() if c.photo)
+        return ids
+
+    def photo_token(self) -> str:
+        """The secret in this entry's photo URLs, created and saved on first use."""
+        self._require_loaded()
+        token = self._settings.get("photo_token")
+        if token is None:
+            token = self._settings["photo_token"] = secrets.token_urlsafe(32)
+            # Not a book change: persist it, do not notify.
+            self._store.async_delay_save(self._snapshot, _SAVE_DELAY)
+        return token
 
     def sync_state(self, source_id: str) -> Mapping[str, str] | None:
         state = self._sync_state.get(source_id)
