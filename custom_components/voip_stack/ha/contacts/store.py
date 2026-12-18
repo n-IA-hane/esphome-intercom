@@ -232,6 +232,11 @@ class ContactStore:
             self._store.async_delay_save(self._snapshot, _SAVE_DELAY)
         return token
 
+    def matches_photo_token(self, token: str) -> bool:
+        """True when ``token`` is this entry's photo token. Never creates one."""
+        current = self._settings.get("photo_token")
+        return current is not None and secrets.compare_digest(current.encode(), str(token).encode())
+
     def sync_state(self, source_id: str) -> Mapping[str, str] | None:
         state = self._sync_state.get(source_id)
         return None if state is None else dict(state)

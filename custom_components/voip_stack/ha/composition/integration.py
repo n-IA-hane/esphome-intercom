@@ -234,6 +234,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     entry.runtime_data.contacts = contact_store
     # A reload must not lose a pending debounced write.
     entry.async_on_unload(contact_store.async_flush)
+    from ..contacts.photo_http import ContactPhotoView
+    from ..contacts.photos import PhotoStore
+
+    entry.runtime_data.contact_photos = PhotoStore(hass, entry.entry_id)
+    registration = registration_data(hass)
+    if not registration.contact_photo_view:
+        hass.http.register_view(ContactPhotoView())
+        registration.contact_photo_view = True
     # HA invokes these callbacks when setup fails too. Capture this instance
     # before any listener, task or socket can be acquired by later setup.
     _register_runtime_shutdown(hass, entry)
@@ -256,6 +264,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     await sync_manager.async_start()
     from ..contacts.runtime import async_attach_contacts
     async_attach_contacts(hass, entry, entry.runtime_data)
+    from ..contacts.photo_http import async_attach_photo_cleanup
+    entry.async_on_unload(async_attach_photo_cleanup(hass, entry, entry.runtime_data))
     from .queue.queue_manager import async_setup_queues
 
     await async_setup_queues(hass, entry)
@@ -510,6 +520,9 @@ async def async_remove_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) -
 
     contacts = getattr(runtime, "contacts", None) or ContactStore(hass, entry.entry_id)
     await contacts.async_remove()
+    from ..contacts.photos import PhotoStore
+
+    await PhotoStore(hass, entry.entry_id).async_remove_all()
     bucket = hass.data.get(DOMAIN)
     if not isinstance(bucket, dict):
         return
