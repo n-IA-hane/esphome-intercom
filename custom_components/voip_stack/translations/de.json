@@ -1850,7 +1850,7 @@
     },
     "default_trunk_missing": {
       "title": "Standardleitung für ausgehende SIP-Anrufe auswählen",
-      "description": "Es ist kein vorhandener Trunk als Standard ausgewählt. Unter VoIP Stack die gewünschte Leitung neu konfigurieren und \"Als Standard für ausgehende Anrufe verwenden\" aktivieren. Alternativ lässt sich eine Leitung in den Telefonoptionen oder in der Anrufaktion auswählen. Beim Löschen einer Leitung wird niemals automatisch ein anderer Anbieter ausgewählt."
+      "description": "Es ist kein vorhandener Trunk als Standard ausgewählt. Unter VoIP Stack die gewünschte Leitung neu konfigurieren und \"Standardverbindung für ausgehende Anrufe\" aktivieren. Alternativ lässt sich eine Leitung in den Telefonoptionen oder in der Anrufaktion auswählen. Beim Löschen einer Leitung wird niemals automatisch ein anderer Anbieter ausgewählt."
     },
     "duplicate_extensions": {
       "title": "Doppelte Nebenstellennummern",
