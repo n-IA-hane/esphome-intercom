@@ -101,8 +101,8 @@ it; the main integration's Reconfigure flow no longer contains provider settings
 
 The screenshot shows adding an additional line to an existing installation.
 Give the line a name, such as Home or Work, and choose **Register with the provider** if
-the provider requires account registration. **Use as the default outgoing
-trunk** is initially checked for the first trunk and is editable for every
+the provider requires account registration. **Default outgoing connection**
+is initially checked for the first trunk and is editable for every
 line. Unchecking the current default clears that selection; editing a different
 line unchecked leaves the selected default alone. Press **Next** to enter
 **Provider server**, **SIP username**, **SIP password** and **Incoming call

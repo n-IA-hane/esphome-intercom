@@ -1850,7 +1850,7 @@
     },
     "default_trunk_missing": {
       "title": "Vyberte výchozí odchozí SIP trunk",
-      "description": "Žádný existující trunk není vybrán jako výchozí. Otevřete VoIP Stack, upravte požadovaný trunk a zapněte \"Použít jako výchozí odchozí trunk\". Trunk můžete také vybrat v možnostech telefonu nebo v akci volání. Odstranění trunku nikdy bez upozornění nevybere jiného poskytovatele."
+      "description": "Žádný existující trunk není vybrán jako výchozí. Otevřete VoIP Stack, upravte požadovaný trunk a zapněte \"Výchozí připojení pro odchozí hovory\". Trunk můžete také vybrat v možnostech telefonu nebo v akci volání. Odstranění trunku nikdy bez upozornění nevybere jiného poskytovatele."
     },
     "duplicate_extensions": {
       "title": "Duplicitní telefonní klapky",

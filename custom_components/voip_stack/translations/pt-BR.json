@@ -1850,7 +1850,7 @@
     },
     "default_trunk_missing": {
       "title": "Escolha o tronco SIP padrão para chamadas de saída",
-      "description": "Nenhum tronco existente está selecionado como padrão. Abra o VoIP Stack, reconfigure a linha desejada e ative \"Usar como tronco padrão de saída\". Como alternativa, selecione uma linha nas opções do telefone ou na ação de chamada. Excluir uma linha nunca seleciona outro provedor automaticamente."
+      "description": "Nenhum tronco existente está selecionado como padrão. Abra o VoIP Stack, reconfigure a linha desejada e ative \"Conexão padrão de saída\". Como alternativa, selecione uma linha nas opções do telefone ou na ação de chamada. Excluir uma linha nunca seleciona outro provedor automaticamente."
     },
     "duplicate_extensions": {
       "title": "Ramais duplicados",

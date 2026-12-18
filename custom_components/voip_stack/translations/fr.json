@@ -1850,7 +1850,7 @@
     },
     "default_trunk_missing": {
       "title": "Choisissez le trunk SIP sortant par défaut",
-      "description": "Aucun trunk existant n'est sélectionné comme trunk par défaut. Ouvrez VoIP Stack, reconfigurez la ligne souhaitée et activez « Utiliser comme trunk sortant par défaut ». Vous pouvez aussi sélectionner une ligne dans les options du téléphone ou dans l'action d'appel. Supprimer une ligne ne sélectionne jamais silencieusement un autre fournisseur."
+      "description": "Aucun trunk existant n'est sélectionné comme trunk par défaut. Ouvrez VoIP Stack, reconfigurez la ligne souhaitée et activez « Connexion sortante par défaut ». Vous pouvez aussi sélectionner une ligne dans les options du téléphone ou dans l'action d'appel. Supprimer une ligne ne sélectionne jamais silencieusement un autre fournisseur."
     },
     "duplicate_extensions": {
       "title": "Extensions de téléphone en double",
