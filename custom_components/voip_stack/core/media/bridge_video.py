@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from .. import sdp
+from ..sdp_video import _h264_profile_level
+from .video_conversion import video_transcode_supported
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,12 +87,41 @@ def video_bridge_offer_formats(
             ),
         )
 
+    return _with_fallbacks(
+        source, (sdp.CONSTRAINED_BASELINE_H264_FORMAT, sdp.DEFAULT_VIDEO_FORMATS[3])
+    )
+
+
+def prefer_constrained_baseline(
+    formats: tuple[sdp.RtpVideoFormat, ...],
+) -> tuple[sdp.RtpVideoFormat, ...]:
+    """Keep the original payload available to receivers that accept Baseline."""
+    if len(formats) != 1:
+        return formats
+    source = formats[0]
+    if (
+        source.encoding != "H264"
+        or source.direction != "sendonly"
+        or source.packetization_mode != 1
+        or source.transport_profile != "RTP/AVP"
+    ):
+        return formats
+    profile = _h264_profile_level(source.profile_level_id)
+    candidate = sdp.CONSTRAINED_BASELINE_H264_FORMAT
+    if not profile or profile[0] != "baseline" or not video_transcode_supported(source, candidate):
+        return formats
+
+    # Some receivers select the first mode-1 payload before checking the
+    # subprofile. Give the converted stream its own PT ahead of the original.
+    original, converted = _with_fallbacks(source, (candidate,))
+    return converted, original
+
+
+def _with_fallbacks(
+    source: sdp.RtpVideoFormat, candidates: tuple[sdp.RtpVideoFormat, ...]
+) -> tuple[sdp.RtpVideoFormat, ...]:
     formats = [source]
     used_payloads = {int(source.payload_type)}
-    candidates = (
-        sdp.CONSTRAINED_BASELINE_H264_FORMAT,
-        sdp.DEFAULT_VIDEO_FORMATS[3],
-    )
     for candidate in candidates:
         if candidate.encoding == source.encoding and (
             candidate.encoding != "H264"
