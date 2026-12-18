@@ -75,3 +75,16 @@ def test_dialable_plus_only_leading():
 def test_caller_keys_rejects_letters():
     assert caller_keys(" 1-800-FLOWERS", "US") == ()
     assert caller_keys("Restricted", "LB") == () and caller_keys("UNAVAILABLE", "LB") == ()
+
+
+def test_photo_round_trips_and_rejects_bad_ids():
+    photo = "a" * 40
+    c = Contact(id="a", source_id="s", name="x", photo=photo)
+    assert c.to_dict()["photo"] == photo
+    assert Contact.from_dict(c.to_dict()) == c
+    raw = c.to_dict()
+    for bad in ("../x", "A" * 40, "a" * 39, "g" * 40, 7):
+        raw["photo"] = bad
+        assert Contact.from_dict(raw).photo == ""
+    del raw["photo"]
+    assert Contact.from_dict(raw).photo == ""

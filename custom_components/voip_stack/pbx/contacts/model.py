@@ -9,12 +9,20 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+import re
 from typing import Any, Literal
 
 MANUAL_SOURCE = "manual"
 
 ShareOverride = Literal["inherit", "share", "hide"]
 ShareMode = Literal["caller_id_only", "all", "categories"]
+
+_PHOTO_ID = re.compile(r"[0-9a-f]{40}")
+
+
+def valid_photo_id(value: Any) -> bool:
+    """True for a stored photo's content id: 40 lowercase hex characters."""
+    return isinstance(value, str) and _PHOTO_ID.fullmatch(value) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +47,8 @@ class Contact:
     enabled: bool = True
     remote_uid: str = ""
     remote_etag: str = ""
+    # Content id of the contact's stored photo, or "" for none.
+    photo: str = ""
 
     def display_name(self) -> str:
         if self.name:
@@ -78,6 +88,7 @@ class Contact:
             "enabled": self.enabled,
             "remote_uid": self.remote_uid,
             "remote_etag": self.remote_etag,
+            "photo": self.photo,
         }
 
     @classmethod
@@ -103,4 +114,5 @@ class Contact:
             enabled=bool(raw.get("enabled", True)),
             remote_uid=str(raw.get("remote_uid", "")),
             remote_etag=str(raw.get("remote_etag", "")),
+            photo=raw["photo"] if valid_photo_id(raw.get("photo")) else "",
         )
