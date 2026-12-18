@@ -220,16 +220,14 @@ during music playback when available.
 <details>
 <summary>Preview Raven and n-IA-hane</summary>
 
-**Raven at rest** The seven-second idle animation shows Raven with a black rose.
-Here is a frame captured on a Spotpear Ball V2 running this release.
+**Raven at rest** Raven lifts a black rose in her steel hand and blows it into dust.
+The animation lasts seven seconds.
 
-![Raven holding a black rose above the clock and status icons](../docs/images/spotpear-raven-rose.jpg)
+![Raven holding a black rose on the round Spotpear Ball V2 display](../docs/images/spotpear-raven-rose.jpg)
 
-The following clips show the earlier animation.
+[Watch the MP4](../docs/images/raven-idle.mp4)
 
-[Watch the earlier MP4](../docs/images/raven-idle.mp4)
-
-![Earlier Raven idle animation](../docs/images/raven-idle.gif)
+![Raven lifting the black rose with her mechanical hand](../docs/images/raven-idle.gif)
 
 **Spotpear Ball V2 between animations**
 
