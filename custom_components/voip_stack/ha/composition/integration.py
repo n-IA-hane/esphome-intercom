@@ -254,7 +254,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     entry.async_on_unload(coordinator.close)
     from ..contacts.sync import SourceSyncManager, address_book_signature, default_adapter_for
 
-    sync_manager = SourceSyncManager(hass, entry, contact_store, default_adapter_for(hass))
+    sync_manager = SourceSyncManager(hass, entry, contact_store, default_adapter_for(hass),
+                                     photos=entry.runtime_data.contact_photos)
     entry.runtime_data.contact_sync = sync_manager
     entry.runtime_data.entry_address_book_signature = address_book_signature(entry)
     # Registered after the store flush: unload runs these last-in first-out, so

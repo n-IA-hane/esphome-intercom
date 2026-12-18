@@ -28,7 +28,8 @@ from homeassistant.util import dt as dt_util
 from ...drivers.contacts.carddav import CardDavAdapter
 from ...pbx.contacts.model import MANUAL_SOURCE
 from ...pbx.contacts.source import ContactSourceAdapter, SourceError
-from ...pbx.contacts.vcard import cards_to_contacts
+from ...pbx.contacts.vcard import ParsedCard, cards_to_contacts
+from .photos import PhotoStore
 from .runtime import ADDRESS_BOOK_SUBENTRY
 from .store import ContactStore
 
@@ -149,11 +150,14 @@ class SourceSyncManager:
         entry,
         store: ContactStore,
         adapter_for: Callable[[Any], ContactSourceAdapter],
+        *,
+        photos: PhotoStore | None = None,
     ) -> None:
         self._hass = hass
         self._entry = entry
         self._store = store
         self._adapter_for = adapter_for
+        self._photos = photos
         self._sources: dict[str, _Source] = {}
         self._stopped = False
 
@@ -322,12 +326,14 @@ class SourceSyncManager:
             adapter = self._adapter_for(subentry)
             async with asyncio.timeout(SYNC_TIMEOUT):
                 result = await adapter.async_fetch(self._store.sync_state(sid))
+            photo_for = await self._store_photos(sid, result.upserts)
             # A removed, disabled or edited source must not be resurrected.
             if self._current(source) is None:
                 _LOGGER.debug("Discarding a sync result for a source that changed meanwhile")
                 return
             contacts = cards_to_contacts(
-                result.upserts, source_id=sid, region=self._store.settings().home_region
+                result.upserts, source_id=sid, region=self._store.settings().home_region,
+                photo_for=photo_for,
             )
             if result.full:
                 self._store.replace_partition(sid, contacts)
@@ -349,6 +355,34 @@ class SourceSyncManager:
         finally:
             if source.state == "syncing":
                 source.state = "idle"
+
+    async def _store_photos(
+        self, source_id: str, cards: tuple[ParsedCard, ...]
+    ) -> Callable[[ParsedCard], str] | None:
+        """Keep the photos of changed cards; an unchanged card keeps its stored photo.
+
+        A card is unchanged when its etag matches the stored contact's and that
+        contact's photo file is still there. A photo that fails to decode leaves
+        its contact without a photo; it never fails the sync.
+        """
+        if self._photos is None:
+            return None
+        cards = tuple(card for card in cards if card.photo and not card.is_group)
+        if not cards:
+            return None
+        stored = {c.remote_uid: c for c in self._store.contacts(source_id)}
+        kept = {
+            id(card): stored[card.uid].photo
+            for card in cards
+            if card.etag and card.uid in stored and stored[card.uid].remote_etag == card.etag
+            and stored[card.uid].photo
+        }
+        present = await self._photos.async_existing(set(kept.values())) if kept else set()
+        found = {key: pid for key, pid in kept.items() if pid in present}
+        todo = [card for card in cards if id(card) not in found]
+        for card, pid in zip(todo, await self._photos.async_store_many([c.photo for c in todo]), strict=True):
+            found[id(card)] = pid
+        return lambda card: found.get(id(card), "")
 
     def _failed(self, source: _Source, err: BaseException) -> None:
         source.state = "error"

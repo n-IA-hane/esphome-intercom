@@ -66,22 +66,25 @@ def data(**fields):
 
 
 @pytest.fixture
-async def plain_env(hass):
+async def plain_env(hass, tmp_path):
     """The manager with real time: for tests that depend on asyncio timeouts."""
+    from custom_components.voip_stack.ha.contacts.photos import PhotoStore
     from custom_components.voip_stack.ha.contacts.store import ContactStore
     from custom_components.voip_stack.ha.contacts.sync import SourceSyncManager
 
+    hass.config.config_dir = str(tmp_path)
     entry = MockConfigEntry(domain="voip_stack", data={})
     entry.add_to_hass(hass)
     store = ContactStore(hass, entry.entry_id)
     await store.async_load()
     store.update_settings(home_region="LB")
     adapters = {}
-    manager = SourceSyncManager(hass, entry, store, lambda subentry: adapters[subentry.subentry_id])
+    photos = PhotoStore(hass, entry.entry_id)
+    manager = SourceSyncManager(hass, entry, store, lambda subentry: adapters[subentry.subentry_id], photos=photos)
     notified = []
     store.subscribe(lambda: notified.append(1))
     ctx = SimpleNamespace(hass=hass, entry=entry, store=store, adapters=adapters, manager=manager,
-                          notified=notified, freezer=None)
+                          notified=notified, freezer=None, photos=photos)
 
     def add(name="ab", *script, **fields):
         row = ConfigSubentry(subentry_type="address_book", title=name,
@@ -118,6 +121,70 @@ async def test_sync_full_then_delta(hass, env):
     assert env.store.sync_state(sid) == {"ctag": "2"}
     # The adapter is handed the persisted state of the previous sync.
     assert env.adapters[sid].states == [None, {"ctag": "1"}]
+
+
+def png(color="red"):
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (48, 48), color).save(out, format="PNG")
+    return out.getvalue()
+
+
+def photo_card(uid, photo, etag="e"):
+    from dataclasses import replace
+
+    return replace(card(uid), photo=photo, etag=etag)
+
+
+async def test_sync_stores_card_photos(hass, env):
+    sid = env.add("ab", full(photo_card("u1", png()), card("u2")))
+    await env.manager.async_reconcile()
+    await env.manager.async_sync_now(sid)
+    photos = {c.remote_uid: c.photo for c in env.store.contacts(sid)}
+    assert photos["u2"] == "" and env.photos.has(photos["u1"])
+
+
+async def test_sync_reuses_photo_for_an_unchanged_etag(hass, env, monkeypatch):
+    from custom_components.voip_stack.ha.contacts import photos as photo_module
+
+    calls = []
+    original = photo_module.normalize_photo
+
+    def counting(data):
+        calls.append(len(data))
+        return original(data)
+
+    monkeypatch.setattr(photo_module, "normalize_photo", counting)
+    sid = env.add("ab", full(photo_card("u1", png())), full(photo_card("u1", png())),
+                  full(photo_card("u1", png("blue"), etag="f")))
+    await env.manager.async_reconcile()
+    await env.manager.async_sync_now(sid)
+    first = env.store.contacts(sid)[0].photo
+    await env.manager.async_sync_now(sid)
+    assert len(calls) == 1 and env.store.contacts(sid)[0].photo == first
+    await env.manager.async_sync_now(sid)
+    assert len(calls) == 2 and env.store.contacts(sid)[0].photo not in ("", first)
+
+
+async def test_sync_restores_a_missing_photo_file(hass, env):
+    sid = env.add("ab", full(photo_card("u1", png())), full(photo_card("u1", png())))
+    await env.manager.async_reconcile()
+    await env.manager.async_sync_now(sid)
+    pid = env.store.contacts(sid)[0].photo
+    (env.photos.root / f"{pid}.jpg").unlink()
+    await env.manager.async_sync_now(sid)
+    assert env.store.contacts(sid)[0].photo == pid and env.photos.has(pid)
+
+
+async def test_sync_with_a_broken_photo_keeps_the_contact(hass, env):
+    sid = env.add("ab", full(photo_card("u1", b"not an image"), card("u2")))
+    await env.manager.async_reconcile()
+    status = await env.manager.async_sync_now(sid)
+    assert status.state == "idle"
+    assert {c.remote_uid: c.photo for c in env.store.contacts(sid)} == {"u1": "", "u2": ""}
 
 
 async def test_sync_stores_numbers_in_the_home_region(hass, env):
