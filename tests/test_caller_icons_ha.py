@@ -48,3 +48,49 @@ async def test_caller_person_only_reaches_a_registered_screen(queue_lab, monkeyp
         await caller.terminate()
     await wait_until(lambda: not lab.calls.sessions)
     assert_call_resources_released(lab)
+
+
+async def test_browser_account_publishes_its_person_to_the_selected_screen(
+    queue_lab, hass_admin_user, monkeypatch
+):
+    """The dashboard source is an admitted SIP account, even without an incoming INVITE."""
+    from homeassistant.config_entries import ConfigSubentry
+
+    from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+
+    from .native_document_test_inputs import begin_call, drain_tasks, register_documents
+
+    lab = queue_lab
+    await prepare_paging(lab)
+    picture = "http://pbx.example:8123/api/voip_stack/contact_photo/" + "A" * 43 + "/" + "f" * 40 + ".jpg"
+    caller = PhoneEndpoint(endpoint_id="sip:living", name="Living room", username="living",
+        device_id="living-device", kind=EndpointKind.SIP_ACCOUNT, availability="available",
+        capabilities=frozenset({"audio", "video"}))
+    lab.runtime.endpoints.register(caller)
+    entry = lab.hass.config_entries.async_entries("voip_stack")[0]
+    lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(subentry_type="phone", title=caller.name,
+        unique_id="phone:" + caller.endpoint_id, data={"name": caller.name, "kind": caller.kind.value,
+        "username": caller.username, "ha_bindings": [{"source": "migration", "reference": "legacy_ha_phone:living"}]}))
+    bindings = lab.runtime.ha_bindings = HaCardBindings(lab.hass, entry, lab.runtime, lambda _changed: None)
+    await bindings.async_start()
+    tasks = []
+    try:
+        monkeypatch.setattr(photo_http, "person_photo_url",
+            lambda hass, source: picture if source == caller.endpoint_id else "")
+        await register_shared_phone(lab, 0, network=True, user_agent="ESPHome-VoIP-Stack Call-Info-Icon/1")
+        row = next(item for item in sip_registrar(lab.hass).registered_roster_entries() if item.id == "bedroom0")
+        lab.roster[next(i for i, current in enumerate(lab.roster) if current.id == row.id)] = row
+        lab.runtime.directory.replace(lab.roster)
+        context = await register_documents(lab, (caller,), hass_admin_user, ("living-card",))
+        session, _, command = await begin_call(lab, caller, "bedroom0", "living-card", context, tasks)
+        await command
+        await asyncio.wait_for(lab.phones[0].invited.wait(), 2)
+        assert lab.phones[0].invites[0].header("Call-Info") == f"<{picture}>;purpose=icon"
+        await lab.hass.services.async_call("voip_stack", "hangup", {
+            "device_id": caller.device_id, "call_id": session.call_id}, blocking=True, context=context)
+        await asyncio.wait_for(session.terminated.wait(), 2)
+        assert_call_resources_released(lab)
+    finally:
+        await bindings.async_close()
+        await drain_tasks(tasks)

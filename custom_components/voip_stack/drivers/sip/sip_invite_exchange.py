@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Self
 
 from ...core import sdp, sip
+from ...core.sip_invite_size import compact_invite
 from ...core.sip_transport import SIP_UDP_SAFE_REQUEST_BYTES, udp_fallback_allowed_before_send
 
 
@@ -83,6 +84,7 @@ class InviteExchange:
                     ("Call-Info", f"<{local_uri}>;answer-after=0"),
                     ("Alert-Info", "<http://127.0.0.1>;info=alert-autoanswer;delay=0"),
                 ])
+        authorization_headers = tuple(authorization_headers)
         headers.extend(authorization_headers)
         if (caller_icon and len(caller_icon) <= 512 and caller_icon.startswith(("http://", "https://"))
                 and caller_icon.isascii() and all(32 < ord(c) < 127 and c not in '<>"' for c in caller_icon)):
@@ -92,6 +94,12 @@ class InviteExchange:
                 [*headers, ("Call-Info", f"<{caller_icon}>;purpose=icon")], body)
             if transport.upper() != "UDP" or len(decorated) <= SIP_UDP_SAFE_REQUEST_BYTES:
                 return decorated
+            # A local audio/video offer may already fill most of the packet.
+            # Keep all negotiated formats. Never rewrite a signed body here.
+            compact = compact_invite(decorated)
+            if (len(compact.request) <= SIP_UDP_SAFE_REQUEST_BYTES
+                    and (not authorization_headers or compact.body == body)):
+                return compact.request
         return sip.build_request("INVITE", routing.request_uri, headers, body)
 
     def next_hop(self, outbound_proxy: str, *, transport: str = "") -> sip.SipUri:

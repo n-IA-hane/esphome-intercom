@@ -316,3 +316,15 @@ def test_registered_icon_preserves_automatic_answer_and_complete_media_offer():
     assert _request(body=full, icon=url) == _request(body=full)
     assert header in _request(body=full, icon=url, transport="TCP")
     assert _request(icon=url + "\r\nX-Header: extra") == _request()
+
+
+def test_registered_portrait_fits_udp_after_equivalent_audio_video_compaction():
+    icon = "http://pbx.example:8123/api/voip_stack/contact_photo/" + "A" * 43 + "/" + "f" * 40 + ".jpg"
+    original = _request(body=MULTIMEDIA_SDP)
+    decorated = _request(body=MULTIMEDIA_SDP, icon=icon)
+    assert len(decorated) <= 1300
+    sent = sip.parse_message(decorated)
+    assert sent.header("Call-Info") == f"<{icon}>;purpose=icon"
+    assert _media_contract(sent.body) == _media_contract(MULTIMEDIA_SDP)
+    for header in ("From", "To", "Contact", "Via", "Call-ID", "CSeq"):
+        assert sent.header(header) == sip.parse_message(original).header(header)

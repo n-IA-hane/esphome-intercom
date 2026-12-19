@@ -47,8 +47,10 @@ With `caller_images`, choose **Photo from person** on the calling SIP
 account. The receiving phone advertises support for caller images when
 it registers. VoIP Stack adds a
 [Call-Info icon](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.9)
-to the incoming call for that screen. The icon is optional. If it would push
-a UDP invitation over 1,300 bytes, the call proceeds without the icon.
+to the incoming call for that screen. When the packet would exceed 1,300 bytes,
+VoIP Stack first uses compact SIP headers and equivalent SDP defaults. This
+keeps the offered codecs and video formats. If the UDP request still exceeds
+that limit, the call proceeds without the picture.
 
 <img src="images/esp-caller-portrait.jpg" width="300" alt="An incoming call from Raven on a Waveshare S3 round display">
 
