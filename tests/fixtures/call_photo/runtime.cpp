@@ -55,6 +55,7 @@ struct WorkerComponent {
   TestStream stream_;
   std::atomic<uint32_t> generation_{1};
   std::atomic<bool> shutdown_{false};
+  bool loop_enabled{false};
   virtual void setup() = 0;
   virtual float get_setup_priority() const = 0;
   virtual void loop() = 0;
@@ -62,8 +63,8 @@ struct WorkerComponent {
   bool setup_worker_(const char *) { return true; }
   void wake_worker_() {}
   void notify_main_() {}
-  void enable_loop() {}
-  void disable_loop() {}
+  void enable_loop() { loop_enabled = true; }
+  void disable_loop() { loop_enabled = false; }
   void lock_() {}
   void unlock_() {}
   bool is_failed() const { return false; }
@@ -187,6 +188,23 @@ std::string jpeg(char marker) {
   return std::string("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n\xff\xd8") + marker + "\xff\xd9";
 }
 
+// Exercise the exact request() used by both YAML video hooks, including the scheduled loop pass.
+void video_cycle(View &view, voip_stack::VoipStack &phone) {
+  const int before = view.stream_.connections;
+  phone.video = true;
+  view.request();
+  assert(view.loop_enabled);
+  view.loop();
+  assert(!view.loop_enabled && !shown && !bytes_live);
+  view.receive(jpeg('V'));
+  assert(view.stream_.connections == before);
+  phone.video = false;
+  view.request();
+  assert(view.loop_enabled);
+  view.loop();
+  assert(!view.loop_enabled && !shown && !bytes_live);
+}
+
 int main() {
   const std::string origin = "http://pbx.example:8123";
   call_photo::Request request;
@@ -240,11 +258,7 @@ int main() {
   view.loop();
   assert(!shown && !bytes_live);
   view.receive(jpeg('C'));
-  phone.video = true;  // A late worker completion must never cover the video.
-  view.loop();
-  assert(!shown && !bytes_live);
-  phone.video = false;
-  view.loop();
+  video_cycle(view, phone);  // A late worker completion must never cover the video.
   view.receive(jpeg('D'));
   view.loop();
   assert(shown && pixel == 'D');
@@ -337,11 +351,12 @@ int main() {
   view.receive(jpeg('R'));
   view.loop();
   assert(shown && pixel == 'R');
-  phone.video = true;
+  video_cycle(view, phone);  // A visible background is retired until video ends.
+  assert(status.color == 0x0000ff);
+  view.receive(jpeg('B'));
   view.loop();
-  assert(!shown && !bytes_live);
-  phone.video = false;
-  view.loop();
+  assert(shown && pixel == 'B' && status.color == 0xd9f3ff);
+  video_cycle(view, phone);
   view.receive(jpeg('U'));
   phone.url.clear();
   phone.peer = nullptr;

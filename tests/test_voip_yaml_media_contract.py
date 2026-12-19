@@ -450,6 +450,21 @@ def test_p4_full_jpeg_framerate_override_reaches_camera_and_media_owners(tmp_pat
     assert resolved['esp_video_camera']['buffer_count'] == 2
 
 
+def _assert_ws3_video_hooks(resolved, *, images: bool) -> None:
+    """Keep the MWW policy first. Only a compiled image view needs to recheck the video state."""
+    assert ('call_photo' in resolved) is images
+    refresh = [{'lambda': 'id(caller_photo).request();'}] if images else []
+    assert resolved['voip_stack']['on_video_start'] == [
+        {'script.execute': 'suspend_mww_for_video'}, *refresh,
+    ]
+    assert resolved['voip_stack']['on_video_end'] == [
+        {'script.execute': 'resume_mww_after_video'}, *refresh,
+    ]
+    renderer = resolved['esp_video_renderer']
+    assert renderer['on_first_frame'] == [{'script.execute': 'draw_display'}]
+    assert renderer['on_video_ended'] == [{'script.execute': 'draw_display'}]
+
+
 @pytest.mark.parametrize('entrypoint', [
     'waveshare-s3-touch-lcd-1.85c-box-v2-full.yaml',
     'waveshare-s3-touch-lcd-1.85c-box-v2-full-afe.yaml',
@@ -481,10 +496,24 @@ def test_ws3_full_public_profile_includes_qualified_jpeg_receive(tmp_path, entry
     assert (int(video['width']), int(video['height']), int(video['framerate'])) == (240, 240, expected_rate)
     assert by_id(resolved['lvgl']['pages'], 'call_video_page')
     assert by_id(resolved['lvgl']['pages'], 'call_video_surface')
-    assert resolved['voip_stack']['on_video_start'] == [{'script.execute': 'suspend_mww_for_video'}]
-    assert resolved['voip_stack']['on_video_end'] == [{'script.execute': 'resume_mww_after_video'}]
+    assert resolved['voip_stack']['caller_images'] is True
+    _assert_ws3_video_hooks(resolved, images=True)
     assert any('micro_wake_word.stop' in action
                for action in by_id(resolved['script'], 'suspend_mww_for_video')['then'])
+
+
+@pytest.mark.parametrize('sources,images', [
+    ((), False),
+    (('directory',), False),
+    (('contact_photos',), False),  # No directory to supply these photos.
+    (('caller_images',), True),
+    (('directory', 'contact_photos'), True),
+    (('directory', 'contact_photos', 'caller_images'), True),
+])
+def test_ws3_video_hooks_follow_the_selected_image_sources(sources, images) -> None:
+    resolved = profile('full-experience/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-full-afe.yaml',
+                       firmware_features=('voice', 'wake_word', 'voip', 'display', *sources))
+    _assert_ws3_video_hooks(resolved, images=images)
 
 
 @pytest.mark.parametrize('without', ['display', 'voip'])
@@ -504,6 +533,7 @@ def test_ws3_public_profile_omits_jpeg_receiver_without_both_features(tmp_path, 
     resolved_path.write_text(expanded.stdout)
     resolved = yaml_util.load_yaml(resolved_path)
     assert 'esp_video_renderer' not in resolved
+    assert 'call_photo' not in resolved
     assert 'video' not in resolved.get('voip_stack', {})
     providers = {name for provider in resolved['external_components'] for name in provider['components']}
     assert 'esp_video_renderer' not in providers
