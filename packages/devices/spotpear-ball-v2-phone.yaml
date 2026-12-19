@@ -31,6 +31,7 @@ substitutions:
   - speaker.stop: ringtone_speaker_mix
   firmware_phone_has_ringtone: true
   firmware_phone_has_display: true
+  firmware_processing_modes: ${ _phone.select[0].options }
   firmware_phone_has_status_led: ${ 'status_led' in firmware_features }
   firmware_phone_redraw:
   - script.execute: draw_display

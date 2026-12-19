@@ -6,12 +6,16 @@
 # Device wiring and consumer parameters. Shared feature modules own lifecycle and controls.
 defaults:
   aec_mode_options: ${ aec_mode_options | default(["sr_low_cost", "sr_high_perf"]) }
-  firmware_processing_modes: ${aec_mode_options}
   _v1_diagnostics: !include '../diagnostics/native.yaml'
 substitutions:
   _fw_battery_saver: ${ 'battery_saver' in firmware_features and 'display' in firmware_features }
   _battery_saver_enabled: ${ 'id(battery_saver).state' if _fw_battery_saver else 'false' }
   firmware_lvgl: true
+  firmware_processing_modes: ${aec_mode_options}
+  settings_aec_switch_id: aec_switch
+  settings_processing_mode_id: aec_mode_select
+  settings_microphone_gain_id: ${ 'mic_gain' if 'voice' not in firmware_features else '' }
+  settings_voip_gain_id: ${ 'voip_tx_gain' if 'voip' in firmware_features and (voip_tx_gain_enabled | default('voice' in firmware_features) | string | lower) == 'true' else '' }
   firmware_primary_button_id: main_button
   firmware_display_package: ../features/presentation/devices/waveshare-s3-box-v1-aec.yaml
   firmware_voice_binding:

@@ -291,6 +291,9 @@ to ring with it. Leave the ESPHome device in Home Assistant.
 The ESP uses its existing managed line. VoIP Stack will not recreate a
 deleted automatic account. To keep two extensions on the same ESP, leave
 the first one assigned and [add a manual SIP account](ESP_REGISTRATION.md#configuring-a-manual-account).
+On a phone with a display, open **Options > SIP accounts** to
+[check each line](ESP_REGISTRATION.md#check-each-line-on-the-screen).
+For auto answer or Do not disturb, open **Options > VoIP**.
 If your ESP is missing from the list, check [managed registration](ESP_REGISTRATION.md#choose-a-sip-account).
 
 ### Register a SIP client or IP phone

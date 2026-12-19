@@ -60,6 +60,22 @@ while the account is disabled receives its credentials when you enable it.
 If you unlink an offline phone instead, Home Assistant clears its managed line
 when the phone reconnects.
 
+### Check each line on the screen
+
+Open **Options > SIP accounts** on a phone with the
+[shared Options menu](../packages/README.md#on-device-options).
+Each entry shows the SIP username, the line ID in parentheses and its current
+registration. For example, **Test (ha)** can be **Connected** while
+**Daniele (office)** is **Disconnected**. Calls to Test can still ring
+this phone.
+
+<img src="images/esp-sip-accounts.png" width="300" alt="The SIP accounts section on a round display, with Test connected and Daniele disconnected">
+
+**Connecting** and **Disconnecting** appear while the phone registers or
+signs out. If a renewal fails, the line stays connected until its existing
+registration expires. Keep the section open to see changes. To edit an
+account, use Home Assistant or the manual account settings below.
+
 ### Show a caller photo on an ESP screen
 
 When the phone rings, the caller's picture appears behind the name and

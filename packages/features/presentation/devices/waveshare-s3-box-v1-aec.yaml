@@ -3,7 +3,13 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-# Round presentation with shared content hooks and board-specific rendering.
+# The first-generation display opens Options from the call list, or from
+# Assist directly when the phone is omitted. There is no standalone dialer.
+substitutions:
+  _settings_afe: false
+  _round_navigation_up: []
+  _round_navigation_down:
+    - script.execute: settings_close
 wifi:
   on_connect:
   - script.execute: draw_display
@@ -102,7 +108,7 @@ lvgl:
     _v1_page_replying_page + _v1_page_error_page + _v1_page_muted_page + (_v1_page_timer_finished_page if _fw_timers
     else []) + _v1_page_no_ha_page + _v1_page_no_wifi_page + (_v1_page_call_idle_page if _fw_voip else []) + (_v1_page_call_ringing_in_page
     if _fw_voip else []) + (_v1_page_call_ringing_out_page if _fw_voip else []) + (_v1_page_call_in_call_page if
-    _fw_voip else []) + (_v1_page_call_ended_page if _fw_voip else []) + _v1_page_settings_continuous_page }
+    _fw_voip else []) + (_v1_page_call_ended_page if _fw_voip else []) + _settings_page }
 globals:
 - id: voice_assistant_phase
   type: int
@@ -325,21 +331,9 @@ interval:
   then:
   - script.execute: update_idle_labels
 defaults:
-  _call_images: !include ../caller_image_sources.yaml
-  _v1_has_images: ${ _call_images.sip or _call_images.ldap }
-  _v1_caller_images: !include
-    file: ../settings/v1_caller_images.yaml
-    vars:
-      row_y: 666
-  _legacy_saver: !include
-    file: ../settings/legacy_battery_saver.yaml
-    vars:
-      row_align: TOP_MID
-      row_y: 617
   _v1_phone: !include '../../voip/presentation/waveshare-s3-box-v1-aec.yaml'
   _v1_timers: !include '../../timers/presentation/waveshare-s3-box-v1-aec.yaml'
   _v1_artwork: !include '../../../media_player/sendspin_artwork.yaml'
-  _v1_settings_voice: !include '../../../lvgl/lvgl_settings_sync_va.yaml'
   _v1_player:
     media_player:
     - id: !extend 'speaker_media_player'
@@ -402,7 +396,7 @@ defaults:
   _v1_page_idle_page:
   - id: idle_page
     bg_color: 0
-    on_swipe_up: ${ _v1_gesture_52 if _fw_voip else [] }
+    on_swipe_up: ${_v1_assist_swipe_up}
     widgets:
     - clip_player:
         id: idle_anim
@@ -418,7 +412,7 @@ defaults:
   _v1_page_listening_page:
   - id: listening_page
     bg_color: 16777215
-    on_swipe_up: ${ _v1_gesture_53 if _fw_voip else [] }
+    on_swipe_up: ${_v1_assist_swipe_up}
     widgets:
     - clip_player:
         id: listening_player
@@ -431,7 +425,7 @@ defaults:
   _v1_page_thinking_page:
   - id: thinking_page
     bg_color: 16777215
-    on_swipe_up: ${ _v1_gesture_54 if _fw_voip else [] }
+    on_swipe_up: ${_v1_assist_swipe_up}
     widgets:
     - clip_player:
         id: thinking_player
@@ -545,7 +539,7 @@ defaults:
   - id: replying_page
     bg_color: 0
     scrollbar_mode: 'off'
-    on_swipe_up: ${ _v1_gesture_55 if _fw_voip else [] }
+    on_swipe_up: ${_v1_assist_swipe_up}
     widgets:
     - clip_player:
         id: mood_bg
@@ -666,7 +660,7 @@ defaults:
   _v1_page_error_page:
   - id: error_page
     bg_color: 0
-    on_swipe_up: ${ _v1_gesture_56 if _fw_voip else [] }
+    on_swipe_up: ${_v1_assist_swipe_up}
     widgets:
     - clip_player:
         id: error_player
@@ -679,7 +673,7 @@ defaults:
   _v1_page_muted_page:
   - id: muted_page
     bg_color: 0
-    on_swipe_up: ${ _v1_gesture_57 if _fw_voip else [] }
+    on_swipe_up: ${_v1_assist_swipe_up}
   _v1_page_timer_finished_page:
   - id: timer_finished_page
     bg_color: 0
@@ -954,23 +948,6 @@ defaults:
         text_align: CENTER
         long_mode: SCROLL
         width: ${call_ended_reason_text_width}
-  _v1_page_settings_continuous_page:
-  - id: settings_continuous_page
-    bg_color: 2105376
-    scrollable: true
-    scroll_elastic: true
-    scroll_dir: VER
-    scrollbar_mode: AUTO
-    on_scroll:
-    - lambda: !lambda |-
-        if (!id(settings_active)) return;
-        if (lv_obj_get_scroll_y(id(settings_continuous_page)->obj) < -28) {
-          id(settings_close).execute();
-        }
-    widgets: ${ _v1_setting_0 + _v1_setting_1 + _v1_setting_2 + (_v1_setting_3 + _v1_setting_4 if not _fw_voice else []) + _v1_setting_5 +
-      _v1_setting_6 + _v1_setting_7 + (_v1_setting_8 if _fw_voip else []) + (_v1_setting_9 if _fw_voip else [])
-      + _v1_setting_10 + _v1_setting_11 + _v1_setting_12 + _v1_setting_13 + (_v1_setting_14 if _fw_wake_word else
-      []) + (_legacy_saver.widgets if _fw_battery_saver else []) + (_v1_caller_images.widgets if _v1_has_images else []) + _v1_setting_15 }
   _v1_top_status:
   - label:
       id: top_clock_label
@@ -1013,312 +990,8 @@ defaults:
           text: ''
           text_color: 0
           text_font: font_timer
-  _v1_setting_0:
-  - label:
-      text: Audio
-      align: TOP_MID
-      y: 18
-      width: ${settings_mid_width}
-      text_align: CENTER
-      text_font: montserrat_16
-      text_color: 16777215
-  _v1_setting_1:
-  - label:
-      text: Master volume
-      align: TOP_MID
-      y: 48
-      width: ${settings_mid_width}
-      text_align: CENTER
-      text_font: montserrat_14
-      text_color: 11579568
-  _v1_setting_2:
-  - slider:
-      id: ui_speaker_vol_slider
-      align: TOP_MID
-      y: 74
-      width: ${settings_row_width}
-      height: 14
-      min_value: 0
-      max_value: 100
-      value: !lambda |-
-        return id(master_volume).state;
-      adv_hittest: true
-      gesture_bubble: true
-      on_release:
-      - number.set:
-          id: master_volume
-          value: !lambda |-
-            return x;
-  _v1_setting_3:
-  - label:
-      text: Microphone gain
-      align: TOP_MID
-      y: 106
-      width: ${settings_mid_width}
-      text_align: CENTER
-      text_font: montserrat_14
-      text_color: 11579568
-  _v1_setting_4:
-  - slider:
-      id: ui_mic_vol_slider
-      align: TOP_MID
-      y: 132
-      width: ${settings_row_width}
-      height: 14
-      min_value: -20
-      max_value: 30
-      value: !lambda |-
-        return id(mic_gain).state;
-      adv_hittest: true
-      gesture_bubble: true
-      on_release:
-      - number.set:
-          id: mic_gain
-          value: !lambda |-
-            return x;
-  _v1_setting_5:
-  - label:
-      text: Call
-      align: TOP_MID
-      y: 178
-      width: ${settings_mid_width}
-      text_align: CENTER
-      text_font: montserrat_16
-      text_color: 16777215
-  _v1_setting_6:
-  - obj:
-      align: TOP_MID
-      y: 210
-      width: ${settings_mid_width}
-      height: 38
-      bg_opa: TRANSP
-      border_width: 0
-      pad_all: 0
-      widgets:
-      - label:
-          text: Speaker mute
-          align: LEFT_MID
-          x: 0
-          width: 120
-          text_font: montserrat_14
-          text_color: 11579568
-      - switch:
-          id: ui_speaker_mute_sw
-          align: RIGHT_MID
-          width: 44
-          height: 24
-          state:
-            checked: !lambda |-
-              return id(speaker_mute).state;
-          on_value:
-          - lambda: !lambda |-
-              if (x == id(speaker_mute).state) return;
-              if (x) id(speaker_mute).turn_on();
-              else id(speaker_mute).turn_off();
-  _v1_setting_7:
-  - obj:
-      align: TOP_MID
-      y: 256
-      width: ${settings_mid_width}
-      height: 38
-      bg_opa: TRANSP
-      border_width: 0
-      pad_all: 0
-      widgets:
-      - label:
-          text: Microphone mute
-          align: LEFT_MID
-          x: 0
-          width: 120
-          text_font: montserrat_14
-          text_color: 11579568
-      - switch:
-          id: ui_mic_mute_sw
-          align: RIGHT_MID
-          width: 44
-          height: 24
-          state:
-            checked: !lambda |-
-              return id(mute).state;
-          on_value:
-          - lambda: !lambda |-
-              if (x == id(mute).state) return;
-              if (x) id(mute).turn_on();
-              else id(mute).turn_off();
-  _v1_setting_8:
-  - obj:
-      align: TOP_MID
-      y: 302
-      width: ${settings_mid_width}
-      height: 38
-      bg_opa: TRANSP
-      border_width: 0
-      pad_all: 0
-      widgets:
-      - label:
-          text: Auto answer
-          align: LEFT_MID
-          x: 0
-          width: 120
-          text_font: montserrat_14
-          text_color: 11579568
-      - switch:
-          id: ui_auto_answer_sw
-          align: RIGHT_MID
-          width: 44
-          height: 24
-          state:
-            checked: !lambda |-
-              return id(auto_answer_switch).state;
-          on_value:
-          - lambda: !lambda |-
-              if (x == id(auto_answer_switch).state) return;
-              if (x) id(auto_answer_switch).turn_on();
-              else id(auto_answer_switch).turn_off();
-  _v1_setting_9:
-  - obj:
-      align: TOP_MID
-      y: 348
-      width: ${settings_mid_width}
-      height: 38
-      bg_opa: TRANSP
-      border_width: 0
-      pad_all: 0
-      widgets:
-      - label:
-          text: Do not disturb
-          align: LEFT_MID
-          x: 0
-          width: 120
-          text_font: montserrat_14
-          text_color: 11579568
-      - switch:
-          id: ui_dnd_sw
-          align: RIGHT_MID
-          width: 44
-          height: 24
-          state:
-            checked: !lambda |-
-              return id(dnd_switch).state;
-          on_value:
-          - lambda: !lambda |-
-              if (x == id(dnd_switch).state) return;
-              if (x) id(dnd_switch).turn_on();
-              else id(dnd_switch).turn_off();
-  _v1_setting_10:
-  - label:
-      text: AEC
-      align: TOP_MID
-      y: 400
-      width: ${settings_mid_width}
-      text_align: CENTER
-      text_font: montserrat_16
-      text_color: 16777215
-  _v1_setting_11:
-  - obj:
-      align: TOP_MID
-      y: 432
-      width: ${settings_mid_width}
-      height: 38
-      bg_opa: TRANSP
-      border_width: 0
-      pad_all: 0
-      widgets:
-      - label:
-          text: Echo cancellation
-          align: LEFT_MID
-          x: 0
-          width: 120
-          text_font: montserrat_14
-          text_color: 11579568
-      - switch:
-          id: ui_aec_sw
-          align: RIGHT_MID
-          width: 44
-          height: 24
-          state:
-            checked: !lambda |-
-              return id(aec_switch).state;
-          on_value:
-          - lambda: !lambda |-
-              if (x == id(aec_switch).state) return;
-              if (x) id(aec_switch).turn_on();
-              else id(aec_switch).turn_off();
-  _v1_setting_12:
-  - dropdown:
-      id: ui_aec_mode_dd
-      align: TOP_MID
-      y: 480
-      width: ${settings_mid_width}
-      options: ${aec_mode_options}
-      on_value:
-      - select.set_index:
-          id: aec_mode_select
-          index: !lambda |-
-            return x;
-  _v1_setting_13:
-  - label:
-      text: Voice assistant
-      align: TOP_MID
-      y: 538
-      width: ${settings_mid_width}
-      text_align: CENTER
-      text_font: montserrat_16
-      text_color: 16777215
-  _v1_setting_14:
-  - obj:
-      align: TOP_MID
-      y: 570
-      width: ${settings_mid_width}
-      height: 38
-      bg_opa: TRANSP
-      border_width: 0
-      pad_all: 0
-      widgets:
-      - label:
-          text: Wake word
-          align: LEFT_MID
-          x: 0
-          width: 120
-          text_font: montserrat_14
-          text_color: 11579568
-      - switch:
-          id: ui_wake_word_sw
-          align: RIGHT_MID
-          width: 44
-          height: 24
-          state:
-            checked: !lambda |-
-              return id(wake_word_switch).state;
-          on_value:
-          - lambda: !lambda |-
-              if (x == id(wake_word_switch).state) return;
-              if (x) id(wake_word_switch).turn_on();
-              else id(wake_word_switch).turn_off();
-  _v1_setting_15:
-  - obj:
-      align: TOP_MID
-      y: ${ 860 if _v1_has_images else (740 if _fw_battery_saver else 652) }
-      width: 1
-      height: 1
-      bg_opa: TRANSP
-      border_width: 0
-  _v1_gesture_52:
-  - script.execute: swipe_to_voip
-  _v1_gesture_53:
-  - script.execute: swipe_to_voip
-  _v1_gesture_54:
-  - script.execute: swipe_to_voip
-  _v1_gesture_55:
-  - script.execute: swipe_to_voip
-  _v1_gesture_56:
-  - script.execute: swipe_to_voip
-  _v1_gesture_57:
-  - script.execute: swipe_to_voip
-  _v1_gesture_58:
-  - script.execute: call_to_settings
-  _v1_gesture_59:
-  - script.execute: call_to_va
+  _v1_assist_swipe_up:
+  - script.execute: ${ 'swipe_to_voip' if _fw_voip else 'settings_open' }
   _v1_phone_state: |
     const std::string s = id(phone).get_state_str();
     bool in_call = (s == "ringing" || s == "calling" ||
@@ -1436,14 +1109,15 @@ defaults:
       id(nav_anim) = 0;
       id(nav_anim_ms) = 0;
 
-      // Hide top layer status bar on replying/thinking pages (text overlap)
-      bool show_status = (target != id(replying_page)->obj && target != id(thinking_page)->obj );
+      // Keep the entire disk available for text and scrollable Options.
+      const bool show_status = target != id(replying_page)->obj && target != id(thinking_page)->obj &&
+                               target != id(settings_continuous_page)->obj;
       if (show_status) {
-        lv_obj_clear_flag(id(top_clock_label), LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(id(top_battery_label), LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(id(top_clock_label), false);
+        lv_obj_set_hidden(id(top_battery_label), false);
       } else {
-        lv_obj_add_flag(id(top_clock_label), LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(id(top_battery_label), LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(id(top_clock_label), true);
+        lv_obj_set_hidden(id(top_battery_label), true);
       }
   _v1_draw_tail_1:
   - if:
@@ -1523,16 +1197,11 @@ packages:
       _visibility_has_pagination: true
       _visibility_extra_code: ${ 'id(update_voicemail_status).execute();' if _fw_voip and 'mwi' in firmware_features else '' }
   phase: !include '../phase.yaml'
-  caller_image_options: ${ _v1_caller_images.package if _v1_has_images else {} }
-  battery_saver_widget: ${ _legacy_saver.package if _fw_battery_saver else {} }
   settings_navigation: !include '../../../lvgl/lvgl_settings_navigation.yaml'
-  settings_volume: !include '../../../lvgl/lvgl_settings_sync_volumes.yaml'
-  settings_mute: !include '../../../lvgl/lvgl_settings_sync_mute.yaml'
-  settings_aec: !include '../../../lvgl/lvgl_settings_sync_aec.yaml'
+  settings: !include ../settings/main.yaml
   phone: ${ _v1_phone if _fw_voip else {} }
   timers: ${ _v1_timers if _fw_timers else {} }
   artwork: ${ _v1_artwork if _fw_sendspin else {} }
-  settings_voice: ${ _v1_settings_voice if _fw_wake_word else {} }
   player: ${ _v1_player if _fw_playback else {} }
   content: !include '../round_content.yaml'
 binary_sensor:

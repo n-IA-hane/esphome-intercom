@@ -3,7 +3,7 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-# This final section is included only for VoIP. Video follows the real call pipeline.
+# Call controls and read-only line status share the existing phone.
 defaults:
   _call_images: !include ../caller_image_sources.yaml
   _settings_has_images: ${ _call_images.sip or _call_images.ldap }
@@ -25,20 +25,6 @@ substitutions:
   _settings_caller_images_package: ${ _settings_switches['caller_images']['package'] if _settings_has_images else {} }
   _settings_caller_images_callback: ${ _settings_switches['caller_images']['callback'] if _settings_has_images else '' }
   _settings_caller_images_refresh: ${ _settings_switches['caller_images']['refresh'] if _settings_has_images else [] }
-  _settings_voip_heading:
-    - obj:
-        width: ${settings_row_width}
-        height: 2
-        bg_color: 4473924
-        border_width: 0
-        pad_all: 0
-    - label:
-        width: ${settings_row_width}
-        text: VoIP
-        text_align: LEFT
-        text_color: 8956671
-        text_font: ${_settings_font}
-        long_mode: WRAP
   _settings_voip_controls: ${ _settings_auto_answer_widgets + (_settings_auto_answer_sound_widgets if _fw_feedback | default(false) else []) + _settings_dnd_widgets + _settings_caller_images_widgets }
   _settings_voip_sync: ${ _settings_auto_answer_refresh + (_settings_auto_answer_sound_refresh if _fw_feedback | default(false) else []) + _settings_dnd_refresh + _settings_caller_images_refresh }
   _settings_video_widgets: ${ _settings_switches['video']['widgets'] }
@@ -51,34 +37,74 @@ substitutions:
     ${ _settings_dnd_callback }
     ${ _settings_caller_images_callback }
     ${ _settings_video_callback if _settings_video else '' }
-  _settings_voip_widgets: ${ _settings_voip_heading + _settings_voip_container }
-  _settings_voip_container:
-    - obj:
-        id: settings_voip_controls
-        width: ${settings_row_width}
-        height: SIZE_CONTENT
-        scrollable: false
-        border_width: 0
-        pad_all: 0
-        bg_opa: TRANSP
-        layout:
-          type: FLEX
-          flex_flow: ROW_WRAP
-          flex_align_main: SPACE_BETWEEN
-          flex_align_cross: CENTER
-          pad_row: ${settings_pad_row}
-        widgets: ${ _settings_voip_controls + (_settings_video_widgets if _settings_video
-          else []) }
+  _settings_register_accounts:
+    lambda: |-
+      #ifdef USE_ESPHOME_VOIP_REGISTRATION
+      id(phone).add_on_account_changed_callback([](const std::string &) {
+        if (lv_obj_is_visible(id(settings_accounts_controls)) &&
+            !lv_obj_is_scrolling(id(settings_page_wrapper)))
+          lv_obj_send_event(id(settings_page_wrapper), LV_EVENT_REFRESH, nullptr);
+      });
+      #else
+      lv_obj_set_hidden(id(settings_accounts_button), true);
+      #endif
+  _settings_voip_widgets: ${ _settings_voip_controls + (_settings_video_widgets if _settings_video else [])
+    }
+  _settings_accounts_widgets:
     - label:
+        id: ui_sip_accounts
         width: ${settings_row_width}
-        text: Extension and groups are configured in Home Assistant.
+        text: No SIP accounts
         text_align: LEFT
-        text_color: 11184810
+        text_color: 0xFFFFFF
         text_font: ${_settings_font}
         long_mode: WRAP
-  _settings_refresh_voip: ${ _settings_voip_sync + (_settings_video_sync if _settings_video
-    else []) }
-script: ${ _settings_auto_answer_package['script'] + _settings_dnd_package['script'] }
+  _settings_refresh_accounts:
+    - script.execute: settings_sync_accounts
+  _settings_refresh_voip: ${ _settings_voip_sync + (_settings_video_sync if _settings_video else []) + _settings_refresh_accounts }
+  _settings_account_scripts:
+    - id: settings_sync_accounts
+      then:
+        - lambda: |-
+            #ifdef USE_ESPHOME_VOIP_REGISTRATION
+            if (lv_screen_active() != lv_obj_get_screen(id(settings_accounts_controls)) ||
+                lv_obj_is_hidden(id(settings_accounts_controls)) ||
+                lv_obj_is_scrolling(id(settings_page_wrapper))) return;
+            using esphome::voip_stack::RegistrationState;
+            esphome::voip_stack::SipAccountSummaries lines{};
+            const size_t count = id(phone).get_account_summaries(lines);
+            // A literal # can be part of a SIP username. Preserve it as plain text.
+            bool color = true;
+            for (size_t i = 0; i < count; ++i) {
+              if (strchr(lines[i].username, '#') || strchr(lines[i].account_id, '#')) color = false;
+            }
+            char summary[lines.size() * (sizeof(lines[0].username) + sizeof(lines[0].account_id) + 32)];
+            size_t used = 0;
+            for (size_t i = 0; i < count; ++i) {
+              const auto &line = lines[i];
+              const char *status;
+              const char *prefix = "#92CFFF ";
+              if (line.state == RegistrationState::UNREGISTERING) status = "Disconnecting";
+              else if (line.registered) {
+                status = "Connected";
+                prefix = "#72E6A3 ";
+              } else if (line.state == RegistrationState::REGISTERING) status = "Connecting";
+              else {
+                status = "Disconnected";
+                prefix = "#FFAE7A ";
+              }
+              const int len = snprintf(summary + used, sizeof(summary) - used, "%s%s (%s)\n%s%s%s",
+                                       i ? "\n\n" : "", line.username, line.account_id,
+                                       color ? prefix : "", status, color ? "#" : "");
+              if (len < 0 || static_cast<size_t>(len) >= sizeof(summary) - used) return;
+              used += len;
+            }
+            const char *message = count ? summary : "No SIP accounts";
+            lv_label_set_recolor(id(ui_sip_accounts), color);
+            if (strcmp(lv_label_get_text(id(ui_sip_accounts)), message) != 0)
+              lv_label_set_text(id(ui_sip_accounts), message);
+            #endif
+script: ${ _settings_auto_answer_package['script'] + _settings_dnd_package['script'] + _settings_account_scripts }
 packages:
   caller_images: ${ _settings_caller_images_package }
   auto_answer_sound: ${ _settings_auto_answer_sound_package if _fw_feedback | default(false) else {} }

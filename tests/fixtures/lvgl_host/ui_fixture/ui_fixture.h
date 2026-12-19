@@ -3,6 +3,9 @@
 #include "esphome/core/component.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/helpers.h"
+#ifdef USE_ESPHOME_VOIP_REGISTRATION
+#include "esphome/components/voip_stack/sip_account_view.h"
+#endif
 #ifdef USE_MEDIA_PLAYER
 #include "esphome/components/media_player/media_player.h"
 #endif
@@ -62,6 +65,28 @@ class UiPhone {
   }
   bool call_mailbox() { ++voip_action_writes; return true; }
 
+#ifdef USE_ESPHOME_VOIP_REGISTRATION
+  // Only the public account fields used by the production label. No SIP transport.
+  size_t get_account_summaries(voip_stack::SipAccountSummaries &out) const {
+    out = {};
+    if (line_count_) out[0] = {"ha", "Test", true, voip_stack::RegistrationState::REGISTERED, 200};
+    if (line_count_ > 1) out[1] = office_;
+    return line_count_;
+  }
+  template<typename F> void add_on_account_changed_callback(F &&callback) {
+    account_changed_.add(std::forward<F>(callback));
+  }
+  void publish_accounts(size_t count, const voip_stack::SipAccountSummary &office = {}) {
+    line_count_ = count;
+    office_ = office;
+    account_changed_.call("office");
+  }
+
+ protected:
+  size_t line_count_{2};
+  voip_stack::SipAccountSummary office_{"office", "Daniele", false, voip_stack::RegistrationState::FAILED, 0};
+  CallbackManager<void(const std::string &)> account_changed_;
+#endif
 };
 
 // The UI consumes renderer readiness, not decoder or RTP internals.

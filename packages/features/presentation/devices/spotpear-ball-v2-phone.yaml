@@ -3,7 +3,24 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-# Phone-only screen, including all callbacks and widgets that use it.
+# Both standalone round phones share the FULL layout's controls. The internal
+# ringtone player has fixed volume and no user playback or Assist pipeline.
+substitutions:
+  _fw_voip: true
+  _fw_voice: false
+  _fw_wake_word: false
+  _fw_playback: false
+  _fw_sendspin: false
+  _fw_feedback: ${ firmware_phone_has_ringtone | default(false) }
+  _settings_afe: false
+  settings_microphone_gain_id: mic_gain
+  settings_aec_switch_id: aec_switch
+  settings_processing_mode_id: aec_mode_select
+  # The dialer stays selected when it opens Options. Closing from the
+  # top of the list returns to whichever page opened it.
+  _round_navigation_up: []
+  _round_navigation_down:
+    - script.execute: settings_close
 wifi:
   on_connect:
   - globals.set:
@@ -49,11 +66,8 @@ packages:
     file: ../visibility.yaml
     vars:
       _visibility_extra_code: ${ 'id(update_voicemail_status).execute();' if 'mwi' in firmware_features else '' }
-  battery_saver_widget: ${ _legacy_saver.package if _fw_battery_saver else {} }
   lvgl_settings_nav: !include '../../../lvgl/lvgl_settings_navigation.yaml'
-  lvgl_settings_sync_volumes: !include '../../../lvgl/lvgl_settings_sync_volumes.yaml'
-  lvgl_settings_sync_mute: !include '../../../lvgl/lvgl_settings_sync_mute.yaml'
-  lvgl_settings_sync_aec: !include '../../../lvgl/lvgl_settings_sync_aec.yaml'
+  settings: !include ../settings/main.yaml
   spotpear_voip_nav: !include '../../../lvgl/spotpear_voip/nav_voip_only.yaml'
 script:
 - id: !extend 'update_status'
@@ -142,14 +156,15 @@ script:
         target = id(voip_dialer_active) ? id(call_dialer_page)->obj : id(call_idle_page)->obj;
       }
       if (target == nullptr) return;
-      // Match the full profile: the dialer owns the complete visible disk.
-      // Restore both status labels on every other page, including ringing.
-      if (target == id(call_dialer_page)->obj) {
-        lv_obj_add_flag(id(top_clock_label), LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(id(top_battery_label), LV_OBJ_FLAG_HIDDEN);
+      // Keep the entire disk available for the keypad and scrollable Options.
+      const bool show_status = target != id(call_dialer_page)->obj &&
+                               target != id(settings_continuous_page)->obj;
+      if (show_status) {
+        lv_obj_set_hidden(id(top_clock_label), false);
+        lv_obj_set_hidden(id(top_battery_label), false);
       } else {
-        lv_obj_clear_flag(id(top_clock_label), LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(id(top_battery_label), LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(id(top_clock_label), true);
+        lv_obj_set_hidden(id(top_battery_label), true);
       }
       if (target != lv_disp_get_scr_act(nullptr)) {
         lv_disp_load_scr(target);
@@ -381,53 +396,8 @@ lvgl:
         text: ''
         text_color: 16777215
         text_font: font_clock
-  pages: ${ _phone_pages + (_phone_photo_page if _phone_has_images else []) + (_phone_power_page if _fw_battery_saver else []) }
+  pages: ${ _phone_pages + _settings_page }
 defaults:
-  _call_images: !include ../caller_image_sources.yaml
-  _phone_has_images: ${ _call_images.sip or _call_images.ldap }
-  _phone_photo_setup: |-
-      id(g_settings_pages).push_back(id(settings_voip_page)->obj);
-      auto reflect = [](bool enabled) { lv_obj_set_checked(id(ui_receive_caller_images_sw), enabled); };
-      id(receive_caller_images).add_on_state_callback(reflect);
-      reflect(id(receive_caller_images).state);
-  _phone_photo_page:
-  - id: settings_voip_page
-    bg_color: 0x202020
-    on_swipe_left:
-    - script.execute:
-        id: settings_navigate
-        delta: 1
-    on_swipe_right:
-    - script.execute:
-        id: settings_navigate
-        delta: -1
-    on_swipe_down:
-    - script.execute: settings_close
-    widgets:
-    - label:
-        text: VoIP
-        text_color: 0xFFFFFF
-        text_font: font_title
-        align: CENTER
-        y: -56
-    - label:
-        text: Receive caller images
-        text_font: montserrat_14
-        text_color: 0xFFFFFF
-        align: CENTER
-        y: -12
-    - switch:
-        id: ui_receive_caller_images_sw
-        align: CENTER
-        y: 30
-        width: 60
-        height: 34
-        on_change:
-          - lambda: |-
-              if (x != id(receive_caller_images).state) {
-                if (x) id(receive_caller_images).turn_on();
-                else id(receive_caller_images).turn_off();
-              }
   _phone_boot_led_off:
   - light.turn_off: status_led
   _phone_boot_start:
@@ -438,39 +408,9 @@ defaults:
   - script.execute: update_call_idle_labels
   - lambda: |-
       id(g_settings_pages).clear();
-      id(g_settings_pages).push_back(id(settings_volumes_page)->obj);
-      id(g_settings_pages).push_back(id(settings_mute_page)->obj);
-      id(g_settings_pages).push_back(id(settings_aec_page)->obj);
-      ${ _phone_photo_setup if _phone_has_images else '' }
-      ${ 'id(g_settings_pages).push_back(id(settings_power_page)->obj);' if _fw_battery_saver else '' }
+      id(g_settings_pages).push_back(id(settings_continuous_page)->obj);
   - script.execute: layout_call_dialer
   - script.execute: draw_display
-  _legacy_saver: !include
-    file: ../settings/legacy_battery_saver.yaml
-    vars:
-      row_align: CENTER
-      row_y: 7
-  _phone_power_page:
-  - id: settings_power_page
-    bg_color: 0x202020
-    on_swipe_left:
-    - script.execute:
-        id: settings_navigate
-        delta: 1
-    on_swipe_right:
-    - script.execute:
-        id: settings_navigate
-        delta: -1
-    on_swipe_down:
-    - script.execute: settings_close
-    widgets: ${ _power_title + _legacy_saver.widgets }
-  _power_title:
-  - label:
-      text: Options
-      text_color: 0xFFFFFF
-      text_font: font_title
-      align: CENTER
-      y: -40
   _phone_pages:
   - id: no_wifi_page
     bg_color: 0
@@ -902,244 +842,6 @@ defaults:
             text_color: 16777215
             text_font: call_icons
             gesture_bubble: true
-  - id: settings_volumes_page
-    bg_color: 2105376
-    on_swipe_left:
-    - script.execute:
-        id: settings_navigate
-        delta: 1
-    on_swipe_right:
-    - script.execute:
-        id: settings_navigate
-        delta: -1
-    on_swipe_down:
-    - script.execute: settings_close
-    widgets:
-    - label:
-        align: TOP_MID
-        y: 50
-        width: ${settings_mid_width}
-        text: Master volume
-        text_color: 16777215
-        text_font: ${settings_label_font}
-        text_align: CENTER
-    - slider:
-        id: ui_speaker_vol_slider
-        align: TOP_MID
-        y: 78
-        width: ${settings_wide_width}
-        height: ${settings_slider_height}
-        adv_hittest: true
-        gesture_bubble: true
-        min_value: 0
-        max_value: 100
-        value: !lambda |-
-          return id(master_volume).state;
-        on_release:
-        - number.set:
-            id: master_volume
-            value: !lambda |-
-              return x;
-    - label:
-        align: TOP_MID
-        y: 112
-        width: ${settings_wide_width}
-        text: Mic gain
-        text_color: 16777215
-        text_font: ${settings_label_font}
-        text_align: CENTER
-    - slider:
-        id: ui_mic_vol_slider
-        align: TOP_MID
-        y: 140
-        width: ${settings_wide_width}
-        height: ${settings_slider_height}
-        adv_hittest: true
-        gesture_bubble: true
-        min_value: -20
-        max_value: 30
-        value: !lambda |-
-          return id(mic_gain).state;
-        on_release:
-        - number.set:
-            id: mic_gain
-            value: !lambda |-
-              return x;
-  - id: settings_mute_page
-    bg_color: 2105376
-    on_swipe_left:
-    - script.execute:
-        id: settings_navigate
-        delta: 1
-    on_swipe_right:
-    - script.execute:
-        id: settings_navigate
-        delta: -1
-    on_swipe_down:
-    - script.execute: settings_close
-    widgets:
-    - label:
-        align: TOP_MID
-        y: 28
-        width: ${settings_mid_width}
-        text: Speaker mute
-        text_color: 16777215
-        text_font: ${settings_label_font}
-        text_align: CENTER
-    - switch:
-        id: ui_speaker_mute_sw
-        align: TOP_MID
-        y: 52
-        width: ${settings_switch_width}
-        height: ${settings_switch_height}
-        state:
-          checked: !lambda |-
-            return id(speaker_mute).state;
-        on_value:
-        - lambda: |-
-            if (x) id(speaker_mute).turn_on();
-            else id(speaker_mute).turn_off();
-    - label:
-        align: TOP_MID
-        y: 80
-        width: ${settings_wide_width}
-        text: Mic mute
-        text_color: 16777215
-        text_font: ${settings_label_font}
-        text_align: CENTER
-    - switch:
-        id: ui_mic_mute_sw
-        align: TOP_MID
-        y: 104
-        width: ${settings_switch_width}
-        height: ${settings_switch_height}
-        state:
-          checked: !lambda |-
-            return id(mute).state;
-        on_value:
-        - lambda: |-
-            if (x) id(mute).turn_on();
-            else id(mute).turn_off();
-    - label:
-        align: TOP_MID
-        y: 132
-        width: ${settings_wide_width}
-        text: Auto answer
-        text_color: 16777215
-        text_font: ${settings_label_font}
-        text_align: CENTER
-    - switch:
-        id: ui_auto_answer_sw
-        align: TOP_MID
-        y: 156
-        width: ${settings_switch_width}
-        height: ${settings_switch_height}
-        state:
-          checked: !lambda |-
-            return id(auto_answer_switch).state;
-        on_value:
-        - lambda: |-
-            if (x) id(auto_answer_switch).turn_on();
-            else id(auto_answer_switch).turn_off();
-    - label:
-        align: TOP_MID
-        y: 184
-        width: ${settings_wide_width}
-        text: DND
-        text_color: 16777215
-        text_font: ${settings_label_font}
-        text_align: CENTER
-    - switch:
-        id: ui_dnd_sw
-        align: TOP_MID
-        y: 208
-        width: ${settings_switch_width}
-        height: ${settings_switch_height}
-        state:
-          checked: !lambda |-
-            return id(dnd_switch).state;
-        on_value:
-        - lambda: |-
-            if (x) id(dnd_switch).turn_on();
-            else id(dnd_switch).turn_off();
-  - id: settings_aec_page
-    bg_color: 2105376
-    on_swipe_left:
-    - script.execute:
-        id: settings_navigate
-        delta: 1
-    on_swipe_right:
-    - script.execute:
-        id: settings_navigate
-        delta: -1
-    on_swipe_down:
-    - script.execute: settings_close
-    widgets:
-    - label:
-        align: TOP_MID
-        y: 48
-        width: ${settings_mid_width}
-        text: AEC
-        text_color: 16777215
-        text_font: ${settings_label_font}
-        text_align: CENTER
-    - switch:
-        id: ui_aec_sw
-        align: TOP_MID
-        y: 74
-        width: ${settings_switch_width}
-        height: ${settings_switch_height}
-        state:
-          checked: !lambda |-
-            return id(aec_switch).state;
-        on_value:
-        - lambda: |-
-            if (x == id(aec_switch).state) return;
-            if (x) id(aec_switch).turn_on();
-            else id(aec_switch).turn_off();
-    - label:
-        align: TOP_MID
-        y: 112
-        width: ${settings_wide_width}
-        text: AEC mode
-        text_color: 16777215
-        text_font: ${settings_label_font}
-        text_align: CENTER
-    - dropdown:
-        id: ui_aec_mode_dd
-        align: TOP_MID
-        y: 140
-        width: ${settings_dropdown_width}
-        height: 28
-        selected_text: !lambda |-
-          return id(aec_mode_select).current_option();
-        options:
-        - voip_low_cost
-        - voip_high_perf
-        on_value:
-        - select.set_index:
-            id: aec_mode_select
-            index: !lambda |-
-              return x;
-    - label:
-        align: TOP_MID
-        y: 174
-        width: ${settings_wide_width}
-        text: Auto-answer sound
-        text_color: 16777215
-        text_font: ${settings_label_font}
-        text_align: CENTER
-    - switch:
-        id: ui_auto_answer_sound_sw
-        align: TOP_MID
-        y: 198
-        width: ${settings_switch_width}
-        height: ${settings_switch_height}
-        state:
-          checked: !lambda return id(auto_answer_sound).state;
-        on_value:
-        - lambda: |-
-            if (x != id(auto_answer_sound).state) id(auto_answer_sound).control(x);
 globals:
 - id: peer_name
   type: std::string
@@ -1196,10 +898,3 @@ esphome:
   - priority: 600
     then: ${ _phone_boot_start + (_phone_boot_led_off if firmware_phone_has_status_led | default(false) else []) + _phone_boot_rest
       }
-  - priority: -100
-    then:
-      - lambda: |-
-          id(auto_answer_sound).add_on_state_callback([](bool enabled) {
-            if (enabled) lv_obj_add_state(id(ui_auto_answer_sound_sw), LV_STATE_CHECKED);
-            else lv_obj_remove_state(id(ui_auto_answer_sound_sw), LV_STATE_CHECKED);
-          });

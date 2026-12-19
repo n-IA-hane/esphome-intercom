@@ -123,8 +123,9 @@ In the maintained FULL interface, a short press stops a ringing timer first.
 Otherwise, an active or pending Assist interaction takes priority: pressing
 the button cancels Assist while an established audio call remains active.
 When Assist is inactive, the existing view-specific phone and voice controls
-apply. Options uses a centered title and swipe navigation, without a Back
-button; swipe down from its fixed header to return to the preceding view.
+apply. In [Options](../packages/README.md#on-device-options), tap **Audio**
+to adjust processing. Scroll back to the top and swipe down from the title
+to return to the preceding view.
 
 ## Physical checks on 2026-10-22
 

@@ -106,16 +106,16 @@ substitutions:
   call_ended_text_width: "187"         # call_ended_page "Call ended" (y≈53) and "Reason:" (y≈139) labels: chord minus 12 px margin
   call_ended_reason_text_width: "177"  # call_ended_page reason text (dynamic) at y≈168: chord minus 12 px margin (above top_battery_label at y=197)
   # Settings page widths for the round 360x360 panel.
-  settings_row_width: "170"
-  settings_wide_width: "190"
-  settings_mid_width: "170"
-  settings_narrow_width: "150"
-  settings_dropdown_width: "170"
-  settings_slider_height: "12"
-  settings_switch_width: "50"
-  settings_switch_height: "26"
+  settings_row_width: "255"
+  settings_wide_width: "285"
+  settings_mid_width: "255"
+  settings_narrow_width: "225"
+  settings_dropdown_width: "255"
+  settings_slider_height: "18"
+  settings_switch_width: "75"
+  settings_switch_height: "39"
   settings_label_font: font_info
-  settings_pad_row: "6"
+  settings_pad_row: "9"
 
   voice_assist_idle_phase_id: "1"
   voice_assist_listening_phase_id: "2"

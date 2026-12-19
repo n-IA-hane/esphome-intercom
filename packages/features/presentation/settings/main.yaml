@@ -43,40 +43,85 @@ substitutions:
     lambda: ${ _settings_voip_callback if _fw_voip else '' }
   _settings_register_page:
     lambda: |-
+      // section.yaml adds a button/panel pair after the page title.
+      auto *list = id(settings_page_wrapper);
+      auto toggle = [](lv_event_t *event) {
+        auto *button = lv_event_get_current_target_obj(event);
+        auto *wrapper = lv_obj_get_parent(button);
+        const bool expand = !lv_obj_is_checked(button);
+        const auto count = lv_obj_get_child_count(wrapper);
+        for (uint32_t i = 1; i + 1 < count; i += 2) {
+          auto *heading = lv_obj_get_child(wrapper, i);
+          const bool open = expand && heading == button;
+          if (open == lv_obj_is_checked(heading)) continue;
+          lv_obj_set_checked(heading, open);
+          lv_label_set_text_static(lv_obj_get_child(heading, -1), open ? "-" : "+");
+          lv_obj_set_hidden(lv_obj_get_child(wrapper, i + 1), !open);
+        }
+        lv_obj_update_layout(wrapper);
+        // Leave the heading inside the circle. Closing returns to the menu.
+        const int32_t offset = ${ _settings_top_padding if _settings_round else 0 };
+        const int32_t top = expand ? std::max<int32_t>(0, lv_obj_get_y(button) - offset) : 0;
+        lv_obj_scroll_to_y(wrapper, top, LV_ANIM_OFF);
+        lv_obj_send_event(wrapper, LV_EVENT_REFRESH, nullptr);
+      };
+      for (uint32_t i = 1; i + 1 < lv_obj_get_child_count(list); i += 2)
+        lv_obj_add_event_cb(lv_obj_get_child(list, i), toggle, LV_EVENT_CLICKED, nullptr);
+
       // SCREEN_LOADED follows active-screen selection with and without animation.
       auto changed = [](lv_event_t *event) {
         auto *wrapper = static_cast<lv_obj_t *>(lv_event_get_user_data(event));
+        id(settings_sync_widgets).execute();
         lv_obj_update_layout(wrapper);
         // Leave boundary strokes to the page's existing navigation gesture.
         lv_obj_set_scroll_dir(wrapper, static_cast<lv_dir_t>(
             (lv_obj_get_scroll_top(wrapper) > 0 ? LV_DIR_TOP : LV_DIR_NONE) |
             (lv_obj_get_scroll_bottom(wrapper) > 0 ? LV_DIR_BOTTOM : LV_DIR_NONE)));
-        // Deferred owner callbacks catch up once, after existing scroll completion.
-        id(settings_sync_widgets).execute();
       };
       lv_obj_add_event_cb(id(${_settings_page_id})->obj, changed, LV_EVENT_SCREEN_LOADED, id(settings_page_wrapper));
-      lv_obj_add_event_cb(id(settings_page_wrapper), changed, LV_EVENT_SCROLL_END, id(settings_page_wrapper));
+      lv_obj_add_event_cb(list, changed, LV_EVENT_SCROLL_END, list);
+      lv_obj_add_event_cb(list, changed, LV_EVENT_REFRESH, list);
   _settings_close_p4:
   - lvgl.page.show:
       id: ${settings_home_page_id}
       animation: MOVE_BOTTOM
       time: 250ms
-  _settings_general_columns:
-  - obj:
-      id: settings_general_controls
-      width: ${settings_row_width}
-      height: SIZE_CONTENT
-      bg_opa: TRANSP
-      border_width: 0
-      pad_all: 0
-      scrollable: false
-      layout:
-        type: FLEX
-        flex_flow: ${ 'COLUMN' if _settings_round else 'ROW' }
-        flex_align_main: SPACE_BETWEEN
-        flex_align_cross: START
-        pad_row: ${settings_pad_row}
-      widgets: ${ _settings_left_column + _settings_right_column }
+  _settings_audio_section: !include
+    file: section.yaml
+    vars:
+      section_key: audio
+      section_title: Audio
+      section_widgets: ${ _settings_left_column + (_settings_right_column if _settings_right_widgets else []) }
+  _settings_voice_section: !include
+    file: section.yaml
+    vars:
+      section_key: voice
+      section_title: Voice Assistant
+      section_widgets: ${ _settings_voice_widgets }
+  _settings_voip_section: !include
+    file: section.yaml
+    vars:
+      section_key: voip
+      section_title: VoIP
+      section_widgets: ${ (_settings_voip_widgets | default([])) + (_settings_gain_column if _settings_voip_numbers else []) }
+  _settings_accounts_section: !include
+    file: section.yaml
+    vars:
+      section_key: accounts
+      section_title: SIP accounts
+      section_widgets: ${ _settings_accounts_widgets | default([]) }
+  _settings_sendspin_section: !include
+    file: section.yaml
+    vars:
+      section_key: sendspin
+      section_title: Sendspin
+      section_widgets: ${ _settings_sendspin_widgets }
+  _settings_power_section: !include
+    file: section.yaml
+    vars:
+      section_key: power
+      section_title: Power
+      section_widgets: ${ _settings_power_widgets }
   _settings_left_column:
   - obj:
       id: settings_audio_column
@@ -95,7 +140,7 @@ substitutions:
       widgets: ${_settings_left_widgets}
   _settings_right_column:
   - obj:
-      id: settings_voice_column
+      id: settings_processing_column
       width: ${_settings_control_width}
       height: SIZE_CONTENT
       bg_opa: TRANSP
@@ -174,7 +219,11 @@ substitutions:
           flex_align_cross: CENTER
           flex_align_track: CENTER
           pad_row: ${settings_pad_row}
-        widgets: ${ _settings_title_widgets + _settings_general_columns + (_settings_voip_widgets if _fw_voip else []) }
+        widgets: ${ _settings_title_widgets + _settings_audio_section
+          + (_settings_voice_section if _settings_voice_widgets else [])
+          + (_settings_voip_section + _settings_accounts_section if _fw_voip else [])
+          + (_settings_sendspin_section if _fw_sendspin else [])
+          + (_settings_power_section if _fw_battery_saver | default(false) else []) }
 packages:
   audio_video: !include audio_video.yaml
   voip: !include ${ 'voip.yaml' if _fw_voip else '../../shared/absent.yaml' }
@@ -184,4 +233,4 @@ script:
 esphome:
   on_boot:
   - priority: -200
-    then: ${ [_settings_register_audio, _settings_register_page] + ([_settings_register_voip] if _fw_voip else []) }
+    then: ${ [_settings_register_audio, _settings_register_page] + ([_settings_register_voip, _settings_register_accounts] if _fw_voip else []) }

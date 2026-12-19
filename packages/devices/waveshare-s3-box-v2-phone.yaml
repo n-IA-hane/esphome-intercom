@@ -39,5 +39,8 @@ substitutions:
     - speaker.stop: ringtone_speaker_mix
   firmware_phone_has_ringtone: true
   firmware_phone_has_display: true
+  firmware_processing_modes: ${ _phone.select[0].options }
+  settings_input_gain_id: microphone_pga
+  settings_reference_gain_id: reference_pga
   firmware_phone_redraw:
     - script.execute: draw_display

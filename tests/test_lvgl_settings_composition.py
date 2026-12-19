@@ -160,10 +160,17 @@ def test_settings_match_compiled_capabilities(scene, variant):
     labels = [node["text"] for kind, node in widget_nodes(page) if kind == "label" and isinstance(node.get("text"), str)]
     assert ("VoIP" in labels) is has_voip
     assert ("Receive caller images" in labels) is has_images
+    assert ("SIP accounts" in labels) is has_voip
+    expected = [("audio", "general", "Audio")]
+    if has_wake:
+        expected.append(("voice", "voice", "Voice Assistant"))
     if has_voip:
-        assert labels.index("VoIP") > labels.index("Processing")
-        assert not any(label in ("Audio", "Processing", "Voice", "Playback", "Sendspin")
-                       for label in labels[labels.index("VoIP") + 1:])
+        expected.extend([("voip", "voip", "VoIP"), ("accounts", "accounts", "SIP accounts")])
+    if has_sendspin:
+        expected.append(("sendspin", "sendspin", "Sendspin"))
+    if "battery_saver" in features:
+        expected.append(("power", "power", "Power"))
+    assert_sections(controls, expected)
     wrapper = controls["settings_page_wrapper"]
     header = controls["settings_page_header"]
     assert page["scrollable"] is False
@@ -192,8 +199,12 @@ def test_settings_match_compiled_capabilities(scene, variant):
     # Removed owners must not survive inside a lambda or a settings callback.
     relevant = text(page) + text(settings_scripts)
     boot = config.get("esphome", {}).get("on_boot", [])
-    relevant += "\n".join(str(node.get("lambda", "")) for node in nodes(boot)
-                           if "settings_sync" in str(node.get("lambda", "")))
+    relevant += text([entry for entry in boot if "settings_sync_widgets" in text(entry)])
+    for token in ("get_account_summaries", "add_on_account_changed_callback", "ui_sip_accounts"):
+        assert (token in relevant) is has_voip
+    if has_voip:
+        assert "get_account_snapshot" not in relevant
+        assert "line.password" not in relevant
     for widget, (enabled, owner) in owners.items():
         if not enabled:
             assert not re.search(r"\bid\(" + re.escape(owner) + r"\)", relevant), (scene, variant, owner)
@@ -213,12 +224,44 @@ def test_settings_match_compiled_capabilities(scene, variant):
             assert str(speakers["tts_speaker_input"]["output_speaker"]) == "hw_speaker"
 
 
+def assert_sections(controls, expected):
+    """The native accordion binds adjacent button/panel pairs after the title."""
+    rows = controls["settings_page_wrapper"]["widgets"][1:]
+    assert len(rows) == 2 * len(expected)
+    for index, (button, panel, title) in enumerate(expected):
+        heading = rows[2 * index]["button"]
+        body = rows[2 * index + 1]["obj"]
+        assert heading["id"] == f"settings_{button}_button"
+        assert [node["label"]["text"] for node in heading["widgets"]] == [title, "+"]
+        assert body["id"] == f"settings_{panel}_controls"
+        assert body["hidden"] and body["widgets"]
+        for _, widget in widget_nodes(body["widgets"]):
+            name = str(widget.get("id", ""))
+            if not name.startswith("ui_"):
+                continue
+            if name == "ui_sip_accounts":
+                assert button == "accounts"
+            elif name.startswith(("ui_auto_answer", "ui_dnd", "ui_video", "ui_camera",
+                                  "ui_voip", "ui_receive_caller_images")):
+                assert button == "voip"
+            elif name.startswith("ui_wake"):
+                assert button == "voice"
+            elif name.startswith("ui_sendspin"):
+                assert button == "sendspin"
+            elif name.startswith("ui_battery"):
+                assert button == "power"
+            else:
+                assert button == "audio"
+
+
 @pytest.mark.parametrize("scene", PHONE_SCENES)
 def test_standalone_p4_options_reuse_real_owner_bindings_and_jpeg_quality(scene):
     config = expanded_scene(scene, "full")
     page, controls = page_and_controls(config)
     assert page["id"] == "videophone_settings_page"
     assert "videophone_page" in {p["id"] for p in config["lvgl"]["pages"]}
+    assert_sections(controls, [("audio", "general", "Audio"), ("voip", "voip", "VoIP"),
+                               ("accounts", "accounts", "SIP accounts"), ("power", "power", "Power")])
     effective = {key: value for key, value in config.items() if key != "substitutions"}
     ids = {str(node["id"]) for node in nodes(effective) if "id" in node}
     assert not re.search(r"\bid\(\s*\)", text(effective)), (scene, "empty owner reference")

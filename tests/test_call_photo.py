@@ -139,12 +139,14 @@ def test_experimental_v1_caller_image_controls_follow_the_source(generation_dir,
     assert "#define LV_USE_IMAGE 1" in lv_conf
     assert "#define LV_DRAW_SW_SUPPORT_RGB565A8 1" in lv_conf
     assert "caller_photo->set_receive_switch(receive_caller_images)" in generated
-    assert "receive_caller_images->add_on_state_callback(reflect)" in generated
     assert generated.count("ui_receive_caller_images_sw = lv_switch_create(") == 1
     if version == "voip-only-afe":
+        assert "receive_caller_images->add_on_state_callback(reflect)" in generated
         assert "caller_photo->add_peer_label(call_peer_label)" in generated
         assert "caller_image_options->obj" in generated
     else:
+        assert ("receive_caller_images->add_on_state_callback([](bool) { "
+                "settings_sync_receive_caller_images->execute(); })") in generated
         assert "caller_photo->add_peer_label(call_ringing_in_peer_label)" in generated
 
 

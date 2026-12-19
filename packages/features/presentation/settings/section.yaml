@@ -1,0 +1,52 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+# Each section contributes one button immediately followed by its panel.
+- button:
+    id: settings_${section_key}_button
+    width: ${settings_row_width}
+    height: ${ (40 if (display_width | int) <= 240 else 48) if _settings_round else 60 }
+    bg_color: 0x303C48
+    checked:
+      bg_color: 0x185A83
+    radius: 12
+    border_width: 0
+    shadow_width: 0
+    pad_top: 0
+    pad_bottom: 0
+    pad_left: ${ 12 if _settings_round else 20 }
+    pad_right: ${ 12 if _settings_round else 20 }
+    scrollable: false
+    layout:
+      type: FLEX
+      flex_flow: ROW
+      flex_align_main: SPACE_BETWEEN
+      flex_align_cross: CENTER
+      flex_align_track: CENTER
+    widgets:
+      - label:
+          text: ${section_title}
+          text_font: ${_settings_font}
+          text_color: 0xFFFFFF
+      - label:
+          text: "+"
+          text_font: ${_settings_font}
+          text_color: 0x99D7FF
+- obj:
+    id: settings_${ 'general' if section_key == 'audio' else section_key }_controls
+    hidden: true
+    width: ${settings_row_width}
+    height: SIZE_CONTENT
+    bg_opa: TRANSP
+    border_width: 0
+    pad_all: 0
+    scrollable: false
+    layout:
+      type: FLEX
+      flex_flow: ${ 'ROW_WRAP' if not _settings_round and section_key in ['audio', 'voip'] else 'COLUMN' }
+      flex_align_main: SPACE_BETWEEN
+      flex_align_cross: START
+      pad_row: ${settings_pad_row}
+    widgets: ${section_widgets}

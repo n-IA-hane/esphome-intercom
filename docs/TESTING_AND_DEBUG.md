@@ -688,14 +688,17 @@ calling a gesture handler directly does not exercise hit testing or bubbling.
 For round profiles with VoIP, add `--pointer` to exercise the production
 startup page registry, page selector and LVGL pointer input. Check the bounded
 Assist -> Contacts -> Dialer -> Options sequence: UP advances, DOWN goes back,
-and neither end wraps. Inside Options, test navigation from the fixed header
-or exposed area outside the scrolling body, and verify that dragging inside
-the body scrolls without leaving the page. During a call, a recognized swipe
+and neither end wraps. Inside Options, scroll the list back to the top and
+swipe down from the title. Check that dragging the body scrolls without
+leaving the page. During a call, a recognized swipe
 must not become a hangup, while a normal hangup tap must still work. These
 host checks do not replace validation of the physical touchscreen.
 
-Options has no Back button. P4 enters Options with an upward swipe and leaves
-with a downward swipe from the fixed header or another navigation area.
+Tap each section twice and switch directly between sections. At most one
+should be open. Check that **SIP accounts** reflects a change on the second
+line while the first remains registered. With a single line or an empty
+list, the page must clear any obsolete entries. On P4 FULL, swipe up to
+enter Options and down from the title to return.
 
 Settings must update from their existing owners' notifications and refresh on
 page entry. Verify that opening or refreshing the page causes no writes to
