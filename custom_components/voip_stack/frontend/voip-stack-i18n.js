@@ -1562,7 +1562,7 @@ const IT = {
   "No contacts": "Nessun contatto",
   "{shown} of {total} contacts": "{shown} di {total} contatti",
   "Load more": "Carica altri",
-  "ESP phones have room for {shown} of {total} shared address book contacts.": "Sui telefoni ESP c’è spazio per {shown} di {total} contatti condivisi della rubrica.",
+  "ESP phones have room for {shown} of {total} shared address book contacts.": "Sui telefoni ESP c'è spazio per {shown} di {total} contatti condivisi della rubrica.",
   "No address book contacts are shared with ESP phones.": "Nessun contatto della rubrica è condiviso con i telefoni ESP.",
   "Only manual, imported and synced contacts count here. Internal destinations are separate.": "Il conteggio include solo i contatti manuali, importati e sincronizzati. Le destinazioni interne sono conteggiate a parte.",
   "Duplicate": "Duplicato",

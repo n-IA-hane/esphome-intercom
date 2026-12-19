@@ -861,7 +861,7 @@
             "extension": "Vuoto: il contatto si chiama per nome dalla rubrica.",
             "fallback_destination": "Se nessuna automazione gestisce la chiamata, viene inoltrata qui. Vuoto: chiudi la chiamata.",
             "timeout": "Secondi di attesa prima del fallback se nessuna automazione prende in carico la chiamata. Non è la durata dello squillo di un telefono.",
-            "media_player": "Scegli il lettore per un annuncio in diretta a una via. Lascia vuoti il numero e l’indirizzo SIP."
+            "media_player": "Scegli il lettore per un annuncio in diretta a una via. Lascia vuoti il numero e l'indirizzo SIP."
           },
           "sections": {
             "compatibility": {
@@ -3779,7 +3779,7 @@
         },
         "media_player": {
           "name": "Lettore multimediale",
-          "description": "Scegli il lettore per un annuncio in diretta a una via. Lascia vuoti il numero e l’indirizzo SIP."
+          "description": "Scegli il lettore per un annuncio in diretta a una via. Lascia vuoti il numero e l'indirizzo SIP."
         }
       },
       "sections": {

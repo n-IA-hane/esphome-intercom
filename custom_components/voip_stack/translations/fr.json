@@ -861,7 +861,7 @@
             "extension": "Laissez vide pour joindre le contact par son nom dans l'annuaire.",
             "fallback_destination": "Si aucune automatisation ne traite l'appel, renvoyez-le ici. Laissez vide pour terminer l'appel.",
             "timeout": "Nombre de secondes avant le repli si aucune automatisation ne prend le contrôle de l'appel. Il ne s'agit pas d'une durée de sonnerie.",
-            "media_player": "Choisissez le lecteur pour une annonce en direct à sens unique. Laissez le numéro et l’adresse SIP vides."
+            "media_player": "Choisissez le lecteur pour une annonce en direct à sens unique. Laissez le numéro et l'adresse SIP vides."
           },
           "sections": {
             "compatibility": {
@@ -3779,7 +3779,7 @@
         },
         "media_player": {
           "name": "Lecteur multimédia",
-          "description": "Choisissez le lecteur pour une annonce en direct à sens unique. Laissez le numéro et l’adresse SIP vides."
+          "description": "Choisissez le lecteur pour une annonce en direct à sens unique. Laissez le numéro et l'adresse SIP vides."
         }
       },
       "sections": {
@@ -4200,7 +4200,7 @@
       "fields": {
         "timeout": {
           "name": "Total waiting limit",
-          "description": "Le délai commence au décrochage et inclut l’annonce et les pauses entre les chiffres. Laissez ce champ vide pour utiliser le délai de saisie du standard téléphonique."
+          "description": "Le délai commence au décrochage et inclut l'annonce et les pauses entre les chiffres. Laissez ce champ vide pour utiliser le délai de saisie du standard téléphonique."
         },
         "max_digits": {
           "name": "Maximum digits",
@@ -4250,7 +4250,7 @@
         },
         "prompt": {
           "name": "Annonce facultative",
-          "description": "Choisissez un fournisseur de synthèse vocale et saisissez un message ou sélectionnez un fichier audio. La première touche interrompt l’annonce et compte dans la saisie, sauf s’il s’agit de la touche de fin."
+          "description": "Choisissez un fournisseur de synthèse vocale et saisissez un message ou sélectionnez un fichier audio. La première touche interrompt l'annonce et compte dans la saisie, sauf s'il s'agit de la touche de fin."
         }
       }
     },
