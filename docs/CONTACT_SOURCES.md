@@ -271,14 +271,16 @@ picture wins.
 1. **Contact photo.** For a manual contact, use **Choose photo** in the panel.
    Zoom and move the crop, then save. An imported or synced vCard can supply
    an embedded photo. A synced contact follows its address book.
-2. **Photo from person.** Select a Home Assistant person in the manual contact
-   editor or the SIP account form. An uploaded Home Assistant picture or a
-   local `/local/` picture can supply the photo. The association is explicit.
-   Two people with the same name can use different photos.
+2. **Home Assistant person.** Use **Photo from person** for a manual contact
+   or **Assigned person** for a SIP account. Choose the person whose picture
+   you want to show. Home Assistant can supply an uploaded picture or a
+   `/local/` image. Two people with the same name can use different photos.
 3. **Local photo folder.** In **Contacts > Sources > Settings**, enter a folder
    name such as `photos` to use `voip_stack/photos/` inside the Home Assistant
    configuration directory. Leave the field empty to disable it. Create the
    folder yourself and add JPEG, PNG or WebP files directly inside it.
+
+<img src="images/contact-photo-editor.png" width="390" alt="Raven's manual contact with a cropped portrait and the optional Photo from person field">
 
 For example, `292.jpg` matches extension `292` and `+3906123456.png` matches
 that number. Keep leading zeros. Numbers take precedence over a name such as

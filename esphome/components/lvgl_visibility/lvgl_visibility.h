@@ -24,6 +24,7 @@ class LvglVisibility : public Component {
   }
   float get_setup_priority() const override { return setup_priority::LATE; }
   bool is_visible(lv_obj_t *object) const { return this->policy_.is_visible(object); }
+  bool is_transitioning() const { return this->policy_.is_transitioning(); }
   void reconcile() { this->policy_.reconcile(); }
   Trigger<> *get_change_trigger() { return &this->changed_; }
 

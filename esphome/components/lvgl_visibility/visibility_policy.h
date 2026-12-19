@@ -51,6 +51,7 @@ class VisibilityPolicy {
     this->images_.clear();
     this->display_ = nullptr;
   }
+  bool is_transitioning() const { return this->loading_ != nullptr || this->unloading_ != nullptr; }
   bool is_visible(const lv_obj_t *object) const {
     if (object == nullptr) return false;
     auto *screen = lv_obj_get_screen(object);

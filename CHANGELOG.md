@@ -37,7 +37,9 @@ a shared room. The choice of Companion phones stays yours.
   `businessCategory`. See [contact photos](docs/CONTACT_SOURCES.md#contact-photos).
 - Link a Home Assistant person to a SIP account. Our LVGL phone profiles
   include `caller_images` in `firmware_features` so their portrait can fill the
-  ringing and call screens. **Receive caller images** starts on. Video takes priority.
+  ringing and call screens. **Receive caller images** starts on. Answering
+  keeps the portrait in place from the first frame, without the green flash.
+  Video takes priority.
   For other address book pictures, add `contact_photos` to
   [the phone's feature list](docs/ESP_REGISTRATION.md#show-a-caller-photo-on-an-esp-screen).
   You can also associate a person with a contact or use a local photo folder.

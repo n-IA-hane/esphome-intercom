@@ -37,6 +37,7 @@ class CallPhoto : public phone_client::WorkerComponent {
   using Buffer = std::unique_ptr<uint8_t, Release>;
   static Buffer buffer_(size_t bytes);
   void worker_run_() override;
+  void update_(lv_obj_t *loading_screen);
   void retire_();
   void show_(lv_obj_t *label);
   void restore_status_();

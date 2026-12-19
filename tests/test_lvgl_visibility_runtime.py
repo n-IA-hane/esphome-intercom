@@ -69,3 +69,13 @@ def test_real_lvgl_visibility_contract(visibility_binary, case):
     result = subprocess.run([str(visibility_binary), case], capture_output=True, text=True, timeout=5)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.strip() == f"PASS {lvgl_source_tag(Path(os.environ['LVGL_HOST_SOURCE']))} {case}"
+
+
+def test_call_photo_on_first_answered_frame(visibility_binary, tmp_path):
+    """Render the caller on the first RGB565 flush after the ringing page changes."""
+    from tests.test_call_photo import run_call_photo
+
+    source = Path(os.environ["LVGL_HOST_SOURCE"]).resolve()
+    library = Path(os.environ.get("LVGL_HOST_LIBRARY", visibility_binary.parent / "lvgl/lib/liblvgl.a"))
+    config = Path(os.environ.get("LVGL_HOST_CONFIG", FIXTURE / "lv_conf.h"))
+    run_call_photo(tmp_path, "SIP_ONLY", lvgl=(source, config.resolve(), library.resolve()))

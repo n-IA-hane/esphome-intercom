@@ -121,21 +121,43 @@ int esp_jpeg_get_image_info(esp_jpeg_image_cfg_t *cfg, esp_jpeg_image_output_t *
 }
 int esp_jpeg_decode(esp_jpeg_image_cfg_t *cfg, esp_jpeg_image_output_t *) {
   assert(cfg->outbuf_size == 256 * 256 * 2 && cfg->out_format == JPEG_IMAGE_FORMAT_RGB565);
-  *cfg->outbuf = cfg->indata[2];
+  std::memset(cfg->outbuf, cfg->indata[2], cfg->outbuf_size);
   return cfg->indata[2] == '!' ? -1 : ESP_OK;
 }
 
+#ifdef CALL_PHOTO_REAL_LVGL
+#include "lvgl.h"
+#include "esphome/components/lvgl_visibility/visibility_policy.h"
+namespace esphome::lvgl_visibility { using LvglVisibility = VisibilityPolicy; }
+#else
 constexpr int LV_IMAGE_HEADER_MAGIC = 1, LV_COLOR_FORMAT_RGB565 = 2, LV_IMAGE_ALIGN_COVER = 3;
+constexpr int LV_EVENT_SCREEN_LOAD_START = 1;
 constexpr int LV_PART_MAIN = 0, LV_OPA_50 = 127;
 using lv_color_t = uint32_t;
 constexpr int lv_label_class = 1;
+struct lv_event_t;
 struct lv_obj_t {
   lv_obj_t *parent{};
   bool hidden{false}, cover{false}, behind{false};
   int width{0}, height{0}, tint{0};
   lv_obj_t *status{};
   lv_color_t color{};
+  void (*load_start)(lv_event_t *){};
+  void *context{};
 };
+struct lv_event_t { lv_obj_t *screen; };
+lv_obj_t *lv_obj_get_screen(lv_obj_t *obj) {
+  while (obj->parent) obj = obj->parent;
+  return obj;
+}
+bool lv_obj_is_hidden(lv_obj_t *obj) { return obj->hidden; }
+void lv_obj_add_event_cb(lv_obj_t *obj, void (*callback)(lv_event_t *), int code, void *data) {
+  assert(code == LV_EVENT_SCREEN_LOAD_START && !obj->load_start);
+  obj->load_start = callback;
+  obj->context = data;
+}
+lv_obj_t *lv_event_get_target_obj(lv_event_t *event) { return event->screen; }
+void *lv_event_get_user_data(lv_event_t *event) { return event->screen->context; }
 struct lv_image_dsc_t {
   struct { int magic, cf, w, h, stride; } header;
   size_t data_size;
@@ -171,8 +193,19 @@ void lv_obj_set_scrollable(lv_obj_t *, bool enabled) { assert(!enabled); }
 lv_obj_t *lv_obj_get_parent(lv_obj_t *obj) { return obj->parent; }
 void lv_obj_set_parent(lv_obj_t *obj, lv_obj_t *parent) { obj->parent = parent; }
 namespace esphome::lvgl_visibility {
-struct LvglVisibility { bool is_visible(lv_obj_t *label) const { return !label->hidden; } };
+struct LvglVisibility {
+  lv_obj_t *active{};
+  bool transitioning{false};
+  bool is_transitioning() const { return transitioning; }
+  bool is_visible(lv_obj_t *label) const {
+    if (transitioning || (active && lv_obj_get_screen(label) != active)) return false;
+    for (auto *obj = label; obj; obj = obj->parent)
+      if (obj->hidden) return false;
+    return true;
+  }
+};
 }
+#endif
 
 #include "esphome/components/call_photo/call_photo.cpp"
 
@@ -186,6 +219,147 @@ struct View : call_photo::CallPhoto {
 };
 std::string jpeg(char marker) {
   return std::string("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n\xff\xd8") + marker + "\xff\xd9";
+}
+
+struct Incoming : View {
+  voip_stack::VoipStack phone;
+  switch_::Switch enabled;
+  lvgl_visibility::LvglVisibility visibility;
+#ifndef USE_ESPHOME_VOIP_CALLER_IMAGES
+  voip_stack::ContactEntry entry;
+#endif
+
+  void ring() {
+    set_visibility(&visibility);
+    set_phone(&phone);
+    set_receive_switch(&enabled);
+    setup();
+#ifdef USE_ESPHOME_VOIP_CALLER_IMAGES
+    phone.host = "pbx.example";
+    phone.url = "http://pbx.example:8123/api/voip_stack/contact_photo/" + std::string(43, 'D') +
+                "/" + std::string(40, 'b') + ".jpg";
+#else
+    entry.origin = voip_stack::ContactOrigin::LDAP;
+    entry.account_id = "lab";
+    entry.id = "living";
+    entry.photo_url = "http://pbx.example:8123/portrait.jpg";
+    phone.peer = &entry;
+#endif
+    request(true);
+    loop();
+    receive(jpeg('A'));
+    loop();
+  }
+
+  void end() {
+    phone.active = false;
+    request(true);
+    loop();
+    assert(!bytes_live && stream_.connections == 1);
+  }
+};
+
+#ifdef CALL_PHOTO_REAL_LVGL
+int main() {
+  lv_init();
+  auto *display = lv_display_create(360, 360);
+  lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
+  uint16_t rows[360 * 20];
+  static int center;
+  lv_display_set_buffers(display, rows, nullptr, sizeof(rows), LV_DISPLAY_RENDER_MODE_PARTIAL);
+  lv_display_set_flush_cb(display, [](lv_display_t *d, const lv_area_t *area, uint8_t *data) {
+    if (area->x1 <= 180 && area->x2 >= 180 && area->y1 <= 180 && area->y2 >= 180) {
+      const auto offset = (180 - area->y1) * lv_area_get_width(area) + 180 - area->x1;
+      center = reinterpret_cast<const uint16_t *>(data)[offset];
+    }
+    lv_display_flush_ready(d);
+  });
+  auto *ringing = lv_display_get_screen_active(display), *connected = lv_obj_create(nullptr);
+  lv_obj_set_style_bg_color(ringing, lv_color_hex(0x000088), 0);
+  lv_obj_set_style_bg_color(connected, lv_color_hex(0x008800), 0);
+  Incoming view;
+  for (auto *screen : {ringing, connected}) {
+    auto *peer = lv_label_create(screen);
+    lv_label_set_text(peer, "Caller");
+    view.add_peer_label(peer);
+    view.visibility.add_root(screen);
+  }
+  view.visibility.set_on_change([](void *data) { static_cast<Incoming *>(data)->request(); }, &view);
+  view.visibility.attach(display);
+  view.ring();
+  lv_refr_now(display);
+  const int portrait = center;
+  assert(portrait & 0xf800);  // Both solid page backgrounds have no red component.
+  center = -1;
+  view.request();
+  lv_screen_load(connected);
+  lv_refr_now(display);  // The new page must be ready before the next component loop.
+  assert(center == portrait);
+  view.loop();
+  lv_refr_now(display);
+  assert(center == portrait && view.stream_.connections == 1);
+  view.end();
+  lv_refr_now(display);
+  assert(center == lv_color_to_u16(lv_color_hex(0x008800)));
+  view.visibility.detach();
+  lv_display_delete(display);
+  lv_deinit();
+}
+#else
+enum class Answer { DIRECT, ANIMATED, DISABLED, VIDEO, ENDED, NEW_CALL, CHANGED, HIDDEN };
+
+void answer(Answer mode) {
+  Incoming view;
+  lv_obj_t ringing{}, caller{&ringing}, connected{}, panel{&connected}, peer{&panel}, status{&panel};
+  status.color = 0x0000ff;
+  panel.status = &status;
+  view.visibility.active = &ringing;
+  view.add_peer_label(&caller);
+  view.add_peer_label(&peer);
+  view.ring();
+  assert(shown && shown->parent == &ringing && pixel == 'A');
+  auto *original = shown;
+  view.request();  // on_in_call
+  view.visibility.transitioning = true;
+  if (mode == Answer::ANIMATED) {
+    view.loop();  // An unload can precede the next screen's load by a full loop.
+    assert(shown == original && bytes_live == 1);
+  }
+  if (mode == Answer::DISABLED) view.enabled.set(false);
+  if (mode == Answer::VIDEO) view.phone.video = true;
+  if (mode == Answer::ENDED) view.phone.active = false;
+  if (mode == Answer::NEW_CALL) view.request(true);
+  if (mode == Answer::HIDDEN) panel.hidden = true;
+  if (mode == Answer::CHANGED) {
+#ifdef USE_ESPHOME_VOIP_CALLER_IMAGES
+    view.phone.url[view.phone.url.size() - 5] = 'a';
+#else
+    view.entry.id = "office";  // A different directory entry can have the same photo URL.
+#endif
+  }
+  // LVGL can draw the answered screen before ESPHome runs the scheduled loop.
+  lv_event_t load{&connected};
+  assert(connected.load_start);
+  connected.load_start(&load);
+  view.visibility.active = &connected;
+  if (mode == Answer::DIRECT || mode == Answer::ANIMATED) {
+    assert(shown && shown == original && shown->parent == &panel && shown->behind);
+    assert(status.color == 0xd9f3ff && pixel == 'A' && bytes_live == 1);
+    if (mode == Answer::ANIMATED) {
+      view.request();
+      view.loop();
+      assert(shown == original && bytes_live == 1);
+    }
+    view.visibility.transitioning = false;
+    view.request();
+    view.loop();
+    view.receive(jpeg('B'));
+    assert(shown == original && pixel == 'A');
+  } else {
+    assert(!shown && !bytes_live && status.color == 0x0000ff);
+  }
+  view.end();
+  assert(!shown && status.color == 0x0000ff);
 }
 
 // Exercise the exact request() used by both YAML video hooks, including the scheduled loop pass.
@@ -206,6 +380,9 @@ void video_cycle(View &view, voip_stack::VoipStack &phone) {
 }
 
 int main() {
+  for (auto mode : {Answer::DIRECT, Answer::ANIMATED, Answer::DISABLED, Answer::VIDEO,
+                    Answer::ENDED, Answer::NEW_CALL, Answer::CHANGED, Answer::HIDDEN})
+    answer(mode);
   const std::string origin = "http://pbx.example:8123";
   call_photo::Request request;
   for (auto bad : {"http://pbx.example:81230/other", "http://pbx.example:8123@other.example/photo",
@@ -364,3 +541,4 @@ int main() {
   assert(!shown && !bytes_live);
 #endif
 }
+#endif

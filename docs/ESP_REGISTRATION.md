@@ -50,10 +50,16 @@ the phone reconnects.
 
 ### Show a caller photo on an ESP screen
 
-The screen loads the picture behind the name and controls while ringing
-and during the call. You can answer immediately. Video takes priority.
-If the picture is missing or fails to load, the usual background color
-stays in place.
+When the phone rings, the caller's picture appears behind the name and
+controls. Answer and the picture stays in place while the controls change.
+The screen reuses the same decoded image on the first frame of the call.
+You can answer while the picture loads. Video takes priority.
+If no picture is available, the usual background color stays in place.
+
+For example, to see Raven when she calls the kitchen, open **Raven's SIP
+account** in VoIP Stack and choose Raven under **Assigned person**. On the
+kitchen phone, enable **Receive caller images**. Assigning Raven to the
+kitchen phone instead would show her picture when the kitchen calls out.
 
 On the receiving phone, choose which images to include in the firmware.
 Edit the existing `firmware_features` list, keep `voip`, `display` and

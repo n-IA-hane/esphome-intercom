@@ -167,17 +167,30 @@ def test_experimental_box3_display_driver_has_no_call_page(tmp_path, processor):
 @pytest.mark.parametrize("mode", ["SIP_ONLY", "LDAP_ONLY", "BOTH"])
 def test_call_photo_runtime(tmp_path, mode):
     """Run the actual worker and callbacks against the IDF HTTP parser and bounded host fixtures."""
+    run_call_photo(tmp_path, mode)
+
+
+def run_call_photo(tmp_path, mode, *, lvgl=None):
     roots = [Path(os.environ["IDF_PATH"])] if "IDF_PATH" in os.environ else []
     roots.append(ROOT / ".test-deps/idf")
     roots.extend(sorted((Path.home() / ".cache/esphome/idf/frameworks").glob("*"), reverse=True))
     parser = next((base / "components/http_parser" for base in roots
                    if (base / "components/http_parser/http_parser.c").is_file()), None)
     if parser is None:
+        assert lvgl is None, "The firmware job must supply ESP-IDF's http_parser"
         pytest.skip("Set IDF_PATH to run the portrait HTTP tests with ESP-IDF's http_parser")
     stack = Path(os.environ.get("VOIP_STACK_REPO", ROOT.parent / "esphome-voip-stack"))
+    flags, libraries = [], []
+    if lvgl:
+        source, config, library = lvgl
+        flags = ["-DCALL_PHOTO_REAL_LVGL", "-DLV_KCONFIG_IGNORE", "-DLV_LVGL_H_INCLUDE_SIMPLE",
+                 f'-DLV_CONF_PATH="{config}"', f"-I{source}"]
+        libraries = [library, "-lm"]
     for header in ("esphome/components/phone_client/worker.h", "esphome/components/voip_stack/voip_stack.h",
                    "esphome/components/lvgl_visibility/lvgl_visibility.h", "esphome/core/defines.h",
                    "esphome/components/switch/switch.h", "jpeg_decoder.h", "esp_heap_caps.h", "lvgl_private.h"):
+        if lvgl and header == "lvgl_private.h":
+            continue
         path = tmp_path / header
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
@@ -185,9 +198,9 @@ def test_call_photo_runtime(tmp_path, mode):
     binary = tmp_path / "call-photo"
     subprocess.run([os.environ.get("CC", "cc"), "-c", parser / "http_parser.c", "-o", obj], check=True)
     subprocess.run([
-        os.environ.get("CXX", "c++"), "-std=c++17", "-Wall", "-Wextra", "-Werror",
+        os.environ.get("CXX", "c++"), "-std=c++17", "-Wall", "-Wextra", "-Werror", *flags,
         *([] if mode == "BOTH" else [f"-D{mode}"]), "-I", tmp_path, "-I", ROOT, "-I", stack, "-I", parser,
         ROOT / "tests/fixtures/call_photo/runtime.cpp",
-        stack / "esphome/components/phone_client/net_stream.cpp", obj, "-o", binary,
+        stack / "esphome/components/phone_client/net_stream.cpp", obj, *libraries, "-o", binary,
     ], check=True)
     subprocess.run([binary], check=True, cwd=tmp_path)

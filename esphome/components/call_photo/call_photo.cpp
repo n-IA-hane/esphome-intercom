@@ -20,6 +20,18 @@ CallPhoto::Buffer CallPhoto::buffer_(size_t bytes) {
 
 void CallPhoto::setup() {
   if (!this->setup_worker_("call_photo")) return;
+  // LVGL can draw the next page before ESPHome runs loop(). Move the existing
+  // image during the load event, including when the old screen is still active.
+  for (size_t i = 0; this->count_ > 1 && i < this->count_; ++i) {
+    auto *screen = lv_obj_get_screen(this->labels_[i]);
+    bool bound = false;
+    for (size_t j = 0; j < i; ++j) bound |= lv_obj_get_screen(this->labels_[j]) == screen;
+    if (bound) continue;
+    lv_obj_add_event_cb(screen, [](lv_event_t *event) {
+      auto *self = static_cast<CallPhoto *>(lv_event_get_user_data(event));
+      if (self->visible_) self->update_(lv_event_get_target_obj(event));
+    }, LV_EVENT_SCREEN_LOAD_START, this);
+  }
   this->receive_->add_on_state_callback([this](bool enabled) {
     if (enabled) this->request();
     else this->retire_();
@@ -48,18 +60,33 @@ void CallPhoto::retire_() {
 void CallPhoto::loop() {
   this->disable_loop();
   if (this->is_failed()) return;
+  this->update_(nullptr);
+}
+
+void CallPhoto::update_(lv_obj_t *loading_screen) {
   if (this->boundary_) {
     this->boundary_ = false;
     this->retire_();
   }
+  if (!this->receive_->state || !this->phone_->is_active() || this->phone_->is_video_active())
+    return this->retire_();
   lv_obj_t *label = nullptr;
-  if (this->receive_->state && this->phone_->is_active() && !this->phone_->is_video_active()) {
-    for (size_t i = 0; i < this->count_; ++i)
-      if (this->visibility_->is_visible(this->labels_[i])) {
-        label = this->labels_[i];
-        break;
-      }
+  for (size_t i = 0; i < this->count_; ++i) {
+    auto *candidate = this->labels_[i];
+    if (loading_screen != nullptr) {
+      if (lv_obj_get_screen(candidate) != loading_screen) continue;
+      auto *part = candidate;
+      while (part && !lv_obj_is_hidden(part)) part = lv_obj_get_parent(part);
+      if (part) continue;
+    } else if (!this->visibility_->is_visible(candidate)) {
+      continue;
+    }
+    label = candidate;
+    break;
   }
+  // Both screens are deliberately hidden from visibility consumers during
+  // navigation. Keep an in-flight download until the next screen is known.
+  if (!label && !loading_screen && this->visibility_->is_transitioning()) return;
   if (!label) return this->retire_();
   std::string_view url, peer, account;
   std::string origin = this->origin_;
@@ -97,6 +124,7 @@ void CallPhoto::loop() {
   if (url != this->url_ || peer != this->peer_ || account != this->account_ ||
       origin != this->current_origin_) {
     this->retire_();
+    if (loading_screen) return this->request();
     Request request;
     if (!make_request(url, origin, request)) return;
     this->url_.assign(url);
