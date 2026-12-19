@@ -42,6 +42,13 @@ async def start_card(card, monkeypatch, *args, **kwargs):
         return await card.start_native(*args, **kwargs)
 
 
+async def next_playback_report(card):
+    """Wait for a new playback worklet report, independently of transport stats."""
+    snapshot = await card.command('stats')
+    previous = snapshot['card']['stats'].get('frames_out', 0)
+    return await media_stats(card, lambda update: update['card']['stats'].get('frames_out', 0) > previous)
+
+
 def counter_delta(before, after):
     result = {}
     for side in ('left', 'right'):
@@ -176,6 +183,12 @@ async def test_real_duplex_media_survives_renderer_stall_and_retires_its_generat
         connection = runtime.calls.resource_for(call_id, 'relay')
         assert connection is not None and connection.connected
         await until(lambda: connection.snapshot()['right']['rtp_tx'] >= 100)
+        # received is a network counter. Playback reports its cumulative
+        # underruns once per second, so the latest value can predate warm-up.
+        report['warmup_stats'] = state['card']['stats']
+        baseline = await next_playback_report(card)
+        assert baseline['card']['callId'] == call_id and not baseline['errors']
+        report['browser_stats_before'] = baseline['card']['stats']
         before = deepcopy(connection.snapshot())
         assert before['right']['rtp_tx'] >= 100
         report['occurrence'] = {'call_id': call_id, 'generation': generation}
@@ -192,7 +205,9 @@ async def test_real_duplex_media_survives_renderer_stall_and_retires_its_generat
         tap = await card.command('tap-stats', through=block['audioEnd'] + .08)
         after = deepcopy(connection.snapshot())
         stop_packet = after['right']['rtp_tx']
-        final_state = await card.command('stats')
+        # Require a report after recovery, even when both ends of a short
+        # stall would normally read the same cached playback counters.
+        final_state = await next_playback_report(card)
         report.update(block=block, after=after, delta=counter_delta(before, after),
             actual_playback_tap=tap, emitted_packet_range=[first_packet, critical_stop_packet],
             recovery_observation_packet_range=[first_packet, stop_packet],
@@ -208,7 +223,8 @@ async def test_real_duplex_media_survives_renderer_stall_and_retires_its_generat
         assert len(measured) >= blocked_ms // 20 - 2 and tap['overflow'] == 0
         assert all(frame['rms'] > 500 and frame['tone_ratio'] > .8 for frame in measured), measured
         assert final_state['card']['stats'].get('tx_dropped', 0) == state['card']['stats'].get('tx_dropped', 0)
-        assert final_state['card']['stats'].get('underruns', 0) == state['card']['stats'].get('underruns', 0)
+        assert final_state['card']['stats']['frames_out'] > baseline['card']['stats']['frames_out']
+        assert final_state['card']['stats']['underruns'] == baseline['card']['stats']['underruns']
 
         await card.command('hangup')
         await until(lambda: runtime.calls.get_session(call_id) is None)
