@@ -12,6 +12,7 @@ import asyncio
 
 import pytest
 
+from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 
 from .test_automation_originate_ha import lab as lab
@@ -44,7 +45,14 @@ async def test_native_pickup_retires_preliminary_session_and_preserves_parallel_
     from custom_components.voip_stack.ha.configuration.store import config_entry
 
     occurrences = []
-    unsubscribe = lab.hass.bus.async_listen(CALL_EVENT, lambda event: occurrences.append(dict(event.data)))
+
+    # Observe publication on the HA loop before the pickup command returns.
+    # An unmarked listener can still be queued in the executor at that point.
+    @callback
+    def observe(event):
+        occurrences.append(dict(event.data))
+
+    unsubscribe = lab.hass.bus.async_listen(CALL_EVENT, observe)
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
         "parking": {**entry.data["parking"], "enabled": True}})
