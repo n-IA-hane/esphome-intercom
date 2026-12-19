@@ -133,6 +133,7 @@ def test_settings_match_compiled_capabilities(scene, variant):
         "ui_battery_saver_sw": ("battery_saver" in scene_features(scene, variant), "battery_saver"),
         "ui_auto_answer_sw": (has_voip, "auto_answer_switch"),
         "ui_dnd_sw": (has_voip, "dnd_switch"),
+        "ui_receive_caller_images_sw": (has_voip, "receive_caller_images"),
         "ui_playback_vol_slider": (has_player, "speaker_media_player"),
         "ui_wake_word_sw": (has_wake, "wake_word_switch"),
         "ui_ns_sw": ("ns_switch" in ids, "ns_switch"),

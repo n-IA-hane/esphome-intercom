@@ -61,6 +61,13 @@ dnd: !include
     control_label: Do not disturb
     widget_id: ui_dnd_sw
     sync_id: settings_sync_dnd
+caller_images: !include
+  file: switch_control.yaml
+  vars:
+    switch_id: receive_caller_images
+    control_label: Receive caller images
+    widget_id: ui_receive_caller_images_sw
+    sync_id: settings_sync_receive_caller_images
 video: !include
   file: switch_control.yaml
   vars:

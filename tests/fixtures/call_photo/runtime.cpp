@@ -1,0 +1,337 @@
+// Host boundaries for the real CallPhoto component. Use the actual directory record, stream helpers and HTTP parser.
+#include <algorithm>
+#include <cassert>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <vector>
+#define USE_ESP32
+#define USE_ESPHOME_VOIP_REGISTRATION
+#define USE_ESPHOME_VOIP_CONTACT_METADATA
+#define USE_ESPHOME_VOIP_CALLER_IMAGES
+#ifndef SIP_ONLY
+#define USE_ESPHOME_VOIP_CONTACT_PHOTO
+#endif
+#include "esphome/components/phone_client/net_stream.h"
+#include "esphome/components/voip_stack/phonebook.h"
+
+struct TestStream : esphome::phone_client::Stream {
+  std::string reply, sent;
+  std::function<void()> during_read;
+  int connections{0};
+  bool connected{false};
+  bool connect(const std::string &host, uint16_t port, uint32_t, bool tls) {
+    assert(!connected);
+    assert((host == "pbx.example" && port == 8123 && !tls) ||
+           (host == "pictures.example" && port == 8443 && tls));
+    ++connections;
+    sent.clear();
+    return connected = true;
+  }
+  int read(uint8_t *data, size_t length, uint32_t) override {
+    if (during_read) {
+      auto run = std::move(during_read);
+      during_read = {};
+      run();
+    }
+    // Let even a cancelled request return bytes that were already in flight.
+    const auto count = std::min({length, reply.size(), size_t{7}});
+    std::memcpy(data, reply.data(), count);
+    reply.erase(0, count);
+    return count;
+  }
+  int write(const uint8_t *data, size_t length, uint32_t) override {
+    sent.append(reinterpret_cast<const char *>(data), length);
+    return length;
+  }
+  void close() override { connected = false; }
+  void interrupt() override {}
+};
+
+namespace esphome::phone_client {
+struct WorkerComponent {
+  TestStream stream_;
+  std::atomic<uint32_t> generation_{1};
+  std::atomic<bool> shutdown_{false};
+  virtual void setup() = 0;
+  virtual float get_setup_priority() const = 0;
+  virtual void loop() = 0;
+  virtual void worker_run_() = 0;
+  bool setup_worker_(const char *) { return true; }
+  void wake_worker_() {}
+  void notify_main_() {}
+  void enable_loop() {}
+  void disable_loop() {}
+  void lock_() {}
+  void unlock_() {}
+  bool is_failed() const { return false; }
+};
+}  // namespace esphome::phone_client
+
+namespace esphome::switch_ {
+struct Switch {
+  bool state{true};
+  std::function<void(bool)> changed;
+  void add_on_state_callback(std::function<void(bool)> callback) { changed = callback; }
+  void set(bool enabled) { state = enabled; changed(enabled); }
+};
+}  // namespace esphome::switch_
+
+namespace esphome::voip_stack {
+struct SipAccountSnapshot { struct { std::string registrar; } config; };
+struct VoipStack {
+  bool active{true}, video{false};
+  ContactEntry *peer{};
+  std::string url, host;
+  const std::string &get_incoming_photo_url() const { return url; }
+  const std::string &get_incoming_photo_host() const { return host; }
+  bool is_active() const { return active; }
+  bool is_video_active() const { return video; }
+  ContactEntry *get_active_peer_contact() const { return peer; }
+  std::string_view get_contact_account_view(const ContactEntry &c) const { return c.account_id; }
+  bool get_account_snapshot(const std::string &id, SipAccountSnapshot *out) {
+    out->config.registrar = "pbx.example";
+    return id == "lab";
+  }
+};
+}  // namespace esphome::voip_stack
+
+namespace esphome::setup_priority { constexpr float LATE = 0; }
+constexpr int MALLOC_CAP_SPIRAM = 1, MALLOC_CAP_8BIT = 2;
+size_t bytes_live = 0;
+void *heap_caps_malloc(size_t size, int caps) {
+  assert(caps == (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  ++bytes_live;
+  return std::malloc(size);
+}
+void heap_caps_free(void *p) { --bytes_live; std::free(p); }
+constexpr int ESP_OK = 0, JPEG_IMAGE_FORMAT_RGB565 = 1;
+struct esp_jpeg_image_cfg_t {
+  uint8_t *indata, *outbuf;
+  size_t indata_size, outbuf_size;
+  int out_format;
+};
+struct esp_jpeg_image_output_t { int width, height; size_t output_len; };
+int esp_jpeg_get_image_info(esp_jpeg_image_cfg_t *cfg, esp_jpeg_image_output_t *info) {
+  *info = {cfg->indata[2] == 'X' ? 257 : 256, 256, 256 * 256 * 2};
+  return ESP_OK;
+}
+int esp_jpeg_decode(esp_jpeg_image_cfg_t *cfg, esp_jpeg_image_output_t *) {
+  assert(cfg->outbuf_size == 256 * 256 * 2 && cfg->out_format == JPEG_IMAGE_FORMAT_RGB565);
+  *cfg->outbuf = cfg->indata[2];
+  return cfg->indata[2] == '!' ? -1 : ESP_OK;
+}
+
+constexpr int LV_IMAGE_HEADER_MAGIC = 1, LV_COLOR_FORMAT_RGB565 = 2, LV_IMAGE_ALIGN_COVER = 3;
+constexpr int LV_PART_MAIN = 0, LV_OPA_50 = 127;
+using lv_color_t = uint32_t;
+constexpr int lv_label_class = 1;
+struct lv_obj_t {
+  lv_obj_t *parent{};
+  bool hidden{false}, cover{false}, behind{false};
+  int width{0}, height{0}, tint{0};
+  lv_obj_t *status{};
+  lv_color_t color{};
+};
+struct lv_image_dsc_t {
+  struct { int magic, cf, w, h, stride; } header;
+  size_t data_size;
+  const uint8_t *data;
+};
+lv_obj_t *shown = nullptr;
+char pixel;
+lv_obj_t *lv_image_create(lv_obj_t *parent) { assert(!shown); return shown = new lv_obj_t{parent}; }
+void lv_obj_delete(lv_obj_t *obj) { assert(obj == shown); delete obj; shown = nullptr; }
+void lv_image_cache_drop(const void *) {}
+void lv_image_set_src(lv_obj_t *, const lv_image_dsc_t *image) {
+  assert(image->header.w == 256 && image->header.h == 256 && image->header.stride == 512);
+  pixel = *image->data;
+}
+int lv_pct(int value) { return value; }
+int lv_color_black() { return 0; }
+lv_color_t lv_color_hex(uint32_t color) { return color; }
+bool lv_color_eq(lv_color_t a, lv_color_t b) { return a == b; }
+size_t lv_obj_get_child_count(lv_obj_t *parent) { return parent->status != nullptr; }
+lv_obj_t *lv_obj_get_child(lv_obj_t *parent, size_t) { return parent->status; }
+bool lv_obj_check_type(lv_obj_t *, const int *type) { return *type == lv_label_class; }
+lv_color_t lv_obj_get_style_text_color(lv_obj_t *part, int) { return part->color; }
+void lv_obj_set_style_text_color(lv_obj_t *part, lv_color_t color, int) { part->color = color; }
+void lv_obj_set_size(lv_obj_t *obj, int w, int h) { obj->width = w; obj->height = h; }
+void lv_image_set_inner_align(lv_obj_t *obj, int align) { obj->cover = align == LV_IMAGE_ALIGN_COVER; }
+void lv_obj_move_to_index(lv_obj_t *obj, int index) { obj->behind = index == 0; }
+void lv_obj_center(lv_obj_t *) {}
+void lv_obj_set_style_image_recolor(lv_obj_t *, int color, int) { assert(color == 0); }
+void lv_obj_set_style_image_recolor_opa(lv_obj_t *obj, int opacity, int) { obj->tint = opacity; }
+void lv_obj_set_floating(lv_obj_t *, bool enabled) { assert(enabled); }
+void lv_obj_set_clickable(lv_obj_t *, bool enabled) { assert(!enabled); }
+void lv_obj_set_scrollable(lv_obj_t *, bool enabled) { assert(!enabled); }
+lv_obj_t *lv_obj_get_parent(lv_obj_t *obj) { return obj->parent; }
+void lv_obj_set_parent(lv_obj_t *obj, lv_obj_t *parent) { obj->parent = parent; }
+namespace esphome::lvgl_visibility {
+struct LvglVisibility { bool is_visible(lv_obj_t *label) const { return !label->hidden; } };
+}
+
+#include "esphome/components/call_photo/call_photo.cpp"
+
+using namespace esphome;
+struct View : call_photo::CallPhoto {
+  void receive(std::string reply) {
+    stream_.reply = std::move(reply);
+    worker_run_();
+    assert(!stream_.connected);
+  }
+};
+std::string jpeg(char marker) {
+  return std::string("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n\xff\xd8") + marker + "\xff\xd9";
+}
+
+int main() {
+  const std::string origin = "http://pbx.example:8123";
+  call_photo::Request request;
+  for (auto bad : {"http://pbx.example:81230/other", "http://pbx.example:8123@other.example/photo",
+                   "http://pbx.example:8123/p\r\nX: abc", "http://pbx.example:8123/p#other",
+                   "https://pbx.example:8123/other", "http://pbx.example:8123/file name"})
+    assert(!call_photo::make_request(bad, origin, request));
+
+  View view;
+  voip_stack::VoipStack phone;
+  lvgl_visibility::LvglVisibility visibility;
+  lv_obj_t panel{}, name{&panel}, connected{}, other{&connected, true};
+  lv_obj_t status{&connected};
+  status.color = 0x0000ff;
+  connected.status = &status;
+  switch_::Switch receive;
+  view.add_peer_label(&name);
+  view.add_peer_label(&other);
+  view.set_visibility(&visibility);
+  view.set_phone(&phone);
+  view.set_receive_switch(&receive);
+  view.setup();
+#ifdef USE_ESPHOME_VOIP_CONTACT_PHOTO
+  voip_stack::ContactEntry caller;
+  phone.peer = &caller;
+  caller.account_id = "lab";
+  caller.id = "living";
+  caller.photo_url = origin + "/any/path/portrait.jpg?size=256";
+  view.loop();
+  view.receive(jpeg('A'));
+  assert(view.stream_.connections == 0);  // Only a directory record can supply the image.
+  caller.origin = voip_stack::ContactOrigin::LDAP;
+  view.loop();
+  assert(view.stream_.connections == 0 && !shown);  // The main loop does no network I/O.
+  view.receive(jpeg('A'));
+  assert(!shown);
+  view.loop();
+  assert(shown && pixel == 'A' && bytes_live == 1);
+  assert(shown->cover && shown->behind && shown->width > 100 && shown->height > 100);
+  assert(shown->tint == LV_OPA_50 && name.width == 0 && name.height == 0);
+  assert(view.stream_.sent.find("GET /any/path/portrait.jpg?size=256 HTTP/1.1\r\nHost: pbx.example:8123\r\n") == 0);
+  assert(view.stream_.sent.find("Authorization") == std::string::npos);
+  view.loop();
+  assert(view.stream_.connections == 1);
+
+  caller.photo_url = origin + "/new";
+  view.loop();
+  assert(!shown && !bytes_live);
+  view.stream_.during_read = [&]() { caller.id = "office"; view.loop(); };
+  view.receive(jpeg('B'));
+  view.loop();
+  assert(!shown && !bytes_live);
+  view.receive(jpeg('C'));
+  phone.video = true;  // A late worker completion must never cover the video.
+  view.loop();
+  assert(!shown && !bytes_live);
+  phone.video = false;
+  view.loop();
+  view.receive(jpeg('D'));
+  view.loop();
+  assert(shown && pixel == 'D');
+  name.hidden = true;
+  view.loop();
+  assert(!shown && !bytes_live);
+  name.hidden = false;
+  view.loop();
+  view.receive(jpeg('E'));
+  view.request(true);  // New call, same peer and same URL.
+  view.loop();
+  assert(!shown && !bytes_live);
+  view.receive(jpeg('F'));
+  phone.active = false;
+  view.loop();
+  assert(!shown && !bytes_live);
+
+  phone.active = true;
+  view.set_origin("https://pictures.example:8443");
+  view.loop();
+  view.receive(jpeg('G'));
+  assert(!shown && !bytes_live);
+  caller.photo_url = "https://pictures.example:8443/image";
+  for (auto reply : {std::string("HTTP/1.1 302 Found\r\nLocation: https://other.example/\r\n\r\n"),
+                     std::string("HTTP/1.1 200 OK\r\nContent-Length: 10000000\r\n\r\n"),
+                     jpeg('X'), jpeg('!'), jpeg('I').substr(0, 40)}) {
+    view.request(true);
+    view.loop();
+    view.receive(reply);
+    view.loop();
+    assert(!shown && !bytes_live);
+  }
+  view.request(true);
+  view.loop();
+  view.receive("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n\xff\xd8Z\xff\xd9\r\n0\r\n\r\n");
+  view.loop();
+  assert(shown && pixel == 'Z');
+  phone.peer = nullptr;
+  view.loop();
+  assert(!shown && !bytes_live);
+
+  view.set_origin("");
+  phone.peer = &caller;
+  caller.photo_url = origin + "/stock";
+#endif
+
+  // The explicitly supplied caller image works without any LDAP provider and takes priority over an LDAP row.
+  phone.url = origin + "/person";
+  phone.host = "other.example";
+  const int before = view.stream_.connections;
+  view.loop();
+  view.receive(jpeg('U'));
+  assert(view.stream_.connections == before && !shown);
+  phone.host = "pbx.example";
+  view.loop();
+  view.receive(jpeg('S'));
+  view.loop();
+  assert(shown && pixel == 'S' && shown->parent == &panel);
+  assert(view.stream_.sent.find("GET /person ") == 0);
+  name.hidden = true;
+  other.hidden = false;
+  view.loop();
+  assert(shown && shown->parent == &connected && shown->behind && view.stream_.connections == before + 1);
+  assert(status.color == 0xd9f3ff);
+  receive.set(false);
+  assert(!shown && !bytes_live);
+  assert(status.color == 0x0000ff);
+  view.loop();
+  view.receive(jpeg('T'));
+  assert(view.stream_.connections == before + 1);
+  receive.set(true);
+  view.loop();
+  view.stream_.during_read = [&]() { receive.set(false); };
+  view.receive(jpeg('T'));
+  view.loop();
+  assert(!shown && !bytes_live);
+  receive.set(true);
+  view.loop();
+  view.receive(jpeg('R'));
+  view.loop();
+  assert(shown && pixel == 'R');
+  phone.video = true;
+  view.loop();
+  assert(!shown && !bytes_live);
+  phone.video = false;
+  view.loop();
+  view.receive(jpeg('U'));
+  phone.url.clear();
+  phone.peer = nullptr;
+  view.loop();
+  assert(!shown && !bytes_live);
+}

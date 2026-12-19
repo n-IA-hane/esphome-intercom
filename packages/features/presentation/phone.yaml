@@ -23,6 +23,10 @@ defaults:
       _voicemail_visible_code: ${_phone_badge_visible}
       _voicemail_layout_code: ${ _phone_badge_layout if _phone_badge_adaptive_contacts else '' }
 packages:
+  caller_images: !include
+    file: ${ 'contact_photo.yaml' if 'voip' in firmware_features and 'display' in firmware_features else '../shared/absent.yaml' }
+    vars:
+      _photo_labels: ${ _phone_photo_labels | default(['call_ringing_in_peer_label', 'call_ringing_out_peer_label', 'call_in_call_peer_label']) }
   keypad_runtime: !include
     file: call_keypad_runtime.yaml
     vars:

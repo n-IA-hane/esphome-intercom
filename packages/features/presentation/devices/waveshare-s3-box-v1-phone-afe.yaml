@@ -21,6 +21,8 @@ voip_stack:
   - script.execute: draw_call_screen
   on_in_call:
   - script.execute: draw_call_screen
+  on_peer_changed:
+  - script.execute: draw_call_screen
   on_idle:
   - script.execute: draw_call_screen
   on_hangup:
@@ -42,13 +44,18 @@ voip_stack:
 script:
 - id: draw_call_screen
   then:
+  - if:
+      condition:
+        lambda: return id(phone).is_active() && lv_disp_get_scr_act(nullptr) == id(caller_image_options)->obj;
+      then:
+        - lvgl.page.show: call_page
   - lambda: |-
       const std::string s = id(phone).get_state_str();
       std::string status_text = "IDLE";
       uint32_t status_color = 0x00FF00;
       uint32_t btn_color = 0x00AA00;
       std::string icon = "\U000F03F2";
-      std::string peer = id(phone).get_current_destination();
+      std::string peer = id(phone).is_active() ? id(phone).get_active_peer_name() : id(phone).get_current_destination();
 
       if (s == "ringing") {
         status_text = "RINGING";
@@ -111,8 +118,26 @@ lvgl:
   pages:
   - id: call_page
     bg_color: 0
+    on_swipe_left:
+      - if:
+          condition:
+            lambda: return id(phone).is_idle();
+          then:
+            - lvgl.page.show: caller_image_options
     widgets: ${ _call_controls + (_legacy_saver.widgets if _fw_battery_saver else []) }
+  - id: caller_image_options
+    bg_color: 0x202020
+    scrollable: false
+    on_swipe_right:
+      - lvgl.page.show: call_page
+    on_swipe_down:
+      - lvgl.page.show: call_page
+    widgets: ${ _v1_caller_images.widgets }
 defaults:
+  _v1_caller_images: !include
+    file: ../settings/v1_caller_images.yaml
+    vars:
+      row_y: 120
   _legacy_saver: !include
     file: ../settings/legacy_battery_saver.yaml
     vars:
@@ -171,5 +196,10 @@ esphome:
     - script.execute: draw_call_screen
 
 packages:
+  caller_images: !include
+    file: ../contact_photo.yaml
+    vars:
+      _photo_labels: [call_peer_label]
+  caller_image_options: ${ _v1_caller_images.package }
   battery_saver_widget: ${ _legacy_saver.package if _fw_battery_saver else {} }
   visibility: !include '../visibility.yaml'

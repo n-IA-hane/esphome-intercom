@@ -396,7 +396,11 @@ defaults:
       id(g_settings_pages).push_back(id(settings_volumes_page)->obj);
       id(g_settings_pages).push_back(id(settings_mute_page)->obj);
       id(g_settings_pages).push_back(id(settings_aec_page)->obj);
+      id(g_settings_pages).push_back(id(settings_voip_page)->obj);
       ${ 'id(g_settings_pages).push_back(id(settings_power_page)->obj);' if _fw_battery_saver else '' }
+      auto reflect = [](bool enabled) { lv_obj_set_checked(id(ui_receive_caller_images_sw), enabled); };
+      id(receive_caller_images).add_on_state_callback(reflect);
+      reflect(id(receive_caller_images).state);
   - script.execute: layout_call_dialer
   - script.execute: draw_display
   _legacy_saver: !include
@@ -1016,6 +1020,43 @@ defaults:
         - lambda: |-
             if (x) id(dnd_switch).turn_on();
             else id(dnd_switch).turn_off();
+  - id: settings_voip_page
+    bg_color: 0x202020
+    on_swipe_left:
+    - script.execute:
+        id: settings_navigate
+        delta: 1
+    on_swipe_right:
+    - script.execute:
+        id: settings_navigate
+        delta: -1
+    on_swipe_down:
+    - script.execute: settings_close
+    widgets:
+    - label:
+        text: VoIP
+        text_color: 0xFFFFFF
+        text_font: font_title
+        align: CENTER
+        y: -56
+    - label:
+        text: Receive caller images
+        text_font: montserrat_14
+        text_color: 0xFFFFFF
+        align: CENTER
+        y: -12
+    - switch:
+        id: ui_receive_caller_images_sw
+        align: CENTER
+        y: 30
+        width: 60
+        height: 34
+        on_change:
+          - lambda: |-
+              if (x != id(receive_caller_images).state) {
+                if (x) id(receive_caller_images).turn_on();
+                else id(receive_caller_images).turn_off();
+              }
   - id: settings_aec_page
     bg_color: 2105376
     on_swipe_left:

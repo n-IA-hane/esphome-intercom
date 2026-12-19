@@ -24,6 +24,7 @@ packages:
   phone_presentation: !include
     file: ../phone.yaml
     vars:
+      _phone_photo_labels: [videophone_peer_label]
       _keypad_name_label: videophone_keypad_value
       _keypad_duration_label: videophone_keypad_duration
       _keypad_peer: id(videophone_peer).c_str()

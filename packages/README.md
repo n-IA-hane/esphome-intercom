@@ -430,9 +430,16 @@ removing one feature does not promise that every related library disappears.
 | `diagnostics` | Native ESPHome diagnostic entities | Optional, independent of detailed debug logging |
 | `sensor_dock` | BOX-3 dock bus and sensors | BOX-3 profiles only, independent of its screen |
 | `directory` | Standard LDAP contacts using the managed HA account | Requires `voip`; independent of live SIP state |
+| `contact_photos` | Add [LDAP contact photos](../docs/ESP_REGISTRATION.md#show-a-caller-photo-on-an-esp-screen) to the call background | Optional with `voip`, `directory` and `display` on an LVGL phone screen. |
 | `blf` | Busy lamps/presence and eligible-contact pickup | Requires `voip`; uses the configured SIP account |
 | `mwi` | Per-account voicemail message counts and mailbox-call metadata | Requires `voip`; not a message catalog or recording transport |
 | `video` | Configured camera and selected video codec | Requires `voip`; P4 receive profiles also require `display`. Supported S3 FULL receive display follows `display` + `voip` independently of a camera. |
+
+Supported LVGL phones with `voip` and `display` can show an image sent with an
+incoming call even without `directory` or `contact_photos`. **Receive caller
+images** in **Options > VoIP** and on the ESPHome device in Home Assistant
+controls both sources. It starts on and remembers your choice. Profiles
+without a display omit the entire feature.
 
 Maintained profiles without a screen leave `blf` out of their default feature
 list: they do not subscribe to other contacts' busy-lamp states. The PBX still

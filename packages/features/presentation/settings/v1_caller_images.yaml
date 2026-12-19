@@ -1,0 +1,49 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+# The two experimental V1 layouts use fixed positions and the same ESPHome switch as the other screens.
+widgets:
+  - obj:
+      align: TOP_MID
+      y: ${row_y}
+      width: 200
+      height: 106
+      bg_opa: TRANSP
+      border_width: 0
+      pad_all: 0
+      clickable: false
+      scrollable: false
+      widgets:
+        - label:
+            text: VoIP
+            text_color: 0xFFFFFF
+            text_font: montserrat_16
+            align: TOP_MID
+        - label:
+            text: Receive caller images
+            text_color: 0xFFFFFF
+            text_font: montserrat_14
+            align: TOP_MID
+            y: 30
+        - switch:
+            id: ui_receive_caller_images_sw
+            align: TOP_MID
+            y: 62
+            width: 60
+            height: 34
+            on_change:
+              - lambda: |-
+                  if (x == id(receive_caller_images).state) return;
+                  if (x) id(receive_caller_images).turn_on();
+                  else id(receive_caller_images).turn_off();
+package:
+  esphome:
+    on_boot:
+      - priority: -100
+        then:
+          - lambda: |-
+              auto reflect = [](bool enabled) { lv_obj_set_checked(id(ui_receive_caller_images_sw), enabled); };
+              id(receive_caller_images).add_on_state_callback(reflect);
+              reflect(id(receive_caller_images).state);

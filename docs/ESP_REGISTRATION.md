@@ -24,6 +24,68 @@ The account slot is not a provider trunk. When `directory`, `blf` or `mwi` are
 selected, contacts, live phone state and message counts use their respective
 LDAP/SIP services. They do not come from a new media engine or public sensor.
 
+### Show a caller photo on an ESP screen
+
+On a supported LVGL phone with `voip` and `display`, an incoming call can
+carry a link to the caller's picture. The screen loads the picture behind
+the name and controls while ringing and during the call. You can answer
+immediately. Video takes priority. If the picture is missing or fails to
+load, the usual background color stays in place.
+
+On the calling SIP account, choose **Photo from person**. When the receiving
+phone registers, it advertises support for caller images. VoIP Stack adds a
+[Call-Info icon](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.9)
+to the incoming call for that screen. The icon is optional. If it would push
+a UDP invitation over 1,300 bytes, the call proceeds without the icon.
+
+<img src="images/esp-caller-portrait.jpg" width="300" alt="An incoming call from Raven on a Waveshare S3 round display">
+
+**Receive caller images** starts on. Change it in **Options > VoIP** on
+the screen or under **Configuration** on the ESPHome device in Home
+Assistant. Both controls use the same setting. Turning it off cancels the
+download and removes the picture immediately. The phone remembers the
+setting after a restart.
+
+Pictures sent with incoming SIP calls work without a directory. To **also**
+show [directory photos](LDAP_PHONES.md#contact-photos), add `directory` and
+`contact_photos` to the existing `firmware_features` list, keep the other
+features and install the rebuilt firmware. The phone uses the picture from
+the call first. Otherwise, it looks for one matching contact on the account
+handling the call. An ambiguous match leaves the background color in place.
+
+For example, a phone with `firmware_features: [voip, display, directory]`
+already displays linked callers. To include other address book pictures, use
+`firmware_features: [voip, display, directory, contact_photos]`. On a FULL
+profile append only the missing items to keep Assist, music and timers.
+
+Phones without a display omit the feature even with a shared feature list.
+On the experimental Waveshare S3 Box V1 VoIP-only profile, swipe left
+while idle to open VoIP options and right to return. Incoming calls
+bring back the call page. The two experimental ESP32-S3-BOX-3 FULL
+profiles (AEC and AFE) configure the display hardware without LVGL call
+pages, so they omit both caller images and the switch.
+
+By default the phone accepts links to `http://` on the account's SIP registrar
+host, port `8123`. If the phone receives HTTPS links or uses another host
+or port, set the exact trusted origin in the existing `substitutions` block.
+For example, if the directory serves photos from `https://pbx.example.org:8443`,
+use the following setting.
+
+```yaml
+substitutions:
+  contact_photo_origin: "https://pbx.example.org:8443"
+```
+
+The origin restricts which links the phone can open. It does not rewrite
+them. Omit the path, login and token. HTTPS requires a trusted server
+certificate. The phone follows no redirects and sends no account credentials.
+Treat the full photo link as private.
+
+For another PBX, use its configured LDAP account ID and set
+`managed_by_ha: false` on that directory. Supply the SIP address and a
+separate `labeledURI` value ending in a space and `photo`. Serve a 256 × 256
+baseline JPEG of at most 96 KiB directly at that URL.
+
 ### Updating an existing ESPHome phone
 
 Update VoIP Stack in Home Assistant. Existing browser phone records keep
