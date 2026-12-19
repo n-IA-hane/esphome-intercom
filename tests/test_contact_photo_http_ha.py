@@ -34,7 +34,7 @@ async def photo_lab(hass, book_lab, tmp_path):
     book_lab.store.upsert_manual([Contact(
         id="alice", source_id=MANUAL_SOURCE, name="Alice Example", photo=book_lab.pid,
         numbers=(ContactNumber(raw="+15550100", preferred=True),))])
-    book_lab.token = book_lab.store.photo_token()
+    book_lab.token = book_lab.store.photo_token(book_lab.pid)
     return book_lab
 
 
@@ -138,3 +138,13 @@ async def test_entry_removal_deletes_photos(hass, tmp_path):
     assert photos.root.is_dir()
     await async_remove_entry(hass, entry)
     assert not photos.root.exists()
+
+
+async def test_photo_link_cannot_be_reused_for_another_stored_contact(hass, photo_lab):
+    lab = photo_lab
+    other = await lab.photos.async_store(png("blue"))
+    lab.store.upsert_manual([Contact(
+        id="bob", source_id=MANUAL_SOURCE, name="Bob Example", photo=other,
+        numbers=(ContactNumber(raw="+15550101", preferred=True),))])
+    assert (await get(hass, lab.token, f"{other}.jpg")).status == 404
+    assert (await get(hass, lab.token, f"{lab.pid}.jpg")).status == 200

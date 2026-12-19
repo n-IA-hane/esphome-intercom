@@ -345,12 +345,24 @@ class LdapDirectoryServer:
         Without a photo or categories the record is exactly what it was before.
         """
         link = self.photo_uri(photo) if photo and self.photo_uri is not None and valid_photo_id(photo) else ""
+        if len(link.encode()) > 512:
+            link = ""
         values = tuple(value.encode() for value in (uri, f"{link} photo" if link else "") if value)
         if values:
             attributes["labeleduri"] = values
         names = sorted({text for item in categories or () if (text := str(item).strip())})
-        if names:
-            attributes["businesscategory"] = tuple(name.encode() for name in names)
+        # Keep whole UTF-8 categories within the ESP directory budget.
+        remaining = 256
+        labels = []
+        for name in names:
+            value = name.encode()
+            if len(value) <= min(64, remaining):
+                labels.append(value)
+                remaining -= len(value) + 1
+                if len(labels) == 16:
+                    break
+        if labels:
+            attributes["businesscategory"] = tuple(labels)
 
     @staticmethod
     def _check_bounds(dn, attributes):

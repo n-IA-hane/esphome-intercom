@@ -499,7 +499,7 @@ async def test_phone_services_publishes_photo_links_at_the_advertised_host(manag
     owner = await start(lab)
     try:
         assert lab.runtime.ldap_server.photo_uri(PHOTO) == (
-            f"http://192.0.2.10:8123/api/voip_stack/contact_photo/{store.photo_token()}/{PHOTO}.jpg")
+            f"http://192.0.2.10:8123/api/voip_stack/contact_photo/{store.photo_token(PHOTO)}/{PHOTO}.jpg")
     finally:
         await owner.async_close()
 
@@ -541,3 +541,14 @@ async def test_same_account_desk_and_esp_have_distinct_ldap_views(make_server):
     server = await make_server(directory)
     assert len(contacts_only(await query(server, "kitchen", managed=False))) == 80
     assert len(contacts_only(await query(server, "kitchen"))) == 55
+
+
+async def test_long_optional_categories_do_not_drop_a_dialable_contact(make_server):
+    from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE
+
+    mum = manual_contact("mum", "Mum", "+9613111111",
+                         categories=frozenset(f"{i:02d}" + "ä" * 170 for i in range(64)))
+    directory = make_directory(2, book_of([mum], **{MANUAL_SOURCE: "all"}), [manual_row(mum)])
+    server = await make_server(directory)
+    rows = contacts_only(await query(server, "desk", attributes=("*",)))
+    assert [attrs["cn"][0] for _, attrs in rows] == ["Mum"]

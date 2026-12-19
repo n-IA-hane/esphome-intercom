@@ -718,7 +718,7 @@ def photo_ws(hass, ws, tmp_path):
 
 
 def photo_url(ws, pid):
-    return f"/api/voip_stack/contact_photo/{ws.store.photo_token()}/{pid}.jpg"
+    return f"/api/voip_stack/contact_photo/{ws.store.photo_token(pid)}/{pid}.jpg"
 
 
 async def test_set_photo_and_remove(hass, photo_ws):
@@ -852,3 +852,23 @@ async def test_import_merge_keeps_existing_photo_without_new_one(hass, photo_ws)
     ok(await ws.call("import_commit", contacts=preview["contacts"], mode="merge"))
     newer = {c.id: c.photo for c in ws.store.contacts("manual")}["alice"]
     assert newer and newer != pid
+
+
+@pytest.mark.parametrize("remove", [False, True])
+async def test_photo_edit_does_not_overwrite_a_concurrent_change(photo_ws, monkeypatch, remove):
+    ws = photo_ws
+    ws.store.upsert_manual([manual("alice", "First", "+9613000001")])
+    replacement = manual("alice", "Replacement", "+9613000002")
+    original = ws.runtime.contact_photos.async_store
+
+    async def slow_store(data):
+        if remove:
+            ws.store.remove_manual(["alice"])
+        else:
+            ws.store.upsert_manual([replacement])
+        return await original(data)
+
+    monkeypatch.setattr(ws.runtime.contact_photos, "async_store", slow_store)
+    response = await ws.call("set_photo", contact_id="alice", data=png_b64())
+    assert ws.store.contacts("manual") == (() if remove else (replacement,))
+    failed(response, "contact_changed")

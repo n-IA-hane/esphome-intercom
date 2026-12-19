@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
+import base64
+import hmac
 import logging
 import re
 import secrets
@@ -222,20 +224,24 @@ class ContactStore:
             ids.update(c.photo for c in bucket.values() if c.photo)
         return ids
 
-    def photo_token(self) -> str:
-        """The secret in this entry's photo URLs, created and saved on first use."""
+    def photo_token(self, pid: str) -> str:
+        """Return a capability for one picture. The entry secret never leaves the store."""
         self._require_loaded()
         token = self._settings.get("photo_token")
         if token is None:
             token = self._settings["photo_token"] = secrets.token_urlsafe(32)
             # Not a book change: persist it, do not notify.
             self._store.async_delay_save(self._snapshot, _SAVE_DELAY)
-        return token
+        digest = hmac.digest(token.encode(), pid.encode(), "sha256")
+        return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
-    def matches_photo_token(self, token: str) -> bool:
-        """True when ``token`` is this entry's photo token. Never creates one."""
-        current = self._settings.get("photo_token")
-        return current is not None and secrets.compare_digest(current.encode(), str(token).encode())
+    def matches_photo_token(self, token: str, pid: str) -> bool:
+        return "photo_token" in self._settings and secrets.compare_digest(
+            self.photo_token(pid).encode(), str(token).encode()
+        )
+
+    def manual_contact(self, identity: str) -> Contact | None:
+        return self._manual.get(identity)
 
     def sync_state(self, source_id: str) -> Mapping[str, str] | None:
         state = self._sync_state.get(source_id)

@@ -288,7 +288,7 @@ def _photo_url(runtime, pid: str) -> str:
     """The panel's URL of a stored photo, or ``""``."""
     if not pid or getattr(runtime, "contact_photos", None) is None:
         return ""
-    return photo_path(runtime.contacts.photo_token(), pid)
+    return photo_path(runtime.contacts.photo_token(pid), pid)
 
 
 def _contact_item(runtime, contact: Contact) -> dict[str, Any]:
@@ -568,7 +568,7 @@ async def websocket_set_share(hass, connection, msg, entry, runtime):
 async def websocket_set_photo(hass, connection, msg, entry, runtime):
     store, photos = runtime.contacts, getattr(runtime, "contact_photos", None)
     contact_id = msg["contact_id"]
-    current = next((c for c in store.contacts(MANUAL_SOURCE) if c.id == contact_id), None)
+    current = store.manual_contact(contact_id)
     if current is None:
         if contact_id.casefold() in _taken_ids(hass, entry, runtime):
             connection.send_error(msg["id"], "not_address_book", "Only manual address-book contacts can have a photo here")
@@ -586,6 +586,10 @@ async def websocket_set_photo(hass, connection, msg, entry, runtime):
             pid = await photos.async_store(base64.b64decode(msg["data"], validate=True))
         except (binascii.Error, ValueError):
             connection.send_error(msg["id"], "invalid_photo", "The photo is too large or not an image")
+            return
+        # Decoding yields to the event loop. A concurrent delete must not recreate this contact.
+        if runtime.contacts is not store or store.manual_contact(contact_id) is not current:
+            connection.send_error(msg["id"], "contact_changed", "The contact changed. Reload before saving its photo.")
             return
     updated = replace(current, photo=pid)
     if updated != current:

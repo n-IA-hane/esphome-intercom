@@ -6,7 +6,7 @@
 """Contact photos over HTTP, for phones and the Contacts panel.
 
 Phones cannot log in to Home Assistant, so the view needs no HA login. A URL
-carries the entry's secret photo token instead, like phone provisioning URLs.
+carries a capability that works only for that photo.
 It only reaches clients that may search the directory or open the admin panel.
 Every refusal is the same 404, so a guess learns nothing.
 """
@@ -55,7 +55,7 @@ def phone_photo_url(hass: HomeAssistant, runtime: Any, pid: str) -> str:
     if not host:
         return ""
     url = URL.build(scheme="https" if api.use_ssl else "http", host=str(host), port=int(api.port),
-                    path=photo_path(store.photo_token(), pid), encoded=False)
+                    path=photo_path(store.photo_token(pid), pid), encoded=False)
     return str(url)
 
 
@@ -63,13 +63,13 @@ def _not_found() -> web.Response:
     return web.Response(status=404, headers={**_HEADERS, "Cache-Control": "no-store"})
 
 
-def _runtime_for_token(hass: HomeAssistant, token: str) -> Any | None:
+def _runtime_for_token(hass: HomeAssistant, token: str, pid: str) -> Any | None:
     for entry in hass.config_entries.async_entries(DOMAIN):
         runtime = getattr(entry, "runtime_data", None)
         if (entry.state is ConfigEntryState.LOADED
                 and getattr(runtime, "contacts", None) is not None
                 and getattr(runtime, "contact_photos", None) is not None
-                and runtime.contacts.matches_photo_token(token)):
+                and runtime.contacts.matches_photo_token(token, pid)):
             return runtime
     return None
 
@@ -84,7 +84,7 @@ class ContactPhotoView(HomeAssistantView):
         pid = name.removesuffix(".jpg") if name.endswith(".jpg") else ""
         if not valid_photo_id(pid):
             return _not_found()
-        runtime = _runtime_for_token(hass, token)
+        runtime = _runtime_for_token(hass, token, pid)
         # Only a photo a contact of this entry uses: never a leftover or another entry's file.
         if runtime is None or pid not in runtime.contacts.photo_ids():
             return _not_found()

@@ -165,13 +165,15 @@ async def test_photo_token_persists_and_is_stable(hass, hass_storage):
 
     store = ContactStore(hass, "e1")
     await store.async_load()
-    token = store.photo_token()
-    assert len(token) == 43 and token == store.photo_token()
+    pid = "a" * 40
+    token = store.photo_token(pid)
+    assert token != store.photo_token("b" * 40)
+    assert len(token) == 43 and token == store.photo_token(pid)
     await store.async_flush()
 
     again = ContactStore(hass, "e1")
     await again.async_load()
-    assert again.photo_token() == token
+    assert again.photo_token(pid) == token
 
 
 async def test_photo_ids_cover_manual_and_synced_contacts(hass, hass_storage):

@@ -167,9 +167,9 @@ http://192.0.2.10:8123/api/voip_stack/contact_photo/<token>/<photo id>.jpg photo
 - The image is a 256 × 256 JPEG. The link changes when the photo changes, so a
   phone may cache an image as long as it likes.
 - Phones cannot log in to Home Assistant, so the link needs no login. It
-  carries a random token instead, one per VoIP Stack entry, like provisioning
-  links. The token opens only photos that a contact of that entry uses. Every
-  other request gets the same `404`.
+  contains a token scoped to one image. Treat the URL as private. It stops
+  working once the last contact using that photo is removed. Invalid links
+  return `404`.
 - A client that reads only `sip:` and `sips:` values from `labeledURI`, such
   as older ESP firmware, ignores the link.
 
