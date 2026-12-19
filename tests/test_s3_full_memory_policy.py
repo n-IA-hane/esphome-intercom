@@ -20,6 +20,14 @@ def test_full_s3_psram_board_selects_qualified_heap_threshold(entrypoint):
     assert int(document["esp32"]["framework"]["sdkconfig_options"][KEY]) == 512
 
 
+def test_headless_waveshare_s3_uses_the_idf_default_tls_buffers_for_https_playback():
+    document = profile("full-experience/single-bus/waveshare-s3-full-afe.yaml")
+    sdk = document["esp32"]["framework"]["sdkconfig_options"]
+    assert "CONFIG_MBEDTLS_DYNAMIC_BUFFER" not in sdk
+    assert sdk["CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC"] == "y"
+    assert int(sdk["CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN"]) == 16384
+
+
 def test_lite_and_shared_s3_default_keep_existing_threshold():
     lite = profile("full-experience/single-bus/generic-s3-full-lite-aec.yaml")
     assert lite["esp32"]["flash_size"] == "4MB"

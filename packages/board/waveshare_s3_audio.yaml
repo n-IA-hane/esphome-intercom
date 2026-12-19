@@ -23,8 +23,8 @@ esp32:
     advanced:
       compiler_optimization: PERF
     sdkconfig_options:
+      # Keep the ESP-IDF default TLS buffer lifetime for HTTPS playback (#194).
       CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: y
-      CONFIG_MBEDTLS_DYNAMIC_BUFFER: y
       CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN: '16384'
       CONFIG_MBEDTLS_HARDWARE_AES: y
       CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM: '10'
