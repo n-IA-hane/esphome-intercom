@@ -55,7 +55,7 @@ class InviteExchange:
         remote_uri: str, dialog: sip.SipDialogIds, contact_uri: str,
         body: bytes, transport: str, via_sent_by: tuple[str, int],
         local_name: str, target_display_name: str, answer_mode: str = "",
-        max_forwards: int = 70,
+        max_forwards: int = 70, caller_icon: str = "",
         authorization_headers: Iterable[tuple[str, str]] = (),
     ) -> bytes:
         """Compose current transaction facts without changing client or dialog state."""
@@ -84,6 +84,14 @@ class InviteExchange:
                     ("Alert-Info", "<http://127.0.0.1>;info=alert-autoanswer;delay=0"),
                 ])
         headers.extend(authorization_headers)
+        if (caller_icon and len(caller_icon) <= 512 and caller_icon.startswith(("http://", "https://"))
+                and caller_icon.isascii() and all(32 < ord(c) < 127 and c not in '<>"' for c in caller_icon)):
+            # RFC 3261 section 20.9. Keep answer-after independent. An optional
+            # icon must never force TCP, fragment an INVITE or cost a codec.
+            decorated = sip.build_request("INVITE", routing.request_uri,
+                [*headers, ("Call-Info", f"<{caller_icon}>;purpose=icon")], body)
+            if transport.upper() != "UDP" or len(decorated) <= SIP_UDP_SAFE_REQUEST_BYTES:
+                return decorated
         return sip.build_request("INVITE", routing.request_uri, headers, body)
 
     def next_hop(self, outbound_proxy: str, *, transport: str = "") -> sip.SipUri:

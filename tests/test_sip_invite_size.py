@@ -45,7 +45,7 @@ MULTIMEDIA_SDP = (
 ).encode()
 
 
-def _request(body=MINIMAL_SDP, *, authorization=(), cseq=1):
+def _request(body=MINIMAL_SDP, *, authorization=(), cseq=1, icon="", transport="UDP", answer=""):
     return InviteExchange.compose_request(
         request_uri="sip:003901234567@provider.example.org;user=phone",
         route_set=("<sip:proxy.example.org:5060;lr>",),
@@ -56,7 +56,8 @@ def _request(body=MINIMAL_SDP, *, authorization=(), cseq=1):
             branch="z9hG4bK-budget", cseq=cseq,
         ),
         contact_uri="sip:line@192.0.2.10:5060;transport=udp;ob",
-        body=body, transport="UDP", via_sent_by=("192.0.2.10", 5060),
+        body=body, transport=transport, via_sent_by=("192.0.2.10", 5060),
+        caller_icon=icon, answer_mode=answer,
         local_name='Reception "North"', target_display_name="External number",
         authorization_headers=authorization,
     )
@@ -301,3 +302,17 @@ def test_retry_projection_preserves_udp_if_equivalent_compaction_fits(mtu, thres
     assert choose_invite_transport(raw, policy=policy, transport="UDP", reserved_bytes=margin) == "TCP"
     assert choose_invite_transport(raw, policy=policy, transport="UDP", reserved_bytes=margin, flow_bound=True) == "UDP"
     assert choose_invite_transport(raw, policy=InviteSizePolicy(), transport="UDP", reserved_bytes=1300) == "UDP"
+
+
+def test_registered_icon_preserves_automatic_answer_and_complete_media_offer():
+    url = "https://ha.example.org/api/voip_stack/contact_photo/one/photo.jpg"
+    plain = _request(answer="Auto")
+    with_icon = _request(answer="Auto", icon=url)
+    header = f"Call-Info: <{url}>;purpose=icon\r\n".encode()
+    assert header in with_icon and with_icon.replace(header, b"") == plain
+    assert b";answer-after=0" in with_icon
+    # Extra call information cannot change codec order or force a TCP retry.
+    full = MULTIMEDIA_SDP + b"a=x-description:" + b"A" * 140 + b"\r\n"
+    assert _request(body=full, icon=url) == _request(body=full)
+    assert header in _request(body=full, icon=url, transport="TCP")
+    assert _request(icon=url + "\r\nX-Header: extra") == _request()

@@ -68,6 +68,28 @@ class OutboundLegPolicy:
     trunk_id: str = ""
 
 
+def _incoming_icon(hass, member_entry, uri, invite, source_call_id: str) -> str:
+    """Share a linked person's picture only with this registered screen."""
+    if member_entry is None or not member_entry.sip_contacts.registered:
+        return ""
+    contact = next((row for row in member_entry.sip_contacts.contacts()
+                    if row.uri == uri and row.lease is not None), None)
+    if contact is None or "Call-Info-Icon/1" not in contact.media.user_agent.split():
+        return ""
+    # Caller ID is presentation data. Only an internal source already
+    # admitted to this call may publish the associated person.
+    from ...runtime.entry import sip_endpoint_runtime
+    from ...contacts.photo_http import person_photo_url
+
+    calls = sip_endpoint_runtime(hass)
+    call_id = source_call_id or getattr(invite, "call_id", "")
+    session = calls.get_session(call_id) if calls is not None and call_id else None
+    if (session is None or not session.live or session.routing_origin.inbound_trunk_id
+            or session.routing_origin.ingress == "trunk" or getattr(invite, "received_via_trunk", False)):
+        return ""
+    return person_photo_url(hass, session.participants.source_endpoint_id)
+
+
 @dataclass(slots=True)
 class EndpointDialer:
     """Resolve phonebook members and construct unstarted outbound legs."""
@@ -378,6 +400,8 @@ class EndpointDialer:
                     caller_name=local_name, source_call_id=source_call_id,
                 )
             client = SipCallClient(
+                caller_icon=("" if policy.use_trunk_flow else
+                             _incoming_icon(self.hass, member_entry, uri, invite, source_call_id)),
                 audio_profile=rtp_audio_profile,
                 compact_direct_udp_invite=explicit_udp_address_book_route(member_entry, uri, trunk=policy.use_trunk_flow),
                 audio_rtcp_min_interval=float(self.config["audio_rtcp_min_interval"]),

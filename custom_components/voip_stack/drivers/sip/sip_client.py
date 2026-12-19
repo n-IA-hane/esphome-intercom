@@ -140,6 +140,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         include_common_codecs: bool = False,
         codec_policy=None,
         peer_user_agent: str = "",
+        caller_icon: str = "",
         include_dahua_pcm: bool | None = None,
         match_received_codec: bool = False,
         local_video_rtp_port: int = 0,
@@ -223,6 +224,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             raise ValueError("SIP Max-Forwards is outside its valid range")
         self.match_received_codec = bool(match_received_codec)
         self.peer_user_agent = str(peer_user_agent or "").strip()
+        self.caller_icon = caller_icon
         self.include_dahua_pcm = (
             supports_dahua_pcm(self.peer_user_agent)
             if include_dahua_pcm is None else bool(include_dahua_pcm)

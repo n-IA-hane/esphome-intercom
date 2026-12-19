@@ -53,6 +53,7 @@ class SipInviteTransactions:
             local_name=self.local_name,
             target_display_name=self._pending_target_display,
             answer_mode=getattr(self, "_pending_answer_mode", ""),
+            caller_icon=self.caller_icon,
             max_forwards=self.max_forwards,
             authorization_headers=tuple(
                 (header, value)

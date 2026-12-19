@@ -175,7 +175,7 @@ PHONE_CAPABILITIES = (
 )
 
 
-async def register_shared_phone(lab, index, *, network=False, peer=None, contact_user=None, expires=120, contact_uri=""):
+async def register_shared_phone(lab, index, *, network=False, peer=None, contact_user=None, expires=120, contact_uri="", user_agent=""):
     """Authenticate the existing peer Contact through the production registrar."""
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
     registrar = _integration_services(lab.hass).get('registrar')
@@ -202,6 +202,8 @@ async def register_shared_phone(lab, index, *, network=False, peer=None, contact
             ('From', f'<sip:{username}@127.0.0.1>;tag=shared-{index}'), ('To', f'<sip:{username}@127.0.0.1>'),
             ('Call-ID', identity), ('CSeq', f'{cseq} REGISTER'),
             ('Contact', f'<{contact}>'), ('Expires', str(expires))]
+        if user_agent:
+            headers.append(("User-Agent", user_agent))
         if authorization:
             headers.append(('Authorization', authorization))
         raw = sip.build_request('REGISTER', uri, headers)
