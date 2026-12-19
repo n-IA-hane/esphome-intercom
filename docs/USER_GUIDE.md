@@ -186,10 +186,10 @@ For a wall tablet, keep the phone card on a convenient view for outgoing calls.
 An incoming popup can appear over the calendar, a camera or another dashboard.
 
 1. On the tablet, open the card's **Options > Call popups**.
-2. Select the account, enable **Receive call popups on this device** and save.
-3. In experimental builds with **Popup size**, use **Standard** for a small window
-   (up to 560 px), **Large** for more room (up to 960 px) or **Full screen**
-   for a wall tablet. The choice stays in this browser.
+2. Select the account and enable **Receive call popups on this device**.
+3. Under **Popup size**, choose **Standard** (up to 560 px), **Large**
+   (up to 960 px) or **Full screen** for a wall tablet. Select **Save**.
+   The size stays in this browser.
 4. Reload a view without a phone card and call the extension from another
    phone. Confirm that the first incoming call appears after the reload.
 
@@ -326,13 +326,35 @@ happens when someone dials the name.
 | **Number or SIP address** | Front door, extension 103, with the door station's SIP address | Calling 103 reaches the station. |
 | **Number or SIP address** | Maintenance, with an external number | The call uses an eligible outside line. |
 | **Automation** | Welcome, extension 200 | Home Assistant runs the automation listening for calls to Welcome. |
+| **Media** | Kitchen speaker, extension 613 | The speaker plays your voice as a live, one-way announcement. |
 
 For a normal contact, enter a name and a number or SIP address. Add a short
 extension if you want to dial it from a keypad. Save and try it from Office.
 For an Automation contact, set **Destination if not handled** so callers have
 somewhere to go while you build the [keypad menu](#build-a-keypad-menu).
 
+To speak through `media_player.nest_cucina`, dial `media.nest_cucina` from
+an internal SIP account. For a keypad shortcut, choose **Add contact > Media**,
+enter a **Name**, select the **Media player** and give it an optional extension.
+This adds a destination without creating a device. You can speak to the room
+but cannot hear it. Hang up to finish.
+
+The player must be able to stream audio from Home Assistant. If it supports
+native announcements, it handles the interruption and resumption of music.
+Otherwise, the PBX leaves music playing and returns a busy signal.
+
 <img src="images/phone-cards/phonebook.png" width="360" alt="Shared contacts including room phones and a door station">
+
+To show the caller on an ESP with a call screen, open the **calling SIP account**
+and select **Photo from person**. On the receiving phone, **Receive caller images**
+is on by default. Switch it off in Home Assistant or the phone's **Options > VoIP**
+to return to the plain call screen. The phone remembers the choice.
+
+For photos from uploaded contacts, vCards and CardDAV, see
+[ESP caller images](ESP_REGISTRATION.md#show-a-caller-photo-on-an-esp-screen)
+and [photo sources](CONTACT_SOURCES.md#contact-photos).
+
+<img src="images/directory-photos.png" width="480" alt="Two contacts with portraits and a manually added kitchen speaker in Home Assistant">
 
 ### Import contacts and sync an address book
 
@@ -527,13 +549,18 @@ receiving phone. See [caller identity and calls between PBXs](TRUNK_CALLER_IDENT
 ### Control external calls
 
 Accounts can call external numbers by default. To keep the hallway phone
-local, open its account settings, expand **Outgoing caller ID** and turn off
-**Can call external numbers**. Internal calls and incoming calls still work.
+local, open the **SIP account** device in Home Assistant and turn off
+**Can call external numbers** under **Configuration**. Automations can read
+or change this switch. It shares the permission set in the account editor
+and by the **Set external call access** action.
+Internal calls and incoming calls still work.
 
-To allow only a caretaker's number, add it under **Allowed number exceptions**.
+To allow only a caretaker's number, open the account editor and expand
+**Outgoing caller ID > Allowed number exceptions**.
 Enter one exact number per row with digits and an optional leading `+`.
 The entries `0039061234` and `+39061234` are different. Leave the list empty
-to block all outside numbers for that account.
+to block all outside numbers for that account. Turning the switch on and
+off preserves the exceptions.
 
 This permission applies to new calls, forwards and transfers through the PBX.
 It affects every client sharing the account. Test one allowed destination and
@@ -767,6 +794,12 @@ Callers will hear "Press one for Kitchen or two for Support."
 6. Call 200 locally and try both choices and silence before routing an
    outside number to Welcome.
 
+To let callers interrupt the menu, skip step 2. In **Wait for keypad input**,
+open **Optional prompt** and choose a speech provider and message or an audio
+file. The first key stops playback and counts toward the entry unless it is
+the end key. For an immediate choice, set **Options > Maximum digits** to
+`1`. The total waiting limit includes the prompt.
+
 ![Text-to-speech action with the message and voice selected](images/tts-action-dark.png)
 
 For a key pressed after a person answers, use the
@@ -904,7 +937,7 @@ In the Home Assistant automation editor, choose **Add action** and search for **
 | Wait without answering | `voip_stack.wait_unanswered` | Keep the call ringing for a set time. If this is the last step, the call ends unanswered. |
 | Speak to the caller | `voip_stack.tts_say` | Read a message aloud on the Automation call and wait for speech to finish. |
 | Play audio to the caller | `voip_stack.play_media` | Play an audio file on the Automation call. The next step runs when playback finishes. |
-| Wait for keypad input | `voip_stack.wait_for_dtmf` | Collect the caller's digits. A three-second pause completes the entry. Use the result in a condition or forward to that extension. |
+| Wait for keypad input | `voip_stack.wait_for_dtmf` | Collect digits with an optional prompt that the first key interrupts. A three-second pause completes the entry. Use the result in a condition or forward to that extension. |
 | Send keypad input | `voip_stack.send_dtmf` | Send keypad digits to the other end of an Automation call or a connected phone call. |
 
 ### Choose how incoming calls are handled

@@ -2,10 +2,28 @@
 
 ## 2026.12.2-dev
 
+- Call `media.nest_cucina` from an internal phone to speak through the kitchen
+  speaker. To give it a short number, choose **Add contact > Media**.
+  See [speaker setup](docs/SERVICES.md#voip_stackadd_contact).
+- A keypad menu can now read the question while it listens. The first key
+  interrupts the prompt and counts toward the answer in
+  [Wait for keypad input](docs/SERVICES.md#voip_stackwait_for_dtmf).
+- Each SIP account has a **Can call external numbers** switch for automations.
+  Existing number exceptions still apply.
+- The [wired P4 example](yamls/voip-only/esphome-native/generic-p4-ethernet-voip.yaml)
+  uses ESPHome's I2S microphone and speaker. The wiring follows the Waveshare
+  ESP32-P4-ETH. The board still needs a physical test.
+
 - Contacts can have a photo. Choose and crop it in **Contacts**, or bring it
   along from a vCard import or a CardDAV address book. Phones find a link to
   the photo in the LDAP directory, and contact categories are published as
   `businessCategory`. See [contact photos](docs/CONTACT_SOURCES.md#contact-photos).
+- Link a Home Assistant person to a SIP account. When that account calls an
+  ESP with a compatible display, the portrait fills the ringing and call
+  screens. **Receive caller images** starts on. Video takes priority.
+  For other address book pictures, add `contact_photos` to
+  [the phone's feature list](docs/ESP_REGISTRATION.md#show-a-caller-photo-on-an-esp-screen).
+  You can also associate a person with a contact or use a local photo folder.
 
 - Show short Assist replies on round displays even when the text arrives
   before the response screen opens.
@@ -15,6 +33,16 @@
   and falls back to `esp_jpeg` when needed. Display geometry stays unchanged.
 - Audio Stack preserves the hardware volume curve on startup when
   `master_volume_min_db` is omitted. Maximum volume is unchanged.
+
+### Fixes and credits
+
+- [@carlmegens](https://github.com/carlmegens) contributed [photos and categories](https://github.com/n-IA-hane/esphome-intercom/pull/202)
+  and the [ESPHome LDAP support](https://github.com/n-IA-hane/esphome-voip-stack/pull/7).
+- [@oraad](https://github.com/oraad) contributed [Arabic translations](https://github.com/n-IA-hane/esphome-intercom/pull/199)
+  and [the correct default trunk label](https://github.com/n-IA-hane/esphome-intercom/pull/200).
+- Fixed [@apaneiro's report about accented names on round displays](https://github.com/n-IA-hane/esphome-intercom/issues/201).
+- The headless Waveshare S3 Audio board now uses the ESP-IDF default for TLS
+  buffers after [@dverbena's TTS report](https://github.com/n-IA-hane/esphome-intercom/issues/194).
 
 ## 2026.12.1
 
