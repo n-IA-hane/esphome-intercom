@@ -212,18 +212,72 @@ async def test_new_binding_requires_firmware_that_can_release_and_reselect_ha(en
     assert "endpoint_id" not in lab.entry.data[CONF_ESPHOME_ENROLLMENTS][lab.device.id]
 
 
-@pytest.mark.parametrize("provisioning", [False, True])
-async def test_mixed_picker_preserves_numbered_desk_lines_and_their_transport(enrolled, provisioning):
+async def test_open_picker_cannot_send_an_account_to_replacement_hardware(enrolled):
+    from dataclasses import replace
+    from homeassistant.helpers import device_registry as dr
+
     lab = enrolled
     await release(lab)
+    form = await editor(lab, lab.target)
+    new_mac = "84:c7:bb:00:00:09"
+    native = lab.native.runtime_data
+    native.device_info = replace(native.device_info, mac_address=new_mac)
+    dr.async_get(lab.hass).async_update_device(lab.device.id, new_connections={(dr.CONNECTION_NETWORK_MAC, new_mac)})
+    await lab.hass.async_block_till_done(wait_background_tasks=True)
+    lab.sent.clear()
+    result = await submit(lab, form, physical_bindings=[{"binding": options(form)[0]}])
+    assert result["errors"] == {"base": "esphome_binding_invalid"}
+    assert not options(result) and "device_id" not in lab.target.data
+    assert not any(name == "set_account" for name, _ in lab.sent)
+
+
+async def test_retry_cannot_redirect_a_duplicate_name_to_the_remaining_phone(enrolled):
+    from homeassistant.data_entry_flow import InvalidData
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.voip_stack.ha.configuration.managed_phones import managed_account_subentries
+    from .test_identity_admin_audit_ha import second_native_phone
+
+    lab = enrolled
+    await release(lab)
+    native, second = second_native_phone(lab)
+    native.runtime_data.services = lab.native.runtime_data.services.copy()
+    await lab.controller.async_sync()
+    await lab.hass.async_block_till_done(wait_background_tasks=True)
+    second_row = managed_account_subentries(lab.entry)[second.id]
+    lab.hass.config_entries.async_remove_subentry(lab.entry, second_row.subentry_id)
+    dr.async_get(lab.hass).async_update_device(second.id, name_by_user="Ingresso")
+    await lab.hass.async_block_till_done(wait_background_tasks=True)
+    form = await editor(lab, lab.target)
+    first, duplicate = options(form)
+    other = await account(lab, "other", "other", "209", username_source="user")
+    selected = [{"binding": first}]
+    await submit(lab, await editor(lab, other), physical_bindings=selected)
+    retry = await submit(lab, form, physical_bindings=selected)
+    assert retry["errors"] == {"base": "esphome_binding_invalid"}
+    assert options(retry) == [duplicate]
+    with pytest.raises(InvalidData):
+        await submit(lab, retry, physical_bindings=selected)
+    assert "device_id" not in lab.target.data
+    saved = await submit(lab, retry, physical_bindings=[{"binding": duplicate}])
+    assert saved["reason"] == "reconfigure_successful"
+    assert lab.target.data["device_id"] == second.id and other.data["device_id"] == lab.device.id
+
+
+def add_desk(lab, lines, *, provisioning=True):
     lab.hass.config_entries.async_update_entry(lab.entry, data={
         **lab.entry.data, "phone_provisioning": {"enabled": provisioning}})
     lab.runtime.physical_phones = SimpleNamespace(catalog=AssetCatalog(), states={})
     desk = normalize_physical_phone({"name": "Reception", "mac": "001122334455",
-        "profile_id": "fanvil/x3u-pro", "catalog_commit": PIN, "keys": [],
-        "lines": [{"slot": "1", "endpoint_id": "Test", "transport": "tcp"}]})
+        "profile_id": "fanvil/x3u-pro", "catalog_commit": PIN, "keys": [], "lines": lines})
     lab.hass.config_entries.async_add_subentry(lab.entry, ConfigSubentry(
         subentry_type="physical_phone", title="Reception", unique_id="physical_phone:" + desk["phone_id"], data=desk))
+
+
+@pytest.mark.parametrize("provisioning", [False, True])
+async def test_mixed_picker_preserves_numbered_desk_lines_and_their_transport(enrolled, provisioning):
+    lab = enrolled
+    await release(lab)
+    add_desk(lab, [{"slot": "1", "endpoint_id": "Test", "transport": "tcp"}], provisioning=provisioning)
     before = account_physical_bindings(lab.entry, "Test")
     form = await editor(lab, lab.target)
     assert "transport" in picker(form)
@@ -237,6 +291,48 @@ async def test_mixed_picker_preserves_numbered_desk_lines_and_their_transport(en
     assert reopened["data_schema"]({})["physical_bindings"] == [
         *original, {**lab.esp, "_label": "Ingresso (ESPHome)"}]
     assert "transport" not in phone_subentry(lab).data
+
+
+@pytest.mark.parametrize(("initial", "latest"), [(None, "tcp"), ("udp", "tcp"), ("tcp", None)])
+async def test_esp_selection_preserves_a_newer_desk_line_edit(enrolled, initial, latest):
+    lab = enrolled
+    await release(lab)
+    add_desk(lab, [{"slot": "1", "endpoint_id": "Test", "transport": initial}] if initial else [])
+    lab.runtime.physical_phones.catalog.profiles["fanvil/x3u-pro"][0]["capabilities"]["disable_lines"] = True
+    old = await editor(lab, lab.target)
+    old_rows = old["data_schema"]({})["physical_bindings"]
+    new_rows = [{"binding": "Reception (1)", "transport": latest}] if latest else []
+    saved = await submit(lab, await editor(lab, lab.target), physical_bindings=new_rows)
+    assert saved["reason"] == "reconfigure_successful"
+    expected = account_physical_bindings(lab.entry, "Test")
+    linked = await submit(lab, old, physical_bindings=[*old_rows, {"binding": "Ingresso (ESPHome)"}])
+    assert linked["reason"] == "reconfigure_successful" and lab.target.data["device_id"] == lab.device.id
+    assert account_physical_bindings(lab.entry, "Test") == expected
+
+
+async def test_catalog_wait_cannot_drop_another_accounts_new_desk_line(enrolled, monkeypatch):
+    from custom_components.voip_stack.ha.configuration import physical_phone_validation
+
+    lab = enrolled
+    await release(lab)
+    add_desk(lab, [])
+    other = await account(lab, "other", "other", "209", username_source="user")
+    form, newer = await editor(lab, lab.target), await editor(lab, other)
+    original = physical_phone_validation.async_prepare_account_bindings
+
+    async def concurrent_save(*args, **kwargs):
+        prepared = await original(*args, **kwargs)
+        monkeypatch.setattr(physical_phone_validation, "async_prepare_account_bindings", original)
+        saved = await lab.hass.config_entries.subentries.async_configure(newer["flow_id"], {
+            **newer["data_schema"]({}), "physical_bindings": [{"binding": "Reception (2)", "transport": "tcp"}]})
+        assert saved["reason"] == "reconfigure_successful"
+        return prepared
+
+    monkeypatch.setattr(physical_phone_validation, "async_prepare_account_bindings", concurrent_save)
+    result = await submit(lab, form, physical_bindings=[{"binding": "Reception (1)"}, lab.esp])
+    assert result["errors"] == {"base": "invalid_phone_configuration"}
+    assert "device_id" not in lab.target.data and not account_physical_bindings(lab.entry, "Test")
+    assert account_physical_bindings(lab.entry, "other")[0]["slot"] == "2"
 
 
 @pytest.mark.parametrize("error", ["esphome_binding_multiple", "esphome_binding_rename"])

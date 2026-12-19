@@ -193,6 +193,71 @@ async def test_native_editor_rejects_missing_people_and_preserves_a_known_offlin
     assert result["reason"] == "reconfigure_successful" and "person" not in row.data
 
 
+@pytest.mark.parametrize("replacement", [False, True])
+async def test_new_assignment_rechecks_the_same_registry_person_after_catalog_io(people, monkeypatch, replacement):
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.voip_stack.ha.configuration import physical_phone_validation
+
+    lab = people
+    await create(lab)
+    row, = sip_account_subentries(lab.entry)
+    registry = er.async_get(lab.hass)
+    person = registry.async_get_or_create("person", "person", "member", suggested_object_id="member")
+    form = await editor(lab, row)
+    original = physical_phone_validation.async_prepare_account_bindings
+
+    async def remove_during_save(*args, **kwargs):
+        prepared = await original(*args, **kwargs)
+        registry.async_remove(person.entity_id)
+        if replacement:
+            new = registry.async_get_or_create("person", "person", "replacement", suggested_object_id="member")
+            assert new.entity_id == person.entity_id and new.id != person.id
+        return prepared
+
+    monkeypatch.setattr(physical_phone_validation, "async_prepare_account_bindings", remove_during_save)
+    result = await lab.hass.config_entries.subentries.async_configure(
+        form["flow_id"], form["data_schema"]({"person": person.entity_id, "extension": "209"}))
+    assert result["errors"] == {"person": "invalid_account_person"}
+    assert "person" not in row.data and row.data["extension"] == "208"
+
+
+@pytest.mark.parametrize("after_draft", [False, True])
+async def test_nested_account_rechecks_the_person_before_accepting_any_draft(people, after_draft):
+    from types import SimpleNamespace
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.voip_stack.ha.configuration.physical_phone_flow import CREATE_ACCOUNT
+    from .test_esphome_binding_form_ha import add_desk
+    from .test_physical_phone_flow_ha import reconfigure, submit as desk_submit
+
+    lab = people
+    add_desk(lab, [])
+    state = SimpleNamespace(lab=lab)
+    registry = er.async_get(lab.hass)
+    original = registry.async_get_or_create("person", "person", "first", suggested_object_id="member")
+    form = await reconfigure(state, "bindings")
+    lines = [{"slot": str(slot), "endpoint_id": CREATE_ACCOUNT} for slot in (1, 2)]
+    form = await desk_submit(state, form, {"lines": lines, "keys": []})
+    form = await desk_submit(state, form, {"name": "Reception"})
+    values = {"name": "Room", "person": original.entity_id}
+    if after_draft:
+        form = await desk_submit(state, form, values)
+        assert form["step_id"] == "bindings"
+        values = form["data_schema"]({})
+    registry.async_remove(original.entity_id)
+    new = registry.async_get_or_create("person", "person", "second", suggested_object_id="member")
+    assert new.entity_id == original.entity_id and new.id != original.id
+    retry = await desk_submit(state, form, values)
+    assert retry["step_id"] == "account" and retry["errors"] == {"person": "invalid_account_person"}
+    assert not sip_account_subentries(lab.entry)
+    if after_draft:
+        assert retry["data_schema"]({})["name"] == "Room"
+    form = await desk_submit(state, retry, {"name": "Room", "person": "person.raven"})
+    saved = await desk_submit(state, form, form["data_schema"]({}))
+    assert saved["reason"] == "reconfigure_successful"
+    assert {row.data["name"]: row.data.get("person") for row in sip_account_subentries(lab.entry)} == {
+        "Room": "person.raven", "Reception": None}
+
+
 async def test_only_administrators_can_read_or_change_a_person_assignment(people):
     lab = people
     await create(lab, person="person.raven")

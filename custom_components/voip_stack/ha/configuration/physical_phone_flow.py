@@ -123,8 +123,8 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         self._seed = {}
         self._draft = {}
         self._accounts = {}
-        self._account_records = {}
-        self._account_external_call_access = {}
+        self._account_flows = {}
+        self._retry_account = None
         self._inventory_draft = None
         self._inventory_mac = ""
         self._account_flow = None
@@ -656,13 +656,28 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 selected = {line["endpoint_id"] for line in data["lines"]}
                 drafts = [value for identity, value in self._accounts.items() if identity in selected]
                 validate_sip_account_namespace(self._get_entry(), [*self._phone_accounts().values(), *drafts])
+                # The administrator may have paused on the bindings page.
+                # Check every draft before writing even the first account.
+                for account in drafts:
+                    identity = account["endpoint_id"]
+                    flow = self._account_flows[identity]
+                    try:
+                        flow._validate_person(account.get("person"))
+                    except ValueError:
+                        self._retry_account = identity
+                        self._account_flow = self._account_flows.pop(identity)
+                        draft = self._accounts.pop(identity)
+                        draft.pop("person", None)
+                        return self.async_show_form(step_id="account", last_step=False,
+                            errors={"person": "invalid_account_person"}, data_schema=await flow._common_schema(draft=draft))
             except (ValueError, TypeError, KeyError, AttributeError) as error:
                 errors["base"] = self._error(error)
             else:
                 for account in drafts:
+                    flow = self._account_flows[account["endpoint_id"]]
                     record = _add_phone_subentry(self.hass, self._get_entry(), data=account, title=account["name"],
-                        draft=self._account_records.get(account["endpoint_id"]))
-                    allowed = self._account_external_call_access.pop(account["endpoint_id"], None)
+                        draft=flow.account_draft)
+                    allowed = flow._allow_external_calls
                     if allowed is not None:
                         from .account_records import phone_endpoint_id
                         from .account_policy import async_update_external_call_access
@@ -703,10 +718,13 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                     errors["base"] = "phone_alias_conflict"
             if not errors:
                 self._accounts[data["endpoint_id"]] = data
-                self._account_records[data["endpoint_id"]] = self._account_flow.account_draft
-                self._account_external_call_access[data["endpoint_id"]] = self._account_flow._allow_external_calls
-                pending = next(line for line in self._draft["lines"] if line.get("endpoint_id") == CREATE_ACCOUNT)
-                pending["endpoint_id"] = data["endpoint_id"]
+                self._account_flows[data["endpoint_id"]] = self._account_flow
+                for line in self._draft["lines"]:
+                    if line.get("endpoint_id") == (self._retry_account or CREATE_ACCOUNT):
+                        line["endpoint_id"] = data["endpoint_id"]
+                        if self._retry_account is None:
+                            break
+                self._retry_account = None
                 self._account_flow = None
                 if any(line.get("endpoint_id") == CREATE_ACCOUNT for line in self._draft["lines"]):
                     return await self.async_step_account()

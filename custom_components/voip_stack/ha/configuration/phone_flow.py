@@ -10,6 +10,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.config_entries import ConfigSubentryFlow
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
     BooleanSelector,
     EntitySelector,
@@ -76,9 +77,12 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     _suggested_password = ""
     _account_draft = None
     _physical_binding_options = None
-    _esp_binding_choices: frozenset[str] = frozenset()
+    _binding_labels: dict[str, str] | None = None
+    _esp_binding_choices: dict[str, tuple[str, str]] | None = None
+    _initial_desk_bindings = None
     _initial_esp_binding: str | None = None
     _initial_person: str | None = None
+    _person_entries: dict[str, str] | None = None
     _companion_options = None
     _allow_external_calls: bool | None = None
     _external_call_access_initial: bool | None = None
@@ -98,12 +102,20 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         row = self._get_reconfigure_subentry()
         return project_phone_memberships(self._get_entry(), phone_endpoint_id(row), phone_subentry_data(row))
 
-    async def _common_schema(self, errors=None) -> vol.Schema:
+    def _validate_person(self, value, *, current=None) -> str:
+        person = validate_account_person(self.hass, value, current=current)
+        if person and person != current and (expected := (self._person_entries or {}).get(person)):
+            actual = er.async_get(self.hass).async_get(person)
+            if actual is None or actual.id != expected:
+                raise ValueError("invalid_account_person")
+        return person
+
+    async def _common_schema(self, errors=None, *, draft=None) -> vol.Schema:
         from .group_flow import destination_options
         from .group_records import membership_group_records, resolve_membership_references
         from ...pbx.account.membership import membership_names, normalize_phone_queues
 
-        current = self._current_data()
+        current = self._current_data() if draft is None else draft
         entry = self._get_entry()
         destinations = destination_options(self.hass, entry)
         group_choices = {kind: [{'value': row['name'], 'label': row['name']}
@@ -126,6 +138,10 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         from ...pbx.plan.trunk_policy import external_call_denied
 
         self._initial_person = current.get("person")
+        # A registry removal can free the same entity ID for a different person.
+        if self._person_entries is None:
+            self._person_entries = {row.entity_id: row.id for row in er.async_get(self.hass).entities.values()
+                                    if row.domain == "person"}
         fields: dict[Any, Any] = {
             vol.Required(
                 CONF_PHONE_NAME,
@@ -216,8 +232,11 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         )
         current_bindings = account_physical_bindings(
             self._get_entry(), str(current.get(CONF_PHONE_ENDPOINT_ID) or ""))
+        self._initial_desk_bindings = list(current_bindings)
         options = self._physical_binding_options
-        self._esp_binding_choices = frozenset()
+        if self._binding_labels is None:
+            self._binding_labels = {}
+            self._esp_binding_choices = {}
         self._initial_esp_binding = None
         # The nested desk phone wizard uses this schema without the account editor's inventory.
         if options is not None and entry.data.get(CONF_ESPHOME_ENROLLMENTS):
@@ -226,9 +245,10 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             # Keep the choices shown to this editor separate from later inventory changes.
             current_account = self._get_reconfigure_subentry() if self._reconfigure else None
             phones = esp_binding_options(self.hass, entry, current_account)
-            self._esp_binding_choices = frozenset(device_id for device_id, _, _ in phones)
             options = list(options)
-            for device_id, label, selected in phones:
+            for device_id, label, selected, owner in phones:
+                if self._esp_binding_choices.setdefault(device_id, owner) != owner and not selected:
+                    continue
                 row = {"phone_id": device_id, "slot": MANAGED_ACCOUNT_ID}
                 value = account_physical_bindings_form_rows([row])[0]["binding"]
                 options.append({"value": value, "label": f"{label} (ESPHome)"})
@@ -236,7 +256,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                     self._initial_esp_binding = device_id
                     current_bindings.append(row)
         bindings = account_physical_bindings_selector(
-            entry, options=options, show_transport=bool(self._physical_binding_options) or not self._esp_binding_choices)
+            entry, options=options, reserved_labels=self._binding_labels,
+            show_transport=bool(self._physical_binding_options) or not options)
         fields[vol.Optional("physical_bindings", default=bindings.display_rows(current_bindings))] = bindings
         provider = getattr(getattr(runtime, "ha_bindings", None), "companion", None)
         self._companion_options = provider.form_devices() if provider is not None else {}
@@ -439,7 +460,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         if ("person" in user_input or CONF_PHONE_NAME in user_input) and (
                 user_input.get("person") != self._initial_person):
             try:
-                person = validate_account_person(self.hass, user_input.get("person"), current=current.get("person"))
+                person = self._validate_person(user_input.get("person"), current=current.get("person"))
             except ValueError:
                 errors["person"] = "invalid_account_person"
             else:
@@ -611,10 +632,12 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
 
         from .physical_phone_validation import async_prepare_account_bindings
         from .physical_phone import (
-            account_physical_bindings_from_form, apply_account_bindings,
+            account_physical_bindings, account_physical_bindings_from_form, apply_account_bindings,
+            physical_phone_subentries,
         )
         from homeassistant.exceptions import ServiceValidationError
         prepared = ()
+        line_snapshot = {}
         selected_esp = self._initial_esp_binding
         if physical_bindings is not None:
             try:
@@ -622,7 +645,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 devices = [row["phone_id"] for row in rows if row["slot"] == MANAGED_ACCOUNT_ID]
                 if len(devices) > 1:
                     raise ValueError("esphome_binding_multiple")
-                if devices and devices[0] not in self._esp_binding_choices:
+                if devices and devices[0] not in (self._esp_binding_choices or {}):
                     raise ValueError("esphome_binding_invalid")
                 selected_esp = devices[0] if devices else None
                 if self._reconfigure and selected_esp != self._initial_esp_binding:
@@ -630,9 +653,21 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                         raise ValueError("esphome_binding_invalid")
                     if data[CONF_PHONE_USERNAME] != data[CONF_PHONE_ENDPOINT_ID]:
                         raise ValueError("esphome_binding_rename")
+                desk_rows = [row for row in rows if row["slot"] != MANAGED_ACCOUNT_ID]
+                # Another editor may have changed the desk phone while this
+                # editor was only choosing an ESP. Keep the current lines.
+                desks = account_physical_bindings(self._get_entry(), data[CONF_PHONE_ENDPOINT_ID])
+                if self._reconfigure and desk_rows == self._initial_desk_bindings:
+                    desk_rows = desks
+                elif self._reconfigure and desks != self._initial_desk_bindings and desk_rows != desks:
+                    raise ValueError("invalid_phone_configuration")
+                if desk_rows != desks:
+                    line_snapshot = {row.subentry_id: row.data["lines"]
+                                     for row in physical_phone_subentries(self._get_entry())}
                 prepared = await async_prepare_account_bindings(self.hass, self._get_entry(),
-                    data[CONF_PHONE_ENDPOINT_ID], [row for row in rows if row["slot"] != MANAGED_ACCOUNT_ID],
-                    account_data=data)
+                    data[CONF_PHONE_ENDPOINT_ID], desk_rows, account_data=data)
+                if desk_rows == desks:
+                    prepared = ()
             except (ValueError, ServiceValidationError) as error:
                 return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
                     errors={"base": str(error)})
@@ -680,6 +715,18 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             if current.data.get("device_id") != data.get("device_id"):
                 return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
                                             errors={"base": "esphome_binding_invalid"})
+        # A desk proposal contains the other accounts' lines as well.
+        if any(self._get_entry().subentries.get(row.subentry_id) is not row
+               or row.data["lines"] != line_snapshot.get(row.subentry_id) for row, _ in prepared):
+            return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
+                                        errors={"base": "invalid_phone_configuration"})
+        if (person := data.get("person")) and (current is None or person != current.data.get("person")):
+            try:
+                self._validate_person(person)
+            except ValueError:
+                return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
+                                            errors={"person": "invalid_account_person"})
+        if self._reconfigure:
             if data.get(CONF_PHONE_USERNAME) and data[CONF_PHONE_USERNAME] != phone_endpoint_id(current):
                 from .sip_account_identity import async_migrate_account_identities
 
@@ -697,7 +744,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             from .esphome_binding import prepare_esp_binding
 
             try:
-                esp_change = prepare_esp_binding(self.hass, self._get_entry(), current, selected_esp, data)
+                esp_change = prepare_esp_binding(self.hass, self._get_entry(), current, selected_esp, data,
+                    hardware_identity=self._esp_binding_choices[selected_esp] if selected_esp else None)
             except ValueError:
                 return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
                                             errors={"base": "esphome_binding_invalid"})

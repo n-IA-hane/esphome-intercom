@@ -306,7 +306,7 @@ async def async_account_physical_binding_options(hass, entry, endpoint_id):
     return choices
 
 
-def account_physical_bindings_selector(entry, *, options=None, show_transport=True):
+def account_physical_bindings_selector(entry, *, options=None, show_transport=True, reserved_labels=None):
     from homeassistant.helpers.selector import ObjectSelector, SelectSelector
 
     if options is None:
@@ -315,14 +315,18 @@ def account_physical_bindings_selector(entry, *, options=None, show_transport=Tr
             for row in account_physical_bindings_form_rows([{"phone_id": phone["phone_id"], "slot": line["slot"]}])]
     # HA previews the raw field value immediately after Add, before a trip to
     # the server. Resolve these labels only against this open form's inventory.
+    # A validation retry may remove the first of two identically named devices.
+    # Never let its previous selection resolve to the remaining device.
+    if reserved_labels is None:
+        reserved_labels = {}
     by_label = {}
     for option in options:
         label = option["label"]
         number = 1
-        while label in by_label:
+        while label in reserved_labels and reserved_labels[label] != option["value"]:
             number += 1
             label = f"{option['label']} #{number}"
-        by_label[label] = option["value"]
+        reserved_labels[label] = by_label[label] = option["value"]
     labels = {binding: label for label, binding in by_label.items()}
 
     class CompatibleBindingsSelector(ObjectSelector):

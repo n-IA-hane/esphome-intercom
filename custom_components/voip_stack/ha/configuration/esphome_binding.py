@@ -46,7 +46,7 @@ def _handset(hass, device_id, receipt):
     return device, origin, info, mac
 
 
-def esp_binding_options(hass, entry, subentry) -> list[tuple[str, str, bool]]:
+def esp_binding_options(hass, entry, subentry) -> list[tuple[str, str, bool, tuple[str, str]]]:
     """Only an explicitly released phone or the current selection may be offered."""
     owners = managed_account_subentries(entry)
     options = []
@@ -58,14 +58,16 @@ def esp_binding_options(hass, entry, subentry) -> list[tuple[str, str, bool]]:
             # Keep the association visible even when the device is offline.
             device = dr.async_get(hass).async_get(device_id)
             name = (device.name_by_user or device.name) if device else None
-            options.append((device_id, name or subentry.title, True))
+            options.append((device_id, name or subentry.title, True,
+                            (owner.data.get("origin_entry_id", ""), owner.data.get("mac", ""))))
             continue
         if "endpoint_id" in receipt:
             continue
         candidate = _handset(hass, device_id, receipt)
         if candidate is not None:
-            device, _, info, _ = candidate
-            options.append((device_id, device.name_by_user or device.name or info.friendly_name or info.name, False))
+            device, origin, info, mac = candidate
+            options.append((device_id, device.name_by_user or device.name or info.friendly_name or info.name,
+                            False, (origin.entry_id, mac)))
     return options
 
 
@@ -85,7 +87,9 @@ class _BindingChange:
         owner.binding_changed(self.previous)
 
 
-def prepare_esp_binding(hass, entry, subentry, selected_id: str | None, data: dict):
+def prepare_esp_binding(
+    hass, entry, subentry, selected_id: str | None, data: dict, *, hardware_identity: tuple[str, str] | None,
+):
     """Validate again on submit and put only hardware identity in the account draft."""
     runtime = getattr(entry, "runtime_data", None)
     if not getattr(runtime, "phone_provisioning", None):
@@ -125,7 +129,7 @@ def prepare_esp_binding(hass, entry, subentry, selected_id: str | None, data: di
         if candidate is None:
             raise ValueError("esphome_binding_invalid")
         device, origin, info, mac = candidate
-        if any(p.mac == mac for p in records.values()):
+        if (origin.entry_id, mac) != hardware_identity or any(p.mac == mac for p in records.values()):
             raise ValueError("esphome_binding_invalid")
         hardware = dict(device_id=device.id, origin_entry_id=origin.entry_id, mac=mac,
             route_id=slugify_route_id(info.name), api_host=str(origin.data.get("host") or ""),

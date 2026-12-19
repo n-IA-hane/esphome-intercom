@@ -675,35 +675,45 @@ class EspHomeProvisioner:
                 if phone.active and native is not None:
                     await self._deliver_directory_refresh(phone, native)
 
-    async def _deliver(self, phone, native):
-        """Return whether the captured API owner still owns this sync operation."""
-        revision, session = self._revision, ProvisioningActions.capture(native)
-        if not self._current(phone, session, revision):
-            return False
-        cfg = transport_config(self.hass)
-        host = cfg.get("advertise_host") or await network.async_get_source_ip(self.hass, target_ip=phone.api_host)
-        if not self._current(phone, session, revision):
-            return False
-        register = REGISTER_HA_ACCOUNT
+    def _active_line_actions(self, phone, host, port, receipt):
         actions = [("set_ha_display_name", {"name": phone.display_name.encode()[:64].decode('utf-8', 'ignore')}),
-            ("set_account", dict(account_id=MANAGED_ACCOUNT_ID, registrar=host, port=int(cfg["sip_port"]),
+            ("set_account", dict(account_id=MANAGED_ACCOUNT_ID, registrar=host, port=port,
                 domain=host, username=phone.username, password=phone.password, auth_username=phone.username,
                 proxy="", proxy_port=5060, transport="auto", expires=3600, persist=True)),
-            (register, {})]
+            (REGISTER_HA_ACCOUNT, {})]
         directory_data = self._directory_data(host)
         if directory_data is not None:
             actions.append(("configure_directory", directory_data))
         # reset_account leaves direct dialing selected. The phone can select
         # ha again only after its own REGISTER has completed. Directory refresh
         # already schedules this sync when the handset answers OPTIONS.
-        receipts = self.entry.data.get(CONF_ESPHOME_ENROLLMENTS, {})
-        receipt = receipts.get(phone.device_id, {})
         if (receipt.get("select_ha") and receipt.get("endpoint_id") == phone.endpoint_id
                 and any(contact.capabilities_fresh for contact in self._owned_contacts(phone))):
             actions.append(("select_line", {"line": MANAGED_ACCOUNT_ID}))
+        return actions
+
+    async def _deliver(self, phone, native):
+        """Return whether the captured API owner still owns this sync operation."""
+        revision, session = self._revision, ProvisioningActions.capture(native)
+        if not self._current(phone, session, revision):
+            return False
         previous_scope, delivered = self._delivered.get(phone.device_id, (None, {}))
         if not session.same_owner(previous_scope):
             delivered = {}
+        receipts = self.entry.data.get(CONF_ESPHOME_ENROLLMENTS, {})
+        receipt = receipts.get(phone.device_id, {})
+        if phone.active:
+            cfg = transport_config(self.hass)
+            host = cfg.get("advertise_host") or await network.async_get_source_ip(self.hass, target_ip=phone.api_host)
+            if not self._current(phone, session, revision):
+                return False
+            actions = self._active_line_actions(phone, host, int(cfg["sip_port"]), receipt)
+            delivered.pop("unregister_account", None)
+        else:
+            # A disabled account stays assigned. Suspend only its managed line,
+            # and always register afresh when enabled, even on older firmware.
+            delivered.pop(REGISTER_HA_ACCOUNT, None)
+            actions = [("unregister_account", {"account_id": MANAGED_ACCOUNT_ID})]
         by_name = session.by_name()
         for action, data in actions:
             if not self._current(phone, session, revision):
@@ -714,7 +724,7 @@ class EspHomeProvisioner:
             if delivered.get(action) == signature:
                 continue
             if action == "set_account":
-                delivered.pop(register, None)
+                delivered.pop(REGISTER_HA_ACCOUNT, None)
             await session.execute(by_name[action], data)
             if not self._current(phone, session, revision):
                 return False
