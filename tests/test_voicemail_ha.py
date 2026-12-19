@@ -1064,6 +1064,74 @@ async def test_voicemail_voice_selection_uses_ha_catalog_and_persists(mailbox_la
         "tts_entity_id": "tts.test", "language": "it", "voice": "raffa_reference"}
 
 
+@pytest.mark.parametrize("played", [True, False])
+async def test_last_voicemail_publishes_read_counts_after_playback(mailbox_lab, monkeypatch, played):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from custom_components.voip_stack.apps.voicemail.menu import MenuSettings, VoicemailMenu
+    from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.ha.composition.mailbox import async_setup_mailboxes
+    from custom_components.voip_stack.ha.configuration.const import ACCOUNT_STATE_EVENT, EVENT_VOICEMAIL_CHANGED
+    from custom_components.voip_stack.ha.presentation.mailbox_state import mailbox_state
+    from custom_components.voip_stack.ha.services.mailbox_services import MailboxServices
+    from tests.support.reference_applications import application_fixture
+
+    hass = mailbox_lab.hass
+    archive = await get_archive(hass)
+    writer = await archive.begin("kitchen", caller="Door")
+    for _ in range(3):
+        assert writer.offer(b"\x01\x00" * 320, AudioFormat(16000, frame_ms=20))
+    message = await writer.finish()
+    await async_setup_mailboxes(hass, config_entry(hass))
+    await hass.async_block_till_done()
+    changes, snapshots = [], []
+
+    @callback
+    def changed(event):
+        if event.data.get("endpoint_id") == "kitchen":
+            changes.append(archive.counts("kitchen"))
+
+    @callback
+    def account(event):
+        if event.data.get("endpoint_id") == "kitchen":
+            snapshots.append(event.data["voicemail"])
+
+    async def play(stream, *, source_format):
+        assert source_format.sample_rate == 16000
+        if not played:
+            await stream.aclose()
+            return False  # No audio was played, for example when a key was already queued.
+        async for pcm in stream:
+            assert pcm and archive.counts("kitchen") == (1, 0)
+        return True
+
+    stop_changes = hass.bus.async_listen(EVENT_VOICEMAIL_CHANGED, changed)
+    stop_accounts = hass.bus.async_listen(ACCOUNT_STATE_EVENT, account)
+    registry, _, _, host = application_fixture(kind="voicemail")
+    monkeypatch.setattr(VoicemailMenu, "say", AsyncMock(return_value=True))
+    try:
+        menu = VoicemailMenu(host.call, MailboxServices(hass, archive, {}), "kitchen", "kitchen",
+                             MenuSettings("en", 1, 1, 1, 1))
+        menu.ivr = SimpleNamespace(has_digits=False, play=play)
+        await menu._play_message(archive, message["id"], 1)
+        await hass.async_block_till_done()
+        expected = (0, 1) if played else (1, 0)
+        assert archive.counts("kitchen") == expected
+        assert archive.message(message["id"], "kitchen")["read"] is played
+        assert changes == ([expected] if played else [])
+        assert mailbox_state(hass, "kitchen") == {
+            "enabled": True, "waiting": not played, "new": expected[0], "old": expected[1]}
+        if played:
+            assert snapshots[-1]["new"] == 0 and snapshots[-1]["old"] == snapshots[-1]["total"] == 1
+        else:
+            assert not snapshots
+    finally:
+        stop_changes()
+        stop_accounts()
+        await registry.shutdown()
+
+
 async def test_voicemail_menu_passes_selected_voice_to_native_tts(mailbox_lab, monkeypatch):
     from types import SimpleNamespace
     from homeassistant.components import tts

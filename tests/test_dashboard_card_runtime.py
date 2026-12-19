@@ -512,6 +512,25 @@ def test_dashboard_optional_title_uses_owner_and_omits_missing_extension(dashboa
 
 
 @pytest.mark.browser_real
+def test_dashboard_tile_keeps_saved_voicemail_without_a_zero_count(dashboard_page):
+    page = dashboard_page
+    tile = page.locator('.tile[data-key="endpoint:reception"]')
+    indicator = tile.locator(".mail-badge")
+    assert indicator.is_visible() and indicator.inner_text() == "2"
+    for revision, (new, old) in enumerate(((1, 2), (0, 3), (0, 0)), 1):
+        page.evaluate("""([revision, unread, old]) => {
+          const phone = fixture.phones.find(item => item.endpoint_id === 'reception');
+          const mailbox = {enabled: true, waiting: unread > 0, new: unread, old};
+          host.push({kind:'delta', revision, phones:[{...phone, mailbox}], removed:[]});
+        }""", [revision, new, old])
+        assert indicator.is_visible() == bool(new + old)
+        assert indicator.text_content() == (str(new) if new else "")
+        label = tile.locator(".tile-main").get_attribute("aria-label")
+        assert ("Voicemail" in label) == bool(new + old)
+        assert "Voicemail: 0" not in label
+
+
+@pytest.mark.browser_real
 def test_dashboard_delta_preserves_untouched_tile_dom(dashboard_page):
     page = dashboard_page
     page.evaluate("""() => {

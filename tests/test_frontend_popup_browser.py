@@ -884,6 +884,70 @@ def setup_mailbox(page, outcome='success'):
     page.get_by_role('button', name='Listen: Fixture,').wait_for(state='visible')
 
 
+def mount_mailbox_dashboard(page):
+    page.evaluate("""async()=>{
+      phone={...phone,kind:'sip_account',state:'idle',availability:'available',calls:[],mailbox:current.voicemail};
+      const send=hass.connection.sendMessagePromise;
+      hass.connection.sendMessagePromise=r=>r.type==='voip_stack/resolve_device'?Promise.resolve(phone):send(r);
+      const subscribe=hass.connection.subscribeMessage;
+      hass.connection.subscribeMessage=async(cb,r)=>{
+        if(r.type!=='voip_stack/subscribe_phone_states')return subscribe(cb,r);
+        queueMicrotask(()=>cb({kind:'snapshot',revision:1,phones:[phone]}));return()=>{};
+      };
+      await import('/voip-stack-dashboard-card.js');
+      const dashboard=document.createElement('voip-stack-dashboard-card');
+      dashboard.setConfig({device_id:phone.device_id});root.shadowRoot.append(dashboard);root.provideHass(dashboard);
+    }""")
+    return page.locator("voip-stack-dashboard-card")
+
+
+def test_play_last_message_clears_the_badge_only_after_mwi_on_all_surfaces(popup_page):
+    from playwright.sync_api import expect
+
+    page = popup_page
+    setup_mailbox(page)
+    page.get_by_role("button", name="Return", exact=True).click()
+    page.evaluate("mailboxCard.id='compact-phone'")
+    card = page.locator("#compact-phone")
+    dashboard = mount_mailbox_dashboard(page)
+    button = dashboard.locator(".header-tools .voicemail")
+    compact = card.locator('[aria-controls="voip-voicemail-panel"]')
+    badge = button.locator(".header-mail-count")
+    expect(badge).to_have_text("1")
+    button.click()
+    dashboard.get_by_role("button", name="Listen: Fixture,").click()
+    page.wait_for_function("digits.join('')==='01#'")
+    assert page.evaluate("originations.map(data=>data.destination)") == ["*97"]
+    # Sending a selection is not confirmation that the message has played.
+    expect(badge).to_have_text("1")
+    expect(compact.locator(".voicemail-count")).to_have_text("1")
+    page.evaluate("""()=>{
+      savedMessages[0].read=true;
+      push({voicemail:{available:true,enabled:true,new:0,old:1,total:1}});
+      push({state:'idle',call_id:'mailbox-A'});
+    }""")
+    # Check the idle header before another call or a popup can cause an unrelated redraw.
+    expect(button).to_be_visible()
+    expect(badge).to_be_hidden()
+    expect(badge).to_have_text("")
+    expect(compact).to_be_visible()
+    expect(compact.locator(".voicemail-count")).to_have_text("")
+    enable(page)
+    incoming(page, "next-incoming")
+    popup = page.locator('voip-stack-phone-dialog [aria-controls="voip-voicemail-panel"]')
+    for control in (button, compact, popup):
+        expect(control).to_be_visible()
+        counter = control.locator(".header-mail-count, .voicemail-count")
+        expect(counter).to_be_hidden()
+        expect(counter).to_have_text("")
+    page.evaluate("push({voicemail:{available:true,enabled:true,new:1,old:2,total:3}})")
+    for control in (button, compact, popup):
+        expect(control.locator(".header-mail-count, .voicemail-count")).to_have_text("1")
+    page.evaluate("push({voicemail:{available:true,enabled:true,new:0,old:0,total:0}})")
+    for control in (button, compact, popup):
+        expect(control).to_be_hidden()
+
+
 def test_mailbox_badge_tracks_unread_and_button_tracks_total(popup_page):
     page = popup_page
     setup_mailbox(page)
@@ -2731,20 +2795,7 @@ def test_transcript_list_detail_and_last_delete_preserve_phone(popup_page, surfa
         host = page.locator("voip-stack-phone-dialog")
         host.get_by_role("button", name="Voicemail", exact=True).click()
     elif surface == "dashboard":
-        page.evaluate("""async()=>{
-          phone={...phone,kind:'sip_account',state:'idle',availability:'available',calls:[],mailbox:counts()};
-          const send=hass.connection.sendMessagePromise;
-          hass.connection.sendMessagePromise=r=>r.type==='voip_stack/resolve_device'?Promise.resolve(phone):send(r);
-          const subscribe=hass.connection.subscribeMessage;
-          hass.connection.subscribeMessage=async(cb,r)=>{
-            if(r.type!=='voip_stack/subscribe_phone_states')return subscribe(cb,r);
-            queueMicrotask(()=>cb({kind:'snapshot',revision:1,phones:[phone]}));return()=>{};
-          };
-          await import('/voip-stack-dashboard-card.js');
-          const dashboard=document.createElement('voip-stack-dashboard-card');
-          dashboard.setConfig({device_id:phone.device_id});root.shadowRoot.append(dashboard);root.provideHass(dashboard);
-        }""")
-        host = page.locator("voip-stack-dashboard-card")
+        host = mount_mailbox_dashboard(page)
         host.get_by_role("button", name="Voicemail", exact=True).click()
     else:
         host = page.locator("voip-stack-card")
