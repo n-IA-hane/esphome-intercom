@@ -240,6 +240,18 @@ class ContactStore:
     def person_for(self, identity: str) -> str:
         return self._people.get(identity, "")
 
+    def update_person_references(self, previous: str, replacement: str | None) -> None:
+        """Follow HA registry renames and release permanently removed people."""
+        affected = [key for key, person in self._people.items() if person == previous]
+        if not affected or previous == replacement:
+            return
+        for key in affected:
+            if replacement:
+                self._people[key] = replacement
+            else:
+                del self._people[key]
+        self._changed()
+
     def fallback_photo(self, source: str, identity: str) -> str:
         return self._fallback_photos.get((source, identity), "")
 

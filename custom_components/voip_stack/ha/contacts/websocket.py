@@ -29,6 +29,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import slugify
 
 from ...pbx.contacts.book import (
@@ -498,7 +499,27 @@ async def websocket_list(hass, connection, msg, entry, runtime):
 # -- save / delete / share ------------------------------------------------------------------
 
 
-@_command({vol.Required("contact"): dict})
+def _person_changed(hass, store, msg, contact_id, person) -> bool:
+    """Compare the original assignment and HA's selected person id only for this save."""
+    if "previous_person" in msg and (
+        store.manual_contact(contact_id) is None or store.person_for(contact_id) != msg["previous_person"]
+    ):
+        return True
+    if "selected_person_id" not in msg:
+        return False
+    if not person or not person.startswith("person."):
+        return True
+    if row := er.async_get(hass).async_get(person):
+        return row.unique_id != msg["selected_person_id"]
+    state = hass.states.get(person)
+    return state is None or state.attributes.get("id") != msg["selected_person_id"]
+
+
+@_command({
+    vol.Required("contact"): dict,
+    vol.Optional("previous_person"): str,
+    vol.Optional("selected_person_id"): str,
+})
 async def websocket_save(hass, connection, msg, entry, runtime):
     raw = msg["contact"]
     store = runtime.contacts
@@ -534,6 +555,10 @@ async def websocket_save(hass, connection, msg, entry, runtime):
         return
     try:
         person = _text(raw.get("person"), "person") if "person" in raw else None
+        if _person_changed(hass, store, msg, wanted, person):
+            connection.send_error(msg["id"], "contact_changed",
+                                  "The person assignment changed. Reopen the editor and try again.")
+            return
         store.upsert_manual([contact], person=person)
     except ValueError as err:
         connection.send_error(msg["id"], "invalid_contact", str(err))

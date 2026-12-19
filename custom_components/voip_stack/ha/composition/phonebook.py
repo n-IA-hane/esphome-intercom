@@ -82,9 +82,14 @@ class PhonebookCoordinator(PhonebookRuntimePort):
             old_id = event.data.get("old_entity_id") or ""
             if entry := config_entry(self.hass):
                 if event.data.get("action") == "update" and old_id.startswith("person.") and entity:
-                    update_person_references(self.hass, entry, old_id, entity_id)
+                    previous, replacement = old_id, entity_id
                 elif event.data.get("action") == "remove" and entity is None:
-                    update_person_references(self.hass, entry, entity_id, None)
+                    previous, replacement = entity_id, None
+                else:
+                    return
+                update_person_references(self.hass, entry, previous, replacement)
+                if self.runtime.contacts is not None:
+                    self.runtime.contacts.update_person_references(previous, replacement)
             return
         if (_is_camera_projection_entity(entity) or entity_id in self._tracked_entities
                 or event.data.get("old_entity_id") in self._tracked_entities):

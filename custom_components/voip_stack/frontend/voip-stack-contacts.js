@@ -561,6 +561,8 @@ class ContactsPanel extends HTMLElement {
       };
     // A photo change is sent with set_photo only when the contact is saved.
     this.draft.person = item?.person || "";
+    this.draft.previousPerson = this.draft.person;
+    this.draft.selectedPersonId = this._hass?.states?.[this.draft.person]?.attributes?.id;
     this.draft.photo = { url: item?.photo_url || "", uploaded: Boolean(item?.photo),
       image: null, zoom: 1, x: 0, y: 0, remove: false, error: "" };
     if (!this.draft.numbers.length) this.draft.numbers.push({ raw: "", label: "cell", preferred: true });
@@ -625,7 +627,10 @@ class ContactsPanel extends HTMLElement {
     const states = this._hass?.states || {};
     const ids = Object.keys(states).filter((key) => key.startsWith("person.")).sort();
     if (this.draft.person && !ids.includes(this.draft.person)) ids.push(this.draft.person);
-    const person = h("select", { onchange: () => { this.draft.person = person.value; } },
+    const person = h("select", { onchange: () => {
+      this.draft.person = person.value;
+      this.draft.selectedPersonId = states[person.value]?.attributes?.id;
+    } },
       h("option", { value: "", textContent: t("No person linked") }),
       ids.map((id) => {
         const label = states[id]?.attributes?.friendly_name;
@@ -725,13 +730,18 @@ class ContactsPanel extends HTMLElement {
     if (draft.id) contact.id = draft.id;
     let saved;
     try {
-      saved = (await this.call("save", { contact }))?.contact;
+      saved = (await this.call("save", { contact,
+        ...(draft.id ? { previous_person: draft.previousPerson } : {}),
+        ...(draft.selectedPersonId ? { selected_person_id: draft.selectedPersonId } : {}),
+      }))?.contact;
     } catch (error) {
+      if (error?.code === "contact_changed") this.loadList({ keep: true });
       this.renderEditor(this.errorText(error));
       return;
     }
     // A retry after a failed photo upload updates this contact, never adds another.
     draft.id = saved?.id || draft.id;
+    draft.previousPerson = contact.person;
     const photo = draft.photo;
     if (photo.image || photo.remove) {
       const data = photo.image

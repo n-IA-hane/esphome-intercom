@@ -566,8 +566,8 @@ def test_link_person_by_entity_and_set_local_photo_folder():
         }""")
         mount(page)
         page.evaluate("""() => { panel.hass.states = {
-            'person.one': {attributes: {friendly_name: 'Alex'}},
-            'person.two': {attributes: {friendly_name: 'Alex'}},
+            'person.one': {attributes: {friendly_name: 'Alex', id: 'one'}},
+            'person.two': {attributes: {friendly_name: 'Alex', id: 'two'}},
             'switch.other': {attributes: {friendly_name: 'Other'}}
         }; }""")
         expect(page.get_by_text("Media player", exact=True)).to_be_visible()
@@ -583,13 +583,40 @@ def test_link_person_by_entity_and_set_local_photo_folder():
         people.select_option("person.two")
         dialog.get_by_role("button", name="Save").click()
         page.wait_for_function("requests.some(r => r.type.endsWith('/save'))")
-        assert calls(page, "save")[0]["contact"]["person"] == "person.two"
+        request = calls(page, "save")[0]
+        assert request["contact"]["person"] == "person.two"
+        assert request["previous_person"] == "person.one" and request["selected_person_id"] == "two"
         assert not calls(page, "set_photo")
         page.get_by_role("tab", name="Sources").click()
         page.get_by_label("Local photo folder").fill("portraits")
         page.get_by_role("button", name="Save settings").click()
         page.wait_for_function("requests.some(r => r.type.endsWith('/settings'))")
         assert calls(page, "settings")[0]["photo_folder"] == "portraits"
+        browser.close()
+
+
+def test_stale_person_save_keeps_the_editor_open_and_skips_photo_changes():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        with_photo(page)
+        page.evaluate("""() => {
+            handlers.save = async () => { throw {
+                code: 'contact_changed', message: 'The person assignment changed. Reopen the editor and try again.'
+            }; };
+        }""")
+        mount(page)
+        page.evaluate("""() => { panel.hass.states = {'person.one': { attributes: { id: 'original' } }}; }""")
+        page.get_by_role("listitem").filter(has_text="Pizza").get_by_role("button", name="Edit").click()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_label("Photo from person").select_option("person.one")
+        page.evaluate("""() => { panel.hass.states = {'person.one': { attributes: { id: 'replacement' } }}; }""")
+        dialog.get_by_role("button", name="Remove photo").click()
+        dialog.get_by_role("button", name="Save").click()
+        expect(dialog.get_by_role("alert")).to_contain_text("Reopen the editor")
+        assert calls(page, "save")[0]["selected_person_id"] == "original"
+        assert not calls(page, "set_photo")
         browser.close()
 
 

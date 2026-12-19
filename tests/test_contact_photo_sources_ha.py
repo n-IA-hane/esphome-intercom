@@ -161,6 +161,82 @@ async def test_late_person_resolution_cannot_publish_after_unlink(hass, local, m
     assert not local.store.photo_ids() and not (await items(local))["a"]["photo_url"]
 
 
+@pytest.mark.parametrize("rename", [True, False])
+async def test_manual_photo_follows_person_identity_when_an_entity_id_is_reused(hass, local, rename):
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
+
+    registry = er.async_get(hass)
+    original = registry.async_get_or_create("person", "person", "member", suggested_object_id="member").entity_id
+    (local.www / "original.png").write_bytes(png("blue"))
+    (local.www / "other.png").write_bytes(png("green"))
+    hass.states.async_set(original, "home", {"entity_picture": "/local/original.png"})
+    local.store.upsert_manual([manual("desk", "Desk", "292")], person=original)
+    local.store.upsert_manual([manual("hall", "Hall", "293")], person=original)
+    ok(await local.call("set_photo", contact_id="hall", data=png_b64("orange")))
+    assert (await items(local))["desk"]["photo_url"] == photo_url(local, image_id("blue"))
+    book = entry_phonebook(hass, local.runtime)
+    await book.async_start()
+    try:
+        hass.states.async_remove(original)
+        await hass.async_block_till_done()
+        assert local.store.person_for("desk") == original  # State loss alone is temporary.
+        if rename:
+            target = registry.async_update_entity(original, new_entity_id="person.home_member").entity_id
+            hass.states.async_set(target, "home", {"entity_picture": "/local/original.png"})
+        else:
+            registry.async_remove(original)
+            target = ""
+        await hass.async_block_till_done()
+        other = registry.async_get_or_create("person", "person", "other", suggested_object_id="member")
+        assert other.entity_id == original
+        hass.states.async_set(original, "home", {"entity_picture": "/local/other.png"})
+        await hass.async_block_till_done()
+        rows = await items(local)
+        assert rows["desk"]["photo_url"] == (photo_url(local, image_id("blue")) if rename else "")
+        assert rows["hall"]["photo_url"] == photo_url(local, image_id("orange"))
+        assert image_id("green") not in local.store.photo_ids()
+        await local.store.async_flush()
+        restored = ContactStore(hass, local.entry.entry_id)
+        await restored.async_load()
+        assert restored.person_for("desk") == restored.person_for("hall") == target
+        assert restored.photo_ids() == {image_id("orange")}
+    finally:
+        await book.async_close()
+
+
+async def test_stale_editor_cannot_restore_an_old_person(local):
+    record = manual("desk", "Desk", "292")
+    local.store.upsert_manual([record], person="person.first")
+    initial = (await items(local))["desk"]["person"]
+    local.store.upsert_manual([record], person="person.second")
+    old = {"id": "desk", "name": "Edited", "numbers": ["292"], "person": initial}
+    failed(await local.call("save", contact=old, previous_person=initial), "contact_changed")
+    assert local.store.person_for("desk") == "person.second"
+    assert local.store.manual_contact("desk").name == "Desk"
+    ok(await local.call("save", contact={**old, "person": ""}, previous_person="person.second"))
+    assert not local.store.person_for("desk")
+    ok(await local.call("save", contact=old))  # Earlier clients omit the optional precondition.
+    assert local.store.person_for("desk") == initial
+
+
+async def test_new_contact_cannot_pick_up_another_person_with_the_same_entity_id(hass, local):
+    from homeassistant.helpers import entity_registry as er
+
+    registry = er.async_get(hass)
+    member = registry.async_get_or_create("person", "person", "member", suggested_object_id="member")
+    contact = {"name": "Reception", "numbers": ["292"], "person": member.entity_id}
+    registry.async_remove(member.entity_id)
+    replacement = registry.async_get_or_create("person", "person", "replacement", suggested_object_id="member")
+    assert replacement.entity_id == member.entity_id
+    failed(await local.call("save", contact=contact, selected_person_id=member.unique_id), "contact_changed")
+    assert not local.store.contacts("manual")
+    saved = ok(await local.call("save", contact=contact, selected_person_id=replacement.unique_id))
+    assert saved["contact"]["person"] == replacement.entity_id
+    assert replacement.unique_id not in str(await items(local))
+
+
 async def test_sip_person_icon_requires_the_exact_linked_account_without_ldap(hass, local):
     from homeassistant.config_entries import ConfigEntryState
 

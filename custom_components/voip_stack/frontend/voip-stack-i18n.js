@@ -6,6 +6,7 @@
 const CS = {
   "Media player": "Přehrávač médií",
   "Photo from person": "Fotografie osoby",
+  "The person assignment changed. Reopen the editor and try again.": "Přiřazení osoby se změnilo. Otevřete editor znovu a opakujte akci.",
   "No person linked": "Žádná propojená osoba",
   "Local photo folder": "Místní složka s fotografiemi",
   "Optional folder under config/voip_stack for address book contacts and SIP accounts. Use a number or a unique name as the filename.": "Volitelná složka v config/voip_stack pro kontakty adresáře a účty SIP. Jako název souboru použijte číslo nebo jedinečné jméno.",
@@ -400,6 +401,7 @@ const CS = {
 const PT_BR = {
   "Media player": "Reprodutor de mídia",
   "Photo from person": "Foto da pessoa",
+  "The person assignment changed. Reopen the editor and try again.": "A pessoa vinculada mudou. Reabra o editor e tente novamente.",
   "No person linked": "Nenhuma pessoa vinculada",
   "Local photo folder": "Pasta local de fotos",
   "Optional folder under config/voip_stack for address book contacts and SIP accounts. Use a number or a unique name as the filename.": "Pasta opcional em config/voip_stack para contatos da agenda e contas SIP. Use um número ou um nome exclusivo como nome do arquivo.",
@@ -879,6 +881,7 @@ const PT_BR = {
 const DE = {
   "Media player": "Mediaplayer",
   "Photo from person": "Foto der Person",
+  "The person assignment changed. Reopen the editor and try again.": "Die Personenzuordnung hat sich geändert. Öffne den Editor erneut und versuche es noch einmal.",
   "No person linked": "Keine Person verknüpft",
   "Local photo folder": "Lokaler Fotoordner",
   "Optional folder under config/voip_stack for address book contacts and SIP accounts. Use a number or a unique name as the filename.": "Optionaler Ordner unter config/voip_stack für Adressbuchkontakte und SIP-Konten. Verwende eine Nummer oder einen eindeutigen Namen als Dateinamen.",
@@ -1273,6 +1276,7 @@ const DE = {
 const IT = {
   "Media player": "Lettore multimediale",
   "Photo from person": "Foto della persona",
+  "The person assignment changed. Reopen the editor and try again.": "La persona associata è cambiata. Riapri la schermata di modifica e riprova.",
   "No person linked": "Nessuna persona associata",
   "Local photo folder": "Cartella locale delle foto",
   "Optional folder under config/voip_stack for address book contacts and SIP accounts. Use a number or a unique name as the filename.": "Sottocartella facoltativa di config/voip_stack per i contatti della rubrica e gli account SIP. Usa come nome del file un numero o un nome univoco.",
@@ -1667,6 +1671,7 @@ const IT = {
 const AR = {
   "Media player": "مشغّل الوسائط",
   "Photo from person": "صورة الشخص",
+  "The person assignment changed. Reopen the editor and try again.": "تغيّر ارتباط الشخص. أعد فتح المحرر وحاول مرة أخرى.",
   "No person linked": "لم يتم ربط أي شخص",
   "Local photo folder": "مجلد الصور المحلي",
   "Optional folder under config/voip_stack for address book contacts and SIP accounts. Use a number or a unique name as the filename.": "مجلد اختياري ضمن config/voip_stack لجهات اتصال دفتر العناوين وحسابات SIP. استخدم رقمًا أو اسمًا فريدًا لتسمية الملف.",

@@ -349,6 +349,24 @@ link and the categories, see
 [LDAP phones](LDAP_PHONES.md#contact-photos). Photo and categories are part of
 what a managed ESP sees, so changing only those refreshes it.
 
+When linking a manual contact to a Home Assistant person, send the entity
+ID in `contact.person` on `voip_stack/contacts/save`. Send an empty string
+to unlink it. Omitting the field preserves the current link.
+
+The admin panel also sends two optional checks alongside `contact` to avoid
+overwriting changes made while the editor was open.
+
+- `previous_person` is the entity ID read when editing an existing contact,
+  or an empty string if no person was assigned.
+- `selected_person_id` is the selected person's `attributes.id` from Home
+  Assistant, when available. It distinguishes a replacement person who now
+  uses the same entity ID.
+
+On a mismatch the server returns `contact_changed` before updating the
+contact. Reload the contact and confirm the selection before retrying.
+Older clients can omit these checks. Neither field appears in the shared
+directory.
+
 Sharing is decided per contact: its override (`share` or `hide`), otherwise
 its source's mode. The modes are `caller_id_only`, `all` and `categories`. The
 manual source is always `all`. See
