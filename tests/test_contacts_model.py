@@ -75,3 +75,36 @@ def test_dialable_plus_only_leading():
 def test_caller_keys_rejects_letters():
     assert caller_keys(" 1-800-FLOWERS", "US") == ()
     assert caller_keys("Restricted", "LB") == () and caller_keys("UNAVAILABLE", "LB") == ()
+
+
+def test_photo_round_trips_and_rejects_bad_ids():
+    photo = "a" * 40
+    c = Contact(id="a", source_id="s", name="x", photo=photo)
+    assert c.to_dict()["photo"] == photo
+    assert Contact.from_dict(c.to_dict()) == c
+    raw = c.to_dict()
+    for bad in ("../x", "A" * 40, "a" * 39, "g" * 40, 7):
+        raw["photo"] = bad
+        assert Contact.from_dict(raw).photo == ""
+    del raw["photo"]
+    assert Contact.from_dict(raw).photo == ""
+
+
+def test_roster_round_trip_keeps_photo():
+    from dataclasses import replace
+
+    from custom_components.voip_stack.pbx.contacts.legacy import (
+        contact_from_roster_record,
+        is_address_book_record,
+        roster_record_from_contact,
+    )
+    from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE, Contact, ContactNumber
+
+    stored = Contact(id="alice", source_id=MANUAL_SOURCE, name="Alice Example", photo="d" * 40,
+                     numbers=(ContactNumber(raw="+15550100", preferred=True),))
+    record = roster_record_from_contact(stored)
+    assert record["metadata"]["photo"] == "d" * 40 and is_address_book_record(record)
+    assert contact_from_roster_record(record, region="US", previous=stored).photo == "d" * 40
+    # The roster never attaches a photo of its own: only the stored contact's survives.
+    assert contact_from_roster_record(record, region="US").photo == ""
+    assert "photo" not in roster_record_from_contact(replace(stored, photo=""))["metadata"]

@@ -23,7 +23,7 @@ ADDRESS_BOOK_FIELDS = frozenset(
     {"id", "name", "number", "extension", "sip_uri", "enabled", "type"}
 )
 _ADDRESS_BOOK_METADATA = frozenset(
-    {"contact_source", "directory_shared", "contact_numbers", "categories"}
+    {"contact_source", "directory_shared", "contact_numbers", "categories", "photo"}
 )
 # Top-level values that mean "not set" for a field outside the address book set.
 _DEFAULTS: dict[str, Any] = {
@@ -84,8 +84,9 @@ def contact_from_roster_record(
     ``number`` becomes a single preferred number. A record that this module
     wrote earlier also carries its full number list and categories in
     ``metadata``, so a round trip keeps them. ``previous`` is the stored
-    contact with the same id, if any; its organization, share override and
-    number labels survive an edit that touches only the roster fields.
+    contact with the same id, if any; its organization, share override, photo
+    and number labels survive an edit that touches only the roster fields.
+    The roster's own ``metadata.photo`` is only published, never taken back.
     """
     name = _text(raw.get("name"))
     contact_id = _text(raw.get("id")) or name
@@ -130,12 +131,21 @@ def contact_from_roster_record(
         categories=categories,
         share_override=previous.share_override if previous is not None else "inherit",
         enabled=bool(raw.get("enabled", True)),
+        photo=previous.photo if previous is not None else "",
     )
 
 
 def roster_record_from_contact(contact: Contact, *, shared: bool = True) -> dict[str, Any]:
     """Project a manual contact into the roster record the directory consumes."""
     preferred = contact.preferred_number()
+    metadata: dict[str, Any] = {
+        "contact_source": MANUAL_SOURCE,
+        "directory_shared": bool(shared),
+        "contact_numbers": [n.raw for n in contact.numbers],
+        "categories": sorted(contact.categories),
+    }
+    if contact.photo:
+        metadata["photo"] = contact.photo
     return {
         "id": contact.id,
         "name": contact.name,
@@ -143,10 +153,5 @@ def roster_record_from_contact(contact: Contact, *, shared: bool = True) -> dict
         "number": preferred.raw if preferred is not None else "",
         "sip_uri": contact.sip_uris[0] if contact.sip_uris else "",
         "enabled": contact.enabled,
-        "metadata": {
-            "contact_source": MANUAL_SOURCE,
-            "directory_shared": bool(shared),
-            "contact_numbers": [n.raw for n in contact.numbers],
-            "categories": sorted(contact.categories),
-        },
+        "metadata": metadata,
     }

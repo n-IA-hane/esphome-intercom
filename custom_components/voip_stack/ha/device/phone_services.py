@@ -14,6 +14,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import issue_registry as ir
 
 from ..configuration.const import DOMAIN
+from ..contacts.photo_http import phone_photo_url
 from ..directory.directory_runtime import async_refresh_directory, directory_number_uri, directory_uri
 from ..runtime.tasks import create_runtime_task
 from .ldap_server import LdapDirectoryServer
@@ -160,7 +161,8 @@ class PhoneServices:
                     uri_for=lambda row: directory_uri(self.hass, row),
                     contact_book=lambda: getattr(self.runtime.directory, "contact_book", None),
                     number_uri=lambda number: directory_number_uri(self.hass, number),
-                    esp_reserve_for=self._esp_reserve_for)
+                    esp_reserve_for=self._esp_reserve_for,
+                    photo_uri=lambda photo: phone_photo_url(self.hass, self.runtime, photo))
                 await self._close_listener()
                 if not self._owned(revision):
                     return
