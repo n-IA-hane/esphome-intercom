@@ -12,9 +12,19 @@ _DIGITS = {
     "it": ("zero uno due tre quattro cinque sei sette otto nove".split(), "più", "numero sconosciuto"),
     "de": ("null eins zwei drei vier fünf sechs sieben acht neun".split(), "plus", "unbekannter Anrufer"),
     "pt": ("zero um dois três quatro cinco seis sete oito nove".split(), "mais", "chamador desconhecido"),
+    "ar": ("صفر واحد اثنان ثلاثة أربعة خمسة ستة سبعة ثمانية تسعة".split(), "زائد", "متصل مجهول"),
 }
 _SINGLE_MESSAGE = {"en": "You have one message.", "it": "Hai un messaggio.",
-                   "de": "Sie haben eine Nachricht.", "pt": "Você tem uma mensagem."}
+                   "de": "Sie haben eine Nachricht.", "pt": "Você tem uma mensagem.",
+                   "ar": "لديك رسالة واحدة."}
+# Arabic counts use a dual form for 2 and the singular noun from 11 upward.
+_COUNT_FORMS = {"ar": ((2, 2, "لديك رسالتان."),
+                       # 3-10 are spelled out so TTS uses the feminine-noun number form.
+                       (3, 3, "لديك ثلاث رسائل."), (4, 4, "لديك أربع رسائل."),
+                       (5, 5, "لديك خمس رسائل."), (6, 6, "لديك ست رسائل."),
+                       (7, 7, "لديك سبع رسائل."), (8, 8, "لديك ثماني رسائل."),
+                       (9, 9, "لديك تسع رسائل."), (10, 10, "لديك عشر رسائل."),
+                       (11, None, "لديك {count} رسالة."))}
 
 
 def spoken_caller(language: str, caller: object) -> str:
@@ -69,6 +79,16 @@ _PHRASES = {
         "pin": "Digite o PIN e termine com cardinal.", "denied": "Acesso negado.",
         "leave": "Deixe sua mensagem após o sinal.",
     },
+    "ar": {
+        "count": "لديك {count} رسائل.", "empty": "ليس لديك رسائل.",
+        "message": "الرسالة رقم {number}، واردة من {caller}.",
+        "choices": "للرسالة التالية اضغط 1، وللحذف اضغط 2، ولإعادة الاستماع اضغط 3. لاختيار رسالة، اضغط 0، ثم رقم الرسالة، ثم مفتاح المربع. لإنهاء المكالمة، اضغط مفتاح المربع وحده.",
+        "deleted": "تم حذف الرسالة.", "missing": "هذه الرسالة لم تعد متاحة.",
+        "invalid": "اختيار غير صالح.", "last": "لا توجد رسائل أخرى.",
+        "mailbox": "أدخل الرقم الداخلي لصندوق البريد الصوتي، ثم اضغط مفتاح المربع.",
+        "pin": "أدخل الرمز السري لصندوق البريد الصوتي، ثم اضغط مفتاح المربع.", "denied": "تم رفض الوصول إلى صندوق البريد الصوتي.",
+        "leave": "يرجى ترك رسالتك بعد سماع النغمة.",
+    },
 }
 
 
@@ -76,6 +96,11 @@ def phrase(language: str, key: str, **values: object) -> str:
     language = language.replace("_", "-").split("-", 1)[0].lower()
     if key == "count" and values.get("count") == 1:
         return _SINGLE_MESSAGE[language]
+    if key == "count":
+        for low, high, text in _COUNT_FORMS.get(language, ()):
+            count = int(values.get("count") or 0)
+            if count >= low and (high is None or count <= high):
+                return text.format(**values)
     if key == "message":
         values["caller"] = spoken_caller(language, values.get("caller"))
     return _PHRASES[language][key].format(**values)

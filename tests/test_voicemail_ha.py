@@ -962,7 +962,7 @@ async def test_browser_dials_same_mailbox_destination_as_sip_phone(trunks, tmp_p
 
 
 @pytest.mark.parametrize("conflict", [None, "*97", "mailbox.other", "*60101"])
-@pytest.mark.parametrize("provider_default", ["en", "ar_JO"])
+@pytest.mark.parametrize("provider_default", ["en", "ja_JP"])
 async def test_global_voicemail_configuration_requires_tts_and_language(mailbox_lab, custom_integrations, monkeypatch, conflict, provider_default):
     from types import SimpleNamespace
     from custom_components.voip_stack.ha.configuration import voicemail_config as config_module
@@ -988,7 +988,7 @@ async def test_global_voicemail_configuration_requires_tts_and_language(mailbox_
     form = await lab.hass.config_entries.flow.async_configure(form["flow_id"], {"tts_entity_id": "tts.missing"})
     assert form["errors"] == {"tts_entity_id": "voicemail_tts_unavailable"}
     monkeypatch.setattr(config_module, "voice_engine", lambda _hass, identity:
-                        SimpleNamespace(available=True, supported_languages=["ar_JO", "en", "it"], default_language=provider_default)
+                        SimpleNamespace(available=True, supported_languages=["ja_JP", "en", "it"], default_language=provider_default)
                         if identity == "tts.test" else None)
     form = await lab.hass.config_entries.flow.async_configure(form["flow_id"], {"tts_entity_id": "tts.test"})
     assert form["step_id"] == "voicemail_language"
@@ -1011,6 +1011,7 @@ async def test_global_voicemail_configuration_requires_tts_and_language(mailbox_
 @pytest.mark.parametrize("language,expected", [
     ("it", "nove, nove, zero, uno"), ("en", "nine, nine, zero, one"),
     ("de", "neun, neun, null, eins"), ("pt-BR", "nove, nove, zero, um"),
+    ("ar", "تسعة, تسعة, صفر, واحد"),
 ])
 def test_voicemail_speaks_phone_digits_without_changing_named_callers(language, expected):
     from custom_components.voip_stack.ha.media.voicemail_prompts import phrase
@@ -1027,6 +1028,16 @@ def test_voicemail_preserves_leading_zeroes_and_phone_number_prefixes():
     assert spoken_caller("it", "00101") == "zero, zero, uno, zero, uno"
     assert spoken_caller("en", "+39 (055) 10-20") == "plus, three, nine, zero, five, five, one, zero, two, zero"
     assert spoken_caller("it", "") == "numero sconosciuto"
+
+
+def test_voicemail_arabic_message_count_uses_dual_and_singular_noun_forms():
+    from custom_components.voip_stack.ha.media.voicemail_prompts import phrase
+
+    assert phrase("ar-LB", "count", count=1) == "لديك رسالة واحدة."
+    assert phrase("ar", "count", count=2) == "لديك رسالتان."
+    assert phrase("ar", "count", count=3) == "لديك ثلاث رسائل."
+    assert phrase("ar", "count", count=10) == "لديك عشر رسائل."
+    assert phrase("ar", "count", count=11) == "لديك 11 رسالة."
 
 
 async def test_voicemail_voice_selection_uses_ha_catalog_and_persists(mailbox_lab, custom_integrations, monkeypatch):
