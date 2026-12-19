@@ -510,21 +510,25 @@ class EspHomeProvisioner:
                         changed = True
                         continue
                     if endpoint_id := receipt.get("endpoint_id"):
-                        self.runtime.endpoints.subentry_ids.pop(endpoint_id, None)
                         endpoint = self.runtime.endpoints.get(endpoint_id)
                         username = getattr(phone or endpoint, "username", "")
-                        await self._purge_endpoint(endpoint_id, username)
+                        await self._drain_endpoint(endpoint_id, username)
                         if not self._owned() or revision != self._revision:
                             return
-                        async_sync_esphome_account_name_issue(self.hass, device_id)
-                        self._delivered.pop(device_id, None)
-                        changed = True
+                    # Mailbox cleanup can update the account and restart this
+                    # pass. Drop its persisted and runtime identities together
+                    # so a retry cannot re-create the retiring phone's entities.
                     if owner_gone:
                         receipts.pop(device_id)
                         if row := rows.get(device_id):
                             self.hass.config_entries.async_remove_subentry(self.entry, row.subentry_id)
                         records.pop(device_id, None)
-                    else:
+                    if endpoint_id:
+                        self._forget_endpoint(endpoint_id)
+                        async_sync_esphome_account_name_issue(self.hass, device_id)
+                        self._delivered.pop(device_id, None)
+                        changed = True
+                    if not owner_gone:
                         # Only a deleted account or an explicit detach may clear
                         # credentials. An old suppression record alone never can.
                         released = dict(receipt)
@@ -557,9 +561,10 @@ class EspHomeProvisioner:
             for device_id in self._removed_devices:
                 endpoint = self.runtime.endpoints.by_device_id(device_id)
                 if endpoint is not None and endpoint.kind is EndpointKind.ESPHOME and endpoint.device_id == device_id:
-                    await self._purge_endpoint(endpoint.endpoint_id, endpoint.username)
+                    await self._drain_endpoint(endpoint.endpoint_id, endpoint.username)
                     if not self._owned() or revision != self._revision:
                         return
+                    self._forget_endpoint(endpoint.endpoint_id)
                     changed = True
             from ..configuration.store import sip_account_dicts
             logins = {str(account.get("username") or account.get("id") or "").casefold()
@@ -790,7 +795,7 @@ class EspHomeProvisioner:
                     delivered["refresh_ldap_directory"] = signature
                     self._delivered[phone.device_id] = (session, delivered)
 
-    async def _purge_endpoint(self, endpoint_id, username):
+    async def _drain_endpoint(self, endpoint_id, username):
         from ..sip.endpoint_termination import EndpointTerminationHandler
         from ..media.mailbox import async_remove_mailbox
 
@@ -821,9 +826,13 @@ class EspHomeProvisioner:
             if archive is not None:
                 for message in tuple(archive.list(endpoint_id, kind="recording")):
                     await archive.delete(message["id"], endpoint_id)
-        if self._owned() and self.runtime.endpoints.get(endpoint_id) is not None:
+
+    @callback
+    def _forget_endpoint(self, endpoint_id):
+        self.runtime.endpoints.subentry_ids.pop(endpoint_id, None)
+        if self.runtime.endpoints.get(endpoint_id) is not None:
             self.runtime.endpoints.remove(endpoint_id)
-        if self._owned() and self.runtime.directory is not None:
+        if self.runtime.directory is not None:
             self.runtime.directory.remove(endpoint_id)
 
     async def async_close(self):

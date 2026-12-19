@@ -60,6 +60,8 @@ a shared room. The choice of Companion phones stays yours.
 - Disabling a SIP account pauses its managed ESPHome line. If you change
   the password while it is disabled, the ESP gets the new settings when
   you enable it.
+- Removing a managed ESP no longer creates duplicate Home Assistant entities
+  when the phone disconnects during voicemail cleanup.
 - If you have two account editors open, saving an ESP assignment preserves
   newer desk phone settings. Reopen the editor if the selected device has changed.
 - When you rename a person in Home Assistant, linked contacts follow the

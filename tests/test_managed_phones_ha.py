@@ -1564,3 +1564,53 @@ async def test_public_esphome_action_follows_registered_owner_and_emits_service_
     assert replacement_calls == [(replacement_advertisement, {"name": "Second label"})]
     await lab.hass.async_block_till_done()
     assert len(lab.events) == 2
+
+
+async def test_hardware_removal_during_mailbox_cleanup_cannot_recreate_entities(managed, monkeypatch, caplog):
+    """A second ESPHome event during teardown must not register the retiring phone again."""
+    from homeassistant.config_entries import ConfigEntryState
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
+    from custom_components.voip_stack.ha.media import mailbox
+    from .support.ha_frontend import prepare_frontend_dependency
+
+    lab = managed
+    lab.hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source",
+                                       "network", "stream", "web_rtc", "stt", "tts", "voip_stack"})
+    prepare_frontend_dependency(lab.hass)
+    entry_phonebook(lab.hass, lab.runtime)
+    lab.entry.mock_state(lab.hass, ConfigEntryState.LOADED)
+    platforms = ["sensor", "binary_sensor", "event", "switch"]
+    await lab.hass.config_entries.async_forward_entry_setups(lab.entry, platforms)
+    try:
+        lab.controller.start()
+        await lab.hass.async_block_till_done(wait_background_tasks=True)
+        phone = phone_record(lab)
+        device = account_service_device(lab)
+        registry = er.async_get(lab.hass)
+        entity_ids = [row.entity_id for row in er.async_entries_for_device(registry, device.id)]
+        assert {"binary_sensor", "sensor", "event", "switch"} <= {
+            key.partition(".")[0] for key in entity_ids
+        }
+        original = mailbox.async_remove_mailbox
+        events = []
+
+        async def remove_during_hardware_change(hass, endpoint_id):
+            monkeypatch.setattr(mailbox, "async_remove_mailbox", original)
+            lab.controller.schedule()
+            await original(hass, endpoint_id)
+
+        monkeypatch.setattr(mailbox, "async_remove_mailbox", remove_during_hardware_change)
+        unsubscribe = lab.runtime.endpoints.subscribe(
+            lambda event: events.append(event.event_type.value) if event.endpoint.endpoint_id == phone.endpoint_id else None)
+        try:
+            dr.async_get(lab.hass).async_remove_device(lab.device.id)
+            await lab.hass.async_block_till_done(wait_background_tasks=True)
+        finally:
+            unsubscribe()
+        assert [event for event in events if event in ("removed", "registered")] == ["removed"]
+        assert not lab.entry.subentries and not lab.runtime.endpoints.endpoints
+        assert all(registry.async_get(key) is None and lab.hass.states.get(key) is None for key in entity_ids)
+        assert not any(f"phone_endpoint_{phone.endpoint_id}_" in record.message
+                       and "already exists" in record.message for record in caplog.records)
+    finally:
+        await lab.hass.config_entries.async_unload_platforms(lab.entry, platforms)
