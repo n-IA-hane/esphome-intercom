@@ -13,14 +13,13 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .ha.entities.phone_entity import PhoneEndpointEntity
+from .ha.configuration.const import DOMAIN
 from .ha.entities.endpoint_entity_manager import (
     EndpointEntityManager,
     register_endpoint_entity_manager,
 )
+from .ha.entities.phone_entity import PhoneEndpointEntity
 from .ha.entities.service_entity import NativeServiceEntity, async_setup_native_service_entities
-
-
 from .ha.services.account_policy import async_set_endpoint_dnd
 
 
@@ -54,6 +53,53 @@ async def async_setup_entry(
     register_endpoint_entity_manager(
         entry, "endpoint_auto_answer_entity_manager", preference_manager
     )
+    access_manager = EndpointEntityManager(hass, entry, async_add_entities, PhoneEndpointExternalCallsSwitch)
+    access_manager.async_setup()
+    register_endpoint_entity_manager(entry, "endpoint_allow_external_calls_entity_manager", access_manager)
+
+
+class PhoneEndpointExternalCallsSwitch(PhoneEndpointEntity, SwitchEntity):
+    """Follow the account's outbound permission and keep the action's administrator check."""
+
+    entity_description = SwitchEntityDescription(
+        key="allow_external_calls",
+        translation_key="phone_endpoint_allow_external_calls",
+        entity_category=EntityCategory.CONFIG,
+        icon="mdi:phone-outgoing",
+    )
+
+    def __init__(self, hass, endpoint, registry) -> None:
+        super().__init__(endpoint, registry, key=self.entity_description.key)
+
+    async def async_added_to_hass(self) -> None:
+        from .ha.presentation.phone_state import phone_state_observer
+
+        await super().async_added_to_hass()
+        observer = phone_state_observer(self.hass)
+        self.async_on_remove(observer.subscribe(self._on_phone_state))
+        if phone := observer.previous.get(self.endpoint.endpoint_id):
+            self._attr_is_on = phone["allow_external_calls"]
+
+    @callback
+    def _on_phone_state(self, update, context) -> None:
+        if update["endpoint_id"] != self.endpoint.endpoint_id or not (phone := update["phone"]):
+            return
+        if self.is_on != phone["allow_external_calls"]:
+            self._attr_is_on = phone["allow_external_calls"]
+            self.async_write_ha_state()
+
+    async def _async_set(self, allowed: bool) -> None:
+        await self.hass.services.async_call(
+            DOMAIN, "set_external_call_access",
+            {"device_id": self.endpoint.ha_device_id, "allowed": allowed},
+            blocking=True, context=self._context,
+        )
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self._async_set(True)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self._async_set(False)
 
 
 class NativeServiceEnabledSwitch(NativeServiceEntity, SwitchEntity):

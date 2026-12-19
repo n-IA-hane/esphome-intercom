@@ -2322,6 +2322,9 @@
       },
       "service_enabled": {
         "name": "مفعّل"
+      },
+      "phone_endpoint_allow_external_calls": {
+        "name": "السماح بالاتصال بأرقام خارجية"
       }
     },
     "binary_sensor": {
