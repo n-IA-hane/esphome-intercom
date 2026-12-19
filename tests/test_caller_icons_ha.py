@@ -94,3 +94,40 @@ async def test_browser_account_publishes_its_person_to_the_selected_screen(
     finally:
         await bindings.async_close()
         await drain_tasks(tasks)
+
+
+@pytest.mark.parametrize("screen_index", [0, 1])
+async def test_shared_extension_sends_picture_only_to_the_opted_in_contact(
+    queue_lab, monkeypatch, screen_index
+):
+    """The traditional handset must answer even when a display shares its extension."""
+    lab = queue_lab
+    await prepare_paging(lab)
+    picture = "http://pbx.example:8123/api/voip_stack/contact_photo/" + "B" * 43 + "/" + "9" * 40 + ".jpg"
+    monkeypatch.setattr(photo_http, "person_photo_url", lambda hass, source: picture)
+    for index, phone in enumerate(lab.phones):
+        phone.auto_answer = False
+        product = "ESPHome-VoIP-Stack Call-Info-Icon/1" if index == screen_index else "DeskPhone/1"
+        await register_shared_phone(lab, 0, peer=phone, network=True, user_agent=product)
+    screen, desk = lab.phones[screen_index], lab.phones[1 - screen_index]
+    row = next(item for item in sip_registrar(lab.hass).registered_roster_entries() if item.id == "bedroom0")
+    assert len(row.sip_contacts.contacts()) == 2
+    lab.roster[next(i for i, current in enumerate(lab.roster) if current.id == row.id)] = row
+    lab.runtime.directory.replace(lab.roster)
+    caller, _ = await lab.caller()
+    try:
+        result = await caller.invite(target="bedroom0", remote_host="127.0.0.1",
+            remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=4)
+        assert result == "ringing"
+        for phone in (screen, desk):
+            await asyncio.wait_for(phone.invited.wait(), 2)
+        assert screen.invites[0].header("Call-Info") == f"<{picture}>;purpose=icon"
+        assert not desk.invites[0].header("Call-Info")
+        assert b"L16/16000" in desk.invites[0].body
+        desk.answer()
+        assert await caller.wait_for_final(timeout=3) == "in_call"
+        await wait_until(lambda: any(message.method == "CANCEL" for message in screen.requests))
+    finally:
+        await caller.terminate()
+    await wait_until(lambda: not lab.calls.sessions)
+    assert_call_resources_released(lab)
