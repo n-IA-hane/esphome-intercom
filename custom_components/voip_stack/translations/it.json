@@ -1850,7 +1850,7 @@
     },
     "default_trunk_missing": {
       "title": "Scegli il trunk predefinito per le chiamate in uscita",
-      "description": "Nessun trunk esistente è selezionato come predefinito. Apri VoIP Stack, riconfigura la linea desiderata e abilita \"Usa come trunk predefinito in uscita\". Puoi anche scegliere una linea nelle opzioni del telefono o nella singola azione di chiamata. La cancellazione di una linea non seleziona automaticamente un altro provider."
+      "description": "Nessun trunk esistente è selezionato come predefinito. Apri VoIP Stack, riconfigura la linea desiderata e abilita \"Collegamento predefinito in uscita\". Puoi anche scegliere una linea nelle opzioni del telefono o nella singola azione di chiamata. La cancellazione di una linea non seleziona automaticamente un altro provider."
     },
     "duplicate_extensions": {
       "title": "Interni telefonici duplicati",
