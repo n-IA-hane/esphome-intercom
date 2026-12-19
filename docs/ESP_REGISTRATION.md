@@ -26,12 +26,20 @@ LDAP/SIP services. They do not come from a new media engine or public sensor.
 
 ### Choose a SIP account
 
-Use **Physical phones** when creating or editing a SIP account. To move a
-phone, [unlink it from its current account first](USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account).
-This reuses the managed `ha` line and leaves manual PBX lines alone. Each
-SIP account can have one managed ESPHome phone alongside its other clients.
-ESPHome selects its transport automatically. The desk phone provisioning
-setting only affects the numbered lines in the same list.
+Use **Physical phones** when creating or editing a SIP account. Each ESP has
+one line managed by Home Assistant, called `ha`. Each account can have one
+managed ESP alongside its other clients. ESPHome selects the transport for
+that line automatically.
+
+- **Move the phone to another extension.** [Unlink it from its current account](USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account),
+  then select it on the new one. The ESP reuses its `ha` line.
+- **Keep both extensions.** Leave `ha` assigned and configure the other
+  extension as a [manual SIP account](#configuring-a-manual-account).
+  The default firmware has room for two accounts. You can build it with up
+  to four. They share the speaker and microphone, so the phone handles one
+  call at a time.
+
+The desk phone provisioning setting only affects the numbered lines in the list.
 
 If the phone is missing from **Physical phones**, check the following.
 
@@ -43,10 +51,14 @@ If the phone is missing from **Physical phones**, check the following.
   Remove its **Physical phones** row there and save. This also works for the
   account created automatically on enrollment.
 
-Finish any call before changing the assignment. Reopen the account editor
-to refresh the list.
-If you unlink an offline phone, Home Assistant clears its managed line when
-the phone reconnects.
+Finish any call before changing the assignment. If another editor changed
+the phone or its lines, reopen the account to see the current list.
+
+To pause a phone without changing its assignment, disable the SIP account.
+This stops registration for every client sharing the account. An ESP assigned
+while the account is disabled receives its credentials when you enable it.
+If you unlink an offline phone instead, Home Assistant clears its managed line
+when the phone reconnects.
 
 ### Show a caller photo on an ESP screen
 

@@ -55,6 +55,16 @@ a shared room. The choice of Companion phones stays yours.
 
 ### Fixes and credits
 
+- A speaker that starts playing music just as you dial keeps playing unless
+  it supports native announcements.
+- Disabling a SIP account pauses its managed ESPHome line. If you change
+  the password while it is disabled, the ESP gets the new settings when
+  you enable it.
+- If you have two account editors open, saving an ESP assignment preserves
+  newer desk phone settings. Reopen the editor if the selected device has changed.
+- When you rename a person in Home Assistant, linked contacts follow the
+  new entity ID. Removing the person clears the link so a new person
+  cannot inherit it.
 - [@carlmegens](https://github.com/carlmegens) contributed [photos and categories](https://github.com/n-IA-hane/esphome-intercom/pull/202)
   and the [ESPHome LDAP support](https://github.com/n-IA-hane/esphome-voip-stack/pull/7).
 - [@oraad](https://github.com/oraad) contributed [Arabic translations](https://github.com/n-IA-hane/esphome-intercom/pull/199)

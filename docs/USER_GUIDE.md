@@ -11,8 +11,8 @@ line and ESP hardware are optional.
 
 - **[How the pieces fit together](#how-the-pieces-fit-together)**
 - **[Your first call](#your-first-call)** · [Install Home Assistant VoIP Stack](#install-home-assistant-voip-stack) · [Add more accounts](#add-more-accounts) · [Add the dashboard phone](#add-the-dashboard-phone) · [Call another extension](#call-another-extension)
-- **[Choose your phones](#choose-your-phones)** · [Choose a card view](#choose-a-card-view) · [Read the phone card](#read-the-phone-card) · [Share one account across your phones](#share-one-account-across-your-phones) · [Account availability and closed browsers](#account-availability-and-closed-browsers) · [Receive calls over other Home Assistant views](#receive-calls-over-other-home-assistant-views) · [Android incoming calls](#android-incoming-calls) · [Add an ESPHome phone](#add-an-esphome-phone) · [Register a SIP client or IP phone](#register-a-sip-client-or-ip-phone) · [Mobile SIP](#receive-calls-on-a-sleeping-sip-phone) · [Set up a managed desk phone](#set-up-a-managed-desk-phone) · [Connect a door station](#connect-a-door-station)
-- **[Contacts and directories](#contacts-and-directories)** · [Add a contact](#add-a-contact) · [Import contacts and sync an address book](#import-contacts-and-sync-an-address-book) · [Put the directory on a desk phone](#put-the-directory-on-a-desk-phone) · [Busy lamps on SIP phones](#busy-lamps-on-sip-phones)
+- **[Choose your phones](#choose-your-phones)** · [Choose a card view](#choose-a-card-view) · [Read the phone card](#read-the-phone-card) · [Share one account across your phones](#share-one-account-across-your-phones) · [Assign a person](#assign-a-person-to-a-sip-account) · [Account availability and closed browsers](#account-availability-and-closed-browsers) · [Receive calls over other Home Assistant views](#receive-calls-over-other-home-assistant-views) · [Android incoming calls](#android-incoming-calls) · [Add an ESPHome phone](#add-an-esphome-phone) · [Move an ESPHome phone](#move-an-esphome-phone-to-another-sip-account) · [Register a SIP client or IP phone](#register-a-sip-client-or-ip-phone) · [Mobile SIP](#receive-calls-on-a-sleeping-sip-phone) · [Set up a managed desk phone](#set-up-a-managed-desk-phone) · [Connect a door station](#connect-a-door-station)
+- **[Contacts and directories](#contacts-and-directories)** · [Add a contact](#add-a-contact) · [Caller photos](#show-a-callers-photo) · [Import contacts and sync an address book](#import-contacts-and-sync-an-address-book) · [Put the directory on a desk phone](#put-the-directory-on-a-desk-phone) · [Busy lamps on SIP phones](#busy-lamps-on-sip-phones)
 - **[Groups and queues](#groups-and-queues)** · [Ring groups](#ring-groups) · [Call queues](#call-queues) · [Paging groups](#paging-groups) · [Conferences](#conferences)
 - **[Outside lines](#outside-lines)** · [Configure a trunk](#configure-a-trunk) · [Route each incoming number](#route-each-incoming-number) · [Choose the outgoing caller ID](#choose-the-outgoing-caller-id) · [Control external calls](#control-external-calls)
 - **[During a call](#during-a-call)** · [Audio and video calls](#audio-and-video-calls) · [Ringtones and automatic answering](#ringtones-and-automatic-answering) · [Forward or transfer a call](#forward-or-transfer-a-call) · [Parking and picking up calls](#parking-and-picking-up-calls) · [Record a phone call](#record-a-phone-call)
@@ -289,8 +289,9 @@ to ring with it. Leave the ESPHome device in Home Assistant.
    extension from another phone and check that both devices ring.
 
 The ESP uses its existing managed line. VoIP Stack will not recreate a
-deleted automatic account. See [managed ESPHome registration](ESP_REGISTRATION.md#choose-a-sip-account)
-if the phone is missing from the list.
+deleted automatic account. To keep two extensions on the same ESP, leave
+the first one assigned and [add a manual SIP account](ESP_REGISTRATION.md#configuring-a-manual-account).
+If your ESP is missing from the list, check [managed registration](ESP_REGISTRATION.md#choose-a-sip-account).
 
 ### Register a SIP client or IP phone
 
@@ -387,15 +388,20 @@ Otherwise, the PBX leaves music playing and returns a busy signal.
 
 <img src="images/phone-cards/phonebook.png" width="360" alt="Shared contacts including room phones and a door station">
 
-To show the caller on an ESP with a call screen, choose an **Assigned person**
-with a local picture on the **calling SIP account**. The receiving phone needs `caller_images` in
-its YAML feature list, included in our LVGL phone profiles. **Receive caller images**
-is on by default. Switch it off in Home Assistant or the phone's **Options > VoIP**
-to return to the plain call screen. The phone remembers the choice.
+#### Show a caller's photo
 
-For photos from uploaded contacts, vCards and CardDAV, see
-[ESP caller images](ESP_REGISTRATION.md#show-a-caller-photo-on-an-esp-screen)
-and [photo sources](CONTACT_SOURCES.md#contact-photos).
+| Who is calling? | Where to set the picture | What the receiving ESP needs |
+| --- | --- | --- |
+| Someone with a SIP account here | Edit the caller's SIP account and choose **Assigned person**. Home Assistant uses that person's profile picture. | `caller_images`, included in our LVGL phone profiles |
+| Someone in your address book | In **Contacts**, edit a manual contact. Upload a picture under **Photo** or choose **Photo from person**. | `directory` and `contact_photos` for LDAP lookup |
+
+An uploaded contact photo takes priority over **Photo from person**. If the
+call itself includes a picture, the phone uses it first. You can also use
+[photos from vCards, CardDAV or a local folder](CONTACT_SOURCES.md#contact-photos).
+
+On the [receiving phone](ESP_REGISTRATION.md#show-a-caller-photo-on-an-esp-screen),
+**Options > VoIP > Receive caller images** starts on. Turn it off there or
+in Home Assistant to use a plain background. The phone remembers your choice.
 
 <img src="images/directory-photos.png" width="480" alt="Two contacts with portraits and a manually added kitchen speaker in Home Assistant">
 

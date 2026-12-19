@@ -598,13 +598,14 @@ Automation call to voicemail is a separate action.
 
 ### `voip_stack.set_account_settings`
 
-This administrator action persists preferences for the selected account. Update existing automations to use this action name.
+Use this administrator action to change a SIP account without re-entering
+its other settings. Choose the account in **Phone** or supply its
+`device_id`. If you omit the phone, Home Assistant uses the preferred or
+only compatible account.
 
-Update the configured SIP account's HA client preferences and group membership.
-The action retains its existing service name for automation compatibility.
-
-Fields:
-
+- `person` links the account to a Home Assistant person, for example
+  `person.raven`. Omit the field to keep the current assignment. Use
+  `person: ""` to clear it. A profile picture is optional.
 - `extension`: internal extension published in the central roster.
 - `ring_group`: comma-separated ring group memberships.
 - `queues`: existing queue memberships, as CSV or a list.
@@ -619,15 +620,12 @@ the admitted HA client on an established call. It never saves an account camera
 default. Without a valid active client, the action raises a validation error
 before saving any other fields. Use `set_send_video` for new camera actions.
 
-Changing these settings updates the persisted account configuration. The
-entry-owned directory and its coordinator rebuild and deliver the contact
-projection; no sensor is required for internal delivery. The phonebook sensor
-shows that projection for diagnostics. The same values are editable from the
-account editor and the card's account options. The account's DND and Auto answer
-switches remain available. These controls and this action use
-the same persisted account configuration; separate administrative Text entities
-and the conference-ringing switch are retired. For saved automations that used
-those entity IDs, see [the migration steps](BREAKING_CHANGES.md#administrative-account-settings-use-the-account-editor).
+The account editor and this action share the same settings. The directory
+updates automatically, even if the phonebook sensor is disabled. Assigning a
+person leaves [Companion phones](USER_GUIDE.md#android-incoming-calls) and call
+permissions unchanged. The DND and Auto answer switches remain available.
+If an older automation uses administrative text entities or the conference
+ringing switch, follow the [migration steps](BREAKING_CHANGES.md#administrative-account-settings-use-the-account-editor).
 
 ## Phonebook services
 
@@ -752,12 +750,14 @@ softphones, ATAs, baresip, pjsua and similar clients.
 
 ### `voip_stack.create_account`
 
-Create or replace a local SIP endpoint account.
-
-Fields:
+Create a local SIP account. To change one preference on an existing account,
+use [Configure account settings](#voip_stackset_account_settings). Creating
+an account with `replace: true` and no password generates a new password.
 
 - `username`: SIP username and roster ID.
 - `display_name`: optional friendly name.
+- `person` optionally assigns a Home Assistant person. When replacing an
+  account, omit this field to keep the assignment or pass `""` to clear it.
 - `password`: optional. If omitted, HA generates one and returns it once in the
   administrator-only action response.
 - `enabled`: default true.
@@ -775,11 +775,15 @@ Remove a local SIP endpoint account and active registration.
 
 ### `voip_stack.enable_account`
 
-Enable an account.
+Allow the account to register again. Home Assistant sends any pending
+settings to the linked ESPHome phone when it connects.
 
 ### `voip_stack.disable_account`
 
-Disable an account and clear active registration.
+Block registration and clear current registrations. The account, its
+assigned person and its linked phones stay saved. On supported ESPHome
+phones, this also stops registration on the managed `ha` line. Other PBX
+lines on that phone keep their own settings.
 
 ### `voip_stack.rotate_account_password`
 
@@ -789,7 +793,8 @@ once in the administrator-only action response.
 ### `voip_stack.list_accounts`
 
 Return configured accounts without passwords in the administrator-only action
-response. Each entry in `accounts` includes the unrestricted permission
+response. An assigned account includes its `person` entity ID. Each entry
+in `accounts` includes the unrestricted permission
 `allow_external_calls` and the saved list `external_call_allowed_numbers`.
 An empty list means no exceptions. When `allow_external_calls` is true the
 list is retained for the next time external calls are restricted.
