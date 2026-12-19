@@ -375,7 +375,7 @@ extension if you want to dial it from a keypad. Save and try it from Office.
 For an Automation contact, set **Destination if not handled** so callers have
 somewhere to go while you build the [keypad menu](#build-a-keypad-menu).
 
-To speak through `media_player.nest_cucina`, dial `media.nest_cucina` from
+To speak through `media_player.kitchen_speaker`, dial `media.kitchen_speaker` from
 an internal SIP account. For a keypad shortcut, choose **Add contact > Media**,
 enter a **Name**, select the **Media player** and give it an optional extension.
 This adds a destination without creating a device. You can speak to the room

@@ -641,13 +641,13 @@ is optional.
 action: voip_stack.add_contact
 data:
   type: media
-  name: Nest cucina
-  media_player: media_player.nest_cucina
+  name: Kitchen speaker
+  media_player: media_player.kitchen_speaker
   extension: "613"
 ```
 
-A verified internal caller can now dial `613` or choose **Nest cucina**.
-You can also dial `media.nest_cucina` directly without adding a contact.
+A verified internal caller can now dial `613` or choose **Kitchen speaker**.
+You can also dial `media.kitchen_speaker` directly without adding a contact.
 VoIP Stack never adds players automatically or creates phone devices for them.
 
 The speaker plays the caller's voice until hangup or the announcement time

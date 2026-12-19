@@ -19,7 +19,7 @@ a shared room. The choice of Companion phones stays yours.
 
 ### More changes
 
-- Call `media.nest_cucina` from an internal phone to speak through the kitchen
+- Call `media.kitchen_speaker` from an internal phone to speak through the kitchen
   speaker. To give it a short number, choose **Add contact > Media**.
   See [speaker setup](docs/SERVICES.md#voip_stackadd_contact).
 - A keypad menu can now read the question while it listens. The first key
