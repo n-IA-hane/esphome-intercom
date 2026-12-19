@@ -40,8 +40,8 @@ class CallIVR:
         if self.__playback is not None and not self.__playback.interrupted:
             self.__playback.interrupt()
 
-    async def play(self, chunks: AudioStream, *, source_format: AudioFormat | None = None,
-                   until: asyncio.Future[object] | None = None) -> bool:
+    async def play[Result](self, chunks: AudioStream, *, source_format: AudioFormat | None = None,
+                           until: asyncio.Future[Result] | None = None) -> bool:
         """Return false on keypad interruption; external cancellation propagates."""
         async with aclosing(chunks):
             if self.closed or self.has_digits:

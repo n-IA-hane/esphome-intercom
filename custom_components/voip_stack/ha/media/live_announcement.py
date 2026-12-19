@@ -20,7 +20,7 @@ from homeassistant.components.media_player import (
 from homeassistant.core import HomeAssistant
 
 from ...core.audio_format import AudioFormat
-from ...core.audio_pcm import PcmFrameConverter
+from ...core.mp3_encoder import Mp3StreamEncoder
 from ...pbx.application import ApplicationCall
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.operations import OperationRevoked
@@ -29,7 +29,6 @@ from ..runtime.entry import registration_data, runtime_data
 
 _LOGGER = logging.getLogger(__name__)
 _PATH = "/api/voip_stack/live"
-_OUTPUT = AudioFormat(sample_rate=24000, frame_ms=24)
 _START_TIMEOUT = 12.0
 
 
@@ -45,35 +44,6 @@ def player_status(hass: HomeAssistant, entity_id: str) -> tuple[TerminalReason |
     if not announce and state.state not in ("idle", "off", "standby"):
         return TerminalReason.BUSY, False
     return None, announce
-
-
-class _Encoder:
-    """Keep the MP3 encoder off the event loop. Input follows the negotiated call format."""
-
-    def __init__(self) -> None:
-        import av
-        self._av = av
-        self._codec = av.CodecContext.create("libmp3lame", "w")
-        self._codec.sample_rate = _OUTPUT.sample_rate
-        self._codec.layout = "mono"
-        self._codec.format = "s16p"
-        self._codec.bit_rate = 64000
-        self._codec.open()
-        if self._codec.frame_size != _OUTPUT.nominal_frame_samples:
-            raise RuntimeError("Unexpected MP3 encoder frame size")
-        self._converter: PcmFrameConverter | None = None
-
-    def encode(self, pcm: bytes, fmt: AudioFormat) -> bytes:
-        if self._converter is None or self._converter.src != fmt:
-            self._converter = PcmFrameConverter(fmt, _OUTPUT)
-        output = bytearray()
-        for samples in self._converter.convert(pcm, variable_input=True):
-            frame = self._av.AudioFrame(format="s16p", layout="mono", samples=self._codec.frame_size)
-            frame.sample_rate = _OUTPUT.sample_rate
-            frame.planes[0].update(samples)
-            for packet in self._codec.encode(frame):
-                output.extend(bytes(packet))
-        return bytes(output)
 
 
 class LiveAnnouncementView(HomeAssistantView):
@@ -151,9 +121,9 @@ class LiveAnnouncement:
         self._frames.put_nowait((bytes(pcm), fmt))
 
     async def send(self, response: web.StreamResponse) -> None:
-        encoder = await self.hass.async_add_executor_job(_Encoder)
+        encoder = await self.hass.async_add_executor_job(Mp3StreamEncoder)
         # Some players wait for MP3 headers before accepting play_media.
-        packet = await self.hass.async_add_executor_job(encoder.encode, bytes(5 * _OUTPUT.nominal_frame_bytes), _OUTPUT)
+        packet = await self.hass.async_add_executor_job(encoder.encode_silence, 5)
         if self.closed or not self.call.current:
             return
         await response.write(packet)
@@ -164,11 +134,11 @@ class LiveAnnouncement:
                     samples = await self._frames.get()
                     if samples is None or self.closed:
                         return
-                    pcm, fmt = samples
             except TimeoutError:
                 # A muted or temporarily silent caller must not stall the HTTP transport.
-                pcm, fmt = bytes(10 * _OUTPUT.nominal_frame_bytes), _OUTPUT
-            packet = await self.hass.async_add_executor_job(encoder.encode, pcm, fmt)
+                packet = await self.hass.async_add_executor_job(encoder.encode_silence, 10)
+            else:
+                packet = await self.hass.async_add_executor_job(encoder.encode, *samples)
             if packet and not self.closed and self.call.current:
                 async with asyncio.timeout(4):
                     await response.write(packet)
