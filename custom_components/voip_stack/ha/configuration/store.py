@@ -53,12 +53,12 @@ def manual_contact_dicts(entry) -> list[dict]:
     rows = contact_dicts(entry)
     store = _contact_store(entry)
     if store is not None:
-        from ..contacts.runtime import current_book
+        from ..contacts.runtime import current_book, with_contact_photo
 
         book = current_book(entry)
         rows.extend(
             roster_record_from_contact(
-                contact, shared=True if book is None else book.is_shared(contact)
+                with_contact_photo(store, contact), shared=True if book is None else book.is_shared(contact)
             )
             for contact in store.contacts(MANUAL_SOURCE)
         )

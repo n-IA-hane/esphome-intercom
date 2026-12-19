@@ -407,7 +407,8 @@
           "username": "SIP username",
           "password": "SIP password",
           "companion_receivers": "Companion phones",
-          "physical_bindings": "Physical phones"
+          "physical_bindings": "Physical phones",
+          "person": "Photo from person"
         },
         "data_description": {
           "name": "Name shown for this account in Home Assistant and the directory.",
@@ -415,7 +416,8 @@
           "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
           "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
           "companion_receivers": "**No phone to select?** In Companion Phone, open **Settings > Companion app > your server > Security > Incoming calls**. Turn it on and allow notifications and microphone access. Close this form and open it again to refresh the list.\n\nRing these Companion app devices for audio calls. Each phone answers manually and can share this account with other clients.\n\nThe official Home Assistant app doesn't support native calls yet. Our signed Android APK, [Companion Phone](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk), builds on the official app and adds VoIP Stack calls. Your phone can ring even when locked, just like a WhatsApp call. You can answer through your car's Bluetooth speakerphone.\n\nAndroid may ask permission to install the APK from outside Google Play. Both apps can coexist. If Companion Phone covers your needs, running only one app saves resources.",
-          "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
+          "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account.",
+          "person": "Use this person's local picture for the SIP account. Phones that can see the account in the directory can also see its picture. Leave empty to skip this source."
         },
         "sections": {
           "routing": {
@@ -620,7 +622,8 @@
             "username": "SIP username",
             "password": "SIP password",
             "companion_receivers": "Companion phones",
-            "physical_bindings": "Physical phones"
+            "physical_bindings": "Physical phones",
+            "person": "Photo from person"
           },
           "data_description": {
             "name": "Name shown for this account in Home Assistant and the directory.",
@@ -628,7 +631,8 @@
             "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
             "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
             "companion_receivers": "**No phone to select?** In Companion Phone, open **Settings > Companion app > your server > Security > Incoming calls**. Turn it on and allow notifications and microphone access. Close this form and open it again to refresh the list.\n\nRing these Companion app devices for audio calls. Each phone answers manually and can share this account with other clients.\n\nThe official Home Assistant app doesn't support native calls yet. Our signed Android APK, [Companion Phone](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk), builds on the official app and adds VoIP Stack calls. Your phone can ring even when locked, just like a WhatsApp call. You can answer through your car's Bluetooth speakerphone.\n\nAndroid may ask permission to install the APK from outside Google Play. Both apps can coexist. If Companion Phone covers your needs, running only one app saves resources.",
-            "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
+            "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account.",
+            "person": "Use this person's local picture for the SIP account. Phones that can see the account in the directory can also see its picture. Leave empty to skip this source."
           },
           "sections": {
             "routing": {
@@ -713,7 +717,8 @@
             "username": "SIP username",
             "password": "SIP password",
             "companion_receivers": "Companion phones",
-            "physical_bindings": "Physical phones"
+            "physical_bindings": "Physical phones",
+            "person": "Photo from person"
           },
           "data_description": {
             "name": "Name shown for this account in Home Assistant and the directory.",
@@ -721,7 +726,8 @@
             "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
             "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
             "companion_receivers": "**No phone to select?** In Companion Phone, open **Settings > Companion app > your server > Security > Incoming calls**. Turn it on and allow notifications and microphone access. Close this form and open it again to refresh the list.\n\nRing these Companion app devices for audio calls. Each phone answers manually and can share this account with other clients.\n\nThe official Home Assistant app doesn't support native calls yet. Our signed Android APK, [Companion Phone](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk), builds on the official app and adds VoIP Stack calls. Your phone can ring even when locked, just like a WhatsApp call. You can answer through your car's Bluetooth speakerphone.\n\nAndroid may ask permission to install the APK from outside Google Play. Both apps can coexist. If Companion Phone covers your needs, running only one app saves resources.",
-            "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
+            "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account.",
+            "person": "Use this person's local picture for the SIP account. Phones that can see the account in the directory can also see its picture. Leave empty to skip this source."
           },
           "sections": {
             "routing": {
@@ -1349,7 +1355,8 @@
             "username": "SIP username",
             "password": "SIP password",
             "companion_receivers": "Companion phones",
-            "physical_bindings": "Physical phones"
+            "physical_bindings": "Physical phones",
+            "person": "Photo from person"
           },
           "data_description": {
             "name": "Name shown for this account in Home Assistant and the directory.",
@@ -1357,7 +1364,8 @@
             "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
             "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
             "companion_receivers": "**No phone to select?** In Companion Phone, open **Settings > Companion app > your server > Security > Incoming calls**. Turn it on and allow notifications and microphone access. Close this form and open it again to refresh the list.\n\nRing these Companion app devices for audio calls. Each phone answers manually and can share this account with other clients.\n\nThe official Home Assistant app doesn't support native calls yet. Our signed Android APK, [Companion Phone](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk), builds on the official app and adds VoIP Stack calls. Your phone can ring even when locked, just like a WhatsApp call. You can answer through your car's Bluetooth speakerphone.\n\nAndroid may ask permission to install the APK from outside Google Play. Both apps can coexist. If Companion Phone covers your needs, running only one app saves resources.",
-            "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
+            "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account.",
+            "person": "Use this person's local picture for the SIP account. Phones that can see the account in the directory can also see its picture. Leave empty to skip this source."
           },
           "sections": {
             "routing": {

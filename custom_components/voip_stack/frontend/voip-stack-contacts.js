@@ -372,7 +372,7 @@ class ContactsPanel extends HTMLElement {
         this.searchInput, this.sourceSelect, this.sharedSelect),
       h("div", { class: "toolbar" },
         this.addButton,
-        h("a", { class: "button", href: INTEGRATION_URL, onclick: navigate, textContent: t("Add SIP device contact") }),
+        h("a", { class: "button", href: INTEGRATION_URL, onclick: navigate, textContent: t("Add call destination") }),
         this.deleteButton),
       this.espLine,
       this.listBox,
@@ -396,6 +396,7 @@ class ContactsPanel extends HTMLElement {
   sourceLabel(item) {
     if (item.source_id === MANUAL) return this.translate("Manual");
     if (item.source_id === SUBENTRY && item.kind === "native") return this.translate("Integration contacts");
+    if (item.source_id === SUBENTRY && item.kind === "media") return this.translate("Media player");
     if (item.source_id === SUBENTRY) return this.translate(item.kind === "automation" ? "Automation" : "SIP device");
     const source = (this.sourcesData?.sources || []).find((entry) => entry.id === item.source_id);
     return source?.title || item.source_id;
@@ -435,7 +436,10 @@ class ContactsPanel extends HTMLElement {
 
   espSummary(esp) {
     const shown = Math.min(esp.budget, esp.shared);
-    return this.fmt("ESP handsets show {shown} of {total} shared contacts", { shown, total: esp.shared });
+    const count = esp.shared
+      ? this.fmt("ESP phones have room for {shown} of {total} shared address book contacts.", { shown, total: esp.shared })
+      : this.translate("No address book contacts are shared with ESP phones.");
+    return count + " " + this.translate("Only manual, imported and synced contacts count here. Internal destinations are separate.");
   }
 
   renderRow(item, leftOut) {
@@ -556,7 +560,9 @@ class ContactsPanel extends HTMLElement {
         extension: "", sip_uris: [], categories: [], enabled: true, share_override: "inherit",
       };
     // A photo change is sent with set_photo only when the contact is saved.
-    this.draft.photo = { url: item?.photo_url || "", image: null, zoom: 1, x: 0, y: 0, remove: false, error: "" };
+    this.draft.person = item?.person || "";
+    this.draft.photo = { url: item?.photo_url || "", uploaded: Boolean(item?.photo),
+      image: null, zoom: 1, x: 0, y: 0, remove: false, error: "" };
     if (!this.draft.numbers.length) this.draft.numbers.push({ raw: "", label: "cell", preferred: true });
     const draft = this.draft;
     this.editDialog.onclose = () => draft.photo.image?.close();
@@ -606,16 +612,27 @@ class ContactsPanel extends HTMLElement {
       onchange: () => this.pickPhoto(input.files?.[0]),
     });
     parts.push(input);
-    if (photo.image || photo.url) {
+    if (photo.image || (photo.url && photo.uploaded)) {
       parts.push(h("button", {
         type: "button", textContent: t("Remove photo"),
         onclick: () => {
           photo.image?.close();
-          Object.assign(photo, { image: null, url: "", remove: true, error: "" });
+          Object.assign(photo, { image: null, url: "", remove: photo.uploaded, error: "" });
           this.renderEditor("");
         },
       }));
     }
+    const states = this._hass?.states || {};
+    const ids = Object.keys(states).filter((key) => key.startsWith("person.")).sort();
+    if (this.draft.person && !ids.includes(this.draft.person)) ids.push(this.draft.person);
+    const person = h("select", { onchange: () => { this.draft.person = person.value; } },
+      h("option", { value: "", textContent: t("No person linked") }),
+      ids.map((id) => {
+        const label = states[id]?.attributes?.friendly_name;
+        return h("option", { value: id, textContent: label ? `${label} (${id})` : id });
+      }));
+    person.value = this.draft.person;
+    parts.push(h("label", { class: "field" }, h("span", { textContent: t("Photo from person") }), person));
     if (photo.error) parts.push(h("p", { role: "alert", class: "error", textContent: photo.error }));
     return h("fieldset", { class: "photo-field" }, h("legend", { textContent: t("Photo") }), parts);
   }
@@ -694,6 +711,7 @@ class ContactsPanel extends HTMLElement {
     if (!draft) return;
     const contact = {
       name: draft.name.trim(),
+      person: draft.person,
       organization: draft.organization.trim(),
       numbers: draft.numbers
         .filter((n) => n.raw.trim())
@@ -954,6 +972,8 @@ class ContactsPanel extends HTMLElement {
     this.espBox = h("div", { class: "notice" });
     this.sourcesBox = h("div");
     this.homeRegion = h("input", { type: "text", dir: "ltr", maxlength: "8", autocomplete: "off", oninput: () => { this.settingsDirty = true; } });
+    this.photoFolder = h("input", { type: "text", dir: "ltr", maxlength: "64", autocomplete: "off",
+      oninput: () => { this.settingsDirty = true; } });
     this.espReserve = h("input", {
       type: "number", min: "0", max: String(ESP_RESERVE_MAX), step: "1", oninput: () => { this.settingsDirty = true; },
     });
@@ -969,6 +989,8 @@ class ContactsPanel extends HTMLElement {
       },
       h("h2", { textContent: t("Settings") }),
       h("label", { class: "field" }, h("span", { textContent: t("Home region") }), this.homeRegion),
+      h("label", { class: "field" }, h("span", { textContent: t("Local photo folder") }), this.photoFolder),
+      h("p", { class: "muted", textContent: t("Optional folder under config/voip_stack for address book contacts and SIP accounts. Use a number or a unique name as the filename.") }),
       h("label", { class: "field" }, h("span", { textContent: t("ESP static contact reserve") }), this.espReserve),
       h("p", { class: "muted", textContent: this.fmt("Contacts kept free for static ESP contacts, from 0 to {max}.", { max: ESP_RESERVE_MAX }) }),
       h("button", { type: "submit", class: "primary", textContent: t("Save settings") }),
@@ -989,8 +1011,8 @@ class ContactsPanel extends HTMLElement {
     const warnings = (data.warnings || []).map((code) => h("p", { class: "warn", textContent: t(WARNINGS[code] || code) }));
     this.espBox.replaceChildren(
       h("p", { textContent: this.espSummary(esp) }),
-      h("p", { class: "muted", textContent: this.fmt("{count} contacts are shared with desk phones.", { count: data.shared_count }) }),
-      ...(esp.left_out?.length ? [h("p", { class: "muted", textContent: this.fmt("{count} shared contacts are left out of ESP handsets.", { count: esp.left_out.length }) })] : []),
+      h("p", { class: "muted", textContent: this.fmt("{count} address book contacts are shared with desk phones.", { count: data.shared_count }) }),
+      ...(esp.left_out?.length ? [h("p", { class: "muted", textContent: this.fmt("{count} shared address book contacts exceed the ESP limit.", { count: esp.left_out.length }) })] : []),
       ...warnings,
     );
     const sources = data.sources;
@@ -999,6 +1021,7 @@ class ContactsPanel extends HTMLElement {
     );
     if (!this.settingsDirty) {
       this.homeRegion.value = data.settings?.home_region ?? "";
+      this.photoFolder.value = data.settings?.photo_folder ?? "";
       this.espReserve.value = data.settings?.esp_reserve ?? "";
     }
   }
@@ -1091,7 +1114,8 @@ class ContactsPanel extends HTMLElement {
       return;
     }
     try {
-      const { settings } = await this.call("settings", { home_region: this.homeRegion.value.trim(), esp_reserve: reserve });
+      const { settings } = await this.call("settings", { home_region: this.homeRegion.value.trim(),
+        esp_reserve: reserve, photo_folder: this.photoFolder.value.trim() });
       this.settingsDirty = false;
       this.settingsNote.textContent = this.translate("Settings saved.");
       this.sourcesData = { ...this.sourcesData, settings };
@@ -1111,8 +1135,8 @@ const SHARING = {
   categories: "Shared by category",
 };
 const WARNINGS = {
-  desk_phone_result_limit: "More than 256 contacts are shared. Desk phones show only the first 256.",
-  esp_budget_exhausted: "Internal entries already fill the ESP handset limit. No shared contacts reach ESP handsets.",
+  desk_phone_result_limit: "More than 256 address book contacts are shared. Some desk phones show only the first 256 results.",
+  esp_budget_exhausted: "Internal destinations already fill the ESP phone directory. No address book contacts fit.",
 };
 
 const STYLE = `

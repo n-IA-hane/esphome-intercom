@@ -80,7 +80,7 @@ _OVERRIDES = ("inherit", "share", "hide")
 
 _CONTACT_KEYS = frozenset({
     "id", "name", "organization", "numbers", "sip_uris", "extension",
-    "categories", "share_override", "enabled",
+    "categories", "share_override", "enabled", "person",
 })
 # Fields the list returns. A client may send an edited list item straight back.
 # ``photo`` is echoed but never taken from a save: only ``set_photo`` attaches a photo.
@@ -202,7 +202,8 @@ def _region(runtime) -> str:
 
 def _settings_dict(runtime) -> dict[str, Any]:
     settings = runtime.contacts.settings()
-    return {"home_region": settings.home_region, "esp_reserve": settings.esp_reserve}
+    return {"home_region": settings.home_region, "esp_reserve": settings.esp_reserve,
+            **({"photo_folder": settings.photo_folder} if settings.photo_folder else {})}
 
 
 def _address_books(entry) -> dict[str, Any]:
@@ -221,6 +222,8 @@ def _subentry_kind(data: Any) -> str:
     metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
     if data.get("type") == "automation" or metadata.get("virtual_endpoint") == "automation":
         return "automation"
+    if data.get("type") == "media" or metadata.get("virtual_endpoint") == "media":
+        return "media"
     return "native" if is_address_book_record(data) else "sip_device"
 
 
@@ -292,14 +295,16 @@ def _photo_url(runtime, pid: str) -> str:
 
 
 def _contact_item(runtime, contact: Contact) -> dict[str, Any]:
-    return {**contact.to_dict(), "photo_url": _photo_url(runtime, contact.photo)}
+    store = runtime.contacts
+    pid = contact.photo or store.fallback_photo(contact.source_id, contact.id)
+    person = store.person_for(contact.id) if contact.source_id == MANUAL_SOURCE else ""
+    return {**contact.to_dict(), "photo_url": _photo_url(runtime, pid), **({"person": person} if person else {})}
 
 
-def _item(row: _Row, duplicate_of: str, photo_url: str) -> dict[str, Any]:
-    item = row.contact.to_dict()
+def _item(runtime, row: _Row, duplicate_of: str) -> dict[str, Any]:
+    item = _contact_item(runtime, row.contact)
     item.update(
         display_name=row.contact.display_name(), shared=row.shared, kind=row.kind, duplicate_of=duplicate_of,
-        photo_url=photo_url,
     )
     if row.subentry_id:
         item["subentry_id"] = row.subentry_id
@@ -473,6 +478,8 @@ def _conflicts(
     vol.Optional("limit", default=100): vol.All(int, vol.Range(min=1, max=MAX_PAGE)),
 })
 async def websocket_list(hass, connection, msg, entry, runtime):
+    if (sources := getattr(getattr(runtime, "contact_photos", None), "sources", None)) is not None:
+        await sources.wait()
     rows = _rows(hass, entry, runtime)
     matched = [
         row for row in rows
@@ -483,7 +490,7 @@ async def websocket_list(hass, connection, msg, entry, runtime):
     page = matched[msg["offset"]: msg["offset"] + msg["limit"]]
     duplicate_of = _duplicate_finder(rows) if page else None
     connection.send_result(msg["id"], {
-        "items": [_item(row, duplicate_of(row.contact), _photo_url(runtime, row.contact.photo)) for row in page],
+        "items": [_item(runtime, row, duplicate_of(row.contact)) for row in page],
         "total": len(matched),
     })
 
@@ -525,7 +532,12 @@ async def websocket_save(hass, connection, msg, entry, runtime):
     except ValueError as err:
         connection.send_error(msg["id"], "namespace_conflict", str(err))
         return
-    store.upsert_manual([contact])
+    try:
+        person = _text(raw.get("person"), "person") if "person" in raw else None
+        store.upsert_manual([contact], person=person)
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_contact", str(err))
+        return
     connection.send_result(msg["id"], {"contact": _contact_item(runtime, contact)})
 
 
@@ -799,7 +811,8 @@ async def websocket_import_commit(hass, connection, msg, entry, runtime):
         except ValueError as err:
             connection.send_error(msg["id"], "namespace_conflict", str(err))
             return
-        store.replace_manual(changes.values())
+        # A replacement import may reuse an old id for a different person.
+        store.replace_manual(changes.values(), preserve_people=False)
         commit()
         removed = len(existing)
     connection.send_result(msg["id"], {
@@ -932,12 +945,14 @@ async def websocket_reorder_sources(hass, connection, msg, entry, runtime):
 @_command({
     vol.Optional("home_region"): str,
     vol.Optional("esp_reserve"): int,
+    vol.Optional("photo_folder"): str,
 })
 async def websocket_settings(hass, connection, msg, entry, runtime):
-    if "home_region" in msg or "esp_reserve" in msg:
+    if "home_region" in msg or "esp_reserve" in msg or "photo_folder" in msg:
         try:
             runtime.contacts.update_settings(
                 home_region=msg.get("home_region"), esp_reserve=msg.get("esp_reserve"),
+                photo_folder=msg.get("photo_folder"),
             )
         except ValueError as err:
             connection.send_error(msg["id"], "invalid_settings", str(err))

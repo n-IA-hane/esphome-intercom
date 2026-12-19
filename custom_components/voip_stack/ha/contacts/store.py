@@ -35,12 +35,15 @@ _SAVE_DELAY = 1.0
 _ESP_RESERVE_RANGE = range(0, 57)
 _OVERRIDE_VALUES = ("inherit", "share", "hide")
 _PHOTO_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
+_PHOTO_FOLDER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_. -]{0,63}")
+_PERSON = re.compile(r"person\.[a-z0-9_]+")
 
 
 @dataclass(frozen=True, slots=True)
 class ContactSettings:
     home_region: str
     esp_reserve: int
+    photo_folder: str = ""
 
 
 class ContactStore:
@@ -58,6 +61,8 @@ class ContactStore:
         self._overrides: dict[str, str] = {}
         self._sync_state: dict[str, dict[str, str]] = {}
         self._settings: dict[str, Any] = {}
+        self._people: dict[str, str] = {}
+        self._fallback_photos: dict[tuple[str, str], str] = {}
         self._subscribers: list[Callable[[], None]] = []
         self._loaded = False
         self._damaged_manual: Any = _VALID
@@ -73,12 +78,18 @@ class ContactStore:
         self._overrides = {}
         self._sync_state = {}
         self._settings = {}
+        self._people = {}
+        self._fallback_photos = {}
         self._owners = {}
         if isinstance(data, Mapping):
             owners = data.get("owners")
             if isinstance(owners, Mapping):
                 self._owners = {str(k): str(v) for k, v in owners.items()}
             self._load_partitions(data.get("partitions"))
+            people = data.get("people")
+            if isinstance(people, Mapping):
+                self._people = {key: value for key, value in people.items() if key in self._manual
+                                and isinstance(value, str) and _PERSON.fullmatch(value)}
             overrides = data.get("overrides")
             if isinstance(overrides, Mapping):
                 self._overrides = {
@@ -140,6 +151,9 @@ class ContactStore:
         token = stored.get("photo_token")
         if isinstance(token, str) and _PHOTO_TOKEN.fullmatch(token):
             self._settings["photo_token"] = token
+        folder = stored.get("photo_folder")
+        if isinstance(folder, str) and _PHOTO_FOLDER.fullmatch(folder):
+            self._settings["photo_folder"] = folder
 
     def _require_loaded(self) -> None:
         if not self._loaded:
@@ -159,10 +173,14 @@ class ContactStore:
             "overrides": dict(self._overrides),
             "sync_state": {k: dict(v) for k, v in self._sync_state.items()},
             "settings": dict(self._settings),
+            **({"people": dict(self._people)} if self._people else {}),
         }
 
     def _changed(self) -> None:
         self._store.async_delay_save(self._snapshot, _SAVE_DELAY)
+        self._notify()
+
+    def _notify(self) -> None:
         for callback in tuple(self._subscribers):
             try:
                 callback()
@@ -179,6 +197,7 @@ class ContactStore:
         self._damaged_manual = _VALID
         self._manual, self._partitions, self._owners = {}, {}, {}
         self._overrides, self._sync_state, self._settings = {}, {}, {}
+        self._people, self._fallback_photos = {}, {}
 
     def subscribe(self, callback: Callable[[], None]) -> Callable[[], None]:
         self._subscribers.append(callback)
@@ -215,11 +234,25 @@ class ContactStore:
         return ContactSettings(
             home_region=region,
             esp_reserve=int(self._settings.get("esp_reserve", DEFAULT_ESP_RESERVE)),
+            photo_folder=self._settings.get("photo_folder", ""),
         )
 
+    def person_for(self, identity: str) -> str:
+        return self._people.get(identity, "")
+
+    def fallback_photo(self, source: str, identity: str) -> str:
+        return self._fallback_photos.get((source, identity), "")
+
+    def set_fallback_photos(self, values: dict[tuple[str, str], str]) -> None:
+        """Publish derived links without persisting a person's photo as an upload."""
+        if values != self._fallback_photos:
+            self._fallback_photos = values
+            self._notify()
+
     def photo_ids(self) -> set[str]:
-        """Every photo id a stored contact references, manual or synced."""
+        """Photo ids currently referenced by a contact or SIP account."""
         ids = {c.photo for c in self._manual.values() if c.photo}
+        ids.update(self._fallback_photos.values())
         for bucket in self._partitions.values():
             ids.update(c.photo for c in bucket.values() if c.photo)
         return ids
@@ -250,7 +283,7 @@ class ContactStore:
     # -- settings -----------------------------------------------------------
 
     def update_settings(
-        self, *, home_region: str | None = None, esp_reserve: int | None = None
+        self, *, home_region: str | None = None, esp_reserve: int | None = None, photo_folder: str | None = None
     ) -> None:
         self._require_loaded()
         if home_region is not None:
@@ -261,6 +294,11 @@ class ContactStore:
             isinstance(esp_reserve, bool) or esp_reserve not in _ESP_RESERVE_RANGE
         ):
             raise ValueError("esp_reserve must be between 0 and 56")
+        if photo_folder is not None:
+            folder = photo_folder.strip()
+            if folder and not _PHOTO_FOLDER.fullmatch(folder):
+                raise ValueError("Use a single folder name under config/voip_stack")
+            self._settings["photo_folder"] = folder
         if home_region is not None:
             self._settings["home_region"] = region
         if esp_reserve is not None:
@@ -371,14 +409,23 @@ class ContactStore:
             out[contact.id] = contact
         return out
 
-    def upsert_manual(self, contacts: Iterable[Contact]) -> None:
+    def upsert_manual(self, contacts: Iterable[Contact], *, person: str | None = None) -> None:
         self._require_manual()
         incoming = self._unique(contacts)
+        if person is not None:
+            if len(incoming) != 1 or (person and not _PERSON.fullmatch(person)):
+                raise ValueError("Select one Home Assistant person")
+            identity = next(iter(incoming))
+            if person:
+                self._people[identity] = person
+            else:
+                self._people.pop(identity, None)
         self._manual.update(incoming)
         self._changed()
 
-    def replace_manual(self, contacts: Iterable[Contact]) -> None:
+    def replace_manual(self, contacts: Iterable[Contact], *, preserve_people: bool = True) -> None:
         self._manual = self._unique(contacts)
+        self._people = {key: value for key, value in self._people.items() if preserve_people and key in self._manual}
         self._damaged_manual = _VALID
         self._changed()
 
@@ -387,6 +434,7 @@ class ContactStore:
         removed = 0
         for contact_id in ids:
             if self._manual.pop(contact_id, None) is not None:
+                self._people.pop(contact_id, None)
                 removed += 1
         self._changed()
         return removed

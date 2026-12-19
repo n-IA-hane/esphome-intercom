@@ -407,7 +407,8 @@
           "username": "SIP-Benutzername",
           "password": "SIP-Passwort",
           "companion_receivers": "Companion-Telefone",
-          "physical_bindings": "Physische Telefone"
+          "physical_bindings": "Physische Telefone",
+          "person": "Foto der Person"
         },
         "data_description": {
           "name": "Name dieses Kontos in Home Assistant und im Telefonbuch.",
@@ -415,7 +416,8 @@
           "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
           "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
           "companion_receivers": "**Keine Telefonauswahl?** Öffne in Companion Phone **Einstellungen > Companion-App > dein Server > Sicherheit > Incoming calls**. Aktiviere die Option und erlaube Benachrichtigungen und Mikrofonzugriff. Schließe das Formular und öffne es erneut.\n\nDiese Geräte mit der Companion-App klingeln bei Audioanrufen. Anrufe werden manuell angenommen. Jedes Telefon kann das Konto mit anderen Clients teilen.\n\nDie offizielle Home Assistant App unterstützt noch keine nativen Anrufe. Unsere Android-Version [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) basiert auf der offiziellen App und ergänzt Anrufe über VoIP Stack. Dein Telefon kann wie bei WhatsApp auch bei gesperrtem Bildschirm klingeln. Du kannst auch über die Bluetooth-Freisprechanlage im Auto abheben.\n\nDie APK ist signiert. Android kann dich bitten, die Installation außerhalb von Google Play zu erlauben. Beide Apps können parallel installiert sein. Wenn dir Companion Phone genügt, sparst du mit einer einzigen App Ressourcen.",
-          "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden."
+          "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden.",
+          "person": "Das lokale Foto dieser Person für das SIP-Konto verwenden. Telefone, die das Konto im Telefonbuch sehen, können auch das Bild anzeigen. Leer lassen, um diese Quelle zu überspringen."
         },
         "sections": {
           "routing": {
@@ -620,7 +622,8 @@
             "username": "SIP-Benutzername",
             "password": "SIP-Passwort",
             "companion_receivers": "Companion-Telefone",
-            "physical_bindings": "Physische Telefone"
+            "physical_bindings": "Physische Telefone",
+            "person": "Foto der Person"
           },
           "data_description": {
             "name": "Name dieses Kontos in Home Assistant und im Telefonbuch.",
@@ -628,7 +631,8 @@
             "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
             "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
             "companion_receivers": "**Keine Telefonauswahl?** Öffne in Companion Phone **Einstellungen > Companion-App > dein Server > Sicherheit > Incoming calls**. Aktiviere die Option und erlaube Benachrichtigungen und Mikrofonzugriff. Schließe das Formular und öffne es erneut.\n\nDiese Geräte mit der Companion-App klingeln bei Audioanrufen. Anrufe werden manuell angenommen. Jedes Telefon kann das Konto mit anderen Clients teilen.\n\nDie offizielle Home Assistant App unterstützt noch keine nativen Anrufe. Unsere Android-Version [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) basiert auf der offiziellen App und ergänzt Anrufe über VoIP Stack. Dein Telefon kann wie bei WhatsApp auch bei gesperrtem Bildschirm klingeln. Du kannst auch über die Bluetooth-Freisprechanlage im Auto abheben.\n\nDie APK ist signiert. Android kann dich bitten, die Installation außerhalb von Google Play zu erlauben. Beide Apps können parallel installiert sein. Wenn dir Companion Phone genügt, sparst du mit einer einzigen App Ressourcen.",
-            "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden."
+            "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden.",
+            "person": "Das lokale Foto dieser Person für das SIP-Konto verwenden. Telefone, die das Konto im Telefonbuch sehen, können auch das Bild anzeigen. Leer lassen, um diese Quelle zu überspringen."
           },
           "sections": {
             "routing": {
@@ -713,7 +717,8 @@
             "username": "SIP-Benutzername",
             "password": "SIP-Passwort",
             "companion_receivers": "Companion-Telefone",
-            "physical_bindings": "Physische Telefone"
+            "physical_bindings": "Physische Telefone",
+            "person": "Foto der Person"
           },
           "data_description": {
             "name": "Name dieses Kontos in Home Assistant und im Telefonbuch.",
@@ -721,7 +726,8 @@
             "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
             "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
             "companion_receivers": "**Keine Telefonauswahl?** Öffne in Companion Phone **Einstellungen > Companion-App > dein Server > Sicherheit > Incoming calls**. Aktiviere die Option und erlaube Benachrichtigungen und Mikrofonzugriff. Schließe das Formular und öffne es erneut.\n\nDiese Geräte mit der Companion-App klingeln bei Audioanrufen. Anrufe werden manuell angenommen. Jedes Telefon kann das Konto mit anderen Clients teilen.\n\nDie offizielle Home Assistant App unterstützt noch keine nativen Anrufe. Unsere Android-Version [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) basiert auf der offiziellen App und ergänzt Anrufe über VoIP Stack. Dein Telefon kann wie bei WhatsApp auch bei gesperrtem Bildschirm klingeln. Du kannst auch über die Bluetooth-Freisprechanlage im Auto abheben.\n\nDie APK ist signiert. Android kann dich bitten, die Installation außerhalb von Google Play zu erlauben. Beide Apps können parallel installiert sein. Wenn dir Companion Phone genügt, sparst du mit einer einzigen App Ressourcen.",
-            "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden."
+            "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden.",
+            "person": "Das lokale Foto dieser Person für das SIP-Konto verwenden. Telefone, die das Konto im Telefonbuch sehen, können auch das Bild anzeigen. Leer lassen, um diese Quelle zu überspringen."
           },
           "sections": {
             "routing": {
@@ -1349,7 +1355,8 @@
             "username": "SIP-Benutzername",
             "password": "SIP-Passwort",
             "companion_receivers": "Companion-Telefone",
-            "physical_bindings": "Physische Telefone"
+            "physical_bindings": "Physische Telefone",
+            "person": "Foto der Person"
           },
           "data_description": {
             "name": "Name dieses Kontos in Home Assistant und im Telefonbuch.",
@@ -1357,7 +1364,8 @@
             "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
             "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
             "companion_receivers": "**Keine Telefonauswahl?** Öffne in Companion Phone **Einstellungen > Companion-App > dein Server > Sicherheit > Incoming calls**. Aktiviere die Option und erlaube Benachrichtigungen und Mikrofonzugriff. Schließe das Formular und öffne es erneut.\n\nDiese Geräte mit der Companion-App klingeln bei Audioanrufen. Anrufe werden manuell angenommen. Jedes Telefon kann das Konto mit anderen Clients teilen.\n\nDie offizielle Home Assistant App unterstützt noch keine nativen Anrufe. Unsere Android-Version [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) basiert auf der offiziellen App und ergänzt Anrufe über VoIP Stack. Dein Telefon kann wie bei WhatsApp auch bei gesperrtem Bildschirm klingeln. Du kannst auch über die Bluetooth-Freisprechanlage im Auto abheben.\n\nDie APK ist signiert. Android kann dich bitten, die Installation außerhalb von Google Play zu erlauben. Beide Apps können parallel installiert sein. Wenn dir Companion Phone genügt, sparst du mit einer einzigen App Ressourcen.",
-            "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden."
+            "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden.",
+            "person": "Das lokale Foto dieser Person für das SIP-Konto verwenden. Telefone, die das Konto im Telefonbuch sehen, können auch das Bild anzeigen. Leer lassen, um diese Quelle zu überspringen."
           },
           "sections": {
             "routing": {

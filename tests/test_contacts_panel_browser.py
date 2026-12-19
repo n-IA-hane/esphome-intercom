@@ -118,7 +118,7 @@ def test_search_edit_and_share_override():
         expect(desk).to_contain_text("SIP device")
         link = desk.get_by_role("link", name="Edit")
         expect(link).to_have_attribute("href", "/config/integrations/integration/voip_stack")
-        expect(page.get_by_role("link", name="Add SIP device contact")).to_have_attribute(
+        expect(page.get_by_role("link", name="Add call destination")).to_have_attribute(
             "href", "/config/integrations/integration/voip_stack"
         )
 
@@ -350,8 +350,8 @@ def test_sources_tab_esp_summary_sync_reorder_and_settings():
         mount(page)
         page.get_by_role("tab", name="Sources").click()
         panel = page.get_by_role("tabpanel")
-        expect(panel.get_by_text("ESP handsets show 36 of 50 shared contacts")).to_be_visible()
-        expect(panel.get_by_text("More than 256 contacts are shared")).to_be_visible()
+        expect(panel.get_by_text("ESP phones have room for 36 of 50 shared address book contacts")).to_be_visible()
+        expect(panel.get_by_text("More than 256 address book contacts are shared")).to_be_visible()
         family = page.get_by_role("listitem").filter(has_text="Family")
         expect(family).to_contain_text("dav.example")
         expect(page.get_by_role("listitem").filter(has_text="Work")).to_contain_text("Login rejected")
@@ -548,6 +548,48 @@ def test_list_shows_photo_thumbnail():
         expect(rows).to_have_count(2)
         expect(rows.filter(has_text="Pizza").locator("img")).to_have_attribute("src", url)
         expect(rows.filter(has_text="Mom").locator("img")).to_have_count(0)
+        browser.close()
+
+
+def test_link_person_by_entity_and_set_local_photo_folder():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("""() => {
+            const {pizza, desk} = fixtures;
+            handlers.list = async () => ({items: [{...pizza, shared: false, person: 'person.one', photo_url: '/local-preview'},
+                {...desk, kind: 'media'}], total: 2});
+            const previousSources = handlers.sources;
+            handlers.sources = async () => ({...await previousSources(), shared_count: 0,
+                esp: {internal: 2, reserve: 0, budget: 62, shared: 0}, warnings: []});
+        }""")
+        mount(page)
+        page.evaluate("""() => { panel.hass.states = {
+            'person.one': {attributes: {friendly_name: 'Alex'}},
+            'person.two': {attributes: {friendly_name: 'Alex'}},
+            'switch.other': {attributes: {friendly_name: 'Other'}}
+        }; }""")
+        expect(page.get_by_text("Media player", exact=True)).to_be_visible()
+        panel = page.get_by_role("tabpanel")
+        expect(panel.get_by_text("No address book contacts are shared with ESP phones.")).to_contain_text(
+            "Internal destinations are separate.")
+        page.get_by_role("listitem").filter(has_text="Pizza").get_by_role("button", name="Edit").click()
+        dialog = page.get_by_role("dialog")
+        people = dialog.get_by_label("Photo from person")
+        expect(people).to_have_value("person.one")
+        expect(people.locator("option")).to_have_count(3)
+        expect(dialog.get_by_role("button", name="Remove photo")).to_have_count(0)
+        people.select_option("person.two")
+        dialog.get_by_role("button", name="Save").click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/save'))")
+        assert calls(page, "save")[0]["contact"]["person"] == "person.two"
+        assert not calls(page, "set_photo")
+        page.get_by_role("tab", name="Sources").click()
+        page.get_by_label("Local photo folder").fill("portraits")
+        page.get_by_role("button", name="Save settings").click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/settings'))")
+        assert calls(page, "settings")[0]["photo_folder"] == "portraits"
         browser.close()
 
 

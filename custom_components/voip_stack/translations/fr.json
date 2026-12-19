@@ -407,7 +407,8 @@
           "username": "SIP username",
           "password": "SIP password",
           "companion_receivers": "Téléphones Companion",
-          "physical_bindings": "Physical phones"
+          "physical_bindings": "Physical phones",
+          "person": "Photo de la personne"
         },
         "data_description": {
           "name": "Name shown for this account in Home Assistant and the directory.",
@@ -415,7 +416,8 @@
           "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
           "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
           "companion_receivers": "**Aucun téléphone à sélectionner ?** Dans Companion Phone, ouvrez **Paramètres > Application Companion > votre serveur > Sécurité > Incoming calls**. Activez cette option et autorisez les notifications et le microphone. Fermez puis rouvrez ce formulaire pour actualiser la liste.\n\nFaire sonner ces appareils avec l'application Companion pour les appels audio. Chaque téléphone répond manuellement et peut partager ce compte avec d'autres clients.\n\nL'application officielle Home Assistant ne prend pas encore en charge les appels natifs. Notre version Android, [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk), reprend l'application officielle et y ajoute les appels VoIP Stack. Le téléphone peut sonner même si l'écran est verrouillé, comme avec WhatsApp. Vous pouvez aussi répondre avec le kit mains libres Bluetooth de votre voiture.\n\nL'APK est signé, mais Android peut demander une autorisation pour l'installer en dehors de Google Play. Les deux applications peuvent coexister. Si Companion Phone vous suffit, utiliser une seule application économise les ressources du téléphone.",
-          "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
+          "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account.",
+          "person": "Utiliser la photo locale de cette personne pour le compte SIP. Les téléphones qui voient le compte dans le répertoire peuvent aussi voir sa photo. Laissez ce champ vide pour ignorer cette source."
         },
         "sections": {
           "routing": {
@@ -460,7 +462,7 @@
             "data": {
               "outbound_caller_id": "Outgoing caller number",
               "outbound_caller_name": "Outgoing caller name",
-              "allow_external_calls": "Can call external numbers",
+              "allow_external_calls": "Peut appeler des numéros externes",
               "external_call_allowed_numbers": "Numéros autorisés par exception"
             },
             "data_description": {
@@ -620,7 +622,8 @@
             "username": "Identifiant SIP",
             "password": "Mot de passe SIP",
             "companion_receivers": "Téléphones Companion",
-            "physical_bindings": "Physical phones"
+            "physical_bindings": "Physical phones",
+            "person": "Photo de la personne"
           },
           "data_description": {
             "name": "Name shown for this account in Home Assistant and the directory.",
@@ -628,7 +631,8 @@
             "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
             "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
             "companion_receivers": "**Aucun téléphone à sélectionner ?** Dans Companion Phone, ouvrez **Paramètres > Application Companion > votre serveur > Sécurité > Incoming calls**. Activez cette option et autorisez les notifications et le microphone. Fermez puis rouvrez ce formulaire pour actualiser la liste.\n\nFaire sonner ces appareils avec l'application Companion pour les appels audio. Chaque téléphone répond manuellement et peut partager ce compte avec d'autres clients.\n\nL'application officielle Home Assistant ne prend pas encore en charge les appels natifs. Notre version Android, [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk), reprend l'application officielle et y ajoute les appels VoIP Stack. Le téléphone peut sonner même si l'écran est verrouillé, comme avec WhatsApp. Vous pouvez aussi répondre avec le kit mains libres Bluetooth de votre voiture.\n\nL'APK est signé, mais Android peut demander une autorisation pour l'installer en dehors de Google Play. Les deux applications peuvent coexister. Si Companion Phone vous suffit, utiliser une seule application économise les ressources du téléphone.",
-            "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
+            "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account.",
+            "person": "Utiliser la photo locale de cette personne pour le compte SIP. Les téléphones qui voient le compte dans le répertoire peuvent aussi voir sa photo. Laissez ce champ vide pour ignorer cette source."
           },
           "sections": {
             "routing": {
@@ -673,7 +677,7 @@
               "data": {
                 "outbound_caller_id": "Outgoing caller number",
                 "outbound_caller_name": "Outgoing caller name",
-                "allow_external_calls": "Can call external numbers",
+                "allow_external_calls": "Peut appeler des numéros externes",
                 "external_call_allowed_numbers": "Numéros autorisés par exception"
               },
               "data_description": {
@@ -713,7 +717,8 @@
             "username": "SIP username",
             "password": "SIP password",
             "companion_receivers": "Téléphones Companion",
-            "physical_bindings": "Physical phones"
+            "physical_bindings": "Physical phones",
+            "person": "Photo de la personne"
           },
           "data_description": {
             "name": "Name shown for this account in Home Assistant and the directory.",
@@ -721,7 +726,8 @@
             "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
             "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
             "companion_receivers": "**Aucun téléphone à sélectionner ?** Dans Companion Phone, ouvrez **Paramètres > Application Companion > votre serveur > Sécurité > Incoming calls**. Activez cette option et autorisez les notifications et le microphone. Fermez puis rouvrez ce formulaire pour actualiser la liste.\n\nFaire sonner ces appareils avec l'application Companion pour les appels audio. Chaque téléphone répond manuellement et peut partager ce compte avec d'autres clients.\n\nL'application officielle Home Assistant ne prend pas encore en charge les appels natifs. Notre version Android, [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk), reprend l'application officielle et y ajoute les appels VoIP Stack. Le téléphone peut sonner même si l'écran est verrouillé, comme avec WhatsApp. Vous pouvez aussi répondre avec le kit mains libres Bluetooth de votre voiture.\n\nL'APK est signé, mais Android peut demander une autorisation pour l'installer en dehors de Google Play. Les deux applications peuvent coexister. Si Companion Phone vous suffit, utiliser une seule application économise les ressources du téléphone.",
-            "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
+            "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account.",
+            "person": "Utiliser la photo locale de cette personne pour le compte SIP. Les téléphones qui voient le compte dans le répertoire peuvent aussi voir sa photo. Laissez ce champ vide pour ignorer cette source."
           },
           "sections": {
             "routing": {
@@ -766,7 +772,7 @@
               "data": {
                 "outbound_caller_id": "Outgoing caller number",
                 "outbound_caller_name": "Outgoing caller name",
-                "allow_external_calls": "Can call external numbers",
+                "allow_external_calls": "Peut appeler des numéros externes",
                 "external_call_allowed_numbers": "Numéros autorisés par exception"
               },
               "data_description": {
@@ -1288,7 +1294,8 @@
             "username": "SIP username",
             "password": "SIP password",
             "companion_receivers": "Téléphones Companion",
-            "physical_bindings": "Physical phones"
+            "physical_bindings": "Physical phones",
+            "person": "Photo de la personne"
           },
           "data_description": {
             "name": "Name shown for this account in Home Assistant and the directory.",
@@ -1296,7 +1303,8 @@
             "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
             "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
             "companion_receivers": "**Aucun téléphone à sélectionner ?** Dans Companion Phone, ouvrez **Paramètres > Application Companion > votre serveur > Sécurité > Incoming calls**. Activez cette option et autorisez les notifications et le microphone. Fermez puis rouvrez ce formulaire pour actualiser la liste.\n\nFaire sonner ces appareils avec l'application Companion pour les appels audio. Chaque téléphone répond manuellement et peut partager ce compte avec d'autres clients.\n\nL'application officielle Home Assistant ne prend pas encore en charge les appels natifs. Notre version Android, [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk), reprend l'application officielle et y ajoute les appels VoIP Stack. Le téléphone peut sonner même si l'écran est verrouillé, comme avec WhatsApp. Vous pouvez aussi répondre avec le kit mains libres Bluetooth de votre voiture.\n\nL'APK est signé, mais Android peut demander une autorisation pour l'installer en dehors de Google Play. Les deux applications peuvent coexister. Si Companion Phone vous suffit, utiliser une seule application économise les ressources du téléphone.",
-            "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account."
+            "physical_bindings": "Choose the physical phones linked to this account. Browser clients can share the same account.",
+            "person": "Utiliser la photo locale de cette personne pour le compte SIP. Les téléphones qui voient le compte dans le répertoire peuvent aussi voir sa photo. Laissez ce champ vide pour ignorer cette source."
           },
           "sections": {
             "routing": {
@@ -1341,7 +1349,7 @@
               "data": {
                 "outbound_caller_id": "Outgoing caller number",
                 "outbound_caller_name": "Outgoing caller name",
-                "allow_external_calls": "Can call external numbers",
+                "allow_external_calls": "Peut appeler des numéros externes",
                 "external_call_allowed_numbers": "Numéros autorisés par exception"
               },
               "data_description": {

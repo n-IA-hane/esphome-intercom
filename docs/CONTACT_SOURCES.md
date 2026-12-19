@@ -15,13 +15,15 @@ are added, shared and limited. For the wire formats, see the
 | Kind | Where it lives | Edited in |
 | --- | --- | --- |
 | Integration contact | A native contact subentry | The integration page or `add_contact` |
+| Media player | A native destination for a media player | The integration page |
 | Panel contact | Private store | The Contacts panel, including CSV and vCard import |
 | Synced contact | A cache per source | Your CardDAV server |
 | Automation contact | A native contact subentry with a service device | The integration page |
 
-The panel lists native contacts as read-only and links to their editor.
-The existing **Add contact** form continues to create native contact rows.
-Panel imports can add many contacts without creating a row for each.
+In the Contacts panel, **Add contact** opens the address book editor.
+**Add call destination** links to the integration page, where you can create
+a contact, an automation or a media player destination. The panel lists those
+destinations as read-only and links back to their editor.
 
 A manual contact keeps its name, extension and number as routes. You can use it
 in ring groups, forwarding and phone keys, and it follows the usual name rules.
@@ -192,8 +194,10 @@ budget = 64 - internal entries - static contact reserve
   the full shared set. Up to 256 results are returned per search, and paging
   continues beyond that. The panel warns when more than 256 contacts are shared.
 
-The **Sources** tab shows how many of the shared contacts ESP phones show and
-how many are left out. In the contact list, a shared contact that does not fit
+The ESP count covers shared manual, imported and synced address book contacts.
+Internal destinations such as SIP accounts, automations and media players
+occupy their own slots. They can appear on phones even when this count is zero.
+In the contact list, a shared contact that does not fit
 is marked **Not on ESP handsets**. The panel's internal count does not subtract
 any one phone's own row, so a given phone may have one more slot than shown.
 
@@ -212,8 +216,8 @@ The panel is in the sidebar for administrators. It has three tabs.
   with a label and a preferred flag, extension, SIP address, categories,
   enabled, and the share override.
 - Select several manual contacts and use **Delete selected**.
-- Synced and native contacts are read-only here. **Add SIP device
-  contact** and the **Edit** link on those rows open the integration page.
+- Synced and native contacts are read-only here. **Add call destination**
+  and the **Edit** link on native rows open the integration page.
 - Badges show the source, whether the contact is shared, disabled contacts, and
   duplicates. A contact with a photo shows it next to the name.
 
@@ -250,23 +254,50 @@ listed afterwards.
 - **Sync now** runs a sync here. **Edit**, **Enable** and **Disable** open the
   integration page. Arrows change precedence.
 - The ESP summary, the number of contacts shared with desk phones, and the
-  settings for the home region and the ESP reserve.
+  settings for the home region, the ESP reserve and the local photo folder.
 
 ## Contact photos
 
-A contact can have one photo.
+On an incoming call to a supported ESP display, VoIP Stack sends the picture
+of the **person linked to the calling SIP account**. Set **Photo from person**
+in that account's editor. The picture link travels with the SIP call, even
+without LDAP or the optional `contact_photos` feature. If the person's picture
+is unavailable, the call carries no picture link. A matching name, phone
+number or folder image cannot supply this link.
 
-- For a panel contact, choose **Choose photo** in the editor. Zoom and move
-  the square to crop it, then save the contact. **Remove photo** removes it.
-- An imported or synced vCard brings its embedded photo along. A synced
-  contact's photo follows its address book and cannot be changed here.
+For the Contacts panel and the optional LDAP photos, the first available
+picture wins.
+
+1. **Contact photo.** For a manual contact, use **Choose photo** in the panel.
+   Zoom and move the crop, then save. An imported or synced vCard can supply
+   an embedded photo. A synced contact follows its address book.
+2. **Photo from person.** Select a Home Assistant person in the manual contact
+   editor or the SIP account form. An uploaded Home Assistant picture or a
+   local `/local/` picture can supply the photo. The association is explicit.
+   Two people with the same name can use different photos.
+3. **Local photo folder.** In **Contacts > Sources > Settings**, enter a folder
+   name such as `photos` to use `voip_stack/photos/` inside the Home Assistant
+   configuration directory. Leave the field empty to disable it. Create the
+   folder yourself and add JPEG, PNG or WebP files directly inside it.
+
+For example, `292.jpg` matches extension `292` and `+3906123456.png` matches
+that number. Keep leading zeros. Numbers take precedence over a name such as
+`Reception.jpg`. Names are matched without regard to case. If a number or a
+name belongs to several records, or two files have the same stem, that match
+is skipped. Subfolders and symbolic links are ignored.
+
+**Remove photo** clears an uploaded picture. A person or folder photo can then
+take its place. Clear the person field to unlink it. Changes to the selected
+person trigger a refresh. Local files are checked once a minute while in use.
+Reopen the panel to see a change made outside the editor. Remote picture URLs
+are never downloaded. An unreadable local file is skipped.
 
 Home Assistant keeps each photo as a 256 × 256 JPEG without metadata, in
 `.storage/voip_stack_contact_photos/<entry id>/`, so backups include them.
 A photo that no contact uses any more is deleted after about an hour.
 Removing the integration deletes all of them.
 
-Shared contacts reach phones with a link to their photo, see
+Shared contacts and SIP accounts reach phones with a link to their photo, see
 [LDAP phones](LDAP_PHONES.md#contact-photos).
 
 ## Existing services

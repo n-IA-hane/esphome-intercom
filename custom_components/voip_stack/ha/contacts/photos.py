@@ -13,12 +13,13 @@ new id (and URL), so clients can cache it forever.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 import hashlib
 import io
 import os
 from pathlib import Path
 import shutil
+import stat
 import tempfile
 import time
 
@@ -82,6 +83,9 @@ class PhotoStore:
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         self._hass = hass
         self.root = Path(hass.config.path(".storage", "voip_stack_contact_photos", entry_id))
+        self.on_write: Callable[[], None] | None = None
+        self.next_cleanup: float | None = None
+        self.sources = None
 
     def _path(self, pid: str) -> Path | None:
         return self.root / f"{pid}{_SUFFIX}" if valid_photo_id(pid) else None
@@ -119,6 +123,26 @@ class PhotoStore:
                 out.append("")
         return out
 
+    def store_local(self, path: Path, previous):
+        """Normalize a changed regular file in the executor. Never follow links."""
+        try:
+            if path.resolve(strict=True) != path.absolute():
+                return None, ""
+            info = path.stat(follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_PHOTO_INPUT:
+                return None, ""
+            stamp = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            if previous and previous[0] == stamp and (not previous[1] or self.has(previous[1])):
+                return previous
+            with path.open("rb") as source:
+                try:
+                    return stamp, self._write(source.read(MAX_PHOTO_INPUT + 1))
+                except ValueError:
+                    # Do not keep decoding a bad file until it changes.
+                    return stamp, ""
+        except (OSError, RuntimeError, ValueError):
+            return None, ""
+
     def _read(self, pid: str) -> bytes | None:
         path = self._path(pid)
         try:
@@ -126,13 +150,14 @@ class PhotoStore:
         except OSError:
             return None
 
-    def _prune(self, referenced: frozenset[str], min_age: float) -> int:
+    def _prune(self, referenced: frozenset[str], min_age: float) -> tuple[int, float | None]:
         try:
             entries = list(os.scandir(self.root))
         except FileNotFoundError:
-            return 0
+            return 0, None
         cutoff = time.time() - min_age
         removed = 0
+        next_cleanup = None
         for item in entries:
             name = item.name
             pid = name[: -len(_SUFFIX)] if name.endswith(_SUFFIX) else ""
@@ -141,24 +166,33 @@ class PhotoStore:
             if not temp and (not valid_photo_id(pid) or pid in referenced):
                 continue
             try:
-                if item.stat().st_mtime < cutoff:
+                remaining = item.stat().st_mtime - cutoff
+                if remaining <= 0:
                     Path(item.path).unlink(missing_ok=True)
                     removed += not temp
+                elif next_cleanup is None or remaining < next_cleanup:
+                    next_cleanup = remaining
             except FileNotFoundError:
                 continue
-        return removed
+        return removed, next_cleanup
 
     # -- async API ----------------------------------------------------------------------
 
     async def async_store(self, data: bytes) -> str:
         """Normalize and keep one photo; its content id. ``ValueError`` for a bad image."""
-        return await self._hass.async_add_executor_job(self._write, data)
+        pid = await self._hass.async_add_executor_job(self._write, data)
+        if self.on_write is not None:
+            self.on_write()
+        return pid
 
     async def async_store_many(self, items: list[bytes]) -> list[str]:
         """Keep several photos in one executor job; ``""`` for each one that failed."""
         if not items:
             return []
-        return await self._hass.async_add_executor_job(self._write_many, items)
+        ids = await self._hass.async_add_executor_job(self._write_many, items)
+        if self.on_write is not None:
+            self.on_write()
+        return ids
 
     async def async_existing(self, ids: Collection[str]) -> set[str]:
         """The ids among ``ids`` that have a stored file."""
@@ -169,7 +203,8 @@ class PhotoStore:
 
     async def async_prune(self, referenced: Collection[str], *, min_age: float = PRUNE_MIN_AGE) -> int:
         """Delete photo files no contact references; the number removed."""
-        return await self._hass.async_add_executor_job(self._prune, frozenset(referenced), min_age)
+        removed, self.next_cleanup = await self._hass.async_add_executor_job(self._prune, frozenset(referenced), min_age)
+        return removed
 
     async def async_remove_all(self) -> None:
         await self._hass.async_add_executor_job(shutil.rmtree, self.root, True)

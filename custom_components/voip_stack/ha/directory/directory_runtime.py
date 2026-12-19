@@ -156,6 +156,10 @@ def compose_directory_entries(hass, peers, registered):
             metadata.update(account_id="ha", availability=endpoint.availability.value,
                             username=endpoint.username, sip_uri_user=endpoint.sip_uri_user)
             account = phone_subentry_by_endpoint_id(entry, identity) if entry is not None else None
+            metadata.pop("photo", None)
+            store = getattr(runtime, "contacts", None)
+            if account is not None and store is not None and (photo := store.fallback_photo("sip_account", identity)):
+                metadata["photo"] = photo
             if account is not None and account.data.get('video_enabled') is False:
                 metadata.update(configured_video_enabled=False, sip_video_codec='')
             if endpoint.supports_ha_client:

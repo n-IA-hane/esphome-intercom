@@ -73,8 +73,15 @@ def in_region(contact: Contact, region: str) -> Contact:
 
 def build_book(entry, store) -> ContactBook:
     region = store.settings().home_region
-    contacts = (in_region(contact, region) for contact in store.contacts())
+    contacts = (in_region(with_contact_photo(store, contact), region) for contact in store.contacts())
     return ContactBook(contacts, source_policies(entry), region)
+
+
+def with_contact_photo(store, contact: Contact) -> Contact:
+    """Keep uploaded and embedded photos authoritative over local defaults."""
+    if not contact.photo and (pid := store.fallback_photo(contact.source_id, contact.id)):
+        return replace(contact, photo=pid)
+    return contact
 
 
 def is_ranked_row(row) -> bool:

@@ -266,6 +266,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     # Check persisted source ownership before the first directory projection.
     await sync_manager.async_start()
     from ..contacts.runtime import async_attach_contacts
+    from ..contacts.photo_sources import ContactPhotoSources
+    from ..configuration.account_records import sip_account_subentries
+
+    def photo_accounts():
+        return ((phone_endpoint_id(row), row.data) for row in sip_account_subentries(entry))
+
+    ContactPhotoSources(hass, entry, entry.runtime_data, photo_accounts).attach()
     async_attach_contacts(hass, entry, entry.runtime_data)
     from ..contacts.photo_http import async_attach_photo_cleanup
     entry.async_on_unload(async_attach_photo_cleanup(hass, entry, entry.runtime_data))

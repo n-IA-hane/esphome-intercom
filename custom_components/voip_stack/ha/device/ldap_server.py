@@ -414,6 +414,8 @@ class LdapDirectoryServer:
             photo = metadata.get("photo")
             self._contact_extras(attributes, uri, photo if isinstance(photo, str) else "",
                                  metadata.get("categories") or ())
+        elif kind == "sip_account" and metadata.get("photo"):
+            self._contact_extras(attributes, uri, metadata["photo"], ())
         elif uri:
             attributes["labeleduri"] = (uri.encode(),)
         dn = f"uid={escape_rdn(identity)},ou={kind},{self.base_dn}"

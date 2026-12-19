@@ -407,7 +407,8 @@
           "username": "Uživatelské jméno SIP",
           "password": "Heslo SIP",
           "companion_receivers": "Telefony Companion",
-          "physical_bindings": "Fyzické telefony"
+          "physical_bindings": "Fyzické telefony",
+          "person": "Fotografie osoby"
         },
         "data_description": {
           "name": "Název tohoto účtu zobrazovaný v Home Assistantu a telefonním seznamu.",
@@ -415,7 +416,8 @@
           "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
           "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
           "companion_receivers": "**Nevidíte žádný telefon?** V aplikaci Companion Phone otevřete **Nastavení > Aplikace Companion > váš server > Zabezpečení > Incoming calls**. Zapněte tuto volbu a povolte oznámení a přístup k mikrofonu. Zavřete a znovu otevřete tento formulář.\n\nNa těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.\n\nOficiální aplikace Home Assistant zatím nepodporuje nativní hovory. Pro Android jsme z ní vytvořili [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) s podporou hovorů VoIP Stack. Telefon může zvonit i při zamčené obrazovce, podobně jako u WhatsAppu. Hovor můžete přijmout také přes Bluetooth handsfree v autě.\n\nAPK je podepsaný, ale Android může vyžadovat povolení k instalaci mimo Google Play. Obě aplikace můžete mít současně. Pokud vám Companion Phone stačí, používáním jediné aplikace ušetříte prostředky.",
-          "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
+          "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči.",
+          "person": "Použít pro účet SIP místní fotografii této osoby. Telefony, které vidí účet v adresáři, uvidí i jeho fotografii. Pokud chcete tento zdroj přeskočit, nechte pole prázdné."
         },
         "sections": {
           "routing": {
@@ -620,7 +622,8 @@
             "username": "Uživatelské jméno SIP",
             "password": "Heslo SIP",
             "companion_receivers": "Telefony Companion",
-            "physical_bindings": "Fyzické telefony"
+            "physical_bindings": "Fyzické telefony",
+            "person": "Fotografie osoby"
           },
           "data_description": {
             "name": "Název tohoto účtu zobrazovaný v Home Assistantu a telefonním seznamu.",
@@ -628,7 +631,8 @@
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
             "companion_receivers": "**Nevidíte žádný telefon?** V aplikaci Companion Phone otevřete **Nastavení > Aplikace Companion > váš server > Zabezpečení > Incoming calls**. Zapněte tuto volbu a povolte oznámení a přístup k mikrofonu. Zavřete a znovu otevřete tento formulář.\n\nNa těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.\n\nOficiální aplikace Home Assistant zatím nepodporuje nativní hovory. Pro Android jsme z ní vytvořili [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) s podporou hovorů VoIP Stack. Telefon může zvonit i při zamčené obrazovce, podobně jako u WhatsAppu. Hovor můžete přijmout také přes Bluetooth handsfree v autě.\n\nAPK je podepsaný, ale Android může vyžadovat povolení k instalaci mimo Google Play. Obě aplikace můžete mít současně. Pokud vám Companion Phone stačí, používáním jediné aplikace ušetříte prostředky.",
-            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
+            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči.",
+            "person": "Použít pro účet SIP místní fotografii této osoby. Telefony, které vidí účet v adresáři, uvidí i jeho fotografii. Pokud chcete tento zdroj přeskočit, nechte pole prázdné."
           },
           "sections": {
             "routing": {
@@ -713,7 +717,8 @@
             "username": "Uživatelské jméno SIP",
             "password": "Heslo SIP",
             "companion_receivers": "Telefony Companion",
-            "physical_bindings": "Fyzické telefony"
+            "physical_bindings": "Fyzické telefony",
+            "person": "Fotografie osoby"
           },
           "data_description": {
             "name": "Název tohoto účtu zobrazovaný v Home Assistantu a telefonním seznamu.",
@@ -721,7 +726,8 @@
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
             "companion_receivers": "**Nevidíte žádný telefon?** V aplikaci Companion Phone otevřete **Nastavení > Aplikace Companion > váš server > Zabezpečení > Incoming calls**. Zapněte tuto volbu a povolte oznámení a přístup k mikrofonu. Zavřete a znovu otevřete tento formulář.\n\nNa těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.\n\nOficiální aplikace Home Assistant zatím nepodporuje nativní hovory. Pro Android jsme z ní vytvořili [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) s podporou hovorů VoIP Stack. Telefon může zvonit i při zamčené obrazovce, podobně jako u WhatsAppu. Hovor můžete přijmout také přes Bluetooth handsfree v autě.\n\nAPK je podepsaný, ale Android může vyžadovat povolení k instalaci mimo Google Play. Obě aplikace můžete mít současně. Pokud vám Companion Phone stačí, používáním jediné aplikace ušetříte prostředky.",
-            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
+            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči.",
+            "person": "Použít pro účet SIP místní fotografii této osoby. Telefony, které vidí účet v adresáři, uvidí i jeho fotografii. Pokud chcete tento zdroj přeskočit, nechte pole prázdné."
           },
           "sections": {
             "routing": {
@@ -1349,7 +1355,8 @@
             "username": "Uživatelské jméno SIP",
             "password": "Heslo SIP",
             "companion_receivers": "Telefony Companion",
-            "physical_bindings": "Fyzické telefony"
+            "physical_bindings": "Fyzické telefony",
+            "person": "Fotografie osoby"
           },
           "data_description": {
             "name": "Název tohoto účtu zobrazovaný v Home Assistantu a telefonním seznamu.",
@@ -1357,7 +1364,8 @@
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
             "companion_receivers": "**Nevidíte žádný telefon?** V aplikaci Companion Phone otevřete **Nastavení > Aplikace Companion > váš server > Zabezpečení > Incoming calls**. Zapněte tuto volbu a povolte oznámení a přístup k mikrofonu. Zavřete a znovu otevřete tento formulář.\n\nNa těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.\n\nOficiální aplikace Home Assistant zatím nepodporuje nativní hovory. Pro Android jsme z ní vytvořili [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) s podporou hovorů VoIP Stack. Telefon může zvonit i při zamčené obrazovce, podobně jako u WhatsAppu. Hovor můžete přijmout také přes Bluetooth handsfree v autě.\n\nAPK je podepsaný, ale Android může vyžadovat povolení k instalaci mimo Google Play. Obě aplikace můžete mít současně. Pokud vám Companion Phone stačí, používáním jediné aplikace ušetříte prostředky.",
-            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči."
+            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči.",
+            "person": "Použít pro účet SIP místní fotografii této osoby. Telefony, které vidí účet v adresáři, uvidí i jeho fotografii. Pokud chcete tento zdroj přeskočit, nechte pole prázdné."
           },
           "sections": {
             "routing": {

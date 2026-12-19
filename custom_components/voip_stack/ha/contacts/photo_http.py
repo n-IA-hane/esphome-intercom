@@ -7,7 +7,7 @@
 
 Phones cannot log in to Home Assistant, so the view needs no HA login. A URL
 carries a capability that works only for that photo.
-It only reaches clients that may search the directory or open the admin panel.
+The directory, the admin panel and SIP caller icons share this image store.
 Every refusal is the same 404, so a guess learns nothing.
 """
 
@@ -59,6 +59,25 @@ def phone_photo_url(hass: HomeAssistant, runtime: Any, pid: str) -> str:
     return str(url)
 
 
+def person_photo_url(hass: HomeAssistant, endpoint_id: str) -> str:
+    """Return a ready SIP caller icon without file I/O or a directory lookup."""
+    if not isinstance(endpoint_id, str) or not endpoint_id:
+        return ""
+    loaded = [entry for entry in hass.config_entries.async_entries(DOMAIN)
+              if entry.state is ConfigEntryState.LOADED]
+    if len(loaded) != 1:
+        return ""
+    runtime = getattr(loaded[0], "runtime_data", None)
+    photos = getattr(runtime, "contact_photos", None)
+    sources = getattr(photos, "sources", None)
+    if sources is None or not (pid := sources.sip_person_photo(endpoint_id)):
+        return ""
+    try:
+        return phone_photo_url(hass, runtime, pid)
+    except (TypeError, ValueError):
+        return ""
+
+
 def _not_found() -> web.Response:
     return web.Response(status=404, headers={**_HEADERS, "Cache-Control": "no-store"})
 
@@ -89,7 +108,8 @@ class ContactPhotoView(HomeAssistantView):
         if runtime is None or pid not in runtime.contacts.photo_ids():
             return _not_found()
         data = await runtime.contact_photos.async_read(pid)
-        if data is None:
+        if (data is None or _runtime_for_token(hass, token, pid) is not runtime
+                or pid not in runtime.contacts.photo_ids()):
             return _not_found()
         return web.Response(body=data, content_type="image/jpeg", headers={
             **_HEADERS, "Cache-Control": "private, max-age=31536000, immutable"})
@@ -111,15 +131,22 @@ async def async_run_photo_cleanup_now(runtime: Any) -> None:
 
 @callback
 def async_attach_photo_cleanup(hass: HomeAssistant, entry, runtime: Any) -> Callable[[], None]:
-    """Prune once now, then once a minute after the last contact change."""
+    """Debounce changes, then revisit any young orphan after its grace period."""
     pending: Callable[[], None] | None = None
+    active = True
+    photos = runtime.contact_photos
+
+    async def prune() -> None:
+        nonlocal pending
+        await async_run_photo_cleanup_now(runtime)
+        if active and pending is None and photos.next_cleanup is not None:
+            pending = async_call_later(hass, max(CLEANUP_DELAY, photos.next_cleanup + 1), run)
 
     @callback
     def run(_now=None) -> None:
         nonlocal pending
         pending = None
-        entry.async_create_background_task(
-            hass, async_run_photo_cleanup_now(runtime), "voip_stack contact photo cleanup")
+        entry.async_create_background_task(hass, prune(), "voip_stack contact photo cleanup")
 
     @callback
     def changed() -> None:
@@ -129,11 +156,14 @@ def async_attach_photo_cleanup(hass: HomeAssistant, entry, runtime: Any) -> Call
         pending = async_call_later(hass, CLEANUP_DELAY, run)
 
     unsubscribe_store = runtime.contacts.subscribe(changed)
+    photos.on_write = changed
     run()
 
     @callback
     def unsubscribe() -> None:
-        nonlocal pending
+        nonlocal pending, active
+        active = False
+        photos.on_write = None
         unsubscribe_store()
         if pending is not None:
             pending()

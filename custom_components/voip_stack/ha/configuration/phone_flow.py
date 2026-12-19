@@ -6,12 +6,14 @@
 """HA form and account validation for a native phone subentry."""
 
 from collections.abc import Mapping
+import re
 from typing import Any
 import voluptuous as vol
 from homeassistant.config_entries import ConfigSubentryFlow
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    EntitySelector,
     NumberSelector,
     SelectSelector,
     TextSelector,
@@ -128,6 +130,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 CONF_PHONE_EXTENSION,
                 default=str(current.get(CONF_PHONE_EXTENSION) or ""),
             ): TextSelector(),
+            vol.Optional("person", description={"suggested_value": current["person"]}
+                         if current.get("person") else {}): EntitySelector({"domain": "person"}),
             vol.Required(
                 CONF_PHONE_ENABLED,
                 default=bool(current.get(CONF_PHONE_ENABLED, True)),
@@ -406,6 +410,14 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 values.get(CONF_PHONE_VIDEO_ENABLED, True)
             ),
         }
+        if person := user_input.get("person"):
+            if isinstance(person, str) and re.fullmatch(r"person\.[a-z0-9_]+", person):
+                data["person"] = person
+            else:
+                errors["person"] = "phone_policy_invalid"
+        elif "person" in user_input or CONF_PHONE_NAME in user_input:
+            # Clearing the suggested entity removes an optional form field.
+            data.pop("person", None)
         if "companion_receivers" in user_input and (self._companion_options or user_input["companion_receivers"] != []):
             runtime = getattr(self._get_entry(), "runtime_data", None)
             provider = getattr(getattr(runtime, "ha_bindings", None), "companion", None)
