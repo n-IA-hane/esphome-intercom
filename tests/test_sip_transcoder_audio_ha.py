@@ -28,7 +28,7 @@ from custom_components.voip_stack.ha.sip import invite_router
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from tests.terminal_test_inputs import legacy_intent_from
 from tests.test_automation_originate_ha import lab as lab
-from tests.test_automation_originate_ha import refresh_shared_phone
+from tests.test_automation_originate_ha import refresh_shared_phone, register_shared_phone
 from tests.test_trunk_calls_ha import sip_test_account
 from tests.test_udp_outbound_flow_ha import reserve_udp_tcp_sockets
 
@@ -84,10 +84,19 @@ async def _send_video(caller_video, remote_video, relay):
     return seq
 
 
-@pytest.mark.parametrize("scenario", ["startup_error", "running", "lost"])
+@pytest.mark.parametrize("scenario", ["startup_error", "spawn_error", "registration", "running", "lost"])
 async def test_pcmu_during_video_failure(lab, monkeypatch, scenario):
-    if scenario != "startup_error" and not shutil.which("ffmpeg"):
-        pytest.skip("This scenario requires FFmpeg with libx264")
+    startup_failure = scenario in {"startup_error", "spawn_error"}
+    if not startup_failure:
+        if not shutil.which("ffmpeg"):
+            pytest.skip("This scenario requires FFmpeg")
+        probe = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-hide_banner", "-encoders", stdout=asyncio.subprocess.PIPE
+        )
+        encoders, _ = await probe.communicate()
+        assert probe.returncode == 0
+        if b"libx264" not in encoders.split():
+            pytest.skip("This scenario requires the libx264 encoder")
     failed = []
 
     async def fail(worker):
@@ -96,6 +105,16 @@ async def test_pcmu_during_video_failure(lab, monkeypatch, scenario):
 
     if scenario == "startup_error":
         monkeypatch.setattr(FfmpegVideoTranscoder, "async_start", fail)
+    elif scenario == "spawn_error":
+        start = FfmpegVideoTranscoder.async_start
+
+        async def missing_binary(worker):
+            failed.append(worker)
+            with monkeypatch.context() as patch:
+                patch.setattr(asyncio, "create_subprocess_exec", AsyncMock(side_effect=FileNotFoundError))
+                await start(worker)
+
+        monkeypatch.setattr(FfmpegVideoTranscoder, "async_start", missing_binary)
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
     udp, tcp = reserve_udp_tcp_sockets()
     with udp, tcp:
@@ -128,6 +147,10 @@ async def test_pcmu_during_video_failure(lab, monkeypatch, scenario):
     )
     await refresh_shared_phone(lab, 0, capabilities=receiver_capabilities)
     phone = lab.phones[0]
+    if scenario == "registration":
+        phone.auto_answer = False
+        phone = lab.phones[1]
+        phone.capabilities = receiver_capabilities
     remote_video = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     remote_video.bind(("127.0.0.1", 0))
     remote_video.setblocking(False)
@@ -184,6 +207,13 @@ async def test_pcmu_during_video_failure(lab, monkeypatch, scenario):
         result = await caller.invite(
             target="bedroom0", remote_host="127.0.0.1", remote_sip_port=listener_port, timeout=3
         )
+        if scenario == "registration":
+            first = lab.phones[0]
+            await asyncio.wait_for(first.invited.wait(), 2)
+            assert [v.payload_type for v in sdp.offered_video_formats(first.last_request.body)] == [105, 123]
+            await register_shared_phone(lab, 0, network=True, peer=phone)
+            await asyncio.wait_for(phone.invited.wait(), 2)
+            assert first.last_request.header("Call-ID") != phone.last_request.header("Call-ID")
         if result == "ringing":
             result = await caller.wait_for_final(timeout=3)
         assert result == "in_call"
@@ -201,7 +231,7 @@ async def test_pcmu_during_video_failure(lab, monkeypatch, scenario):
         ):
             assert (fmt.encoding, fmt.sample_rate, fmt.payload_type) == ("PCMU", 8000, 0)
         child = None
-        if scenario == "startup_error":
+        if startup_failure:
             assert failed and all(not worker.ready for worker in failed)
             assert relay is None and caller.dialog.video_format is None
             workers = failed

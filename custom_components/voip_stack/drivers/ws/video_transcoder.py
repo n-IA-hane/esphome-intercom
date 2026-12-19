@@ -523,16 +523,19 @@ class FfmpegVideoTranscoder:
                 started = time.monotonic()
                 self.input_port = _available_udp_port()
                 self.stderr_tail.clear()
-                process = await asyncio.create_subprocess_exec(
-                    *command,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                assert process.stdin is not None
-                process.stdin.write(_input_sdp(self.input_format, self.input_port).encode())
-                await process.stdin.drain()
-                process.stdin.close()
+                try:
+                    process = await asyncio.create_subprocess_exec(
+                        *command,
+                        stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+                    assert process.stdin is not None
+                    process.stdin.write(_input_sdp(self.input_format, self.input_port).encode())
+                    await process.stdin.drain()
+                    process.stdin.close()
+                except OSError as err:
+                    raise VideoTranscoderError("Cannot start FFmpeg video input") from err
                 stderr_task = create_deferred_task(
                     self._drain_stderr(process),
                     name=f"voip-video-transcoder-stderr-{self.call_id}",
