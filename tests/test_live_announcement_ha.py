@@ -110,6 +110,46 @@ async def test_busy_or_unidentified_caller_never_starts_playback(queue_lab, stat
     await wait_until(lambda: not lab.calls.sessions and not lab.runtime.media_pages)
 
 
+@pytest.mark.parametrize("state,expected", [("playing", 486), ("paused", 486), ("unavailable", 480)])
+async def test_player_changes_before_play_media_dispatch(queue_lab, hass_client_no_auth, monkeypatch, state, expected):
+    from custom_components.voip_stack.ha.media import live_announcement
+
+    lab = queue_lab
+    await prepare_paging(lab)
+    hass = lab.hass
+    assert await async_setup_component(hass, "http", {})
+    assert await async_setup_component(hass, "auth", {})
+    async_register_live_announcement_view(hass)
+    http = await hass_client_no_auth()
+    hass.config.internal_url = str(http.make_url("/")).rstrip("/")
+    features = {"supported_features": Feature.PLAY_MEDIA}
+    hass.states.async_set(PLAYER, "idle", features)
+    calls = []
+
+    async def play(call):
+        calls.append(hass.states.get(PLAYER).state)
+        raise RuntimeError("The announcement reached a player that is no longer idle")
+
+    hass.services.async_register("media_player", "play_media", play)
+    sign = live_announcement.async_process_play_media_url
+
+    def sign_and_queue_state_change(*args, **kwargs):
+        url = sign(*args, **kwargs)
+        # A player update already queued when the call schedules its service task.
+        asyncio.get_running_loop().call_soon(hass.states.async_set, PLAYER, state, features)
+        return url
+
+    monkeypatch.setattr(live_announcement, "async_process_play_media_url", sign_and_queue_state_change)
+    caller, _, result = await _dial(lab, "media.kitchen")
+    try:
+        await wait_until(lambda: not lab.calls.sessions and not lab.runtime.media_pages)
+        assert hass.states.get(PLAYER).state == state and not calls
+        assert result != "in_call" and caller.last_sip_status_code == expected
+        assert_call_resources_released(lab)
+    finally:
+        await caller.terminate()
+
+
 @pytest.mark.parametrize("target", ["media.kitchen", "Dining room"])
 async def test_browser_can_dial_player_and_end_the_call(queue_lab, hass_client_no_auth, hass_admin_user, target):
     from types import SimpleNamespace

@@ -145,6 +145,14 @@ class LiveAnnouncement:
 
     async def _play(self) -> None:
         try:
+            # The service task starts on a later loop turn. Check the player
+            # here so a queued music update can withdraw the idle fallback.
+            if self.closed or not self.call.current:
+                return
+            refusal, self._announce = player_status(self.hass, self.entity_id)
+            if refusal:
+                self.call.finish(TerminationIntent(refusal, detail="player_unavailable"))
+                return
             await self.hass.services.async_call("media_player", "play_media", {
                 "entity_id": self.entity_id, "media_content_type": "music",
                 "media_content_id": self._url, "announce": self._announce,
@@ -157,10 +165,6 @@ class LiveAnnouncement:
     async def run(self) -> None:
         try:
             self.call.require_current()
-            refusal, self._announce = player_status(self.hass, self.entity_id)
-            if refusal:
-                self.call.finish(TerminationIntent(refusal, detail="player_unavailable"))
-                return
             self._url = async_process_play_media_url(self.hass, f"{_PATH}/{self.identity}.mp3")
             self._play_task = self.call.spawn(self._play(), name="media-announcement")
             async with asyncio.timeout(_START_TIMEOUT):
