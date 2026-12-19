@@ -1,0 +1,20 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+# Reserve two lines inside the existing contact buttons, including BLF status.
+font:
+  - file:
+      type: gfonts
+      family: Figtree
+      weight: 400
+    id: phone_list_text
+    size: ${_contacts_font_size}
+    bpp: 2
+    glyphsets: [GF_Latin_Core]
+phone_list_view:
+  - id: !extend contacts_list_view
+    text_font: phone_list_text
+    row_height: ${_contacts_row_height}
+    visible_rows: 5

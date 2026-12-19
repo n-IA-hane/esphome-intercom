@@ -194,7 +194,15 @@ def test_boundary_swipe_exits_list_and_compact_rows_fit(tmp_path):
     page["on_swipe_up"] = [{"lambda": Lambda("id(nav_up)++; lv_indev_wait_release(lv_indev_active());")}]
     page["on_swipe_down"] = [{"lambda": Lambda("id(nav_down)++; lv_indev_wait_release(lv_indev_active());")}]
     page["widgets"][1]["obj"].update(x=(size-width)//2, y=top, width=width, height=height)
-    config["phone_list_view"][0]["row_height"] = view["row_height"]
+    config["font"] = [by_id(production["font"], view[key]) for key in ("text_font", "icon_font")]
+    test_view = config["phone_list_view"][0]
+    test_view.update({key: view[key] for key in ("row_height", "text_font", "icon_font")})
+    test_view["render_row"] = Lambda(str(test_view["render_row"]) + """
+        row.set_name("Famões");
+        row.set_detail("Ringing: pickup");
+        row.set_leading("\U000F061A");
+        row.set_trailing("\U000F11AB");
+    """)
     check = r'''
         lv_screen_load(id(list_page)->obj);id(list_view).refresh();lv_refr_now(nullptr);
         esphome::ui_fixture::PointerProbe input(lv_display_get_default());
@@ -213,8 +221,16 @@ def test_boundary_swipe_exits_list_and_compact_rows_fit(tmp_path):
         for(unsigned i=1;i<=3;++i){
           auto *row=lv_obj_get_child(id(rows),i);lv_area_t bounds;lv_obj_get_coords(row,&bounds);
           if(lv_obj_has_flag(row,LV_OBJ_FLAG_HIDDEN) || bounds.y1<viewport.y1 || bounds.y2>viewport.y2)::exit(46);
-          lv_area_t name,detail;lv_obj_get_coords(lv_obj_get_child(row,1),&name);lv_obj_get_coords(lv_obj_get_child(row,2),&detail);
-          if(name.y2>=detail.y1)::exit(47);
+          auto *label=lv_obj_get_child(row,1), *status=lv_obj_get_child(row,2);
+          lv_area_t name,detail;lv_obj_get_coords(label,&name);lv_obj_get_coords(status,&detail);
+          if(lv_obj_has_flag(status,LV_OBJ_FLAG_HIDDEN) || name.y2>=detail.y1 || detail.y2>bounds.y2)::exit(47);
+          const auto *font=lv_obj_get_style_text_font(label,LV_PART_MAIN);
+          lv_font_glyph_dsc_t glyph{};
+          if(strcmp(lv_label_get_text(label),"Famões") || !lv_font_get_glyph_dsc(font,&glyph,0xF5,0) ||
+             glyph.is_placeholder || !glyph.box_w || !glyph.box_h)::exit(48);
+          lv_point_t text_size;
+          lv_text_get_size(&text_size,lv_label_get_text(status),font,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+          if(text_size.x>lv_obj_get_width(status))::exit(49);
         }
         printf("BOUNDARY_NAV top=pass middle=scroll bottom=pass rows=3 no_phantom_call=pass\n");
     '''.replace("$X", str(size//2)).replace("$TOP", str(top)).replace("$HEIGHT", str(height))
@@ -250,6 +266,30 @@ def test_spotpear_contact_geometry_has_four_complete_rows_without_mwi(name):
     assert height == 4 * view["row_height"]
     assert view["visible_rows"] == 5
     assert config["voip_stack"]["blf"]["presence"] is True
+
+
+@pytest.mark.parametrize("name", [
+    "full-experience/single-bus/spotpear-ball-v2-full-afe.yaml",
+    "voip-only/single-bus/spotpear-ball-v2-voip.yaml",
+    "full-experience/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-full.yaml",
+    "full-experience/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-full-afe.yaml",
+    "voip-only/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-voip.yaml",
+    "experimental/waveshare-s3-touch-lcd-1.85c-box-v2/waveshare-s3-touch-lcd-1.85c-box-v2-full-aec.yaml",
+    "experimental/waveshare-s3-touch-lcd-1.85c/waveshare-s3-touch-lcd-1.85c-box-full-afe.yaml",
+    "full-experience/single-bus/waveshare-p4-touch-full-afe-landscape-videophone-jpeg.yaml",
+    "full-experience/single-bus/waveshare-p4-touch-full-afe-portrait.yaml",
+    "voip-only/single-bus/waveshare-p4-touch-videophone-jpeg.yaml",
+    "voip-only/single-bus/waveshare-p4-touch-videophone-h264.yaml",
+])
+def test_contact_names_use_latin_text_without_replacing_icons(name):
+    from tests.native_profile import by_id, profile
+
+    config = profile(name)
+    view = by_id(config["phone_list_view"], "contacts_list_view")
+    assert view["icon_font"] == "phone_list_icons"
+    assert "text_font" in view
+    font = by_id(config["font"], view["text_font"])
+    assert "GF_Latin_Core" in font["glyphsets"]
 
 
 def test_row_text_uses_no_temporary_heap_and_keeps_utf8_boundaries(tmp_path):

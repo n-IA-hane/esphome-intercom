@@ -184,11 +184,11 @@ packages:
       _avatar_side: 240
   phone_list_geometry: ${ _round_phone_list_geometry if 'voip' in firmware_features else {} }
 defaults:
-  _round_phone_list_geometry:
-    phone_list_view:
-    - id: !extend contacts_list_view
-      row_height: 36
-      visible_rows: 5
+  _round_phone_list_geometry: !include
+    file: round_phone_list.yaml
+    vars:
+      _contacts_font_size: 13
+      _contacts_row_height: 36
   _round_page_initializing_page:
   - id: initializing_page
     on_swipe_down: ${_round_navigation_down}

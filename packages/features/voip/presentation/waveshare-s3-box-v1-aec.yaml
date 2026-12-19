@@ -7,6 +7,9 @@
 packages:
   lifecycle: !include 'lifecycle.yaml'
   navigation: !include '../../../lvgl/spotpear_voip/nav_full.yaml'
+phone_list_view:
+  - id: !extend contacts_list_view
+    text_font: font_response
 script:
 - id: !extend 'ui_call_started'
   then:

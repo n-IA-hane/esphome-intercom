@@ -4,10 +4,6 @@
 # https://github.com/sponsors/n-IA-hane
 
 # Phone-only screen, including all callbacks and widgets that use it.
-phone_list_view:
-- id: !extend contacts_list_view
-  row_height: 36
-  visible_rows: 5
 wifi:
   on_connect:
   - globals.set:
@@ -35,6 +31,11 @@ voip_stack:
       id(update_call_idle_labels).execute();
       id(draw_display).execute();
 packages:
+  phone_list_geometry: !include
+    file: ../layouts/round_phone_list.yaml
+    vars:
+      _contacts_font_size: 13
+      _contacts_row_height: 36
   status_labels: !include ../round_status.yaml
   phone_presentation: !include
     file: ../phone.yaml
