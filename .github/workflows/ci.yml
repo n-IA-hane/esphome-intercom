@@ -121,6 +121,18 @@ jobs:
       - name: Prepare verified fonts for ESPHome schema tests
         timeout-minutes: 5
         run: python tests/fixtures/offline_schema/schema_fonts.py "${{ runner.temp }}/schema-fonts"
+      - name: Prepare the ESP-IDF HTTP parser for caller image tests
+        run: |
+          mkdir -p .test-deps/idf/components/http_parser
+          cd .test-deps/idf/components/http_parser
+          for file in http_parser.c http_parser.h; do
+            curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 \
+              "https://raw.githubusercontent.com/espressif/esp-idf/v6.1.1/components/http_parser/$file" -o "$file"
+          done
+          sha256sum --check <<'HASHES'
+          c164edcb06099b026e7ed853ed4d25536e83b4463d5e79921b28621e16588455  http_parser.c
+          21fcfe834198349472a878e0334dd74b8571fafc70c6dd701169f525dd463041  http_parser.h
+          HASHES
       - name: Run software suite shard
         env:
           VOIP_SCHEMA_FONT_CACHE: ${{ runner.temp }}/schema-fonts
