@@ -23,6 +23,9 @@ def test_v2_phone_resolves_only_opus_and_standalone_owners() -> None:
     assert [(item['sample_rate'], item['frame_ms']) for item in codecs[0]['tx']] == [(16000, 20)]
     assert [(item['sample_rate'], item['frame_ms']) for item in codecs[0]['rx']] == [(48000, 20)]
     assert 'blf' in document['voip_stack']
+    assert document["voip_stack"]["caller_images"] is True
+    assert not document["ldap_directory"].get("contact_photos")
+    assert by_id(document, "receive_caller_images")["restore_mode"] == "RESTORE_DEFAULT_ON"
     assert 'message_waiting' in text(document['voip_stack'])
     assert by_id(document, 'contacts_list_view')
     assert by_id(document, 'call_idle_page')
@@ -73,4 +76,4 @@ def test_v2_phone_source_channels_roundtrip_without_local_public_paths(tmp_path:
     assert tool.mode(candidate) == 'local'
     assert list(tool.source_errors(candidate, None, False)) == []
     assert yaml_util.load_yaml(candidate)['substitutions']['firmware_features'] == [
-        'voip', 'directory', 'blf', 'mwi', 'display', 'battery_saver', 'diagnostics']
+        'voip', 'directory', 'blf', 'mwi', 'display', 'caller_images', 'battery_saver', 'diagnostics']

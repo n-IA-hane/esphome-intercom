@@ -345,8 +345,9 @@ Otherwise, the PBX leaves music playing and returns a busy signal.
 
 <img src="images/phone-cards/phonebook.png" width="360" alt="Shared contacts including room phones and a door station">
 
-To show the caller on an ESP with a call screen, open the **calling SIP account**
-and select **Photo from person**. On the receiving phone, **Receive caller images**
+To show the caller on an ESP with a call screen, select **Photo from person**
+on the **calling SIP account**. The receiving phone needs `caller_images` in
+its YAML feature list, included in our LVGL phone profiles. **Receive caller images**
 is on by default. Switch it off in Home Assistant or the phone's **Options > VoIP**
 to return to the plain call screen. The phone remembers the choice.
 

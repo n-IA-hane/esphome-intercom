@@ -325,6 +325,8 @@ interval:
   then:
   - script.execute: update_idle_labels
 defaults:
+  _call_images: !include ../caller_image_sources.yaml
+  _v1_has_images: ${ _call_images.sip or _call_images.ldap }
   _v1_caller_images: !include
     file: ../settings/v1_caller_images.yaml
     vars:
@@ -968,7 +970,7 @@ defaults:
     widgets: ${ _v1_setting_0 + _v1_setting_1 + _v1_setting_2 + (_v1_setting_3 + _v1_setting_4 if not _fw_voice else []) + _v1_setting_5 +
       _v1_setting_6 + _v1_setting_7 + (_v1_setting_8 if _fw_voip else []) + (_v1_setting_9 if _fw_voip else [])
       + _v1_setting_10 + _v1_setting_11 + _v1_setting_12 + _v1_setting_13 + (_v1_setting_14 if _fw_wake_word else
-      []) + (_legacy_saver.widgets if _fw_battery_saver else []) + (_v1_caller_images.widgets if _fw_voip else []) + _v1_setting_15 }
+      []) + (_legacy_saver.widgets if _fw_battery_saver else []) + (_v1_caller_images.widgets if _v1_has_images else []) + _v1_setting_15 }
   _v1_top_status:
   - label:
       id: top_clock_label
@@ -1296,7 +1298,7 @@ defaults:
   _v1_setting_15:
   - obj:
       align: TOP_MID
-      y: ${ 860 if _fw_voip else (740 if _fw_battery_saver else 652) }
+      y: ${ 860 if _v1_has_images else (740 if _fw_battery_saver else 652) }
       width: 1
       height: 1
       bg_opa: TRANSP
@@ -1521,7 +1523,7 @@ packages:
       _visibility_has_pagination: true
       _visibility_extra_code: ${ 'id(update_voicemail_status).execute();' if _fw_voip and 'mwi' in firmware_features else '' }
   phase: !include '../phase.yaml'
-  caller_image_options: ${ _v1_caller_images.package if _fw_voip else {} }
+  caller_image_options: ${ _v1_caller_images.package if _v1_has_images else {} }
   battery_saver_widget: ${ _legacy_saver.package if _fw_battery_saver else {} }
   settings_navigation: !include '../../../lvgl/lvgl_settings_navigation.yaml'
   settings_volume: !include '../../../lvgl/lvgl_settings_sync_volumes.yaml'

@@ -70,6 +70,7 @@ void CallPhoto::loop() {
     const auto &host = this->phone_->get_incoming_photo_host();
     if (host.empty()) return this->retire_();
     if (origin.empty()) origin = "http://" + host + ":8123";
+    if (url.size() <= origin.size() || !person_photo_path(url.substr(origin.size()))) return this->retire_();
   }
 #endif
 #ifdef USE_ESPHOME_VOIP_CONTACT_PHOTO

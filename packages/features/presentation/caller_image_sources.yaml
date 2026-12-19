@@ -1,0 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+# Read only by real LVGL phone layouts and their Options controls.
+sip: ${ 'voip' in firmware_features and 'display' in firmware_features and 'caller_images' in firmware_features }
+ldap: ${ 'voip' in firmware_features and 'display' in firmware_features and 'directory' in firmware_features and 'contact_photos' in firmware_features }

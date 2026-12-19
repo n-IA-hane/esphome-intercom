@@ -3,8 +3,12 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-# Only the LVGL phone presentation receives caller images. LDAP photos remain an optional source.
+# SIP and LDAP are independent sources for the same display and switch.
 defaults:
+  _call_images: !include caller_image_sources.yaml
+  _photo_sip:
+    voip_stack:
+      caller_images: true
   _photo_client:
     external_components:
       - source: ${voip_stack_components_source}
@@ -13,8 +17,9 @@ defaults:
     ldap_directory:
       contact_photos: true
 packages:
+  sip_photos: ${ _photo_sip if _call_images.sip else {} }
   worker: ${ _photo_client if 'directory' not in firmware_features else {} }
-  directory_photos: ${ _photo_ldap if 'directory' in firmware_features and 'contact_photos' in firmware_features else {} }
+  directory_photos: ${ _photo_ldap if _call_images.ldap else {} }
 external_components:
   - source: ${ext_components_source}
     components: [call_photo]
@@ -36,7 +41,6 @@ call_photo:
 
 # The callbacks only schedule a check on the main loop. A call boundary invalidates even the same caller's old work.
 voip_stack:
-  caller_images: true
   on_ringing:
     - lambda: id(caller_photo).request(true);
   on_calling:

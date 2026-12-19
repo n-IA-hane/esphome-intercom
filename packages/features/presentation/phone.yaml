@@ -14,6 +14,7 @@ substitutions:
     if (lv_obj_get_height(id(phone_contacts_container)) != contacts_height)
       lv_obj_set_height(id(phone_contacts_container), contacts_height);
 defaults:
+  _call_images: !include caller_image_sources.yaml
   _phone_contacts_view: !include ../voip/presentation/phone_lists.yaml
   _phone_mwi_badge: !include
     file: voicemail_badge.yaml
@@ -24,7 +25,7 @@ defaults:
       _voicemail_layout_code: ${ _phone_badge_layout if _phone_badge_adaptive_contacts else '' }
 packages:
   caller_images: !include
-    file: ${ 'contact_photo.yaml' if 'voip' in firmware_features and 'display' in firmware_features else '../shared/absent.yaml' }
+    file: ${ 'contact_photo.yaml' if _call_images.sip or _call_images.ldap else '../shared/absent.yaml' }
     vars:
       _photo_labels: ${ _phone_photo_labels | default(['call_ringing_in_peer_label', 'call_ringing_out_peer_label', 'call_in_call_peer_label']) }
   keypad_runtime: !include

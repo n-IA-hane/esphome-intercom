@@ -26,37 +26,48 @@ LDAP/SIP services. They do not come from a new media engine or public sensor.
 
 ### Show a caller photo on an ESP screen
 
-On a supported LVGL phone with `voip` and `display`, an incoming call can
-carry a link to the caller's picture. The screen loads the picture behind
-the name and controls while ringing and during the call. You can answer
-immediately. Video takes priority. If the picture is missing or fails to
-load, the usual background color stays in place.
+The screen loads the picture behind the name and controls while ringing
+and during the call. You can answer immediately. Video takes priority.
+If the picture is missing or fails to load, the usual background color
+stays in place.
 
-On the calling SIP account, choose **Photo from person**. When the receiving
-phone registers, it advertises support for caller images. VoIP Stack adds a
+On the receiving phone, choose which images to include in the firmware.
+Edit the existing `firmware_features` list, keep `voip`, `display` and
+your other features, then rebuild and install the firmware. These examples
+show the minimum features for an LVGL call screen.
+
+| What the screen can show | `firmware_features` |
+| --- | --- |
+| The caller's linked Home Assistant person picture | `[voip, display, caller_images]` |
+| Photos from LDAP contacts only | `[voip, display, directory, contact_photos]` |
+| Both sources | `[voip, display, caller_images, directory, contact_photos]` |
+| Solid call colors, with the directory still available | `[voip, display, directory]` |
+
+With `caller_images`, choose **Photo from person** on the calling SIP
+account. The receiving phone advertises support for caller images when
+it registers. VoIP Stack adds a
 [Call-Info icon](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.9)
 to the incoming call for that screen. The icon is optional. If it would push
 a UDP invitation over 1,300 bytes, the call proceeds without the icon.
 
 <img src="images/esp-caller-portrait.jpg" width="300" alt="An incoming call from Raven on a Waveshare S3 round display">
 
-**Receive caller images** starts on. Change it in **Options > VoIP** on
+With `directory` and `contact_photos`, the phone looks for one matching
+[LDAP contact](LDAP_PHONES.md#contact-photos) on the account handling the
+call. An ambiguous match leaves the background color in place. If both
+sources are enabled, a picture supplied with the SIP call takes priority.
+
+When either source is included, **Receive caller images** starts on.
+Change it in **Options > VoIP** on
 the screen or under **Configuration** on the ESPHome device in Home
 Assistant. Both controls use the same setting. Turning it off cancels the
 download and removes the picture immediately. The phone remembers the
 setting after a restart.
 
-Pictures sent with incoming SIP calls work without a directory. To **also**
-show [directory photos](LDAP_PHONES.md#contact-photos), add `directory` and
-`contact_photos` to the existing `firmware_features` list, keep the other
-features and install the rebuilt firmware. The phone uses the picture from
-the call first. Otherwise, it looks for one matching contact on the account
-handling the call. An ambiguous match leaves the background color in place.
-
-For example, a phone with `firmware_features: [voip, display, directory]`
-already displays linked callers. To include other address book pictures, use
-`firmware_features: [voip, display, directory, contact_photos]`. On a FULL
-profile append only the missing items to keep Assist, music and timers.
+To omit the image downloader and its switch entirely, remove both
+`caller_images` and `contact_photos` before rebuilding. You can keep
+`directory` for names and numbers. Without `directory`, `contact_photos`
+has no effect.
 
 Phones without a display omit the feature even with a shared feature list.
 On the experimental Waveshare S3 Box V1 VoIP-only profile, swipe left

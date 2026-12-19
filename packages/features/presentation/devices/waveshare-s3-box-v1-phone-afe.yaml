@@ -43,12 +43,68 @@ voip_stack:
   - script.execute: draw_call_screen
 script:
 - id: draw_call_screen
-  then:
+  then: ${ (_v1_return_to_call if _v1_has_images else []) + _v1_draw_screen }
+font:
+- file:
+    type: gfonts
+    family: Figtree
+    weight: 700
+  id: font_title
+  size: 24
+  glyphsets:
+  - GF_Latin_Core
+- file:
+    type: gfonts
+    family: Figtree
+    weight: 500
+  id: font_state
+  size: 28
+  glyphs: ' ACDEGILNR'
+- file: https://github.com/Templarian/MaterialDesign-Webfont/raw/master/fonts/materialdesignicons-webfont.ttf
+  id: call_icons
+  size: 48
+  glyphs:
+  - 󰏲
+  - 󰏵
+lvgl:
+  displays:
+  - main_display
+  touchscreens:
+  - touchscreen_id: my_touchscreen
+  buffer_size: 50%
+  color_depth: 16
+  log_level: WARN
+  rotation: 180
+  pages: ${ [dict(_v1_call_page, on_swipe_left=_v1_options_swipe)] + _v1_options_pages if _v1_has_images else [_v1_call_page] }
+defaults:
+  _call_images: !include ../caller_image_sources.yaml
+  _v1_has_images: ${ _call_images.sip or _call_images.ldap }
+  _v1_call_page:
+    id: call_page
+    bg_color: 0
+    widgets: ${ _call_controls + (_legacy_saver.widgets if _fw_battery_saver else []) }
+  _v1_options_swipe:
+      - if:
+          condition:
+            lambda: return id(phone).is_idle();
+          then:
+            - lvgl.page.show: caller_image_options
+  _v1_options_pages:
+  - id: caller_image_options
+    bg_color: 0x202020
+    scrollable: false
+    on_swipe_right:
+      - lvgl.page.show: call_page
+    on_swipe_down:
+      - lvgl.page.show: call_page
+    widgets: ${ _v1_caller_images.widgets }
+  _v1_return_to_call:
   - if:
       condition:
         lambda: return id(phone).is_active() && lv_disp_get_scr_act(nullptr) == id(caller_image_options)->obj;
       then:
         - lvgl.page.show: call_page
+  _v1_draw_screen:
   - lambda: |-
       const std::string s = id(phone).get_state_str();
       std::string status_text = "IDLE";
@@ -84,56 +140,6 @@ script:
       lv_label_set_text(id(call_peer_label), peer.empty() ? "-" : peer.c_str());
       lv_label_set_text(id(call_action_icon), icon.c_str());
       lv_obj_set_style_bg_color(id(call_action_btn), lv_color_hex(btn_color), 0);
-font:
-- file:
-    type: gfonts
-    family: Figtree
-    weight: 700
-  id: font_title
-  size: 24
-  glyphsets:
-  - GF_Latin_Core
-- file:
-    type: gfonts
-    family: Figtree
-    weight: 500
-  id: font_state
-  size: 28
-  glyphs: ' ACDEGILNR'
-- file: https://github.com/Templarian/MaterialDesign-Webfont/raw/master/fonts/materialdesignicons-webfont.ttf
-  id: call_icons
-  size: 48
-  glyphs:
-  - 󰏲
-  - 󰏵
-lvgl:
-  displays:
-  - main_display
-  touchscreens:
-  - touchscreen_id: my_touchscreen
-  buffer_size: 50%
-  color_depth: 16
-  log_level: WARN
-  rotation: 180
-  pages:
-  - id: call_page
-    bg_color: 0
-    on_swipe_left:
-      - if:
-          condition:
-            lambda: return id(phone).is_idle();
-          then:
-            - lvgl.page.show: caller_image_options
-    widgets: ${ _call_controls + (_legacy_saver.widgets if _fw_battery_saver else []) }
-  - id: caller_image_options
-    bg_color: 0x202020
-    scrollable: false
-    on_swipe_right:
-      - lvgl.page.show: call_page
-    on_swipe_down:
-      - lvgl.page.show: call_page
-    widgets: ${ _v1_caller_images.widgets }
-defaults:
   _v1_caller_images: !include
     file: ../settings/v1_caller_images.yaml
     vars:
@@ -197,9 +203,9 @@ esphome:
 
 packages:
   caller_images: !include
-    file: ../contact_photo.yaml
+    file: ${ '../contact_photo.yaml' if _v1_has_images else '../../shared/absent.yaml' }
     vars:
       _photo_labels: [call_peer_label]
-  caller_image_options: ${ _v1_caller_images.package }
+  caller_image_options: ${ _v1_caller_images.package if _v1_has_images else {} }
   battery_saver_widget: ${ _legacy_saver.package if _fw_battery_saver else {} }
   visibility: !include '../visibility.yaml'

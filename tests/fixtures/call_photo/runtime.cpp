@@ -8,7 +8,9 @@
 #define USE_ESP32
 #define USE_ESPHOME_VOIP_REGISTRATION
 #define USE_ESPHOME_VOIP_CONTACT_METADATA
+#ifndef LDAP_ONLY
 #define USE_ESPHOME_VOIP_CALLER_IMAGES
+#endif
 #ifndef SIP_ONLY
 #define USE_ESPHOME_VOIP_CONTACT_PHOTO
 #endif
@@ -289,10 +291,21 @@ int main() {
   caller.photo_url = origin + "/stock";
 #endif
 
+#ifdef USE_ESPHOME_VOIP_CALLER_IMAGES
   // The explicitly supplied caller image works without any LDAP provider and takes priority over an LDAP row.
-  phone.url = origin + "/person";
-  phone.host = "other.example";
+  const std::string path = "/api/voip_stack/contact_photo/" + std::string(43, 'D') + "/" +
+                           std::string(40, 'b') + ".jpg";
   const int before = view.stream_.connections;
+  phone.host = "pbx.example";
+  for (const auto &invalid : {std::string("/person"), path + "?other", path + "#fragment",
+                              path.substr(1), path.substr(0, path.size() - 1)}) {
+    phone.url = origin + invalid;
+    view.loop();
+    view.receive(jpeg('U'));
+    assert(view.stream_.connections == before && !shown);
+  }
+  phone.url = origin + path;
+  phone.host = "other.example";
   view.loop();
   view.receive(jpeg('U'));
   assert(view.stream_.connections == before && !shown);
@@ -301,7 +314,7 @@ int main() {
   view.receive(jpeg('S'));
   view.loop();
   assert(shown && pixel == 'S' && shown->parent == &panel);
-  assert(view.stream_.sent.find("GET /person ") == 0);
+  assert(view.stream_.sent.find("GET " + path + " ") == 0);
   name.hidden = true;
   other.hidden = false;
   view.loop();
@@ -334,4 +347,5 @@ int main() {
   phone.peer = nullptr;
   view.loop();
   assert(!shown && !bytes_live);
+#endif
 }

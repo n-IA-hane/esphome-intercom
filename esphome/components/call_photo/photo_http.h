@@ -21,6 +21,21 @@ struct Request {
   bool tls{false};
 };
 
+#ifdef USE_ESPHOME_VOIP_CALLER_IMAGES
+// Only the integration's single-photo resource is valid for an incoming SIP
+// portrait. Optional LDAP links can target other paths on the configured origin.
+inline bool person_photo_path(std::string_view path) {
+  constexpr std::string_view prefix = "/api/voip_stack/contact_photo/";
+  if (path.substr(0, prefix.size()) != prefix) return false;
+  path.remove_prefix(prefix.size());
+  constexpr size_t token = 43, id = 40;
+  return path.size() == token + 1 + id + 4 && path[token] == '/' &&
+         path.substr(token + 1 + id) == ".jpg" &&
+         path.substr(0, token).find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") ==
+             path.npos && path.substr(token + 1, id).find_first_not_of("0123456789abcdef") == path.npos;
+}
+#endif
+
 inline bool make_request(std::string_view url, std::string_view origin, Request &out) {
   if (origin.empty() || url.size() > 512 || url.size() <= origin.size() ||
       url.substr(0, origin.size()) != origin || url[origin.size()] != '/') return false;

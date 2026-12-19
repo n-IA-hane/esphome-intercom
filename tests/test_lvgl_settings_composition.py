@@ -120,6 +120,8 @@ def test_settings_match_compiled_capabilities(scene, variant):
     config = expanded_scene(scene, variant)
     page, controls = page_and_controls(config)
     has_voip = "voip_stack" in config
+    features = scene_features(scene, variant)
+    has_images = has_voip and ("caller_images" in features or {"directory", "contact_photos"} <= set(features))
     has_player = bool(config.get("media_player"))
     has_wake = "micro_wake_word" in config
     afe = config.get("esp_afe")
@@ -133,7 +135,7 @@ def test_settings_match_compiled_capabilities(scene, variant):
         "ui_battery_saver_sw": ("battery_saver" in scene_features(scene, variant), "battery_saver"),
         "ui_auto_answer_sw": (has_voip, "auto_answer_switch"),
         "ui_dnd_sw": (has_voip, "dnd_switch"),
-        "ui_receive_caller_images_sw": (has_voip, "receive_caller_images"),
+        "ui_receive_caller_images_sw": (has_images, "receive_caller_images"),
         "ui_playback_vol_slider": (has_player, "speaker_media_player"),
         "ui_wake_word_sw": (has_wake, "wake_word_switch"),
         "ui_ns_sw": ("ns_switch" in ids, "ns_switch"),
@@ -157,6 +159,7 @@ def test_settings_match_compiled_capabilities(scene, variant):
         assert (widget in controls) is has_sendspin
     labels = [node["text"] for kind, node in widget_nodes(page) if kind == "label" and isinstance(node.get("text"), str)]
     assert ("VoIP" in labels) is has_voip
+    assert ("Receive caller images" in labels) is has_images
     if has_voip:
         assert labels.index("VoIP") > labels.index("Processing")
         assert not any(label in ("Audio", "Processing", "Voice", "Playback", "Sendspin")

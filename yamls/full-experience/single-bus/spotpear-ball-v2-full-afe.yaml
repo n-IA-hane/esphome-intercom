@@ -78,7 +78,7 @@ substitutions:
   esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@dev"
   esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@dev"
   gmf_ai_audio_source: ""
-  firmware_features: [voice, wake_word, voip, directory, blf, mwi, music, sendspin, timers, status_led, display, battery_saver, diagnostics]
+  firmware_features: [voice, wake_word, voip, directory, blf, mwi, music, sendspin, timers, status_led, display, caller_images, battery_saver, diagnostics]
   # idle_animation_file: idle.gif  # Place one animated file beside this YAML.
   # firmware_timer_stop_word: true  # Experimental. Say "Stop" to silence a ringing timer.
   # audio_adaptive_volume: true     # Experimental. Add the Adaptive volume switch to Home Assistant.

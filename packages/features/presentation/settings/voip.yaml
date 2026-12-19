@@ -5,6 +5,8 @@
 
 # This final section is included only for VoIP. Video follows the real call pipeline.
 defaults:
+  _call_images: !include ../caller_image_sources.yaml
+  _settings_has_images: ${ _call_images.sip or _call_images.ldap }
   _settings_switches: !include switch_controls.yaml
 substitutions:
   _settings_auto_answer_sound_package: ${ _settings_switches['auto_answer_sound']['package'] }
@@ -19,10 +21,10 @@ substitutions:
   _settings_dnd_package: ${ _settings_switches['dnd']['package'] }
   _settings_dnd_callback: ${ _settings_switches['dnd']['callback'] }
   _settings_dnd_refresh: ${ _settings_switches['dnd']['refresh'] }
-  _settings_caller_images_widgets: ${ _settings_switches['caller_images']['widgets'] }
-  _settings_caller_images_package: ${ _settings_switches['caller_images']['package'] }
-  _settings_caller_images_callback: ${ _settings_switches['caller_images']['callback'] }
-  _settings_caller_images_refresh: ${ _settings_switches['caller_images']['refresh'] }
+  _settings_caller_images_widgets: ${ _settings_switches['caller_images']['widgets'] if _settings_has_images else [] }
+  _settings_caller_images_package: ${ _settings_switches['caller_images']['package'] if _settings_has_images else {} }
+  _settings_caller_images_callback: ${ _settings_switches['caller_images']['callback'] if _settings_has_images else '' }
+  _settings_caller_images_refresh: ${ _settings_switches['caller_images']['refresh'] if _settings_has_images else [] }
   _settings_voip_heading:
     - obj:
         width: ${settings_row_width}
