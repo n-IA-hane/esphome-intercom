@@ -1,0 +1,58 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+esphome:
+  min_version: 2026.12.0
+  name: ${name}
+  friendly_name: ${friendly_name}
+esp32:
+  variant: esp32p4
+  engineering_sample: ${p4_engineering_sample}
+  flash_size: ${p4_flash_size}
+  cpu_frequency: 360MHz
+  framework:
+    type: esp-idf
+    version: 6.1.1
+    advanced:
+      # ESPHome requires this for OTA on boards with 32 MB flash.
+      enable_idf_experimental_features: true
+psram:
+  mode: hex
+  speed: 200MHz
+logger:
+  hardware_uart: UART0
+  level: INFO
+api:
+ethernet:
+  type: ${ethernet_phy}
+  phy_addr: ${ethernet_phy_addr}
+  mdc_pin: ${ethernet_mdc_pin}
+  mdio_pin: ${ethernet_mdio_pin}
+  power_pin: ${ethernet_reset_pin}
+  clk:
+    mode: CLK_EXT_IN
+    pin: ${ethernet_clock_pin}
+i2c:
+  id: internal_i2c
+  sda: ${codec_i2c_sda_pin}
+  scl: ${codec_i2c_scl_pin}
+  frequency: 100kHz
+  scan: false
+i2s_audio:
+  - id: codec_bus
+    i2s_mclk_pin: ${i2s_mclk_pin}
+    i2s_bclk_pin: ${i2s_bclk_pin}
+    i2s_lrclk_pin: ${i2s_lrclk_pin}
+    full_duplex: true
+defaults:
+  _p4_amplifier:
+    switch:
+      - platform: gpio
+        id: speaker_power
+        name: Speaker Power
+        pin: ${speaker_enable_pin}
+        restore_mode: RESTORE_DEFAULT_ON
+packages:
+  amplifier: ${ _p4_amplifier if speaker_enable_pin else {} }

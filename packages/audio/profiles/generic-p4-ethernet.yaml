@@ -1,0 +1,40 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+# Match the native microphone rate to the primary P4 transmit format.
+# The existing VoIP resampler converts negotiated receive audio to this bus.
+audio_dac:
+  - platform: es8311
+    id: board_codec
+    i2c_id: internal_i2c
+    address: ${codec_address}
+    sample_rate: 16000
+    bits_per_sample: 16bit
+    use_mclk: true
+    # ESPHome selects a digital PDM mic when this option is enabled.
+    use_microphone: false
+microphone:
+  - platform: i2s_audio
+    id: mic_main
+    i2s_audio_id: codec_bus
+    adc_type: external
+    i2s_din_pin: ${i2s_din_pin}
+    channel: ${audio_mic_channel}
+    sample_rate: 16000
+    bits_per_sample: 16bit
+speaker:
+  - platform: i2s_audio
+    id: hw_speaker
+    i2s_audio_id: codec_bus
+    dac_type: external
+    audio_dac: board_codec
+    i2s_dout_pin: ${i2s_dout_pin}
+    channel: mono
+    sample_rate: 16000
+    bits_per_sample: 16bit
+    buffer_duration: 128ms
+    timeout: 500ms
+packages:
+  speaker_mute: !include ../../voip/speaker_mute.yaml

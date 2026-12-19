@@ -1,0 +1,62 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+# Generic ESP32-P4 Ethernet phone, using Waveshare ESP32-P4-ETH wiring.
+# Configuration example only. Hardware and call quality remain unverified.
+# Connect Ethernet and a speaker to the board. The onboard analog microphone
+# and ES8311 share one full-duplex I2S bus. Native audio provides no AEC.
+# Start with a low speaker volume and check acoustic feedback in the enclosure.
+#
+# Board and pin references
+# https://docs.waveshare.com/ESP32-P4-ETH
+# https://files.waveshare.com/wiki/ESP32-P4-ETH/ESP32-P4-ETH-datasheet.pdf
+# https://devices.esphome.io/devices/waveshare-esp32-p4-eth/
+
+substitutions:
+  ext_components_source: "github://n-IA-hane/esphome-intercom@dev"
+  audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@dev"
+  runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@dev"
+  esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@dev"
+  esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@dev"
+  camera_components_source: "github://n-IA-hane/esphome-esp-video-camera@dev"
+  gmf_ai_audio_source: ""
+  intercom_idf_root: ""
+  intercom_idf_ref: "dev"
+  name: generic-p4-eth
+  friendly_name: Generic P4 Ethernet Phone
+  # Keep just [voip] for a basic phone. Directory, MWI, BLF and diagnostics
+  # are independent. Add blf to watch contacts on the selected SIP line.
+  firmware_features: [voip, directory, mwi, diagnostics]
+  voip_calling_timeout: 120s
+  voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@dev"
+
+  # Check the boot log for the chip revision. Set true for revisions below
+  # 3.0 and rebuild. The PCB revision printed on the board is separate.
+  p4_engineering_sample: false
+  p4_flash_size: 32MB
+
+  # Onboard IP101 with a 50 MHz reference from the PHY. DHCP is the default.
+  ethernet_phy: IP101
+  ethernet_phy_addr: 1
+  ethernet_mdc_pin: GPIO31
+  ethernet_mdio_pin: GPIO52
+  ethernet_reset_pin: GPIO51
+  ethernet_clock_pin: GPIO50
+
+  # ES8311 control bus and I2S pins from the ESP32-P4's perspective.
+  codec_i2c_sda_pin: GPIO7
+  codec_i2c_scl_pin: GPIO8
+  codec_address: "0x18"
+  i2s_mclk_pin: GPIO13
+  i2s_bclk_pin: GPIO12
+  i2s_lrclk_pin: GPIO10
+  i2s_din_pin: GPIO11
+  i2s_dout_pin: GPIO9
+  audio_mic_channel: left
+  # Set to an empty string on boards without a GPIO-controlled amplifier.
+  speaker_enable_pin: GPIO53
+
+packages:
+  device: github://n-IA-hane/esphome-intercom/packages/devices/generic-p4-ethernet-phone.yaml@dev

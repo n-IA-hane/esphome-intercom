@@ -1,0 +1,21 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+# Reuse the P4 PCM negotiation, resampling, account services and call controls.
+# The panel, camera, radio and voice assistant are independent of this phone.
+substitutions:
+  firmware_audio_backend: native
+defaults:
+  _p4_phone: !include ../features/voip/devices/waveshare-p4-phone.yaml
+  _p4_callbacks: !include ../voip/callbacks.yaml
+  _p4_diagnostics: !include ../diagnostics/native_no_wifi_signal.yaml
+packages:
+  hardware: !include ../board/generic-p4-ethernet.yaml
+  audio: !include ../audio/profiles/generic-p4-ethernet.yaml
+  telephone: ${ _p4_phone if 'voip' in firmware_features else {} }
+  callbacks: ${ _p4_callbacks if 'voip' in firmware_features else {} }
+  diagnostics: ${ _p4_diagnostics if 'diagnostics' in firmware_features else {} }
+  status: !include ../features/voip/no_status_light.yaml
+  maintenance: !include ../features/shared/standalone_phone_maintenance.yaml
