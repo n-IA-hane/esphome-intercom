@@ -9,6 +9,7 @@ const { voipStackEngine } = await import(`./voip-stack-engine.js?v=${encodeURICo
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VERSION)}`);
 const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIComponent(VERSION)}`);
 const { phoneCallPresentation } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
+const { renderMailboxIndicator } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VERSION)}`);
 const {
   normaliseDashboardConfig, parseDashboardRoster, ownerDeviceInfo,
   dashboardSections, phonePresentation, dashboardCanCall,
@@ -300,10 +301,8 @@ class VoipStackDashboardCard extends HTMLElement {
     if (!this._els) return;
     const {video,settings,keypad,transfer,controls,mailbox,reading,mailboxAvailable,mailboxUnread,keypadAvailable,optionsAvailable} = this._owner() ? this._phonePresentation : {};
     this._els.card.classList.toggle("mailbox-reading", !!reading);
-    this._els.voicemail.hidden = !mailboxAvailable;
+    renderMailboxIndicator(this._els.voicemail, this._els.voicemailCount, mailboxAvailable, mailboxUnread);
     this._els.voicemail.setAttribute("aria-expanded", String(!!mailbox));
-    this._els.voicemailCount.textContent = String(mailboxUnread || 0);
-    this._els.voicemailCount.hidden = !(mailboxUnread > 0);
     this._els.phoneHost.hidden = !(video || settings || keypad || transfer || controls || mailbox);
     this._els.card.classList.toggle("controls-mode", !!controls && !(video || settings || keypad || transfer || mailbox));
     this._els.scroller.hidden = !!(video || settings || keypad || transfer || mailbox);
@@ -361,8 +360,11 @@ class VoipStackDashboardCard extends HTMLElement {
     tile.availability.setAttribute("icon", offline ? "mdi:close-circle-outline" : "mdi:check-circle");
     tile.availability.title = this._t(offline ? "Offline" : "Online");
     tile.owner.textContent = this._t("Your phone"); tile.owner.hidden = !phone.owner;
-    tile.mail.hidden = !phone.mailbox?.waiting; tile.mailCount.textContent = phone.mailbox?.new ? String(phone.mailbox.new) : "";
-    tile.mail.setAttribute("aria-label", `${this._t("Voicemail")}: ${phone.mailbox?.new || 0}`);
+    const box = phone.mailbox;
+    const unread = renderMailboxIndicator(tile.mail, tile.mailCount,
+      box?.enabled !== false && (box?.new > 0 || box?.old > 0), box?.new);
+    const mailLabel = unread ? `${this._t("Voicemail")}: ${unread}` : this._t("Voicemail");
+    tile.mail.setAttribute("aria-label", mailLabel);
     tile.callCount.textContent = String(state.calls.length); tile.callCount.hidden = state.calls.length < 2;
     tile.ringingBell.hidden = state.visual !== "ringing" || !!phone.owner;
     tile.status.hidden = phone.kind === "contact";
@@ -379,7 +381,7 @@ class VoipStackDashboardCard extends HTMLElement {
     tile.pickupLabel.textContent = this._t(eligible.length > 1 ? "Choose call" : "Pick up");
     tile.pickup.setAttribute("aria-label", `${tile.pickupLabel.textContent}: ${phone.name}`);
     const canCall = dashboardCanCall(owner, phone, this._store.ready && !this._pending);
-    const description = [phone.owner ? this._t("Your phone") : "", phone.mailbox?.waiting ? `${this._t("Voicemail")}: ${phone.mailbox.new || 0}` : ""].filter(Boolean).join(". ");
+    const description = [phone.owner ? this._t("Your phone") : "", tile.mail.hidden ? "" : mailLabel].filter(Boolean).join(". ");
     const identity = `${phone.name || ""}${phone.extension ? `, ${phone.extension}` : ""}`;
     tile.main.setAttribute("aria-label", [identity, typeLabel,
       tile.statusCopy.textContent || this._t(state.summaryLabel), description,

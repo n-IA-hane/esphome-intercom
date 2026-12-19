@@ -50,6 +50,18 @@ function installWheelScrollHandoff(scroller) {
   }, { passive: false });
 }
 
+/** Saved messages keep the icon available. Only unread messages get a badge. */
+export function renderMailboxIndicator(button, counter, available, unread) {
+  button.hidden = !available;
+  const count = Number(unread);
+  const value = available && Number.isSafeInteger(count) && count > 0 ? count : 0;
+  if (counter) {
+    counter.hidden = !value;
+    counter.textContent = value ? String(value) : "";
+  }
+  return value;
+}
+
 function mailboxButton(label, icon, handler, caption = "") {
   const button = document.createElement("button");
   button.type = "button";

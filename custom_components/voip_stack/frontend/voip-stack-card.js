@@ -57,7 +57,7 @@ const [
     publicDisplayName,
     terminalPeerLabel,
   },
-  { buildMainCardSkeleton, buildUnconfiguredCardSkeleton, buildMailboxList, buildMailboxReader },
+  { buildMainCardSkeleton, buildUnconfiguredCardSkeleton, buildMailboxList, buildMailboxReader, renderMailboxIndicator },
 ] = await Promise.all([
   import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
   import(`./voip-stack-i18n.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
@@ -2105,16 +2105,12 @@ class VoipStackCard extends HTMLElement {
       els.mailboxCheckbox.checked = this._mailboxSettingsBusy ? this._mailboxEnabledPending : !!mailbox.enabled;
       els.mailboxCheckbox.disabled = !!this._mailboxSettingsBusy;
     }
+    let mailboxUnread = 0;
     if (els.voicemailBtn) {
-      els.voicemailBtn.hidden = !accountMode || !showRuntimeOptions ||
-        !this._accountSnapshot?.voicemail?.enabled ||
-        !(this._accountSnapshot.voicemail.total > 0);
+      const box = this._accountSnapshot?.voicemail;
+      mailboxUnread = renderMailboxIndicator(els.voicemailBtn, els.voicemailCount,
+        accountMode && showRuntimeOptions && box?.enabled && box.total > 0, box?.new);
       els.voicemailBtn.setAttribute("aria-expanded", String(this._mailboxOpen));
-      if (els.voicemailCount) {
-        const unread = this._accountSnapshot?.voicemail?.new || 0;
-        els.voicemailCount.textContent = String(unread);
-        els.voicemailCount.hidden = !(unread > 0);
-      }
       els.voicemailPanel.hidden = !reading;
     }
     if (els.parkBtn) {
@@ -2234,7 +2230,7 @@ class VoipStackCard extends HTMLElement {
       const presentation = {
         video: visualMediaVisible && !reading, settings: showSettingsPanel, transfer: transferring,
         controls: activeControls, mailbox: mailboxVisible, reading,
-        mailboxAvailable: mailboxControls, mailboxUnread: this._accountSnapshot?.voicemail?.new || 0,
+        mailboxAvailable: mailboxControls, mailboxUnread,
         keypad: !showSettingsPanel && !els.keypadPanel.hidden,
         keypadAvailable: !els.keypadBtn.hidden, optionsAvailable: !els.settingsBtn.hidden,
       };
