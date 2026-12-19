@@ -7,12 +7,13 @@
 
 from __future__ import annotations
 
+import binascii
 import csv
 import hashlib
 import io
 import quopri
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from .model import MANUAL_SOURCE, Contact, ContactNumber
@@ -30,6 +31,8 @@ class ParsedCard:
     is_group: bool = False
     group_members: tuple[str, ...] = ()
     etag: str = ""
+    # The first embedded photo, still encoded as the card sent it.
+    photo: bytes = b""
 
 
 _LABELS = {
@@ -41,6 +44,8 @@ _LABELS = {
     "business": "work",
 }
 _UUID_PREFIX = "urn:uuid:"
+# An embedded photo larger than this is ignored, before it is decoded.
+MAX_PHOTO_INPUT = 5 * 1024 * 1024
 
 
 def _uid_key(uid: str) -> str:
@@ -190,12 +195,37 @@ def _tel_raw(prop: _Prop) -> str:
     return value.strip()
 
 
+def _photo(prop: _Prop) -> bytes:
+    """The bytes of an inline ``PHOTO``: vCard 3.0 ``ENCODING=b`` or a 4.0 ``data:`` URI.
+
+    A photo by reference (a URL) is never fetched. Oversized or undecodable data is
+    ignored, so a bad photo never costs the rest of the card.
+    """
+    value = prop.value.strip()
+    encodings = {e.lower() for e in prop.params.get("ENCODING", [])}
+    if value.lower().startswith("data:"):
+        header, comma, value = value.partition(",")
+        if not comma or not header.lower().endswith(";base64"):
+            return b""
+    elif not encodings & {"b", "base64"}:
+        return b""
+    text = "".join(value.split())
+    if len(text) > MAX_PHOTO_INPUT * 4 // 3 + 4:
+        return b""
+    try:
+        data = binascii.a2b_base64(text, strict_mode=True)
+    except (binascii.Error, ValueError):
+        return b""
+    return data if 0 < len(data) <= MAX_PHOTO_INPUT else b""
+
+
 def _build_card(props: list[_Prop]) -> ParsedCard:
     fn = family = given = org = uid = kind = ""
     numbers: list[ContactNumber] = []
     sips: list[str] = []
     categories: set[str] = set()
     members: list[str] = []
+    photo = b""
     for prop in props:
         name = prop.name
         if name == "UID":
@@ -227,6 +257,8 @@ def _build_card(props: list[_Prop]) -> ParsedCard:
             categories.update(
                 _unescape(c).strip() for c in _split_unescaped(prop.value, ",") if c.strip()
             )
+        elif name == "PHOTO" and not photo:
+            photo = _photo(prop)
         elif name == "X-ADDRESSBOOKSERVER-KIND":
             kind = prop.value.strip().lower()
         elif name == "X-ADDRESSBOOKSERVER-MEMBER":
@@ -246,6 +278,7 @@ def _build_card(props: list[_Prop]) -> ParsedCard:
         categories=frozenset(categories),
         is_group=kind == "group",
         group_members=tuple(members),
+        photo=photo,
     )
 
 
@@ -395,9 +428,16 @@ def parse_contacts_csv(text: str) -> tuple[list[ParsedCard], list[str]]:
 
 
 def cards_to_contacts(
-    cards: Iterable[ParsedCard], *, source_id: str, region: str
+    cards: Iterable[ParsedCard],
+    *,
+    source_id: str,
+    region: str,
+    photo_for: Callable[[ParsedCard], str] | None = None,
 ) -> list[Contact]:
-    """Drop group cards, fold their names into member categories, build contacts."""
+    """Drop group cards, fold their names into member categories, build contacts.
+
+    ``photo_for`` maps a card to its stored photo id; without it no contact has a photo.
+    """
     cards = list(cards)
     memberships: dict[str, set[str]] = {}
     for card in cards:
@@ -425,6 +465,7 @@ def cards_to_contacts(
                 categories=card.categories | frozenset(groups),
                 remote_uid=card.uid,
                 remote_etag=card.etag,
+                photo=photo_for(card) if photo_for is not None else "",
             )
         )
     return contacts

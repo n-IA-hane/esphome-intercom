@@ -169,3 +169,73 @@ def test_lf_only_bom_lowercase_group_prefix_quoted_type_and_qp_soft_break():
     assert errors == [] and len(cards) == 1
     assert cards[0].name == "Jérôme"
     assert [(n.raw, n.label) for n in cards[0].numbers] == [("+961 3 123456", "cell")]
+
+
+PHOTO_BYTES = b"\xff\xd8\xff\xe0" + bytes(range(256)) * 3
+
+
+def _folded(text: str, width: int = 74) -> str:
+    return "\r\n ".join(text[i : i + width] for i in range(0, len(text), width))
+
+
+def test_vcard_photo_base64_v3_and_data_uri_v4():
+    import base64
+
+    b64 = base64.b64encode(PHOTO_BYTES).decode()
+    v3 = (
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Alice Example\r\nTEL:123\r\n"
+        + _folded(f"PHOTO;ENCODING=b;TYPE=JPEG:{b64}")
+        + "\r\nEND:VCARD\r\n"
+    )
+    v4 = (
+        "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Bob Example\r\nTEL:456\r\n"
+        + _folded(f"PHOTO:data:image/jpeg;base64,{b64}")
+        + "\r\nEND:VCARD\r\n"
+    )
+    cards, errors = parse_vcards(v3 + v4)
+    assert errors == []
+    assert [c.photo for c in cards] == [PHOTO_BYTES, PHOTO_BYTES]
+
+
+def test_vcard_photo_uri_oversized_and_broken_are_ignored(monkeypatch):
+    import base64
+
+    from custom_components.voip_stack.pbx.contacts import vcard
+
+    monkeypatch.setattr(vcard, "MAX_PHOTO_INPUT", 64)
+    big = base64.b64encode(b"x" * 65).decode()
+    text = "".join(
+        f"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Card {i}\r\nTEL:12{i}\r\n{photo}\r\nEND:VCARD\r\n"
+        for i, photo in enumerate((
+            "PHOTO;VALUE=uri:https://example.org/photo.jpg",
+            f"PHOTO;ENCODING=b;TYPE=JPEG:{big}",
+            "PHOTO;ENCODING=b;TYPE=JPEG:not*base64!",
+            "PHOTO:data:image/jpeg;base64",
+        ))
+    )
+    cards, errors = parse_vcards(text)
+    assert errors == []
+    assert [c.name for c in cards] == ["Card 0", "Card 1", "Card 2", "Card 3"]
+    assert [c.photo for c in cards] == [b"", b"", b"", b""]
+
+
+def test_cards_to_contacts_uses_photo_for():
+    import base64
+
+    b64 = base64.b64encode(PHOTO_BYTES).decode()
+    text = (
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:u1\r\nFN:Alice Example\r\nTEL:123\r\n"
+        f"PHOTO;ENCODING=b:{b64}\r\nEND:VCARD\r\n"
+        "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:u2\r\nFN:Bob Example\r\nTEL:456\r\nEND:VCARD\r\n"
+    )
+    cards, _ = parse_vcards(text)
+    seen = []
+
+    def photo_for(card):
+        seen.append(card.uid)
+        return "b" * 40 if card.photo else ""
+
+    with_photos = cards_to_contacts(cards, source_id="ab1", region="LB", photo_for=photo_for)
+    assert [c.photo for c in with_photos] == ["b" * 40, ""]
+    assert seen == ["u1", "u2"]
+    assert [c.photo for c in cards_to_contacts(cards, source_id="ab1", region="LB")] == ["", ""]

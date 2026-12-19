@@ -21,6 +21,8 @@ pytestmark = [pytest.mark.ha, pytest.mark.usefixtures("socket_enabled")]
 HOST = "pbx.example.org"
 PORT = 5060
 DAD = "+9613999999"
+PHOTO = "a" * 40
+PHOTO_URL = f"http://192.0.2.10:8123/api/voip_stack/contact_photo/token/{PHOTO}.jpg"
 
 
 def contact(source, uid, name, *numbers, **fields):
@@ -84,7 +86,7 @@ async def make_server():
 
     started = []
 
-    async def make(directory, reserve=8):
+    async def make(directory, reserve=8, photo_uri=None):
         async def authenticate(username, password):
             return username if username in {"kitchen", "desk"} and password == b"fixture-only-password" else None
 
@@ -92,7 +94,8 @@ async def make_server():
             directory, authenticate,
             contact_book=lambda: directory.contact_book,
             number_uri=lambda number: str(SipUri(dialable(number), HOST, PORT)),
-            esp_reserve_for=lambda principal: reserve if principal == "kitchen" else None)
+            esp_reserve_for=lambda principal: reserve if principal == "kitchen" else None,
+            photo_uri=photo_uri)
         await server.async_start("127.0.0.1", 0)
         started.append(server)
         return server
@@ -286,6 +289,83 @@ async def test_ldap_manual_contact_publishes_every_number_in_order(make_server):
     assert attrs["telephonenumber"][1:] == ("+9613222222",)
 
 
+def photo_link(pid):
+    return f"http://192.0.2.10:8123/api/voip_stack/contact_photo/token/{pid}.jpg"
+
+
+LDAP_FIELDS = ("cn", "uid", "telephoneNumber", "labeledURI", "ou", "businessCategory")
+
+
+async def test_ldap_publishes_photo_link_after_the_sip_uri(make_server):
+    from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE
+
+    mum = manual_contact("mum", "Mum", "+9613111111", photo=PHOTO, sip_uris=(f"sip:mum@{HOST}",))
+    dad = contact("src", "dad", "Dad", DAD, photo="b" * 40)
+    door = contact("src", "door", "Door", sip_uris=("sip:front@door.example",), photo="c" * 40)
+    directory = make_directory(1, book_of([mum, dad, door], **{MANUAL_SOURCE: "all", "src": "all"}), [manual_row(mum)])
+    rows = await query(await make_server(directory, photo_uri=photo_link), "kitchen", attributes=LDAP_FIELDS)
+    links = {attrs["cn"][0]: attrs["labeleduri"] for _, attrs in contacts_only(rows)}
+    assert links["Mum"] == (f"sip:mum@{HOST}", f"{photo_link(PHOTO)} photo")
+    assert links["Dad"] == (f"sip:{DAD}@{HOST}:{PORT}", f"{photo_link('b' * 40)} photo")
+    assert links["Door"] == ("sip:front@door.example", f"{photo_link('c' * 40)} photo")
+
+
+async def test_ldap_skips_a_photo_link_it_cannot_build(make_server):
+    from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE
+
+    mum = manual_contact("mum", "Mum", "+9613111111", photo=PHOTO)
+    dad = contact("src", "dad", "Dad", DAD, photo="b" * 40)
+    directory = make_directory(1, book_of([mum, dad], **{MANUAL_SOURCE: "all", "src": "all"}), [manual_row(mum)])
+    for hook in (None, lambda pid: ""):
+        rows = await query(await make_server(directory, photo_uri=hook), "desk", attributes=LDAP_FIELDS)
+        values = [value for _, attrs in contacts_only(rows) for value in attrs.get("labeleduri", ())]
+        assert values and not any(value.endswith(" photo") for value in values)
+
+
+async def test_ldap_publishes_categories(make_server):
+    from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE
+
+    mum = manual_contact("mum", "Mum", "+9613111111", categories=frozenset({"family", "close"}))
+    dad = contact("src", "dad", "Dad", DAD, categories=frozenset({"work", "family"}))
+    pal = contact("src", "pal", "Pal", "+9613000002")
+    directory = make_directory(1, book_of([mum, dad, pal], **{MANUAL_SOURCE: "all", "src": "all"}), [manual_row(mum)])
+    server = await make_server(directory)
+    rows = await query(server, "desk", attributes=LDAP_FIELDS)
+    categories = {attrs["cn"][0]: attrs.get("businesscategory") for _, attrs in contacts_only(rows)}
+    assert categories == {"Mum": ("close", "family"), "Dad": ("family", "work"), "Pal": None}
+    rows = await query(server, "desk", filter=equality("businessCategory", b"Family"), attributes=LDAP_FIELDS)
+    assert {attrs["cn"][0] for _, attrs in rows} == {"Mum", "Dad"}
+
+
+async def test_ldap_without_photo_is_unchanged(make_server):
+    from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE
+
+    mum = manual_contact("mum", "Mum", "+9613111111", "+9613222222")
+    dad = contact("src", "dad", "Dad", DAD)
+    directory = make_directory(2, book_of([mum, dad], **{MANUAL_SOURCE: "all", "src": "all"}), [manual_row(mum)])
+    plain = await make_server(directory)
+    hooked = await make_server(directory, photo_uri=photo_link)
+    assert await query(hooked, "desk", attributes=("*",)) == await query(plain, "desk", attributes=("*",))
+    assert plain._directory_records == hooked._directory_records
+    record = {attrs["cn"][0]: attrs for _, attrs in contacts_only(await query(plain, "desk", attributes=("*",)))}
+    assert set(record["Dad"]) == {"objectclass", "uid", "cn", "displayname", "ou", "givenname", "sn",
+                                  "telephonenumber", "labeleduri"}
+
+
+def test_signature_changes_with_photo_and_categories():
+    from custom_components.voip_stack.ha.contacts.projection import shared_set_signature
+
+    def signature(**fields):
+        return shared_set_signature(book_of([contact("src", "dad", "Dad", DAD, **fields)], src="all"), 8)
+
+    base = signature()
+    assert signature(photo=PHOTO) != base
+    assert signature(photo="b" * 40) not in (base, signature(photo=PHOTO))
+    assert signature(categories=frozenset({"family"})) != base
+    assert signature(categories=frozenset({"a", "b"})) == signature(categories=frozenset({"b", "a"}))
+    assert signature(remote_etag="changed") == base  # only what a phone sees counts
+
+
 async def test_ldap_hides_caller_id_only_and_hidden(make_server):
     from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE
 
@@ -400,6 +480,28 @@ async def test_record_cache_follows_the_contact_generation(make_server):
 
 
 # --- wiring ---------------------------------------------------------------------------------
+
+
+async def test_phone_services_publishes_photo_links_at_the_advertised_host(managed, tmp_path):
+    from homeassistant.components.http import ApiConfig
+
+    from custom_components.voip_stack.ha.contacts.photos import PhotoStore
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+
+    lab = managed
+    lab.hass.config.config_dir = str(tmp_path)
+    store = ContactStore(lab.hass, lab.entry.entry_id)
+    await store.async_load()
+    lab.runtime.contacts = store
+    lab.runtime.contact_photos = PhotoStore(lab.hass, lab.entry.entry_id)
+    lab.runtime.transport_config["advertise_host"] = "192.0.2.10"
+    lab.hass.config.api = ApiConfig("192.0.2.10", "0.0.0.0", 8123, False)
+    owner = await start(lab)
+    try:
+        assert lab.runtime.ldap_server.photo_uri(PHOTO) == (
+            f"http://192.0.2.10:8123/api/voip_stack/contact_photo/{store.photo_token()}/{PHOTO}.jpg")
+    finally:
+        await owner.async_close()
 
 
 async def test_phone_services_budget_only_managed_esp_accounts(managed):

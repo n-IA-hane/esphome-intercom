@@ -24,7 +24,7 @@ from ...core.task_runtime import create_deferred_task
 from ...core.utilities import ldap_codec as codec
 from ...core.utilities.ldap_dn import name_key, parse_name, parse_name_key
 from ...pbx.contacts.book import ContactBook, esp_contact_budget, ldap_contact_uid
-from ...pbx.contacts.model import MANUAL_SOURCE
+from ...pbx.contacts.model import MANUAL_SOURCE, valid_photo_id
 from ...pbx.contacts.numbers import dialable
 from ...pbx.plan.phone_directory import PhoneDirectory
 from ...pbx.plan.directory import DirectoryService
@@ -35,8 +35,8 @@ DEFAULT_BASE_DN = "ou=phonebook,dc=voip"
 _CATEGORIES = ("esphome", "sip_account", "browser", "contact", "automation", "group", "service")
 _ALIASES = {"commonname": "cn", "surname": "sn", "userid": "uid", "2.5.4.3": "cn", "2.5.4.20": "telephonenumber"}
 _KNOWN = {"objectclass", "uid", "cn", "sn", "givenname", "displayname", "telephonenumber", "mobile", "homephone",
-          "labeleduri", "ou", "description", "supportedldapversion", "namingcontexts", "supportedcontrol",
-          "supportedextension", "supportedsaslmechanisms"}
+          "labeleduri", "ou", "description", "businesscategory", "supportedldapversion", "namingcontexts",
+          "supportedcontrol", "supportedextension", "supportedsaslmechanisms"}
 _OPERATIONAL = {"supportedldapversion", "namingcontexts", "supportedcontrol", "supportedextension", "supportedsaslmechanisms"}
 _RESPONSES = {"modifyRequest": "modifyResponse", "addRequest": "addResponse", "delRequest": "delResponse",
               "modDNRequest": "modDNResponse", "compareRequest": "compareResponse", "extendedReq": "extendedResp"}
@@ -141,10 +141,13 @@ class LdapDirectoryServer:
                  authorize_callback=None, owner_callback=None, fault_callback=None,
                  contact_book: Callable[[], ContactBook | None] | None = None,
                  number_uri: Callable[[str], str] | None = None,
-                 esp_reserve_for: Callable[[object], int | None] | None = None) -> None:
+                 esp_reserve_for: Callable[[object], int | None] | None = None,
+                 photo_uri: Callable[[str], str] | None = None) -> None:
         self.directory = directory
         self.contact_book = contact_book
         self.number_uri = number_uri
+        # A contact photo's absolute URL, published as a second labeledURI value.
+        self.photo_uri = photo_uri
         self.esp_reserve_for = esp_reserve_for
         self.authenticate = authenticate_callback
         self.authorize = authorize_callback
@@ -327,8 +330,7 @@ class LdapDirectoryServer:
             if numbers:
                 attributes["telephonenumber"] = tuple(value.encode() for value in numbers)
             uri = sip_uri or (self.number_uri(number) if self.number_uri is not None else "")
-            if uri:
-                attributes["labeleduri"] = (uri.encode(),)
+            self._contact_extras(attributes, uri, contact.photo, contact.categories)
             dn = f"uid={uid},ou=contact,{self.base_dn}"
             try:
                 self._check_bounds(dn, attributes)
@@ -336,6 +338,19 @@ class LdapDirectoryServer:
                 _LOGGER.debug("Skipping a contact record over its byte budget")
                 continue
             yield dn, attributes, rank
+
+    def _contact_extras(self, attributes, uri, photo, categories):
+        """``labeledURI`` (the dial URI first, then the photo link) and ``businessCategory``.
+
+        Without a photo or categories the record is exactly what it was before.
+        """
+        link = self.photo_uri(photo) if photo and self.photo_uri is not None and valid_photo_id(photo) else ""
+        values = tuple(value.encode() for value in (uri, f"{link} photo" if link else "") if value)
+        if values:
+            attributes["labeleduri"] = values
+        names = sorted({text for item in categories or () if (text := str(item).strip())})
+        if names:
+            attributes["businesscategory"] = tuple(name.encode() for name in names)
 
     @staticmethod
     def _check_bounds(dn, attributes):
@@ -382,7 +397,12 @@ class LdapDirectoryServer:
         if numbers:
             attributes["telephonenumber"] = numbers
         uri = self.uri_for(entry) if self.uri_for is not None else entry.sip_uri
-        if uri:
+        metadata = entry.metadata or {}
+        if metadata.get("contact_source") == MANUAL_SOURCE:
+            photo = metadata.get("photo")
+            self._contact_extras(attributes, uri, photo if isinstance(photo, str) else "",
+                                 metadata.get("categories") or ())
+        elif uri:
             attributes["labeleduri"] = (uri.encode(),)
         dn = f"uid={escape_rdn(identity)},ou={kind},{self.base_dn}"
         self._check_bounds(dn, attributes)
