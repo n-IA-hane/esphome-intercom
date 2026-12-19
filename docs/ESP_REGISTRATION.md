@@ -58,9 +58,9 @@ call. An ambiguous match leaves the background color in place. If both
 sources are enabled, a picture supplied with the SIP call takes priority.
 
 When either source is included, **Receive caller images** starts on.
-Change it in **Options > VoIP** on
-the screen or under **Configuration** on the ESPHome device in Home
-Assistant. Both controls use the same setting. Turning it off cancels the
+Change it in **Options > VoIP** on the screen or under **Configuration**
+on the ESPHome device in Home Assistant. Both controls use the same
+setting. Turning it off cancels the
 download and removes the picture immediately. The phone remembers the
 setting after a restart.
 
@@ -88,7 +88,9 @@ substitutions:
 ```
 
 The origin restricts which links the phone can open. It does not rewrite
-them. Omit the path, login and token. HTTPS requires a trusted server
+them. Omit the path, login and token. For a SIP caller image, the phone
+also checks that the link points to a single VoIP Stack photo. LDAP links
+can use another path on the trusted server. HTTPS requires a trusted server
 certificate. The phone follows no redirects and sends no account credentials.
 Treat the full photo link as private.
 
