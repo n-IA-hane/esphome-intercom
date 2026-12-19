@@ -11,7 +11,13 @@ from ...pbx.call.media_capabilities import SourceMediaCapabilities
 class CallbackVideoOffer:
     direction: str
 
-    def formats(self, *, target_codec: str | None, enable_transcoding: bool) -> tuple[RtpVideoFormat, ...]:
+    def formats(
+        self,
+        *,
+        target_codec: str | None,
+        enable_transcoding: bool,
+        prefer_constrained_baseline: bool = False,
+    ) -> tuple[RtpVideoFormat, ...]:
         return tuple(replace(fmt, direction=self.direction)
                      for fmt in video_offer_formats_for_target_codec(target_codec))
 

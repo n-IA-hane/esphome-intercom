@@ -116,21 +116,3 @@ def test_h264_contact_keeps_distinct_payloads_for_each_subprofile(monkeypatch):
 def test_sip_account_video_offer_policy(monkeypatch, target, params, pts):
     _, formats = _render_invite(monkeypatch, target, **params)
     assert [v.payload_type for v in formats] == pts
-
-
-def test_multiple_h264_keeps_existing_plan():
-    from custom_components.voip_stack.core.media.bridge_video import (
-        prefer_constrained_baseline,
-    )
-
-    variants = tuple(
-        sdp.RtpVideoFormat(
-            payload_type=pt,
-            encoding="H264",
-            profile_level_id=profile,
-            packetization_mode=mode,
-            direction="sendonly",
-        )
-        for pt, profile, mode in [(123, "42801f", 1), (105, "42c01f", 1), (96, "42801f", 0)]
-    )
-    assert prefer_constrained_baseline(variants) == variants

@@ -40,6 +40,7 @@ class VideoOfferCapability(Protocol):
         *,
         target_codec: str | None,
         enable_transcoding: bool,
+        prefer_constrained_baseline: bool = False,
     ) -> tuple[RtpVideoFormat, ...]: ...
 
 

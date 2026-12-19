@@ -35,9 +35,7 @@ from ....pbx.plan.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
 from ...sip.trunk_access import call_external_call_denied, is_any_trunk_uri
 from ....core.sip import make_call_id, parse_sip_uri, sip_endpoints_equal
 from ...media.sip_bridge import prepare_pending_video_connection
-from ....core.media.bridge_video import (
-    RetainedVideoOffer, prefer_constrained_baseline, video_bridge_offer_formats,
-)
+from ....core.media.bridge_video import video_bridge_offer_formats
 from ....pbx.account.phone_endpoint import EndpointKind
 from ....drivers.sip.sip_client import SipCallClient
 
@@ -264,6 +262,12 @@ class EndpointDialer:
             sip_send_formats = list(rtp_audio_profile.send_formats)
             sip_recv_formats = list(rtp_audio_profile.recv_formats)
             target_video_codec = peer_video_codec(peer_target, member_entry)
+            target_kind = (
+                getattr(target_endpoint, "kind", None)
+                or getattr(peer_target, "endpoint_kind", None)
+                or getattr(getattr(member_entry, "reference", None), "endpoint_kind", None)
+            )
+            prefer_constrained_baseline = not policy.use_trunk_flow and target_kind == EndpointKind.SIP_ACCOUNT
             video_failure_reason = ""
             trunk = (
                 sip_trunk(self.hass, policy.trunk_id) if policy.trunk_id else sip_trunk(self.hass)
@@ -289,6 +293,7 @@ class EndpointDialer:
                     video_offer_formats = codec_policy.video_formats(
                         source_capabilities.video_offer.formats(
                             target_codec=target_video_codec,
+                            prefer_constrained_baseline=prefer_constrained_baseline,
                             enable_transcoding=bool(
                                 self.config.get(CONF_VIDEO_TRANSCODING, False)
                             ),
@@ -361,25 +366,8 @@ class EndpointDialer:
                         replace(invite.send_video_format, direction=video_offer_direction),
                         source_receive=replace(invite.recv_video_format, direction=video_offer_direction),
                         enable_transcoding=bool(self.config.get(CONF_VIDEO_TRANSCODING, False)),
-                        target_codec=target_video_codec)
-            if (
-                video_offer_formats
-                and self.config.get(CONF_VIDEO_TRANSCODING, False)
-                and not policy.use_trunk_flow
-                and (target_video_codec or "").upper() == "H264"
-            ):
-                target_kind = (
-                    getattr(target_endpoint, "kind", None)
-                    or getattr(peer_target, "endpoint_kind", None)
-                    or getattr(getattr(member_entry, "reference", None), "endpoint_kind", None)
-                )
-                sip_source = (
-                    isinstance(getattr(source_capabilities, "video_offer", None), RetainedVideoOffer)
-                    or (source_capabilities is None and invite is not None)
-                )
-                if sip_source and target_kind == EndpointKind.SIP_ACCOUNT:
-                    video_offer_formats = codec_policy.video_formats(
-                        prefer_constrained_baseline(video_offer_formats)
+                        target_codec=target_video_codec,
+                        prefer_constrained_baseline=prefer_constrained_baseline,
                     )
             # These RTP rows are the complete engine plan; the SIP writer
             # numbers them without expanding a second capability catalog.

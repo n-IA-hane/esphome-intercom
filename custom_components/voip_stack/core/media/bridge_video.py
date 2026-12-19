@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from .. import sdp
-from ..sdp_video import _h264_profile_level
 from .video_conversion import video_transcode_supported
 
 
@@ -30,6 +29,7 @@ class RetainedVideoOffer:
         *,
         target_codec: str | None,
         enable_transcoding: bool,
+        prefer_constrained_baseline: bool = False,
     ) -> tuple[sdp.RtpVideoFormat, ...]:
         """Use the common retained-source planner with both exact directions."""
         return video_bridge_offer_formats(
@@ -37,6 +37,7 @@ class RetainedVideoOffer:
             source_receive=replace(self.receive, direction=self.direction),
             enable_transcoding=enable_transcoding,
             target_codec=target_codec,
+            prefer_constrained_baseline=prefer_constrained_baseline,
         )
 
 
@@ -46,6 +47,7 @@ def video_bridge_offer_formats(
     source_receive: sdp.RtpVideoFormat | None = None,
     enable_transcoding: bool,
     target_codec: str | None = None,
+    prefer_constrained_baseline: bool = False,
 ) -> tuple[sdp.RtpVideoFormat, ...]:
     """Offer what the source can receive, with bounded transcoding fallbacks."""
 
@@ -69,13 +71,10 @@ def video_bridge_offer_formats(
     if normalized_target in {"H264", "JPEG"}:
         target_profile = "RTP/AVP"
         if normalized_target == source.encoding:
-            return (
-                replace(
-                    source,
-                    transport_profile=target_profile,
-                    rtcp_feedback=(),
-                ),
-            )
+            original = replace(source, transport_profile=target_profile, rtcp_feedback=())
+            if prefer_constrained_baseline and normalized_target == "H264":
+                return _h264_offer_formats(original)
+            return (original,)
         candidate = sdp.video_offer_formats_for_target_codec(normalized_target)[0]
         return (
             replace(
@@ -92,24 +91,16 @@ def video_bridge_offer_formats(
     )
 
 
-def prefer_constrained_baseline(
-    formats: tuple[sdp.RtpVideoFormat, ...],
-) -> tuple[sdp.RtpVideoFormat, ...]:
+def _h264_offer_formats(source: sdp.RtpVideoFormat) -> tuple[sdp.RtpVideoFormat, ...]:
     """Keep the original payload available to receivers that accept Baseline."""
-    if len(formats) != 1:
-        return formats
-    source = formats[0]
-    if (
-        source.encoding != "H264"
-        or source.direction != "sendonly"
-        or source.packetization_mode != 1
-        or source.transport_profile != "RTP/AVP"
-    ):
-        return formats
-    profile = _h264_profile_level(source.profile_level_id)
     candidate = sdp.CONSTRAINED_BASELINE_H264_FORMAT
-    if not profile or profile[0] != "baseline" or not video_transcode_supported(source, candidate):
-        return formats
+    if (
+        source.direction != "sendonly"
+        or source.packetization_mode != 1
+        or sdp.h264_subprofile(source.profile_level_id) != "baseline"
+        or not video_transcode_supported(source, candidate)
+    ):
+        return (source,)
 
     # Some receivers select the first mode-1 payload before checking the
     # subprofile. Give the converted stream its own PT ahead of the original.

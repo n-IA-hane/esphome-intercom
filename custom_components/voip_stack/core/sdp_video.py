@@ -475,6 +475,12 @@ def _h264_profile_level(profile_level_id: str) -> tuple[str, int] | None:
     return subprofile, 105 if level_1b else level_idc * 10
 
 
+def h264_subprofile(profile_level_id: str) -> str | None:
+    """Return the negotiated H.264 subprofile without its level."""
+    profile = _h264_profile_level(profile_level_id)
+    return profile[0] if profile else None
+
+
 def _h264_answer_level_for_offer(
     offered_profile_level_id: str,
     answered_profile_level_id: str,

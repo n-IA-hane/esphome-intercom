@@ -85,6 +85,7 @@ from .sdp_video import (
     constrained_video_direction as constrained_video_direction,
     directional_video_renegotiation_compatible as directional_video_renegotiation_compatible,
     h264_receiver_limits as h264_receiver_limits,
+    h264_subprofile as h264_subprofile,
     jpeg_image_plan as jpeg_image_plan,
     negotiate_h264 as negotiate_h264,
     negotiate_video as negotiate_video,
