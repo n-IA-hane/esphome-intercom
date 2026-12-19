@@ -111,6 +111,7 @@ class VoipStackRuntime:
     queues: EntryQueue | None = None
     contacts: ContactStore | None = None
     contact_photos: PhotoStore | None = None
+    media_pages: dict[str, Any] = field(default_factory=dict, repr=False)
     contact_sync: SourceSyncManager | None = None
     entry_address_book_signature: tuple[Any, ...] | None = field(default=None, repr=False)
 
@@ -139,6 +140,7 @@ class VoipStackRegistration:
     video_view: bool = False
     physical_phone_view: bool = False
     contact_photo_view: bool = False
+    live_announcement_view: bool = False
     assist_intents: bool = False
     phone_profiles: PhoneProfileCatalog | None = None
     route_trigger_filters: dict[object, dict] = field(default_factory=dict)

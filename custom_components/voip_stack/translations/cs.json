@@ -848,12 +848,14 @@
             "number": "Externí číslo",
             "sip_uri": "SIP adresa",
             "fallback_destination": "Cíl, pokud hovor není zpracován",
-            "timeout": "Čekat na automatizaci"
+            "timeout": "Čekat na automatizaci",
+            "media_player": "Přehrávač médií"
           },
           "data_description": {
             "extension": "Ponechte prázdné, pokud chcete kontakt vytáčet podle jeho jména v telefonním seznamu.",
             "fallback_destination": "Pokud žádná automatizace hovor nezpracuje, přesměruje se sem. Ponechte prázdné pro ukončení hovoru.",
-            "timeout": "Sekundy před spuštěním záložního cíle, pokud žádná automatizace nepřevezme kontrolu nad hovorem. Nejedná se o dobu vyzvánění telefonu."
+            "timeout": "Sekundy před spuštěním záložního cíle, pokud žádná automatizace nepřevezme kontrolu nad hovorem. Nejedná se o dobu vyzvánění telefonu.",
+            "media_player": "Vyberte přehrávač pro živé jednosměrné hlášení. Adresu SIP a číslo ponechte prázdné."
           },
           "sections": {
             "compatibility": {
@@ -1512,7 +1514,8 @@
     "contact_type": {
       "options": {
         "contact": "Číslo nebo SIP adresa",
-        "automation": "Automatizace"
+        "automation": "Automatizace",
+        "media": "Média"
       }
     },
     "dtmf_result": {
@@ -3765,6 +3768,10 @@
         "ring_group": {
           "name": "Vyzváněcí skupiny",
           "description": "Přidejte tento cíl do existujících vyzváněcích skupin. Seřazený seznam členů spravuje editor skupiny."
+        },
+        "media_player": {
+          "name": "Přehrávač médií",
+          "description": "Vyberte přehrávač pro živé jednosměrné hlášení. Adresu SIP a číslo ponechte prázdné."
         }
       },
       "sections": {
@@ -3785,7 +3792,7 @@
           "description": "Vyberte existující skupiny a zda má tento cíl vyzvánět při zahájení konference."
         },
         "media": {
-          "name": "Média",
+          "name": "Zvuk SIP",
           "description": "Ruční zvukové formáty a limity paketů. Pro automatické vyjednání ponechte prázdné."
         }
       }

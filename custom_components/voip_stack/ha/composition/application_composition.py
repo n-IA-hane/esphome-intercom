@@ -17,6 +17,7 @@ from dataclasses import replace
 
 
 from .assist_application import enter_assist_application
+from .media_application import enter_media_application
 from .conference import enter_conference_application
 from .automation_application import enter_automation_application
 from .parking import enter_parking_application
@@ -46,6 +47,7 @@ def compose_plan(hass, resolver, local_ip, *, applications=None, dial=None, ring
 
     entries = {
         "assist": partial(enter_assist_application, hass, local_ip=local_ip),
+        "media": partial(enter_media_application, hass, local_ip=local_ip),
         "conference": start_conference,
         "automation": partial(enter_automation_application, hass, local_ip=local_ip),
         "parking": partial(enter_parking_application, hass, local_ip=local_ip),

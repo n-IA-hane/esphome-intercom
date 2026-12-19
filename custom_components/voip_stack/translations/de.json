@@ -848,12 +848,14 @@
             "number": "Externe Rufnummer",
             "sip_uri": "SIP-Adresse",
             "fallback_destination": "Ziel bei fehlender Bearbeitung",
-            "timeout": "Auf eine Automation warten"
+            "timeout": "Auf eine Automation warten",
+            "media_player": "Medienspieler"
           },
           "data_description": {
             "extension": "Leer lassen, um den Kontakt über seinen Telefonbuchnamen anzurufen.",
             "fallback_destination": "Wenn keine Automation den Anruf bearbeitet, hierhin weiterleiten. Leer lassen, um den Anruf zu beenden.",
-            "timeout": "Sekunden bis zur Ersatzzielwahl, wenn keine Automation den Anruf übernimmt. Dies ist keine Klingeldauer."
+            "timeout": "Sekunden bis zur Ersatzzielwahl, wenn keine Automation den Anruf übernimmt. Dies ist keine Klingeldauer.",
+            "media_player": "Wähle den Medienspieler für eine Live-Durchsage. Lass SIP-Adresse und Rufnummer leer."
           },
           "sections": {
             "compatibility": {
@@ -1512,7 +1514,8 @@
     "contact_type": {
       "options": {
         "contact": "Rufnummer oder SIP-Adresse",
-        "automation": "Automation"
+        "automation": "Automation",
+        "media": "Medien"
       }
     },
     "dtmf_result": {
@@ -3765,6 +3768,10 @@
         "ring_group": {
           "name": "Rufgruppen",
           "description": "Dieses Ziel zu vorhandenen Rufgruppen hinzufügen. Die Reihenfolge der Mitglieder bleibt im Gruppeneditor verwaltet."
+        },
+        "media_player": {
+          "name": "Medienspieler",
+          "description": "Wähle den Medienspieler für eine Live-Durchsage. Lass SIP-Adresse und Rufnummer leer."
         }
       },
       "sections": {
@@ -3785,7 +3792,7 @@
           "description": "Vorhandene Gruppen wählen und festlegen, ob dieses Ziel beim Konferenzstart klingelt."
         },
         "media": {
-          "name": "Medien",
+          "name": "SIP-Audio",
           "description": "Manuelle Audioformate und Paketgrenzen. Für automatische Aushandlung leer lassen."
         }
       }

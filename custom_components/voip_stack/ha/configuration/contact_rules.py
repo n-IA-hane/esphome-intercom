@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
+from ...pbx.plan.directory import media_destination
 from ...pbx.plan.durations import validate_duration
 from ...pbx.plan.roster import RosterEntry
 from .config_validation import route_namespace_conflicts
@@ -126,6 +127,19 @@ def contact_from_data(data: Mapping[str, object]) -> RosterEntry:
     sip_uri = str(data.get("sip_uri") or "").strip()
     extension = str(data.get("extension") or "").strip()
     number = str(data.get("number") or "").strip()
+    kind = data.get("type") or metadata.get("virtual_endpoint") or "contact"
+    selected = str(data.get("media_player") or "").strip()
+    if selected and kind != "media":
+        raise ValueError("Select Media to choose a media player")
+    shortcuts = [v for v in (number, sip_uri) if v.casefold().startswith(("media.", "media_player.")) and "@" not in v]
+    if kind == "media" or shortcuts:
+        target = media_destination(selected or (shortcuts[0] if shortcuts else "") or str(metadata.get("media_target") or ""))
+        if (not target or not name or kind not in ("media", "contact") or address or data.get("port")
+                or sum(bool(v) for v in (selected, number, sip_uri)) > 1
+                or (extension and not extension.isdigit()) or profile != "auto" or audio != "auto"):
+            raise ValueError("Select one media player and an optional numeric extension")
+        metadata.update(virtual_endpoint="media", media_target=target)
+        sip_uri = number = ""
     raw_port = data.get("port") or 0
     if not isinstance(raw_port, (str, int, float)):
         raise ValueError("A contact port must be numeric")
@@ -153,7 +167,7 @@ def contact_from_data(data: Mapping[str, object]) -> RosterEntry:
         extension=extension,
         number=number,
         port=port,
-        ha_bridge=bool(data.get("ha_bridge", False) or metadata.get("virtual_endpoint") == "automation"),
+        ha_bridge=bool(data.get("ha_bridge", False) or metadata.get("virtual_endpoint") in ("media", "automation")),
         enabled=bool(data.get("enabled", True)),
         metadata=metadata,
     )

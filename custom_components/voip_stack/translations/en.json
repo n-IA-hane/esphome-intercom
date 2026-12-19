@@ -848,12 +848,14 @@
             "number": "External number",
             "sip_uri": "SIP address",
             "fallback_destination": "Destination if not handled",
-            "timeout": "Wait for an automation"
+            "timeout": "Wait for an automation",
+            "media_player": "Media player"
           },
           "data_description": {
             "extension": "Leave empty to dial the contact by its phonebook name.",
             "fallback_destination": "If no automation handles the call, forward here. Leave empty to end the call.",
-            "timeout": "Seconds before fallback if no automation takes control of the call. This is not a phone ringing duration."
+            "timeout": "Seconds before fallback if no automation takes control of the call. This is not a phone ringing duration.",
+            "media_player": "Choose the player for a live one-way announcement. Leave the SIP address and number blank."
           },
           "sections": {
             "compatibility": {
@@ -1512,7 +1514,8 @@
     "contact_type": {
       "options": {
         "contact": "Number or SIP address",
-        "automation": "Automation"
+        "automation": "Automation",
+        "media": "Media"
       }
     },
     "dtmf_result": {
@@ -3765,6 +3768,10 @@
         "ring_group": {
           "name": "Ring groups",
           "description": "Add this destination to existing ring groups. The group editor keeps the ordered member list."
+        },
+        "media_player": {
+          "name": "Media player",
+          "description": "Choose the player for a live one-way announcement. Leave the SIP address and number blank."
         }
       },
       "sections": {
@@ -3785,7 +3792,7 @@
           "description": "Choose existing groups and whether this destination rings when a conference starts."
         },
         "media": {
-          "name": "Media",
+          "name": "SIP audio",
           "description": "Manual audio formats and packet limits. Leave empty to negotiate automatically."
         }
       }

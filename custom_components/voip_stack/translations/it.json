@@ -848,12 +848,14 @@
             "number": "Numero esterno",
             "sip_uri": "Indirizzo SIP",
             "fallback_destination": "Destinazione se non gestita",
-            "timeout": "Attesa di un'automazione"
+            "timeout": "Attesa di un'automazione",
+            "media_player": "Lettore multimediale"
           },
           "data_description": {
             "extension": "Vuoto: il contatto si chiama per nome dalla rubrica.",
             "fallback_destination": "Se nessuna automazione gestisce la chiamata, viene inoltrata qui. Vuoto: chiudi la chiamata.",
-            "timeout": "Secondi di attesa prima del fallback se nessuna automazione prende in carico la chiamata. Non è la durata dello squillo di un telefono."
+            "timeout": "Secondi di attesa prima del fallback se nessuna automazione prende in carico la chiamata. Non è la durata dello squillo di un telefono.",
+            "media_player": "Scegli il lettore per un annuncio in diretta a una via. Lascia vuoti il numero e l’indirizzo SIP."
           },
           "sections": {
             "compatibility": {
@@ -1512,7 +1514,8 @@
     "contact_type": {
       "options": {
         "contact": "Numero o indirizzo SIP",
-        "automation": "Automazione"
+        "automation": "Automazione",
+        "media": "Media"
       }
     },
     "dtmf_result": {
@@ -3765,6 +3768,10 @@
         "ring_group": {
           "name": "Gruppi di squillo",
           "description": "Aggiungi questa destinazione ai gruppi di squillo esistenti. L'editor del gruppo conserva l'elenco ordinato dei membri."
+        },
+        "media_player": {
+          "name": "Lettore multimediale",
+          "description": "Scegli il lettore per un annuncio in diretta a una via. Lascia vuoti il numero e l’indirizzo SIP."
         }
       },
       "sections": {
@@ -3785,7 +3792,7 @@
           "description": "Scegli i gruppi esistenti e se questa destinazione deve squillare quando inizia una conferenza."
         },
         "media": {
-          "name": "Media",
+          "name": "Audio SIP",
           "description": "Formati audio e limiti dei pacchetti manuali. Lascia vuoto per la negoziazione automatica."
         }
       }

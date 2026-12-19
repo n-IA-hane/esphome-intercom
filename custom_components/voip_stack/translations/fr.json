@@ -848,12 +848,14 @@
             "number": "Numéro externe",
             "sip_uri": "Adresse SIP",
             "fallback_destination": "Destination si l'appel n'est pas pris en charge",
-            "timeout": "Attendre une automatisation"
+            "timeout": "Attendre une automatisation",
+            "media_player": "Lecteur multimédia"
           },
           "data_description": {
             "extension": "Laissez vide pour joindre le contact par son nom dans l'annuaire.",
             "fallback_destination": "Si aucune automatisation ne traite l'appel, renvoyez-le ici. Laissez vide pour terminer l'appel.",
-            "timeout": "Nombre de secondes avant le repli si aucune automatisation ne prend le contrôle de l'appel. Il ne s'agit pas d'une durée de sonnerie."
+            "timeout": "Nombre de secondes avant le repli si aucune automatisation ne prend le contrôle de l'appel. Il ne s'agit pas d'une durée de sonnerie.",
+            "media_player": "Choisissez le lecteur pour une annonce en direct à sens unique. Laissez le numéro et l’adresse SIP vides."
           },
           "sections": {
             "compatibility": {
@@ -1512,7 +1514,8 @@
     "contact_type": {
       "options": {
         "contact": "Numéro ou adresse SIP",
-        "automation": "Automatisation"
+        "automation": "Automatisation",
+        "media": "Média"
       }
     },
     "dtmf_result": {
@@ -3765,6 +3768,10 @@
         "ring_group": {
           "name": "Ring groups",
           "description": "Add this destination to existing ring groups. The group editor keeps the ordered member list."
+        },
+        "media_player": {
+          "name": "Lecteur multimédia",
+          "description": "Choisissez le lecteur pour une annonce en direct à sens unique. Laissez le numéro et l’adresse SIP vides."
         }
       },
       "sections": {
@@ -3785,7 +3792,7 @@
           "description": "Choose existing groups and whether this destination rings when a conference starts."
         },
         "media": {
-          "name": "Media",
+          "name": "Audio SIP",
           "description": "Manual audio formats and packet limits. Leave empty to negotiate automatically."
         }
       }

@@ -1014,6 +1014,13 @@ add_contact:
           options:
           - contact
           - automation
+          - media
+    media_player:
+      name: Media player
+      description: Choose the speaker for a Media contact. Leave the external number and SIP address empty.
+      selector:
+        entity:
+          domain: media_player
     name:
       name: Name
       description: Contact name. If ID is omitted, this is also used as the contact ID.
@@ -1166,7 +1173,7 @@ add_contact:
           selector:
             text: null
     media:
-      name: Media
+      name: SIP audio
       description: Manual audio formats and packet limits. Leave empty to negotiate automatically.
       collapsed: true
       fields:

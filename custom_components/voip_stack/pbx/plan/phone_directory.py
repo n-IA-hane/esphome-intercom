@@ -11,6 +11,7 @@ from dataclasses import replace
 import logging
 from typing import TYPE_CHECKING, overload
 
+from .directory import DirectoryService
 from .directory_aliases import contact_key_reference, directory_account_username
 from .roster import RosterEntry, RosterError, find_entry
 from ..account.identity import normalize_roster_key
@@ -87,6 +88,13 @@ class PhoneDirectory:
         contact = contact_key_reference(entry) is not None
         if values is None:
             first = entry.number if contact and not (entry.sip_uri or entry.address) else entry.extension
+            media = entry.service_identity(DirectoryService.MEDIA)
+            if media and admitted is not None and admitted.enabled and admitted.service == entry.service:
+                # A display name may contain spaces. Prefer the actual SIP user
+                # of the speaker when no short extension was assigned.
+                if not first and not self._matching_rows(normalize_roster_key(media)):
+                    yield media
+                    return
             values = (first, entry.display_name)
         for value in dict.fromkeys(filter(None, values)):
             try:

@@ -11,7 +11,7 @@ import re
 
 from ..call.causes import TerminalReason
 
-from .directory import DirectoryService
+from .directory import DirectoryService, ServiceDestination, media_destination
 from .routing import RouteAction, RouteReason, TargetClass, CallContext, RouteDecision
 from ...core.sip_contacts import explicit_sip_target as to_sip_uri, local_directory_uri
 from .roster import RosterEntry, RosterError, duplicate_numeric_extensions, entry_matches_extension, find_entry
@@ -130,6 +130,9 @@ def resolve_ha_router(target: str, entries: list[RosterEntry], *, trunk_ready: b
                              reason=RouteReason.AMBIGUOUS_EXTENSION, source="phonebook")
     if entry is not None:
         return _route_ha_entry(entry, target, trunk_ready=trunk_ready)
+    if media := media_destination(target):
+        entry = RosterEntry(media, service=ServiceDestination(DirectoryService.MEDIA, media))
+        return RouteDecision(RouteAction.MEDIA, target=media, entry=entry, reason=RouteReason.EXPLICIT_ROUTE)
     if looks_public_number(target):
         if trunk_ready:
             return RouteDecision(RouteAction.TRUNK, target=target, source="trunk")
@@ -163,6 +166,7 @@ def _route_ha_entry(entry: RosterEntry, target: str, *, trunk_ready: bool) -> Ro
         action = {
             DirectoryService.QUEUE: RouteAction.QUEUE,
             DirectoryService.PAGING: RouteAction.PAGING,
+            DirectoryService.MEDIA: RouteAction.MEDIA,
             DirectoryService.AUTOMATION: RouteAction.AUTOMATION,
             DirectoryService.ASSIST: RouteAction.ASSIST,
         }[entry.service.kind]

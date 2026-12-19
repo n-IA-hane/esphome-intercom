@@ -65,13 +65,14 @@ class RouteAction(StrEnum):
     QUEUE = "queue"
     QUEUE_AGENT = "queue_agent"
     PAGING = "paging"
+    MEDIA = "media"
     REJECT = "reject"
     BUSY = "busy"
 
     @property
     def is_local_application(self) -> bool:
         """PBX applications are destinations regardless of the calling transport."""
-        return self in {self.ASSIST, self.AUTOMATION, self.VOICEMAIL, self.PARKING, self.QUEUE, self.QUEUE_AGENT, self.PAGING}
+        return self in {self.ASSIST, self.AUTOMATION, self.VOICEMAIL, self.PARKING, self.QUEUE, self.QUEUE_AGENT, self.PAGING, self.MEDIA}
 
 
 class RouteReason(StrEnum):

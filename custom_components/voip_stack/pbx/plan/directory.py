@@ -12,6 +12,7 @@ from ...core.legacy_identifiers import LEGACY_ACCOUNT_CARD_MODE
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+import re
 
 from ...core.sip_contacts import DirectorySipMode
 
@@ -42,11 +43,22 @@ class MailboxDestination:
         return {"mailbox_mode": self.mode.value, "mailbox_endpoint_id": self.endpoint_id}
 
 
+def media_destination(value: str) -> str:
+    """A local announcement address contains exactly one media player object id."""
+    prefix, _, object_id = value.strip().casefold().partition(".")
+    if prefix not in ("media", "media_player") or len(object_id) > 242:
+        return ""
+    if not re.fullmatch(r"[a-z0-9]+(?:_[a-z0-9]+)*", object_id):
+        return ""
+    return f"media.{object_id}"
+
+
 class DirectoryService(StrEnum):
     QUEUE = "queue"
     PAGING = "paging"
     AUTOMATION = "automation"
     ASSIST = "assist_pipeline"
+    MEDIA = "media"
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +78,10 @@ class ServiceDestination:
             public_id = str(record.get("queue_id") or "")
         elif service is DirectoryService.PAGING:
             public_id = str(record.get("paging_group_id") or "")
+        elif service is DirectoryService.MEDIA:
+            public_id = media_destination(str(record.get("media_target") or ""))
+            if not public_id:
+                raise ValueError("A media contact needs a media player")
         return cls(service, public_id)
 
     def projection(self) -> dict[str, str]:
@@ -75,6 +91,8 @@ class ServiceDestination:
             fields["queue_id"] = self.identity
         elif self.kind is DirectoryService.PAGING:
             fields["paging_group_id"] = self.identity
+        elif self.kind is DirectoryService.MEDIA:
+            fields["media_target"] = self.identity
         return fields
 
 

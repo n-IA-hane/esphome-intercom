@@ -494,7 +494,8 @@ def _register_contact_services(hass: HomeAssistant, handler_for: ActionHandlerFa
     phonebook_add_schema = vol.Schema(
         {
             vol.Required("name"): SHORT_TEXT,
-            vol.Optional("type", default="contact"): vol.In(["contact", "automation"]),
+            vol.Optional("type", default="contact"): vol.In(["contact", "automation", "media"]),
+            vol.Optional("media_player"): cv.entity_id,
             vol.Optional("fallback_destination", default=""): URI_TEXT,
             vol.Optional("timeout"): _duration("automation_timeout"),
             vol.Optional("id", default=""): SHORT_TEXT,

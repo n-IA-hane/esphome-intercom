@@ -633,6 +633,31 @@ those entity IDs, see [the migration steps](BREAKING_CHANGES.md#administrative-a
 
 ### `voip_stack.add_contact`
 
+To put a speaker in the directory, select **Media** as the contact type.
+Choose an existing Home Assistant player and give it a name. The extension
+is optional.
+
+```yaml
+action: voip_stack.add_contact
+data:
+  type: media
+  name: Nest cucina
+  media_player: media_player.nest_cucina
+  extension: "613"
+```
+
+A verified internal caller can now dial `613` or choose **Nest cucina**.
+You can also dial `media.nest_cucina` directly without adding a contact.
+VoIP Stack never adds players automatically or creates phone devices for them.
+
+The speaker plays the caller's voice until hangup or the announcement time
+limit. It needs to be able to open Home Assistant's signed URL and play a live
+audio stream. The call connects when a reader opens that stream. Playback may
+start a little later while the device buffers audio. The player's microphone
+is never used. Home Assistant asks players with native announcement support to
+handle music interruption and resumption. Other players return busy during
+playback or pause. Calls arriving through trunks cannot page a speaker.
+
 Ordinary SIP contacts also accept `sip_profile` (`auto` or `dahua`) and
 `dahua_audio` (`auto`, `standard`, `pcm` or `symmetric`). The same choices appear in the
 contact editor. Explicit audio choices require the Dahua profile. They do not

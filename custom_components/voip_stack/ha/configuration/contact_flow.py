@@ -8,7 +8,7 @@
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigSubentryFlow
-from homeassistant.helpers.selector import SelectSelector, TextSelector, NumberSelector
+from homeassistant.helpers.selector import EntitySelector, SelectSelector, TextSelector, NumberSelector
 
 from .config_validation import entry_route_mappings
 from .contact_rules import ContactProfileError, contact_from_data, validate_contact_namespace
@@ -34,7 +34,7 @@ class ContactSubentryFlowHandler(ConfigSubentryFlow):
                 {
                     vol.Required("type", default="contact"): SelectSelector(
                         {
-                            "options": ["contact", "automation"],
+                            "options": ["contact", "automation", "media"],
                             "mode": "dropdown",
                             "translation_key": "contact_type",
                         }
@@ -45,18 +45,15 @@ class ContactSubentryFlowHandler(ConfigSubentryFlow):
 
     async def async_step_reconfigure(self, user_input=None):
         self._current = self._get_reconfigure_subentry()
-        self._kind = (
-            "automation"
-            if self._current.data.get("metadata", {}).get("virtual_endpoint")
-            == "automation"
-            else "contact"
-        )
+        self._kind = self._current.data.get("metadata", {}).get("virtual_endpoint", "contact")
         return await self.async_step_contact(user_input)
 
     async def async_step_contact(self, user_input=None):
         from .group_flow import destination_options
         previous = dict(self._current.data) if self._current is not None else {}
         values = {**previous, **previous.get("metadata", {})}
+        if self._kind == "media" and (target := values.get("media_target")):
+            values["media_player"] = target.replace("media.", "media_player.", 1)
         if self._kind == "automation":
             values["timeout"] = (
                 values["automation_timeout"] if "automation_timeout" in values
@@ -73,7 +70,7 @@ class ContactSubentryFlowHandler(ConfigSubentryFlow):
                 validate_contact_namespace([contact], existing=entry_route_mappings(
                     entry, entry.data, exclude_contact_id=previous.get("id"),
                 ))
-                if self._kind == "contact" and not (
+                if self._kind == "contact" and contact.service is None and not (
                     contact.number or contact.sip_uri or contact.address
                 ):
                     raise ValueError("A contact requires a number or SIP address")
@@ -122,6 +119,9 @@ class ContactSubentryFlowHandler(ConfigSubentryFlow):
                     ),
                 }
             )
+        elif self._kind == "media":
+            default = {"default": values["media_player"]} if values.get("media_player") else {}
+            schema[vol.Required("media_player", **default)] = EntitySelector({"domain": "media_player"})
         else:
             schema.update(
                 {

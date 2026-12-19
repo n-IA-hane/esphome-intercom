@@ -848,12 +848,14 @@
             "number": "Número externo",
             "sip_uri": "Endereço SIP",
             "fallback_destination": "Destino se não houver atendimento",
-            "timeout": "Aguardar uma automação"
+            "timeout": "Aguardar uma automação",
+            "media_player": "Reprodutor de mídia"
           },
           "data_description": {
             "extension": "Deixe vazio para chamar o contato pelo nome na agenda.",
             "fallback_destination": "Se nenhuma automação tratar a chamada, encaminhar para este destino. Deixe vazio para encerrar a chamada.",
-            "timeout": "Segundos até o destino alternativo se nenhuma automação assumir a chamada. Não é a duração do toque do telefone."
+            "timeout": "Segundos até o destino alternativo se nenhuma automação assumir a chamada. Não é a duração do toque do telefone.",
+            "media_player": "Escolha o reprodutor para um anúncio ao vivo de uma via. Deixe o número e o endereço SIP em branco."
           },
           "sections": {
             "compatibility": {
@@ -1512,7 +1514,8 @@
     "contact_type": {
       "options": {
         "contact": "Número ou endereço SIP",
-        "automation": "Automação"
+        "automation": "Automação",
+        "media": "Mídia"
       }
     },
     "dtmf_result": {
@@ -3765,6 +3768,10 @@
         "ring_group": {
           "name": "Grupos de toque",
           "description": "Adicione este destino aos grupos de toque existentes. O editor do grupo mantém a lista ordenada de membros."
+        },
+        "media_player": {
+          "name": "Reprodutor de mídia",
+          "description": "Escolha o reprodutor para um anúncio ao vivo de uma via. Deixe o número e o endereço SIP em branco."
         }
       },
       "sections": {
@@ -3785,7 +3792,7 @@
           "description": "Escolha grupos existentes e se este destino deve tocar quando uma conferência começar."
         },
         "media": {
-          "name": "Mídia",
+          "name": "Áudio SIP",
           "description": "Formatos de áudio e limites de pacotes manuais. Deixe vazio para negociar automaticamente."
         }
       }

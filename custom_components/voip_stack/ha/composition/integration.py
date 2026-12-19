@@ -98,6 +98,8 @@ async def _async_setup_shared(hass: HomeAssistant, config: dict | None = None) -
     from ..web.audio_ws_view import async_register_audio_ws_view
 
     async_register_audio_ws_view(hass)
+    from ..media.live_announcement import async_register_live_announcement_view
+    async_register_live_announcement_view(hass)
     if _get_transport_config(hass).get(CONF_SIP_VIDEO, False):
         from ..web.video_ws_view import async_register_video_ws_view
 
