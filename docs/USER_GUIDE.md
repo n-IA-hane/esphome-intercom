@@ -166,6 +166,22 @@ and select Kitchen on the tablet card. Call **101** from Office. Answer on
 the tablet and the desk phone stops ringing. To move the conversation to the
 desk phone later, [park it and dial its slot](#parking-and-picking-up-calls).
 
+#### Assign a person to a SIP account
+
+In **VoIP Stack > SIP accounts**, create or edit an account, choose
+**Assigned person** and save. You can assign a Home Assistant person
+without a photo or leave the field empty for a shared room phone.
+Clear the field and save to remove the assignment.
+
+<img src="images/sip-account-assigned-person.png" width="394" alt="Kitchen extension 203 is assigned to Raven and uses Kitchen ESP as a physical phone">
+
+If you rename the person entity, the account follows the new entity ID.
+Deleting the person clears the assignment and leaves the account in place.
+
+An available local picture can appear in the directory and on supported
+caller displays. Assigning a person grants no access and leaves call routes
+unchanged. Choose **Companion phones** separately to ring those devices.
+
 ### Account availability and closed browsers
 
 A phone marked available has a route for incoming calls. It may still be
@@ -249,6 +265,32 @@ before relying on it away from home.
 The ESPHome device has the hardware controls. The VoIP Stack account has the
 extension, groups and call rules. See [ESP registration](ESP_REGISTRATION.md)
 for additional lines or [classic PBX setup](CLASSIC_PBX.md) for a separate PBX.
+
+#### Move an ESPHome phone to another SIP account
+
+Suppose your browser already uses **Kitchen** and you want your ESPHome phone
+to ring with it. Leave the ESPHome device in Home Assistant.
+
+1. In **Settings > Devices & services > VoIP Stack**, open the settings
+   for the account created automatically for the ESP. Under **Physical phones**,
+   use the bin on the **(ESPHome)** row, then choose **Submit**. The account
+   and its other clients stay in place. If you already deleted that account,
+   start at step 2.
+
+   <img src="images/esp-phone-linked.png" width="420" alt="The bin beside Kitchen ESP removes the phone from this account">
+
+2. Open **Kitchen** or create a SIP account. Choose **Physical phones > Add**,
+   select **Kitchen ESP (ESPHome)**, then choose **Add** and **Submit**.
+   If you also need to change an existing SIP username, save that change separately.
+
+   <img src="images/esp-phone-picker.png" width="420" alt="Choosing Kitchen ESP for the new account">
+
+3. VoIP Stack sends the account settings to the ESP. Call the Kitchen
+   extension from another phone and check that both devices ring.
+
+The ESP uses its existing managed line. VoIP Stack will not recreate a
+deleted automatic account. See [managed ESPHome registration](ESP_REGISTRATION.md#choose-a-sip-account)
+if the phone is missing from the list.
 
 ### Register a SIP client or IP phone
 
@@ -345,8 +387,8 @@ Otherwise, the PBX leaves music playing and returns a busy signal.
 
 <img src="images/phone-cards/phonebook.png" width="360" alt="Shared contacts including room phones and a door station">
 
-To show the caller on an ESP with a call screen, select **Photo from person**
-on the **calling SIP account**. The receiving phone needs `caller_images` in
+To show the caller on an ESP with a call screen, choose an **Assigned person**
+with a local picture on the **calling SIP account**. The receiving phone needs `caller_images` in
 its YAML feature list, included in our LVGL phone profiles. **Receive caller images**
 is on by default. Switch it off in Home Assistant or the phone's **Options > VoIP**
 to return to the plain call screen. The phone remembers the choice.
@@ -982,7 +1024,7 @@ In the Home Assistant automation editor, choose **Add action** and search for **
 | --- | --- | --- |
 | Set do not disturb | `voip_stack.set_dnd` | Turn Do Not Disturb on or off for a SIP account. |
 | Set auto answer | `voip_stack.set_auto_answer` | Choose whether running browser clients answer automatically for this account. |
-| Configure account settings | `voip_stack.set_account_settings` | Save account preferences such as the extension, group membership and automatic answering. |
+| Configure account settings | `voip_stack.set_account_settings` | Save the assigned person, extension, group membership or automatic answering preference. |
 | Configure phone routing | `voip_stack.set_phone_settings` | Set the outgoing trunk and routing rules for future calls. Leave fields out to keep their current values. |
 | Set external call access | `voip_stack.set_external_call_access` | Allow or block new outgoing trunk calls for a phone, including forwards and transfers. Incoming, internal and ongoing calls stay available. |
 
@@ -1011,9 +1053,15 @@ In the Home Assistant automation editor, choose **Add action** and search for **
 
 ### Manage local SIP accounts
 
+In `voip_stack.create_account` and `voip_stack.set_account_settings`, use
+`person: person.raven` to [assign a person](#assign-a-person-to-a-sip-account)
+or `person: ""` to clear the assignment. Omit `person` to keep the current
+value, including when replacing an account. The administrator responses to
+`create_account` and `list_accounts` include `person` only when assigned.
+
 | Action | YAML ID | What it does |
 | --- | --- | --- |
-| List SIP Endpoint Accounts | `voip_stack.list_accounts` | Review accounts, external call permissions and number exceptions as an administrator. Passwords stay hidden. |
+| List SIP Endpoint Accounts | `voip_stack.list_accounts` | Review accounts, assigned people, external call permissions and number exceptions as an administrator. Passwords stay hidden. |
 | Create SIP Account | `voip_stack.create_account` | Create or replace a local account for a SIP phone that registers with Home Assistant. |
 | Enable SIP Endpoint Account | `voip_stack.enable_account` | Allow the account to register again. |
 | Disable SIP Endpoint Account | `voip_stack.disable_account` | Block registration and clear the current registration. The account stays saved. |

@@ -1,0 +1,251 @@
+"""The native person assignment belongs to the SIP account and stays private."""
+
+import json
+
+from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER
+from homeassistant.core import Context
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
+from homeassistant.helpers.service import async_get_all_descriptions
+from homeassistant.helpers.translation import async_get_translations
+import pytest
+import voluptuous as vol
+
+from custom_components.voip_stack.drivers.sip.sip_registrar import dump_account
+from custom_components.voip_stack.ha.composition.native_services import register_native_services
+from custom_components.voip_stack.ha.configuration.account_records import sip_account_subentries
+from custom_components.voip_stack.ha.configuration.store import sip_accounts
+from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
+from .support.ha_frontend import prepare_frontend_dependency
+from .test_managed_phones_ha import (
+    custom_integration_path as custom_integration_path,
+    phone_lab as phone_lab,
+)
+
+pytestmark = pytest.mark.ha
+
+
+@pytest.fixture
+async def people(phone_lab, hass_admin_user):
+    lab = phone_lab
+    lab.hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(lab.hass)
+    await register_native_services(lab.hass)
+    lab.admin = Context(user_id=hass_admin_user.id)
+    lab.hass.states.async_set("person.raven", "home")
+    lab.hass.states.async_set("person.ember", "not_home", {"user_id": "private-user", "friendly_name": "Private Name"})
+    return lab
+
+
+async def action(lab, service, *, context=None, **data):
+    return await lab.hass.services.async_call("voip_stack", service, data, blocking=True,
+        context=context or lab.admin, return_response=service in {"create_account", "list_accounts"})
+
+
+async def create(lab, **settings):
+    return await action(lab, "create_account", username="desk", display_name="Desk",
+        extension="208", password="fixture-only-password", **settings)
+
+
+def account_device(lab):
+    registry = lab.runtime.endpoints
+    return async_ensure_endpoint_device(lab.hass, lab.entry, registry.require("desk"), registry).id
+
+
+async def editor(lab, row=None):
+    context = ({"source": SOURCE_RECONFIGURE, "subentry_id": row.subentry_id}
+               if row else {"source": SOURCE_USER})
+    return await lab.hass.config_entries.subentries.async_init((lab.entry.entry_id, "phone"), context=context)
+
+
+async def test_admin_create_replace_list_set_and_clear_one_native_assignment(people):
+    lab = people
+    created = await create(lab, person="person.raven")
+    assert created == {"username": "desk", "display_name": "Desk", "password_generated": False,
+                       "person": "person.raven"}
+    row, = sip_account_subentries(lab.entry)
+    assert row.data["person"] == "person.raven"
+    assert (await create(lab, replace=True)) == created
+    device_id = account_device(lab)
+    await action(lab, "set_account_settings", device_id=device_id, auto_answer=True)
+    assert row.data["person"] == "person.raven" and row.data["auto_answer"] is True
+    await action(lab, "set_account_settings", device_id=device_id, person="person.ember")
+    listed = await action(lab, "list_accounts")
+    assert listed["accounts"][0]["person"] == row.data["person"] == "person.ember"
+    assert "password" not in listed["accounts"][0]
+    assert (await create(lab, replace=True))["person"] == "person.ember"
+    assert row.data["auto_answer"] is True
+    for private in ("user_id", "private-user", "Private Name"):
+        assert private not in json.dumps(listed)
+    assert not row.data.get("companion_receivers") and not row.data.get("ha_bindings")
+    await action(lab, "set_account_settings", device_id=device_id, person="")
+    assert "person" not in row.data
+    assert "person" not in (await action(lab, "list_accounts"))["accounts"][0]
+    assert (await create(lab, replace=True, person="person.ember"))["person"] == "person.ember"
+    assert "person" not in await create(lab, replace=True, person="")
+    assert "person" not in row.data
+    assert sip_account_subentries(lab.entry) == [row]
+
+
+async def test_assignment_does_not_change_routing_or_publish_person_ids(people):
+    lab = people
+    assert "person" not in await create(lab)
+    row, = sip_account_subentries(lab.entry)
+    device_id = account_device(lab)
+    before = dict(row.data)
+    accounts = sip_accounts(lab.hass)
+    directory = await async_refresh_directory(lab.hass, peers=[])
+    assert any(item.reference.endpoint_id == "desk" for item in directory)
+    await action(lab, "set_account_settings", device_id=device_id, person="person.ember")
+    assert dict(row.data) == {**before, "person": "person.ember"}
+    assert sip_accounts(lab.hass) == accounts
+    assert "person" not in dump_account(lab.registrar.accounts["desk"])
+    after = await async_refresh_directory(lab.hass, peers=[])
+    assert after == directory
+    public = repr((after, _account_state(lab.hass, "desk")))
+    for private in ("person.ember", "private-user", "Private Name"):
+        assert private not in public
+    await action(lab, "set_account_settings", device_id=device_id, person=None)
+    assert dict(row.data) == before
+
+
+async def test_other_account_actions_keep_each_person_on_the_original_account(people):
+    lab = people
+    await create(lab, person="person.raven")
+    await action(lab, "create_account", username="hall", person="person.ember")
+    await action(lab, "disable_account", username="hall")
+    await action(lab, "enable_account", username="hall")
+    await action(lab, "remove_account", username="desk")
+    listed, = (await action(lab, "list_accounts"))["accounts"]
+    assert listed["username"] == "hall" and listed["person"] == "person.ember"
+    assert "person" not in await create(lab)
+
+
+@pytest.mark.parametrize("bad", ["person.missing", "sensor.kitchen", "private-user", ["person.raven"]])
+async def test_invalid_assignment_cannot_modify_the_account(people, bad):
+    lab = people
+    await create(lab, person="person.raven")
+    row, = sip_account_subentries(lab.entry)
+    before = row.as_dict()
+    with pytest.raises((ServiceValidationError, vol.Invalid)) as error:
+        await action(lab, "set_account_settings", device_id=account_device(lab), person=bad, extension="209")
+    if bad == "person.missing":
+        assert error.value.translation_key == "invalid_account_person"
+    with pytest.raises((ServiceValidationError, vol.Invalid)):
+        await create(lab, replace=True, person=bad)
+    assert row.as_dict() == before
+
+
+async def test_stale_native_editor_cannot_restore_an_old_assignment(people):
+    lab = people
+    await create(lab, person="person.raven")
+    row, = sip_account_subentries(lab.entry)
+    form = await editor(lab, row)
+    values = form["data_schema"]({"person": "person.raven"})
+    await action(lab, "set_account_settings", device_id=account_device(lab), person="person.ember")
+    result = await lab.hass.config_entries.subentries.async_configure(
+        form["flow_id"], {**values, "extension": "209"})
+    assert result["reason"] == "reconfigure_successful"
+    assert row.data["person"] == "person.ember" and row.data["extension"] == "209"
+
+
+async def test_person_updated_during_desk_phone_catalog_lookup_is_preserved(people, monkeypatch):
+    from custom_components.voip_stack.ha.configuration import physical_phone_validation
+
+    lab = people
+    await create(lab, person="person.raven")
+    row, = sip_account_subentries(lab.entry)
+    form = await editor(lab, row)
+    original = physical_phone_validation.async_prepare_account_bindings
+
+    async def concurrent_edit(*args, **kwargs):
+        prepared = await original(*args, **kwargs)
+        await action(lab, "set_account_settings", device_id=account_device(lab), person="person.ember")
+        return prepared
+
+    monkeypatch.setattr(physical_phone_validation, "async_prepare_account_bindings", concurrent_edit)
+    result = await lab.hass.config_entries.subentries.async_configure(
+        form["flow_id"], form["data_schema"]({"person": "person.raven", "extension": "209"}))
+    assert result["reason"] == "reconfigure_successful"
+    assert row.data["person"] == "person.ember" and row.data["extension"] == "209"
+
+
+async def test_native_editor_rejects_missing_people_and_preserves_a_known_offline_person(people):
+    lab = people
+    form = await editor(lab)
+    manager = lab.hass.config_entries.subentries
+    data = {"name": "Desk", "username": "desk", "password": "fixture-only-password"}
+    failed = await manager.async_configure(form["flow_id"], {**data, "person": "person.missing"})
+    assert failed["errors"]["person"] == "invalid_account_person"
+    assert not sip_account_subentries(lab.entry)
+    created = await manager.async_configure(form["flow_id"], {**data, "person": "person.raven"})
+    assert created["type"] == "create_entry"
+    row, = sip_account_subentries(lab.entry)
+    lab.hass.states.async_remove("person.raven")
+    form = await editor(lab, row)
+    result = await manager.async_configure(form["flow_id"], {**data, "person": "person.raven", "extension": "208"})
+    assert result["reason"] == "reconfigure_successful"
+    assert row.data["person"] == "person.raven"
+    assert (await create(lab, replace=True))["person"] == "person.raven"
+    form = await editor(lab, row)
+    result = await manager.async_configure(form["flow_id"], data)
+    assert result["reason"] == "reconfigure_successful" and "person" not in row.data
+
+
+async def test_only_administrators_can_read_or_change_a_person_assignment(people):
+    lab = people
+    await create(lab, person="person.raven")
+    user = await lab.hass.auth.async_create_user("Caller")
+    for name, data in (("list_accounts", {}), ("create_account", {"username": "other", "person": "person.ember"}),
+                       ("set_account_settings", {"device_id": account_device(lab), "person": "person.ember"})):
+        with pytest.raises(Unauthorized):
+            await action(lab, name, context=Context(user_id=user.id), **data)
+    row, = sip_account_subentries(lab.entry)
+    assert row.data["person"] == "person.raven"
+
+
+async def test_native_action_and_form_labels_match_in_every_supported_language(people):
+    lab = people
+    actions = (await async_get_all_descriptions(lab.hass))["voip_stack"]
+    for service in ("create_account", "set_account_settings"):
+        field = actions[service]["fields"]["person"]
+        assert not field["required"] and "person" in field["selector"]["entity"]["domain"]
+    assert not actions["list_accounts"]["fields"]
+    for language in ("ar", "cs", "de", "en", "fr", "it", "pt-BR"):
+        forms = await async_get_translations(lab.hass, language, "config_subentries", ["voip_stack"])
+        services = await async_get_translations(lab.hass, language, "services", ["voip_stack"])
+        prefix = "component.voip_stack.config_subentries.phone.step.sip_account."
+        label = forms[prefix + "data.person"]
+        assert "Companion" in forms[prefix + "data_description.person"]
+        for service in ("create_account", "set_account_settings"):
+            assert services[f"component.voip_stack.services.{service}.fields.person.name"] == label
+        if language == "it":
+            assert label == "Persona assegnata"
+
+
+async def test_person_assignment_follows_registry_rename_and_clears_on_permanent_removal(people):
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.voip_stack.ha.composition.phonebook import entry_phonebook
+
+    lab = people
+    registry = er.async_get(lab.hass)
+    person = registry.async_get_or_create("person", "person", "member", suggested_object_id="member")
+    await create(lab, person=person.entity_id)
+    row, = sip_account_subentries(lab.entry)
+    saved = {k: v for k, v in row.data.items() if k != "person"}
+    book = entry_phonebook(lab.hass, lab.runtime)
+    await book.async_start()
+    try:
+        renamed = registry.async_update_entity(person.entity_id, new_entity_id="person.home_member")
+        await lab.hass.async_block_till_done()
+        assert row.data["person"] == renamed.entity_id
+        lab.hass.states.async_set(renamed.entity_id, "unavailable")
+        await lab.hass.async_block_till_done()
+        assert row.data["person"] == renamed.entity_id
+        registry.async_remove(renamed.entity_id)
+        await lab.hass.async_block_till_done()
+        assert row.data == saved
+    finally:
+        await book.async_close()

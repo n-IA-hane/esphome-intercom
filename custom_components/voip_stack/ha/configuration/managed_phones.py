@@ -86,6 +86,13 @@ class ManagedPhone:
         return record
 
 
+def without_managed_hardware(data):
+    """Detach the transport while keeping account-owned policy and credentials."""
+    fields = {"device_id", "origin_entry_id", "mac", "route_id", "api_host", "active",
+              "membership_pending", "membership_observed", "managed_esphome", "managed_exclusive"}
+    return {key: value for key, value in data.items() if key not in fields}
+
+
 def managed_account_subentries(entry):
     """Index native SIP accounts whose physical owner is an ESPHome device."""
     return {device_id: row for row in getattr(entry, "subentries", {}).values()
@@ -170,6 +177,10 @@ def save_managed_account(hass, entry, phone, *, username_source=None, row=_UNSET
     # to distinguish that choice from first discovery and purge the original endpoint.
     receipts = entry.data.get(CONF_ESPHOME_ENROLLMENTS, {})
     receipt = {"origin_entry_id": phone.origin_entry_id, "endpoint_id": phone.endpoint_id}
+    old = receipts.get(phone.device_id)
+    if old and old.get("origin_entry_id") == phone.origin_entry_id and (
+            "endpoint_id" not in old or old.get("select_ha")):
+        receipt["select_ha"] = True
     if receipts.get(phone.device_id) != receipt:
         hass.config_entries.async_update_entry(entry, data={**entry.data,
             CONF_ESPHOME_ENROLLMENTS: {**receipts, phone.device_id: receipt}})

@@ -51,6 +51,7 @@ from ...pbx.account.membership import normalize_phone_queues
 from .account_records import (
     CONF_PHONE_ENDPOINT_ID, PHONE_SUBENTRY_TYPE, PhoneIdentityConflict, PhoneRouteConflict,
     phone_endpoint_id, phone_subentries, phone_subentry_data, phone_subentry_storage_data, phone_subentry_by_endpoint_id,
+    validate_account_person,
 )
 CONF_PHONE_KIND = "kind"
 CONF_PHONE_NAME = "name"
@@ -717,6 +718,7 @@ def sip_account_dicts_from_subentries(entry: ConfigEntry) -> list[dict[str, Any]
             {
                 "username": data.get(CONF_PHONE_USERNAME, ""),
                 "display_name": data.get(CONF_PHONE_NAME, subentry.title),
+                **({"person": data["person"]} if data.get("person") else {}),
                 "password": data.get(CONF_PHONE_PASSWORD, ""),
                 "enabled": bool(data.get(CONF_PHONE_ENABLED, True)),
                 "allow_external_calls": not external_call_denied(entry.data, phone_endpoint_id(subentry)),
@@ -839,6 +841,24 @@ def validate_phone_subentry_data(entry: ConfigEntry, data: Mapping[str, Any]) ->
         destination = target.policy.always
 
 
+def _apply_account_person(
+    hass: HomeAssistant, data: dict[str, Any], changes: Mapping[str, Any], *, current: str | None = None,
+) -> None:
+    """Keep the optional HA assignment on the native account, outside SIP credentials."""
+    if "person" not in changes:
+        return
+    try:
+        person = validate_account_person(hass, changes["person"], current=current)
+    except ValueError as error:
+        from ..runtime.errors import service_error
+
+        raise service_error("Choose a Home Assistant person or clear the field.", "invalid_account_person") from error
+    if person:
+        data["person"] = person
+    else:
+        data.pop("person", None)
+
+
 def replace_sip_account_subentries(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -891,6 +911,7 @@ def replace_sip_account_subentries(
             ):
                 if key in previous.data:
                     data[key] = previous.data[key]
+        _apply_account_person(hass, data, raw, current=previous.data.get("person") if previous else None)
         wanted[username] = data
 
     validate_sip_account_namespace(entry, wanted.values())
@@ -946,6 +967,7 @@ def update_phone_subentry(
     if CONF_PHONE_USERNAME in updates and updates[CONF_PHONE_USERNAME] != subentry.data.get(CONF_PHONE_USERNAME):
         raise ValueError("Change the SIP account identity through the native account configuration")
     data.update(updates)
+    _apply_account_person(hass, data, updates, current=subentry.data.get("person"))
     if CONF_PHONE_QUEUES in updates:
         data[CONF_PHONE_QUEUES] = list(normalize_phone_queues(updates[CONF_PHONE_QUEUES]))
     if CONF_PHONE_POLICY in updates:

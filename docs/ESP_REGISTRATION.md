@@ -24,6 +24,30 @@ The account slot is not a provider trunk. When `directory`, `blf` or `mwi` are
 selected, contacts, live phone state and message counts use their respective
 LDAP/SIP services. They do not come from a new media engine or public sensor.
 
+### Choose a SIP account
+
+Use **Physical phones** when creating or editing a SIP account. To move a
+phone, [unlink it from its current account first](USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account).
+This reuses the managed `ha` line and leaves manual PBX lines alone. Each
+SIP account can have one managed ESPHome phone alongside its other clients.
+ESPHome selects its transport automatically. The desk phone provisioning
+setting only affects the numbered lines in the same list.
+
+If the phone is missing from **Physical phones**, check the following.
+
+- Confirm that the ESPHome device is enabled and connected with managed
+  registration available.
+- Its firmware must expose `reset_account` and `select_line` so HA can release
+  and reselect the managed line. Update older firmware if either action is missing.
+- A phone assigned to another account appears only in that account's editor.
+  Remove its **Physical phones** row there and save. This also works for the
+  account created automatically on enrollment.
+
+Finish any call before changing the assignment. Reopen the account editor
+to refresh the list.
+If you unlink an offline phone, Home Assistant clears its managed line when
+the phone reconnects.
+
 ### Show a caller photo on an ESP screen
 
 The screen loads the picture behind the name and controls while ringing
@@ -43,8 +67,8 @@ show the minimum features for an LVGL call screen.
 | Both sources | `[voip, display, caller_images, directory, contact_photos]` |
 | Solid call colors, with the directory still available | `[voip, display, directory]` |
 
-With `caller_images`, choose **Photo from person** on the calling SIP
-account. The receiving phone advertises support for caller images when
+With `caller_images`, choose an **Assigned person** with a local picture
+on the calling SIP account. The receiving phone advertises support for caller images when
 it registers. VoIP Stack adds a
 [Call-Info icon](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.9)
 to the incoming call for that screen. When the packet would exceed 1,300 bytes,

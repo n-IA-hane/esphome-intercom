@@ -259,7 +259,7 @@ listed afterwards.
 ## Contact photos
 
 On an incoming call to a supported ESP display, VoIP Stack sends the picture
-of the **person linked to the calling SIP account**. Set **Photo from person**
+of the **person linked to the calling SIP account**. Choose **Assigned person**
 in that account's editor. The picture link travels with the SIP call, even
 without LDAP or the optional `contact_photos` feature. If the person's picture
 is unavailable, the call carries no picture link. A matching name, phone

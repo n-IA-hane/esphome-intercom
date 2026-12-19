@@ -408,7 +408,7 @@
           "password": "SIP-Passwort",
           "companion_receivers": "Companion-Telefone",
           "physical_bindings": "Physische Telefone",
-          "person": "Foto der Person"
+          "person": "Zugeordnete Person"
         },
         "data_description": {
           "name": "Name dieses Kontos in Home Assistant und im Telefonbuch.",
@@ -417,7 +417,7 @@
           "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
           "companion_receivers": "**Keine Telefonauswahl?** Öffne in Companion Phone **Einstellungen > Companion-App > dein Server > Sicherheit > Incoming calls**. Aktiviere die Option und erlaube Benachrichtigungen und Mikrofonzugriff. Schließe das Formular und öffne es erneut.\n\nDiese Geräte mit der Companion-App klingeln bei Audioanrufen. Anrufe werden manuell angenommen. Jedes Telefon kann das Konto mit anderen Clients teilen.\n\nDie offizielle Home Assistant App unterstützt noch keine nativen Anrufe. Unsere Android-Version [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) basiert auf der offiziellen App und ergänzt Anrufe über VoIP Stack. Dein Telefon kann wie bei WhatsApp auch bei gesperrtem Bildschirm klingeln. Du kannst auch über die Bluetooth-Freisprechanlage im Auto abheben.\n\nDie APK ist signiert. Android kann dich bitten, die Installation außerhalb von Google Play zu erlauben. Beide Apps können parallel installiert sein. Wenn dir Companion Phone genügt, sparst du mit einer einzigen App Ressourcen.",
           "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden.",
-          "person": "Das lokale Foto dieser Person für das SIP-Konto verwenden. Telefone, die das Konto im Telefonbuch sehen, können auch das Bild anzeigen. Leer lassen, um diese Quelle zu überspringen."
+          "person": "Ordnen Sie das Konto einer Person in Home Assistant zu, auch ohne Foto. Ein vorhandenes lokales Foto kann im Telefonbuch erscheinen. Companion-Geräte wählen Sie separat aus."
         },
         "sections": {
           "routing": {
@@ -581,7 +581,8 @@
       "voicemail_stt_unsupported": "Wähle einen verfügbaren Dienst, der die gewählte Sprache und Mono-PCM mit 16 kHz unterstützt.",
       "voicemail_stt_in_use": "Einige Mailboxen nutzen diese Standardwerte. Deaktiviere dort die Transkription oder weise jeder Mailbox einen Dienst und eine Sprache zu, bevor du beide Felder leerst.",
       "phone_transcription_requires_voicemail": "Aktiviere zuerst den Anrufbeantworter.",
-      "phone_transcription_unavailable": "Wähle unter Neu konfigurieren > Transkription von Sprachnachrichten einen passenden Dienst und eine Sprache oder prüfe die Mailbox-Einstellungen."
+      "phone_transcription_unavailable": "Wähle unter Neu konfigurieren > Transkription von Sprachnachrichten einen passenden Dienst und eine Sprache oder prüfe die Mailbox-Einstellungen.",
+      "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld."
     },
     "abort": {
       "reconfigure_successful": "VoIP-Stack erfolgreich neu konfiguriert.",
@@ -615,7 +616,7 @@
         },
         "sip_account": {
           "title": "SIP-Konto",
-          "description": "Anmeldeinformationen für jedes Standard-SIP/RTP-Telefon oder Softphone erstellen. Es wird kein herstellerspezifisches Verhalten verwendet.",
+          "description": "Legen Sie die SIP-Zugangsdaten fest und wählen Sie die Telefone und Apps aus, die dieses Konto gemeinsam nutzen.",
           "data": {
             "name": "Kontoname",
             "extension": "Nebenstelle",
@@ -623,7 +624,7 @@
             "password": "SIP-Passwort",
             "companion_receivers": "Companion-Telefone",
             "physical_bindings": "Physische Telefone",
-            "person": "Foto der Person"
+            "person": "Zugeordnete Person"
           },
           "data_description": {
             "name": "Name dieses Kontos in Home Assistant und im Telefonbuch.",
@@ -631,8 +632,8 @@
             "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
             "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
             "companion_receivers": "**Keine Telefonauswahl?** Öffne in Companion Phone **Einstellungen > Companion-App > dein Server > Sicherheit > Incoming calls**. Aktiviere die Option und erlaube Benachrichtigungen und Mikrofonzugriff. Schließe das Formular und öffne es erneut.\n\nDiese Geräte mit der Companion-App klingeln bei Audioanrufen. Anrufe werden manuell angenommen. Jedes Telefon kann das Konto mit anderen Clients teilen.\n\nDie offizielle Home Assistant App unterstützt noch keine nativen Anrufe. Unsere Android-Version [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) basiert auf der offiziellen App und ergänzt Anrufe über VoIP Stack. Dein Telefon kann wie bei WhatsApp auch bei gesperrtem Bildschirm klingeln. Du kannst auch über die Bluetooth-Freisprechanlage im Auto abheben.\n\nDie APK ist signiert. Android kann dich bitten, die Installation außerhalb von Google Play zu erlauben. Beide Apps können parallel installiert sein. Wenn dir Companion Phone genügt, sparst du mit einer einzigen App Ressourcen.",
-            "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden.",
-            "person": "Das lokale Foto dieser Person für das SIP-Konto verwenden. Telefone, die das Konto im Telefonbuch sehen, können auch das Bild anzeigen. Leer lassen, um diese Quelle zu überspringen."
+            "physical_bindings": "Browser-Clients können dieses Konto mitbenutzen. Sie können ein ESPHome-Telefon hinzufügen. Um es einem anderen Konto zuzuordnen, entfernen Sie zuerst seine Zeile im aktuellen Konto und speichern Sie die Änderung. ESPHome wählt das Transportprotokoll automatisch.",
+            "person": "Ordnen Sie das Konto einer Person in Home Assistant zu, auch ohne Foto. Ein vorhandenes lokales Foto kann im Telefonbuch erscheinen. Companion-Geräte wählen Sie separat aus."
           },
           "sections": {
             "routing": {
@@ -718,7 +719,7 @@
             "password": "SIP-Passwort",
             "companion_receivers": "Companion-Telefone",
             "physical_bindings": "Physische Telefone",
-            "person": "Foto der Person"
+            "person": "Zugeordnete Person"
           },
           "data_description": {
             "name": "Name dieses Kontos in Home Assistant und im Telefonbuch.",
@@ -726,8 +727,8 @@
             "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
             "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
             "companion_receivers": "**Keine Telefonauswahl?** Öffne in Companion Phone **Einstellungen > Companion-App > dein Server > Sicherheit > Incoming calls**. Aktiviere die Option und erlaube Benachrichtigungen und Mikrofonzugriff. Schließe das Formular und öffne es erneut.\n\nDiese Geräte mit der Companion-App klingeln bei Audioanrufen. Anrufe werden manuell angenommen. Jedes Telefon kann das Konto mit anderen Clients teilen.\n\nDie offizielle Home Assistant App unterstützt noch keine nativen Anrufe. Unsere Android-Version [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) basiert auf der offiziellen App und ergänzt Anrufe über VoIP Stack. Dein Telefon kann wie bei WhatsApp auch bei gesperrtem Bildschirm klingeln. Du kannst auch über die Bluetooth-Freisprechanlage im Auto abheben.\n\nDie APK ist signiert. Android kann dich bitten, die Installation außerhalb von Google Play zu erlauben. Beide Apps können parallel installiert sein. Wenn dir Companion Phone genügt, sparst du mit einer einzigen App Ressourcen.",
-            "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden.",
-            "person": "Das lokale Foto dieser Person für das SIP-Konto verwenden. Telefone, die das Konto im Telefonbuch sehen, können auch das Bild anzeigen. Leer lassen, um diese Quelle zu überspringen."
+            "physical_bindings": "Browser-Clients können dieses Konto mitbenutzen. Sie können ein ESPHome-Telefon hinzufügen. Um es einem anderen Konto zuzuordnen, entfernen Sie zuerst seine Zeile im aktuellen Konto und speichern Sie die Änderung. ESPHome wählt das Transportprotokoll automatisch.",
+            "person": "Ordnen Sie das Konto einer Person in Home Assistant zu, auch ohne Foto. Ein vorhandenes lokales Foto kann im Telefonbuch erscheinen. Companion-Geräte wählen Sie separat aus."
           },
           "sections": {
             "routing": {
@@ -822,7 +823,11 @@
         "phone_mailbox_required": "Choose an account with voicemail enabled.",
         "invalid_external_number": "Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang eingeben.",
         "phone_transcription_requires_voicemail": "Aktiviere zuerst den Anrufbeantworter.",
-        "phone_transcription_unavailable": "Wähle unter Neu konfigurieren > Transkription von Sprachnachrichten einen passenden Dienst und eine Sprache oder prüfe die Mailbox-Einstellungen."
+        "phone_transcription_unavailable": "Wähle unter Neu konfigurieren > Transkription von Sprachnachrichten einen passenden Dienst und eine Sprache oder prüfe die Mailbox-Einstellungen.",
+        "esphome_binding_invalid": "Dieses ESPHome-Telefon ist nicht verfügbar oder seine Zuordnung hat sich geändert. Öffnen Sie das Konto erneut und prüfen Sie das ausgewählte Telefon.",
+        "esphome_binding_rename": "Speichern Sie die Änderung des SIP-Benutzernamens getrennt von der Zuordnung des ESPHome-Telefons.",
+        "esphome_binding_multiple": "Wählen Sie nur ein ESPHome-Telefon pro SIP-Konto aus. Sie können zusätzlich Tischtelefone hinzufügen.",
+        "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld."
       },
       "abort": {
         "reconfigure_successful": "Telefon erfolgreich neu konfiguriert.",
@@ -1356,7 +1361,7 @@
             "password": "SIP-Passwort",
             "companion_receivers": "Companion-Telefone",
             "physical_bindings": "Physische Telefone",
-            "person": "Foto der Person"
+            "person": "Zugeordnete Person"
           },
           "data_description": {
             "name": "Name dieses Kontos in Home Assistant und im Telefonbuch.",
@@ -1365,7 +1370,7 @@
             "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
             "companion_receivers": "**Keine Telefonauswahl?** Öffne in Companion Phone **Einstellungen > Companion-App > dein Server > Sicherheit > Incoming calls**. Aktiviere die Option und erlaube Benachrichtigungen und Mikrofonzugriff. Schließe das Formular und öffne es erneut.\n\nDiese Geräte mit der Companion-App klingeln bei Audioanrufen. Anrufe werden manuell angenommen. Jedes Telefon kann das Konto mit anderen Clients teilen.\n\nDie offizielle Home Assistant App unterstützt noch keine nativen Anrufe. Unsere Android-Version [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) basiert auf der offiziellen App und ergänzt Anrufe über VoIP Stack. Dein Telefon kann wie bei WhatsApp auch bei gesperrtem Bildschirm klingeln. Du kannst auch über die Bluetooth-Freisprechanlage im Auto abheben.\n\nDie APK ist signiert. Android kann dich bitten, die Installation außerhalb von Google Play zu erlauben. Beide Apps können parallel installiert sein. Wenn dir Companion Phone genügt, sparst du mit einer einzigen App Ressourcen.",
             "physical_bindings": "Die mit diesem Konto verbundenen physischen Telefone auswählen. Browser-Clients können dasselbe Konto verwenden.",
-            "person": "Das lokale Foto dieser Person für das SIP-Konto verwenden. Telefone, die das Konto im Telefonbuch sehen, können auch das Bild anzeigen. Leer lassen, um diese Quelle zu überspringen."
+            "person": "Ordnen Sie das Konto einer Person in Home Assistant zu, auch ohne Foto. Ein vorhandenes lokales Foto kann im Telefonbuch erscheinen. Companion-Geräte wählen Sie separat aus."
           },
           "sections": {
             "routing": {
@@ -1491,7 +1496,8 @@
         "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
         "invalid_external_number": "Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang eingeben.",
         "phone_transcription_requires_voicemail": "Aktiviere zuerst den Anrufbeantworter.",
-        "phone_transcription_unavailable": "Wähle unter Neu konfigurieren > Transkription von Sprachnachrichten einen passenden Dienst und eine Sprache oder prüfe die Mailbox-Einstellungen."
+        "phone_transcription_unavailable": "Wähle unter Neu konfigurieren > Transkription von Sprachnachrichten einen passenden Dienst und eine Sprache oder prüfe die Mailbox-Einstellungen.",
+        "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -1681,7 +1687,7 @@
     "account_physical_bindings": {
       "fields": {
         "transport": "Transport",
-        "binding": "Physical phone and line"
+        "binding": "Physisches Telefon und Leitung"
       }
     },
     "group_members": {
@@ -2252,6 +2258,9 @@
     },
     "collected_external_destination_denied": {
       "message": "Die gesammelten Ziffern wählen einen ausgehenden Trunk. Wählen Sie eine lokale Nebenstelle oder aktivieren Sie Externe Rufnummern zulassen in dieser Aktion nur, wenn Anrufer nach außen telefonieren dürfen sollen."
+    },
+    "invalid_account_person": {
+      "message": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld."
     }
   },
   "entity": {
@@ -3986,6 +3995,10 @@
         "media_client_id": {
           "name": "Browserdokument",
           "description": "Wählt die HA-Karte oder das Popup aus, das den aktiven Anruf führt. Erfordert die ID dieses Anrufs."
+        },
+        "person": {
+          "name": "Zugeordnete Person",
+          "description": "Wählen Sie eine Person in Home Assistant aus. Lassen Sie das Feld weg, um die Zuordnung beizubehalten, oder geben Sie in YAML eine leere Zeichenfolge an, um sie zu entfernen."
         }
       },
       "sections": {
@@ -4032,6 +4045,10 @@
         "ring_group": {
           "name": "Optionale Rufgruppen",
           "description": "Fügt das registrierte SIP-Konto einer oder mehreren Rufgruppen hinzu. Mehrere Gruppennamen durch Kommas trennen."
+        },
+        "person": {
+          "name": "Zugeordnete Person",
+          "description": "Wählen Sie eine Person in Home Assistant aus. Lassen Sie das Feld weg, um die Zuordnung beizubehalten, oder geben Sie in YAML eine leere Zeichenfolge an, um sie zu entfernen."
         }
       },
       "sections": {
@@ -4083,7 +4100,7 @@
     },
     "list_accounts": {
       "name": "SIP-Konten der Endpunkte auflisten",
-      "description": "Lokale SIP-Konten, Berechtigungen für externe Anrufe und erlaubte Ausnahmen ohne Passwörter auflisten. Nur für Administratoren."
+      "description": "Zeigt lokale SIP-Konten, zugeordnete Personen, Berechtigungen für externe Anrufe und Nummernausnahmen ohne Passwörter an. Nur für Administratoren."
     },
     "capture_sip": {
       "name": "SIP-Signalisierung mitschneiden",

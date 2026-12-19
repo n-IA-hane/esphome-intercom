@@ -1448,6 +1448,14 @@ set_account_settings:
           filter:
           - integration: voip_stack
             model: SIP account
+    person:
+      name: Assigned person
+      description: Choose a Home Assistant person. Omit this field to keep the current assignment or pass
+        an empty string in YAML to remove it.
+      required: false
+      selector:
+        entity:
+          domain: person
     extension:
       name: Extension
       description: Optional extension number published by this SIP account.
@@ -1516,6 +1524,14 @@ create_account:
       required: false
       selector:
         text: null
+    person:
+      name: Assigned person
+      description: Choose a Home Assistant person. Omit this field to keep the current assignment or pass
+        an empty string in YAML to remove it.
+      required: false
+      selector:
+        entity:
+          domain: person
     password:
       name: Optional Password
       description: Optional password, preserved exactly as entered and never echoed. If omitted, Home Assistant
@@ -1614,7 +1630,7 @@ disable_account:
         text: null
 list_accounts:
   name: List SIP Endpoint Accounts
-  description: List local SIP accounts, their external call permissions and number exceptions without passwords. Administrators only.
+  description: List local SIP accounts, assigned people, external call permissions and number exceptions without passwords. Administrators only.
 capture_sip:
   name: Capture SIP signaling
   description: Administrator diagnostic action. Start before a test call, then stop to obtain a temporary download

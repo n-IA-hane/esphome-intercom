@@ -42,6 +42,14 @@ def connected(runtime: RuntimeEntryData | None) -> bool:
                 and getattr(getattr(runtime, "client", None), "is_connected", False))
 
 
+def connected_address(origin) -> str:
+    """Prefer the address of the live API connection when HA stores a host name."""
+    runtime = runtime_for_entry(origin)
+    if not connected(runtime):
+        return ""
+    return getattr(runtime.client, "connected_address", "") or ""
+
+
 def connection_scope(runtime: RuntimeEntryData) -> tuple[RuntimeEntryData, APIClient]:
     return runtime, runtime.client
 

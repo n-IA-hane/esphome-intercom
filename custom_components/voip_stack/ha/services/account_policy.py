@@ -52,6 +52,7 @@ async def async_set_account_settings(
     *,
     endpoint_id: str,
     extension: object = None,
+    person: object = None,
     ring_group: object = None,
     queues: object = None,
     conference_group: object = None,
@@ -77,6 +78,8 @@ async def async_set_account_settings(
     updates = {}
     if extension is not None:
         updates[CONF_PHONE_EXTENSION] = _clean_endpoint_field(extension)
+    if person is not None:
+        updates["person"] = person
     if queues is not None:
         updates[CONF_PHONE_QUEUES] = list(normalize_phone_queues(queues))
     if ring_group is not None:

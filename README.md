@@ -91,6 +91,16 @@ With [automatic registration](docs/ESP_REGISTRATION.md), Home Assistant
 sets up the phone's SIP account. Select that account on a dashboard card
 to let the tablet and the ESP32 share one extension.
 
+Already have a Kitchen extension? Leave the ESP in Home Assistant. Remove
+its row under **Physical phones** on the automatic account and save. Open
+**Kitchen > Physical phones > Add**, choose the ESP and save again. VoIP
+Stack sends the new settings to the phone.
+
+<img src="docs/images/esp-phone-picker.png" width="420" alt="Selecting Kitchen ESP in the SIP account editor">
+
+You can also [assign a person](docs/USER_GUIDE.md#assign-a-person-to-a-sip-account)
+or [move the phone to a new account](docs/USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account).
+
 <table>
   <tr>
     <td align="center"><img src="docs/images/esp32-s3-video-call-cropped.jpg" width="300" alt="Remote SIP video shown on a real ESP32-S3 display"/><br/><b>SIP video on S3 and P4 displays</b></td>

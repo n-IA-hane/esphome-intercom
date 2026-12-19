@@ -408,7 +408,7 @@
           "password": "Heslo SIP",
           "companion_receivers": "Telefony Companion",
           "physical_bindings": "Fyzické telefony",
-          "person": "Fotografie osoby"
+          "person": "Přiřazená osoba"
         },
         "data_description": {
           "name": "Název tohoto účtu zobrazovaný v Home Assistantu a telefonním seznamu.",
@@ -417,7 +417,7 @@
           "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
           "companion_receivers": "**Nevidíte žádný telefon?** V aplikaci Companion Phone otevřete **Nastavení > Aplikace Companion > váš server > Zabezpečení > Incoming calls**. Zapněte tuto volbu a povolte oznámení a přístup k mikrofonu. Zavřete a znovu otevřete tento formulář.\n\nNa těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.\n\nOficiální aplikace Home Assistant zatím nepodporuje nativní hovory. Pro Android jsme z ní vytvořili [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) s podporou hovorů VoIP Stack. Telefon může zvonit i při zamčené obrazovce, podobně jako u WhatsAppu. Hovor můžete přijmout také přes Bluetooth handsfree v autě.\n\nAPK je podepsaný, ale Android může vyžadovat povolení k instalaci mimo Google Play. Obě aplikace můžete mít současně. Pokud vám Companion Phone stačí, používáním jediné aplikace ušetříte prostředky.",
           "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči.",
-          "person": "Použít pro účet SIP místní fotografii této osoby. Telefony, které vidí účet v adresáři, uvidí i jeho fotografii. Pokud chcete tento zdroj přeskočit, nechte pole prázdné."
+          "person": "Účet můžete přiřadit osobě v Home Assistant i bez fotografie. Pokud má místní fotografii, může se zobrazit v telefonním seznamu. Zařízení Companion se vybírají zvlášť."
         },
         "sections": {
           "routing": {
@@ -581,7 +581,8 @@
       "voicemail_stt_unsupported": "Vyberte dostupnou službu, která podporuje vybraný jazyk a monofonní zvuk PCM 16 kHz.",
       "voicemail_stt_in_use": "Některé schránky používají tyto výchozí hodnoty. Před vymazáním polí vypněte jejich přepis nebo každé schránce přiřaďte službu a jazyk.",
       "phone_transcription_requires_voicemail": "Nejdříve zapněte hlasovou schránku.",
-      "phone_transcription_unavailable": "Vyberte podporovanou službu a jazyk v nabídce Překonfigurovat > Přepis hlasových zpráv nebo zkontrolujte nastavení schránky."
+      "phone_transcription_unavailable": "Vyberte podporovanou službu a jazyk v nabídce Překonfigurovat > Přepis hlasových zpráv nebo zkontrolujte nastavení schránky.",
+      "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack byl úspěšně překonfigurován.",
@@ -615,7 +616,7 @@
         },
         "sip_account": {
           "title": "SIP účet",
-          "description": "Vytvořte přihlašovací údaje pro jakýkoli standardní SIP/RTP telefon nebo softphone. Není použito žádné chování specifické pro konkrétní prodejce.",
+          "description": "Nastavte přihlašovací údaje SIP a vyberte telefony a aplikace, které mají tento účet sdílet.",
           "data": {
             "name": "Název účtu",
             "extension": "Klapka",
@@ -623,7 +624,7 @@
             "password": "Heslo SIP",
             "companion_receivers": "Telefony Companion",
             "physical_bindings": "Fyzické telefony",
-            "person": "Fotografie osoby"
+            "person": "Přiřazená osoba"
           },
           "data_description": {
             "name": "Název tohoto účtu zobrazovaný v Home Assistantu a telefonním seznamu.",
@@ -631,8 +632,8 @@
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
             "companion_receivers": "**Nevidíte žádný telefon?** V aplikaci Companion Phone otevřete **Nastavení > Aplikace Companion > váš server > Zabezpečení > Incoming calls**. Zapněte tuto volbu a povolte oznámení a přístup k mikrofonu. Zavřete a znovu otevřete tento formulář.\n\nNa těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.\n\nOficiální aplikace Home Assistant zatím nepodporuje nativní hovory. Pro Android jsme z ní vytvořili [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) s podporou hovorů VoIP Stack. Telefon může zvonit i při zamčené obrazovce, podobně jako u WhatsAppu. Hovor můžete přijmout také přes Bluetooth handsfree v autě.\n\nAPK je podepsaný, ale Android může vyžadovat povolení k instalaci mimo Google Play. Obě aplikace můžete mít současně. Pokud vám Companion Phone stačí, používáním jediné aplikace ušetříte prostředky.",
-            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči.",
-            "person": "Použít pro účet SIP místní fotografii této osoby. Telefony, které vidí účet v adresáři, uvidí i jeho fotografii. Pokud chcete tento zdroj přeskočit, nechte pole prázdné."
+            "physical_bindings": "Klienti v prohlížeči mohou sdílet tento účet. Můžete přidat jeden telefon ESPHome. Chcete-li ho přesunout, nejprve odstraňte jeho řádek ze stávajícího účtu a změnu uložte. ESPHome volí přenosový protokol automaticky.",
+            "person": "Účet můžete přiřadit osobě v Home Assistant i bez fotografie. Pokud má místní fotografii, může se zobrazit v telefonním seznamu. Zařízení Companion se vybírají zvlášť."
           },
           "sections": {
             "routing": {
@@ -718,7 +719,7 @@
             "password": "Heslo SIP",
             "companion_receivers": "Telefony Companion",
             "physical_bindings": "Fyzické telefony",
-            "person": "Fotografie osoby"
+            "person": "Přiřazená osoba"
           },
           "data_description": {
             "name": "Název tohoto účtu zobrazovaný v Home Assistantu a telefonním seznamu.",
@@ -726,8 +727,8 @@
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
             "companion_receivers": "**Nevidíte žádný telefon?** V aplikaci Companion Phone otevřete **Nastavení > Aplikace Companion > váš server > Zabezpečení > Incoming calls**. Zapněte tuto volbu a povolte oznámení a přístup k mikrofonu. Zavřete a znovu otevřete tento formulář.\n\nNa těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.\n\nOficiální aplikace Home Assistant zatím nepodporuje nativní hovory. Pro Android jsme z ní vytvořili [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) s podporou hovorů VoIP Stack. Telefon může zvonit i při zamčené obrazovce, podobně jako u WhatsAppu. Hovor můžete přijmout také přes Bluetooth handsfree v autě.\n\nAPK je podepsaný, ale Android může vyžadovat povolení k instalaci mimo Google Play. Obě aplikace můžete mít současně. Pokud vám Companion Phone stačí, používáním jediné aplikace ušetříte prostředky.",
-            "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči.",
-            "person": "Použít pro účet SIP místní fotografii této osoby. Telefony, které vidí účet v adresáři, uvidí i jeho fotografii. Pokud chcete tento zdroj přeskočit, nechte pole prázdné."
+            "physical_bindings": "Klienti v prohlížeči mohou sdílet tento účet. Můžete přidat jeden telefon ESPHome. Chcete-li ho přesunout, nejprve odstraňte jeho řádek ze stávajícího účtu a změnu uložte. ESPHome volí přenosový protokol automaticky.",
+            "person": "Účet můžete přiřadit osobě v Home Assistant i bez fotografie. Pokud má místní fotografii, může se zobrazit v telefonním seznamu. Zařízení Companion se vybírají zvlášť."
           },
           "sections": {
             "routing": {
@@ -822,7 +823,11 @@
         "phone_mailbox_required": "Choose an account with voicemail enabled.",
         "invalid_external_number": "Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku.",
         "phone_transcription_requires_voicemail": "Nejdříve zapněte hlasovou schránku.",
-        "phone_transcription_unavailable": "Vyberte podporovanou službu a jazyk v nabídce Překonfigurovat > Přepis hlasových zpráv nebo zkontrolujte nastavení schránky."
+        "phone_transcription_unavailable": "Vyberte podporovanou službu a jazyk v nabídce Překonfigurovat > Přepis hlasových zpráv nebo zkontrolujte nastavení schránky.",
+        "esphome_binding_invalid": "Telefon ESPHome není dostupný nebo se změnilo jeho přiřazení. Znovu otevřete účet a zkontrolujte vybraný telefon.",
+        "esphome_binding_rename": "Změnu uživatelského jména SIP uložte samostatně, odděleně od přiřazení telefonu ESPHome.",
+        "esphome_binding_multiple": "Pro každý účet SIP vyberte pouze jeden telefon ESPHome. Můžete přidat i stolní telefony.",
+        "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte."
       },
       "abort": {
         "reconfigure_successful": "Telefon byl úspěšně překonfigurován.",
@@ -1356,7 +1361,7 @@
             "password": "Heslo SIP",
             "companion_receivers": "Telefony Companion",
             "physical_bindings": "Fyzické telefony",
-            "person": "Fotografie osoby"
+            "person": "Přiřazená osoba"
           },
           "data_description": {
             "name": "Název tohoto účtu zobrazovaný v Home Assistantu a telefonním seznamu.",
@@ -1365,7 +1370,7 @@
             "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
             "companion_receivers": "**Nevidíte žádný telefon?** V aplikaci Companion Phone otevřete **Nastavení > Aplikace Companion > váš server > Zabezpečení > Incoming calls**. Zapněte tuto volbu a povolte oznámení a přístup k mikrofonu. Zavřete a znovu otevřete tento formulář.\n\nNa těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.\n\nOficiální aplikace Home Assistant zatím nepodporuje nativní hovory. Pro Android jsme z ní vytvořili [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) s podporou hovorů VoIP Stack. Telefon může zvonit i při zamčené obrazovce, podobně jako u WhatsAppu. Hovor můžete přijmout také přes Bluetooth handsfree v autě.\n\nAPK je podepsaný, ale Android může vyžadovat povolení k instalaci mimo Google Play. Obě aplikace můžete mít současně. Pokud vám Companion Phone stačí, používáním jediné aplikace ušetříte prostředky.",
             "physical_bindings": "Vyberte fyzické telefony propojené s tímto účtem. Stejný účet mohou používat také klienti v prohlížeči.",
-            "person": "Použít pro účet SIP místní fotografii této osoby. Telefony, které vidí účet v adresáři, uvidí i jeho fotografii. Pokud chcete tento zdroj přeskočit, nechte pole prázdné."
+            "person": "Účet můžete přiřadit osobě v Home Assistant i bez fotografie. Pokud má místní fotografii, může se zobrazit v telefonním seznamu. Zařízení Companion se vybírají zvlášť."
           },
           "sections": {
             "routing": {
@@ -1491,7 +1496,8 @@
         "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
         "invalid_external_number": "Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku.",
         "phone_transcription_requires_voicemail": "Nejdříve zapněte hlasovou schránku.",
-        "phone_transcription_unavailable": "Vyberte podporovanou službu a jazyk v nabídce Překonfigurovat > Přepis hlasových zpráv nebo zkontrolujte nastavení schránky."
+        "phone_transcription_unavailable": "Vyberte podporovanou službu a jazyk v nabídce Překonfigurovat > Přepis hlasových zpráv nebo zkontrolujte nastavení schránky.",
+        "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -1681,7 +1687,7 @@
     "account_physical_bindings": {
       "fields": {
         "transport": "Přenos",
-        "binding": "Physical phone and line"
+        "binding": "Fyzický telefon a linka"
       }
     },
     "group_members": {
@@ -2252,6 +2258,9 @@
     },
     "collected_external_destination_denied": {
       "message": "Shromážděné číslice vybírají odchozí SIP trunk. Zvolte místní linku nebo v této akci zapněte Povolit externí čísla pouze tehdy, pokud chcete volajícím umožnit volání do vnější sítě."
+    },
+    "invalid_account_person": {
+      "message": "Vyberte osobu v Home Assistant nebo pole vymažte."
     }
   },
   "entity": {
@@ -3986,6 +3995,10 @@
         "media_client_id": {
           "name": "Dokument prohlížeče",
           "description": "Vyberte kartu HA nebo vyskakovací okno, které vede aktivní hovor. Vyžaduje ID tohoto hovoru."
+        },
+        "person": {
+          "name": "Přiřazená osoba",
+          "description": "Vyberte osobu v Home Assistant. Vynecháním pole zachováte aktuální přiřazení. Prázdným řetězcem v YAML ho zrušíte."
         }
       },
       "sections": {
@@ -4032,6 +4045,10 @@
         "ring_group": {
           "name": "Volitelná vyzváněcí skupina",
           "description": "Přidá tento registrovaný účet SIP do jedné nebo více vyzváněcích skupin. Více skupin zadejte jako seznam oddělený čárkami."
+        },
+        "person": {
+          "name": "Přiřazená osoba",
+          "description": "Vyberte osobu v Home Assistant. Vynecháním pole zachováte aktuální přiřazení. Prázdným řetězcem v YAML ho zrušíte."
         }
       },
       "sections": {
@@ -4083,7 +4100,7 @@
     },
     "list_accounts": {
       "name": "Vypsat účty SIP",
-      "description": "Zobrazí místní účty SIP, oprávnění k externím hovorům a povolené výjimky bez hesel. Pouze pro správce."
+      "description": "Vypíše místní účty SIP, přiřazené osoby, oprávnění k externím hovorům a výjimky pro čísla bez zobrazení hesel. Pouze pro správce."
     },
     "capture_sip": {
       "name": "Zachytit signalizaci SIP",

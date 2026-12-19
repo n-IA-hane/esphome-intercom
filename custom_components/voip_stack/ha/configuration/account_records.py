@@ -68,6 +68,32 @@ def sip_account_subentries(entry: ConfigEntry) -> list[ConfigSubentry]:
     return [sub for sub in phone_subentries(entry) if sub.data.get("kind") == EndpointKind.SIP_ACCOUNT.value]
 
 
+def validate_account_person(hass, value, *, current=None) -> str:
+    """Validate an optional HA identity independently of its photo, user or trackers."""
+    from homeassistant.core import valid_entity_id
+    from homeassistant.helpers import entity_registry as er
+
+    if value is None or value == "":
+        return ""
+    if (not isinstance(value, str) or not value.startswith("person.") or not valid_entity_id(value)
+            or (value != current and hass.states.get(value) is None and er.async_get(hass).async_get(value) is None)):
+        raise ValueError("invalid_account_person")
+    return value
+
+
+def update_person_references(hass, entry: ConfigEntry, previous: str, replacement: str | None) -> None:
+    """Keep SIP assignments on entity rename and drop them on permanent removal."""
+    for row in sip_account_subentries(entry):
+        if row.data.get("person") != previous:
+            continue
+        data = dict(row.data)
+        if replacement:
+            data["person"] = replacement
+        else:
+            data.pop("person")
+        hass.config_entries.async_update_subentry(entry, row, data=data)
+
+
 def phone_endpoint_id(subentry: ConfigSubentry) -> str:
     """Read the native unique identity, with compatibility for legacy records."""
     unique_id = str(getattr(subentry, "unique_id", None) or "")

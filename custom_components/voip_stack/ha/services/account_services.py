@@ -37,13 +37,9 @@ def build_account_service_handlers(
         display_name = str(call.data.get("display_name") or username).strip()
         replace_existing = bool(call.data.get("replace", False))
         accounts = sip_account_dicts(hass)
-        if (
-            any(
-                str(item.get("username") or "").casefold() == username.casefold()
-                for item in accounts
-            )
-            and not replace_existing
-        ):
+        existing = next((item for item in accounts
+                         if str(item.get("username") or "").casefold() == username.casefold()), None)
+        if existing is not None and not replace_existing:
             raise ServiceValidationError(f"SIP account {username} already exists")
         provided_password = str(call.data.get("password") or "")
         generated_password = not provided_password
@@ -63,7 +59,10 @@ def build_account_service_handlers(
             for item in accounts
             if str(item.get("username") or "").casefold() != username.casefold()
         ]
-        accounts.append(dump_account(account))
+        record = dump_account(account)
+        if "person" in call.data:
+            record["person"] = call.data["person"]
+        accounts.append(record)
         try:
             update_sip_accounts(hass, accounts)
         except ValueError as err:
@@ -74,6 +73,8 @@ def build_account_service_handlers(
             "display_name": display_name,
             "password_generated": generated_password,
         }
+        if person := record.get("person", (existing or {}).get("person")):
+            response["person"] = person
         if generated_password:
             response["password"] = password
         _LOGGER.info(
@@ -148,6 +149,7 @@ def build_account_service_handlers(
             {
                 "username": item.get("username", ""),
                 "display_name": item.get("display_name", ""),
+                **({"person": item["person"]} if item.get("person") else {}),
                 "enabled": bool(item.get("enabled", True)),
                 "allow_external_calls": bool(item.get("allow_external_calls", True)),
                 "external_call_allowed_numbers": list(item.get("external_call_allowed_numbers", ())),

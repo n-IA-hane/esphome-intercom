@@ -30,6 +30,7 @@ SIP_FAILURE_STATUS_OR_DEFAULT = vol.All(
 )
 SHORT_TEXT = vol.All(cv.string, vol.Length(max=256))
 IDENTIFIER_TEXT = vol.All(cv.string, vol.Length(max=128))
+ACCOUNT_PERSON = vol.Any(None, "", vol.All(cv.entity_id, vol.Match(r"^person\.[a-z0-9_]+$")))
 DOCUMENT_REQUEST_ID = vol.All(cv.string, vol.Length(max=128),
     vol.Match(r"^[1-9][0-9]{0,15}:[A-Za-z0-9._-]{1,96}$"))
 URI_TEXT = vol.All(cv.string, vol.Length(max=2048))
@@ -579,6 +580,7 @@ def _register_account_services(hass: HomeAssistant, handler_for: ActionHandlerFa
         {
             **phone_selector_fields,
             **camera_selectors,
+            vol.Optional("person"): ACCOUNT_PERSON,
             vol.Optional("extension"): IDENTIFIER_TEXT,
             vol.Optional("ring_group"): SHORT_TEXT,
             vol.Optional("queues"): vol.Any(SHORT_TEXT, [IDENTIFIER_TEXT]),
@@ -592,6 +594,7 @@ def _register_account_services(hass: HomeAssistant, handler_for: ActionHandlerFa
     sip_account_create_schema = vol.Schema(
         {
             vol.Required("username"): vol.All(cv.string, vol.Length(max=64)),
+            vol.Optional("person"): ACCOUNT_PERSON,
             vol.Optional("display_name", default=""): SHORT_TEXT,
             vol.Optional("password", default=""): PASSWORD_TEXT,
             vol.Optional("enabled", default=True): cv.boolean,

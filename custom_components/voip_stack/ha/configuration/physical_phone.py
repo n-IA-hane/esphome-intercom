@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from .device_identifiers import device_identifier_values
+from .managed_phones import MANAGED_ACCOUNT_ID
 from copy import deepcopy
 from dataclasses import replace
 import json
@@ -249,7 +250,9 @@ def account_physical_bindings_form_rows(rows, *, options=None):
     result = []
     for row in rows:
         binding = json.dumps([str(row["phone_id"]), str(row["slot"])], separators=(",", ":"))
-        form = {"binding": binding, "transport": str(row.get("transport") or "udp")}
+        form = {"binding": binding}
+        if row["slot"] != MANAGED_ACCOUNT_ID:
+            form["transport"] = str(row.get("transport") or "udp")
         if binding in labels:
             form["_label"] = labels[binding]
         result.append(form)
@@ -303,32 +306,50 @@ async def async_account_physical_binding_options(hass, entry, endpoint_id):
     return choices
 
 
-def account_physical_bindings_selector(entry, *, options=None):
-    from homeassistant.helpers.selector import ConstantSelector, ObjectSelector, SelectSelector
-
-    class CompatibleBindingsSelector(ObjectSelector):
-        def __call__(self, data):
-            from voluptuous import Invalid
-            try:
-                form = account_physical_bindings_form_rows(account_physical_bindings_from_form(data))
-            except ValueError as error:
-                raise Invalid("invalid_phone_bindings") from error
-            validated = super().__call__(form)
-            return account_physical_bindings_form_rows(
-                account_physical_bindings_from_form(validated), options=options)
+def account_physical_bindings_selector(entry, *, options=None, show_transport=True):
+    from homeassistant.helpers.selector import ObjectSelector, SelectSelector
 
     if options is None:
         options = [{"value": row["binding"], "label": phone["name"] + " (" + line["slot"] + ")"}
             for phone in physical_phone_records(entry).values() for line in phone["lines"]
             for row in account_physical_bindings_form_rows([{"phone_id": phone["phone_id"], "slot": line["slot"]}])]
-    return CompatibleBindingsSelector({"multiple": True, "label_field": "_label",
-        "translation_key": "account_physical_bindings", "fields": {
-            # HA requires label_field in fields. A blank constant supplies no
-            # editable input; the row metadata is always derived on the server.
-            "_label": {"selector": ConstantSelector({"value": ""})},
-            "binding": {"required": True, "selector": SelectSelector({"options": options})},
-            "transport": {"selector": SelectSelector({"options": list(PHYSICAL_LINE_TRANSPORTS)})},
-        }})
+    # HA previews the raw field value immediately after Add, before a trip to
+    # the server. Resolve these labels only against this open form's inventory.
+    by_label = {}
+    for option in options:
+        label = option["label"]
+        number = 1
+        while label in by_label:
+            number += 1
+            label = f"{option['label']} #{number}"
+        by_label[label] = option["value"]
+    labels = {binding: label for label, binding in by_label.items()}
+
+    class CompatibleBindingsSelector(ObjectSelector):
+        def display_rows(self, rows):
+            return [{**row, "binding": labels[row["binding"]]}
+                    for row in account_physical_bindings_form_rows(rows)]
+
+        def __call__(self, data):
+            from voluptuous import Invalid
+            try:
+                if not isinstance(data, list):
+                    raise ValueError
+                decoded = [{**item, "binding": by_label.get(item["binding"], item["binding"])}
+                           if isinstance(item, dict) and "binding" in item else item for item in data]
+                rows = account_physical_bindings_from_form(decoded)
+                super().__call__(self.display_rows(rows))
+            except (KeyError, TypeError, ValueError) as error:
+                raise Invalid("invalid_phone_bindings") from error
+            return account_physical_bindings_form_rows(rows, options=options)
+
+    fields = {
+        "binding": {"required": True, "selector": SelectSelector({"options": list(by_label)})},
+    }
+    if show_transport:
+        fields["transport"] = {"selector": SelectSelector({"options": list(PHYSICAL_LINE_TRANSPORTS)})}
+    return CompatibleBindingsSelector({"multiple": True, "label_field": "binding",
+        "translation_key": "account_physical_bindings", "fields": fields})
 
 
 def apply_account_bindings(hass, entry, prepared):

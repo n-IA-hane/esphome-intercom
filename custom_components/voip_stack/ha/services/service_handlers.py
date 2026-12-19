@@ -164,6 +164,7 @@ async def _handle_set_account_settings_service(call: ServiceCall) -> None:
         hass,
         endpoint_id=endpoint_id,
         extension=call.data.get("extension"),
+        person=(call.data["person"] or "") if "person" in call.data else None,
         ring_group=call.data.get("ring_group"),
         queues=call.data.get("queues"),
         conference_group=call.data.get("conference_group"),
@@ -174,7 +175,7 @@ async def _handle_set_account_settings_service(call: ServiceCall) -> None:
         **_camera_selectors(call),
     )
     if "send_video" not in call.data or any(field in call.data for field in (
-            "extension", "ring_group", "queues", "conference_group", "conference_ring")):
+            "extension", "person", "ring_group", "queues", "conference_group", "conference_ring")):
         await _refresh_directory(hass)
 
 

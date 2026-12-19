@@ -2,6 +2,23 @@
 
 ## 2026.12.2-dev
 
+### One kitchen, one extension
+
+Already have the kitchen tablet on extension 203? Put the ESP beside it on
+the same number. Remove the ESP from **Physical phones** on its automatic
+account and save. On the Kitchen account, select **Physical phones > Add**,
+choose the ESP and save. The phone gets its new credentials from Home Assistant.
+
+<img src="docs/images/esp-phone-picker.png" width="420" alt="Choosing Kitchen ESP from Physical phones">
+
+You can [assign the account to a person](docs/USER_GUIDE.md#assign-a-person-to-a-sip-account)
+even if they have no profile picture. Leave **Assigned person** empty for
+a shared room. The choice of Companion phones stays yours.
+
+<img src="docs/images/sip-account-assigned-person.png" width="394" alt="Raven's Kitchen account on extension 203 with Kitchen ESP attached">
+
+### More changes
+
 - Call `media.nest_cucina` from an internal phone to speak through the kitchen
   speaker. To give it a short number, choose **Add contact > Media**.
   See [speaker setup](docs/SERVICES.md#voip_stackadd_contact).

@@ -43,13 +43,26 @@ def test_row_names_reuse_real_options_without_exposing_an_editable_title():
     assert len({row["_label"] for row in form}) == 3
     selector = account_physical_bindings_selector(SimpleNamespace(subentries={}), options=options)
     config = selector.serialize()["selector"]["object"]
-    assert config["label_field"] == "_label"
-    assert config["fields"]["_label"] == {"selector": {"constant": {"value": ""}}}
-    assert set(config["fields"]) == {"_label", "binding", "transport"}
-    # Validate the public HA2026.11 ObjectSelector schema without unsupported fields.
+    # HA's Add dialog returns only the edited fields. The row must have a
+    # readable title even before Submit and never display an internal ID.
+    assert config["label_field"] == "binding"
+    assert set(config["fields"]) == {"binding", "transport"}
     native = ObjectSelector(config)
-    assert native(account_physical_bindings_form_rows(rows)) == account_physical_bindings_form_rows(rows)
+    edited = native(selector.display_rows(rows))
+    assert [row[config["label_field"]] for row in edited] == [opt["label"] for opt in options]
+    assert account_physical_bindings_from_form(selector(edited)) == rows
     assert account_physical_bindings_from_form(selector(form)) == rows
+
+
+def test_identical_display_names_keep_separate_choices_for_the_same_line():
+    rows = [{"phone_id": name, "slot": "1", "transport": "udp"} for name in ("left", "right")]
+    options = [{"value": binding(row["phone_id"], "1"), "label": "Desk (1)"} for row in rows]
+    selector = account_physical_bindings_selector(SimpleNamespace(subentries={}), options=options)
+    display = selector.display_rows(rows)
+    assert [item["binding"] for item in display] == ["Desk (1)", "Desk (1) #2"]
+    assert account_physical_bindings_from_form(selector(display[::-1])) == rows[::-1]
+    with pytest.raises(vol.Invalid, match="invalid_phone_bindings"):
+        selector([{"binding": "Desk (1) #3"}])
 
 
 @pytest.mark.parametrize("forged", ["Another phone (9)", {"technical_id": "not-authoritative"}])
