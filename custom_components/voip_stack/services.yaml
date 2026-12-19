@@ -1853,14 +1853,45 @@ wait_for_dtmf:
   fields:
     timeout:
       name: Total waiting limit
-      description: Maximum wait after the call is answered, including pauses between digits. Omit to use the PBX
-        keypad-input limit.
+      description: Starts when the call is answered and includes the prompt and pauses between digits.
+        Omit to use the PBX keypad-input limit.
       selector:
         number:
           min: 0.1
           max: 300
           unit_of_measurement: s
           mode: box
+    prompt:
+      name: Optional prompt
+      description: Choose a text-to-speech provider and message or select an audio file. The first key stops
+        the prompt and counts toward the input unless it is the end key.
+      collapsed: true
+      fields:
+        tts_entity_id:
+          name: Text-to-speech provider
+          selector:
+            entity:
+              domain: tts
+        message:
+          name: Message
+          selector:
+            text:
+              multiline: true
+        language:
+          name: Language
+          description: Omit to use the provider's default language.
+          selector:
+            text: null
+        options:
+          name: Provider options
+          selector:
+            object: null
+        media:
+          name: Audio file
+          selector:
+            media:
+              accept:
+              - audio/*
     options:
       name: Options
       description: Optional settings for this action.

@@ -143,11 +143,19 @@ class AutomationCall(LocalCallApplication):
         from ..diagnostics.keypad import MenuChoice, keypad_progress
         party = self.session.metadata.get("caller_number") or self.session.caller
         keypad_progress(self.hass, self.session.generation, party, "Waiting for DTMF")
+
+        def prompt():
+            if "media" in call.data:
+                return self.policy.services.audio(call.data["media"]["media_content_id"])
+            return self.policy.services.speech(call.data["message"], call.data["tts_entity_id"],
+                                               call.data.get("language"), call.data.get("options"))
+
         result = await self._invoke(self.policy.collect(self._action(call), DigitPolicy(
             maximum=int(call.data.get("max_digits", DEFAULT_MENU_INPUT.maximum)),
             terminator=str(call.data.get("terminator", DEFAULT_MENU_INPUT.terminator)),
             total_timeout=resolve_service_timeout(self.hass, "dtmf_timeout", call.data.get("timeout")),
-            inter_digit_timeout=call.data.get("inter_digit_timeout", DEFAULT_MENU_INPUT.inter_digit_timeout))))
+            inter_digit_timeout=call.data.get("inter_digit_timeout", DEFAULT_MENU_INPUT.inter_digit_timeout)),
+            prompt=prompt if "message" in call.data or "media" in call.data else None))
         if execution is not None:
             execution.dtmf_result = result
         digits = result.get("digits", "")
@@ -255,7 +263,14 @@ async def async_wait_unanswered(call: ServiceCall) -> None:
 
 async def async_wait_for_dtmf(call: ServiceCall) -> dict:
     application, call = await resolve_application_action(call)
-    return await application.wait_for_dtmf(call)
+    try:
+        return await application.wait_for_dtmf(call)
+    except ServiceValidationError:
+        raise
+    except Exception as err:
+        if "message" not in call.data and "media" not in call.data:
+            raise
+        raise ServiceValidationError("Keypad prompt failed. Check the audio source and call state.") from err
 
 
 async def async_forward_automation_call(call: ServiceCall, *, selection=None) -> bool:

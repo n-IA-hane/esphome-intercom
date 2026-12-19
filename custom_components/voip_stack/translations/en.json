@@ -4182,7 +4182,7 @@
       "fields": {
         "timeout": {
           "name": "Total waiting limit",
-          "description": "Maximum wait after the call is answered, including pauses between digits. Omit to use the PBX keypad-input limit."
+          "description": "Starts when the call is answered and includes the prompt and pauses between digits. Omit to use the PBX keypad-input limit."
         },
         "max_digits": {
           "name": "Maximum digits",
@@ -4203,6 +4203,22 @@
         "inter_digit_timeout": {
           "name": "Pause between digits",
           "description": "After the first digit, this pause completes the collected input. Defaults to 3 seconds. No end key is required; the total wait limit still applies."
+        },
+        "tts_entity_id": {
+          "name": "Text-to-speech provider"
+        },
+        "message": {
+          "name": "Message"
+        },
+        "language": {
+          "name": "Language",
+          "description": "Omit to use the provider's default language."
+        },
+        "options": {
+          "name": "Provider options"
+        },
+        "media": {
+          "name": "Audio file"
         }
       },
       "sections": {
@@ -4213,6 +4229,10 @@
         "specific_call": {
           "name": "Specific call",
           "description": "Only for manual testing or controlling a different call. Leave empty in an automation started by a native VoIP trigger."
+        },
+        "prompt": {
+          "name": "Optional prompt",
+          "description": "Choose a text-to-speech provider and message or select an audio file. The first key stops the prompt and counts toward the input unless it is the end key."
         }
       }
     },

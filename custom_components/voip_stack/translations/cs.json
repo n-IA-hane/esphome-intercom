@@ -4182,7 +4182,7 @@
       "fields": {
         "timeout": {
           "name": "Celkový limit čekání",
-          "description": "Maximální čekání po přijetí hovoru včetně pauz mezi číslicemi. Vynechte pro použití limitu ústředny pro zadávání z klávesnice."
+          "description": "Čas se počítá od přijetí hovoru a zahrnuje přehrání výzvy i pauzy mezi číslicemi. Ponecháte-li pole prázdné, použije se limit ústředny pro zadávání z klávesnice."
         },
         "max_digits": {
           "name": "Maximální počet číslic",
@@ -4203,6 +4203,22 @@
         "inter_digit_timeout": {
           "name": "Pauza mezi číslicemi",
           "description": "Po první číslici tato pauza ukončí získaný vstup. Výchozí hodnota je 3 sekundy. Ukončovací klávesa není potřeba; celkový časový limit stále platí."
+        },
+        "tts_entity_id": {
+          "name": "Poskytovatel syntézy řeči"
+        },
+        "message": {
+          "name": "Zpráva"
+        },
+        "language": {
+          "name": "Jazyk",
+          "description": "Vynecháním použijete výchozí jazyk poskytovatele."
+        },
+        "options": {
+          "name": "Možnosti poskytovatele"
+        },
+        "media": {
+          "name": "Zvukový soubor"
         }
       },
       "sections": {
@@ -4213,6 +4229,10 @@
         "specific_call": {
           "name": "Konkrétní hovor",
           "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
+        },
+        "prompt": {
+          "name": "Volitelná výzva",
+          "description": "Vyberte poskytovatele syntézy řeči a zadejte zprávu nebo vyberte zvukový soubor. První stisknutá klávesa zastaví přehrávání a započítá se do vstupu, pokud nejde o ukončovací klávesu."
         }
       }
     },

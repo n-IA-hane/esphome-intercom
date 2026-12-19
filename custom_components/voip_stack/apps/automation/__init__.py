@@ -8,14 +8,14 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import AsyncGenerator, Callable, Coroutine, Mapping
 from typing import Literal, Protocol, TypeVar, TypedDict
 from contextlib import aclosing
 from dataclasses import dataclass, field
 
 from ...pbx.application import ApplicationCall, ApplicationRejected, ApplicationDeadline, SentDigits
 from ...pbx.call.application import AudioStream
-from ...pbx.call.dtmf import DigitPolicy
+from ...pbx.call.dtmf import DigitCollection, DigitPolicy
 from ...pbx.call.route_selection import DestinationSelection
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.termination import TerminationIntent, TerminationInitiator
@@ -168,18 +168,49 @@ class Automation:
             self.require_current()
         await self.run_operation(action, wait, timeout=None)
 
-    async def collect(self, action: AutomationAction, policy: DigitPolicy) -> CollectedDigits:
+    async def _collect_with_prompt(self, policy: DigitPolicy,
+                                   prompt: Callable[[], AudioStream]) -> DigitCollection:
+        async def chunks() -> AsyncGenerator[bytes]:
+            # Keep preparation inside the interruptible playback lease.
+            await self.call.wait_ready()
+            if not self.call.can_send:
+                raise ApplicationRejected("This caller cannot receive announcement audio")
+            async with aclosing(prompt()) as stream:
+                async for chunk in stream:
+                    yield chunk
+
+        menu = self.call.menu()
+        try:
+            await self.call.answer()
+            self.require_current()
+            if menu.has_digits:
+                return await menu.collect_digits(policy)
+            keys = self.call.spawn(menu.collect_digits(policy), name="automation-prompt-input")
+            try:
+                await menu.play(chunks(), until=keys)
+                return await keys
+            finally:
+                if not keys.done():
+                    keys.cancel()
+                await asyncio.gather(keys, return_exceptions=True)
+        finally:
+            await menu.close()
+
+    async def collect(self, action: AutomationAction, policy: DigitPolicy, *,
+                      prompt: Callable[[], AudioStream] | None = None) -> CollectedDigits:
         """Acquire keypad input before answer so an immediate digit is retained."""
         async def collect() -> CollectedDigits:
-            acquisition = self.call.digits()
-            try:
-                # Admission precedes answer so an immediate peer digit survives.
-                await self.call.answer()
-                result = await acquisition.collect(policy)
-                self.require_current()
-                return {"status": "received" if result.received else "timeout", "digits": result.digits}
-            finally:
-                acquisition.close()
+            if prompt is not None:
+                result = await self._collect_with_prompt(policy, prompt)
+            else:
+                acquisition = self.call.digits()
+                try:
+                    await self.call.answer()
+                    result = await acquisition.collect(policy)
+                finally:
+                    acquisition.close()
+            self.require_current()
+            return {"status": "received" if result.received else "timeout", "digits": result.digits}
         return await self.run_operation(action, collect, timeout=None)
 
     async def send_digits(self, action: AutomationAction, digits: str, *, duration_ms: int, gap_ms: int) -> SentDigits:

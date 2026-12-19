@@ -21,7 +21,7 @@ from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.drivers.sip.sip_client import SipDatagramQueueProtocol
 
 from .sip_peer_sockets import bind_media_pair
-from .test_automation_originate_ha import assert_call_resources_released, lab as lab
+from .test_automation_originate_ha import assert_call_resources_released, lab as lab, tts_fixture
 from .test_peer_trunk_ingress_ha import bind_peer, peer_client
 
 pytestmark = pytest.mark.ha
@@ -41,7 +41,7 @@ def _branch(name, *actions):
 
 
 @asynccontextmanager
-async def _menu_call(lab, *, extension="222", timeout=3, gap=.35, reject_branch=False):
+async def _menu_call(lab, *, extension="222", timeout=3, gap=.35, reject_branch=False, prompt=None):
     from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
     from custom_components.voip_stack.ha.configuration.phone_config import (
         phone_subentry_by_endpoint_id,
@@ -70,7 +70,7 @@ async def _menu_call(lab, *, extension="222", timeout=3, gap=.35, reject_branch=
     actions = [
         {"action": "voip_stack.wait_for_dtmf", "response_variable": "selection", "data": {
             "timeout": timeout, "inter_digit_timeout": gap,
-            "max_digits": 32, "terminator": ""}},
+            "max_digits": 32, "terminator": "", **(prompt or {})}},
         {"choose": [
             {"conditions": [{"condition": "voip_stack.is_dtmf_result", "options": {
                 "status": "completed", "digits": "1"}}],
@@ -184,6 +184,15 @@ async def _assert_destination(lab, menu, *, digits, index):
     await menu.caller.terminate()
     await asyncio.wait_for(menu.session.terminated.wait(), 3)
     assert_call_resources_released(lab)
+
+
+async def test_key_during_prompt_routes_the_complete_choice_on_the_same_trunk_call(lab, monkeypatch):
+    speech = tts_fixture(monkeypatch, lab, block=True)
+    async with _menu_call(lab, prompt={"message": "Wake up", "tts_entity_id": "tts.test"}) as menu:
+        await asyncio.wait_for(speech.started.wait(), 1)
+        await _send_complete_choice(lab, menu, "222", interval=.1)
+        assert speech.cancelled.is_set() and len(speech.calls) == 1
+        await _assert_destination(lab, menu, digits="222", index=1)
 
 
 @pytest.mark.parametrize("digits", ["1", "222", "111"])

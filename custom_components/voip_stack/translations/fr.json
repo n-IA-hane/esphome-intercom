@@ -4182,7 +4182,7 @@
       "fields": {
         "timeout": {
           "name": "Total waiting limit",
-          "description": "Maximum wait after the call is answered, including pauses between digits. Omit to use the PBX keypad-input limit."
+          "description": "Le délai commence au décrochage et inclut l’annonce et les pauses entre les chiffres. Laissez ce champ vide pour utiliser le délai de saisie du standard téléphonique."
         },
         "max_digits": {
           "name": "Maximum digits",
@@ -4203,6 +4203,22 @@
         "inter_digit_timeout": {
           "name": "Pause between digits",
           "description": "After the first digit, this pause completes the collected input. Defaults to 3 seconds. No end key is required; the total wait limit still applies."
+        },
+        "tts_entity_id": {
+          "name": "Fournisseur de synthèse vocale"
+        },
+        "message": {
+          "name": "Message"
+        },
+        "language": {
+          "name": "Langue",
+          "description": "Laissez ce champ vide pour utiliser la langue par défaut du fournisseur."
+        },
+        "options": {
+          "name": "Options du fournisseur"
+        },
+        "media": {
+          "name": "Fichier audio"
         }
       },
       "sections": {
@@ -4213,6 +4229,10 @@
         "specific_call": {
           "name": "Specific call",
           "description": "Only for manual testing or controlling a different call. Leave empty in an automation started by a native VoIP trigger."
+        },
+        "prompt": {
+          "name": "Annonce facultative",
+          "description": "Choisissez un fournisseur de synthèse vocale et saisissez un message ou sélectionnez un fichier audio. La première touche interrompt l’annonce et compte dans la saisie, sauf s’il s’agit de la touche de fin."
         }
       }
     },

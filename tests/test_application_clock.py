@@ -54,6 +54,46 @@ async def test_acquisition_distinguishes_total_and_interdigit_on_call_clock(tota
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("interrupt", [False, True])
+async def test_keypad_prompt_and_following_input_share_one_total_deadline(interrupt):
+    from custom_components.voip_stack.apps.automation import Automation, AutomationAction, AutomationSettings
+    clock = VirtualClock()
+    registry, session, _driver, host = application_fixture(kind="automation", clock=clock)
+    services = SimpleNamespace(execution_controls=lambda _controller: True)
+    policy = host.policy = Automation(host.call, services, AutomationSettings(10))
+    gate = Gate()
+
+    async def prompt():
+        yield b"first"
+        await gate.wait()
+        yield b"last"
+
+    action = AutomationAction("wait_for_dtmf", "controller", session.generation)
+    task = session.create_task(policy.collect(action, DigitPolicy(
+        maximum=3, total_timeout=5, inter_digit_timeout=3), prompt=prompt), name="menu")
+    try:
+        await asyncio.wait_for(gate.entered.wait(), 1)
+        assert [timer.when for timer in clock.pending] == [5]
+        clock.advance(4)
+        if interrupt:
+            assert session.dtmf_input.feed("0", source=DtmfSource.CALLER, application=host)
+        else:
+            gate.release.set()
+        await until(lambda: host.media.output_playback.active is None)
+        assert host.media.transmitted == ([] if interrupt else [b"first", b"last"])
+        assert not task.done() and not host.media.output
+        assert [timer.when for timer in clock.pending] == [5]
+        clock.advance(1)
+        assert await asyncio.wait_for(task, 1) == {"status": "timeout", "digits": "0" if interrupt else ""}
+        assert session.live and session.dtmf_input.active is None and not clock.pending
+    finally:
+        gate.release.set()
+        await registry.shutdown()
+        await asyncio.gather(task, return_exceptions=True)
+    assert not session.tasks and not session.cleanup_tasks
+
+
+@pytest.mark.asyncio
 async def test_replaced_keypad_wait_cancels_only_its_own_clock_timer():
     clock = VirtualClock()
     registry, session, driver, host = application_fixture(clock=clock)

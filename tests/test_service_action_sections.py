@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+import voluptuous as vol
 import yaml
 
 from tests.support.service_schemas import load_service_schemas, schema_fields
@@ -83,7 +84,13 @@ def test_phone_with_user_meaning_stays_visible(name):
 
 def test_keypad_pause_and_optional_end_key_are_distinct_options():
     row = action_metadata()["wait_for_dtmf"]
-    assert list(row["fields"]) == ["timeout", "options", "specific_call"]
+    assert list(row["fields"]) == ["timeout", "prompt", "options", "specific_call"]
+    prompt = row["fields"]["prompt"]
+    assert prompt["collapsed"] is True
+    assert set(prompt["fields"]) == {"tts_entity_id", "message", "language", "options", "media"}
+    assert prompt["fields"]["media"]["selector"]["media"]["accept"] == ["audio/*"]
+    assert prompt["fields"]["tts_entity_id"]["selector"]["entity"]["domain"] == "tts"
+    assert not any(field.get("required") for field in prompt["fields"].values())
     options = row["fields"]["options"]
     assert options["collapsed"] is True
     assert set(options["fields"]) == {"max_digits", "inter_digit_timeout", "terminator"}
@@ -93,6 +100,20 @@ def test_keypad_pause_and_optional_end_key_are_distinct_options():
     assert "Pause between digits" == options["fields"]["inter_digit_timeout"]["name"]
     assert "Optional end key" == options["fields"]["terminator"]["name"]
     assert "completed" in row["description"]
+
+
+def test_keypad_prompt_accepts_speech_or_audio_without_changing_plain_waits():
+    schema = load_service_schemas()["wait_for_dtmf"]
+    speech = {"tts_entity_id": "tts.test", "message": "Press one", "language": "en", "options": {"voice": "Sam"}}
+    audio = {"media": {"media_content_type": "audio/wav", "media_content_id": "media-source://media_source/local/menu.wav"}}
+    defaults = schema({})
+    assert not (set(audio) | set(speech)).intersection(defaults)
+    for data in (speech, audio):
+        assert schema(data) == {**defaults, **data}
+    for invalid in ({"message": "Press one"}, {"tts_entity_id": "tts.test"}, {"language": "en"},
+                    {"options": {}}, {**speech, "message": "  "}, {**audio, **speech}, {**audio, "language": "it"}):
+        with pytest.raises(vol.Invalid):
+            schema(invalid)
 
 
 @pytest.mark.parametrize("name,sections", [

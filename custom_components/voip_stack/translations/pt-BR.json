@@ -4182,7 +4182,7 @@
       "fields": {
         "timeout": {
           "name": "Limite total de espera",
-          "description": "Espera máxima após atender, incluindo pausas entre dígitos. Omita para usar o limite do PBX para entrada pelo teclado."
+          "description": "O tempo começa no atendimento e inclui a mensagem e as pausas entre os dígitos. Deixe em branco para usar o limite de entrada pelo teclado definido no PBX."
         },
         "max_digits": {
           "name": "Máximo de dígitos",
@@ -4203,6 +4203,22 @@
         "inter_digit_timeout": {
           "name": "Pausa entre dígitos",
           "description": "Após o primeiro dígito, esta pausa conclui a entrada coletada. O padrão é 3 segundos. Nenhuma tecla final é necessária; o limite total de espera continua válido."
+        },
+        "tts_entity_id": {
+          "name": "Provedor de síntese de voz"
+        },
+        "message": {
+          "name": "Mensagem"
+        },
+        "language": {
+          "name": "Idioma",
+          "description": "Omita para usar o idioma padrão do provedor."
+        },
+        "options": {
+          "name": "Opções do provedor"
+        },
+        "media": {
+          "name": "Arquivo de áudio"
         }
       },
       "sections": {
@@ -4213,6 +4229,10 @@
         "specific_call": {
           "name": "Chamada específica",
           "description": "Somente para testes manuais ou para controlar outra chamada. Deixe vazio em automações iniciadas por um gatilho VoIP nativo."
+        },
+        "prompt": {
+          "name": "Mensagem opcional",
+          "description": "Escolha um provedor de síntese de voz e digite uma mensagem ou selecione um arquivo de áudio. A primeira tecla interrompe a reprodução e faz parte da entrada, exceto quando é a tecla de término."
         }
       }
     },

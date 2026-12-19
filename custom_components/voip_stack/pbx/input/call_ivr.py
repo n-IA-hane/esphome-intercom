@@ -14,7 +14,7 @@ from typing import Protocol
 from ...core.audio_format import AudioFormat
 from ..call.application import AudioStream, PlaybackHandle
 
-from ..call.dtmf import DigitCompletion, DigitPolicy, DtmfAcquisition
+from ..call.dtmf import DigitCollection, DigitCompletion, DigitPolicy, DtmfAcquisition
 
 
 class PromptPlayback(Protocol):
@@ -37,10 +37,11 @@ class CallIVR:
         return self.__acquisition.pending
 
     def _interrupt(self) -> None:
-        if self.__playback is not None:
+        if self.__playback is not None and not self.__playback.interrupted:
             self.__playback.interrupt()
 
-    async def play(self, chunks: AudioStream, *, source_format: AudioFormat | None = None) -> bool:
+    async def play(self, chunks: AudioStream, *, source_format: AudioFormat | None = None,
+                   until: asyncio.Future[object] | None = None) -> bool:
         """Return false on keypad interruption; external cancellation propagates."""
         async with aclosing(chunks):
             if self.closed or self.has_digits:
@@ -51,6 +52,12 @@ class CallIVR:
             try:
                 if playback.task is None:
                     raise RuntimeError("The playback owner did not admit its producer")
+                if until is not None:
+                    # The keypad deadline also bounds readiness and playback.
+                    # An interrupted producer may already be closing its source.
+                    await asyncio.wait((playback.task, until), return_when=asyncio.FIRST_COMPLETED)
+                    if not playback.task.done() and not playback.interrupted:
+                        return False
                 await playback.task
                 return not playback.interrupted and self.__acquisition.current
             except asyncio.CancelledError:
@@ -66,10 +73,14 @@ class CallIVR:
     async def next_digit(self, timeout: float | None) -> str:
         return await self.__acquisition.next_digit(timeout)
 
+    async def collect_digits(self, policy: DigitPolicy) -> DigitCollection:
+        """Collect the interrupting key and subsequent input under one policy."""
+        return await self.__acquisition.collect(policy)
+
     async def collect(self, *, maximum: int = 10, timeout: float | None,
                       terminator: str = "#", require_terminator: bool = False) -> str | None:
         """Menus finish on a pause or optional terminator; secrets may require it."""
-        result = await self.__acquisition.collect(DigitPolicy(maximum=maximum,
+        result = await self.collect_digits(DigitPolicy(maximum=maximum,
             allowed="0123456789", terminator=terminator, cancel_digit="*",
             first_digit_timeout=timeout, inter_digit_timeout=timeout,
             complete_on_pause=not require_terminator,

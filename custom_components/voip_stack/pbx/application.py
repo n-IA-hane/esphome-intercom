@@ -308,13 +308,13 @@ class ApplicationCall:
         if self.current and (media := self.__media(self.__receipt())) is not None:
             media.discard_output()
 
-    def __acquire_digits(self, source: DtmfSource) -> DtmfAcquisition:
+    def __acquire_digits(self) -> DtmfAcquisition:
         receipt = self.__receipt()
+        source = DtmfSource.CALLEE if self.__host.outgoing else DtmfSource.CALLER
         return receipt.session.dtmf_input.acquire(self.__host, source=source)
 
     def digits(self) -> ApplicationDigits:
-        source = DtmfSource.CALLEE if self.__host.outgoing else DtmfSource.CALLER
-        return ApplicationDigits(self.__acquire_digits(source))
+        return ApplicationDigits(self.__acquire_digits())
 
     async def send_digits(self, digits: str, *, duration_ms: int, gap_ms: int) -> SentDigits:
         receipt = self.__receipt()
@@ -357,7 +357,7 @@ class ApplicationCall:
         return media.observe_pcm(receive)
 
     def menu(self) -> CallIVR:
-        return CallIVR(self.__start_playback, self.__acquire_digits(DtmfSource.CALLER))
+        return CallIVR(self.__start_playback, self.__acquire_digits())
 
     def record(self, kind: CallActivityKind, **facts: Unpack[CallActivityFacts]) -> None:
         receipt = self.__receipt()

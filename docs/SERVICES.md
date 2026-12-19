@@ -1058,8 +1058,28 @@ digit.
 
 Wait for keypad input from the caller of an automation contact. The call is
 answered if needed. `timeout` is the time to wait for input after answering,
-in seconds (default 10, range 0.1-300). A timeout returns a result and lets the
-next HA action run; it is not a SIP failure or a ringing timeout.
+in seconds (default 10, range 0.1-300). A timeout stops any remaining prompt,
+returns a result and lets the next HA action run.
+
+Open **Optional prompt** to let callers press a key while the menu is playing.
+Select a text-to-speech provider (`tts_entity_id`) and enter a `message`,
+with optional `language` and provider `options`. For a recording, choose an
+audio file (`media`) as in **Play audio to the caller**. Choose one source
+or leave the section empty for a silent wait.
+
+```yaml
+- action: voip_stack.wait_for_dtmf
+  data:
+    tts_entity_id: tts.example
+    message: "Press 1 for reception or 2 for the kitchen."
+    max_digits: 1
+    timeout: 15
+```
+
+The first key stops the prompt and counts toward the input unless it is the
+configured end key. A key pressed immediately on answer can skip the prompt.
+The total time limit includes preparation, playback and any pauses. Finishing
+the prompt leaves the remaining time available for input.
 
 By default, the caller enters a complete sequence and pauses for three seconds.
 No end key is required. `1` followed by a pause produces `"1"`; `111` followed
@@ -1084,10 +1104,11 @@ The pause restarts after each accepted digit. The total `timeout` still follows
 the saved PBX wait policy unless overridden and includes the first-digit wait;
 incoming digits never extend that deadline.
 
-The wait belongs to the current call and accepts only its caller's digits.
-Ending the call cancels the wait. Digits entered before this action starts
-are not collected. For an IVR, first speak the choices, then wait for a key,
-then use HA's Choose action to forward to the selected destination.
+The wait belongs to the current call and accepts digits from the remote party.
+Ending the call cancels playback and input. For a menu that must finish
+playing before input starts, keep **Speak to the caller** or **Play audio to
+the caller** as a separate step before **Wait for keypad input**. Keys pressed
+during an earlier step do not carry over.
 
 
 ### `voip_stack.play_media`

@@ -4182,7 +4182,7 @@
       "fields": {
         "timeout": {
           "name": "Limite totale di attesa",
-          "description": "Attesa massima dopo la risposta, incluse le pause tra le cifre. Ometti per usare il limite del PBX per l'inserimento da tastiera."
+          "description": "Il tempo parte alla risposta e comprende il messaggio e le pause tra le cifre. Ometti il valore per usare il limite del PBX per l'inserimento da tastiera."
         },
         "max_digits": {
           "name": "Numero massimo di cifre",
@@ -4203,6 +4203,22 @@
         "inter_digit_timeout": {
           "name": "Pausa tra le cifre",
           "description": "Dopo la prima cifra, questa pausa conclude l'inserimento raccolto. Il valore predefinito è 3 secondi. Non serve un tasto finale; resta valido il limite di attesa totale."
+        },
+        "tts_entity_id": {
+          "name": "Fornitore della sintesi vocale"
+        },
+        "message": {
+          "name": "Messaggio"
+        },
+        "language": {
+          "name": "Lingua",
+          "description": "Ometti per usare la lingua predefinita del fornitore."
+        },
+        "options": {
+          "name": "Opzioni del fornitore"
+        },
+        "media": {
+          "name": "File audio"
         }
       },
       "sections": {
@@ -4213,6 +4229,10 @@
         "specific_call": {
           "name": "Chiamata specifica",
           "description": "Solo per prove manuali o per controllare una chiamata diversa. Lascia vuoto nelle automazioni avviate da un trigger VoIP nativo."
+        },
+        "prompt": {
+          "name": "Messaggio facoltativo",
+          "description": "Scegli un fornitore della sintesi vocale e un messaggio oppure seleziona un file audio. Il primo tasto interrompe la riproduzione e viene acquisito, salvo se è il tasto di fine."
         }
       }
     },

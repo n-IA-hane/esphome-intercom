@@ -4182,7 +4182,7 @@
       "fields": {
         "timeout": {
           "name": "Gesamte Wartezeit",
-          "description": "Maximale Wartezeit nach der Annahme, einschließlich Ziffernpausen. Ohne Angabe gilt die PBX-Grenze für die Tastatureingabe."
+          "description": "Die Zeit läuft ab der Rufannahme und umfasst die Ansage und die Pausen zwischen den Ziffern. Ohne Angabe gilt das Zeitlimit der Telefonanlage für die Tasteneingabe."
         },
         "max_digits": {
           "name": "Maximale Ziffernzahl",
@@ -4203,6 +4203,22 @@
         "inter_digit_timeout": {
           "name": "Pause zwischen Ziffern",
           "description": "Nach der ersten Ziffer beendet diese Pause die gesammelte Eingabe. Standard ist 3 Sekunden. Keine Abschlusstaste nötig; die gesamte Wartezeit gilt weiterhin."
+        },
+        "tts_entity_id": {
+          "name": "Anbieter für Text-zu-Sprache"
+        },
+        "message": {
+          "name": "Nachricht"
+        },
+        "language": {
+          "name": "Sprache",
+          "description": "Ohne Angabe wird die Standardsprache des Anbieters verwendet."
+        },
+        "options": {
+          "name": "Anbieteroptionen"
+        },
+        "media": {
+          "name": "Audiodatei"
         }
       },
       "sections": {
@@ -4213,6 +4229,10 @@
         "specific_call": {
           "name": "Bestimmter Anruf",
           "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
+        },
+        "prompt": {
+          "name": "Optionale Ansage",
+          "description": "Wähle einen Anbieter für Text-zu-Sprache und gib eine Nachricht ein oder wähle eine Audiodatei. Der erste Tastendruck stoppt die Ansage und zählt zur Eingabe, sofern es nicht die Abschlusstaste ist."
         }
       }
     },
