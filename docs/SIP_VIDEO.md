@@ -64,6 +64,18 @@ and re-encode. An upstream H.264 call can be converted by HA to JPEG for an S3
 sink when video transcoding is enabled. Disabling conversion does not authorize
 an incompatible video contract; audio can remain active when video is rejected.
 
+For a one-way Baseline H.264 source using packetization mode 1, a SIP
+account advertising H.264 may still accept only Constrained Baseline.
+With transcoding enabled, VoIP Stack offers Constrained Baseline first
+on a separate payload type and keeps Baseline available for direct relay.
+A receiver that supports both may choose the first payload and incur an
+extra encode. The answer must match the subprofile of the selected payload.
+
+If the converter cannot prepare the initial video relay, VoIP Stack can
+decline video on the unanswered leg and connect audio. An FFmpeg input
+port collision retries with a fresh RTP/RTCP pair, up to three attempts.
+Debug logs distinguish early process exit from a socket ownership timeout.
+
 The JPEG relay also checks actual RFC 2435 frame dimensions
 against the receiver's SDP constraints when the source omits `imageattr`.
 Compatible geometry keeps the existing direct path. A resize prepares and

@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from ...pbx.call.termination import TerminationIntent
     from ...drivers.sip.sip_server_state import SipInvite
 
+from ...core.media.video_conversion import VideoTranscoderError
 from .media_ports import acquire_audio_leg
 from ...pbx.call.phases import LegPhase
 from ...pbx.call.session import CallSession, SessionHandoff
@@ -261,6 +262,19 @@ class PreparedMediaConnection:
     def deferred_video(self) -> bool:
         return self.video_destination is not None
 
+    @staticmethod
+    async def _prepare_optional_video(video, media, source) -> bool:
+        """Return False only when an unanswered initial offer can decline video."""
+        try:
+            await video.prepare()
+        except VideoTranscoderError:
+            if not getattr(media, "initial_offer", False) or source.initial_response_sent:
+                raise
+            await video.stop()
+            _LOGGER.debug("Video transcoder unavailable, answering with audio only")
+            return False
+        return True
+
     @classmethod
     async def prepare(cls, media, remote_invite, *, reservation=None,
                       right_port=None, destination_leg_id=None,
@@ -371,8 +385,10 @@ class PreparedMediaConnection:
                         if destination_update is not None else None),
                     enable_transcoding=transcoding)
                 if video is not None:
-                    await video.prepare()
-                    relay.attach_video_relay(video)
+                    if await cls._prepare_optional_video(video, media, source):
+                        relay.attach_video_relay(video)
+                    else:
+                        video = source_video_answer = video_answer = None
             if video is None and not provisional:
                 # Optional video never invalidates the accepted audio pair.
                 # Keep each actual video contract on its own held stream when
