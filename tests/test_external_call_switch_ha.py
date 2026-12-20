@@ -18,6 +18,9 @@ from custom_components.voip_stack.pbx.plan.trunk_policy import (
 )
 from .support.ha_frontend import prepare_frontend_dependency
 from .test_account_settings_transactions_ha import account
+from .test_automation_originate_ha import assert_call_resources_released
+from .test_queue_call_ha import lab as lab, queue_lab as queue_lab, trunks as trunks
+from .test_sip_capabilities_ha import wait_until
 from .test_managed_phones_ha import (
     account_service_device,
     custom_integration_path as custom_integration_path,
@@ -105,6 +108,55 @@ async def test_switch_preserves_admin_check_and_internal_automation_context(swit
     await lab.hass.services.async_call("switch", "turn_off", target, blocking=True)
     assert lab.hass.states.get(office.entity_id).state == "off"
     assert lab.entry.data[EXTERNAL_CALL_BLOCKED_ENDPOINTS] == ["desk", "office"]
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("saved,typed", [("78001", "+78001"), ("+78001", "78001")])
+@pytest.mark.parametrize("by_name", [False, True])
+@pytest.mark.parametrize("allowed", [False, True])
+async def test_number_exception_matches_the_literal_or_the_named_contacts_number(
+    queue_lab, saved, typed, by_name, allowed
+):
+    """Observe the Request-URI on the test provider after changing the account permission."""
+    from custom_components.voip_stack.core.sip import parse_sip_uri
+    from custom_components.voip_stack.ha.configuration.account_records import phone_subentry_by_endpoint_id
+    from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
+    from custom_components.voip_stack.ha.configuration.contact_rules import contact_from_data
+    from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
+
+    lab = queue_lab
+    entry, registry = config_entry(lab.hass), lab.runtime.endpoints
+    contact = {"id": "Supplier", "name": "Supplier", "number": saved}
+    replace_contacts(lab.hass, entry, [*contact_dicts(entry), contact])
+    lab.roster.append(contact_from_data(contact))
+    lab.runtime.directory.replace(lab.roster)
+    row = phone_subentry_by_endpoint_id(entry, "bedroom1")
+    device = async_ensure_endpoint_device(lab.hass, entry, registry.require("bedroom1"), registry)
+    expected, other = (saved, typed) if by_name else (typed, saved)
+    lab.hass.config_entries.async_update_subentry(entry, row, data={
+        **row.data, EXTERNAL_CALL_ALLOWED_NUMBERS: [expected if allowed else other]})
+    await lab.hass.services.async_call("voip_stack", "set_external_call_access",
+        {"device_id": device.id, "allowed": False}, blocking=True)
+    caller, _ = await lab.caller(name="bedroom1", address="127.0.0.3")
+    try:
+        result = await caller.invite(target="Supplier" if by_name else typed, remote_host="127.0.0.1",
+            remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
+        if result == "ringing":
+            result = await caller.wait_for_final(timeout=3)
+        if allowed:
+            assert result == "in_call"
+            invite, = lab.phones[0].invites
+            assert parse_sip_uri(invite.uri).user == expected
+            assert not lab.phones[1].invites
+        else:
+            assert caller.last_sip_status_code == 403
+            assert not any(phone.invites for phone in lab.phones)
+    finally:
+        await caller.terminate()
+    await wait_until(lambda: not lab.calls.sessions)
+    assert_call_resources_released(lab)
 
 
 async def test_account_editor_and_renamed_switch_stay_in_sync(switches):

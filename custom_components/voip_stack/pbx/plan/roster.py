@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 import json
 from ..account.identity import normalize_roster_key
 from collections.abc import Iterable, Mapping
+from urllib.parse import unquote
 
 from .directory import (
     DirectoryAddressing,
@@ -245,8 +246,16 @@ def dump_roster_json(entries: list[RosterEntry]) -> str:
 
 
 
+def _dial_alias_key(value: str) -> str:
+    """Keep compatible spacing and punctuation without changing the dialed prefix."""
+    key = normalize_roster_key(value)
+    if key.isdecimal() and unquote(value).lstrip(" (").startswith("+"):
+        return "+" + key
+    return key
+
+
 def entry_matches_extension(entry: RosterEntry, target: str) -> bool:
-    return bool(entry.extension) and normalize_roster_key(entry.extension) == normalize_roster_key(target)
+    return bool(entry.extension) and _dial_alias_key(entry.extension) == _dial_alias_key(target)
 
 
 def duplicate_numeric_extensions(entries: list[RosterEntry]) -> dict[str, tuple[str, ...]]:
@@ -320,7 +329,7 @@ def find_entry(entries: Iterable[RosterEntry], target: str, *, include_extension
         raise RosterError("The configured dial destination is ambiguous")
     if primary:
         return next(iter(primary.values()))
-    for internal, normalize in ((True, lambda value: value.casefold()), (False, normalize_roster_key)):
+    for internal, normalize in ((True, lambda value: value.casefold()), (False, _dial_alias_key)):
         wanted = normalize(raw)
         matches = {}
         for entry in rows:

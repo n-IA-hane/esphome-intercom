@@ -30,6 +30,19 @@ def test_exact_public_alias_precedes_compatible_punctuation():
             resolve("Desk%20one")
 
 
+@pytest.mark.parametrize("saved,typed", [("78001", "+78001"), ("+78001", "78001")])
+def test_dial_aliases_preserve_a_leading_plus_without_changing_caller_lookup(saved, typed):
+    row = roster.RosterEntry("Supplier", name="Supplier", number=saved)
+    directory = PhoneDirectory([row])
+    assert directory.caller_display_name(typed) == "Supplier"
+    assert directory.resolve(saved.replace("800", " (80) 0")) == row
+    assert directory.resolve(typed) is None
+    assert roster.find_entry([row], typed) is None
+    for dialed, expected in ((typed, typed), (saved, saved), ("Supplier", saved)):
+        decision = router.resolve_ha_router(dialed, [row], trunk_ready=True)
+        assert decision.action is router.RouteAction.TRUNK and decision.target == expected
+
+
 def test_internal_references_are_explicit_and_do_not_shadow_public_aliases():
     rows = [roster.RosterEntry("desk", name="Reception", metadata={
                 "endpoint_id": "a52832282eca4f82a000cfacaca56d0c", "device_id": "ha-device"}),
