@@ -489,6 +489,7 @@ def test_ws3_full_public_profile_includes_qualified_jpeg_receive(tmp_path, entry
     resolved = yaml_util.load_yaml(resolved_path)
     renderer = resolved['esp_video_renderer']
     expected_rate = override or 10
+    assert str(renderer['frame_timeout']) in ('3s', '3000ms')
     assert (int(renderer['width']), int(renderer['height']), int(renderer['framerate'])) == (240, 240, expected_rate)
     assert renderer['id'] == 's3_video' and 'voip' not in renderer
     video = resolved['voip_stack']['video']

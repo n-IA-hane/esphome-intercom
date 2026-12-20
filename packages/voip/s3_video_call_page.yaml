@@ -19,6 +19,8 @@ font:
         glyphs:
           - "\U000F03F5"
 esp_video_renderer:
+  # A browser can stop sending pictures while the negotiated video leg stays open.
+  frame_timeout: 3s
   on_first_frame:
     - script.execute: draw_display
   on_video_ended:

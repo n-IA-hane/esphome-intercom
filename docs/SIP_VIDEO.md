@@ -10,7 +10,7 @@ ESP32-S3 does not decode H.264. P4 profiles select JPEG or H.264 transmit and
 receive paths without replacing their audio contract.
 
 Video is disabled by default and does not alter an audio-only installation.
-Open the VoIP Stack integration, choose **Reconfigure**, then select
+Open the VoIP Stack integration, choose **Reconfigure > General settings** and select
 **Enable SIP video for browser clients**. A second step
 offers two independent capabilities:
 
@@ -25,16 +25,16 @@ offers two independent capabilities:
 If video setup, decoding, camera permission or transcoding fails, the SIP
 dialog and browser audio remain active whenever audio negotiation succeeded.
 
-The S3 receive renderer and current managed account/directory paths belong to
-the coordinated firmware. Stable camera-only firmware does not gain a receive
-display through a HACS update. Follow
-[stable firmware source selection](DEPLOYMENT_GUIDE.md#esphome-external-components).
+To display incoming video on an S3, install firmware with the JPEG renderer
+for your board. A Home Assistant integration update leaves the device firmware
+unchanged. See [firmware source selection](DEPLOYMENT_GUIDE.md#esphome-external-components).
 
 ## Start with one picture
 
 1. Make a working audio call between the two endpoints first.
-2. Enable SIP video in the integration and allow the required codecs on a trunk
-   if the call uses one.
+2. Enable SIP video in the integration. In the SIP account editor, check
+   **Account options > Allow video calls**. If the call uses a trunk, allow
+   the required codecs on that trunk.
 3. Turn **Send Camera** on only on the side that should transmit its camera.
    Grant that browser camera permission. The other side can receive without
    sending its own camera.
@@ -108,16 +108,12 @@ voip_stack:
 
 The board's existing `esp32_camera` configuration must declare `id: esp32_cam`
 and produce JPEG at the configured dimensions. Keep its board-specific pins.
-The device's VoIP endpoint sensor should advertise `video=jpeg`; a camera
-entity alone is not an advertised SIP video capability.
 
-For a direct call from a browser client to the S3, enable SIP video in HA and use
-an HA integration version that negotiates reception independently from
-**Send Camera**. Stable `2026.10.1` still ties the outgoing video offer to that
-switch; 2026.11.0 removes that dependency. Updating only the
-ESP external component does not update the HA integration.
+To see the S3 camera in a browser, enable SIP video in Home Assistant and
+call the S3 from the card. Leave **Send Camera** off to keep the browser's
+camera private. The two phones negotiate video through SIP and SDP.
 
-With the browser camera off, HA offers JPEG as `recvonly`. A camera-only S3
+For this direct call, HA offers JPEG as `recvonly`. A camera-only S3
 can answer `sendonly`, keeping audio bidirectional. No server video transcoding
 is needed for this matching JPEG path. Conference rooms remain audio-only;
 calling a conference is not equivalent to calling one browser client directly.
@@ -143,6 +139,15 @@ The maintained S3 JPEG receive package connects the standalone
 existing VoIP video sink and LVGL call surface. It decodes complete JPEG images
 and returns the display to its ordinary UI after the video session ends.
 A board may configure a camera source independently if it has one.
+
+On the Spotpear Ball V2 and Waveshare Box V2 FULL call screens, turning off
+the other phone's camera can leave the video session open. After three seconds
+without a fresh picture, the screen returns to the audio call controls. The
+next picture brings the video back automatically. Audio continues throughout.
+For a camera that deliberately sends pictures less often, increase
+`esp_video_renderer.frame_timeout` or set it to `0s` to keep the last picture.
+This timer only controls the display. Wake word detection still follows the
+negotiated video session.
 
 Spotpear FULL and Box V2 FULL configure a square 240x240 receive envelope.
 Their device packages request up to 10 FPS. The generic receive package retains
