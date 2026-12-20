@@ -22,8 +22,8 @@ runs:
         Acquire::http::Timeout "15";
         Acquire::https::Timeout "15";
         EOF
-        # Prefer the independent Kernel Archives HTTPS mirror for signed Ubuntu
-        # content; provider sources, suites, components and keys stay unchanged.
+        # APT tries the runner's numbered mirrors first. Keep Kernel Archives
+        # unnumbered as a fallback for outages affecting the Ubuntu mirrors.
         sudo python3 - <<'PY'
         from pathlib import Path
         import re
@@ -43,17 +43,14 @@ runs:
         for line in lines:
             fields = line.split()
             if fields and fields[0] == mirror:
-                # APT 3.x uses unsigned priorities sorted ascending: zero is
-                # the minimum. Only this action's entry is normalized; retain
-                # its other metadata and every provider-owned byte unchanged.
+                # Remove any previous override from this entry only.
                 metadata = [field for field in fields[1:] if not field.startswith(b"priority:")]
-                output.append(mirror + b"\tpriority:0" +
-                              (b" " + b" ".join(metadata) if metadata else b"") + b"\n")
+                output.append(mirror + (b"\t" + b" ".join(metadata) if metadata else b"") + b"\n")
                 found = True
             else:
                 output.append(line)
         if not found:
-            output.insert(0, mirror + b"\tpriority:0\n")
+            output.insert(0, mirror + b"\n")
         path.write_bytes(b"".join(output))
         PY
         # Our build/capture packages come from Ubuntu, not the runner image's

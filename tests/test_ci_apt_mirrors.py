@@ -10,7 +10,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 MIRROR = b"https://mirrors.edge.kernel.org/ubuntu/"
-KERNEL = MIRROR + b"\tpriority:0\n"
+KERNEL = MIRROR + b"\n"
 
 
 def adjust(path):
@@ -46,11 +46,24 @@ def test_adds_only_owned_mirror_and_is_idempotent(tmp_path, original):
     assert list(tmp_path.iterdir()) == [path]
 
 
+def test_previous_override_cannot_preempt_the_hosted_runner_mirrors(tmp_path):
+    path = tmp_path / "mirrors.txt"
+    original = (
+        b"http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+        b"https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
+        b"https://security.ubuntu.com/ubuntu/\tpriority:3\n"
+    )
+    path.write_bytes(MIRROR + b"\tpriority:0\n" + original)
+    result = adjust(path)
+    assert result.returncode == 0, result.stderr
+    assert path.read_bytes() == KERNEL + original
+
+
 def test_normalizes_only_existing_kernel_priority_and_retains_other_metadata(tmp_path):
     path = tmp_path / "mirrors.txt"
     provider = b"https://provider.example.invalid/ubuntu/\tpriority:1 arch:amd64\n"
     path.write_bytes(provider + MIRROR + b"\tarch:amd64 priority:8 suite:resolute\n")
-    expected = provider + MIRROR + b"\tpriority:0 arch:amd64 suite:resolute\n"
+    expected = provider + MIRROR + b"\tarch:amd64 suite:resolute\n"
     result = adjust(path)
     assert result.returncode == 0, result.stderr
     assert path.read_bytes() == expected
