@@ -44,6 +44,7 @@ from ....core.media.bridge_video import video_bridge_offer_formats
 from ....drivers.sip.sip_client import SipCallClient
 
 if TYPE_CHECKING:
+    from ....pbx.call.leg_driver import LegDriver
     from ....pbx.plan.peer import Peer
     from ....pbx.plan.roster import RosterEntry
     from ....drivers.sip.sip_listener import SipInvite
@@ -68,7 +69,7 @@ class OutboundLegPolicy:
     trunk_id: str = ""
 
 
-def _incoming_icon(hass, member_entry, uri, invite, source_call_id: str) -> str:
+def _incoming_icon(hass, member_entry, uri, invite, source_call_id: str, source_driver: LegDriver | None) -> str:
     """Share a linked person's picture only with this registered screen."""
     if member_entry is None or not member_entry.sip_contacts.registered:
         return ""
@@ -82,11 +83,18 @@ def _incoming_icon(hass, member_entry, uri, invite, source_call_id: str) -> str:
     from ...contacts.photo_http import person_photo_url
 
     calls = sip_endpoint_runtime(hass)
-    call_id = source_call_id or getattr(invite, "call_id", "")
+    call_id = source_call_id or (source_driver.session.call_id if source_driver is not None
+                                 else getattr(invite, "call_id", ""))
     session = calls.get_session(call_id) if calls is not None and call_id else None
     if (session is None or not session.live or session.routing_origin.inbound_trunk_id
             or session.routing_origin.ingress == "trunk" or getattr(invite, "received_via_trunk", False)):
         return ""
+    # During REFER the session still describes the old conversation until
+    # the new leg answers. The retained participant already owns this offer.
+    if source_driver is not None:
+        if source_driver.session is not session or not source_driver.current():
+            return ""
+        return person_photo_url(hass, source_driver.endpoint_id)
     return person_photo_url(hass, session.participants.source_endpoint_id)
 
 
@@ -176,6 +184,7 @@ class EndpointDialer:
         order: int = 0,
         invite: SipInvite | None = None,
         source_call_id: str = "",
+        source_driver: LegDriver | None = None,
         source_capabilities=None,
         port_reservation: RtpPortReservation | None = None,
         roster_entry_override: RosterEntry | None = None,
@@ -401,7 +410,7 @@ class EndpointDialer:
                 )
             client = SipCallClient(
                 caller_icon=("" if policy.use_trunk_flow else
-                             _incoming_icon(self.hass, member_entry, uri, invite, source_call_id)),
+                             _incoming_icon(self.hass, member_entry, uri, invite, source_call_id, source_driver)),
                 audio_profile=rtp_audio_profile,
                 compact_direct_udp_invite=explicit_udp_address_book_route(member_entry, uri, trunk=policy.use_trunk_flow),
                 audio_rtcp_min_interval=float(self.config["audio_rtcp_min_interval"]),

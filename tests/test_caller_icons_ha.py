@@ -7,6 +7,7 @@ from custom_components.voip_stack.ha.contacts import photo_http
 from custom_components.voip_stack.ha.runtime.entry import sip_registrar
 from .test_queue_call_ha import lab as lab, queue_lab as queue_lab, trunks as trunks
 from .test_automation_originate_ha import register_shared_phone, assert_call_resources_released
+from .test_native_blind_transfer_handoff_ha import exercise_native_transfer
 from .test_paging_authorization_ha import prepare_paging
 from .test_sip_capabilities_ha import wait_until
 
@@ -94,6 +95,40 @@ async def test_browser_account_publishes_its_person_to_the_selected_screen(
     finally:
         await bindings.async_close()
         await drain_tasks(tasks)
+
+
+@pytest.mark.parametrize("transferor", ["source", "destination"])
+@pytest.mark.parametrize("linked", [True, False])
+@pytest.mark.parametrize("destination", ["bedroom1", "Reception"])
+async def test_refer_screen_receives_only_the_retained_callers_picture(
+    trunks, monkeypatch, tmp_path, transferor, linked, destination
+):
+    """A departing phone always has a portrait. It must never reach the new screen."""
+    from homeassistant.config_entries import ConfigSubentry
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+
+    lab = trunks
+    if destination == "Reception":
+        entry = lab.hass.config_entries.async_entries("voip_stack")[0]
+        group = normalize_group_data({"kind": "ring", "name": destination, "members": ["bedroom1"]})
+        lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(subentry_type="group",
+            title=group["name"], data=group, unique_id="group:ring:" + group["group_id"]))
+    await register_shared_phone(lab, 1, network=True, user_agent="ESPHome-VoIP-Stack Call-Info-Icon/1")
+    row = next(item for item in sip_registrar(lab.hass).registered_roster_entries() if item.id == "bedroom1")
+    lab.roster[next(i for i, current in enumerate(lab.roster) if current.id == row.id)] = row
+    lab.runtime.directory.replace(lab.roster)
+    retained = "bedroom0" if transferor == "source" else "native-source"
+    pictures = {
+        "bedroom0": "http://pbx.example:8123/api/voip_stack/contact_photo/" + "A" * 43 + "/" + "1" * 40 + ".jpg",
+        "native-source": "http://pbx.example:8123/api/voip_stack/contact_photo/" + "B" * 43 + "/" + "2" * 40 + ".jpg",
+    }
+    if not linked:
+        del pictures[retained]
+    monkeypatch.setattr(photo_http, "person_photo_url", lambda hass, source: pictures.get(source, ""))
+    await exercise_native_transfer(lab, monkeypatch, transferor, None, 501, tmp_path, destination=destination)
+    invite = lab.phones[1].invites[0]
+    assert invite.header("Call-Info") == (f"<{pictures[retained]}>;purpose=icon" if linked else "")
+    assert_call_resources_released(lab)
 
 
 @pytest.mark.parametrize("screen_index", [0, 1])

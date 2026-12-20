@@ -119,6 +119,13 @@ async def receive_jpeg(loop, sock):
 async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
     trunks, monkeypatch, transferor, video_case, refer_status, tmp_path,
 ):
+    await exercise_native_transfer(trunks, monkeypatch, transferor, video_case, refer_status, tmp_path)
+
+
+async def exercise_native_transfer(
+    trunks, monkeypatch, transferor, video_case, refer_status, tmp_path, *, destination="bedroom1",
+):
+    """Issue a real REFER, observe both media directions and release the entire call."""
     lab = trunks
     registry = lab.calls
     registrar = _integration_services(lab.hass).get("registrar")
@@ -234,7 +241,7 @@ async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
             assert bool(original_workers) is (video_case == "transcoded")
         old_destination = registry.bridge_link_for(original.call_id)
         retained_client = sip_calls.sip_client_for(registry, old_destination)
-        uri = f'sip:bedroom1@127.0.0.1:{lab.runtime.transport_config["sip_port"]}'
+        uri = f'sip:{destination}@127.0.0.1:{lab.runtime.transport_config["sip_port"]}'
         if transferor == "source" and caller.signaling_transport == "TCP":
             from custom_components.voip_stack.core.sip_transfer import SipTargetDialog
             from custom_components.voip_stack.drivers.sip.sip_tcp_io import read_sip_stream_message

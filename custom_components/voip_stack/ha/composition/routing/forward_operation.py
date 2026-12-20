@@ -167,6 +167,10 @@ class ForwardOperation:
             return TransferResult("connected", self.plan.destination, receipt=receipt)
         return TransferResult("started", self.plan.destination)
 
+    def prepare_outbound_leg(self, **kwargs):
+        """Bind direct, forked and newly registered offers to the same retained caller."""
+        return self.runtime.prepare_outbound_leg(source_driver=self.source.driver, **kwargs)
+
     def prepare_sip_target(self):
         registry = self.registry
         hass = self.runtime.hass
@@ -213,7 +217,7 @@ class ForwardOperation:
             if bridge_to_trunk
             else {}
         )
-        direct_winner = self.runtime.prepare_outbound_leg(
+        direct_winner = self.prepare_outbound_leg(
             member=target,
             peers=self.plan.peers,
             roster_entries=self.plan.roster_entries,
