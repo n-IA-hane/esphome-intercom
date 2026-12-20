@@ -96,7 +96,7 @@ class DtmfAcquisition:
         self.control = source.session.control
         registry = source.session.state_runtime
         self._clock: Clock = registry.clock if registry is not None else EventLoopClock()
-        self._digits: asyncio.Queue[str] = asyncio.Queue(maxsize=64)
+        self._digits: asyncio.Queue[tuple[str, float | None]] = asyncio.Queue(maxsize=64)
         self._closed = False
         self._collecting = False
         self._on_digit: Callable[[], None] | None = None
@@ -127,7 +127,9 @@ class DtmfAcquisition:
         if not self.current:
             return False
         try:
-            self._digits.put_nowait(digit)
+            # A key interrupting a prompt can precede collection. In that case
+            # the first interval starts when the collector opens.
+            self._digits.put_nowait((digit, self._clock.time() if self._collecting else None))
         except asyncio.QueueFull:
             return False
         if self._on_digit is not None:
@@ -135,23 +137,35 @@ class DtmfAcquisition:
         return True
 
     async def next_digit(self, timeout: float | None = None) -> str:
+        if timeout is not None and timeout <= 0:
+            self.require_current()
+            raise TimeoutError
+        result = await self.collect(DigitPolicy(maximum=1, total_timeout=timeout))
+        if not result.received:
+            raise TimeoutError
+        return result.digits
+
+    async def _next_until(self, deadline: float | None) -> tuple[str, float | None]:
         self.require_current()
         try:
-            if timeout is None:
-                digit = await self._digits.get()
-            elif timeout <= 0:
+            if not self._digits.empty():
+                digit, arrived = self._digits.get_nowait()
+            elif deadline is None:
+                digit, arrived = await self._digits.get()
+            elif self._clock.time() >= deadline:
                 raise TimeoutError
-            elif not self._digits.empty():
-                digit = self._digits.get_nowait()
             else:
                 # This acquisition drains its exact queue waiter on timeout or
                 # cancellation; a later acquisition owns a different queue.
                 pending = create_deferred_task(self._digits.get(), name="keypad-digit")
-                digit = await result_until(pending, self._clock.time() + timeout, clock=self._clock)
+                digit, arrived = await result_until(pending, deadline, clock=self._clock)
         except asyncio.QueueShutDown as error:
             raise DtmfInputClosed("The keypad input has ended") from error
         self.require_current()
-        return digit
+        # Both the timer and the reader may finish in the same loop turn.
+        if deadline is not None and arrived is not None and arrived >= deadline:
+            raise TimeoutError
+        return digit, arrived
 
     async def collect(self, policy: DigitPolicy) -> DigitCollection:
         if not isinstance(policy, DigitPolicy):
@@ -161,15 +175,15 @@ class DtmfAcquisition:
             raise RuntimeError("This keypad acquisition is already collecting digits")
         self._collecting = True
         digits = ""
-        end = self._clock.time() + policy.total_timeout if policy.total_timeout is not None else None
+        since = self._clock.time()
+        end = since + policy.total_timeout if policy.total_timeout is not None else None
         try:
             while True:
                 delay = policy.inter_digit_timeout if digits else policy.first_digit_timeout
-                remaining = end - self._clock.time() if end is not None else None
-                total_first = remaining is not None and (delay is None or remaining <= delay)
-                timeout = remaining if total_first else delay
+                interval_end = since + delay if delay is not None else None
+                total_first = end is not None and (interval_end is None or end <= interval_end)
                 try:
-                    digit = await self.next_digit(timeout)
+                    digit, arrived = await self._next_until(end if total_first else interval_end)
                 except TimeoutError:
                     completion = (DigitCompletion.PAUSE if digits and policy.complete_on_pause
                                   and not total_first else DigitCompletion.TIMEOUT)
@@ -180,6 +194,8 @@ class DtmfAcquisition:
                     return DigitCollection(digits, DigitCompletion.TERMINATOR)
                 if digit not in policy.allowed or len(digits) >= policy.maximum:
                     raise ValueError("Invalid keypad selection")
+                if arrived is not None:
+                    since = max(since, arrived)
                 digits += digit
                 if len(digits) == policy.maximum and policy.complete_at_maximum:
                     return DigitCollection(digits, DigitCompletion.LIMIT)

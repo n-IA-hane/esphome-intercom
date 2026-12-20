@@ -54,6 +54,35 @@ async def test_acquisition_distinguishes_total_and_interdigit_on_call_clock(tota
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("second_at,digits,completion", [
+    (2.75, "07", DigitCompletion.LIMIT),
+    (3.25, "0", DigitCompletion.PAUSE),
+])
+async def test_keypad_gap_between_queued_digits_survives_a_slow_consumer(second_at, digits, completion):
+    clock = VirtualClock()
+    registry, session, _driver, host = application_fixture(clock=clock)
+    acquisition = host.call.digits()
+    task = session.create_task(acquisition.collect(DigitPolicy(maximum=2, total_timeout=5,
+        inter_digit_timeout=2, complete_on_pause=True)), name="collect-digits")
+    try:
+        await until(lambda: any(t.when == 5 for t in clock.pending))
+        # Both keys arrive before the reader runs again. The pause starts
+        # at the first key (t=1), even when the reader resumes after t=5.
+        clock.advance(1)
+        assert session.dtmf_input.feed("0", source=DtmfSource.CALLER, application=host)
+        clock.advance(second_at - 1)
+        assert session.dtmf_input.feed("7", source=DtmfSource.CALLER, application=host)
+        clock.advance(6 - second_at)
+        result = await asyncio.wait_for(task, 1)
+        assert result.digits == digits and result.completion is completion
+        assert not clock.pending
+    finally:
+        acquisition.close()
+        await registry.shutdown()
+    assert not session.tasks and not session.cleanup_tasks
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("interrupt", [False, True])
 async def test_keypad_prompt_and_following_input_share_one_total_deadline(interrupt):
     from custom_components.voip_stack.apps.automation import Automation, AutomationAction, AutomationSettings

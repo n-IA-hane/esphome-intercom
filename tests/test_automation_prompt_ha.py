@@ -14,6 +14,7 @@ from custom_components.voip_stack.ha.services import services
 from custom_components.voip_stack.ha.sip.in_dialog import call_digits
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from tests.terminal_test_inputs import legacy_intent_from
+from tests.support.virtual_clock import VirtualClock
 
 from .test_announcement_media_ha import media_file as media_file, wav_audio
 from .test_automation_call import application as application
@@ -170,6 +171,44 @@ async def test_prompt_releases_input_and_output_on_every_exit(application, monke
         await until(lambda: app.session.dtmf_input.active is not None)
         await press(app, "8")
         assert await asyncio.wait_for(second, 1) == {"status": "received", "digits": "8"}
+
+
+@pytest.mark.parametrize("prompt", [False, True])
+@pytest.mark.parametrize("deadline", ["total", "inter_digit"])
+@pytest.mark.parametrize("early", [False, True])
+async def test_keypad_deadline_uses_sip_info_arrival(application, monkeypatch, prompt, deadline, early):
+    """The input and the timer can both wake their tasks before the loop resumes."""
+    app, registry, _peer, _released = application
+    clock = VirtualClock()
+    monkeypatch.setattr(registry, "clock", clock)
+    stream = tts_fixture(monkeypatch, app, block=True)
+    start = await keypad_action(app)
+    prefix = "0" if deadline == "inter_digit" else ""
+    waiting = start(**(SPEECH if prompt else {}), max_digits=len(prefix) + 1,
+                    timeout=5, inter_digit_timeout=2)
+    try:
+        if prompt:
+            await asyncio.wait_for(stream.started.wait(), 1)
+        await until(lambda: any(t.when == 5 for t in clock.pending))
+        if prefix:
+            clock.advance(1)
+            await press(app, prefix)
+            await until(lambda: any(t.when == 3 for t in clock.pending))
+        expires = 3 if prefix else 5
+        clock.advance(expires - clock.time() + (-.25 if early else .25))
+        await press(app, "7")
+        if early:
+            clock.advance(.5)
+        expected = ({"status": "received", "digits": prefix + "7"} if early
+                    else {"status": "timeout", "digits": prefix})
+        assert await asyncio.wait_for(waiting, 1) == expected
+        assert app.session.live and app.session.dtmf_input.active is None
+        assert app.media.output_playback.active is None and not app.lock.locked()
+        if prompt:
+            assert stream.cancelled.is_set()
+    finally:
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
 
 
 async def test_outgoing_audio_prompt_interrupted_by_the_negotiated_peer(lab, monkeypatch, media_file, tmp_path):
