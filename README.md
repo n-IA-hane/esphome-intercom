@@ -91,10 +91,11 @@ With [automatic registration](docs/ESP_REGISTRATION.md), Home Assistant
 sets up the phone's SIP account. Select that account on a dashboard card
 to let the tablet and the ESP32 share one extension.
 
-Already have a Kitchen extension? Leave the ESP in Home Assistant. Remove
-its row under **Physical phones** on the automatic account and save. Open
-**Kitchen > Physical phones > Add**, choose the ESP and save again. VoIP
-Stack sends the new settings to the phone.
+Want the same ESP to ring for **Office** too? Open **Office > Physical
+phones > Add**, select the ESP and save. Leave the first account in place
+to keep both extensions. To move it instead, remove its row from the first
+account and save before adding it to Office. On the ESP, open **Options >
+SIP accounts** to [choose the outgoing line](docs/ESP_REGISTRATION.md#check-each-line-on-the-screen).
 
 <img src="docs/images/esp-phone-picker.png" width="420" alt="Selecting Kitchen ESP in the SIP account editor">
 
@@ -512,9 +513,8 @@ extensions let these devices call the same rooms, services and contacts used by
 HA and ESP phones. SIP signaling supports UDP and TCP.
 
 ESP phones can use multiple named SIP accounts and select the line for a call.
-The normal HA integration can manage its account through the existing ESPHome
-connection; manual registered accounts also let an ESP behave as an independent
-phone with a compatible PBX. See [ESP accounts and lines](docs/ESP_REGISTRATION.md)
+Home Assistant manages its lines over the existing ESPHome connection.
+You can also configure a line on another PBX directly on the phone. See [ESP accounts and lines](docs/ESP_REGISTRATION.md)
 and [classic PBX compatibility](docs/CLASSIC_PBX.md). For PCM, G.722 and Opus
 configuration, see [ESP audio codecs](docs/ESP_AUDIO_CODECS.md).
 

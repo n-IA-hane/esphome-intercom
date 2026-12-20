@@ -200,11 +200,14 @@ def test_settings_match_compiled_capabilities(scene, variant):
     relevant = text(page) + text(settings_scripts)
     boot = config.get("esphome", {}).get("on_boot", [])
     relevant += text([entry for entry in boot if "settings_sync_widgets" in text(entry)])
-    for token in ("get_account_summaries", "add_on_account_changed_callback", "ui_sip_accounts"):
+    for token in ("get_account_summaries", "add_on_account_changed_callback", "ui_sip_accounts",
+                  "set_preferred_line"):
         assert (token in relevant) is has_voip
     if has_voip:
         assert "get_account_snapshot" not in relevant
         assert "line.password" not in relevant
+        account_sync, = [script for script in settings_scripts if script["id"] == "settings_sync_accounts"]
+        assert "#ifdef USE_ESPHOME_VOIP_REGISTRATION" in text(account_sync)
     for widget, (enabled, owner) in owners.items():
         if not enabled:
             assert not re.search(r"\bid\(" + re.escape(owner) + r"\)", relevant), (scene, variant, owner)

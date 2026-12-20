@@ -3,7 +3,7 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-# Call controls and read-only line status share the existing phone.
+# Call controls and outgoing line selection share the existing phone.
 defaults:
   _call_images: !include ../caller_image_sources.yaml
   _settings_has_images: ${ _call_images.sip or _call_images.ldap }
@@ -41,7 +41,8 @@ substitutions:
     lambda: |-
       #ifdef USE_ESPHOME_VOIP_REGISTRATION
       id(phone).add_on_account_changed_callback([](const std::string &) {
-        if (lv_obj_is_visible(id(settings_accounts_controls)) &&
+        if (!lv_obj_is_hidden(id(settings_accounts_controls)) &&
+            lv_obj_is_visible(id(settings_page_wrapper)) &&
             !lv_obj_is_scrolling(id(settings_page_wrapper)))
           lv_obj_send_event(id(settings_page_wrapper), LV_EVENT_REFRESH, nullptr);
       });
@@ -73,36 +74,101 @@ substitutions:
             using esphome::voip_stack::RegistrationState;
             esphome::voip_stack::SipAccountSummaries lines{};
             const size_t count = id(phone).get_account_summaries(lines);
-            // A literal # can be part of a SIP username. Preserve it as plain text.
-            bool color = true;
-            for (size_t i = 0; i < count; ++i) {
-              if (strchr(lines[i].username, '#') || strchr(lines[i].account_id, '#')) color = false;
-            }
-            char summary[lines.size() * (sizeof(lines[0].username) + sizeof(lines[0].account_id) + 32)];
-            size_t used = 0;
-            for (size_t i = 0; i < count; ++i) {
-              const auto &line = lines[i];
-              const char *status;
-              const char *prefix = "#92CFFF ";
-              if (line.state == RegistrationState::UNREGISTERING) status = "Disconnecting";
-              else if (line.registered) {
-                status = "Connected";
-                prefix = "#72E6A3 ";
-              } else if (line.state == RegistrationState::REGISTERING) status = "Connecting";
-              else {
-                status = "Disconnected";
-                prefix = "#FFAE7A ";
+            lv_obj_set_hidden(id(ui_sip_accounts), count != 0);
+
+            // Create only rows that have been used. Keep their event data stable
+            // when registration changes compact the list during a press.
+            struct Row {
+              lv_obj_t *button, *name, *status, *action;
+              char account_id[sizeof(lines[0].account_id)];
+              lv_point_t press;
+              bool armed;
+            };
+            static std::array<Row, lines.size()> rows{};
+            auto tap = [](lv_event_t *event) {
+              auto &row = *static_cast<Row *>(lv_event_get_user_data(event));
+              auto *input = lv_event_get_indev(event);
+              if (input == nullptr) return;
+              lv_point_t point;
+              lv_indev_get_point(input, &point);
+              if (lv_event_get_code(event) == LV_EVENT_PRESSED) {
+                row.press = point;
+                row.armed = true;
+                return;
               }
-              const int len = snprintf(summary + used, sizeof(summary) - used, "%s%s (%s)\n%s%s%s",
-                                       i ? "\n\n" : "", line.username, line.account_id,
-                                       color ? prefix : "", status, color ? "#" : "");
-              if (len < 0 || static_cast<size_t>(len) >= sizeof(summary) - used) return;
-              used += len;
+              // A drag at a scroll boundary can still yield SHORT_CLICKED.
+              if (!row.armed || !lv_obj_is_visible(row.button) ||
+                  std::abs(point.x - row.press.x) > 10 || std::abs(point.y - row.press.y) > 10) return;
+              row.armed = false;
+              id(phone).set_preferred_line(row.account_id);
+            };
+            for (size_t i = 0; i < rows.size(); ++i) {
+              auto &row = rows[i];
+              if (i >= count) {
+                if (row.button == nullptr) break;
+                row.armed = false;
+                lv_obj_set_hidden(row.button, true);
+                continue;
+              }
+              if (row.button == nullptr) {
+                // On narrow displays the three captions stack inside the circle.
+                const bool stacked = lv_obj_get_width(id(settings_accounts_controls)) < 680;
+                auto *button = row.button = lv_button_create(id(settings_accounts_controls));
+                lv_obj_set_width(button, LV_PCT(100));
+                lv_obj_set_scroll_on_focus(button, false);
+                lv_obj_set_style_bg_color(button, lv_color_hex(0x303C48), 0);
+                lv_obj_set_style_bg_color(button, lv_color_hex(0x185A83), LV_STATE_CHECKED);
+                lv_obj_set_style_border_width(button, 0, 0);
+                lv_obj_set_style_shadow_width(button, 0, 0);
+                lv_obj_set_style_radius(button, 12, 0);
+                lv_obj_set_style_pad_all(button, stacked ? 5 : 16, 0);
+                lv_obj_set_style_pad_gap(button, 0, 0);
+                lv_obj_set_flex_flow(button, stacked ? LV_FLEX_FLOW_COLUMN : LV_FLEX_FLOW_ROW);
+                lv_obj_set_flex_align(button, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+                lv_obj_add_event_cb(button, tap, LV_EVENT_PRESSED, &row);
+                lv_obj_add_event_cb(button, tap, LV_EVENT_SHORT_CLICKED, &row);
+                auto label = [button, stacked](int percent, uint32_t color) {
+                  auto *text = lv_label_create(button);
+                  lv_obj_set_width(text, LV_PCT(stacked ? 100 : percent));
+                  lv_obj_set_style_text_font(text, lv_obj_get_style_text_font(id(ui_sip_accounts), LV_PART_MAIN), 0);
+                  lv_obj_set_style_text_align(text, LV_TEXT_ALIGN_CENTER, 0);
+                  lv_obj_set_style_text_color(text, lv_color_hex(color), 0);
+                  return text;
+                };
+                row.name = label(46, 0xFFFFFF);
+                row.status = label(26, 0x92CFFF);
+                row.action = label(28, 0x99D7FF);
+              }
+              const auto &line = lines[i];
+              // Keep the username literal, including '#', separate from the colored status.
+              char name[sizeof(line.username) + sizeof(line.account_id) + 2];
+              snprintf(name, sizeof(name), "%s (%s)", line.username, line.account_id);
+              if (strcmp(lv_label_get_text(row.name), name) != 0) {
+                row.armed = false;
+                memcpy(row.account_id, line.account_id, sizeof(row.account_id));
+                lv_label_set_text(row.name, name);
+              }
+              const bool leaving = line.state == RegistrationState::UNREGISTERING;
+              const bool connected = line.registered && !leaving;
+              const bool joining = line.state == RegistrationState::REGISTERING;
+              const char *status = leaving ? "Disconnecting" : connected ? "Connected" :
+                                   joining ? "Connecting" : "Disconnected";
+              if (strcmp(lv_label_get_text(row.status), status) != 0) {
+                lv_label_set_text_static(row.status, status);
+                lv_obj_set_style_text_color(row.status, lv_color_hex(
+                    connected ? 0x72E6A3 : leaving || joining ? 0x92CFFF : 0xFFAE7A), 0);
+              }
+              const bool selected = line.selected && count > 1;
+              const bool selectable = connected && !line.selected;
+              if (!selectable) row.armed = false;
+              const char *action = selected ? "Outgoing default" : "Set as default";
+              if (strcmp(lv_label_get_text(row.action), action) != 0)
+                lv_label_set_text_static(row.action, action);
+              lv_obj_set_hidden(row.action, !selected && !selectable);
+              lv_obj_set_checked(row.button, selected);
+              lv_obj_set_clickable(row.button, selectable);
+              lv_obj_set_hidden(row.button, false);
             }
-            const char *message = count ? summary : "No SIP accounts";
-            lv_label_set_recolor(id(ui_sip_accounts), color);
-            if (strcmp(lv_label_get_text(id(ui_sip_accounts)), message) != 0)
-              lv_label_set_text(id(ui_sip_accounts), message);
             #endif
 script: ${ _settings_auto_answer_package['script'] + _settings_dnd_package['script'] + _settings_account_scripts }
 packages:

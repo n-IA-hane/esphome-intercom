@@ -89,7 +89,8 @@ def test_production_page_runs_real_lvgl_owner_sync_and_snapshot(tmp_path, scene,
     assert "UI_OPTIONS group=audio expanded=0 exclusive=pass writes=0" in log
     for group in groups:
         assert f"UI_OPTIONS group={group} expanded=1 exclusive=pass writes=0" in log
-    assert "UI_OPTIONS account_callback=pass lines=2 transitions=pass literal_hash=pass clear=pass restore=pass" in log
+    assert "UI_OPTIONS account_callback=pass lines=4 transitions=pass literal_hash=pass clear=pass restore=pass" in log
+    assert "UI_OPTIONS selection=pass stale_press=pass swipe=pass writes=3" in log
     assert "UI_OPTIONS flow_header=pass scrollbar_auto=pass" in log
     assert "UI_PROBE owner_sync=pass user_write=pass drag=pass reject=pass" in log
     frames = set()

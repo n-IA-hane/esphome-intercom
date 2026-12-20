@@ -632,7 +632,7 @@
             "username": "Use este usuário nos telefones e clientes SIP. Deixe em branco para gerar um usuário a partir do nome da conta.",
             "password": "Senha usada pelos telefones e clientes SIP. Ao editar, deixe em branco para manter a senha atual.",
             "companion_receivers": "**Nenhum telefone para selecionar?** No Companion Phone, abra **Configurações > Aplicativo Companion > seu servidor > Segurança > Incoming calls**. Ative a opção e permita as notificações e o uso do microfone. Feche e reabra este formulário para atualizar a lista.\n\nToque nestes dispositivos com o aplicativo Companion para chamadas de áudio. Cada telefone atende manualmente e pode compartilhar esta conta com outros clientes.\n\nO aplicativo oficial do Home Assistant ainda não oferece chamadas nativas. Criamos o [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) para Android a partir do aplicativo oficial e adicionamos chamadas do VoIP Stack. O telefone pode tocar mesmo com a tela bloqueada, como no WhatsApp. Você também pode atender pelo viva-voz Bluetooth do carro.\n\nO APK é assinado, mas o Android pode pedir permissão para instalá-lo fora do Google Play. Os dois aplicativos podem coexistir. Se o Companion Phone atender às suas necessidades, usar apenas um aplicativo economiza recursos.",
-            "physical_bindings": "Os clientes no navegador podem compartilhar esta conta. Você pode adicionar um telefone ESPHome. Para movê-lo, primeiro remova a linha dele da conta atual e salve. O ESPHome escolhe o transporte automaticamente.",
+            "physical_bindings": "Adicione um telefone ESPHome a esta conta. Para manter os dois ramais, selecione o mesmo telefone na outra conta se houver uma linha livre. Para transferi-lo, remova-o primeiro da conta anterior. O ESPHome escolhe o transporte automaticamente.",
             "person": "Atribua a conta a uma pessoa do Home Assistant, mesmo sem foto. A foto local pode aparecer na agenda se estiver disponível. Selecione os dispositivos Companion separadamente."
           },
           "sections": {
@@ -727,7 +727,7 @@
             "username": "Use este usuário nos telefones e clientes SIP. Deixe em branco para gerar um usuário a partir do nome da conta.",
             "password": "Senha usada pelos telefones e clientes SIP. Ao editar, deixe em branco para manter a senha atual.",
             "companion_receivers": "**Nenhum telefone para selecionar?** No Companion Phone, abra **Configurações > Aplicativo Companion > seu servidor > Segurança > Incoming calls**. Ative a opção e permita as notificações e o uso do microfone. Feche e reabra este formulário para atualizar a lista.\n\nToque nestes dispositivos com o aplicativo Companion para chamadas de áudio. Cada telefone atende manualmente e pode compartilhar esta conta com outros clientes.\n\nO aplicativo oficial do Home Assistant ainda não oferece chamadas nativas. Criamos o [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) para Android a partir do aplicativo oficial e adicionamos chamadas do VoIP Stack. O telefone pode tocar mesmo com a tela bloqueada, como no WhatsApp. Você também pode atender pelo viva-voz Bluetooth do carro.\n\nO APK é assinado, mas o Android pode pedir permissão para instalá-lo fora do Google Play. Os dois aplicativos podem coexistir. Se o Companion Phone atender às suas necessidades, usar apenas um aplicativo economiza recursos.",
-            "physical_bindings": "Os clientes no navegador podem compartilhar esta conta. Você pode adicionar um telefone ESPHome. Para movê-lo, primeiro remova a linha dele da conta atual e salve. O ESPHome escolhe o transporte automaticamente.",
+            "physical_bindings": "Adicione um telefone ESPHome a esta conta. Para manter os dois ramais, selecione o mesmo telefone na outra conta se houver uma linha livre. Para transferi-lo, remova-o primeiro da conta anterior. O ESPHome escolhe o transporte automaticamente.",
             "person": "Atribua a conta a uma pessoa do Home Assistant, mesmo sem foto. A foto local pode aparecer na agenda se estiver disponível. Selecione os dispositivos Companion separadamente."
           },
           "sections": {
@@ -832,6 +832,7 @@
       "abort": {
         "reconfigure_successful": "Telefone reconfigurado com sucesso.",
         "already_configured": "Este telefone já existe.",
+        "account_changed": "A conta SIP foi alterada ou removida durante a edição. Abra a conta novamente para conferir as configurações.",
         "phone_configured": "Conta SIP configurada."
       }
     },
@@ -2285,6 +2286,29 @@
           "in_call": "Em chamada",
           "held": "Em espera",
           "terminating": "Encerrando"
+        }
+      },
+      "esphome_line": {
+        "name": "Linha SIP {username} ({line})",
+        "state": {
+          "connected": "Registrada",
+          "disconnected": "Não registrada",
+          "connecting": "Registrando",
+          "disconnecting": "Cancelando registro"
+        },
+        "state_attributes": {
+          "line_id": {
+            "name": "ID da linha"
+          },
+          "username": {
+            "name": "Nome de usuário SIP"
+          },
+          "registrar": {
+            "name": "Servidor de registro SIP"
+          },
+          "selected": {
+            "name": "Linha padrão"
+          }
         }
       },
       "physical_phone_provisioning": {

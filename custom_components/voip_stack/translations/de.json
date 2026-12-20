@@ -632,7 +632,7 @@
             "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
             "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
             "companion_receivers": "**Keine Telefonauswahl?** Öffne in Companion Phone **Einstellungen > Companion-App > dein Server > Sicherheit > Incoming calls**. Aktiviere die Option und erlaube Benachrichtigungen und Mikrofonzugriff. Schließe das Formular und öffne es erneut.\n\nDiese Geräte mit der Companion-App klingeln bei Audioanrufen. Anrufe werden manuell angenommen. Jedes Telefon kann das Konto mit anderen Clients teilen.\n\nDie offizielle Home Assistant App unterstützt noch keine nativen Anrufe. Unsere Android-Version [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) basiert auf der offiziellen App und ergänzt Anrufe über VoIP Stack. Dein Telefon kann wie bei WhatsApp auch bei gesperrtem Bildschirm klingeln. Du kannst auch über die Bluetooth-Freisprechanlage im Auto abheben.\n\nDie APK ist signiert. Android kann dich bitten, die Installation außerhalb von Google Play zu erlauben. Beide Apps können parallel installiert sein. Wenn dir Companion Phone genügt, sparst du mit einer einzigen App Ressourcen.",
-            "physical_bindings": "Browser-Clients können dieses Konto mitbenutzen. Sie können ein ESPHome-Telefon hinzufügen. Um es einem anderen Konto zuzuordnen, entfernen Sie zuerst seine Zeile im aktuellen Konto und speichern Sie die Änderung. ESPHome wählt das Transportprotokoll automatisch.",
+            "physical_bindings": "Hier kannst du ein ESPHome-Telefon hinzufügen. Wenn es noch eine freie Leitung hat, wähle es auch beim zweiten Konto aus, um beide Nebenstellen zu behalten. Zum Verschieben entferne es zuerst aus dem alten Konto. ESPHome wählt das Transportprotokoll automatisch.",
             "person": "Ordnen Sie das Konto einer Person in Home Assistant zu, auch ohne Foto. Ein vorhandenes lokales Foto kann im Telefonbuch erscheinen. Companion-Geräte wählen Sie separat aus."
           },
           "sections": {
@@ -727,7 +727,7 @@
             "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
             "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
             "companion_receivers": "**Keine Telefonauswahl?** Öffne in Companion Phone **Einstellungen > Companion-App > dein Server > Sicherheit > Incoming calls**. Aktiviere die Option und erlaube Benachrichtigungen und Mikrofonzugriff. Schließe das Formular und öffne es erneut.\n\nDiese Geräte mit der Companion-App klingeln bei Audioanrufen. Anrufe werden manuell angenommen. Jedes Telefon kann das Konto mit anderen Clients teilen.\n\nDie offizielle Home Assistant App unterstützt noch keine nativen Anrufe. Unsere Android-Version [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) basiert auf der offiziellen App und ergänzt Anrufe über VoIP Stack. Dein Telefon kann wie bei WhatsApp auch bei gesperrtem Bildschirm klingeln. Du kannst auch über die Bluetooth-Freisprechanlage im Auto abheben.\n\nDie APK ist signiert. Android kann dich bitten, die Installation außerhalb von Google Play zu erlauben. Beide Apps können parallel installiert sein. Wenn dir Companion Phone genügt, sparst du mit einer einzigen App Ressourcen.",
-            "physical_bindings": "Browser-Clients können dieses Konto mitbenutzen. Sie können ein ESPHome-Telefon hinzufügen. Um es einem anderen Konto zuzuordnen, entfernen Sie zuerst seine Zeile im aktuellen Konto und speichern Sie die Änderung. ESPHome wählt das Transportprotokoll automatisch.",
+            "physical_bindings": "Hier kannst du ein ESPHome-Telefon hinzufügen. Wenn es noch eine freie Leitung hat, wähle es auch beim zweiten Konto aus, um beide Nebenstellen zu behalten. Zum Verschieben entferne es zuerst aus dem alten Konto. ESPHome wählt das Transportprotokoll automatisch.",
             "person": "Ordnen Sie das Konto einer Person in Home Assistant zu, auch ohne Foto. Ein vorhandenes lokales Foto kann im Telefonbuch erscheinen. Companion-Geräte wählen Sie separat aus."
           },
           "sections": {
@@ -832,6 +832,7 @@
       "abort": {
         "reconfigure_successful": "Telefon erfolgreich neu konfiguriert.",
         "already_configured": "Dieses Telefon existiert bereits.",
+        "account_changed": "Dieses SIP-Konto wurde während der Bearbeitung geändert oder entfernt. Öffne das Konto erneut, um die aktuellen Einstellungen zu prüfen.",
         "phone_configured": "SIP-Konto konfiguriert."
       }
     },
@@ -2285,6 +2286,29 @@
           "in_call": "Im Gespräch",
           "held": "Gehalten",
           "terminating": "Wird beendet"
+        }
+      },
+      "esphome_line": {
+        "name": "SIP-Leitung {username} ({line})",
+        "state": {
+          "connected": "Registriert",
+          "disconnected": "Nicht registriert",
+          "connecting": "Registrierung läuft",
+          "disconnecting": "Abmeldung läuft"
+        },
+        "state_attributes": {
+          "line_id": {
+            "name": "Leitungs-ID"
+          },
+          "username": {
+            "name": "SIP-Benutzername"
+          },
+          "registrar": {
+            "name": "SIP-Registrar"
+          },
+          "selected": {
+            "name": "Standardleitung"
+          }
         }
       },
       "physical_phone_provisioning": {

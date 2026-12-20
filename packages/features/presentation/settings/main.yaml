@@ -59,11 +59,12 @@ substitutions:
           lv_obj_set_hidden(lv_obj_get_child(wrapper, i + 1), !open);
         }
         lv_obj_update_layout(wrapper);
+        // Populate dynamic rows before LVGL clamps the scroll to the content height.
+        lv_obj_send_event(wrapper, LV_EVENT_REFRESH, nullptr);
         // Leave the heading inside the circle. Closing returns to the menu.
         const int32_t offset = ${ _settings_top_padding if _settings_round else 0 };
         const int32_t top = expand ? std::max<int32_t>(0, lv_obj_get_y(button) - offset) : 0;
         lv_obj_scroll_to_y(wrapper, top, LV_ANIM_OFF);
-        lv_obj_send_event(wrapper, LV_EVENT_REFRESH, nullptr);
       };
       for (uint32_t i = 1; i + 1 < lv_obj_get_child_count(list); i += 2)
         lv_obj_add_event_cb(lv_obj_get_child(list, i), toggle, LV_EVENT_CLICKED, nullptr);
@@ -73,6 +74,8 @@ substitutions:
         auto *wrapper = static_cast<lv_obj_t *>(lv_event_get_user_data(event));
         id(settings_sync_widgets).execute();
         lv_obj_update_layout(wrapper);
+        // Removing accounts can shorten the list above the current scroll position.
+        lv_obj_readjust_scroll(wrapper, LV_ANIM_OFF);
         // Leave boundary strokes to the page's existing navigation gesture.
         lv_obj_set_scroll_dir(wrapper, static_cast<lv_dir_t>(
             (lv_obj_get_scroll_top(wrapper) > 0 ? LV_DIR_TOP : LV_DIR_NONE) |

@@ -227,47 +227,123 @@ def phone_geometry(config):
 
 
 def account_probes():
-    """Deliver account changes through the callback installed by the page."""
+    """Deliver account changes through the page callback and tap actual LVGL rows."""
     updates = r'''
       using State = esphome::voip_stack::RegistrationState;
-      auto *label = id(ui_sip_accounts);
+      using Line = esphome::voip_stack::SipAccountSummary;
+      esphome::ui_fixture::PointerProbe input(lv_display_get_default());
+      auto *panel = id(settings_accounts_controls);
       auto *wrapper = id(settings_page_wrapper);
-      auto check = [&](const std::string &expected, bool colored = true) {
+      auto check = [&](unsigned count) {
         lv_obj_update_layout(wrapper);
         lv_refr_now(nullptr);
-        if (expected != lv_label_get_text(label) || colored != lv_label_get_recolor(label)) {
-          fprintf(stderr, "UI_OPTIONS unexpected account summary: %s\n", lv_label_get_text(label));
-          ::exit(122);
+        if (lv_obj_is_hidden(id(ui_sip_accounts)) != (count != 0) ||
+            strcmp(lv_label_get_text(id(ui_sip_accounts)), "No SIP accounts") ||
+            lv_obj_get_child_count(panel) < count + 1 || lv_obj_get_child_count(panel) > 5) ::exit(122);
+        for (unsigned i = 1; i < lv_obj_get_child_count(panel); ++i) {
+          auto *row = lv_obj_get_child(panel, i);
+          if (lv_obj_is_hidden(row) != (i > count)) ::exit(122);
         }
         const auto directions = lv_obj_get_scroll_dir(wrapper);
-        if (bool(directions & LV_DIR_TOP) != (lv_obj_get_scroll_top(wrapper) > 0) ||
+        if ((lv_obj_get_scroll_bottom(wrapper) < 0 && lv_obj_get_scroll_top(wrapper) > 0) ||
+            bool(directions & LV_DIR_TOP) != (lv_obj_get_scroll_top(wrapper) > 0) ||
             bool(directions & LV_DIR_BOTTOM) != (lv_obj_get_scroll_bottom(wrapper) > 0)) ::exit(123);
-        if (lv_obj_get_width(wrapper) != lv_obj_get_height(wrapper)) {
-          lv_area_t text, viewport;
-          lv_obj_get_coords(label, &text);
-          lv_obj_get_coords(wrapper, &viewport);
-          if (text.x1 < viewport.x1 || text.y1 < viewport.y1 ||
-              text.x2 > viewport.x2 || text.y2 > viewport.y2) ::exit(124);
-        }
       };
-      const std::string first = "Test (ha)\n#72E6A3 Connected#";
-      const std::string both = first + "\n\nDaniele (office)\n";
-      check(both + "#FFAE7A Disconnected#");
-      id(phone).publish_accounts(2, {"office", "Daniele", false, State::REGISTERING, 0});
-      check(both + "#92CFFF Connecting#");
-      id(phone).publish_accounts(2, {"office", "Daniele", true, State::REGISTERED, 200});
-      check(both + "#72E6A3 Connected#");
-      id(phone).publish_accounts(2, {"office", "Daniele", true, State::UNREGISTERING, 0});
-      check(both + "#92CFFF Disconnecting#");
-      id(phone).publish_accounts(2, {"office", "Desk #1", false, State::FAILED, 0});
-      check("Test (ha)\nConnected\n\nDesk #1 (office)\nDisconnected", false);
-      id(phone).publish_accounts(0);
-      check("No SIP accounts");
-      id(phone).publish_accounts(2, {"office", "Daniele", false, State::FAILED, 0});
-      check(both + "#FFAE7A Disconnected#");
-      id(phone).publish_accounts(1);
-      check(first);
-      printf("UI_OPTIONS account_callback=pass lines=2 transitions=pass literal_hash=pass clear=pass restore=pass\n");
+      auto row = [&](int index, const char *name, const char *state, const char *action) {
+        auto *button = lv_obj_get_child(panel, index);
+        auto *title = lv_obj_get_child(button, 0);
+        auto *status = lv_obj_get_child(button, 1);
+        auto *choice = lv_obj_get_child(button, 2);
+        const uint32_t color = !strcmp(state, "Connected") ? 0x72E6A3 :
+                               !strcmp(state, "Disconnected") ? 0xFFAE7A : 0x92CFFF;
+        if (strcmp(lv_label_get_text(title), name) || lv_label_get_recolor(title) ||
+            strcmp(lv_label_get_text(status), state) ||
+            !lv_color_eq(lv_obj_get_style_text_color(status, LV_PART_MAIN), lv_color_hex(color)) ||
+            lv_obj_is_hidden(choice) != (action == nullptr) ||
+            (action && strcmp(lv_label_get_text(choice), action)) ||
+            lv_obj_is_clickable(button) != (action && !strcmp(action, "Set as default")) ||
+            lv_obj_is_checked(button) != (action && !strcmp(action, "Outgoing default"))) {
+          fprintf(stderr, "UI_OPTIONS unexpected account row %d: %s %s\n", index,
+                  lv_label_get_text(title), lv_label_get_text(status));
+          ::exit(124);
+        }
+        return button;
+      };
+      auto point = [&](lv_obj_t *button) {
+        lv_area_t box, viewport;
+        lv_obj_get_coords(wrapper, &viewport);
+        lv_obj_get_coords(button, &box);
+        lv_obj_scroll_to_y(wrapper, lv_obj_get_scroll_y(wrapper) +
+            (box.y1 + box.y2 - viewport.y1 - viewport.y2) / 2, LV_ANIM_OFF);
+        input.pump();
+        lv_obj_get_coords(button, &box);
+        const int width = lv_obj_get_width(wrapper), height = lv_obj_get_height(wrapper);
+        const int dx = std::max(width / 2 - box.x1, box.x2 + 1 - width / 2);
+        const int dy = std::max(height / 2 - box.y1, box.y2 + 1 - height / 2);
+        if (dx > width / 2 || dy > height / 2 ||
+            (width == height && dx * dx + dy * dy > width * width / 4)) ::exit(127);
+        return lv_point_t{(box.x1 + box.x2) / 2, (box.y1 + box.y2) / 2};
+      };
+      Line first{"ha", "Test", true, State::REGISTERED, 200, true};
+      Line office{"office", "Daniele", true, State::REGISTERED, 200};
+      check(2);
+      row(1, "Test (ha)", "Connected", "Outgoing default");
+      auto p = point(row(2, "Daniele (office)", "Disconnected", nullptr));
+      input.tap(p.x, p.y);
+      id(phone).publish_accounts({first, {"office", "Daniele", false, State::REGISTERING, 0}});
+      check(2);
+      row(2, "Daniele (office)", "Connecting", nullptr);
+      id(phone).publish_accounts({first, {"office", "Daniele", true, State::UNREGISTERING, 0}});
+      check(2);
+      row(2, "Daniele (office)", "Disconnecting", nullptr);
+      id(phone).publish_accounts({first, {"office", "Desk #1", false, State::FAILED, 0}});
+      check(2);
+      row(2, "Desk #1 (office)", "Disconnected", nullptr);
+      id(phone).publish_accounts({first, office});
+      check(2);
+      p = point(row(2, "Daniele (office)", "Connected", "Set as default"));
+      input.swipe(p.x, p.y, p.x + 40, p.y);
+      if (id(phone).selection_requests != 0) ::exit(128);
+      input.tap(p.x, p.y);
+      if (id(phone).selection_requests != 1 || id(phone).requested_line != "office") ::exit(129);
+      // Only a new summary can confirm a selection.
+      row(1, "Test (ha)", "Connected", "Outgoing default");
+      first.selected = false;
+      office.selected = true;
+      id(phone).publish_accounts({first, office});
+      check(2);
+      row(1, "Test (ha)", "Connected", "Set as default");
+      row(2, "Daniele (office)", "Connected", "Outgoing default");
+      Line second{"ha:2", "Test", true, State::REGISTERING, 200};
+      Line third{"ha:3", "Desk", true, State::REGISTERED, 200};
+      Line fourth{"ha:4", "Desk", true, State::REGISTERED, 200};
+      first.selected = true;
+      id(phone).publish_accounts({first, second, third, fourth});
+      check(4);
+      p = point(row(2, "Test (ha:2)", "Connected", "Set as default"));
+      input.press(p.x, p.y);
+      id(phone).publish_accounts({first, third, fourth});
+      input.release();
+      check(3);
+      row(2, "Desk (ha:3)", "Connected", "Set as default");
+      if (id(phone).selection_requests != 1) ::exit(130);
+      p = point(row(3, "Desk (ha:4)", "Connected", "Set as default"));
+      input.tap(p.x, p.y);
+      if (id(phone).selection_requests != 2 || id(phone).requested_line != "ha:4") ::exit(131);
+      id(phone).publish_accounts({});
+      check(0);
+      id(phone).publish_accounts({second});
+      check(1);
+      p = point(row(1, "Test (ha:2)", "Connected", "Set as default"));
+      input.tap(p.x, p.y);
+      if (id(phone).selection_requests != 3 || id(phone).requested_line != "ha:2") ::exit(132);
+      id(phone).publish_accounts({first});
+      check(1);
+      p = point(row(1, "Test (ha)", "Connected", nullptr));
+      input.tap(p.x, p.y);
+      if (id(phone).selection_requests != 3) ::exit(133);
+      printf("UI_OPTIONS account_callback=pass lines=4 transitions=pass literal_hash=pass clear=pass restore=pass\n");
+      printf("UI_OPTIONS selection=pass stale_press=pass swipe=pass writes=3\n");
     '''
     return [{"lambda": Lambda(updates)}, {"snapshot.take": {"id": "render_display", "filename": "single"}}]
 
@@ -488,7 +564,8 @@ def make_host_config(config, page_id, width, height, build_parent, pointer=False
     host["ui_fixture"] = {"idle_animation_id": "idle_anim"} if pointer else {}
     if "ui_sip_accounts" in declared:
         stack = Path(os.environ.get("VOIP_STACK_REPO", ROOT.parent / "esphome-voip-stack"))
-        host["esphome"]["build_flags"] = ["-DUSE_ESPHOME_VOIP_REGISTRATION", f"-I{stack.resolve()}"]
+        host["esphome"]["build_flags"] = ["-DUSE_ESPHOME_VOIP_REGISTRATION",
+                                          "-DVOIP_REGISTRATION_CAPACITY=4", f"-I{stack.resolve()}"]
     if top_layer:
         target["top_layer"] = yaml_input(top_layer)
     host["lvgl"] = target

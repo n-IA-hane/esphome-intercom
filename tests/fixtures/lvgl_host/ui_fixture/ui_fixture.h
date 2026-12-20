@@ -66,25 +66,35 @@ class UiPhone {
   bool call_mailbox() { ++voip_action_writes; return true; }
 
 #ifdef USE_ESPHOME_VOIP_REGISTRATION
-  // Only the public account fields used by the production label. No SIP transport.
+  // The host records requests separately from the phone's authoritative callback.
+  uint32_t selection_requests{0};
+  std::string requested_line;
+  bool set_preferred_line(const std::string &id) {
+    ++selection_requests;
+    requested_line = id;
+    return true;
+  }
   size_t get_account_summaries(voip_stack::SipAccountSummaries &out) const {
-    out = {};
-    if (line_count_) out[0] = {"ha", "Test", true, voip_stack::RegistrationState::REGISTERED, 200};
-    if (line_count_ > 1) out[1] = office_;
+    out = lines_;
     return line_count_;
   }
   template<typename F> void add_on_account_changed_callback(F &&callback) {
     account_changed_.add(std::forward<F>(callback));
   }
-  void publish_accounts(size_t count, const voip_stack::SipAccountSummary &office = {}) {
-    line_count_ = count;
-    office_ = office;
-    account_changed_.call("office");
+  void publish_accounts(std::initializer_list<voip_stack::SipAccountSummary> lines) {
+    assert(lines.size() <= lines_.size());
+    lines_ = {};
+    line_count_ = lines.size();
+    std::copy(lines.begin(), lines.end(), lines_.begin());
+    account_changed_.call("");
   }
 
  protected:
   size_t line_count_{2};
-  voip_stack::SipAccountSummary office_{"office", "Daniele", false, voip_stack::RegistrationState::FAILED, 0};
+  voip_stack::SipAccountSummaries lines_{{
+      {"ha", "Test", true, voip_stack::RegistrationState::REGISTERED, 200, true},
+      {"office", "Daniele", false, voip_stack::RegistrationState::FAILED, 0},
+  }};
   CallbackManager<void(const std::string &)> account_changed_;
 #endif
 };

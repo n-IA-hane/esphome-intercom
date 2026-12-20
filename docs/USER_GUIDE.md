@@ -288,13 +288,16 @@ to ring with it. Leave the ESPHome device in Home Assistant.
 3. VoIP Stack sends the account settings to the ESP. Call the Kitchen
    extension from another phone and check that both devices ring.
 
-The ESP uses its existing managed line. VoIP Stack will not recreate a
-deleted automatic account. To keep two extensions on the same ESP, leave
-the first one assigned and [add a manual SIP account](ESP_REGISTRATION.md#configuring-a-manual-account).
-On a phone with a display, open **Options > SIP accounts** to
-[check each line](ESP_REGISTRATION.md#check-each-line-on-the-screen).
-For auto answer or Do not disturb, open **Options > VoIP**.
-If your ESP is missing from the list, check [managed registration](ESP_REGISTRATION.md#choose-a-sip-account).
+To **keep both extensions**, leave the original assignment in place and add
+the ESP on the second account under **Physical phones**. Updated firmware
+accepts two accounts by default, including manual lines. VoIP Stack will
+not recreate a deleted automatic account.
+
+Open **Options > SIP accounts** on the ESP to [check each line and choose the
+outgoing default](ESP_REGISTRATION.md#check-each-line-on-the-screen). The
+ESPHome device page in Home Assistant also shows each registration. For auto
+answer or Do not disturb, open **Options > VoIP**. If the phone is missing
+from the picker, check [capacity and firmware](ESP_REGISTRATION.md#choose-a-sip-account).
 
 ### Register a SIP client or IP phone
 

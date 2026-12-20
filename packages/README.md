@@ -218,7 +218,7 @@ section to switch. Only the controls included in your build appear.
 | **Audio** | Set the overall volume, adjust playback and microphone levels, mute the speaker or microphone and change audio processing. |
 | **Voice Assistant** | Turn wake word detection and its sound on or off, or calibrate the wake filter. |
 | **VoIP** | Set auto answer, the auto-answer sound, Do not disturb, caller images, outgoing video, camera quality and microphone gain for calls. |
-| **SIP accounts** | [Check registration for each line](../docs/ESP_REGISTRATION.md#check-each-line-on-the-screen). The phone can receive calls on one line while another is offline. |
+| **SIP accounts** | [Check registrations and choose the outgoing line](../docs/ESP_REGISTRATION.md#check-each-line-on-the-screen). The phone can receive calls on one line while another is offline. |
 | **Sendspin** | Read the pairing code and confirm or cancel pairing. |
 | **Power** | Turn battery saver on or off. |
 

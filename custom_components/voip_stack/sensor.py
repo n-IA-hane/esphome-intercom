@@ -3,7 +3,7 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-"""Home Assistant sensor projections for the phonebook and logical phone call state."""
+"""Home Assistant sensors for the phonebook, calls and physical SIP lines."""
 
 from .ha.runtime.entry import integration_services as _integration_services
 
@@ -45,12 +45,17 @@ PHONE_CALL_STATES = [
     "held",
     "terminating",
 ]
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
+    from .ha.entities.esphome_line import async_setup_esphome_line_sensors
     from .ha.entities.physical_phone_entity import async_setup_physical_phone_sensors
+
+    await async_setup_esphome_line_sensors(hass, entry, async_add_entities)
     await async_setup_physical_phone_sensors(hass, entry, async_add_entities)
     runtime = require_runtime_data(hass)
     async_add_entities([VoipPhonebookSensor(runtime.phonebook)])

@@ -18,7 +18,8 @@ from ..runtime.esphome_inventory import (
 from .account_records import phone_endpoint_id, sip_account_subentries
 from .managed_phones import (
     CONF_ESPHOME_ENROLLMENTS,
-    MANAGED_ACTIONS,
+    EXTRA_LINE, EXTRA_LINE_IDS, MANAGED_ACCOUNT_ID, MANAGED_ACTIONS,
+    additional_accounts, bound_handset,
     ManagedPhone,
     managed_account_subentries,
     managed_enrollment,
@@ -27,9 +28,10 @@ from .managed_phones import (
 )
 
 _REASSIGN_ACTIONS = MANAGED_ACTIONS | {"reset_account", "select_line"}
+MULTILINE_ACTIONS = _REASSIGN_ACTIONS | {"get_sip_accounts", "register_account", "unregister_account"}
 
 
-def _handset(hass, device_id, receipt):
+def verified_handset(hass, device_id, receipt, *, required=_REASSIGN_ACTIONS):
     """Match the durable HA device, the ESPHome owner and its verified API inventory."""
     origin_id = receipt["origin_entry_id"]
     device = dr.async_get(hass).async_get(device_id)
@@ -41,32 +43,52 @@ def _handset(hass, device_id, receipt):
     if info is None:
         return None
     mac = next((normalize_mac(address) for kind, address in device.connections if kind == dr.CONNECTION_NETWORK_MAC
-                and _REASSIGN_ACTIONS <= (verified_action_names(origin, address) or set())), None)
+                and required <= (verified_action_names(origin, address) or set())), None)
     if mac is None or receipt.get("release_mac", mac) != mac:
         return None
     return device, origin, info, mac
 
 
+def _available_line(entry, device_id, owner, receipt):
+    """Count manual accounts and saved assignments, including disabled ones."""
+    coordinator = entry.runtime_data.phone_provisioning
+    capacity = getattr(coordinator, "line_capacity", {}).get(device_id, 0)
+    used = set(additional_accounts(entry, device_id))
+    if capacity:
+        used.update(row["id"] for row in coordinator.line_inventory[device_id])
+    if owner is None:
+        # Legacy devices reserve the original line even without an inventory.
+        if "endpoint_id" in receipt or (capacity and MANAGED_ACCOUNT_ID not in used and len(used) >= capacity):
+            return None
+        return MANAGED_ACCOUNT_ID
+    if receipt.get("endpoint_id") != phone_endpoint_id(owner):
+        return None
+    used.add(MANAGED_ACCOUNT_ID)
+    if len(used) >= capacity:
+        return None
+    return next((line for line in EXTRA_LINE_IDS[:capacity - 1] if line not in used), None)
+
+
 def esp_binding_options(hass, entry, subentry) -> list[tuple[str, str, bool, tuple[str, str]]]:
-    """Only an explicitly released phone or the current selection may be offered."""
+    """Keep offline assignments editable. Only offer extra lines on verified firmware."""
     owners = managed_account_subentries(entry)
     options = []
     for device_id, receipt in entry.data.get(CONF_ESPHOME_ENROLLMENTS, {}).items():
-        owner = owners.get(device_id)
-        if owner is not None:
-            if subentry is None or owner.subentry_id != subentry.subentry_id:
-                continue
-            # Keep the association visible even when the device is offline.
+        if subentry is not None and bound_handset(subentry.data) == device_id:
+            link = subentry.data.get(EXTRA_LINE, subentry.data)
             device = dr.async_get(hass).async_get(device_id)
             name = (device.name_by_user or device.name) if device else None
             options.append((device_id, name or subentry.title, True,
-                            (owner.data.get("origin_entry_id", ""), owner.data.get("mac", ""))))
+                            (link.get("origin_entry_id", ""), link.get("mac", ""))))
             continue
-        if "endpoint_id" in receipt:
+        owner = owners.get(device_id)
+        if not _available_line(entry, device_id, owner, receipt):
             continue
-        candidate = _handset(hass, device_id, receipt)
+        candidate = verified_handset(hass, device_id, receipt, required=MULTILINE_ACTIONS if owner else _REASSIGN_ACTIONS)
         if candidate is not None:
             device, origin, info, mac = candidate
+            if owner and (owner.data.get("mac"), owner.data.get("origin_entry_id")) != (mac, origin.entry_id):
+                continue
             options.append((device_id, device.name_by_user or device.name or info.friendly_name or info.name,
                             False, (origin.entry_id, mac)))
     return options
@@ -78,6 +100,7 @@ class _BindingChange:
     entry: Any
     previous: ManagedPhone | None
     receipts: dict
+    previous_line: str
 
     def apply(self) -> None:
         """Commit beside the edited subentry before HA schedules its update listeners."""
@@ -85,7 +108,7 @@ class _BindingChange:
             **self.entry.data, CONF_ESPHOME_ENROLLMENTS: self.receipts,
         })
         owner = self.entry.runtime_data.phone_provisioning
-        owner.binding_changed(self.previous)
+        owner.binding_changed(self.previous, self.previous_line)
 
 
 def prepare_esp_binding(
@@ -107,30 +130,40 @@ def prepare_esp_binding(
                 or not endpoint or endpoint.active_call_id or phone_endpoint_id(current) != identity
                 or data.get("username") != current.data["username"]):
             raise ValueError("esphome_binding_invalid")
-        if current.data.get("managed_esphome"):
-            old_id = current.data["device_id"]
+        old_id = bound_handset(current.data)
     if old_id == selected_id:
         return None
     if identity in runtime.endpoints.pending_removals:
         raise ValueError("esphome_binding_invalid")
     receipts = dict(entry.data.get(CONF_ESPHOME_ENROLLMENTS, {}))
     records = managed_records(entry)
+    previous_line = data.get(EXTRA_LINE, {}).get("id", MANAGED_ACCOUNT_ID)
     previous = records.get(old_id) if old_id else None
-    if old_id:
+    if old_id and previous_line in EXTRA_LINE_IDS:
+        link = subentry.data[EXTRA_LINE]
+        previous = ManagedPhone(device_id=old_id, origin_entry_id=link["origin_entry_id"], mac=link["mac"],
+            username=subentry.data["username"], password=subentry.data["password"], endpoint_id=identity)
+    elif old_id:
         if previous is None or previous.endpoint_id != identity:
             raise ValueError("esphome_binding_invalid")
-        receipts[old_id] = {"origin_entry_id": previous.origin_entry_id, "release_mac": previous.mac}
+        released = {"origin_entry_id": previous.origin_entry_id, "release_mac": previous.mac}
+        if retained := receipts.get(old_id, {}).get("line_macs"):
+            released["line_macs"] = retained
+        receipts[old_id] = released
     hardware = {}
     if selected_id:
         receipt = receipts.get(selected_id)
-        if (not receipt or "endpoint_id" in receipt or selected_id in managed_account_subentries(entry)
-                or runtime.endpoints.by_device_id(selected_id)):
+        owner = managed_account_subentries(entry).get(selected_id)
+        line = _available_line(entry, selected_id, owner, receipt) if receipt else None
+        if not line or (not owner and runtime.endpoints.by_device_id(selected_id)):
             raise ValueError("esphome_binding_invalid")
-        candidate = _handset(hass, selected_id, receipt)
+        candidate = verified_handset(hass, selected_id, receipt, required=MULTILINE_ACTIONS if owner else _REASSIGN_ACTIONS)
         if candidate is None:
             raise ValueError("esphome_binding_invalid")
         device, origin, info, mac = candidate
-        if (origin.entry_id, mac) != hardware_identity or any(p.mac == mac for p in records.values()):
+        if ((origin.entry_id, mac) != hardware_identity
+                or any(p.mac == mac and p.device_id != selected_id for p in records.values())
+                or (owner and (owner.data.get("mac"), owner.data.get("origin_entry_id")) != (mac, origin.entry_id))):
             raise ValueError("esphome_binding_invalid")
         hardware = dict(device_id=device.id, origin_entry_id=origin.entry_id, mac=mac,
             route_id=slugify_route_id(info.name), api_host=str(origin.data.get("host") or ""),
@@ -139,11 +172,15 @@ def prepare_esp_binding(
         # Require a valid native account before writing the association.
         phone = ManagedPhone(device_id=device.id, origin_entry_id=origin.entry_id, mac=mac,
             username=data["username"], password=data["password"], endpoint_id=identity)
-        receipts[device.id] = managed_enrollment(phone, receipt)
+        if line == MANAGED_ACCOUNT_ID:
+            receipts[device.id] = managed_enrollment(phone, receipt)
+        else:
+            hardware = {EXTRA_LINE: {"id": line, "device_id": device.id,
+                                     "origin_entry_id": origin.entry_id, "mac": mac}}
     updated = without_managed_hardware(data)
     data.clear()
     data.update(updated, **hardware)
     if subentry is None:
         # HA owns creation. Enrollment follows only after HA admits the new row.
         return None
-    return _BindingChange(hass, entry, previous, receipts)
+    return _BindingChange(hass, entry, previous, receipts, previous_line)

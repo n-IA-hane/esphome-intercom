@@ -26,55 +26,60 @@ LDAP/SIP services. They do not come from a new media engine or public sensor.
 
 ### Choose a SIP account
 
-Use **Physical phones** when creating or editing a SIP account. Each ESP has
-one line managed by Home Assistant, called `ha`. Each account can have one
-managed ESP alongside its other clients. ESPHome selects the transport for
-that line automatically.
+Your kitchen phone can ring for **Kitchen** and **Office**. Choose the line
+you want to call from on the phone itself. Both extensions remain reachable
+when the phone is idle. The handset handles one conversation at a time.
 
-- **Move the phone to another extension.** [Unlink it from its current account](USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account),
-  then select it on the new one. The ESP reuses its `ha` line.
-- **Keep both extensions.** Leave `ha` assigned and configure the other
-  extension as a [manual SIP account](#configuring-a-manual-account).
-  The default firmware has room for two accounts. You can build it with up
-  to four. They share the speaker and microphone, so the phone handles one
-  call at a time.
+1. In **Settings > Devices & services > VoIP Stack**, open **Office** or
+   create a SIP account.
+2. Choose **Physical phones > Add**, select **Kitchen ESP (ESPHome)**,
+   then choose **Add** and **Submit**. Keep the existing Kitchen assignment.
+3. Check both registrations on the phone or on its ESPHome device page.
+   Call each extension from another phone to check where it rings.
 
-The desk phone provisioning setting only affects the numbered lines in the list.
+To **move** the ESP, [remove its row from the old account](USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account)
+before adding it to the new one. Removing one line preserves the others.
+An offline handset receives the change when it reconnects. Disabling a SIP
+account affects every client sharing it.
 
-If the phone is missing from **Physical phones**, check the following.
+Each SIP account accepts one managed ESP alongside its other clients. ESPHome
+chooses the transport. The firmware has room for **two accounts by default**,
+including [manual accounts](#configuring-a-manual-account). To add a third
+or fourth line, raise the limit and rebuild the firmware once.
 
-- Confirm that the ESPHome device is enabled and connected with managed
-  registration available.
-- Its firmware must expose `reset_account` and `select_line` so HA can release
-  and reselect the managed line. Update older firmware if either action is missing.
-- A phone assigned to another account appears only in that account's editor.
-  Remove its **Physical phones** row there and save. This also works for the
-  account created automatically on enrollment.
+```yaml
+voip_stack:
+  registration:
+    max_accounts: 4
+```
 
-Finish any call before changing the assignment. If another editor changed
-the phone or its lines, reopen the account to see the current list.
-
-To pause a phone without changing its assignment, disable the SIP account.
-This stops registration for every client sharing the account. An ESP assigned
-while the account is disabled receives its credentials when you enable it.
-If you unlink an offline phone instead, Home Assistant clears its managed line
-when the phone reconnects.
+If the phone is missing from the picker, check that it is connected and has
+a free line. Update both the integration and the phone firmware for automatic
+multiline setup. Older phones can keep their existing assignment. Firmware
+that supports reassignment also lets you move the original line.
 
 ### Check each line on the screen
 
-Open **Options > SIP accounts** on a phone with the
-[shared Options menu](../packages/README.md#on-device-options).
-Each entry shows the SIP username, the line ID in parentheses and its current
-registration. For example, **Test (ha)** can be **Connected** while
-**Daniele (office)** is **Disconnected**. Calls to Test can still ring
-this phone.
+Open **Options > SIP accounts**. Each configured line shows its SIP username,
+local line ID and connection state. A disconnected line stays visible.
+Unused slots have no rows. Tap **Set as default** on a connected line to use
+it for outgoing calls. The blue row marked **Outgoing default** keeps your
+choice after a restart. With just one line already selected, you see only
+its name and status.
 
-<img src="images/esp-sip-accounts.png" width="300" alt="The SIP accounts section on a round display, with Test connected and Daniele disconnected">
+<img src="images/esp-sip-accounts.png" width="300" alt="Kitchen and Office are both connected. Office is the blue outgoing default.">
 
-**Connecting** and **Disconnecting** appear while the phone registers or
-signs out. If a renewal fails, the line stays connected until its existing
-registration expires. Keep the section open to see changes. To edit an
-account, use Home Assistant or the manual account settings below.
+Changing the default leaves the current conversation alone. An explicit
+line for one call takes precedence. If the selected line disconnects,
+choose another connected line to dial from. After a failed renewal a
+registration can stay connected until its lease expires.
+
+On a phone with or without a screen, open **Settings > Devices & services >
+ESPHome** and select the handset. VoIP Stack adds one registration sensor per
+configured line to that device. Its attributes show the line ID, SIP username,
+registrar and whether the line is selected for outgoing calls. A manual line
+on a different PBX appears here too. Allow up to 30 seconds for a change made
+outside Home Assistant. An unreachable handset makes its sensors unavailable.
 
 ### Show a caller photo on an ESP screen
 
