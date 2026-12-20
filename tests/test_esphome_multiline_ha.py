@@ -213,6 +213,31 @@ async def test_handset_with_only_manual_accounts_reports_state_without_enrollmen
     assert lab.controller.line_inventory[lab.device.id] is None
 
 
+@pytest.mark.parametrize("during_lookup", [False, True])
+async def test_removed_account_aborts_before_or_during_phone_options(two_lines, monkeypatch, during_lookup):
+    from custom_components.voip_stack.ha.configuration import physical_phone
+
+    lab = two_lines
+    form = await editor(lab, lab.target)
+    original = physical_phone.async_account_physical_binding_options
+
+    def remove_account():
+        lab.hass.config_entries.async_remove_subentry(lab.entry, lab.target.subentry_id)
+
+    async def lookup(*args):
+        assert during_lookup
+        result = await original(*args)
+        remove_account()
+        return result
+
+    monkeypatch.setattr(physical_phone, "async_account_physical_binding_options", lookup)
+    if not during_lookup:
+        remove_account()
+    result = await submit(lab, form, physical_bindings=[lab.esp])
+    assert result["type"] == "abort" and result["reason"] == "account_changed"
+    assert lab.target.subentry_id not in lab.entry.subentries and not lab.sent
+
+
 @pytest.mark.parametrize("remove", [False, True])
 async def test_edit_cannot_replay_an_account_changed_during_inventory_io(two_lines, remove):
     lab = two_lines

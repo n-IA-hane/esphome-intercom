@@ -831,11 +831,14 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     async def async_step_sip_account(self, user_input=None):
         """Configure one standard SIP registrar account."""
         from .physical_phone import async_account_physical_binding_options
-        if self._reconfigure and self._reconfigure_subentry_id not in self._get_entry().subentries:
+        # A standalone editor can supply the account directly. Only a native
+        # reconfigure context identifies a subentry to track across catalog I/O.
+        subentry_id = self.context.get("subentry_id") if self._reconfigure else None
+        if subentry_id is not None and subentry_id not in self._get_entry().subentries:
             return self.async_abort(reason="account_changed")
         self._physical_binding_options = await async_account_physical_binding_options(
             self.hass, self._get_entry(), str(self._current_data().get(CONF_PHONE_ENDPOINT_ID) or ""))
-        if self._reconfigure and self._reconfigure_subentry_id not in self._get_entry().subentries:
+        if subentry_id is not None and subentry_id not in self._get_entry().subentries:
             return self.async_abort(reason="account_changed")
         if user_input is not None:
             data, errors = self._normalized_common(
