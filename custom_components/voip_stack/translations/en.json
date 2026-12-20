@@ -114,7 +114,7 @@
         "data_description": {
           "assist_extension": "Numeric extension from 1 to 255 digits, unique across accounts, contacts and groups.",
           "assist_pipeline": "Assist pipeline used for speech recognition, conversation and text-to-speech on telephone calls.",
-          "assist_advanced_call_context": "When disabled, Assist starts listening without an initial text message. When enabled, sends the caller name and ID, phonebook match, source and called extension once at connection. These are untrusted call metadata; a phonebook match is not authentication."
+          "assist_advanced_call_context": "When disabled, Assist starts listening without an initial text message. When enabled, VoIP Stack sends the caller name and ID, phonebook match, source and called extension once when the call connects. Treat these details as untrusted. A phonebook match is not authentication."
         }
       },
       "trunk": {

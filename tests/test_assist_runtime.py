@@ -431,7 +431,24 @@ async def test_prebound_socket_belongs_to_leg_until_explicit_dialog_close() -> N
         assert bound.fileno() == -1 and session._cleanup_done.is_set()
 
 
-def test_tts_stream_accepts_arbitrary_provider_chunk_boundaries() -> None:
+@pytest.fixture
+def tts_module(monkeypatch) -> types.ModuleType:
+    """Provide the HA output format for each text or speech turn independently."""
+    components = sys.modules.get("homeassistant.components")
+    if components is None:
+        components = types.ModuleType("homeassistant.components")
+        monkeypatch.setitem(sys.modules, components.__name__, components)
+    module = types.ModuleType("homeassistant.components.tts")
+    module.ATTR_PREFERRED_FORMAT = "preferred_format"
+    module.ATTR_PREFERRED_SAMPLE_RATE = "preferred_sample_rate"
+    module.ATTR_PREFERRED_SAMPLE_CHANNELS = "preferred_sample_channels"
+    module.ATTR_PREFERRED_SAMPLE_BYTES = "preferred_sample_bytes"
+    monkeypatch.setattr(components, "tts", module, raising=False)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    return module
+
+
+def test_tts_stream_accepts_arbitrary_provider_chunk_boundaries(tts_module) -> None:
     async def run() -> None:
         session = _session()
         pcm = bytes((index % 251 for index in range(1001)))
@@ -443,15 +460,9 @@ def test_tts_stream_accepts_arbitrary_provider_chunk_boundaries() -> None:
                 yield pcm[639:641]
                 yield pcm[641:]
 
-        tts_module = types.ModuleType("homeassistant.components.tts")
         tts_module.async_get_stream = lambda _hass, token: (
             Stream() if token == "token" else None
         )
-        components = sys.modules.setdefault(
-            "homeassistant.components", types.ModuleType("homeassistant.components")
-        )
-        components.tts = tts_module
-        sys.modules["homeassistant.components.tts"] = tts_module
 
         output = asyncio.create_task(session.conversation._stream_tts("token"))
         first, first_format = await asyncio.wait_for(session.tx_queue.get(), 1)
@@ -562,6 +573,7 @@ def test_audio_stream_waits_for_speech_and_keeps_preroll() -> None:
     asyncio.run(run())
 
 
+@pytest.mark.usefixtures("tts_module")
 def test_call_connected_turn_uses_native_intent_to_tts_pipeline() -> None:
     async def run() -> None:
         session = _session()
@@ -606,17 +618,6 @@ def test_call_connected_turn_uses_native_intent_to_tts_pipeline() -> None:
             pipeline_module
         )
 
-        tts_module = types.ModuleType("homeassistant.components.tts")
-        tts_module.ATTR_PREFERRED_FORMAT = "preferred_format"
-        tts_module.ATTR_PREFERRED_SAMPLE_RATE = "preferred_sample_rate"
-        tts_module.ATTR_PREFERRED_SAMPLE_CHANNELS = "preferred_sample_channels"
-        tts_module.ATTR_PREFERRED_SAMPLE_BYTES = "preferred_sample_bytes"
-        components = sys.modules.setdefault(
-            "homeassistant.components", types.ModuleType("homeassistant.components")
-        )
-        components.tts = tts_module
-        sys.modules["homeassistant.components.tts"] = tts_module
-
         @contextmanager
         def async_get_chat_session(_hass, conversation_id=None):
             captured["conversation_id"] = conversation_id
@@ -643,6 +644,7 @@ def test_call_connected_turn_uses_native_intent_to_tts_pipeline() -> None:
     asyncio.run(run())
 
 
+@pytest.mark.usefixtures("tts_module")
 def test_spoken_turn_gates_call_details_without_changing_audio_input() -> None:
     async def run(enabled: bool) -> None:
         session = _session()

@@ -105,7 +105,7 @@
       },
       "assist": {
         "title": "Extension de l'assistant vocal",
-        "description": "Choisissez l'extension SIP et le pipeline Assist de Home Assistant utilisés pour les appels téléphoniques. VoIP Stack ouvre la conversation avec un message utilisateur du type `Incoming SIP call from \"Daniele\".` Configurez le comportement téléphonique dans le champ Instructions ou prompt de l'agent de conversation sélectionné, sous Paramètres > Appareils et services > l'intégration de l'agent > Configurer. Exemple d'instructions : `When you receive a message beginning with \"Incoming SIP call from\", treat it as a live phone call. Greet the caller once, act as a concise receptionist, and do not repeat their name in every reply.` Humeur sympathique : `During SIP calls, sound cheerful and informal while remaining concise and helpful.` Humeur exécrable : `Hi. I don't give a s**t, so please go f**k yourself.`",
+        "description": "Choisissez l'extension SIP et le pipeline Assist de Home Assistant utilisés pour les appels téléphoniques. Si les détails avancés de l'appel sont activés, VoIP Stack ouvre la conversation avec un message utilisateur du type `Incoming SIP call from \"Daniele\".` Configurez le comportement téléphonique dans le champ Instructions ou prompt de l'agent de conversation sélectionné, sous Paramètres > Appareils et services > l'intégration de l'agent > Configurer. Exemple d'instructions : `When you receive a message beginning with \"Incoming SIP call from\", treat it as a live phone call. Greet the caller once, act as a concise receptionist, and do not repeat their name in every reply.` Humeur sympathique : `During SIP calls, sound cheerful and informal while remaining concise and helpful.` Humeur exécrable : `Hi. I don't give a s**t, so please go f**k yourself.`",
         "data": {
           "assist_extension": "Extension de l'assistant vocal",
           "assist_pipeline": "Pipeline de l'assistant vocal",
@@ -114,7 +114,7 @@
         "data_description": {
           "assist_extension": "Extension numérique de 1 à 255 chiffres, unique parmi les comptes, les contacts et les groupes.",
           "assist_pipeline": "Pipeline Assist utilisé pour la reconnaissance vocale, la conversation et la synthèse vocale lors des appels téléphoniques.",
-          "assist_advanced_call_context": "Ajoute une fois au message utilisateur initial l'identifiant de l'appelant, la correspondance dans l'annuaire, la source et l'extension appelée. Ces valeurs sont des métadonnées d'appel non fiables et une correspondance dans l'annuaire ne constitue pas une authentification."
+          "assist_advanced_call_context": "Si cette option est désactivée, Assist écoute l'appelant sans recevoir de message initial. Si elle est activée, VoIP Stack envoie une seule fois, à la connexion, le nom et l'identifiant de l'appelant, la correspondance dans l'annuaire, la source et l'extension appelée. Ces informations ne sont pas fiables. Une correspondance dans l'annuaire ne constitue pas une authentification."
         }
       },
       "trunk": {
