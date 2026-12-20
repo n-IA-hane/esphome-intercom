@@ -436,7 +436,8 @@ class VoipStackEngine extends EventTarget {
   _ensurePhoneStateSubscription() {
     const conn = this._busConnection;
     if (this._pageHiding || !conn || !this._phoneStateSubscribers.size || this._phoneStateUnsub ||
-        this._phoneStatePending || this._phoneStateFailed || this._phoneStateRevoked) return;
+        this._phoneStatePending || this._phoneStateFailed || this._phoneStateRevoked ||
+        (this._phoneStateError && this._busSubscribeRetryTimer)) return;
     const epoch = ++this._phoneStateEpoch;
     const pending = {};
     this._phoneStatePending = pending;
@@ -455,6 +456,7 @@ class VoipStackEngine extends EventTarget {
           !Number.isSafeInteger(event.revision)) return;
       if (this._phoneStateRevision !== null && event.revision <= this._phoneStateRevision) return;
       if (event.kind === "snapshot") {
+        this._phoneStateError = "";
         this._phoneStates.clear();
         this._phoneStateActivity = null;
       } else {
@@ -479,7 +481,10 @@ class VoipStackEngine extends EventTarget {
       else unsubscribe();
     }).catch((error) => {
       if (epoch !== this._phoneStateEpoch) return;
-      this._phoneStateFailed = true;
+      // HA can reconnect before the integration registers its commands. The
+      // runtime_ready event may pass before the bus subscription succeeds.
+      this._phoneStateFailed = error?.code !== "unknown_command";
+      if (!this._phoneStateFailed) this._scheduleBusSubscriptionRetry(conn);
       this._phoneStateError = error?.message || String(error);
       this._publishPhoneState({kind: "error", error: this._phoneStateError});
     }).finally(() => {
