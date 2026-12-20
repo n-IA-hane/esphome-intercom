@@ -96,7 +96,7 @@ schema. Use the pinned component source for all fields and resource limits.
 | `registration` / `registration.accounts` | Optional registered accounts, capacity, default line, MWI and direct-call policy. Manual PBX accounts and an HA-managed line are distinct; see [ESP registration and lines](ESP_REGISTRATION.md). |
 | `blf` | Optional SIP presence/dialog subscriptions for account-bound contacts. See the selected Native registration/BLF guide and [phonebook identities](PHONEBOOK_PROTOCOL.md#standard-ldap-directory). |
 | `static_contacts` | Optional manual contacts loaded at boot. Structured entries accept `name`, `ip`, `port`, `rtp_port`, and `transport`. Compatible managed firmware uses the [LDAP directory](PHONEBOOK_PROTOCOL.md#standard-ldap-directory) for shared contacts and preserves manual entries. |
-| `use_ha_as_first_contact` | Select the HA peer after the first roster population. |
+| `initial_contact` | SIP username, number or URI to select at startup. Leave it empty to select the first contact in alphabetical order. |
 | `calling_timeout` | Outgoing ringing budget. Maintained packages explicitly set the user-editable `voip_calling_timeout: 120s` substitution. Omitted or `0s` is unlimited; SIP transaction timers remain active. REFER uses the same outgoing value. |
 | `ringing_timeout` | Independent incoming ringing limit. The P4 phone retains `30s` incoming; it no longer sets the outgoing budget. See [firmware timeouts](FIRMWARE_CALL_TIMEOUTS.md). |
 | `dc_offset_removal` | Remove DC bias from TX microphone samples. |
@@ -180,8 +180,9 @@ or physical-panel qualification for every board that includes the package.
   `register_ha_account()` without arguments. Rebuild and upload ESP firmware
   and update maintained HA packages together for this native surface.
 
-With ESPHome 2026.10.0 or newer and `api: custom_services: true`, `voip_stack`
-automatically supplies its HA discovery and native call-control interface.
+Use the [supported ESPHome builder](STABILIZATION.md#esphome-builder) and set
+`custom_services: true` under `api:`. The `voip_stack` component then provides
+Home Assistant discovery and native call controls.
 No VoIP HA package is required. Use `ha_integration: false` for standalone SIP
 with unrelated API features. Full profiles retain separate runtime connectivity
 hooks for their UI and Assist orchestration.
@@ -248,21 +249,20 @@ entities expose its state and controls. This preserves native areas, Device
 automations, entity ownership and config-subentry removal semantics without a
 private HA Core patch.
 
-Common phone options are name, extension, enabled, DND, ring/conference group,
-conference ringing and video capability. An account with a saved HA association
-remains routable even with no card connected: it enters `ringing`,
-automations can act on that state, and a card connected during the ring window
-can answer. Browser presence controls media availability, never dial-plan
-membership. An account with neither a valid SIP Contact nor a saved HA
-association is offline and follows its unavailable-call policy. Each account
-owns at most one call; concurrent
-calls receive `486 Busy Here`.
+An enabled account can receive calls through a registered SIP client, a
+connected browser using that account, an enabled call popup or a configured
+Companion Phone receiver. A saved card alone cannot receive calls with the
+page closed. With popups enabled, a browser can join while the account is
+still ringing. See [account availability](ACCOUNTS_AND_CLIENTS.md#availability-and-live-documents).
+If the account is busy, its [busy rule](PHONE_ROUTING.md) can forward the
+next call. Without a fallback, the caller gets `486 Busy Here`.
 
-SIP-account Devices retain DND, Auto answer and Send video switches. Edit the
-extension, memberships and conference-ringing preference in the account editor
-or card options; the settings actions use the same config-subentry-backed
-values. Their former administrative Text entities and conference-ringing switch
-are retired; see [the migration steps](BREAKING_CHANGES.md#administrative-account-settings-use-the-account-editor).
+The SIP account device has switches for **Do not disturb**, **Auto answer**
+and **Can call external numbers**. Edit the extension, group memberships
+and conference ringing in the account editor or the card's options. The
+settings actions update the same account. If an automation uses an old
+text entity or conference ringing switch, follow the
+[migration steps](BREAKING_CHANGES.md#administrative-account-settings-use-the-account-editor).
 
 One SIP account may be displayed by several cards. The first browser that answers
 atomically owns its audio/video media; later answers cannot steal it. Create a
@@ -326,11 +326,15 @@ phonebook name, extension, ring group, conference group, SIP URI, direct
 bridge path. Set `send_video: true` to offer the selected browser phone's
 camera when SIP video is enabled. `answer` accepts the same
 `send_video` choice; receiving video never requires it.
-`set_auto_answer` and `set_send_video` persist the selected logical phone's
-defaults and update its native switches. Changing Send video through the card,
-dashboard, native switch or account settings also applies the choice to the
-owning browser during an established call. Camera permission remains local to
-that browser. Incoming video is displayed automatically.
+
+`set_auto_answer` saves the account's **Auto answer** setting for all its
+browser clients. Each browser needs microphone permission.
+
+[`set_send_video`](SERVICES.md#voip_stackset_send_video) starts or stops
+the camera of the card or popup handling an established call. It fails
+without an active browser client and leaves saved preferences unchanged.
+For future calls, set **Send Camera** in that browser's card options.
+Incoming video appears automatically when the other party sends it.
 
 `call`, `answer`, `decline`, `hangup`, `forward`, `set_dnd` and
 `set_account_settings` expose one optional `device_id` phone selector. If
@@ -372,14 +376,15 @@ the current merged roster without changing it.
 
 `create_account` creates or replaces a local account for Zoiper, Linphone,
 baresip, pjsua, a VoIP desk phone or another standard SIP endpoint registering
-directly to HA. The `username` is the SIP username and central roster ID;
-`display_name`, `password`, `enabled`, `replace`, `extension`, `ring_group`,
+directly to HA. The `username` is the SIP username and central roster ID.
+`display_name`, `person`, `password`, `enabled`, `replace`, `extension`, `ring_group`,
 `conference_group` and `conference_ring` are optional. If `password` is omitted,
 HA generates one and returns it once in the action response. Capture that
 response in an automation with `response_variable`, or copy it from Developer
 Tools immediately. A caller-supplied password is preserved but deliberately
-not echoed. Registered clients appear in the central phonebook and are pushed
-to ESPs. `list_accounts` returns configured accounts without passwords.
+not echoed. The shared directory lists the account once for all its clients.
+Managed ESPs refresh the directory through LDAP. `list_accounts` includes the
+assigned person when present and omits passwords.
 
 Ring groups and conference groups are dynamic phonebook entries. A ring group
 forks a call to all callable members except the caller and bridges the first
@@ -400,7 +405,7 @@ through **Add SIP trunk** on its integration page:
 | `trunk_outbound_media_address` | Optional per-trunk IPv4 address announced for audio/video in calls originated through that trunk. Leave empty to retain the HA address. Requires reachable, unchanged RTP/RTCP ports; does not change incoming calls or LAN destinations. |
 | `assist_intents` | Optional Assist intents for call, answer, decline and hangup. See [voice commands and customizable responses](ASSIST_INTENTS.md). |
 | `assist_endpoint_enabled` | Publish a native HA Assist pipeline as a callable phonebook destination. Disabled by default. |
-| `assist_extension` | Explicit 1-8 digit extension for the Assist destination. No extension is assumed or reserved. |
+| `assist_extension` | Choose an unused extension of 1 to 255 digits for Assist. No extension is reserved. |
 | `assist_pipeline` | HA pipeline ID, or `preferred` to resolve HA's preferred pipeline. The pipeline's existing STT, conversation agent, TTS, language and voice settings are used. |
 | `assist_advanced_call_context` | Disabled by default: Assist starts listening without an initial text message. When enabled, sends `Incoming SIP call from ...` with caller name, caller ID, phonebook match, source and called extension once at connection. These values are untrusted metadata; a phonebook match is not authentication. |
 | `debug_mode` | Opt-in detailed SIP/RTP/media logs and metrics. It never records call audio. |

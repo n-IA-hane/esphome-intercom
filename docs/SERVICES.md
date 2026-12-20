@@ -672,7 +672,8 @@ Useful fields:
 - `id`: optional stable ID, defaults to name.
 - `address`: direct endpoint host/IP.
 - `sip_uri`: complete SIP URI.
-- `extension`: internal dial-plan alias.
+- `extension`: internal dial-plan alias. For a number-only external contact,
+  dial the full number or choose the contact by name.
 - `number`: external trunk number.
 - `ha_bridge`: force HA routing.
 - `transport`, `port`, `rtp_port`: direct SIP/RTP endpoint metadata.
@@ -1331,14 +1332,16 @@ explicit reload after changing a YAML file. See
 
 ### External-call access in the account editor
 
-Open the SIP account's configuration, expand **Outgoing caller ID** and change
-**Can call external numbers**. It uses the same saved permission as
-`voip_stack.set_external_call_access`. The former **External calls** switch is
-retired; the action and its `device_id`/`allowed` payload remain available for
-automations. The restriction follows the account identity across renames and
-applies to new outgoing trunk legs. Existing, incoming and internal calls
-continue. Administrators and internal automations can change the permission;
-ordinary phone control does not grant permission to restore external access.
+On the **SIP account** device, find **Can call external numbers** under
+**Configuration**. This switch, **Outgoing caller ID** in the account editor
+and `voip_stack.set_external_call_access` all change the same permission.
+Existing automations can keep using `device_id` and `allowed`. If an older
+automation used the retired **External calls** switch, select the new switch.
+
+The rule follows the account across renames and applies to new calls, forwards
+and transfers through a trunk. It preserves any allowed number exceptions.
+Existing calls, incoming calls and internal calls continue. Only administrators
+and internal automations can change the permission.
 
 See [Account media processing](MEDIA_PROCESSING.md) for the native diagnostic
 sensor and optional ESPHome presentation.

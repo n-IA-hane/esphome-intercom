@@ -300,15 +300,16 @@ Enable the optional phone-provisioning feature only when needed. It downloads
 the profile index and the selected model bundle separately from the integration.
 With it off, ordinary SIP account edits perform no catalog download.
 
-Adopt the phone through its discovery card or **Add physical phone**. The short
-form accepts a name, MAC, model and optional first account; other preferences and
-administrative credentials are under **Advanced**. Configure additional lines
-and keys afterward. The account editor's **Associated physical phones** picker
-and the physical phone's line editor share the same associations.
+Adopt the phone through its discovery card or **Add physical phone**. Enter
+its name, MAC address and model. You can assign the first SIP account now or
+later. Open **Administration and preferences** for optional credentials and
+language settings. The account editor's **Physical phones** list and the
+phone's line editor show the same assignments.
 
 In **Lines and key properties**, drag existing programmable keys to reorder
-their assignments across the managed positions. Choose the physical slot for
-each new key. Existing profiles stay pinned until explicitly updated.
+their assignments across the managed positions. VoIP Stack assigns positions
+to new keys automatically. Existing profiles stay pinned until explicitly
+updated.
 Automatic application additionally requires a qualified method, configured
 private administrative credentials and idle guards. A prepared or downloaded
 file does not prove device adoption. See [managed SIP phones](PHONE_PROVISIONING.md)

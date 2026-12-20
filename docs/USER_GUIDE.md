@@ -344,8 +344,9 @@ You can enable either separately.
    the phone will use to download its configuration.
 2. Choose **Add physical phone** or open the phone's discovery card. Confirm
    its MAC address and model. Assign an existing account to its first line.
-3. Use **Lines and programmable keys** to add lines and keys. Save and follow
-   the phone profile's instructions to load the configuration.
+3. Open **Lines and key properties**. In the **Lines and programmable keys**
+   form, add lines and keys. Save and follow the phone profile's instructions
+   to load the configuration.
 4. Check registration on the handset and make a call. A downloaded file
    only confirms that the phone collected the settings.
 
@@ -374,8 +375,10 @@ happens when someone dials the name.
 | **Automation** | Welcome, extension 200 | Home Assistant runs the automation listening for calls to Welcome. |
 | **Media** | Kitchen speaker, extension 613 | The speaker plays your voice as a live, one-way announcement. |
 
-For a normal contact, enter a name and a number or SIP address. Add a short
-extension if you want to dial it from a keypad. Save and try it from Office.
+For a door station with a SIP address, add a short extension to reach it
+from a keypad. For a contact with only an outside number, choose the contact
+by name or dial its full number. A local extension alone won't send that
+call through a trunk.
 For an Automation contact, set **Destination if not handled** so callers have
 somewhere to go while you build the [keypad menu](#build-a-keypad-menu).
 
@@ -940,7 +943,7 @@ selection follow the change. Update any IDs typed into YAML or templates.
 
 | Symptom | First check |
 | --- | --- |
-| No phone rings | Call the extension directly. Check registration, Do Not Disturb, forwarding and the account's enabled switch. |
+| No phone rings | Call the extension directly. Check registration, Do Not Disturb and forwarding. In the SIP account editor, check **Account options > Enable account**. |
 | `This browser is already handling another phone call.` | The calling tab is busy. Answer on another device or in a different browser. |
 | A card works only on one view | Enable [call popups](#receive-calls-over-other-home-assistant-views) on that browser. |
 | The call connects but nobody hears you | Check the selected microphone, browser permission, HTTPS and mute. Test a local call before trying the trunk. |

@@ -28,10 +28,11 @@ The account device and the physical phone device have different purposes:
 | SIP account | Extension, credentials, DND, routing, queues and mailbox |
 | Physical phone | MAC/model, language, provisioning, lines and programmable keys |
 
-Choose **Associated physical phones** in the account editor to assign the account
-to a handset and an explicit line slot. The physical phone's **Lines** editor
-shows the same association. Both edit the physical phone's canonical line list;
-there is no second list of associations to reconcile.
+In the account editor, open **Physical phones** and choose a desk phone and
+line, such as **Desk phone (1)**. You can edit the same assignment in the
+phone's **Lines and key properties** menu in Home Assistant. For an ESP,
+select the device itself to use its
+[managed line](ESP_REGISTRATION.md#choose-a-sip-account).
 
 ## Reading the integration page
 
@@ -122,14 +123,14 @@ answering frontend opens and prepares its media.
 
 ## Availability and live documents
 
-An enabled account is callable when it has a valid, unexpired SIP registration,
-a live associated HA document, or an enabled popup receiving association saved
-in HA. The popup association remains a receiver with its app or dashboard closed.
-A saved dashboard/card alone does not. This does not invent a live browser
-contact or media: a notification can open the frontend later, and Answer must
-prepare its microphone/audio before connecting. Static SIP addresses and OPTIONS
-responses do not replace a SIP registration. Disabled-account policy, DND, busy state, queue
-login, pause and wrap-up remain separate restrictions.
+An enabled account is callable when it has a valid SIP registration, a live
+associated HA document, an enabled call popup or a configured
+[Companion Phone receiver](#android-calls-with-companion).
+An enabled popup keeps the account reachable after you close the dashboard.
+Saving a card alone does not. A notification can open Home Assistant later.
+When you answer, the browser prepares its microphone and audio before
+connecting. Static SIP addresses and OPTIONS responses do not replace a SIP
+registration. DND, busy state, queue login, pause and wrap-up still apply.
 
 A document can contain a card, dashboard and popup for the same account. Those
 views share one web contact, one snapshot store and one command/media runtime.
@@ -185,10 +186,11 @@ last configuration; it does not manufacture a live web contact.
 
 ## Routing and notifications
 
-With no SIP registration, live associated document or enabled popup receiver,
-the account is offline and routing applies its `unavailable` rule. Merely saving
-a card or configuring a notification does not create the popup association.
-Enable and save popups once on the receiving device for closed-app reception.
+Without a SIP registration, live browser client, enabled popup or Companion
+Phone receiver, the account is offline and routing applies its `unavailable`
+rule. To receive a call with the dashboard closed, enable and save popups
+once on the receiving device. Saving a card or configuring a notification
+alone does not enable popups.
 
 An incoming call can then remain ringing while a native HA automation sends the
 Companion notification, without any frontend open beforehand. Answer opens the
@@ -281,9 +283,13 @@ protocol. A rejected call (`486` or `603`) is never interpreted as a persistent
 DND command. Software protocol qualification and a physical handset test are
 separate evidence.
 
-Browser **Auto Answer** and **Send Video** remain HA client preferences. They do
-not enable hardware auto-answer on every handset sharing the account. For a
-backend TTS or media announcement, use the existing
+**Auto Answer** applies to all browser clients sharing the account. Each
+browser needs microphone permission. Configure automatic answering on a
+physical phone separately.
+
+**Send Camera** controls only the local browser's camera. Other clients on
+the same account keep their own choices. You can receive video with your
+camera off. For a TTS or media announcement, use the
 [`voip_stack.announce` action](USER_GUIDE.md#make-an-announcement-without-a-browser).
 
 ## Adopt a phone before assigning an account

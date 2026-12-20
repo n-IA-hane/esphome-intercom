@@ -15,8 +15,8 @@ Provisioning is off by default. Enabling provisioning downloads the catalog inde
 [`voip-stack-phone-profiles`](https://github.com/n-IA-hane/voip-stack-phone-profiles).
 A model bundle is downloaded only when that model is selected. Each phone keeps
 an immutable catalog commit, with schema and SHA256 checks. Editing an existing
-phone does not silently update its model profile. Select **Update profile** to
-adopt a newer catalog revision explicitly.
+phone keeps its selected profile. To update it, open **Phone settings and
+model** and select **Update setup instructions for this phone model**.
 
 While the feature is off, ordinary account edits do not construct a catalog or
 download model assets. Existing physical associations can be preserved without
@@ -61,16 +61,11 @@ gear opens the corresponding editor. The device row underneath opens its state
 and controls. These are two views of the same configured item; custom names are
 preserved. The central VoIP Stack device is identified as the PBX.
 
-Account assignment is optional during adoption. An unassigned phone is labelled
-accordingly and can be assigned later from either its Lines editor or the SIP
-account's Associated physical phones selector. See
-[one account and its clients](ACCOUNTS_AND_CLIENTS.md).
+To assign an existing handset, edit the [SIP account](ACCOUNTS_AND_CLIENTS.md)
+and choose the phone and line under **Physical phones**, for example
+**Desk phone (1)**. The list shows positions supported by the phone's profile
+and excludes lines assigned to another account.
 
-In **Associated physical phones**, choose a named phone and line position,
-such as **Desk phone (1)**. Choices follow each phone's pinned profile and exclude
-positions occupied by another account. The account editor and the physical
-phone's line editor change the same line list. An occupied position cannot
-silently replace another account.
 Reassign or remove keys that use a line before removing that association.
 Removing the last line keeps the physical inventory and private URL, invalidates
 old account-bearing output and prepares only hardware settings and owned line
@@ -78,13 +73,12 @@ disables, without SIP or LDAP account passwords. It does not delete or disable
 the shared account. A profile without the required disable capability refuses
 that removal before saving.
 
-After adoption, **Reconfigure** offers **Properties and profile** and **Lines and
-key properties**. The line editor supports adding, modifying
-and deleting associations. It can create an account through the existing account
-editor. That account stays a draft until the complete binding passes validation;
-confirmation retains the native HA reference allocated for the draft. Cancelling
-does not leave an additional account behind. Managed line transports match the
-PBX UDP/TCP listeners. Removing a physical phone preserves its shared accounts.
+To edit assignments from the handset's configuration, choose **Lines and key
+properties**. In the **Lines and programmable keys** form, edit **SIP lines**
+to assign an account or unlink it. You can also create a SIP account here.
+It stays a draft until you confirm the assignment. Cancelling discards the
+draft. Managed line transports match the PBX UDP/TCP listeners. Removing a
+physical phone preserves its shared accounts.
 
 <table>
   <tr>
@@ -161,9 +155,8 @@ which assignment occupies each selected position. For example, if positions
 assignments. Positions 3 through 6 stay untouched. Each key keeps its label,
 function, target and associated SIP line.
 
-New keys are added at the end of this list. Their physical positions are
-assigned automatically; drag the rows to change the order. Existing managed
-positions are retained and unrelated positions are left untouched.
+VoIP Stack assigns positions to new keys automatically. Drag the rows to
+change the order. Positions outside the managed set stay untouched.
 
 With one configured SIP line, a key uses it automatically. When the phone has
 several lines, choose the account by name. A speed-dial key can call any enabled
@@ -220,16 +213,18 @@ an unauthenticated source cannot change that policy.
 
 An existing phone may be pinned to a profile revision that predates this
 capability. Updating the integration or refreshing the catalog does not change
-that pin. Use **Properties and profile > Update profile**, then deliver and apply
-the generated configuration before expecting the handset's DND button to sync.
+that pin. In **Phone settings and model**, select **Update setup instructions
+for this phone model**. Deliver and apply the generated configuration before
+expecting the handset's DND button to sync.
 
 Support is limited to the declared model/protocol subset. On the Fanvil X3U Pro
 with firmware 2.12.20, both phone-to-HA and HA-to-phone changes have been verified
 against the native DND indication with a current SIP subscription. Automatic
 subscription recovery after a PBX restart is not qualified. A `486` or `603`
 call response never changes persistent account DND. Profiles without this capability preserve
-the handset's local behavior. Browser Auto Answer remains a browser preference,
-independent of hardware auto-answer and the per-call announcement request.
+the handset's local behavior. **Auto Answer** applies to the account's browser
+clients. The handset's auto-answer setting and individual announcement requests
+work independently.
 
 ## Discovery and delivery
 

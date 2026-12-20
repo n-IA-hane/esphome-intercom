@@ -114,10 +114,10 @@
   "dependencies": {
     "gmf_ai_audio": {
       "repository": "espressif/esp-gmf",
-      "upstream_revision": "5adde3e2a214d643635ae036e30c2fa5e89f41b3",
+      "upstream_revision": "622c7e1e0e0ed1a9742b51d5f00a118baf554700",
       "adaptations": [],
       "public_proposal": false,
-      "runtime_contract": "Official AFE manager callbacks; ESP-SR remains pinned to 2.6.0"
+      "runtime_contract": "Official AFE manager callbacks with ESP-SR 2.6.2 and ESP-DL 3.3.13"
     }
   },
   "build_baseline": {
