@@ -11,7 +11,7 @@ from .audio_codec_context import audio_codec_context
 from .audio_format import AudioFormat
 from .audio_pcm import PcmFrameConverter
 
-_OUTPUT = AudioFormat(sample_rate=24000, frame_ms=24)
+_OUTPUT = AudioFormat(sample_rate=48000, frame_ms=24)
 
 
 class Mp3StreamEncoder:
@@ -25,7 +25,7 @@ class Mp3StreamEncoder:
         self._codec.sample_rate = _OUTPUT.sample_rate
         self._codec.layout = "mono"
         self._codec.format = "s16p"
-        self._codec.bit_rate = 64000
+        self._codec.bit_rate = 128000
         self._codec.open()
         if self._codec.frame_size != _OUTPUT.nominal_frame_samples:
             raise RuntimeError("Unexpected MP3 encoder frame size")

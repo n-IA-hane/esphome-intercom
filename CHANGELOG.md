@@ -49,7 +49,8 @@ Update both VoIP Stack and the ESP firmware for automatic multiline setup. The d
 ### More changes
 
 - Call `media.kitchen_speaker` from an internal phone to speak through the kitchen
-  speaker. To give it a short number, choose **Add contact > Media**.
+  speaker. Live announcements now stream at 48 kHz mono and 128 kbit/s.
+  To give it a short number, choose **Add contact > Media**.
   See [speaker setup](docs/SERVICES.md#voip_stackadd_contact).
 - A keypad menu can now read the question while it listens. The first key
   interrupts the prompt and counts toward the answer in

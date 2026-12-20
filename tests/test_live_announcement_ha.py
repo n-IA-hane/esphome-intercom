@@ -22,6 +22,7 @@ from .test_sip_capabilities_ha import wait_until
 
 pytestmark = [pytest.mark.ha, pytest.mark.parametrize("trunks", [True], indirect=True)]
 PLAYER = "media_player.kitchen"
+MP3_FRAME_BYTES = 128_000 * 24 // 1000 // 8  # 24 ms at 128 kbit/s
 
 
 async def _dial(lab, target, *, authenticated=True, wait_for_answer=True):
@@ -36,7 +37,8 @@ async def _dial(lab, target, *, authenticated=True, wait_for_answer=True):
 def _level(data):
     with av.open(io.BytesIO(data), format="mp3") as media:
         frames = list(media.decode(audio=0))
-        assert frames[-1].sample_rate == 24000
+        assert media.streams.audio[0].bit_rate == 128_000
+        assert frames and all(frame.sample_rate == 48_000 and frame.layout.name == "mono" for frame in frames)
         return max(abs(value) for frame in frames for value, in
                    struct.iter_unpack("f", bytes(frame.planes[0])[:frame.samples * 4]))
 
@@ -85,7 +87,7 @@ async def test_live_call_reaches_one_signed_mp3_stream(queue_lab, hass_client_no
             audio.sendto(rtp.build_packet(rtp.RtpPacket(fmt.payload_type, seq, seq * fmt.rtp_timestamp_step,
                 444, pcm)), (client.dialog.remote_rtp_host, client.dialog.remote_rtp_port))
             await asyncio.sleep(float(fmt.frame_ms) / 1000)
-        data = await asyncio.wait_for(reader.content.readexactly(192 * 15), 3)
+        data = await asyncio.wait_for(reader.content.readexactly(MP3_FRAME_BYTES * 15), 3)
         assert await hass.async_add_executor_job(_level, data) > 0.1
     finally:
         await client.terminate()
@@ -206,7 +208,7 @@ async def test_browser_can_dial_player_and_end_the_call(queue_lab, hass_client_n
         for _ in range(round(500 / fmt.frame_ms)):
             source.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY, data=audio_ws.encode_audio_frame(pcm)))
             await asyncio.sleep(fmt.frame_ms / 1000)
-        data = await asyncio.wait_for(readers[0].content.readexactly(192 * 15), 3)
+        data = await asyncio.wait_for(readers[0].content.readexactly(MP3_FRAME_BYTES * 15), 3)
         assert await hass.async_add_executor_job(_level, data) > 0.1
         await hass.services.async_call("voip_stack", "hangup", {
             "device_id": caller.device_id, "call_id": session.call_id}, blocking=True, context=context)

@@ -456,7 +456,9 @@ enter a **Name**, select the **Media player** and give it an optional extension.
 This adds a destination without creating a device. You can speak to the room
 but cannot hear it. Hang up to finish.
 
-The player must be able to stream audio from Home Assistant. If it supports
+The player must be able to stream MP3 audio from Home Assistant. Live calls use
+48 kHz mono at 128 kbit/s. The caller's microphone and negotiated codec
+determine how much detail reaches the speaker. If the player supports
 native announcements, it handles the interruption and resumption of music.
 Otherwise, the PBX leaves music playing and returns a busy signal.
 
