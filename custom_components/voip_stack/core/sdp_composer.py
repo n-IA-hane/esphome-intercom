@@ -41,6 +41,7 @@ from .sdp_types import (
 from .sdp_video import (
     _serialized_video_fmtp,
     _unique_video_payloads,
+    h264_subprofile,
     offered_video_formats,
 )
 
@@ -440,10 +441,11 @@ def options_capabilities(body: str | bytes) -> dict:
     # OPTIONS uses port zero for capabilities. Ordinary offer/answer parsing
     # continues to reject zero-port video; discovery reuses its codec checks.
     try:
+        videos = offered_video_formats(body, capabilities=True)
         video = next(
             (
                 fmt
-                for fmt in offered_video_formats(body, capabilities=True)
+                for fmt in videos
                 if fmt.encoding in {"JPEG", "H264"}
             ),
             None,
@@ -453,6 +455,13 @@ def options_capabilities(body: str | bytes) -> dict:
         video = None
     if video is not None:
         result["sip_video_codec"] = video.encoding.lower()
+        if video.encoding == "H264":
+            result["sip_h264_receive_profiles"] = sorted({
+                profile for fmt in videos
+                if fmt.encoding == "H264" and fmt.packetization_mode == 1
+                and fmt.direction in {"recvonly", "sendrecv"}
+                and (profile := h264_subprofile(fmt.profile_level_id)) is not None
+            })
     return result
 
 

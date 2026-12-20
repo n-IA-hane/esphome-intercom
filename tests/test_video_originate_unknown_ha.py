@@ -166,6 +166,7 @@ def occupied_transcoder_rtcp(request, monkeypatch):
     pytest.param("H264", True, True, False, "convert", False, id="unknown-h264-to-jpeg"),
     pytest.param("H264", True, True, False, "convert", True,
                  id="unknown-h264-to-jpeg-rtcp-in-use"),
+    pytest.param("H264", True, True, False, "missing", False, id="ffmpeg-unavailable-keeps-audio"),
     pytest.param("H264", False, True, False, "audio", False, id="no-transcoding-rejects-only-video"),
     pytest.param("JPEG", True, False, False, "audio", False, id="video-policy-disabled"),
     pytest.param("JPEG", True, True, True, "audio", False, id="known-audio-only-destination"),
@@ -186,6 +187,12 @@ async def test_forwarded_standard_sip_uses_sdp_and_preserves_direct_video(
     from custom_components.voip_stack.pbx.plan.roster import RosterEntry
     from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 
+    if expected == "missing":
+        from custom_components.voip_stack.drivers.ws import video_transcoder
+        def unavailable():
+            raise OSError("no video socket")
+        monkeypatch.setattr(video_transcoder, "_available_udp_port", unavailable)
+        expected = "audio"
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
     # The endpoint owns UDP and TCP at one address. Keep its listener outside
     # the OS ephemeral range used by earlier outgoing TCP connections.

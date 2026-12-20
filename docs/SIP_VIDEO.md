@@ -68,8 +68,8 @@ For a one-way Baseline H.264 source using packetization mode 1, a SIP
 account advertising H.264 may still accept only Constrained Baseline.
 With transcoding enabled, VoIP Stack offers Constrained Baseline first
 on a separate payload type and keeps Baseline available for direct relay.
-A receiver that supports both may choose the first payload and incur an
-extra encode. The answer must match the subprofile of the selected payload.
+When the selected Contact advertises mode 1 Baseline reception in OPTIONS,
+the original payload goes first to avoid an extra encode. The answer must match the subprofile of the selected payload.
 
 If the converter cannot prepare the initial video relay, VoIP Stack can
 decline video on the unanswered leg and connect audio. An FFmpeg input

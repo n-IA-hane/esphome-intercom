@@ -84,9 +84,9 @@ async def _send_video(caller_video, remote_video, relay):
     return seq
 
 
-@pytest.mark.parametrize("scenario", ["startup_error", "spawn_error", "registration", "running", "lost"])
+@pytest.mark.parametrize("scenario", ["startup_error", "spawn_error", "pipe_error", "port_error", "both_profiles", "registration", "running", "lost"])
 async def test_pcmu_during_video_failure(lab, monkeypatch, scenario):
-    startup_failure = scenario in {"startup_error", "spawn_error"}
+    startup_failure = scenario in {"startup_error", "spawn_error", "pipe_error", "port_error"}
     if not startup_failure:
         if not shutil.which("ffmpeg"):
             pytest.skip("This scenario requires FFmpeg")
@@ -105,13 +105,20 @@ async def test_pcmu_during_video_failure(lab, monkeypatch, scenario):
 
     if scenario == "startup_error":
         monkeypatch.setattr(FfmpegVideoTranscoder, "async_start", fail)
-    elif scenario == "spawn_error":
+    elif startup_failure:
         start = FfmpegVideoTranscoder.async_start
 
         async def missing_binary(worker):
             failed.append(worker)
             with monkeypatch.context() as patch:
-                patch.setattr(asyncio, "create_subprocess_exec", AsyncMock(side_effect=FileNotFoundError))
+                if scenario == "port_error":
+                    from custom_components.voip_stack.drivers.ws import video_transcoder
+                    def unavailable():
+                        raise OSError("no video socket")
+                    patch.setattr(video_transcoder, "_available_udp_port", unavailable)
+                else:
+                    error = BrokenPipeError if scenario == "pipe_error" else FileNotFoundError
+                    patch.setattr(asyncio, "create_subprocess_exec", AsyncMock(side_effect=error))
                 await start(worker)
 
         monkeypatch.setattr(FfmpegVideoTranscoder, "async_start", missing_binary)
@@ -145,6 +152,10 @@ async def test_pcmu_during_video_failure(lab, monkeypatch, scenario):
         b"m=video 0 RTP/AVP 105\r\na=rtpmap:105 H264/90000\r\n"
         b"a=fmtp:105 packetization-mode=1;profile-level-id=42e01f\r\na=recvonly\r\n"
     )
+    if scenario == "both_profiles":
+        receiver_capabilities = receiver_capabilities.replace(
+            b"AVP 105\r\n", b"AVP 105 121\r\na=rtpmap:121 H264/90000\r\n"
+            b"a=fmtp:121 packetization-mode=1;profile-level-id=42801f\r\n")
     await refresh_shared_phone(lab, 0, capabilities=receiver_capabilities)
     phone = lab.phones[0]
     if scenario == "registration":
@@ -165,7 +176,8 @@ async def test_pcmu_during_video_failure(lab, monkeypatch, scenario):
             for fmt in sdp.offered_pcm_formats(request.body)
             if fmt.encoding == "PCMU" and fmt.sample_rate == 8000 and fmt.payload_type == 0
         )
-        assert [f.payload_type for f in sdp.offered_video_formats(request.body)] == [105, 123]
+        expected = [123, 105] if scenario == "both_profiles" else [105, 123]
+        assert [f.payload_type for f in sdp.offered_video_formats(request.body)] == expected
         body = (
             "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Receiver\r\n"
             "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
@@ -309,3 +321,20 @@ async def test_pcmu_during_video_failure(lab, monkeypatch, scenario):
         remote_video.close()
         caller_video.close()
         source_audio.close()
+
+
+@pytest.mark.parametrize("phase", ["early_sdp", "answered", "renegotiation", "cancelled"])
+async def test_optional_video_failure_preserves_existing_contract(monkeypatch, phase):
+    from types import SimpleNamespace
+    from custom_components.voip_stack.ha.media.media_connections import PreparedMediaConnection
+    from custom_components.voip_stack.ha.runtime import entry
+
+    manager = SimpleNamespace(local_sdp_for_call=lambda _: "v=0" if phase == "early_sdp" else "")
+    monkeypatch.setattr(entry, "sip_endpoint_manager", lambda _: manager)
+    media = SimpleNamespace(hass=None, owner_leg_id="source", initial_offer=phase != "renegotiation")
+    source = SimpleNamespace(initial_response_sent=phase == "answered")
+    error = asyncio.CancelledError if phase == "cancelled" else VideoTranscoderError
+    video = SimpleNamespace(prepare=AsyncMock(side_effect=error), stop=AsyncMock())
+    with pytest.raises(error):
+        await PreparedMediaConnection._prepare_optional_video(video, media, source)
+    video.stop.assert_not_awaited()  # The transaction still owns cleanup.

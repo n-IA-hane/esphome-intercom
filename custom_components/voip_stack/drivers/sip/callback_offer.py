@@ -21,7 +21,7 @@ class CallbackVideoOffer:
         *,
         target_codec: str | None,
         enable_transcoding: bool,
-        prefer_constrained_baseline: bool = False,
+        prefer_constrained_baseline: bool | None = None,
     ) -> tuple[RtpVideoFormat, ...]:
         return tuple(replace(fmt, direction=self.direction)
                      for fmt in video_offer_formats_for_target_codec(target_codec))

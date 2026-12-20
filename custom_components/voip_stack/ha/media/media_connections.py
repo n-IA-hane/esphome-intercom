@@ -270,6 +270,11 @@ class PreparedMediaConnection:
         except VideoTranscoderError:
             if not getattr(media, "initial_offer", False) or source.initial_response_sent:
                 raise
+            from ..runtime.entry import sip_endpoint_manager
+            manager = sip_endpoint_manager(media.hass)
+            if manager is not None and manager.local_sdp_for_call(media.owner_leg_id):
+                # An early answer (183 with SDP) already bound this leg.
+                raise
             await video.stop()
             _LOGGER.debug("Video transcoder unavailable, answering with audio only")
             return False

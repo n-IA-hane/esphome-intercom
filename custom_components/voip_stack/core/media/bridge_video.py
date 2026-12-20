@@ -34,7 +34,7 @@ class RetainedVideoOffer:
         *,
         target_codec: str | None,
         enable_transcoding: bool,
-        prefer_constrained_baseline: bool = False,
+        prefer_constrained_baseline: bool | None = None,
     ) -> tuple[sdp.RtpVideoFormat, ...]:
         """Use the common retained-source planner with both exact directions."""
         return video_bridge_offer_formats(
@@ -52,7 +52,7 @@ def video_bridge_offer_formats(
     source_receive: sdp.RtpVideoFormat | None = None,
     enable_transcoding: bool,
     target_codec: str | None = None,
-    prefer_constrained_baseline: bool = False,
+    prefer_constrained_baseline: bool | None = None,
 ) -> tuple[sdp.RtpVideoFormat, ...]:
     """Offer what the source can receive, with bounded transcoding fallbacks."""
 
@@ -77,8 +77,8 @@ def video_bridge_offer_formats(
         target_profile = "RTP/AVP"
         if normalized_target == source.encoding:
             original = replace(source, transport_profile=target_profile, rtcp_feedback=())
-            if prefer_constrained_baseline and normalized_target == "H264":
-                return _h264_offer_formats(original)
+            if prefer_constrained_baseline is not None and normalized_target == "H264":
+                return _h264_offer_formats(original, prefer_constrained_baseline)
             return (original,)
         candidate = sdp.video_offer_formats_for_target_codec(normalized_target)[0]
         return (
@@ -96,7 +96,7 @@ def video_bridge_offer_formats(
     )
 
 
-def _h264_offer_formats(source: sdp.RtpVideoFormat) -> tuple[sdp.RtpVideoFormat, ...]:
+def _h264_offer_formats(source: sdp.RtpVideoFormat, prefer_conversion: bool) -> tuple[sdp.RtpVideoFormat, ...]:
     """Keep the original payload available to receivers that accept Baseline."""
     candidate = sdp.CONSTRAINED_BASELINE_H264_FORMAT
     if (
@@ -110,7 +110,7 @@ def _h264_offer_formats(source: sdp.RtpVideoFormat) -> tuple[sdp.RtpVideoFormat,
     # Some receivers select the first mode-1 payload before checking the
     # subprofile. Give the converted stream its own PT ahead of the original.
     original, converted = _with_fallbacks(source, (candidate,))
-    return converted, original
+    return (converted, original) if prefer_conversion else (original, converted)
 
 
 def _with_fallbacks(

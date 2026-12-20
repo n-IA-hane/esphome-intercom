@@ -303,7 +303,10 @@ class EndpointDialer:
                 or getattr(peer_target, "endpoint_kind", None)
                 or getattr(getattr(member_entry, "reference", None), "endpoint_kind", None)
             )
-            prefer_constrained_baseline = not policy.use_trunk_flow and target_kind == EndpointKind.SIP_ACCOUNT
+            prefer_constrained_baseline = None
+            if not policy.use_trunk_flow and target_kind == EndpointKind.SIP_ACCOUNT:
+                profiles = member_entry.sip_contacts.media.h264_receive_profiles if member_entry else ()
+                prefer_constrained_baseline = "baseline" not in profiles
             video_failure_reason = ""
             trunk = (
                 sip_trunk(self.hass, policy.trunk_id) if policy.trunk_id else sip_trunk(self.hass)

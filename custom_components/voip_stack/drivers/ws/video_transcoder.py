@@ -600,13 +600,15 @@ class FfmpegVideoTranscoder:
                 self.output_format.wire_token(),
                 self.output_port,
             )
-        except BaseException:
+        except BaseException as error:
             # Cancellation is a normal unload path and must release the
             # process/pipe as well as this converter registration.
             await run_cleanup(
                 lambda: self._dispose_resources(process=process, send_socket=send_socket,
                     stderr_task=stderr_task, unregister_owner=self.manage_registration),
                 name=f"voip-video-transcoder-start-cleanup-{self.call_id}")
+            if isinstance(error, OSError):
+                raise VideoTranscoderError("Cannot open FFmpeg video transport") from error
             raise
 
     def send_rtp(self, data: bytes) -> None:

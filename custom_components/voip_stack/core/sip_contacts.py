@@ -27,7 +27,7 @@ _BINDING_FIELDS = frozenset({
     "sip_capabilities_known", "sip_audio_tx_formats", "sip_audio_rx_formats",
     "sip_audio_receiver_ptime", "sip_audio_receiver_maxptime", "sip_video_codec", "audio_mode",
     "sip_audio_tx_geometry_complete", "sip_audio_rx_geometry_complete",
-    "sip_options_evidence",
+    "sip_options_evidence", "sip_h264_receive_profiles",
     "tx_formats", "rx_formats",
 })
 
@@ -123,6 +123,8 @@ class ContactMedia:
     send_preference: tuple[AudioFormat, ...] = ()
     receive_preference: tuple[AudioFormat, ...] = ()
 
+    h264_receive_profiles: tuple[str, ...] = ()
+
     def initial_offer_evidence(self) -> PeerEvidence:
         """OPTIONS restriction is client policy, not a standards-level guarantee."""
         return replace(self.audio, complete=True) if self.options is not None and self.options.fresh() else self.audio
@@ -146,6 +148,7 @@ class ContactMedia:
             except (TypeError, ValueError, AttributeError):
                 return ()
 
+        profiles = record.get("sip_h264_receive_profiles")
         return cls(
             known, PeerEvidence.from_options(record) if known else PeerEvidence(),
             codec if codec in {"", "h264", "jpeg"} else None,
@@ -155,6 +158,7 @@ class ContactMedia:
             bool(record.get("registered")),
             ContactOptionsEvidence.from_record(record, lease),
             formats("tx_formats"), formats("rx_formats"),
+            tuple(p for p in profiles if isinstance(p, str)) if isinstance(profiles, (list, tuple)) else (),
         )
 
 
