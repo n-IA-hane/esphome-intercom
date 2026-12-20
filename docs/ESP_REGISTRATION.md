@@ -1,28 +1,26 @@
 # Registered ESP telephone accounts
 
-Firmware can compile optional SIP registration alongside the direct HA path.
-Each account belongs to the existing SIP worker. There is no additional media
-engine, and registering a line does not disable Assist or the direct HA route.
-Manual SIP registration is independent of HA provisioning. Compatible managed
-firmware can also receive a named HA account while retaining additional PBX
-accounts. Endpoint, codec and network compatibility still apply to each line.
+[Adding your first ESPHome phone?](USER_GUIDE.md#add-an-esphome-phone)
+The illustrated guide shows the automatic SIP account, how to move the
+phone and how to keep two extensions on it.
 
-After enrollment, **Settings > Devices & services > VoIP Stack** lists a
-**SIP account** device for the ESP. Its page shows registration and call state.
-The device with the same name under **ESPHome** is the hardware and keeps
-its microphone, volume controls and sensors. Both refer to the same phone.
+In **Settings > Devices & services**, open **VoIP Stack** for the account's
+extension, groups and call rules. Open **ESPHome** for the handset's
+volume, microphone and individual line sensors.
 
 ## Managed HA account or manual PBX account
 
-This guide describes optional ESP registration support.
-Stable firmware without that support continues to use its direct SIP path.
+The managed profiles set `ha_integration.auto_register: true`. Adding the
+device through ESPHome creates its first SIP account in VoIP Stack.
+Home Assistant sends the login over the existing ESPHome connection. The
+first line is called `ha`. Additional managed lines use `ha:2` through
+`ha:4`. These names identify lines on the handset. You dial the account
+name or extension.
 
-Maintained managed profiles enable `ha_integration.auto_register: true` through
-their device package. Add the device to HA through the normal ESPHome integration;
-VoIP Stack provisions its named `ha` account through that existing private API.
-The account slot is not a provider trunk. When `directory`, `blf` or `mwi` are
-selected, contacts, live phone state and message counts use their respective
-LDAP/SIP services. They do not come from a new media engine or public sensor.
+You can also configure a [manual PBX account](#configuring-a-manual-account).
+All lines share the same SIP worker, microphone and speaker. Features such
+as the directory, presence and voicemail indicators use LDAP, BLF and MWI
+when included in the firmware.
 
 ### Choose a SIP account
 
@@ -80,6 +78,8 @@ configured line to that device. Its attributes show the line ID, SIP username,
 registrar and whether the line is selected for outgoing calls. A manual line
 on a different PBX appears here too. Allow up to 30 seconds for a change made
 outside Home Assistant. An unreachable handset makes its sensors unavailable.
+
+<img src="images/esp-line-sensors.png" width="386" alt="The Kitchen ESP device page shows registered lines for Kitchen and Office.">
 
 ### Show a caller photo on an ESP screen
 
@@ -187,11 +187,10 @@ another suffix. For example, an effective friendly name `Piano Terra a1b2c3`
 is the same SIP login on the ESP and in Home Assistant.
 The username may occupy up to 64 UTF-8 bytes. Leading or trailing whitespace
 and control characters require a configuration change before enrollment.
-Renaming the device in Home Assistant updates its display label. An
-automatically named managed account follows an effective ESPHome name change
-when the phone is idle, preserving its password and HA device identity. A
-username explicitly edited in the account settings remains the chosen login;
-a reload or hardware rename does not replace that user choice.
+The initial name is used when the account is created. Renaming the device
+later leaves its existing SIP username in place. To change the login, edit
+**SIP username** on the account itself. Save that change separately from
+an ESP assignment and update any other phones using the same login.
 
 If another phone or route already uses the selected name, Home Assistant
 Repairs identifies the conflict. Choose a unique name in ESPHome and install

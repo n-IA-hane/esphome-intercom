@@ -87,20 +87,18 @@ hands-free. Hang up and the music resumes.
   Micro Wake Word, music, spoken announcements, timers and optional Sendspin.
   Choose **VoIP-only** for a dedicated phone.
 
-With [automatic registration](docs/ESP_REGISTRATION.md), Home Assistant
-sets up the phone's SIP account. Select that account on a dashboard card
-to let the tablet and the ESP32 share one extension.
+[Add the phone through ESPHome](docs/USER_GUIDE.md#add-an-esphome-phone).
+VoIP Stack creates a SIP account with the phone already linked under
+**Physical phones**. Call it by name or give it an extension.
 
-Want the same ESP to ring for **Office** too? Open **Office > Physical
-phones > Add**, select the ESP and save. Leave the first account in place
-to keep both extensions. To move it instead, remove its row from the first
-account and save before adding it to Office. On the ESP, open **Options >
-SIP accounts** to [choose the outgoing line](docs/ESP_REGISTRATION.md#check-each-line-on-the-screen).
+Already have a Kitchen account? You can [move the ESP to Kitchen](docs/USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account)
+or [keep both numbers](docs/USER_GUIDE.md#keep-two-sip-accounts-on-the-same-esp).
+Open **Kitchen > Physical phones > Add**, select the ESP and save.
 
 <img src="docs/images/esp-phone-picker.png" width="420" alt="Selecting Kitchen ESP in the SIP account editor">
 
-You can also [assign a person](docs/USER_GUIDE.md#assign-a-person-to-a-sip-account)
-or [move the phone to a new account](docs/USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account).
+[See which phones can share an extension](docs/ACCOUNTS_AND_CLIENTS.md) or
+[assign a person](docs/USER_GUIDE.md#assign-a-person-to-a-sip-account).
 
 <table>
   <tr>

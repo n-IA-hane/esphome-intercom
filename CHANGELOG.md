@@ -2,20 +2,49 @@
 
 ## 2026.12.2-dev
 
-### One kitchen, one extension
+### ☎️ Your ESP already has a SIP account
 
-Already have the kitchen tablet on extension 203? Put the ESP beside it on
-the same number. Remove the ESP from **Physical phones** on its automatic
-account and save. On the Kitchen account, select **Physical phones > Add**,
-choose the ESP and save. The phone gets its new credentials from Home Assistant.
+Add **Kitchen ESP** to Home Assistant through ESPHome with one of our standard VoIP profiles. Open **Settings > Devices & services > VoIP Stack** and click the gear beside **Kitchen ESP**. The account is already there, the phone is linked under **Physical phones**, and it already has its password.
 
-<img src="docs/images/esp-phone-picker.png" width="420" alt="Choosing Kitchen ESP from Physical phones">
+<img src="docs/images/esp-first-account.png" width="396" alt="Kitchen ESP has its own generated SIP login, an empty Extension and the ESPHome phone already linked.">
 
-You can [assign the account to a person](docs/USER_GUIDE.md#assign-a-person-to-a-sip-account)
-even if they have no profile picture. Leave **Assigned person** empty for
-a shared room. The choice of Companion phones stays yours.
+You can call it by name straight away. Want to use the keypad? Give it a free **Extension** and choose **Submit**.
 
-<img src="docs/images/sip-account-assigned-person.png" width="394" alt="Raven's Kitchen account on extension 203 with Kitchen ESP attached">
+### 📞 Already have a kitchen phone?
+
+Say your tablet already rings on **Kitchen (203)**. Put the ESP on that number too. Whoever answers first gets the call. Everyone else can get back to ignoring it.
+
+<img src="docs/images/sip-account-clients.png" width="510" alt="One Kitchen account on extension 203 can ring an ESPHome phone, a SIP desk phone, a softphone, a dashboard card and Companion Phone.">
+
+Choose **Kitchen** on the dashboard card. For a SIP desk phone or a softphone
+such as Zoiper, use Kitchen's SIP credentials. For the [compatible Android app](docs/USER_GUIDE.md#android-incoming-calls),
+select the handset under **Companion phones**.
+
+**Moving the ESP to 203?** Keep the device in ESPHome. In VoIP Stack, open the automatic account, click the bin beside the ESP under **Physical phones**, then **Submit**. This keeps the old account and its messages.
+
+If you no longer need the automatic account, you can delete it instead. Use **⋮ > Delete** beside the **SIP account** gear. This removes its voicemail and recordings and disconnects its other clients.
+
+<img src="docs/images/esp-account-delete.png" width="386" alt="Delete in the Kitchen ESP SIP account menu removes the whole account.">
+
+Open **Kitchen > Physical phones > Add**. Select **Kitchen ESP (ESPHome)**, then choose **Add** and **Submit**. VoIP Stack sends the new credentials to the phone.
+
+<img src="docs/images/esp-phone-picker.png" width="386" alt="Choosing Kitchen ESP in the physical phone picker.">
+
+### 📱 Two numbers on the same handset
+
+Want the kitchen phone to take **Office (204)** calls too? Leave Kitchen linked. Repeat **Physical phones > Add** on Office. You can also keep the automatic account and add a second one this way.
+
+The **ESPHome device page** now shows a sensor for every configured line. You can see which account is registered even on a phone without a display.
+
+<img src="docs/images/esp-line-sensors.png" width="386" alt="The Kitchen ESP device page shows both Kitchen and Office registered.">
+
+On the ESP, open **Options > SIP accounts** and tap **Set as default**. The blue row shows which line you call from. The phone remembers the accounts and your choice after a restart.
+
+<img src="docs/images/esp-sip-accounts.png" width="300" alt="Both lines are connected. Office is selected for outgoing calls.">
+
+Update both VoIP Stack and the ESP firmware for automatic multiline setup. The default firmware fits two accounts, including manual ones. [Set up your first ESP](docs/USER_GUIDE.md#add-an-esphome-phone) or [configure up to four lines](docs/ESP_REGISTRATION.md#choose-a-sip-account).
+
+**Assigned person** is optional. [Choose a person](docs/USER_GUIDE.md#assign-a-person-to-a-sip-account) for the account if you want their name or picture associated with it. You decide separately which [Companion phones](docs/USER_GUIDE.md#android-incoming-calls) ring.
 
 ### More changes
 
@@ -55,6 +84,9 @@ a shared room. The choice of Companion phones stays yours.
 
 ### Fixes and credits
 
+- If the phone starts before Wi-Fi has an address, it checks again every
+  second for a local IP. Previously the first SIP registration could wait
+  another 30 seconds. The retry rules for PBX errors stay the same.
 - A speaker that starts playing music just as you dial keeps playing unless
   it supports native announcements.
 - Disabling a SIP account pauses its managed ESPHome line. If you change

@@ -1,25 +1,22 @@
 # One account, SIP phones and Home Assistant cards
 
-A SIP account is the callable identity: extension, name, DND, routing rules,
-mailbox, queue memberships and current calls. Physical phones and Home Assistant
-cards are clients of that account. A second card or another registered handset
-does not create another extension or queue agent.
+Dial **203** and every available phone on **Kitchen** rings. Answer on
+the tablet and the other phones fall silent. They share the same number,
+voicemail, forwarding rules and Do Not Disturb setting.
 
-**An HA SIP account card, an ESP, Zoiper and a desk phone can share one account
-and extension.** Incoming calls ring all available clients. The first client to
-answer takes the call; the others stop ringing.
+<img src="images/sip-account-clients.png" width="510" alt="Kitchen 203 is one SIP account shared by an ESPHome phone, a SIP desk phone, a laptop softphone, a dashboard card and Companion Phone on Android.">
 
-Open **Settings > Devices & services > VoIP Stack** and the configuration gear
-for that **SIP account** to find its SIP username and password. Use the same
-credentials and HA SIP server address on another SIP phone. If you already have
-an enrolled ESP, you can reuse its existing account this way. For an HA card,
-choose **SIP account** mode and select the account; the card uses your HA login.
-The same procedure works for an account first created for a card or a desk phone.
+Open **Settings > Devices & services > VoIP Stack** and choose the gear
+beside **Kitchen**. For a SIP desk phone or a softphone such as Zoiper, use
+the SIP username and password here, together with the server address and
+SIP port. On a dashboard card, select Kitchen in **SIP account** mode.
+For the Android app, see [Companion Phone](USER_GUIDE.md#android-incoming-calls).
 
-Each registered SIP client keeps its own Contact. Managed ESPHome phones receive
-their SIP credentials automatically; their ESP mirror controls the physical
-phone's microphone and speaker. An ESP can also register additional lines with
-other accounts or compatible PBXs. See [ESP registration](ESP_REGISTRATION.md).
+An [ESPHome phone](USER_GUIDE.md#add-an-esphome-phone) starts with its own
+account. You can [move the ESP to Kitchen](USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account)
+or [keep both accounts](USER_GUIDE.md#keep-two-sip-accounts-on-the-same-esp).
+The handset uses its own microphone and speaker even when you control it
+from an **ESP mirror** card.
 
 The account device and the physical phone device have different purposes:
 
