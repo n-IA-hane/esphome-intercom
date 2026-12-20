@@ -223,7 +223,10 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                     or device.config_entry_id != receipt.get("origin_entry_id")):
                 errors["base"] = "managed_esphome_missing"
             else:
-                receipts.pop(device_id)
+                if receipt.get("release_mac"):
+                    receipts[device_id] = {**receipt, "reenroll": True}
+                else:
+                    receipts.pop(device_id)
                 result = self.async_update_and_abort(entry,
                     data_updates={CONF_ESPHOME_ENROLLMENTS: receipts}, reason="reconfigure_successful")
                 runtime = getattr(entry, "runtime_data", None)

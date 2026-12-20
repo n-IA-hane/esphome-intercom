@@ -21,6 +21,7 @@ from .managed_phones import (
     MANAGED_ACTIONS,
     ManagedPhone,
     managed_account_subentries,
+    managed_enrollment,
     managed_records,
     without_managed_hardware,
 )
@@ -136,9 +137,9 @@ def prepare_esp_binding(
             managed_esphome=True, managed_exclusive=False, username_source="user",
             active=bool(data.get("enabled", True)))
         # Require a valid native account before writing the association.
-        ManagedPhone(device_id=device.id, origin_entry_id=origin.entry_id, mac=mac,
+        phone = ManagedPhone(device_id=device.id, origin_entry_id=origin.entry_id, mac=mac,
             username=data["username"], password=data["password"], endpoint_id=identity)
-        receipts[device.id] = {"origin_entry_id": origin.entry_id, "endpoint_id": identity, "select_ha": True}
+        receipts[device.id] = managed_enrollment(phone, receipt)
     updated = without_managed_hardware(data)
     data.clear()
     data.update(updated, **hardware)

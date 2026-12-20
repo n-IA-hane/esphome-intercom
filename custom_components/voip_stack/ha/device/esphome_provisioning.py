@@ -386,27 +386,27 @@ class EspHomeProvisioner:
             async_ensure_endpoint_device(self.hass, self.entry, detached, self.runtime.endpoints)
         self._delivered.pop(phone.device_id, None)
 
-    async def _reset_released_line(self, device_id, origin, receipt):
+    async def _reset_released_line(self, device_id, origin, mac) -> bool:
         """Clear just the HA slot, once, on the same handset, even if it was offline."""
         native = runtime_for_entry(origin)
         device = dr.async_get(self.hass).async_get(device_id)
-        mac = receipt.get("release_mac")
-        if (not mac or not connected(native) or device is None or device.config_entry_id != origin.entry_id
+        if (not connected(native) or device is None or device.disabled_by or origin.disabled_by
+                or device.config_entry_id != origin.entry_id
                 or not any(kind == dr.CONNECTION_NETWORK_MAC and normalize_mac(value) == mac
                            for kind, value in device.connections)
                 or managed_phone_mode(self.hass, origin, device_id, mac) is not True):
-            return
+            return False
         session = ProvisioningActions.capture(native)
         reset = session.by_name().get("reset_account")
         if reset is None or not session.current(origin):
-            return
+            return False
         try:
             await session.execute(reset, {"account_id": MANAGED_ACCOUNT_ID})
         except Exception as error:
             _LOGGER.warning("ESPHome line reset incomplete for %s (%s)", device_id, type(error).__name__)
-        else:
-            if session.current(origin):
-                receipt.pop("release_mac", None)
+            return False
+        return (session.current(origin) and dr.async_get(self.hass).async_get(device_id) is device
+                and managed_phone_mode(self.hass, origin, device_id, mac) is True)
 
     def _current(self, phone, actions, revision):
         origin = self.hass.config_entries.async_get_entry(phone.origin_entry_id)
@@ -537,11 +537,7 @@ class EspHomeProvisioner:
                             macs = [normalize_mac(value) for kind, value in device.connections
                                     if kind == dr.CONNECTION_NETWORK_MAC]
                             if len(macs) == 1:
-                                released["release_mac"] = macs[0]
-                        if released.get("release_mac"):
-                            await self._reset_released_line(device_id, origin, released)
-                            if not self._owned() or revision != self._revision:
-                                return
+                                released.setdefault("release_mac", macs[0])
                         receipts[device_id] = released
                 elif phone is not None:
                     self._sync_account_device(phone, rows[device_id])
@@ -554,6 +550,25 @@ class EspHomeProvisioner:
                         save_managed_account(self.hass, self.entry, records[device_id], row=rows[device_id])
                         self._delivered.pop(device_id, None)
                         changed = True
+                # The previous account may have been detached while offline
+                # and a new one assigned before this device reconnected.
+                pending = receipts.get(device_id)
+                if pending and (mac := pending.get("release_mac")):
+                    if "endpoint_id" in pending and (phone is None or phone.mac != mac
+                            or phone.origin_entry_id != origin_id or phone.endpoint_id != pending["endpoint_id"]):
+                        continue
+                    if not self._owned() or revision != self._revision:
+                        return
+                    cleared = await self._reset_released_line(device_id, origin, mac)
+                    if not self._owned() or revision != self._revision:
+                        return
+                    if cleared:
+                        if pending.get("reenroll"):
+                            receipts.pop(device_id)
+                        else:
+                            confirmed = dict(pending)
+                            confirmed.pop("release_mac")
+                            receipts[device_id] = confirmed
             if receipts != saved_receipts:
                 self.hass.config_entries.async_update_entry(self.entry,
                     data={**self.entry.data, CONF_ESPHOME_ENROLLMENTS: receipts})
@@ -580,7 +595,7 @@ class EspHomeProvisioner:
                 if not connected(native):
                     continue
                 for device in dr.async_entries_for_config_entry(devices, origin.entry_id):
-                    if self.is_removed(origin.entry_id, device.id):
+                    if self.is_removed(origin.entry_id, device.id) or receipts.get(device.id, {}).get("release_mac"):
                         continue
                     if device.id in pending_legacy and device.id not in rows:
                         continue
@@ -677,7 +692,7 @@ class EspHomeProvisioner:
             for phone in records.values():
                 origin = self.hass.config_entries.async_get_entry(phone.origin_entry_id)
                 native = runtime_for_entry(origin)
-                if phone.active and native is not None:
+                if phone.active and native is not None and not receipts.get(phone.device_id, {}).get("release_mac"):
                     await self._deliver_directory_refresh(phone, native)
 
     def _active_line_actions(self, phone, host, port, receipt):

@@ -138,6 +138,17 @@ def managed_records(entry, *, subentries=None) -> dict[str, ManagedPhone]:
     return records
 
 
+def managed_enrollment(phone: ManagedPhone, previous: Mapping | None) -> dict[str, object]:
+    """Keep an unfinished reset with its original handset across account changes."""
+    receipt: dict[str, object] = {"origin_entry_id": phone.origin_entry_id, "endpoint_id": phone.endpoint_id}
+    if previous and previous.get("origin_entry_id") == phone.origin_entry_id:
+        if "endpoint_id" not in previous or previous.get("select_ha"):
+            receipt["select_ha"] = True
+        if mac := previous.get("release_mac"):
+            receipt["release_mac"] = mac
+    return receipt
+
+
 def save_managed_account(hass, entry, phone, *, username_source=None, row=_UNSET):
     """The subentry owns the credential. Its native unique ID owns the endpoint ID."""
     from types import MappingProxyType
@@ -176,11 +187,7 @@ def save_managed_account(hass, entry, phone, *, username_source=None, row=_UNSET
     # HA permits deletion while this integration is unloaded. Keep enough history
     # to distinguish that choice from first discovery and purge the original endpoint.
     receipts = entry.data.get(CONF_ESPHOME_ENROLLMENTS, {})
-    receipt = {"origin_entry_id": phone.origin_entry_id, "endpoint_id": phone.endpoint_id}
-    old = receipts.get(phone.device_id)
-    if old and old.get("origin_entry_id") == phone.origin_entry_id and (
-            "endpoint_id" not in old or old.get("select_ha")):
-        receipt["select_ha"] = True
+    receipt = managed_enrollment(phone, receipts.get(phone.device_id))
     if receipts.get(phone.device_id) != receipt:
         hass.config_entries.async_update_entry(entry, data={**entry.data,
             CONF_ESPHOME_ENROLLMENTS: {**receipts, phone.device_id: receipt}})
