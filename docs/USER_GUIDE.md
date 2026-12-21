@@ -67,7 +67,7 @@ use your existing Home Assistant connection.
 
 ### Add more accounts
 
-In VoIP Stack settings choose **Add SIP account**. Create **Office** with
+In VoIP Stack settings choose **+ SIP account**. Create **Office** with
 extension **102** and save. Keep the generated SIP password for registering
 a handset. A dashboard uses your HA login.
 
@@ -263,26 +263,31 @@ before relying on it away from home.
 
 ### Add an ESPHome phone
 
-1. [Install VoIP Stack](#install-home-assistant-voip-stack) and choose a
-   [firmware profile for your board](../yamls/README.md#how-to-use).
-   The standard VoIP profiles include automatic registration.
-2. Give the ESP a unique name, such as **Kitchen ESP**, set up its network
-   and install the firmware. Add it to Home Assistant through **ESPHome**.
-3. Go to **Settings > Devices & services > VoIP Stack**. Search for
-   **Kitchen ESP**. Under **Hubs**, open the gear beside its **SIP account**.
+When you add an ESP to Home Assistant through **ESPHome**, VoIP Stack
+automatically creates a SIP account, links the phone and sends it the login.
+This works with our [standard VoIP profiles](../yamls/README.md#how-to-use).
+
+**The ESP is the physical phone. The SIP account is the line.** The line has
+its own name, optional extension, voicemail and call rules. You can keep the
+automatic account, use an existing line or create a new one with a different
+name. One ESP can answer calls to more than one line.
+
+After you [install VoIP Stack](#install-home-assistant-voip-stack) and add
+the ESP, open **Settings > Devices & services > VoIP Stack**. Search for
+the device name. Under **Hubs**, choose the gear beside its **SIP account**.
 
 <img src="images/esp-account-search.png" width="408" alt="Search results for Kitchen ESP. The gear on the upper SIP account row opens the account editor.">
 
-VoIP Stack has already created **Kitchen ESP**, generated its SIP credentials
-and sent them to the phone. Look under **Physical phones**. The row
-**Kitchen ESP (ESPHome)** is the link between this account and your hardware.
+In the example, **Account name** and the handset under **Physical phones**
+both say **Kitchen ESP**. The names can be different. You can call the
+account by name in the directory. To dial it with a keypad, enter a number
+you haven't assigned yet under **Extension** and select **Submit**.
 
 <img src="images/esp-first-account.png" width="400" alt="The automatic Kitchen ESP account has a blank Extension, a generated SIP login and Kitchen ESP linked under Physical phones.">
 
-**Ready to try it?** Call **Kitchen ESP** from another account using the
-directory. To dial it with a keypad, enter an unused number in **Extension**
-and choose **Submit**. The field starts empty. If you already have an account
-for the kitchen, you can [use that one instead](#move-an-esphome-phone-to-another-sip-account).
+If this is the only line you need, you're done. To use another line, decide
+whether to [move the phone](#move-an-esphome-phone-to-another-sip-account)
+or [keep both accounts](#keep-two-sip-accounts-on-the-same-esp).
 
 <details>
 <summary>Control the ESP from a dashboard</summary>
@@ -297,14 +302,12 @@ use **SIP account** mode and select the same account.
 
 #### Move an ESPHome phone to another SIP account
 
-Suppose your tablet already answers **Kitchen (203)**. You want the ESP to
-ring on 203 too. **Keep the device in ESPHome.** Make the following changes
-in **VoIP Stack** while the phone is idle.
-
-**First, release the phone from Kitchen ESP.** Choose one of these two options.
+Keep the device in **ESPHome**. While the phone is idle, open **Settings >
+Devices & services > VoIP Stack**. If the ESP should stop answering its
+original line, choose what to do with that account first.
 
 * **Keep the old account.** Open its gear, find **Physical phones**, click
-  the bin beside **Kitchen ESP (ESPHome)**, then choose **Submit**.
+  the bin beside the ESP, then choose **Submit**.
   Its other phones, voicemail and settings stay in place.
 
   <img src="images/esp-phone-linked.png" width="386" alt="The bin beside Kitchen ESP in Physical phones unlinks only that handset.">
@@ -316,17 +319,25 @@ in **VoIP Stack** while the phone is idle.
 
   <img src="images/esp-account-delete.png" width="386" alt="The upper three-dot menu beside the account gear contains Delete for the Kitchen ESP SIP account.">
 
-**Then choose the destination.** Open the gear on **Kitchen** or create a
-**SIP account** with the name and extension you want. Under **Physical phones**,
-choose **Add**, select **Kitchen ESP (ESPHome)**, choose **Add** in the dialog,
-then **Submit** in the account editor.
+**Choose the line the ESP should answer.**
+
+* **Existing account.** Open the gear beside the SIP account you want.
+  If a tablet or desk phone already answers that line, keep it connected.
+* **New account.** Select **+ SIP account** at the top of the integration
+  page. Enter the **Account name** and optionally an **Extension**. This
+  lets you give the line a different name without renaming the ESP.
+
+<img src="images/esp-account-actions.png" width="600" alt="The SIP account button with a plus sign is next to Add hub on the VoIP Stack integration page">
+
+In either account editor, choose **Physical phones > Add**, select the ESP
+and choose **Add** in the dialog. Select **Submit** to save the account.
 
 <img src="images/esp-phone-picker.png" width="386" alt="Kitchen ESP selected in the physical phone picker. Choose Add, then submit the account.">
 
-The phone gets the new credentials automatically. On its **ESPHome** device
-page, look for **SIP line Kitchen (HA)** under **Sensors**. Once it shows
-**Registered**, dial **203** from another account. The ESP and the tablet
-should ring together. Answer either one.
+VoIP Stack sends the credentials to the phone. On the **ESPHome** device
+page, look under **Sensors** for the new line. Once it shows **Registered**,
+call the account from another phone. Any other phones sharing that account
+can answer the call too.
 
 <img src="images/esp-one-sensor.png" width="386" alt="The Kitchen ESP hardware page shows a single registered line named Kitchen.">
 
@@ -344,13 +355,13 @@ The new account starts with a new password and an empty mailbox.
 
 #### Keep two SIP accounts on the same ESP
 
-Want **Kitchen (203)** and **Office (204)** to ring on this handset?
-Keep Kitchen linked. Open **Office > Physical phones > Add**, select the
-same ESP, choose **Add**, then **Submit**. This also works if you kept
-the original automatic account.
+Leave the first account linked. Open the other SIP account or select
+**+ SIP account** to create one. Choose **Physical phones > Add**, select
+the same ESP, choose **Add**, then **Submit**. You can keep the automatic
+account as one of the lines.
 
-Open the ESPHome device page. **Sensors** now lists each configured line.
-If Office loses its registration, you can still receive a call on Kitchen.
+Open the ESPHome device page. **Sensors** lists each configured line.
+In the screenshot, calls to either **Kitchen** or **Office** ring this ESP.
 
 <img src="images/esp-line-sensors.png" width="386" alt="Kitchen ESP has separate registered SIP lines for Kitchen and Office.">
 
@@ -435,6 +446,8 @@ Open **Contacts** in the Home Assistant sidebar as an administrator to see
 the whole phonebook. Search by name, extension, number or category. Use the
 type filter to see only SIP accounts, queues, media players or another kind
 of destination. **Edit in VoIP Stack** takes you to the owner's settings.
+
+<img src="images/contacts-overview.png" width="570" alt="The Contacts panel lists a speaker, an automation, a queue, a ring group, Assist and a SIP account">
 
 The ESP summary counts internal destinations separately. If you have 12
 internal destinations and 8 reserved slots, you can still add 44 shared

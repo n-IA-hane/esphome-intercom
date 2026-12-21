@@ -87,13 +87,15 @@ hands-free. Hang up and the music resumes.
   Micro Wake Word, music, spoken announcements, timers and optional Sendspin.
   Choose **VoIP-only** for a dedicated phone.
 
-[Add the phone through ESPHome](docs/USER_GUIDE.md#add-an-esphome-phone).
-VoIP Stack creates a SIP account with the phone already linked under
-**Physical phones**. Call it by name or give it an extension.
+When you [add the phone through ESPHome](docs/USER_GUIDE.md#add-an-esphome-phone)
+with a standard VoIP profile, VoIP Stack automatically creates a SIP account
+and links the ESP under **Physical phones**. You can call it by name right away.
 
-Already have a Kitchen account? You can [move the ESP to Kitchen](docs/USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account)
-or [keep both numbers](docs/USER_GUIDE.md#keep-two-sip-accounts-on-the-same-esp).
-Open **Kitchen > Physical phones > Add**, select the ESP and save.
+Want the ESP to answer another number? In **Settings > Devices & services >
+VoIP Stack**, open an existing SIP account or choose **+ SIP account** to
+create one with a different name. Under **Physical phones > Add**, select
+your ESP and save. You can [move the phone](docs/USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account)
+or [keep both lines](docs/USER_GUIDE.md#keep-two-sip-accounts-on-the-same-esp).
 
 <img src="docs/images/esp-phone-picker.png" width="420" alt="Selecting Kitchen ESP in the SIP account editor">
 
@@ -585,7 +587,7 @@ to create a second calling identity and add its card:
 | Release | Create the second phone or account | Configure each **VoIP Stack** card |
 | --- | --- | --- |
 | Previous **2026.11.0** | **Add phone**, keep **Phone type** at `browser`, then complete **Home Assistant softphone**. | Choose **Home Assistant softphone** mode, then select the phone by name in **Home Assistant phone**. |
-| **2026.12** | **Add SIP account** | Choose **SIP account** mode, then select the account's Device in **SIP account**. **VoIP Dashboard** uses **Calling phone** instead. |
+| **2026.12** | **+ SIP account** | Choose **SIP account** mode, then select the account's Device in **SIP account**. **VoIP Dashboard** uses **Calling phone** instead. |
 
 For your first call, open **Office (102)** on your computer and **Kitchen (101)**
 in the Companion app on your phone. Allow microphone access on both. Call

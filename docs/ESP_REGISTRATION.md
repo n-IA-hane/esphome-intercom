@@ -24,19 +24,21 @@ when included in the firmware.
 
 ### Choose a SIP account
 
-Your kitchen phone can ring for **Kitchen** and **Office**. Choose the line
-you want to call from on the phone itself. Both extensions remain reachable
-when the phone is idle. The handset handles one conversation at a time.
+The ESP is a **physical phone**. The SIP account determines the name,
+extension and voicemail people reach. The automatically created account
+is one choice. You can use any compatible account on the same handset.
 
-1. In **Settings > Devices & services > VoIP Stack**, open **Office** or
-   create a SIP account.
-2. Choose **Physical phones > Add**, select **Kitchen ESP (ESPHome)**,
-   then choose **Add** and **Submit**. Keep the existing Kitchen assignment.
-3. Check both registrations on the phone or on its ESPHome device page.
-   Call each extension from another phone to check where it rings.
+1. To **move** the ESP, [unlink it from its current account](USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account)
+   first. To **keep both lines**, leave it linked.
+2. In **Settings > Devices & services > VoIP Stack**, select the gear beside
+   an existing SIP account or **+ SIP account** to create a line with a new name.
+3. In the account editor, choose **Physical phones > Add**, select the ESP,
+   choose **Add**, then **Submit**. Repeat for each additional account.
+4. On the ESPHome device page, check that each line shows **Registered**.
+   Call each extension from another phone. On displays, **Options > SIP accounts**
+   lets you set the default outgoing line.
 
-To **move** the ESP, [remove its row from the old account](USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account)
-before adding it to the new one. Removing one line preserves the others.
+The handset handles one conversation at a time. Removing one line preserves the others.
 An offline handset receives the change when it reconnects. Disabling a SIP
 account affects every client sharing it.
 
@@ -52,7 +54,7 @@ voip_stack:
 ```
 
 If the phone is missing from the picker, check that it is connected and has
-a free line. Update both the integration and the phone firmware for automatic
+an unused line. Update both the integration and the phone firmware for automatic
 multiline setup. Older phones can keep their existing assignment. Firmware
 that supports reassignment also lets you move the original line.
 

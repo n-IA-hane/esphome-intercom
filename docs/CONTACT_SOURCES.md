@@ -5,6 +5,12 @@ for an extension to see who answers it. You can find a SIP account, an
 automation, Assist, a group, a queue or a kitchen speaker in the same list
 as your saved contacts. Existing identifiers and automations stay in place.
 
+Select **Internal destinations** to focus on the PBX. The labels show
+which numbers ring several phones at once (**All desks**), put callers
+in a queue (**Appointments**) or reach one account (**Atrium**).
+
+<img src="images/contacts-overview.png" width="570" alt="Six of the twelve destinations in Contacts with their types, dial addresses and edit links">
+
 For example, enter `613` to find the kitchen speaker. Select **Edit in VoIP
 Stack** to open the integration page filtered to that destination. Use the
 gear beside the matching row to edit it. Assist uses the integration settings.
@@ -305,6 +311,13 @@ must already exist in Home Assistant. For an automation, include its internal
 fallback destination in the export and configure that destination first on
 the receiving system. The contact keeps its timeout. Create or relink the
 Home Assistant automation separately.
+
+For example, the file below contains the kitchen speaker and a welcome
+menu. Both are missing. Choose **Add call destination** beside the speaker
+to restore extension **613** without changing the menu. Add **Welcome**
+separately when you are ready to connect the automation.
+
+<img src="images/contacts-restore.png" width="680" alt="Two missing JSON destinations can be added separately, a media player on 613 and an automation with a 30 second timeout">
 
 The panel JSON file has its own format. The administrator action
 [`export_phonebook`](SERVICES.md#voip_stackexport_phonebook) returns a different
