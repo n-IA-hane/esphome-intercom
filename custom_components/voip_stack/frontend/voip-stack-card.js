@@ -743,9 +743,9 @@ class VoipStackCard extends HTMLElement {
     }
   }
 
-  async answerPhoneCall({ video = false } = {}) {
+  async answerPhoneCall({ video = false } = {}, selected = null) {
     this.focusPhoneView();
-    await this._answer({ sendVideo: !!video });
+    await this._answer({ sendVideo: !!video }, selected);
     if (this._errorMsg) throw new Error(this._errorMsg);
   }
 
@@ -757,19 +757,15 @@ class VoipStackCard extends HTMLElement {
     this.config = normalised.config;
     const newSelector = this.config?.entity_id || this.config?.device_id || "";
     const newMode = this.config?.mode || this.config?.card_mode || "esp_mirror";
+    const selectedAccount = this._dashboardEmbedded && newMode === "sip_account" &&
+      oldSelector === newSelector && newSelector && this._accountSnapshot?.endpoint_id
+      ? voipStackEngine.accountStateFor({device_id: newSelector})?.endpoint_id : "";
+    const accountChanged = selectedAccount && selectedAccount !== this._accountSnapshot.endpoint_id;
     if (newMode === "phonebook") {
       this._unsubDestinationStates?.();
       this._unsubDestinationStates = null;
     }
-    if (oldMode === "sip_account" && newMode !== "sip_account") {
-      if (this._unsubAccountState) {
-        this._unsubAccountState();
-        this._unsubAccountState = null;
-      }
-      voipStackEngine.releaseVideoCanvas(this);
-      voipStackEngine.releaseAccountController(this, oldRuntimeKey);
-    }
-    if (oldSelector !== newSelector || oldMode !== newMode) {
+    if (oldSelector !== newSelector || oldMode !== newMode || accountChanged) {
       // Retire only this view's old intentions. The document runtime owns
       // accepted commands and media independently of the mounted selector.
       this._provisionalPreferences.clear();
@@ -783,13 +779,22 @@ class VoipStackCard extends HTMLElement {
         this._unsubAccountState();
         this._unsubAccountState = null;
       }
-      voipStackEngine.releaseAccountController(this, oldRuntimeKey);
       this._resetDeviceBindings();
       this._accountStateLoaded = false;
       this._accountSnapshot = null;
       this._forgetMailboxContent();
       this._mailboxPlaybackScope = null;
       this._activeSessionDeviceId = null;
+      this._dashboardPresentationKey = "";
+      this._els?.keypadInput?.blur();
+      // Releasing the controller synchronously notifies mounted views. A
+      // reentrant subscription must only see the new device's identity.
+      if (oldMode === "sip_account" && newMode !== "sip_account") {
+        voipStackEngine.releaseVideoCanvas(this);
+        voipStackEngine.releaseAccountController(this, oldRuntimeKey);
+      } else if (oldSelector !== newSelector || accountChanged) {
+        voipStackEngine.releaseAccountController(this, oldRuntimeKey);
+      }
     }
     if (this._isPhonebookMode()) {
       this._render();
@@ -830,6 +835,11 @@ class VoipStackCard extends HTMLElement {
   set hass(hass) {
     const oldHass = this._hass;
     const languageChanged = String(oldHass?.language || "") !== String(hass?.language || "");
+    const keypad = languageChanged && this._els?.keypadInput;
+    const editing = keypad && this.shadowRoot.activeElement === keypad ? {
+      generation: this._lifecycleGeneration, endpoint: this._getAccountEndpointId(),
+      selection: [keypad.selectionStart, keypad.selectionEnd, keypad.selectionDirection],
+    } : null;
     this._hass = hass;
     this._sharedEntityIds.update(hass, () => {
       this._loadSharedRoster();
@@ -869,7 +879,7 @@ class VoipStackCard extends HTMLElement {
 
     // Re-render when ESP state or destination changes
     if (hass) {
-      let needsRender = languageChanged && this._mailboxOpen;
+      let needsRender = languageChanged;
       let newEspState = null;
       let espStateChanged = false;
       let lastReasonChanged = false;
@@ -985,6 +995,13 @@ class VoipStackCard extends HTMLElement {
 
       if (needsRender) {
         this._render();
+        const input = this._els?.keypadInput;
+        if (editing && editing.generation === this._lifecycleGeneration &&
+            editing.endpoint === this._getAccountEndpointId() && input &&
+            !input.hidden && !this._els.keypadPanel.hidden && !this._settingsOpen) {
+          input.focus({preventScroll: true});
+          input.setSelectionRange(...editing.selection);
+        }
       }
     }
     return true;
@@ -2386,17 +2403,21 @@ class VoipStackCard extends HTMLElement {
   }
 
   _renderPhonebook() {
-    if (this._skeletonMode !== "phonebook") {
+    // A language change invalidates the phone controls. The phonebook can
+    // translate its own rows without losing the reader's scroll and focus.
+    if (this._phonebookView?.parentNode !== this.shadowRoot) {
       this.shadowRoot.replaceChildren();
       const view = document.createElement("voip-stack-phonebook-view");
       this.shadowRoot.appendChild(view);
       this._phonebookView = view;
-      this._skeletonMode = "phonebook";
+      this._phonebookConfigKey = null;
     }
+    this._skeletonMode = "phonebook";
+    const title = this.config?.title ?? this.config?.name;
     const phonebookConfig = {
       ...(this.config?.entity ? { entity: this.config.entity } : {}),
-      title: String(this.config?.title || this.config?.name || "").trim(),
-      empty_text: this.config?.empty_text || "No contacts available.",
+      ...(title != null ? { title: String(title).trim() } : {}),
+      empty_text: this.config?.empty_text,
       show_disabled: !!this.config?.show_disabled,
     };
     const configKey = JSON.stringify(phonebookConfig);
@@ -3004,13 +3025,18 @@ class VoipStackCard extends HTMLElement {
     }
   }
 
-  async _answer(options = {}) {
+  async _answer(options = {}, selected = null) {
     if (this._starting || this._stopping) return;
     const accountMode = this._isSipAccountMode();
-    const requestedSnapshot = this._accountSnapshot;
+    // The operator may have selected a particular row in a multi-call view.
+    // Keep that occurrence through the engine's live check and media setup.
+    const requestedSnapshot = selected ?? this._accountSnapshot;
     const requestedCallId = String(options.callId || requestedSnapshot?.call_id || "");
     const endpointId = this._getAccountEndpointId();
     const deviceId = this._getConfigDeviceId();
+    if (selected && (!accountMode || selected.endpoint_id !== endpointId || selected.device_id !== deviceId)) {
+      throw new Error("This incoming call is no longer ringing.");
+    }
     const lifecycle = this._lifecycleGeneration;
     const operationId = ++this._callOperationId;
     this._starting = true;
@@ -3033,6 +3059,7 @@ class VoipStackCard extends HTMLElement {
       }
       return result;
     } catch (error) {
+      if (selected) throw error;
       if (lifecycle === this._lifecycleGeneration && operationId === this._callOperationId &&
           this._sessionCallId() === requestedCallId) {
         this._showError(error.message || String(error));

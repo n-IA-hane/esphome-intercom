@@ -5,11 +5,14 @@
 
 /** Pure projections for the operator dashboard. Call state stays in HA. */
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
-const { phoneCallPresentation, publicDialTarget, publicDisplayName } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
+const { phoneCallPresentation, publicDialTarget, publicDisplayName, publicDisplayAddress } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
 
 const ACTIVE_STATES = new Set(["ringing", "calling", "connecting", "answering", "in_call", "held", "terminating"]);
 const INTERNAL_KINDS = new Set(["browser", "sip_account", "esphome", "sip_account"]);
-const SERVICE_TYPES = new Set(["Automation", "Assist pipeline", "Ring group", "Conference group"]);
+const SERVICE_TYPES = new Map([
+  ["automation", "Automation"], ["assist_pipeline", "Assist pipeline"], ["media", "Media player"],
+  ["queue", "Call queue"], ["paging", "Paging group"], ["ring", "Ring group"], ["conference", "Conference group"],
+]);
 
 export function normaliseDashboardConfig(value = {}) {
   if (value.device_id != null && typeof value.device_id !== "string") {
@@ -57,9 +60,15 @@ export function dashboardSections(phones, roster, ownerId) {
   }
   const selected = phoneForDevice(phones, ownerId);
   const internals = [...phones.values()].map((phone) => {
-    const entry = rosterByIdentity.get(phone.endpoint_id) || rosterByIdentity.get(phone.account_device_id) || rosterByIdentity.get(phone.device_id);
-    return { ...phone, id: entry?.id || "", name: publicDisplayName(phone) || publicDisplayName(entry), icon: phone.icon || entry?.icon,
-      metadata: { ...entry?.metadata, ...phone.metadata },
+    const match = rosterByIdentity.get(phone.endpoint_id) || rosterByIdentity.get(phone.account_device_id) || rosterByIdentity.get(phone.device_id);
+    const endpoint = match?.metadata?.endpoint_id || match?.endpoint_id;
+    const entry = !endpoint || endpoint === phone.endpoint_id ? match : null;
+    // The independently refreshed roster may be missing or still name the
+    // previous account on this hardware. The monitor owns the current login.
+    const username = phone.account_username || phone.username || entry?.account_username || entry?.username;
+    const name = publicDisplayAddress(publicDisplayName(phone) || publicDisplayName(entry) || username);
+    return { ...phone, id: entry?.id || "", username, name, icon: phone.icon || entry?.icon,
+      metadata: { ...entry?.metadata, ...phone.metadata, ...(phone.kind && {endpoint_kind: phone.kind}) },
       tile_key: `endpoint:${phone.endpoint_id}`, owner: !!selected && phone.endpoint_id === selected.endpoint_id };
   });
   const owner = internals.find((phone) => phone.owner) || null;
@@ -77,9 +86,23 @@ export function dashboardSections(phones, roster, ownerId) {
   }).map((entry) => ({
     ...entry,
     tile_key: `contact:${entry.id || publicDialTarget(entry)}`,
-    name: publicDisplayName(entry),
+    name: publicDisplayAddress(publicDisplayName(entry)),
     kind: "contact", state: "unknown", availability: "unknown", calls: [],
   }));
+  const rows = [...internals, ...contacts];
+  const names = new Map();
+  for (const row of rows) {
+    const name = row.name.toLowerCase();
+    names.set(name, (names.get(name) || 0) + 1);
+  }
+  for (const row of rows) {
+    row.duplicate_name = names.get(row.name.toLowerCase()) > 1;
+    row.display_address = publicDisplayAddress(row.extension || row.number);
+    if (row.duplicate_name && !row.display_address) {
+      const address = publicDisplayAddress(publicDialTarget(row));
+      if (address !== row.name) row.display_address = address;
+    }
+  }
   const sort = (a, b) => String(a.name || "").localeCompare(String(b.name || ""), undefined, { sensitivity: "base", numeric: true });
   const extensionSort = (a, b) => {
     const left = String(a.extension || ""); const right = String(b.extension || "");
@@ -90,12 +113,15 @@ export function dashboardSections(phones, roster, ownerId) {
   return { owner, internals: internals.filter((phone) => !phone.owner).sort(extensionSort), contacts: contacts.sort(sort) };
 }
 
-export function dashboardTypeFor(phone) {
+function serviceType(phone) {
   const meta = phone?.metadata || {};
-  if (meta.virtual_endpoint === "automation" || phone?.type === "automation") return "Automation";
-  if (meta.virtual_endpoint === "assist_pipeline") return "Assist pipeline";
-  if (meta.group_type === "conference") return "Conference group";
-  if (meta.group_type === "ring") return "Ring group";
+  return SERVICE_TYPES.get(meta.virtual_endpoint || meta.group_type || phone?.type);
+}
+
+export function dashboardTypeFor(phone) {
+  const service = serviceType(phone);
+  if (service) return service;
+  const meta = phone?.metadata || {};
   const kind = String(phone?.kind || meta.endpoint_kind || "").toLowerCase();
   if (["browser", "sip_account"].includes(kind)) return "SIP account";
   if (kind === "esphome") return "ESPHome phone";
@@ -111,6 +137,7 @@ export function dashboardIconFor(phone) {
     "SIP account": "mdi:phone-classic", "ESPHome phone": "mdi:deskphone",
     "SIP phone": "mdi:phone-classic", "Saved contact": "mdi:contacts",
     "Automation": "mdi:robot", "Assist pipeline": "mdi:account-voice",
+    "Media player": "mdi:speaker", "Call queue": "mdi:account-clock", "Paging group": "mdi:bullhorn",
     "Ring group": "mdi:phone-ring", "Conference group": "mdi:account-group",
   }[dashboardTypeFor(phone)];
 }
@@ -134,7 +161,7 @@ export function primaryDashboardCall(phone) {
 
 export function phonePresentation(phone, { contactTile = false } = {}) {
   let state = String(phone?.state || "unknown").toLowerCase();
-  const unknownLabel = SERVICE_TYPES.has(dashboardTypeFor(phone)) ? "" : "Unknown";
+  const unknownLabel = serviceType(phone) ? "" : "Unknown";
   const calls = distinctCalls(phone);
   const primary = primaryDashboardCall(phone);
   if (state === "ringing" && primary && phoneCallPresentation(primary).outgoing) state = "calling";

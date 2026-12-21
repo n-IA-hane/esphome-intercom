@@ -64,6 +64,17 @@ export function publicDisplayName(entry) {
   return String(entry?.name || "").trim() || publicDialTarget(entry);
 }
 
+// A SIP dial address can carry a password, parameters and headers. Only its
+// public user and host belong in a contact label. Keep the actual dial target intact.
+export function publicDisplayAddress(value) {
+  const text = String(value || "").trim();
+  if (!/^sips?:/i.test(text)) return text;
+  const uri = /^(sips?:)(?:([^@]*)@)?(\[[\da-f:.]+\]|[^\s:@<>]+)(:\d+)?$/i.exec(text.split(/[;?]/, 1)[0]);
+  if (!uri) return "";
+  const user = uri[2]?.split(/:|%3a/i, 1)[0];
+  return uri[1] + (user ? user + "@" : "") + uri[3] + (uri[4] || "");
+}
+
 export function targetFromRosterEntry(entry) {
   const metadata = entry?.metadata || {};
   const id = entry?.id || entry?.name;

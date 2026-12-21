@@ -521,7 +521,7 @@ def test_dashboard_real_embedded_phone_keeps_application_caller_outgoing(popup_p
     }""")
     page.wait_for_function("dashboard._phoneView?._accountSnapshot?.endpoint_id==='sip:tecnodata'&&dashboard._store.ready")
     page.evaluate("""() => {
-      push({state:'ringing',call_id:'application-source',direction:'outgoing',role:'caller',owner:'automation',
+      push({state:'ringing',call_id:'application-source',generation:1,direction:'outgoing',role:'caller',owner:'automation',
         caller:'Tecnodata',callee:'Annunci ufficio',peer_name:'Annunci ufficio',can_answer:false,auto_answer:true});
       pushOwner({state:'calling',calls:[{id:'application-source',state:'early',direction:'outgoing',
         peer_name:'Annunci ufficio',generation:1}]});
@@ -542,7 +542,7 @@ def test_dashboard_real_embedded_phone_keeps_application_caller_outgoing(popup_p
     assert page.evaluate("services") == []
     assert page.evaluate("__voipStackEngine._ringtoneRequests.size") == 0
     page.evaluate("""() => {
-      push({state:'ringing',call_id:'genuine-incoming',direction:'incoming',role:'callee',owner: 'browser_phone',
+      push({state:'ringing',call_id:'genuine-incoming',generation:2,direction:'incoming',role:'callee',owner: 'browser_phone',
         caller:'Customer',callee:'Tecnodata',peer_name:'Customer',can_answer:true,auto_answer:false});
       pushOwner({state:'ringing',calls:[{id:'genuine-incoming',state:'early',direction:'incoming',
         peer_name:'Customer',generation:2}]});
@@ -553,6 +553,7 @@ def test_dashboard_real_embedded_phone_keeps_application_caller_outgoing(popup_p
     dashboard.get_by_role("button", name="Answer", exact=True).click(force=True)
     page.wait_for_function("services.some(s=>s.service==='answer')")
     assert page.evaluate("services.map(s=>[s.service,s.data.call_id])") == [["answer", "genuine-incoming"]]
+    assert page.evaluate("services[0].data.expected_generation") == 2
     assert page.evaluate("prepares") == [True]
 
 

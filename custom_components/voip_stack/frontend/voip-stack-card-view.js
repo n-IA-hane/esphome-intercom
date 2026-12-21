@@ -10,7 +10,7 @@
  * The style blocks contain no user-controlled data.
  */
 
-function installWheelScrollHandoff(scroller) {
+export function installWheelScrollHandoff(scroller) {
   scroller.addEventListener("wheel", (event) => {
     if (event.ctrlKey || !event.deltaY) return;
     // Let nested scroll panels consume the wheel before handing it to HA.

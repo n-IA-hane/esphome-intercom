@@ -663,6 +663,11 @@ if missing:
 PY
     pytest_args=(
       tests/test_dashboard_transfer_surface_browser.py
+      tests/test_dashboard_incoming_layout_browser.py
+      tests/test_dashboard_intent_browser.py
+      tests/test_dashboard_contact_projection_browser.py
+      tests/test_dashboard_rebind_browser.py
+      tests/test_phonebook_card_browser.py
       tests/test_frontend_card_browser_layout.py
       tests/test_frontend_card_ux_browser.py
       tests/test_esp_mirror_editor_browser.py

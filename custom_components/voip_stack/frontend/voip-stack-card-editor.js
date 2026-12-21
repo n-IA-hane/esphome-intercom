@@ -153,7 +153,7 @@ class VoipStackCardEditor extends HTMLElement {
       mode: this._config.mode || this._config.card_mode || "esp_mirror",
       device_id: this._config.device_id || this._config.entity_id || "",
       name: this._config.name || "",
-      title: this._config.title || this._config.name || "",
+      title: this._config.title ?? this._config.name ?? "",
       show_extended_info: !!this._config.show_extended_info,
       show_recording_controls: !!this._config.show_recording_controls,
     };
@@ -172,7 +172,10 @@ class VoipStackCardEditor extends HTMLElement {
     for (const key of Object.keys(before)) {
       if (key === "mode" || !Object.hasOwn(values, key) || values[key] === before[key]) continue;
       changed = true;
-      if (values[key]) config[key] = values[key]; else delete config[key];
+      // Clearing the phonebook title must override an inherited phone name.
+      if (key === "title" && before.mode === "phonebook") config.title = values.title ?? "";
+      else if (values[key]) config[key] = values[key];
+      else delete config[key];
       if (key === "device_id") {
         delete config.entity_id;
         delete config.endpoint_id;

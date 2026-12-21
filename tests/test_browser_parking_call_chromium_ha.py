@@ -1,4 +1,4 @@
-"""Real browser controls retrieve a parked SIP peer without a media-start bypass."""
+"""Real browser controls answer and retrieve SIP peers without a media-start bypass."""
 
 from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
 
@@ -263,12 +263,66 @@ def appended_recording_tone(path, previous_bytes):
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("logical_browser", [{"ringing_timeout": 12}], indirect=True)
+@pytest.mark.parametrize("registered_phones", [
+    {"audio_codecs": {"transfer_a": "PCMU/8000/1", "transfer_b": "PCMU/8000/1"}},
+], indirect=True)
+async def test_dashboard_answer_press_cannot_cross_two_registered_callers(
+    canonical_browser, registered_phones, hass_ws_client, hass_admin_user, tmp_path, monkeypatch,
+):
+    runtime = canonical_browser
+    first, second, _ = registered_phones
+    card = Card()
+    monkeypatch.setenv("VOIP_PICKUP_SURFACE", "dashboard")
+
+    async def ring(peer):
+        await asyncio.to_thread(peer.command, f"/dial {runtime.browser_endpoint_id}")
+        await card.command("wait-answer")
+        session, = runtime.calls.sessions.values()
+        return session
+
+    try:
+        await card.start(runtime, hass_ws_client, tmp_path / "chromium", hass_admin_user,
+                         driver_path=Path(__file__).parent / "support/browser_pickup_chromium.py")
+        original = await ring(first)
+        assert await card.command("press-answer", call_id=original.call_id) == "transfer_a"
+        await asyncio.to_thread(first.command, "/hangup")
+        await until(lambda: not runtime.calls.sessions and resources(runtime)["call_scoped_quiescent"])
+        replacement = await ring(second)
+        assert replacement.call_id != original.call_id
+        assert await card.command("release-answer", call_id=replacement.call_id) == "transfer_b"
+        ringing = await card.command("stats")
+        assert not any(row.get("service") in {"answer", "decline"} for row in ringing["requests"])
+        assert not ringing["progress"]["starting"] and not ringing["dashboard"]["pending"]
+        assert not ringing["browser_resources"]["tracks"] and not replacement.answer_committed
+
+        # A fresh press must still answer exactly once and attach both directions.
+        await card.command("answer")
+        await asyncio.to_thread(second.wait_for, "Call established", 5)
+        connected = await media_stats(card, lambda s: s["card"]["stats"].get("received", 0) >= 55
+                                      and s["card"]["stats"].get("sent", 0) >= 55)
+        assert sum(row.get("service") == "answer" for row in connected["requests"]) == 1
+        assert_browser_authorization(connected, replacement, hass_admin_user.id)
+        measure_browser(connected, replacement.call_id, "rx", 550)
+        measure_browser(connected, replacement.call_id, "tx", 650)
+        await card.command("hangup")
+        await until(lambda: not runtime.calls.sessions and resources(runtime)["call_scoped_quiescent"])
+        await media_stats(card, browser_resources_quiescent)
+    finally:
+        for session in list(runtime.calls.sessions.values()):
+            await runtime.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(runtime.calls.terminate_call_wait, "test_done"))
+        await card.close()
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("logical_browser", [{"ringing_timeout": 8}], indirect=True)
 @pytest.mark.parametrize(("surface", "registered_phones"), [
     pytest.param("card", {"audio_codecs": {"transfer_a": "PCMU/8000/1"}}, id="card-audio"),
     pytest.param("dashboard", {"audio_codecs": {"transfer_a": "PCMU/8000/1"}}, id="dashboard-audio"),
     pytest.param("card", {"audio_codecs": {"transfer_a": "PCMU/8000/1"},
                  "video": ("transfer_a",), "video_keyframe_interval": 1}, id="card-video-camera-off"),
+    pytest.param("dashboard", {"audio_codecs": {"transfer_a": "PCMU/8000/1"},
+                 "video": ("transfer_a",), "video_keyframe_interval": 1}, id="dashboard-video-camera-off"),
 ], indirect=["registered_phones"])
 async def test_real_browser_call_to_parked_sip_peer_activates_audio_before_service_result(
     canonical_browser, registered_phones, hass_ws_client, hass_admin_user, tmp_path, monkeypatch, surface,

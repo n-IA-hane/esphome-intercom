@@ -8,7 +8,7 @@ const VERSION = (() => { try { return new URL(import.meta.url).searchParams.get(
 const { voipStackEngine } = await import(`./voip-stack-engine.js?v=${encodeURIComponent(VERSION)}`);
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VERSION)}`);
 const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIComponent(VERSION)}`);
-const { phoneCallPresentation } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
+const { phoneCallPresentation, publicDialTarget } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
 const { renderMailboxIndicator } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VERSION)}`);
 const {
   normaliseDashboardConfig, parseDashboardRoster, ownerDeviceInfo,
@@ -30,6 +30,8 @@ class VoipStackDashboardCard extends HTMLElement {
     this._rosterRaw = null;
     this._tiles = new Map();
     this._tileData = new Map();
+    this._commandKeys = new WeakMap();
+    this._guardPresses();
     this._epoch = 0;
     this._pending = "";
     this._error = "";
@@ -60,6 +62,48 @@ class VoipStackDashboardCard extends HTMLElement {
 
   get _store() { return voipStackEngine.phoneStateSnapshot(); }
 
+  // A call can be replaced between pointerdown and click. A touch can even
+  // finish over a different button after the details list has been rebuilt.
+  // Compare the rendered intent, not the DOM node or the monitor revision.
+  _guardPresses() {
+    const root = this.shadowRoot;
+    if (!root?.addEventListener) return;
+    const key = event => {
+      const button = event.composedPath().find(node => this._commandKeys.has(node));
+      return button && !button.disabled ? this._commandKeys.get(button) : null;
+    };
+    // A keyboard click must not consume a press still held by the pointer.
+    const pressed = {};
+    root.addEventListener("pointerdown", event => {
+      if (event.isPrimary) pressed.pointer = key(event);
+    }, true);
+    root.addEventListener("pointercancel", event => {
+      if (event.isPrimary) delete pressed.pointer;
+    }, true);
+    root.addEventListener("keydown", event => {
+      if (!["Enter", " "].includes(event.key)) return;
+      if (!event.repeat) pressed.keyboard = key(event);
+      else if (key(event)) event.preventDefault();
+    }, true);
+    root.addEventListener("click", event => {
+      const source = event.pointerType || event.detail ? "pointer" : "keyboard";
+      const start = pressed[source];
+      delete pressed[source];
+      // Assistive technology may activate a button without a preceding press.
+      if (start === undefined || start === key(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+  }
+
+  _bindCommand(button, action, owner, call, target) {
+    const key = JSON.stringify([this._epoch, owner?.endpoint_id, owner?.device_id, action,
+      call?.call_id || call?.id, call?.generation, call?.dial_id, call?.leg_id,
+      target?.tile_key, target?.device_id, target?.name, target && publicDialTarget(target)]);
+    this._commandKeys.set(button, key);
+    return key;
+  }
+
   setConfig(config) {
     const value = normaliseDashboardConfig(config);
     if (value.device_id !== this._config.device_id) {
@@ -84,7 +128,8 @@ class VoipStackDashboardCard extends HTMLElement {
     this._hass = hass;
     if (this._phoneView) this._phoneView.hass = hass;
     if (languageChanged && this._els) {
-      this._resizeObserver.disconnect(); this._els = null; this._tiles.clear(); this._renderKey = "";
+      this._els.localize();
+      this._renderKey = "";
     }
     this._entityIds.update(hass, () => this._catalogChanged());
     if (this.isConnected) this._bind();
@@ -209,13 +254,13 @@ class VoipStackDashboardCard extends HTMLElement {
     if (!this.shadowRoot) return;
     if (!this._els) {
       this._els = buildDashboardSkeleton(this.shadowRoot, (text) => this._t(text), {
-        command: (action) => this._ownerCommand(action), options: () => this._openOptions(), keypad: () => this._toggleKeypad(), voicemail: () => this._phoneView?.togglePhoneVoicemail?.(), ownerDetails: () => this._openDetails(this._ownerTileKey()),
+        command: (action) => this._ownerCommand(action, this._headerCall), options: () => this._openOptions(), keypad: () => this._toggleKeypad(), voicemail: () => this._phoneView?.togglePhoneVoicemail?.(), ownerDetails: () => this._openDetails(this._ownerTileKey()),
       });
       this._resizeObserver.observe(this._els.card);
       this._ensurePhoneView();
       this._measure();
     }
-    const key = JSON.stringify([this._store.revision, this._store.ready, this._store.error, this._rosterRaw,
+    const key = JSON.stringify([this._epoch, this._store.revision, this._store.ready, this._store.error, this._rosterRaw,
       this._devicesRevision, this._config, this._ownerSnapshot, this._pending, this._error,
       voipStackEngine.active, voipStackEngine.callId, voipStackEngine.endpointId]);
     if (key === this._renderKey) return;
@@ -249,7 +294,7 @@ class VoipStackDashboardCard extends HTMLElement {
           tile = buildDashboardTile(tileKey, { select: (id) => this._selectTile(id), pickup: (id) => this._pickup(id) });
           this._tiles.set(tileKey, tile);
         }
-        const presentation = JSON.stringify([value, owner?.device_id, owner?.state,
+        const presentation = JSON.stringify([value, this._epoch, owner?.endpoint_id, owner?.device_id, owner?.state,
           owner?.availability, this._store.ready, this._pending, this._hass?.language]);
         if (tile.presentation !== presentation) {
           this._renderTile(tile, value, owner);
@@ -268,7 +313,9 @@ class VoipStackDashboardCard extends HTMLElement {
     if (!this._phoneView) return;
     const owner = this._owner();
     const config = {...this._config, type:"custom:voip-stack-card", mode:owner?.browser_client ? "sip_account": "esp_mirror"};
-    const key = JSON.stringify(config);
+    // A renamed account keeps its HA device. Recheck the embedded binding
+    // once the shared account stream confirms the replacement identity.
+    const key = JSON.stringify([config, this._ownerSnapshot?.endpoint_id]);
     if (key !== this._phoneConfigKey) { this._phoneConfigKey = key; this._phoneView.setConfig(config); }
     if (this._hass) this._phoneView.hass = this._hass;
   }
@@ -324,10 +371,15 @@ class VoipStackDashboardCard extends HTMLElement {
 
   _renderHeader(owner) {
     const e = this._els; const value = owner ? phonePresentation(owner) : null; const call = value?.primary;
+    this._headerCall = call;
     e.ownerCall.hidden = !call;
     if (!call) return;
     if (this._pending?.action === "call" && !this._pending.callId) this._pending.callId = call.id;
     const snapshot = this._callSnapshot(owner, call);
+    this._bindCommand(e.answer, "answer", owner, snapshot);
+    this._bindCommand(e.answerVideo, "answer_video", owner, snapshot);
+    this._bindCommand(e.decline, "decline", owner, snapshot);
+    this._bindCommand(e.hangup, "hangup", owner, snapshot);
     const incoming = phoneCallPresentation(snapshot).incoming;
     e.ownerCall.className = `owner-call ${incoming ? "ringing" : "busy"}`;
     e.callIcon.setAttribute("icon", incoming ? "mdi:phone-incoming" : call.held ? "mdi:phone-paused" : "mdi:phone-in-talk");
@@ -350,8 +402,10 @@ class VoipStackDashboardCard extends HTMLElement {
   _renderTile(tile, phone, owner) {
     const state = phonePresentation(phone, { contactTile: true });
     tile.root.className = `tile ${state.visual}${phone.owner ? " owner" : ""}${phone.kind === "contact" ? " contact" : ""}${phone.dnd ? " dnd" : ""}${this._store.ready ? "" : " stale"}`;
-    tile.name.textContent = phone.name || ""; tile.extension.textContent = phone.extension || phone.number || "";
+    tile.name.textContent = phone.name || "";
+    tile.extension.textContent = phone.display_address;
     tile.extension.hidden = !tile.extension.textContent;
+    const identity = [tile.name.textContent, tile.extension.textContent].filter(Boolean).join(", ");
     const typeLabel = this._t(dashboardTypeFor(phone));
     tile.icon.setAttribute("icon", dashboardIconFor(phone));
     const offline = ["offline", "unavailable"].includes(phone.availability);
@@ -379,16 +433,17 @@ class VoipStackDashboardCard extends HTMLElement {
     tile.actions.hidden = phone.owner || phone.state !== "ringing" || !eligible.length;
     tile.pickup.disabled = !!this._pending || !this._store.ready || owner?.state !== "idle" || !owner;
     tile.pickupLabel.textContent = this._t(eligible.length > 1 ? "Choose call" : "Pick up");
-    tile.pickup.setAttribute("aria-label", `${tile.pickupLabel.textContent}: ${phone.name}`);
+    tile.pickup.setAttribute("aria-label", `${tile.pickupLabel.textContent}: ${phone.duplicate_name ? identity : phone.name}`);
     const canCall = dashboardCanCall(owner, phone, this._store.ready && !this._pending);
     const description = [phone.owner ? this._t("Your phone") : "", tile.mail.hidden ? "" : mailLabel].filter(Boolean).join(". ");
-    const identity = `${phone.name || ""}${phone.extension ? `, ${phone.extension}` : ""}`;
     tile.main.setAttribute("aria-label", [identity, typeLabel,
       tile.statusCopy.textContent || this._t(state.summaryLabel), description,
       this._t(canCall ? "Call" : "Call details")].filter(Boolean).join(". "));
     tile.main.title = `${typeLabel}, ${this._t(canCall ? "Call" : "Call details")}`;
     tile.main.disabled = !!this._pending;
     tile.pickup.dataset.callId = candidate?.id || "";
+    this._bindCommand(tile.main, canCall ? "call" : "details", owner, null, phone);
+    this._bindCommand(tile.pickup, candidate ? "pickup" : "details", owner, candidate, phone);
   }
 
   _ownerTileKey() { const owner = this._owner(); return owner ? `endpoint:${owner.endpoint_id}` : ""; }
@@ -416,9 +471,11 @@ class VoipStackDashboardCard extends HTMLElement {
     const document = this._ownerSnapshot;
     const sameOccurrence = document?.endpoint_id === owner.endpoint_id &&
       document.call_id === call.id && Number.isSafeInteger(call.generation) &&
-      call.generation > 0 && document.generation === call.generation;
+      call.generation > 0 && document.generation === call.generation &&
+      (!Number.isSafeInteger(call.dial_id) || document.dial_id === call.dial_id);
     return { ...(sameOccurrence ? document : {}), endpoint_id: owner.endpoint_id, device_id: owner.device_id,
-      call_id: call.id, generation: call.generation,
+      call_id: call.id, generation: call.generation, leg_id: call.leg_id,
+      ...(Number.isSafeInteger(call.dial_id) ? {dial_id: call.dial_id} : {}),
       state: call.state === "early" ? "ringing" : call.state === "confirmed" ? call.held ? "held" : "in_call" : owner.state,
       peer_name: call.peer_name, direction: call.direction };
   }
@@ -431,6 +488,7 @@ class VoipStackDashboardCard extends HTMLElement {
     if (action === "call" && !dashboardCanCall(owner, target, this._store.ready)) return;
     if (action === "pickup" && (!this._store.ready || owner.state !== "idle" || !call?.pickup_available)) return;
     const epoch = this._epoch;
+    const selected = call && action !== "pickup" ? this._callSnapshot(owner, call) : null;
     const operation = {action};
     if (interrupted) interrupted.cancelled = true;
     this._pending = operation; this._error = ""; this._render();
@@ -442,12 +500,12 @@ class VoipStackDashboardCard extends HTMLElement {
       else if (action === "pickup") await voipStackEngine.dashboardPickup(owner, target, call);
       else if (action === "answer" || action === "answer_video") {
         if (owner.browser_client && this._phoneView?.answerPhoneCall) {
-          await this._phoneView.answerPhoneCall({video:action === "answer_video"});
+          await this._phoneView.answerPhoneCall({video:action === "answer_video"}, selected);
         } else {
-          await voipStackEngine.dashboardAnswer(owner, this._callSnapshot(owner, call));
+          await voipStackEngine.dashboardAnswer(owner, selected, {sendVideo:action === "answer_video"});
         }
       }
-      else await voipStackEngine.dashboardTerminate(action, owner, this._callSnapshot(owner, call));
+      else await voipStackEngine.dashboardTerminate(action, owner, selected);
     } catch (error) {
       if (epoch === this._epoch && this._pending === operation) this._error = error?.message || String(error);
     } finally {
@@ -467,10 +525,19 @@ class VoipStackDashboardCard extends HTMLElement {
   _renderDetails() {
     const phone = this._tileData.get(this._detailKey); const e = this._els;
     const presentation = phonePresentation(phone);
-    e.detailsTitle.textContent = phone?.name || this._t("Call details");
-    e.detailsSummary.textContent = [phone?.extension || phone?.number, this._t(presentation.label)].filter(Boolean).join(" · ");
-    e.detailsRows.replaceChildren();
     const owner = this._owner(); const calls = presentation.calls;
+    const signature = JSON.stringify([this._epoch, this._detailKey, phone,
+      owner?.endpoint_id, owner?.device_id, owner?.state, this._store.ready, !!this._pending, this._hass?.language,
+      this._ownerSnapshot?.call_id, this._ownerSnapshot?.generation, this._ownerSnapshot?.dial_id,
+      this._ownerSnapshot?.video_offered]);
+    if (e.detailsRevision === signature) return;
+    e.detailsRevision = signature;
+    const focused = this._commandKeys.get(this.shadowRoot.activeElement);
+    let restoreFocus;
+    e.detailsTitle.textContent = phone?.name || this._t("Call details");
+    const address = phone?.display_address ?? (phone?.extension || phone?.number);
+    e.detailsSummary.textContent = [address, this._t(presentation.label)].filter(Boolean).join(" · ");
+    e.detailsRows.replaceChildren();
     if (!calls.length) {
       if (presentation.summaryLabel) e.detailsRows.append(dashboardElement("p", "empty", this._t(presentation.summaryLabel)));
       return;
@@ -479,23 +546,28 @@ class VoipStackDashboardCard extends HTMLElement {
       const row = dashboardElement("div", "details-row"); row.append(dashboardElement("div", "details-peer", call.peer_name || ""));
       row.append(dashboardElement("div", "details-state", this._t(call.held ? "On hold" : call.state === "confirmed" ? "Connected" : call.direction === "incoming" && call.state === "early" ? "Incoming call" : "Calling")));
       const actions = dashboardElement("div", "details-actions");
-      const addAction = (label, icon, handler) => {
+      const addAction = (label, icon, action) => {
         const button = dashboardElement("button", "action"); button.type = "button"; button.disabled = !!this._pending;
-        button.append(dashboardIcon(icon), dashboardElement("span", "", this._t(label))); button.onclick = handler; actions.append(button);
+        const key = this._bindCommand(button, action, owner, phone.owner ? snapshot : call, phone);
+        if (focused === key) restoreFocus = button;
+        button.append(dashboardIcon(icon), dashboardElement("span", "", this._t(label)));
+        button.onclick = action === "pickup" ? () => this._pickup(phone.tile_key, call) : () => this._ownerCommand(action, call);
+        actions.append(button);
       };
-      if (phone.owner) {
-        const snapshot = this._callSnapshot(owner, call);
+      const snapshot = phone.owner && owner ? this._callSnapshot(owner, call) : null;
+      if (phone.owner && owner) {
         if (phoneCallPresentation(snapshot).incoming) {
           const offeredVideo = owner?.browser_client && snapshot.video_offered;
-          if (offeredVideo) addAction("Answer with video", "mdi:video", () => this._ownerCommand("answer_video", call));
-          addAction(offeredVideo ? "Answer audio only" : "Answer", "mdi:phone", () => this._ownerCommand("answer", call));
-          addAction("Decline", "mdi:phone-hangup", () => this._ownerCommand("decline", call));
-        } else addAction("Hang up", "mdi:phone-hangup", () => this._ownerCommand("hangup", call));
+          if (offeredVideo) addAction("Answer with video", "mdi:video", "answer_video");
+          addAction(offeredVideo ? "Answer audio only" : "Answer", "mdi:phone", "answer");
+          addAction("Decline", "mdi:phone-hangup", "decline");
+        } else addAction("Hang up", "mdi:phone-hangup", "hangup");
       } else if (call.pickup_available && owner?.state === "idle" && this._store.ready) {
-        addAction("Pick up", "mdi:phone", () => this._pickup(this._detailKey, call));
+        addAction("Pick up", "mdi:phone", "pickup");
       }
       row.append(actions); e.detailsRows.append(row);
     }
+    restoreFocus?.focus({preventScroll:true});
   }
 
   getGridOptions() { return { columns: 12, rows: 8, min_columns: 4, min_rows: 4 }; }

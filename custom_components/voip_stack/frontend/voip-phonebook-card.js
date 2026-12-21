@@ -9,30 +9,9 @@ const PHONEBOOK_MODULE_VERSION = (() => {
 })();
 const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 
-const { publicDisplayName } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
+const { publicDisplayName, publicDisplayAddress } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
-
-function installWheelScrollHandoff(scroller) {
-  scroller.addEventListener("wheel", (event) => {
-    if (event.ctrlKey || !event.deltaY) return;
-    const scale = event.deltaMode === WheelEvent.DOM_DELTA_LINE
-      ? 16
-      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-        ? window.innerHeight
-        : 1;
-    const delta = event.deltaY * scale;
-    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    const available = delta > 0 ? maxScroll - scroller.scrollTop : scroller.scrollTop;
-    const requested = Math.abs(delta);
-    if (requested <= available + 0.5) return;
-
-    const consumed = Math.max(0, available);
-    scroller.scrollTop = delta > 0 ? maxScroll : 0;
-    const remainder = Math.max(0, requested - consumed) * Math.sign(delta);
-    if (remainder) window.scrollBy(0, remainder);
-    event.preventDefault();
-  }, { passive: false });
-}
+const { installWheelScrollHandoff } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 
 class VoipPhonebookView extends HTMLElement {
   constructor() {
@@ -81,21 +60,15 @@ class VoipPhonebookView extends HTMLElement {
   }
 
   set hass(hass) {
+    if (this._hass?.language !== hass?.language) this._lastRoster = null;
     this._hass = hass;
     if (!this._config.entity) {
-      this._sharedEntityIds.update(hass, () => { this._lastRoster = null; this._render(); });
+      this._sharedEntityIds.update(hass, () => this._render());
     }
-    const entity = this._config.entity || this._sharedEntityIds.phonebook;
-    const roster = hass?.states?.[entity]?.attributes?.roster_json || "";
-    if (roster === this._lastRoster) return;
-    this._lastRoster = roster;
     this._render();
   }
 
-  _contacts() {
-    if (!this._hass) return [];
-    const entity = this._config.entity || this._sharedEntityIds.phonebook;
-    const raw = this._hass.states?.[entity]?.attributes?.roster_json;
+  _contacts(raw) {
     if (!raw) return [];
     try {
       const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
@@ -109,7 +82,7 @@ class VoipPhonebookView extends HTMLElement {
   }
 
   _name(contact) {
-    return publicDisplayName(contact) || voipStackTranslate(this._hass, "Unnamed");
+    return publicDisplayAddress(publicDisplayName(contact)) || voipStackTranslate(this._hass, "Unnamed");
   }
 
   _appendContact(list, contact) {
@@ -148,9 +121,17 @@ class VoipPhonebookView extends HTMLElement {
       arrow.textContent = "↳";
       const label = document.createElement("span");
       label.textContent = voipStackTranslate(this._hass, "Number:");
-      const link = document.createElement("a");
-      link.href = `tel:${String(contact.number).replace(/[^\d+*#]/g, "")}`;
-      link.textContent = String(contact.number);
+      const raw = String(contact.number);
+      // A SIP address in an imported number field is not a telephone number.
+      const digits = /^\s*sips?:/i.test(raw) || raw.includes("@") ? "" : raw.replace(/[^\d*#]/g, "");
+      const link = document.createElement(digits ? "a" : "span");
+      if (digits) {
+        // A literal # starts a URI fragment and would truncate the dial string.
+        const prefix = /^[\s(]*\+/.test(raw) ? "+" : "";
+        link.href = `tel:${prefix}${digits.replaceAll("#", "%23")}`;
+        link.contactId = contact.id || this._name(contact);
+      }
+      link.textContent = publicDisplayAddress(raw);
       number.append(arrow, label, link);
       details.appendChild(number);
     }
@@ -159,7 +140,20 @@ class VoipPhonebookView extends HTMLElement {
   }
 
   _render() {
-    if (!this.shadowRoot) return;
+    const entity = this._config.entity || this._sharedEntityIds.phonebook;
+    const raw = this._hass?.states?.[entity]?.attributes?.roster_json || "";
+    if (raw === this._lastRoster) return;
+    this._lastRoster = raw;
+    const contacts = this._contacts(raw);
+    // Registration updates can change metadata without changing a single row.
+    const visible = JSON.stringify([this._hass?.language, this._config,
+      contacts.map(c => [c.id, this._name(c), c.extension, c.number])]);
+    if (visible === this._lastVisible) return;
+    this._lastVisible = visible;
+
+    const previous = this.shadowRoot.querySelector(".list");
+    const scrollTop = previous?.scrollTop || 0;
+    const focused = this.shadowRoot.activeElement;
     this.shadowRoot.replaceChildren();
 
     const style = document.createElement("style");
@@ -170,16 +164,24 @@ class VoipPhonebookView extends HTMLElement {
         display: flex;
         flex-direction: column;
         height: 100%;
-        min-height: 190px;
+        /* Sections supply the exact height. In Masonry cap the natural
+           content height at the same seven rows as getGridOptions(). */
+        min-height: 100%;
+        max-height: calc(7 * var(--ha-section-grid-row-height, 56px) + 6 * var(--ha-section-grid-row-gap, 8px));
         overflow: hidden;
       }
       .header {
         flex: 0 0 auto;
-        padding: 18px 18px 10px;
+        margin: 18px 18px 10px;
         font-size: 1.35rem;
         font-weight: 500;
         line-height: 1.25;
         text-align: center;
+        overflow-wrap: anywhere;
+        overflow: hidden;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
       }
       .header[hidden] { display: none; }
       .list {
@@ -196,7 +198,10 @@ class VoipPhonebookView extends HTMLElement {
       .contact-heading ha-icon { --mdc-icon-size: 22px; flex: 0 0 auto; }
       .contact-name { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
       .details { margin: 5px 0 0 30px; color: var(--secondary-text-color); font-size: .9rem; }
-      .details > div { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 2px 0; }
+      .details > div {
+        display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px;
+        min-width: 0; padding: 2px 0; overflow-wrap: anywhere;
+      }
       .arrow { color: var(--secondary-text-color); }
       code {
         color: var(--primary-text-color);
@@ -214,11 +219,11 @@ class VoipPhonebookView extends HTMLElement {
         column-gap: 24px;
       }
       ha-card.wide .contact:nth-child(2) { border-top: 0; }
-      ha-card.short .header { padding: 10px 14px 6px; font-size: 1.1rem; }
+      ha-card.short .header { margin: 10px 14px 6px; font-size: 1.1rem; }
       ha-card.short .list { padding: 2px 14px 10px; }
       ha-card.short .contact { padding: 4px 0; }
       ha-card.short .details { margin-top: 2px; }
-      ha-card.narrow .details { margin-left: 26px; }
+      ha-card.narrow .details { margin-left: clamp(0px, 100% - 180px, 26px); }
     `;
 
     const card = document.createElement("ha-card");
@@ -231,6 +236,7 @@ class VoipPhonebookView extends HTMLElement {
       const title = document.createElement("div");
       title.className = "header";
       title.textContent = configuredTitle;
+      title.title = configuredTitle;
       card.appendChild(title);
     }
 
@@ -240,7 +246,6 @@ class VoipPhonebookView extends HTMLElement {
     list.setAttribute("role", "list");
     list.setAttribute("aria-label", configuredTitle || voipStackTranslate(this._hass, "VoIP phonebook"));
     list.tabIndex = 0;
-    const contacts = this._contacts();
     if (!contacts.length) {
       const empty = document.createElement("div");
       empty.className = "empty";
@@ -252,6 +257,12 @@ class VoipPhonebookView extends HTMLElement {
     card.appendChild(list);
     this.shadowRoot.append(style, card);
     this._observe();
+    if (focused) {
+      const sameNumber = focused.href && [...list.querySelectorAll("a")].find(link =>
+        link.contactId === focused.contactId && link.href === focused.href);
+      (sameNumber || list).focus({ preventScroll: true });
+    }
+    list.scrollTop = scrollTop;
   }
 }
 

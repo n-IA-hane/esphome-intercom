@@ -254,6 +254,19 @@ with sync_playwright() as runner:
                         timeout=8000
                     )
                     result = True
+                elif action in {"press-answer", "release-answer"}:
+                    # Check both HA streams before each half of a real press.
+                    button = page.locator(".owner-call .answer")
+                    button.wait_for(state="visible")
+                    page.wait_for_function("""id => card._accountSnapshot?.call_id === id &&
+                        dashboard._owner()?.calls[0]?.id === id""", arg=command["call_id"])
+                    if action == "press-answer":
+                        box = button.bounding_box()
+                        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                        page.mouse.down()
+                    else:
+                        page.mouse.up()
+                    result = page.locator(".owner-call .call-peer").inner_text()
                 elif action == "answer":
                     # The real button deliberately pulses. A user's center click
                     # does not require Playwright's animation-stability gate.
@@ -265,9 +278,9 @@ with sync_playwright() as runner:
                     )
                     result = True
                 elif action == "hangup":
-                    box = page.get_by_role(
-                        "button", name="Hang up" if surface == "dashboard" else "Hang up call", exact=True
-                    ).bounding_box()
+                    # The dashboard header gives way to the phone's media bar
+                    # during video. Exactly one visible hangup must be reachable.
+                    box = page.get_by_role("button", name=re.compile(r"^Hang up( call)?$")).bounding_box()
                     page.mouse.click(
                         box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
                     )

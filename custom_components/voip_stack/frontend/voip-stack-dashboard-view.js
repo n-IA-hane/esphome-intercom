@@ -158,6 +158,14 @@ const STYLES = `
   :host(.compact) .owner-call { flex-basis:auto; grid-column:1 / -1; }
   :host(.compact) .header-tools { grid-column:2; grid-row:1; }
   :host(.compact) .scroller { padding:14px; }
+  :host(.narrow) .dashboard-header { container-type:inline-size; }
+  @container (max-width:280px) {
+    .identity { gap:6px; }
+    .identity-icon { width:36px; height:36px; }
+    .identity-icon ha-icon { --mdc-icon-size:24px; }
+    .header-tools { gap:4px; }
+  }
+  :host(.narrow) ha-card:not(.video-mode):has(.owner-call:not([hidden])) { overflow-y:auto; }
   :host(.narrow) .owner-call { flex-wrap:wrap; }
   :host(.narrow) .call-actions { width:100%; flex-wrap:wrap; }
   :host(.narrow) .call-actions .action { flex:1 1 140px; min-width:0; }
@@ -193,19 +201,16 @@ export function buildDashboardSkeleton(shadow, t, callbacks) {
   const callLabel = dashboardElement("div", "call-label"); const callPeer = dashboardElement("div", "call-peer");
   const callNumber = dashboardElement("div", "call-number"); callCopy.append(callLabel, callPeer, callNumber);
   const callActions = dashboardElement("div", "call-actions");
-  const answer = action(t("Answer"), "mdi:phone", "answer"); answer.onclick = () => callbacks.command("answer");
-  const answerVideo = action(t("Answer with video"), "mdi:video", "answer-video"); answerVideo.onclick = () => callbacks.command("answer_video");
-  const decline = action(t("Decline"), "mdi:phone-hangup", "decline"); decline.onclick = () => callbacks.command("decline");
-  const hangup = action(t("Hang up"), "mdi:phone-hangup", "hangup"); hangup.onclick = () => callbacks.command("hangup");
-  const moreCalls = action(t("Call details"), "mdi:phone-log", "more-calls"); moreCalls.onclick = callbacks.ownerDetails;
+  const answer = action("", "mdi:phone", "answer"); answer.onclick = () => callbacks.command("answer");
+  const answerVideo = action("", "mdi:video", "answer-video"); answerVideo.onclick = () => callbacks.command("answer_video");
+  const decline = action("", "mdi:phone-hangup", "decline"); decline.onclick = () => callbacks.command("decline");
+  const hangup = action("", "mdi:phone-hangup", "hangup"); hangup.onclick = () => callbacks.command("hangup");
+  const moreCalls = action("", "mdi:phone-log", "more-calls"); moreCalls.onclick = callbacks.ownerDetails;
   callActions.append(answerVideo, answer, decline, hangup, moreCalls); ownerCall.append(callIconBox, callCopy, callActions);
   const tools = dashboardElement("div", "header-tools");
   const options = action("", "mdi:cog", "options"); options.onclick = callbacks.options;
-  options.title = t("Options"); options.setAttribute("aria-label", t("Options"));
   const keypad = action("", "mdi:dialpad", "keypad"); keypad.onclick = callbacks.keypad;
-  keypad.title = t("Keypad"); keypad.setAttribute("aria-label", t("Keypad"));
   const voicemail = action("", "mdi:voicemail", "voicemail"); voicemail.onclick = callbacks.voicemail;
-  voicemail.title = t("Voicemail"); voicemail.setAttribute("aria-label", t("Voicemail"));
   voicemail.hidden = true;
   const voicemailCount = dashboardElement("span", "header-mail-count");
   voicemailCount.setAttribute("aria-hidden", "true"); voicemailCount.hidden = true;
@@ -213,30 +218,50 @@ export function buildDashboardSkeleton(shadow, t, callbacks) {
   tools.append(voicemail, keypad, options); header.append(identity, ownerCall, tools);
   const notice = dashboardElement("p", "notice"); notice.setAttribute("role", "status"); notice.setAttribute("aria-live", "polite");
   const scroller = dashboardElement("div", "scroller"); scroller.tabIndex = 0;
-  scroller.setAttribute("aria-label", `${t("Extensions")}, ${t("Contacts")}`);
   const sections = {};
+  const messages = [];
   for (const [key, heading, description] of [["internals", "Extensions", "Registered endpoints on your system"], ["contacts", "Contacts", "Saved numbers, groups and automations"]]) {
     const section = dashboardElement("section", "section"); const sectionHeader = dashboardElement("div", "section-header");
     const headingNode = dashboardElement("h3"); headingNode.id = `dashboard-${key}-heading`; section.setAttribute("aria-labelledby", headingNode.id);
-    sectionHeader.append(headingNode, dashboardElement("p", "section-description", t(description)));
+    const descriptionNode = dashboardElement("p", "section-description");
+    sectionHeader.append(headingNode, descriptionNode);
     const grid = dashboardElement("div", "grid"); grid.setAttribute("role", "list");
-    const empty = dashboardElement("p", "empty", t(key === "internals" ? "No extensions available." : "No saved contacts."));
+    const empty = dashboardElement("p", "empty");
+    messages.push([descriptionNode, description], [empty, key === "internals" ? "No extensions available." : "No saved contacts."]);
     section.append(sectionHeader, grid, empty); scroller.append(section); sections[key] = { section, heading: headingNode, grid, empty, label: heading };
   }
   const dialog = dashboardElement("dialog", "details-dialog");
   const detailsHeading = dashboardElement("div", "details-heading"); const detailsTitle = dashboardElement("h3", "details-title");
   detailsTitle.id = "dashboard-details-title"; dialog.setAttribute("aria-labelledby", detailsTitle.id);
-  const close = action("", "mdi:close", "close"); close.setAttribute("aria-label", t("Close")); close.onclick = () => dialog.close();
+  const close = action("", "mdi:close", "close"); close.onclick = () => dialog.close();
   detailsHeading.append(detailsTitle, close); const detailsSummary = dashboardElement("p", "details-summary"); const detailsRows = dashboardElement("div");
   dialog.append(detailsHeading, detailsSummary, detailsRows);
   dialog.addEventListener("click", (event) => { if (event.target === dialog) { const box = dialog.getBoundingClientRect(); if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.close(); } });
   const phoneHost = dashboardElement("div", "phone-view"); phoneHost.hidden = true;
+  // Keep the embedded phone, keyboard focus and current scroll position mounted.
+  const localize = () => {
+    for (const [node, label] of messages) node.textContent = t(label);
+    for (const [button, label] of [[answer, "Answer"], [answerVideo, "Answer with video"],
+      [decline, "Decline"], [hangup, "Hang up"], [moreCalls, "Call details"]]) {
+      button.querySelector("span").textContent = t(label);
+    }
+    for (const [button, label] of [[options, "Options"], [keypad, "Keypad"], [voicemail, "Voicemail"]]) {
+      button.title = t(label);
+      button.setAttribute("aria-label", button.title);
+    }
+    scroller.setAttribute("aria-label", `${t("Extensions")}, ${t("Contacts")}`);
+    close.setAttribute("aria-label", t("Close"));
+  };
+  localize();
   card.append(header, notice, scroller, phoneHost, dialog); shadow.append(style, card);
-  return { card, title, ownerName, ownerIcon, ownerCall, callIcon, callLabel, callPeer, callNumber, answer, answerVideo, decline, hangup, moreCalls, options, keypad, voicemail, voicemailCount, phoneHost, notice, scroller, sections, dialog, detailsTitle, detailsSummary, detailsRows };
+  return { card, localize, title, ownerName, ownerIcon, ownerCall, callIcon, callLabel, callPeer, callNumber, answer, answerVideo, decline, hangup, moreCalls, options, keypad, voicemail, voicemailCount, phoneHost, notice, scroller, sections, dialog, detailsTitle, detailsSummary, detailsRows };
 }
 
 export function buildDashboardTile(key, callbacks) {
-  const root = dashboardElement("article", "tile"); root.setAttribute("role", "listitem"); root.dataset.key = key;
+  const root = dashboardElement("article", "tile");
+  root.setAttribute("role", "listitem");
+  // Keep the full route key in the callbacks only when the ID is a SIP URI.
+  if (!/^contact:sips?:/i.test(key)) root.dataset.key = key;
   const main = dashboardElement("button", "tile-main"); main.type = "button"; main.onclick = () => callbacks.select(key);
   const head = dashboardElement("span", "tile-head"); const iconBox = dashboardElement("span", "tile-icon"); const icon = dashboardIcon("mdi:phone");
   const availability = dashboardIcon("mdi:check-circle"); availability.className = "availability-icon"; iconBox.append(icon, availability);
