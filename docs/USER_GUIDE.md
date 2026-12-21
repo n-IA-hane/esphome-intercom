@@ -473,11 +473,23 @@ call through a trunk.
 For an Automation contact, set **Destination if not handled** so callers have
 somewhere to go while you build the [keypad menu](#build-a-keypad-menu).
 
-To speak through `media_player.kitchen_speaker`, dial `media.kitchen_speaker` from
-an internal SIP account. For a keypad shortcut, choose **Add contact > Media**,
-enter a **Name**, select the **Media player** and give it an optional extension.
-This adds a destination without creating a device. You can speak to the room
-but cannot hear it. Hang up to finish.
+#### Make a live announcement on a speaker
+
+Call a Google Nest or another compatible Home Assistant media player from
+an internal phone or the VoIP Stack card. The speaker plays your voice in
+the room. The announcement is one-way. You cannot hear the room through
+the speaker's microphone. Hang up to finish.
+
+In **Settings > Devices & services > VoIP Stack**, choose **Add contact > Media**.
+Enter **Kitchen speaker** under **Name** and select your **Media player**.
+For keypad dialing, enter an unused number such as **613** under
+**Optional extension**. Select **Submit**. You can now choose the speaker
+by name or dial **613**. VoIP Stack adds a destination without creating a device.
+
+<img src="images/kitchen-speaker.png" width="390" alt="The Kitchen speaker media contact uses extension 613.">
+
+You can also call a player directly. For `media_player.kitchen_speaker`,
+dial `media.kitchen_speaker`.
 
 The player must be able to stream MP3 audio from Home Assistant. Live calls use
 48 kHz mono at 128 kbit/s. The caller's microphone and negotiated codec
@@ -935,25 +947,40 @@ as the caller, wait for an answer, use **Speak to the caller**, then **Hang up**
 
 ### Build a keypad menu
 
-Give the [Automation contact](#add-a-contact) Welcome extension **200**.
-Callers will hear "Press one for Kitchen or two for Support."
+Give the [Automation contact](#add-a-contact) **Welcome** extension **200**.
+Start a Home Assistant automation with **VoIP call received** and select
+**Welcome**. In this example the caller can press **1** for the kitchen
+as soon as they hear the word "kitchen".
 
-1. Choose **VoIP call received** and select Welcome as the Automation contact.
-2. Add **Speak to the caller**. Select a text-to-speech provider and enter the prompt.
-3. Add **Wait for keypad input**. A three-second pause completes the entry.
-4. Add **Choose**. Use **Caller keypad input matches** with digit **1**,
-   then **Forward call** to Kitchen. Add another branch for **2** and
-   forward to the Support queue.
-5. In the default branch, forward to Office so callers can reach someone
-   even if they cannot use the keypad.
-6. Call 200 locally and try both choices and silence before routing an
-   outside number to Welcome.
+**1. Play the greeting.** Add **Wait for keypad input**. Open **Optional prompt**,
+then choose a text-to-speech provider and enter the message or select an
+audio file. The first digit stops the greeting and counts toward the answer.
 
-To let callers interrupt the menu, skip step 2. In **Wait for keypad input**,
-open **Optional prompt** and choose a speech provider and message or an audio
-file. The first key stops playback and counts toward the entry unless it is
-the end key. For an immediate choice, set **Options > Maximum digits** to
-`1`. The total waiting limit includes the prompt.
+<img src="images/keypad-prompt.png" width="390" alt="Optional prompt in Wait for keypad input with a speech provider and a two-choice greeting.">
+
+**2. Accept one digit.** Stay in the same action. Collapse **Optional prompt**
+and expand **Options** just below it. Change **Maximum digits** from `32`
+to `1`. The first digit now completes the choice immediately, even with
+**Pause between digits** set to three seconds. The total waiting limit
+includes the greeting.
+
+<img src="images/keypad-maximum-digits.png" width="390" alt="Options in Wait for keypad input with Maximum digits set to 1.">
+
+**3. Route the call.** Add **Choose**. In the first branch add
+**Caller keypad input matches**, select **Input collection completed**
+and set **Expected digits** to `1`. Add **Forward call** to **Kitchen**.
+Use a second branch for `2` and choose its destination. In the default
+branch, forward to **Office** so callers who stay silent can reach someone.
+
+<img src="images/automation-keypad-condition.png" width="390" alt="Caller keypad input matches checks for a completed entry equal to 1.">
+
+Call **200** locally and try both choices and silence before routing an
+outside number to **Welcome**.
+
+For a greeting that must finish before the caller can enter digits,
+place **Speak to the caller** before **Wait for keypad input** and leave
+**Optional prompt** empty. An optional end key finishes the entry and
+is excluded from the collected digits.
 
 ![Text-to-speech action with the message and voice selected](images/tts-action-dark.png)
 

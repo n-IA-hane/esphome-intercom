@@ -453,10 +453,12 @@ capture audio. A present client that does not answer reaches the no-answer
 policy; an account with no receiving client follows its unavailable policy. See
 [account availability](USER_GUIDE.md#account-availability-and-closed-browsers).
 
-For a keypad menu, select the input result and the key to match. This condition
-matches key `1` received by the preceding input-wait action:
+In a [single-key menu](USER_GUIDE.md#build-a-keypad-menu), set **Maximum digits**
+to `1` in the preceding **Wait for keypad input** action. In **Choose**, use
+**Input collection completed** and set **Expected digits** to `1` to match
+the first menu choice.
 
-![Keypad condition matching a received digit one](images/automation-keypad-condition.png)
+<img src="images/automation-keypad-condition.png" width="390" alt="Input collection completed with Expected digits set to 1.">
 
 ## Phone and mailbox observations
 

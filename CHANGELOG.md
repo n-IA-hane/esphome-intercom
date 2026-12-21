@@ -2,59 +2,47 @@
 
 ## 2026.12.2-dev
 
-### ☎️ Your ESP already has a SIP account
+### ☎️ Your ESP is a SIP phone
 
-Add **Kitchen ESP** to Home Assistant through ESPHome with one of our standard VoIP profiles. Open **Settings > Devices & services > VoIP Stack** and click the gear beside **Kitchen ESP**. The account is already there, the phone is linked under **Physical phones**, and it already has its password.
+Adding an ESPHome phone with a standard VoIP profile automatically creates
+its first SIP account. To use a different account, open the account's gear
+under **Settings > Devices & services > VoIP Stack**. To create one with a
+different name, choose **+ SIP account**. Under **Physical phones**, add the
+ESP and select **Submit**.
 
-<img src="docs/images/esp-first-account.png" width="396" alt="Kitchen ESP has its own generated SIP login, an empty Extension and the ESPHome phone already linked.">
+<img src="docs/images/esp-phone-picker.png" width="386" alt="Select the ESP under Physical phones on a SIP account.">
 
-You can call it by name straight away. Want to use the keypad? Give it a free **Extension** and choose **Submit**.
+Keep the first line to receive calls on both accounts. To move the phone,
+unlink it from its old account. Deleting the account also deletes its voicemail
+and recordings and disconnects every other phone using it.
 
-### 📞 Already have a kitchen phone?
+On the handset, **Options > SIP accounts** lets you choose the outgoing line.
+The ESPHome device page shows registration for each line. Update both the
+integration and firmware for managed lines. Standard profiles support two
+accounts, including manual ones. See the [illustrated setup](docs/USER_GUIDE.md#add-an-esphome-phone)
+and [how to configure up to four lines](docs/ESP_REGISTRATION.md#choose-a-sip-account).
 
-Say your tablet already rings on **Kitchen (203)**. Put the ESP on that number too. Whoever answers first gets the call. Everyone else can get back to ignoring it.
+### 📒 Contacts and the phone cards
 
-<img src="docs/images/sip-account-clients.png" width="510" alt="One Kitchen account on extension 203 can ring an ESPHome phone, a SIP desk phone, a softphone, a dashboard card and Companion Phone.">
-
-Choose **Kitchen** on the dashboard card. For a SIP desk phone or a softphone
-such as Zoiper, use Kitchen's SIP credentials. For the [compatible Android app](docs/USER_GUIDE.md#android-incoming-calls),
-select the handset under **Companion phones**.
-
-**Moving the ESP to 203?** Keep the device in ESPHome. In VoIP Stack, open the automatic account, click the bin beside the ESP under **Physical phones**, then **Submit**. This keeps the old account and its messages.
-
-If you no longer need the automatic account, you can delete it instead. Use **⋮ > Delete** beside the **SIP account** gear. This removes its voicemail and recordings and disconnects its other clients.
-
-<img src="docs/images/esp-account-delete.png" width="386" alt="Delete in the Kitchen ESP SIP account menu removes the whole account.">
-
-Open **Kitchen > Physical phones > Add**. Select **Kitchen ESP (ESPHome)**, then choose **Add** and **Submit**. VoIP Stack sends the new credentials to the phone.
-
-<img src="docs/images/esp-phone-picker.png" width="386" alt="Choosing Kitchen ESP in the physical phone picker.">
-
-### 📱 Two numbers on the same handset
-
-Want the kitchen phone to take **Office (204)** calls too? Leave Kitchen linked. Repeat **Physical phones > Add** on Office. You can also keep the automatic account and add a second one this way.
-
-The **ESPHome device page** now shows a sensor for every configured line. You can see which account is registered even on a phone without a display.
-
-<img src="docs/images/esp-line-sensors.png" width="386" alt="The Kitchen ESP device page shows both Kitchen and Office registered.">
-
-On the ESP, open **Options > SIP accounts** and tap **Set as default**. The blue row shows which line you call from. The phone remembers the accounts and your choice after a restart.
-
-<img src="docs/images/esp-sip-accounts.png" width="300" alt="Both lines are connected. Office is selected for outgoing calls.">
-
-Update both VoIP Stack and the ESP firmware for automatic multiline setup. The default firmware fits two accounts, including manual ones. [Set up your first ESP](docs/USER_GUIDE.md#add-an-esphome-phone) or [configure up to four lines](docs/ESP_REGISTRATION.md#choose-a-sip-account).
-
-**Assigned person** is optional. [Choose a person](docs/USER_GUIDE.md#assign-a-person-to-a-sip-account) for the account if you want their name or picture associated with it. You decide separately which [Companion phones](docs/USER_GUIDE.md#android-incoming-calls) ring.
+- The [Contacts panel](docs/CONTACT_SOURCES.md) shows internal destinations
+  alongside address book contacts. Export the filtered list, check conflicts
+  before importing and restore missing media or automation destinations.
+- The Phonebook card keeps the selected sensor, title and reading position
+  across updates. Long numbers fit narrow cards.
+- The Dashboard distinguishes destinations with the same name and keeps
+  controls available when the selected account or language changes.
+  If a different call arrives between pressing and releasing **Answer**,
+  the new caller keeps ringing until you choose to answer.
 
 ### More changes
 
-- Call `media.kitchen_speaker` from an internal phone to speak through the kitchen
-  speaker. Live announcements now stream at 48 kHz mono and 128 kbit/s.
-  To give it a short number, choose **Add contact > Media**.
-  See [speaker setup](docs/SERVICES.md#voip_stackadd_contact).
+- Speak through Google Nest and other compatible Home Assistant media players
+  from an internal phone or the VoIP Stack card. Live announcements stream
+  as mono MP3 at 48 kHz and 128 kbit/s. See [speaker setup](docs/USER_GUIDE.md#make-a-live-announcement-on-a-speaker).
 - A keypad menu can now read the question while it listens. The first key
   interrupts the prompt and counts toward the answer in
   [Wait for keypad input](docs/SERVICES.md#voip_stackwait_for_dtmf).
+  See the [single-key menu in the editor](docs/USER_GUIDE.md#build-a-keypad-menu).
 - Each SIP account has a **Can call external numbers** switch for automations.
   Existing number exceptions still apply.
 - The [wired P4 example](yamls/voip-only/esphome-native/generic-p4-ethernet-voip.yaml)
@@ -78,7 +66,7 @@ Update both VoIP Stack and the ESP firmware for automatic multiline setup. The d
   before the response screen opens.
 - Clarify how to call another extension across networks and why the calling
   tab cannot also answer the call.
-- On ESP32-S3, the development video renderer uses `esp_new_jpeg` by default
+- On ESP32-S3, the video renderer uses `esp_new_jpeg` by default
   and falls back to `esp_jpeg` when needed. Display geometry stays unchanged.
 - Audio Stack preserves the hardware volume curve on startup when
   `master_volume_min_db` is omitted. Maximum volume is unchanged.

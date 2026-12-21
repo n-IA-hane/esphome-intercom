@@ -1112,6 +1112,10 @@ with optional `language` and provider `options`. For a recording, choose an
 audio file (`media`) as in **Play audio to the caller**. Choose one source
 or leave the section empty for a silent wait.
 
+For a single-key menu, collapse **Optional prompt** and open **Options**
+directly below it. Set **Maximum digits** to `1` so the first digit completes
+the choice immediately. See the [three steps in the editor](USER_GUIDE.md#build-a-keypad-menu).
+
 ```yaml
 - action: voip_stack.wait_for_dtmf
   data:
