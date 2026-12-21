@@ -569,8 +569,8 @@ Home Assistant 2026.7 and ESPHome 2026.10 requirements.
 
 | Channel | Version | Starting point |
 | --- | --- | --- |
-| [Stable](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.1) | **2026.12.1** | Voicemail transcription, two-way paging, CardDAV and coordinated firmware from `main`. |
-| [Previous release](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.0) | **2026.12.0** | Shared SIP accounts, Dashboard, popups and desk-phone provisioning. |
+| [Stable](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.2) | **2026.12.2** | The complete Contacts panel, live speaker announcements, ESP caller photos and multiple SIP accounts per handset. |
+| [Previous release](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.1) | **2026.12.1** | Voicemail transcription, two-way paging, CardDAV and coordinated firmware from `main`. |
 | [Development channel](https://github.com/n-IA-hane/esphome-intercom/releases) | When available | See the prerelease guide below for testing upcoming changes. |
 
 To test a fix on the development channel, follow the [illustrated prerelease guide](#install-a-prerelease).
