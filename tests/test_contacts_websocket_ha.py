@@ -310,6 +310,21 @@ async def test_list_keeps_destinations_when_editor_or_pbx_address_is_unavailable
     assert all(not item["sip_uris"] for item in items.values())
 
 
+async def test_list_uses_public_directory_categories_even_for_older_rows(ws):
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+    ws.runtime.directory.replace([
+        RosterEntry("Office", metadata={"endpoint_kind": "group"}),
+        RosterEntry("Manager", metadata={"endpoint_kind": "service"}),
+        RosterEntry("Menu", metadata={"endpoint_kind": "service", "virtual_endpoint": "automation"}),
+        RosterEntry("Staff", metadata={"endpoint_kind": "group", "group_type": "ring", "members": ["Office"]}),
+    ])
+    rows = ok(await ws.call("list", source_id="internal"))["items"]
+    assert {row["name"]: row["kind"] for row in rows} == {
+        "Office": "group", "Manager": "service", "Menu": "automation", "Staff": "ring_group",
+    }
+
+
 async def test_save_creates_and_updates(hass, ws):
     saved = ok(await ws.call("save", contact={
         "name": "Pizza Place", "numbers": [{"raw": "03 555 111", "label": "work"}, "+9613555222"],

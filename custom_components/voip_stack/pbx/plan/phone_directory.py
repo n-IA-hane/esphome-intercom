@@ -11,7 +11,7 @@ from dataclasses import replace
 import logging
 from typing import TYPE_CHECKING, overload
 
-from .directory import DirectoryService
+from .directory import DirectoryService, GroupKind
 from .directory_aliases import contact_key_reference, directory_account_username
 from .roster import RosterEntry, RosterError, find_entry
 from ..account.identity import normalize_roster_key
@@ -21,6 +21,26 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 _PRIVATE_FIELDS = {"password", "auth_password", "secret", "token", "pin", "pin_hash", "authorization"}
+
+
+def directory_destination_kind(row: RosterEntry) -> str:
+    """Public directory category independent of a registration or receiving client."""
+    if row.addressing.managed_account and not row.addressing.application:
+        return "sip_account"
+    if row.service is not None:
+        return "assist" if row.service.kind is DirectoryService.ASSIST else row.service.kind.value
+    if row.group is not None:
+        if row.group.kind is GroupKind.RING:
+            return "ring_group"
+        return "conference" if row.group.kind is GroupKind.CONFERENCE else "group"
+    if row.addressing.service_label in {"ring_group", "conference"}:
+        return row.addressing.service_label
+    if row.addressing.service_label:
+        return "service"
+    # Older public rows can declare a category without the application details.
+    if row.reference.endpoint_kind in {"group", "service"}:
+        return row.reference.endpoint_kind
+    return "contact"
 
 
 @overload

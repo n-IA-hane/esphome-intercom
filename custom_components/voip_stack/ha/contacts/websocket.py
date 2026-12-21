@@ -300,17 +300,15 @@ def _photo_url(runtime, pid: str) -> str:
     return photo_path(runtime.contacts.photo_token(pid), pid)
 
 
-def _contact_item(runtime, contact: Contact) -> dict[str, Any]:
+def _contact_item(runtime, contact: Contact, *, photo_key: tuple[str, str] | None = None) -> dict[str, Any]:
     store = runtime.contacts
-    pid = contact.photo or store.fallback_photo(contact.source_id, contact.id)
+    pid = contact.photo or store.fallback_photo(*(photo_key or (contact.source_id, contact.id)))
     person = store.person_for(contact.id) if contact.source_id == MANUAL_SOURCE else ""
     return {**contact.to_dict(), "photo_url": _photo_url(runtime, pid), **({"person": person} if person else {})}
 
 
 def _item(entry, runtime, row: _Row, duplicate_of: str) -> dict[str, Any]:
-    item = _contact_item(runtime, row.contact)
-    if row.kind == "sip_account":
-        item["photo_url"] = _photo_url(runtime, runtime.contacts.fallback_photo("sip_account", row.contact.id))
+    item = _contact_item(runtime, row.contact, photo_key=row.photo_key)
     item.update(
         display_name=row.contact.display_name(), shared=row.shared, kind=row.kind, duplicate_of=duplicate_of,
     )

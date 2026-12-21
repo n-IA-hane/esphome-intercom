@@ -11,7 +11,9 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 
 from ...pbx.contacts.model import Contact
-from ...pbx.plan.directory import DirectoryService, GroupKind
+from ...pbx.plan.directory import DirectoryService
+from ...pbx.plan.directory_aliases import directory_account_id
+from ...pbx.plan.phone_directory import directory_destination_kind
 from ...pbx.plan.roster import RosterEntry
 
 DIRECTORY_SOURCE = "directory"
@@ -26,31 +28,18 @@ class PanelRow:
     # Published route for resolving an in-scope group member or IVR fallback.
     # This never becomes the row's stable identity or an editor field.
     route: str = ""
+    photo_key: tuple[str, str] | None = None
 
 
-def _kind_and_owner(row: RosterEntry, owners: Mapping[tuple[str, str], str]) -> tuple[str, str]:
-    """Use the declared owner even if the public name or extension has changed."""
-    if row.addressing.managed_account and not row.addressing.application:
-        return "sip_account", owners.get(("phone", row.reference.endpoint_id), "")
-    if row.service is not None:
-        service = row.service
-        if service.kind is DirectoryService.QUEUE:
-            return "queue", owners.get(("group", service.identity), "")
-        if service.kind is DirectoryService.PAGING:
-            return "paging", owners.get(("paging", service.identity), "")
-        if service.kind is DirectoryService.ASSIST:
-            return "assist", ""
-        return service.kind.value, ""
-    if row.group is not None:
-        kind = {GroupKind.RING: "ring_group", GroupKind.CONFERENCE: "conference"}.get(row.group.kind, "group")
-        return kind, owners.get(("group", row.group.identity), "")
-    if row.addressing.service_label in {"ring_group", "conference"}:
-        return row.addressing.service_label, ""
-    if row.reference.endpoint_kind == "group":
-        return "group", ""
-    if row.addressing.service_label or row.reference.endpoint_kind == "service":
-        return "service", ""
-    return "native", ""
+def _editor(row: RosterEntry, owners: Mapping[tuple[str, str], str]) -> str:
+    """Resolve the native editor by durable identity even after a rename."""
+    if account := directory_account_id(row):
+        return owners.get(("phone", account), "")
+    if queue := row.service_identity(DirectoryService.QUEUE):
+        return owners.get(("group", queue), "")
+    if paging := row.service_identity(DirectoryService.PAGING):
+        return owners.get(("paging", paging), "")
+    return owners.get(("group", row.group.identity), "") if row.group else ""
 
 
 def internal_rows(
@@ -67,7 +56,7 @@ def internal_rows(
         # pending refresh after a deletion or a sharing change.
         if row.metadata.get("contact_source"):
             continue
-        kind, owner = _kind_and_owner(row, owners)
+        kind = directory_destination_kind(row)
         shared = row.enabled and bool(row.metadata.get("directory_shared", True))
         try:
             uri = directory_uri(row) if row.enabled else ""
@@ -75,7 +64,7 @@ def internal_rows(
             # Keep the editor reachable if the PBX address is missing or invalid.
             uri = ""
         index = by_id.get(row.id.casefold())
-        if index is not None and kind in {"native", "automation", "media"}:
+        if index is not None and kind in {"contact", "automation", "media"}:
             existing = native[index]
             contact = existing.contact
             if existing.kind == "sip_device" or (uri and not contact.sip_uris):
@@ -92,6 +81,10 @@ def internal_rows(
             enabled=row.enabled,
             sip_uris=(uri,) if uri else (),
         )
-        managed.append(PanelRow(contact, kind, shared, owner, row.account_username or row.id))
+        account = directory_account_id(row)
+        managed.append(PanelRow(
+            contact, "native" if kind == "contact" else kind, shared, _editor(row, owners),
+            route=row.account_username or row.id, photo_key=("sip_account", account) if account else None,
+        ))
     managed.sort(key=lambda row: (row.contact.display_name().casefold(), row.contact.id))
     return [*native, *managed]
