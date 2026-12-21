@@ -76,6 +76,16 @@ def test_rebind_phone_keeps_controls_and_incoming_call_on_the_selected_account(d
         options.click()
         options.click()
     options.focus()
+    # Some browsers preserve focus across a synchronous disable/enable cycle.
+    # Both accounts support these controls, including during the handoff.
+    page.evaluate("""() => {
+      window.disabledControls = [];
+      const observer = new MutationObserver(changes => {
+        for (const change of changes) disabledControls.push(change.target.title);
+      });
+      for (const control of [dashboard._els.options, dashboard._els.keypad])
+        observer.observe(control, {attributeFilter:['disabled']});
+    }""")
     for owner in ("Office", "Desk", "Office"):
         page.evaluate("""name=>{
           dashboard.setConfig({device_id:name+'-device'});
@@ -86,6 +96,7 @@ def test_rebind_phone_keeps_controls_and_incoming_call_on_the_selected_account(d
         expect(options).to_be_enabled()
         expect(options).to_be_focused()
         expect(page.locator(".dashboard-header .keypad")).to_be_enabled()
+        assert page.evaluate("disabledControls") == []
     page.evaluate("incoming('Office')")
     expect(page.locator(".owner-call .answer")).to_be_visible()
     assert page.evaluate("dashboard._phoneView._accountSnapshot.call_id") == "Office-call"

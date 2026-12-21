@@ -110,7 +110,9 @@ class VoipStackDashboardCard extends HTMLElement {
       this._epoch++;
       this._releaseOwner();
       this._ownerSnapshot = null;
-      this._phonePresentation = {video:false,settings:false,keypad:false,transfer:false,controls:false,keypadAvailable:false,optionsAvailable:false};
+      // The mounted phone publishes its new controls during setConfig.
+      // Clearing them first would disable and blur the focused header button
+      // when the previous controller synchronously notifies its release.
       this._videoFocusCallId = "";
       this._pending = "";
       this._error = "";
