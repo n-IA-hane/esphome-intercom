@@ -1,4 +1,4 @@
-"""The admin Contacts panel: search, edit, share override, import and sources."""
+"""The admin Contacts panel: directory, editing, import, export and sources."""
 
 from pathlib import Path
 import shutil
@@ -69,7 +69,7 @@ def open_panel(runner, language="en"):
     page = browser.new_context().new_page()
 
     def serve(route):
-        name = route.request.url.rsplit("/", 1)[-1]
+        name = route.request.url.rsplit("/", 1)[-1].partition("?")[0]
         if name in {"voip-stack-contacts.js", "voip-stack-i18n.js"}:
             route.fulfill(content_type="text/javascript", body=(ASSETS / name).read_text())
         else:
@@ -84,7 +84,7 @@ def open_panel(runner, language="en"):
 def mount(page, language="en"):
     page.evaluate(
         """async (language) => {
-            await import('/voip-stack-contacts.js');
+            await import('/voip-stack-contacts.js?v=contacts-test');
             window.panel = document.createElement('voip-stack-contacts');
             panel.hass = hass(language);
             panel.route = {path: '/contacts'};
@@ -175,6 +175,218 @@ def test_delete_selected_manual_contacts_only():
         browser.close()
 
 
+def test_directory_owners_and_extension_filters_on_a_narrow_screen():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.set_viewport_size({"width": 320, "height": 640})
+        page.evaluate("""() => {
+            const {desk, mom, pizza} = fixtures;
+            const kinds = ['sip_account', 'ring_group', 'conference', 'paging', 'queue', 'assist', 'service', 'group'];
+            const rows = kinds.map((kind, i) => ({
+                ...desk, kind, id: 'destination' + i, source_id: 'directory',
+                display_name: i === 0 ? 'Kitchen' : 'Route ' + i,
+                extension: '00' + (21 + i), sip_uris: ['sip:' + 'desk'.repeat(20) + '@example.test'],
+                subentry_id: ['assist', 'service'].includes(kind) ? '' : 'sub' + i,
+                editor_title: ['assist', 'service'].includes(kind) ? '' : 'Caffè & A+B #1',
+            }));
+            rows.push(pizza, mom, {...desk, editor_title: 'Desk 201'});
+            handlers.list = async req => {
+                const items = rows.filter(row => (!req.kind || row.kind === req.kind)
+                    && (!req.source_id || row.source_id === req.source_id
+                        || (req.source_id === 'internal' && ['directory', 'subentry'].includes(row.source_id)))
+                    && (req.shared == null || req.shared === row.shared)
+                    && (!req.query || row.extension.includes(req.query)));
+                return {items, total: items.length};
+            };
+        }""")
+        mount(page)
+        rows = page.get_by_role("listitem")
+        expect(rows).to_have_count(11)
+        assert "kind" not in calls(page, "list")[0]
+        integration = "/config/integrations/integration/voip_stack"
+        for index, label in enumerate(["SIP account", "Ring group", "Conference group", "Paging group",
+                                       "Call queue", "Assist", "Service", "Group"]):
+            row = page.locator(f'li[data-id="destination{index}"]')
+            expect(row).to_contain_text(label)
+            expect(row.locator("select, input, button")).to_have_count(0)
+            if label == "Service":
+                expect(row.get_by_role("link")).to_have_count(0)
+                expect(row).to_contain_text("Read-only")
+            else:
+                url = integration if label == "Assist" else integration + "?search=Caff%C3%A8%20%26%20A%2BB%20%231"
+                expect(row.get_by_role("link")).to_have_attribute("href", url)
+                expect(row.get_by_role("link")).to_have_text("Edit in VoIP Stack")
+                expect(row).not_to_contain_text("Read-only")
+        expect(rows.filter(has_text="Mom")).to_contain_text("Synced")
+        expect(page.get_by_role("link", name="Edit in VoIP Stack · Desk")).to_have_attribute(
+            "href", integration + "?search=Desk%20201"
+        )
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.get_by_role("combobox", name="Source", exact=True).select_option(label="Internal destinations")
+        expect(rows).to_have_count(9)
+        page.get_by_role("combobox", name="Sharing").select_option("shared")
+        types = page.get_by_role("combobox", name="Contact type")
+        types.select_option("sip_account")
+        search = page.get_by_role("searchbox")
+        expect(search).to_have_attribute("placeholder", "Search by name, extension, number or category")
+        search.fill("0021")
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("Extension 0021")
+        assert calls(page, "list")[-1] == {
+            "type": "voip_stack/contacts/list", "query": "0021", "kind": "sip_account",
+            "source_id": "internal", "shared": True, "offset": 0, "limit": 100,
+        }
+        types.select_option("")
+        assert "kind" not in calls(page, "list")[-1]
+        rows.first.get_by_role("link").click()
+        assert page.evaluate("location.pathname + location.search") == integration + "?search=Caff%C3%A8%20%26%20A%2BB%20%231"
+        browser.close()
+
+
+def test_export_downloads_all_filtered_pages_in_each_format_with_per_download_consent():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("""() => {
+            handlers.list = async () => ({items: [fixtures.pizza], total: 140});
+            handlers.export = async req => ({content: req.format + ' · Caffè', count: 140});
+        }""")
+        mount(page)
+        expect(page.get_by_role("button", name="Load more")).to_be_visible()
+        expect(page.get_by_text("1 of 140 contacts", exact=True)).to_be_visible()
+        page.get_by_role("combobox", name="Source", exact=True).select_option("manual")
+        page.get_by_role("combobox", name="Contact type").select_option("address_book")
+        page.get_by_role("searchbox").fill("caffè")
+        dialog = page.get_by_role("dialog")
+        private = dialog.get_by_role("checkbox", name="Include contacts that are not shared")
+        for fmt, sharing, consent in [("json", "", False), ("csv", "hidden", True), ("vcf", "shared", False)]:
+            page.get_by_role("combobox", name="Sharing").select_option(sharing)
+            expect(page.get_by_text("Exported 140 contacts.")).to_have_count(0)
+            page.get_by_role("button", name="Export").click()
+            expect(dialog).to_contain_text("all pages matching your filters")
+            dialog.get_by_label("Export format").select_option(fmt)
+            expect(private).not_to_be_checked()
+            download = dialog.get_by_role("button", name="Download")
+            if sharing == "hidden":
+                expect(download).to_be_disabled()
+                private.check()
+            elif sharing == "shared":
+                expect(private).to_be_disabled()
+            with page.expect_download() as started:
+                download.click()
+            file = started.value
+            assert file.suggested_filename == f"voip-stack-contacts.{fmt}"
+            assert file.path().read_text() == f"{fmt} · Caffè"
+            assert calls(page, "export")[-1] == {
+                "type": "voip_stack/contacts/export", "query": "caffè", "kind": "address_book",
+                "source_id": "manual", "format": fmt, "include_private": consent,
+                **({"shared": sharing == "shared"} if sharing else {}),
+            }
+            expect(dialog).to_have_count(0)
+            expect(page.get_by_text("Exported 140 contacts.")).to_be_visible()
+        page.get_by_role("tab", name="Import").click()
+        expect(page.get_by_text("Exported 140 contacts.")).to_have_count(0)
+        browser.close()
+
+
+def test_singular_contact_count_export_and_source():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("""() => {
+            const sources = handlers.sources;
+            handlers.sources = async () => {
+                const data = await sources();
+                data.sources[0].status.count = 1;
+                return data;
+            };
+            handlers.export = async () => ({content: 'Pizza', count: 1});
+        }""")
+        mount(page)
+        page.get_by_role("searchbox").fill("Pizza")
+        expect(page.get_by_text("1 contact", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Export").click()
+        with page.expect_download():
+            page.get_by_role("button", name="Download").click()
+        expect(page.get_by_text("Exported 1 contact.", exact=True)).to_be_visible()
+        page.get_by_role("tab", name="Sources").click()
+        expect(page.get_by_text("Exported 1 contact.", exact=True)).to_have_count(0)
+        expect(page.get_by_role("listitem").filter(has_text="Family")).to_contain_text(" · 1 contact · ")
+        browser.close()
+
+
+def test_internal_only_esp_directory_counts_and_filters_in_italian():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.set_viewport_size({"width": 360, "height": 740})
+        page.evaluate("""() => {
+            const previous = handlers.sources;
+            handlers.sources = async () => ({...await previous(), shared_count: 0,
+                esp: {internal: 12, reserve: 8, budget: 44, shared: 0, left_out: []}, warnings: []});
+            handlers.list = async () => ({items: Array.from({length: 12}, (_, i) => ({
+                ...fixtures.desk, id: 'desk' + i, display_name: 'Desk ' + i,
+                source_id: 'directory', kind: 'sip_account', extension: String(100 + i),
+            })), total: 12});
+        }""")
+        mount(page, "it")
+        panel = page.get_by_role("tabpanel")
+        expect(panel.get_by_role("listitem")).to_have_count(12)
+        expect(panel.get_by_role("listitem").get_by_text("Condiviso", exact=True)).to_have_count(12)
+        expect(panel).to_contain_text("12 destinazioni interne · 44 posti disponibili per i contatti della rubrica")
+        expect(panel).not_to_contain_text("0 di 0")
+        expect(panel.get_by_role("link", name="Modifica in VoIP Stack · Desk 0")).to_be_visible()
+        panel.get_by_role("combobox", name="Tipo di contatto").select_option("sip_account")
+        panel.get_by_role("button", name="Esporta").click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog.get_by_role("button", name="Scarica")).to_be_enabled()
+        expect(dialog.get_by_role("checkbox", name="Includi i contatti non condivisi")).not_to_be_checked()
+        browser.close()
+
+
+def test_empty_failed_and_cancelled_exports_never_download():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("""() => {
+            window.downloads = [];
+            document.addEventListener('click', event => {
+                if (event.target.download) downloads.push(event.target.download);
+            });
+            handlers.export = async () => ({count: 0, content: 'Name,Number'});
+        }""")
+        mount(page)
+        page.get_by_role("button", name="Export").click()
+        dialog = page.get_by_role("dialog")
+        submit = dialog.get_by_role("button", name="Download")
+        submit.click()
+        expect(dialog).to_contain_text("No contacts match these export settings.")
+        page.evaluate("""() => { handlers.export = async () => { throw {message: 'Export failed'}; }; }""")
+        submit.click()
+        expect(dialog.get_by_role("alert")).to_have_text("Export failed")
+        page.evaluate("""() => {
+            handlers.export = () => new Promise(resolve => {
+                window.releaseExport = () => resolve({count: 1, content: 'late'});
+            });
+        }""")
+        dialog.get_by_role("checkbox").check()
+        submit.click()
+        expect(submit).to_be_disabled()
+        dialog.get_by_role("button", name="Cancel").click()
+        page.get_by_role("button", name="Export").click()
+        expect(dialog.get_by_role("checkbox")).not_to_be_checked()
+        page.evaluate("releaseExport()")
+        expect(dialog).to_be_visible()
+        assert page.evaluate("downloads") == []
+        browser.close()
+
+
 def test_stale_list_response_is_discarded_and_load_more_pages():
     from playwright.sync_api import expect, sync_playwright
 
@@ -233,6 +445,254 @@ def anna():
         "sip_uris": [], "extension": "", "categories": [], "share_override": "inherit",
         "enabled": True, "remote_uid": "", "remote_etag": "",
     }
+
+
+def pick_json(page, name="contacts.json", content=b'{"format":"voip_stack.contacts","version":1}'):
+    page.get_by_label("Contact file").set_input_files(
+        files=[{"name": name, "mimeType": "application/json", "buffer": content}]
+    )
+
+
+def test_json_import_preview_keeps_manual_changes_distinct_from_managed_references():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.set_viewport_size({"width": 320, "height": 640})
+        page.evaluate("""anna => {
+            const update = {...anna, id: 'alice', name: 'Alice', extension: '0011',
+                sip_uris: ['sip:first@example.test', 'sip:second@example.test']};
+            const duplicate = {...anna, id: 'bob', name: 'Bob'};
+            const conflict = {...anna, id: 'c', name: 'Casey', extension: '200'};
+            window.preview = {
+                contacts: [anna, update, duplicate, conflict],
+                duplicates: [{incoming: update, existing_id: 'a', existing_name: 'Alice Smith'},
+                             {incoming: duplicate, existing_id: 'bob', existing_name: 'Bob'}],
+                conflicts: [{incoming: 'c', name: 'Casey', field: 'extension', with: 'Reception'}],
+                unchanged: ['bob'], errors: ['Incomplete contact'], revision: 'r1',
+                references: [
+                    {kind: 'sip_account', name: 'Reception', extension: '200', status: 'matched'},
+                    {kind: 'queue', name: 'Support', extension: '710', status: 'changed'},
+                    {kind: 'address_book', name: 'From sync', extension: '', status: 'missing'},
+                ],
+            };
+            handlers.import_preview = async () => preview;
+        }""", anna())
+        mount(page)
+        page.get_by_role("tab", name="Import").click()
+        expect(page.get_by_label("Contact file")).to_have_attribute(
+            "accept", ".vcf,.csv,.json,text/vcard,text/csv,application/json"
+        )
+        content = b'{"format":"voip_stack.contacts","version":1,"contacts":[],"references":[]}'
+        pick_json(page, name="PHONEBOOK.JSON", content=content)
+        panel = page.get_by_role("tabpanel")
+        expect(panel).to_contain_text("New 1 · Updates 1 · Duplicates 1 · Conflicts 1 · Errors 1")
+        assert calls(page, "import_preview") == [{
+            "type": "voip_stack/contacts/import_preview", "format": "json",
+            "content": content.decode(), "mode": "merge",
+        }]
+        manual = page.get_by_role("table", name="Manual")
+        expect(manual.get_by_role("row").filter(has_text="Anna")).to_contain_text("New")
+        update = manual.get_by_role("row").filter(has_text="Alice")
+        for token in ("Update", "Alice Smith", "Extension 0011", "sip:first@example.test", "sip:second@example.test"):
+            expect(update).to_contain_text(token)
+        expect(manual.get_by_role("row").filter(has_text="Bob")).to_contain_text("Duplicate")
+        expect(manual.get_by_role("row").filter(has_text="Casey")).to_contain_text("Conflict")
+        expect(panel).to_contain_text("Matched 1 · Changed 1 · Missing 1")
+        managed = page.get_by_role("table", name="Managed destinations")
+        expect(managed).to_contain_text("Reception")
+        expect(managed).to_contain_text("Call queue")
+        expect(managed).to_contain_text("Extension 710")
+        expect(managed).to_contain_text("From sync")
+        expect(managed.get_by_role("button")).to_have_count(0)
+        assert page.evaluate("""() => document.documentElement.scrollWidth <= innerWidth &&
+            Array.from(panel.shadowRoot.querySelectorAll('.table-wrap')).every(el => el.scrollWidth <= el.clientWidth)""")
+        page.get_by_role("button", name="Import without 1 conflicting contact", exact=True).click()
+        expect(page.get_by_role("status")).to_contain_text("Added")
+        assert calls(page, "import_commit") == [{
+            "type": "voip_stack/contacts/import_commit", "mode": "merge", "revision": "r1",
+            "contacts": page.evaluate("preview.contacts"), "skip_conflicts": True,
+        }]
+        assert not calls(page, "create_destination")
+        browser.close()
+
+
+def test_import_updates_a_stale_preview_and_waits_for_explicit_confirmation():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("""anna => {
+            let revision = 0;
+            handlers.import_preview = async () => ({
+                contacts: [anna], duplicates: revision ? [{incoming: anna, existing_name: 'Previous name'}] : [],
+                unchanged: [], conflicts: [], errors: [], revision: 'r' + (++revision),
+            });
+            handlers.import_commit = async req => {
+                if (req.revision === 'r1') throw {
+                    code: 'preview_changed', message: 'Contacts changed. Review the new preview before importing.'
+                };
+                return {added: 0, updated: 1, removed: 0};
+            };
+        }""", anna())
+        mount(page)
+        page.get_by_role("tab", name="Import").click()
+        pick_json(page)
+        submit = page.get_by_role("button", name="Import", exact=True)
+        expect(page.get_by_role("table")).to_contain_text("New")
+        submit.click()
+        expect(page.get_by_role("alert")).to_contain_text("Review the new preview")
+        expect(page.get_by_role("table")).to_contain_text("Update")
+        expect(page.get_by_role("table")).to_contain_text("Previous name")
+        assert len(calls(page, "import_preview")) == 2
+        assert len(calls(page, "import_commit")) == 1
+        submit.click()
+        expect(page.get_by_role("status")).to_contain_text("updated 1")
+        assert [req["revision"] for req in calls(page, "import_commit")] == ["r1", "r2"]
+        browser.close()
+
+
+def test_only_separately_confirmed_missing_json_destinations_can_be_created():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.set_viewport_size({"width": 320, "height": 640})
+        page.evaluate("""() => {
+            const welcome = {id: 'welcome', source: 'subentry', kind: 'automation', name: 'Welcome',
+                extension: '301', enabled: true, settings: {timeout: 30, fallback_destination: 'Reception'}};
+            const speaker = {id: 'office', source: 'subentry', kind: 'media', name: 'Office',
+                extension: '302', enabled: true, settings: {media_player: 'media_player.speaker'}};
+            window.records = [welcome, speaker];
+            const created = new Set();
+            handlers.import_preview = async () => ({
+                contacts: [], duplicates: [], conflicts: [], errors: [],
+                references: [
+                    ...records.map(record => ({
+                        kind: record.kind, name: record.name, extension: record.extension,
+                        status: created.has(record.id) ? 'matched' : 'missing', can_create: true, record
+                    })),
+                    {name: 'Existing', kind: 'media', status: 'changed', can_create: true, record: speaker},
+                    {name: 'Missing owner', kind: 'sip_account', status: 'missing', can_create: true,
+                        record: {kind: 'sip_account'}},
+                    {name: 'Unresolved', kind: 'automation', status: 'missing', record: welcome},
+                ],
+            });
+            let attempts = 0;
+            handlers.create_destination = async req => {
+                if (!attempts++) throw {message: 'Destination already in use'};
+                created.add(req.reference.id);
+                return {};
+            };
+        }""")
+        mount(page)
+        page.get_by_role("tab", name="Import").click()
+        pick_json(page)
+        managed = page.get_by_role("table", name="Managed destinations")
+        expect(managed.get_by_role("button")).to_have_count(2)
+        expect(managed).to_contain_text("Timeout 30 s")
+        expect(managed).to_contain_text("Fallback destination Reception")
+        expect(managed).to_contain_text("media_player.speaker")
+        expect(page.get_by_role("button", name="Import", exact=True)).to_be_disabled()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        add = managed.get_by_role("button", name="Add call destination Welcome")
+        add.click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog).to_contain_text("Create Welcome in VoIP Stack?")
+        expect(dialog).to_contain_text("Set up any Home Assistant automation separately.")
+        dialog.get_by_role("button", name="Cancel").click()
+        assert not calls(page, "create_destination")
+        add.click()
+        dialog.get_by_role("button", name="Add call destination").click()
+        expect(page.get_by_role("alert")).to_contain_text("Destination already in use")
+        expect(add).to_be_enabled()
+        for name in ("Welcome", "Office"):
+            managed.get_by_role("button", name=f"Add call destination {name}").click()
+            dialog.get_by_role("button", name="Add call destination").click()
+            expect(managed.get_by_role("row").filter(has_text=name)).to_contain_text("Matched")
+            expect(page.get_by_role("status")).to_contain_text("Call destination added.")
+        expect(managed.get_by_role("button")).to_have_count(0)
+        records = page.evaluate("records")
+        assert [req["reference"] for req in calls(page, "create_destination")] == [records[0], *records]
+        assert len(calls(page, "import_preview")) == len(calls(page, "list")) == len(calls(page, "sources")) == 3
+        page.get_by_label("Replace manual contacts").check()
+        expect(page.get_by_role("button", name="Import", exact=True)).to_be_disabled()
+        assert not calls(page, "import_commit")
+        browser.close()
+
+
+def test_old_file_reads_previews_and_connections_cannot_replace_the_latest_import():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("""anna => {
+            const read = File.prototype.text;
+            File.prototype.text = function () {
+                if (this.name === 'slow-read.json') {
+                    return new Promise(resolve => { window.releaseRead = () => resolve('stale read'); });
+                }
+                return read.call(this);
+            };
+            handlers.import_preview = async req => {
+                if (req.content === 'stale preview') {
+                    await new Promise(resolve => { window.releasePreview = resolve; });
+                }
+                return {contacts: [{...anna, name: req.content}], duplicates: [], conflicts: [], errors: []};
+            };
+        }""", anna())
+        mount(page)
+        page.get_by_role("tab", name="Import").click()
+        pick_json(page, "slow-read.json")
+        page.wait_for_function("typeof window.releaseRead === 'function'")
+        pick_json(page, content=b"stale preview")
+        page.wait_for_function("typeof window.releasePreview === 'function'")
+        pick_json(page, content=b"Latest")
+        expect(page.get_by_role("table")).to_contain_text("Latest")
+        page.evaluate("releaseRead(); releasePreview()")
+        expect(page.get_by_role("table")).to_contain_text("Latest")
+        assert [r["content"] for r in calls(page, "import_preview")] == ["stale preview", "Latest"]
+        page.get_by_role("button", name="Import", exact=True).click()
+        assert calls(page, "import_commit")[0]["contacts"][0]["name"] == "Latest"
+        pick_json(page, content=b"stale preview")
+        page.wait_for_function("requests.filter(r => r.content === 'stale preview').length === 2")
+        page.evaluate("panel.hass = hass('en'); releasePreview()")
+        expect(page.get_by_role("table")).to_have_count(0)
+        expect(page.get_by_role("button", name="Import", exact=True)).to_have_count(0)
+        expect(page.get_by_label("Merge")).to_be_enabled()
+        browser.close()
+
+
+def test_protected_references_are_reviewable_beyond_the_first_200_and_creation_is_json_only():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("""() => {
+            const references = Array.from({length: 200}, (_, i) => ({
+                kind: 'sip_account', name: 'Account ' + i, extension: String(i), status: 'matched',
+            }));
+            references.push({kind: 'media', name: 'Last speaker', extension: '501', status: 'missing',
+                can_create: true, record: {kind: 'media', settings: {media_player: 'media_player.west'}}});
+            handlers.import_preview = async () => ({
+                contacts: [], references, conflicts: [], duplicates: [], errors: []
+            });
+        }""")
+        mount(page)
+        page.get_by_role("tab", name="Import").click()
+        for fmt, mime in (("vcf", "text/vcard"), ("csv", "text/csv"), ("json", "application/json")):
+            page.get_by_label("Contact file").set_input_files(
+                files=[{"name": f"contacts.{fmt}", "mimeType": mime, "buffer": b"contacts"}]
+            )
+            managed = page.get_by_role("table", name="Managed destinations")
+            expect(page.get_by_text("Showing the first 200 of 201 contacts.")).to_be_visible()
+            expect(managed).not_to_contain_text("Last speaker")
+            page.get_by_role("button", name="Load more").click()
+            expect(managed).to_contain_text("Last speaker")
+            expect(managed.get_by_role("button")).to_have_count(1 if fmt == "json" else 0)
+            expect(page.get_by_role("button", name="Import", exact=True)).to_be_disabled()
+        assert not calls(page, "import_commit") and not calls(page, "create_destination")
+        browser.close()
 
 
 def test_import_strips_media_previews_and_commits_merge():
@@ -318,16 +778,18 @@ def test_import_conflicts_skip_and_replace_confirmation():
         panel = page.get_by_role("tabpanel")
         expect(panel.get_by_text("extension", exact=False).first).to_be_visible()
         expect(panel.get_by_text("account:200", exact=False).first).to_be_visible()
-        commit = page.get_by_role("button", name="Import without 1 conflicting contacts")
+        commit = page.get_by_role("button", name="Import without 1 conflicting contact", exact=True)
         expect(commit).to_be_visible()
 
         # Replace mode asks again for a preview and then for confirmation with the count.
         page.get_by_label("Replace manual contacts").check()
         page.wait_for_function("requests.filter(r => r.type.endsWith('/import_preview')).length === 2")
         assert calls(page, "import_preview")[-1]["mode"] == "replace"
+        expect(panel).to_contain_text("Replace still removes every existing manual contact.")
         commit.click()
         dialog = page.get_by_role("dialog")
         expect(dialog).to_contain_text("4 existing manual contacts")
+        expect(dialog).to_contain_text("Some contacts cannot be imported.")
         dialog.get_by_role("button", name="Cancel").click()
         assert calls(page, "import_commit") == []
 
@@ -337,8 +799,32 @@ def test_import_conflicts_skip_and_replace_confirmation():
         sent = calls(page, "import_commit")[0]
         assert sent["mode"] == "replace" and sent["skip_conflicts"] is True
         assert len(sent["contacts"]) == 2
-        expect(page.get_by_role("status")).to_contain_text("Skipped")
-        expect(page.get_by_role("status")).to_contain_text("Bob")
+        expect(page.get_by_role("status")).to_contain_text("Skipped 1 conflicting contact · Bob")
+        browser.close()
+
+
+def test_multiple_conflicts_keep_plural_import_button_and_result():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("""anna => {
+            const skipped = ['Bob', 'Casey'];
+            handlers.import_preview = async () => ({
+                contacts: [anna, ...skipped.map(name => ({...anna, name, id: name}))],
+                conflicts: skipped.map(name => ({incoming: name, name, field: 'extension', with: 'Reception'})),
+                duplicates: [], errors: [],
+            });
+            handlers.import_commit = async () => ({added: 1, updated: 0, removed: 0, skipped});
+        }""", anna())
+        mount(page)
+        page.get_by_role("tab", name="Import").click()
+        pick_json(page)
+        page.get_by_role("button", name="Import without 2 conflicting contacts", exact=True).click()
+        expect(page.get_by_role("status")).to_contain_text("Skipped 2 conflicting contacts: Bob, Casey")
+        page.get_by_role("tab", name="Contacts").click()
+        page.get_by_role("tab", name="Import").click()
+        expect(page.get_by_role("status")).to_contain_text("Skipped 2 conflicting contacts: Bob, Casey")
         browser.close()
 
 
@@ -350,7 +836,8 @@ def test_sources_tab_esp_summary_sync_reorder_and_settings():
         mount(page)
         page.get_by_role("tab", name="Sources").click()
         panel = page.get_by_role("tabpanel")
-        expect(panel.get_by_text("ESP phones have room for 36 of 50 shared address book contacts")).to_be_visible()
+        expect(panel).to_contain_text("20 internal destinations · 36 of 50 shared address book contacts fit")
+        expect(panel).to_contain_text("36 slots for address book contacts · 8 reserved for static contacts")
         expect(panel.get_by_text("More than 256 address book contacts are shared")).to_be_visible()
         family = page.get_by_role("listitem").filter(has_text="Family")
         expect(family).to_contain_text("dav.example")
@@ -570,10 +1057,9 @@ def test_link_person_by_entity_and_set_local_photo_folder():
             'person.two': {attributes: {friendly_name: 'Alex', id: 'two'}},
             'switch.other': {attributes: {friendly_name: 'Other'}}
         }; }""")
-        expect(page.get_by_text("Media player", exact=True)).to_be_visible()
+        expect(page.get_by_role("listitem").filter(has_text="Desk")).to_contain_text("Media player")
         panel = page.get_by_role("tabpanel")
-        expect(panel.get_by_text("No address book contacts are shared with ESP phones.")).to_contain_text(
-            "Internal destinations are separate.")
+        expect(panel).to_contain_text("ESP phone directory · 2 internal destinations · 62 slots available for address book contacts")
         page.get_by_role("listitem").filter(has_text="Pizza").get_by_role("button", name="Edit").click()
         dialog = page.get_by_role("dialog")
         people = dialog.get_by_label("Photo from person")

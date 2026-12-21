@@ -1,9 +1,15 @@
 # Contact sources and contact management
 
-Add a CardDAV source under **Settings > Devices & services > VoIP Stack**.
-Use the administrator **Contacts** panel in the Home Assistant sidebar to
-search, share or import contacts. Existing integration contacts, their
-identifiers and automations remain in place. No contact migration is required.
+Open **Contacts** in the Home Assistant sidebar as an administrator. Search
+for an extension to see who answers it. You can find a SIP account, an
+automation, Assist, a group, a queue or a kitchen speaker in the same list
+as your saved contacts. Existing identifiers and automations stay in place.
+
+For example, enter `613` to find the kitchen speaker. Select **Edit in VoIP
+Stack** to open the integration page filtered to that destination. Use the
+gear beside the matching row to edit it. Assist uses the integration settings.
+
+<img src="images/contacts-search.png" width="360" alt="Searching for 613 finds the kitchen speaker and its Media player label">
 
 Contacts from an address book name callers and can be dialed. They never become
 phones, devices, entities or saved destinations. This page explains how they
@@ -14,9 +20,12 @@ are added, shared and limited. For the wire formats, see the
 
 | Kind | Where it lives | Edited in |
 | --- | --- | --- |
+| SIP account | One identity for the phones and apps using it | The SIP account editor |
+| Ring group, conference, paging group or queue | Its group configuration | The group or queue editor |
+| Assist | The configured Assist destination | VoIP Stack settings |
 | Integration contact | A native contact subentry | The integration page or `add_contact` |
 | Media player | A native destination for a media player | The integration page |
-| Panel contact | Private store | The Contacts panel, including CSV and vCard import |
+| Panel contact | Private store | The Contacts panel, including imported contacts |
 | Synced contact | A cache per source | Your CardDAV server |
 | Automation contact | A native contact subentry with a service device | The integration page |
 
@@ -194,9 +203,10 @@ budget = 64 - internal entries - static contact reserve
   the full shared set. Up to 256 results are returned per search, and paging
   continues beyond that. The panel warns when more than 256 contacts are shared.
 
-The ESP count covers shared manual, imported and synced address book contacts.
-Internal destinations such as SIP accounts, automations and media players
-occupy their own slots. They can appear on phones even when this count is zero.
+The ESP summary counts internal destinations separately from shared address
+book contacts. For example, 12 internal destinations and 8 reserved slots
+leave room for 44 address book contacts. **Shared** marks a destination
+eligible for distribution. A particular phone may still need a directory refresh.
 In the contact list, a shared contact that does not fit
 is marked **Not on ESP handsets**. The panel's internal count does not subtract
 any one phone's own row, so a given phone may have one more slot than shown.
@@ -210,42 +220,95 @@ The panel is in the sidebar for administrators. It has three tabs.
 
 **Contacts**
 
-- Search by name, number or category, and filter by source and by shared or not
-  shared. Results load in pages.
+- Search by name, extension, number or category. Combine type, source and
+  sharing filters. **Internal destinations** includes native contacts such
+  as media players and automations as well as SIP accounts, groups and services.
+  Searching and filtering cover every page.
 - **Add contact** and **Edit** work on panel contacts with photo, name, numbers
   with a label and a preferred flag, extension, SIP address, categories,
   enabled, and the share override.
 - Select several manual contacts and use **Delete selected**.
-- Synced and native contacts are read-only here. **Add call destination**
-  and the **Edit** link on native rows open the integration page.
+- Synced and native contacts are read-only here. Keep editing synced contacts
+  on the source server. **Add call destination** and **Edit in VoIP Stack**
+  link to the integration page.
 - Badges show the source, whether the contact is shared, disabled contacts, and
   duplicates. A contact with a photo shows it next to the name.
 
-**Import**
+### Export contacts
 
-1. Choose a `.vcf` file (one or many cards) or a `.csv` file exported from
-   Google Contacts or Outlook.
-2. Choose **Merge** or **Replace manual contacts**.
-3. Review the preview, then import.
+Set the filters you want, choose **Export**, pick a format and select
+**Download**. This includes every matching page, even if you have only loaded
+the first one. Clear the filters to export the shared phonebook. To include
+private or disabled contacts, explicitly select **Include contacts that are
+not shared** for that download.
+
+<img src="images/contacts-export.png" width="390" alt="Export dialog with VoIP Stack JSON selected and private contacts excluded">
+
+| Format | When to use it |
+| --- | --- |
+| CSV | Edit several contacts in a spreadsheet. Keep the ID and VoIP Stack columns when editing an export. |
+| vCard (.vcf) | Transfer names, numbers, labels and SIP addresses to a compatible phone or contacts app. |
+| VoIP Stack JSON | Move manual contacts between installations and compare the managed destinations. The file retains destination types, extensions, selected group members and supported media and automation settings. |
+
+For destinations without an extension, the phone needs to support dialing
+SIP addresses. VoIP Stack uses the PBX address when available. For a live,
+automatically updated directory, use [LDAP](LDAP_PHONES.md).
+
+The files omit credentials, photo links, photos and physical device bindings.
+Keep files containing private contacts in a private location. Other apps can
+discard the extra fields that distinguish internal destinations and store
+sharing preferences. Review the preview before importing a file they rewrote.
+Use a Home Assistant backup to move the full PBX configuration.
+
+### Import contacts
+
+1. Select **Import** and choose a vCard, a CSV from VoIP Stack, Google
+   Contacts or Outlook, or a VoIP Stack JSON file from this panel.
+2. Leave **Merge** selected to update matching contacts and add new ones.
+3. Check the names, dial targets, updates, duplicates and conflicts in the
+   preview. If another edit changes the proposed import, review it again.
+4. Choose **Import** or skip the conflicting rows. A file with no importable
+   rows cannot clear the list.
 
 Before upload, the browser turns the first embedded photo of each card into a
 small square JPEG, and removes logos, sounds, keys and photos given as a URL.
-The file must be under 3 MiB after that. When only the photos make it larger,
+Files can contain up to 5,000 entries and 3 MiB of data. When only the photos make the file larger,
 they are left out and the panel says so. Split the file to keep them.
 
-The preview lists the contacts it found, those that match an existing manual
-contact, and any problems in the file. **Merge** updates a contact that matches
-by id, by the card's UID, or by name plus a shared number, and adds the rest.
-Your share override and enabled setting on an existing contact are kept.
-**Replace manual contacts** replaces only the panel contacts after you confirm.
-Synced contacts and all native subentries remain unchanged.
-The import is one write.
+**Merge** matches by ID, card UID, or name plus a common phone number. It
+keeps the existing sharing preference, enabled setting, photo and person link
+when the file supplies no replacement photo. An unchanged row is a duplicate.
+
+**Replace manual contacts** removes the previous list of panel contacts
+after confirmation, including rows omitted from the file or skipped due to
+conflicts. This can also remove their photo and person links. Native and
+synced destinations stay with their original editors.
 
 An imported contact must not use a name, extension or number that a phone,
 group, service or another contact already routes. The preview marks such
 contacts as **Conflict** and says what they conflict with. Choose **Import
 without N conflicting contacts** to import the rest, and the skipped names are
 listed afterwards.
+
+<img src="images/contacts-import.png" width="640" alt="Import preview with a new extension and a conflict with the kitchen speaker on 613">
+
+### Review managed destinations
+
+All three formats mark the rows managed elsewhere. An import can show them
+as **Matched**, **Changed** or **Missing** without creating a second manual
+contact. Existing SIP accounts, group memberships, Assist and CardDAV sources
+stay under their own editors.
+
+With **VoIP Stack JSON**, a compatible missing media or automation destination
+offers **Add call destination**. Confirm that row separately. The media player
+must already exist in Home Assistant. For an automation, include its internal
+fallback destination in the export and configure that destination first on
+the receiving system. The contact keeps its timeout. Create or relink the
+Home Assistant automation separately.
+
+The panel JSON file has its own format. The administrator action
+[`export_phonebook`](SERVICES.md#voip_stackexport_phonebook) returns a different
+document for service calls.
 
 **Sources**
 

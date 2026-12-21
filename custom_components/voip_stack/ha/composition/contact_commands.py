@@ -12,11 +12,15 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ...pbx.plan.roster import parse_roster_json
+from ..configuration.account_records import PhoneIdentityConflict, phone_endpoint_id, phone_subentries
 from ..configuration.contact_rules import bulk_namespace_conflicts
 from ..configuration.contact_config import contact_subentries, contact_subentry_identity
 from ..configuration.const import DOMAIN
+from ..configuration.contact_destination_import import check_destination, prepare_destination
+from ..configuration.group_records import group_subentries
 from ..configuration.store import manual_roster_entries
 from ..contacts.websocket import ContactCommandPorts, async_register_contact_commands
+from ..directory.directory_runtime import directory_uri
 from ..services import phonebook_services
 
 
@@ -26,6 +30,23 @@ def _subentry_contacts(entry) -> list[tuple[str, dict[str, Any], str]]:
         identity = contact_subentry_identity(subentry)
         rows.append((identity, {**subentry.data, "id": identity}, subentry.subentry_id))
     return rows
+
+
+def _directory_owners(entry) -> dict[tuple[str, str], str]:
+    """Resolve stable directory identities to the editor that owns each record."""
+    owners = {}
+    for row in phone_subentries(entry):
+        try:
+            owners["phone", phone_endpoint_id(row)] = row.subentry_id
+        except PhoneIdentityConflict:
+            # Keep the directory readable while the administrator repairs this account.
+            continue
+    for row in group_subentries(entry):
+        owners["group", str(row.data.get("group_id") or row.subentry_id)] = row.subentry_id
+    for row in entry.subentries.values():
+        if row.subentry_type == "paging":
+            owners["paging", str(row.data.get("paging_group_id") or row.subentry_id)] = row.subentry_id
+    return owners
 
 
 def _check_namespace(hass: HomeAssistant, records: list[dict[str, Any]], replacing: set[str]) -> None:
@@ -73,5 +94,7 @@ def async_register_contact_websocket(hass: HomeAssistant) -> None:
         hass,
         ContactCommandPorts(domain=DOMAIN, subentry_contacts=_subentry_contacts, check_namespace=_check_namespace,
             bulk_check_namespace=_bulk_check_namespace, prepare_group_release=_prepare_group_release,
+            directory_uri=directory_uri, directory_owners=_directory_owners,
+            check_destination=check_destination, prepare_destination=prepare_destination,
         ),
     )

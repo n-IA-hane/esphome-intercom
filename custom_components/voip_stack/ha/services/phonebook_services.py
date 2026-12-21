@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, replace
-import json
 import logging
 from typing import Any
 
@@ -25,6 +24,7 @@ from ..configuration.const import (
 from ..directory.directory_runtime import async_refresh_directory
 from ..configuration.duration_policy import resolve_service_timeout
 from ..runtime.entry import endpoint_directory
+from ...pbx.contacts.documents import replacement_records
 from ...pbx.plan.roster import dump_roster_json, parse_roster_json
 from ...pbx.account.identity import normalize_roster_key
 from ..configuration.store import manual_roster_entries, store_manual_roster_entries
@@ -218,12 +218,8 @@ def build_phonebook_service_handlers(
     async def set_contacts(call: ServiceCall) -> None:
         hass = call.hass
         try:
-            raw = json.loads(str(call.data.get("roster_json") or "[]"))
-            if isinstance(raw, dict):
-                raw = raw.get("contacts") or raw.get("entries") or []
-            if isinstance(raw, list):
-                raw = [_new_contact_data(hass, item) if isinstance(item, dict) else item for item in raw]
-            entries = parse_roster_json(raw)
+            raw = replacement_records(str(call.data.get("roster_json") or ""))
+            entries = parse_roster_json([_new_contact_data(hass, item) for item in raw])
         except (ValueError, TypeError) as error:
             raise ServiceValidationError(str(error)) from error
         _validate_contact_namespace(hass, entries)

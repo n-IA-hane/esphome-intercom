@@ -691,6 +691,9 @@ remove the invalid contact, or replace everything with `set_contacts`.
 
 ### `voip_stack.set_contacts`
 
+For a file from **Contacts > Export**, use the panel's
+[Import tab](CONTACT_SOURCES.md#import-contacts). It previews the changes.
+
 Replace all manual contacts with a JSON roster document. This acts on both
 places that hold manual contacts: panel contacts in the contact store and the
 contact subentries, Automation contacts included. A document without a contact
@@ -698,6 +701,12 @@ removes it from either. Contacts synced from an address book are never changed.
 
 Dynamic ESP, HA and registered SIP endpoint entries are not manual contacts and
 are rebuilt from their live sources.
+
+Supply a JSON array of manual roster records or an object containing a
+single `contacts` or `entries` array. The entire service response, a Contacts
+panel file, duplicate JSON keys and a list containing a malformed record are
+rejected before replacement. An explicit empty list (`[]`) clears the manual
+contacts, including automation and media destinations.
 
 ### `voip_stack.clear_contacts`
 
@@ -709,6 +718,11 @@ and every other roster entry are kept.
 
 Return the current central JSON phonebook in the administrator-only service
 response. The roster is never broadcast on the Home Assistant event bus.
+
+For a downloadable file use [**Contacts > Export**](CONTACT_SOURCES.md#export-contacts).
+To reuse individual records with `set_contacts`, read the `roster_json` value
+and select the manual records you intend to keep. The full directory also
+contains routes that belong to SIP accounts, groups and services.
 
 - `roster_json` holds the directory rows, including manual contacts that are
   not shared. It does not include contacts synced from an address book, so

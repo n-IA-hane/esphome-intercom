@@ -1,5 +1,6 @@
 """Adding address books preserves every existing contact subentry and route."""
 
+import json
 from unittest.mock import AsyncMock
 
 import pytest
@@ -133,6 +134,44 @@ async def test_set_contacts_replaces_both_stores(lab):
     assert manual_ids(lab) == []
     assert contact_titles(lab.entry) == {"B", "C"}
     lab.refresh.assert_awaited()
+
+
+async def test_set_contacts_rejects_envelopes_and_partial_replacements_before_writing(lab):
+    """A response pasted as a roster used to turn into a silent empty list."""
+    from homeassistant.exceptions import ServiceValidationError
+    from custom_components.voip_stack.pbx.contacts.legacy import contact_from_roster_record
+
+    populate(lab.hass, lab.entry)
+    lab.store.upsert_manual([contact_from_roster_record(contact_row("A", "A", number="+12025550100"), region="US")])
+    before = dict(lab.entry.subentries)
+    before_contacts = lab.store.contacts()
+    roster = '{"contacts":[{"name":"Legitimate","number":"123"}]}'
+    for malformed in (
+        json.dumps({"roster_json": roster}), json.dumps({"roster_json": roster, "contacts": []}),
+        '{"format":"voip_stack.contacts","version":1,"contacts":[],"references":[]}',
+        '{}', '', 'null', '{"contacts":null}', '{"contacts":{}}', '{"entries":false}',
+        '{"contacts":[],"entries":[]}', '{"entries":[{"name":"Legitimate"},null]}',
+        '{"contacts":[{"name":"Legitimate"}],"contacts":[]}', '[false]', '["name"]',
+        '{"contacts":[{"id":"a","source_id":"manual","numbers":[]}]}',
+    ):
+        with pytest.raises(ServiceValidationError):
+            await lab.hass.services.async_call(
+                "voip_stack", "set_contacts", {"roster_json": malformed}, blocking=True,
+            )
+        assert dict(lab.entry.subentries) == before
+        assert lab.store.contacts() == before_contacts
+        lab.refresh.assert_not_awaited()
+
+
+async def test_set_contacts_keeps_entries_and_explicit_empty_list_contract(lab):
+    await lab.hass.services.async_call("voip_stack", "set_contacts", {
+        "roster_json": '{"entries":[{"id":"B","name":"B","number":"+12025550124"}]}'
+    }, blocking=True)
+    assert contact_titles(lab.entry) == {"B"}
+    await lab.hass.services.async_call("voip_stack", "set_contacts", {
+        "roster_json": '{"version":2,"contacts":[]}'
+    }, blocking=True)
+    assert not contact_titles(lab.entry)
 
 
 async def test_set_contacts_with_a_plain_roster_uses_native_subentries(lab):

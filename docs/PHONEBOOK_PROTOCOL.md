@@ -265,7 +265,10 @@ Central roster services:
   ID, extension or number.
 - `voip_stack.set_contacts`: replace manual contacts from a JSON
   roster document. This replaces the contact store's manual contacts and the
-  contact subentries together, Automation contacts included.
+  contact subentries together, Automation contacts included. Supply an
+  explicit list or a roster object with one `contacts` or `entries` list.
+  The service rejects a wrapped action response and an export from the
+  [Contacts panel](CONTACT_SOURCES.md#export-contacts) before writing.
 - `voip_stack.clear_contacts`: clear manual central contacts from both places.
   Contacts synced from an address book are not touched.
 

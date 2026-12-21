@@ -77,8 +77,8 @@ async def ws(hass, book_lab, hass_ws_client):
     async_register_contact_websocket(hass)
     book_lab.client = client
 
-    async def call(kind, **payload):
-        await client.send_json_auto_id({"type": PREFIX + kind, **payload})
+    async def call(command, **payload):
+        await client.send_json_auto_id({"type": PREFIX + command, **payload})
         return await client.receive_json()
 
     book_lab.call = call
@@ -121,6 +121,75 @@ async def test_unknown_or_unloaded_entry(hass, ws):
     failed(await ws.call("list", entry_id=ws.entry.entry_id), "not_loaded")
 
 
+async def test_list_unifies_directory_and_native_contacts(hass, ws):
+    """Two native contacts appear once among all twelve PBX destinations."""
+    from collections import Counter
+
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
+    from custom_components.voip_stack.ha.configuration.const import CONF_ASSIST_ENDPOINT_ENABLED, CONF_ASSIST_EXTENSION
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+
+    for index in range(5):
+        name = f"Office {index}"
+        hass.config_entries.async_add_subentry(ws.entry, ConfigSubentry(
+            subentry_type="phone", title=name, unique_id=f"phone:office-{index}",
+            data={"name": name, "kind": "sip_account", "username": f"desk{index}", "password": SECRET,
+                  "username_source": "user", "extension": str(480 + index)}))
+    for kind, name, extension in (("ring", "Reception", "700"), ("queue", "Support", "710")):
+        data = normalize_group_data({"kind": kind, "name": name, "extension": extension, "members": ["bedroom0"]})
+        hass.config_entries.async_add_subentry(ws.entry, ConfigSubentry(
+            subentry_type="group", title=name, unique_id="group:" + data["group_id"], data=data))
+    for data in (
+        row("welcome", "IVR", ha_bridge=True, metadata={"virtual_endpoint": "automation", "automation_timeout": 30}),
+        row("speaker", "Speaker", extension="104", ha_bridge=True,
+            metadata={"virtual_endpoint": "media", "media_target": "media.kitchen"}),
+    ):
+        hass.config_entries.async_add_subentry(ws.entry, ConfigSubentry(
+            subentry_type="contact", title=data["name"], unique_id="contact:" + data["id"], data=data))
+    sync_registry_from_entry(hass, ws.entry)
+    ws.runtime.queues = QueueManager(hass, ws.entry)
+    ws.runtime.assist_config.update({CONF_ASSIST_ENDPOINT_ENABLED: True, CONF_ASSIST_EXTENSION: "666"})
+    snapshot = await async_refresh_directory(hass, peers=[])
+    assert len(snapshot) == 12
+
+    listing = ok(await ws.call("list"))
+    assert listing["total"] == len(listing["items"]) == 12
+    items = {item["display_name"]: item for item in listing["items"]}
+    assert Counter(item["kind"] for item in items.values()) == {
+        "sip_account": 7, "queue": 1, "ring_group": 1, "assist": 1, "media": 1, "automation": 1}
+    owners = {s.title: s.subentry_id for s in ws.entry.subentries.values()}
+    for name, item in items.items():
+        assert item["source_id"] == ("subentry" if name in {"IVR", "Speaker"} else "directory")
+        assert item.get("subentry_id") == owners.get(name)
+        assert item.get("editor_title") == (name if name in owners else None)
+        assert item["shared"] and item["enabled"] and not item["duplicate_of"]
+    assert items["Assist"]["extension"] == "666"
+    assert items["Office 0"]["extension"] == "480"
+    assert items["Speaker"]["extension"] == "104"
+    for name, user in (("Office 0", "desk0"), ("bedroom0", "bedroom0"), ("IVR", "IVR"),
+                       ("Speaker", "104"), ("Reception", "700"), ("Support", "710"), ("Assist", "666")):
+        assert items[name]["sip_uris"] == [f"sip:{user}@127.0.0.1:{ws.runtime.transport_config['sip_port']}"]
+    for private in (SECRET, "sip_contacts", "media.kitchen", "metadata", "device_id"):
+        assert private not in json.dumps(listing)
+    assert ok(await ws.call("list", query="104")) == {"total": 1, "items": [items["Speaker"]]}
+    assert ok(await ws.call("list", query="480", kind="sip_account", shared=True))["items"] == [items["Office 0"]]
+    assert ok(await ws.call("list", source_id="directory"))["total"] == 10
+    assert ok(await ws.call("list", source_id="internal"))["items"] == listing["items"]
+    assert ok(await ws.call("export", format="json", source_id="internal"))["count"] == 12
+    assert ok(await ws.call("list", source_id="subentry", kind="automation"))["items"] == [items["IVR"]]
+    assert ok(await ws.call("list", kind="queue", query="104"))["total"] == 0
+    assert ok(await ws.call("list", kind="sip_account", offset=6, limit=1)) == {
+        "total": 7, "items": [items["Office 4"]]}
+    assert ok(await ws.call("sources"))["esp"] == {
+        "internal": 12, "reserve": 8, "budget": 44, "shared": 0, "left_out": []}
+    failed(await ws.call("save", contact=items["Office 0"]), "not_address_book")
+    assert ok(await ws.call("delete", ids=[items["Office 0"]["id"]])) == {"removed": 0}
+    failed(await ws.call("set_share", contact_id=items["Office 0"]["id"], value="hide"), "not_found")
+    assert ws.store.contacts() == () and ws.runtime.directory.snapshot() == snapshot
+
+
 async def test_list_paging_and_filters(hass, ws):
     ws.store.upsert_manual([manual(f"m{i:03d}", "Zebra" if i == 0 else f"Person {i:03d}", f"+96131{i:05d}") for i in range(250)])
     ws.store.replace_partition(ws.source_id, [remote(ws.source_id, f"r{i}", f"Remote {i}", f"+96171{i:05d}")
@@ -134,10 +203,12 @@ async def test_list_paging_and_filters(hass, ws):
                  metadata={"virtual_endpoint": "automation", "automation_timeout": 30})))
 
     everything = ok(await ws.call("list", offset=0, limit=500))
-    assert everything["total"] == 255 and len(everything["items"]) == 255
+    assert everything["total"] == len(everything["items"]) == 258
+    assert [(item["kind"], item["id"]) for item in everything["items"] if item["source_id"] == "directory"] == [
+        ("sip_account", "bedroom0"), ("sip_account", "bedroom1"), ("automation", "Wakeup-Caller")]
     page = ok(await ws.call("list", offset=100, limit=50))
     # "Zebra" (m000) sorts last, so the page starts one contact later.
-    assert page["total"] == 255 and [i["id"] for i in page["items"]] == [f"m{i:03d}" for i in range(101, 151)]
+    assert page["total"] == 258 and [i["id"] for i in page["items"]] == [f"m{i:03d}" for i in range(101, 151)]
     first = page["items"][0]
     assert first["display_name"] == "Person 101" and first["shared"] is True
     assert first["kind"] == "address_book" and first["source_id"] == "manual"
@@ -147,7 +218,8 @@ async def test_list_paging_and_filters(hass, ws):
     assert remote_only["total"] == 3 and all(not i["shared"] for i in remote_only["items"])
     assert ok(await ws.call("list", shared=False))["total"] == 3  # the remote contacts only
     shared = ok(await ws.call("list", shared=True, limit=500))
-    assert shared["total"] == 252 and {i["kind"] for i in shared["items"]} == {"address_book", "sip_device", "automation"}
+    assert shared["total"] == 255
+    assert {i["kind"] for i in shared["items"]} == {"address_book", "sip_device", "automation", "sip_account"}
     devices = {i["id"]: i for i in ok(await ws.call("list", source_id="subentry"))["items"]}
     assert devices["Doorbell"]["kind"] == "sip_device" and devices["Auto"]["kind"] == "automation"
     assert devices["Doorbell"]["subentry_id"] in ws.entry.subentries
@@ -166,11 +238,76 @@ async def test_list_shows_disabled_manual_contacts_and_duplicates(hass, ws):
         manual("c", "Carol", "03123456"),
     ])
     items = {i["id"]: i for i in ok(await ws.call("list"))["items"]}
-    assert set(items) == {"a", "b", "c"}
+    assert set(items) == {"a", "b", "c", "bedroom0", "bedroom1", "Wakeup-Caller"}
     assert items["a"]["enabled"] is False and items["a"]["shared"] is False
     assert items["a"]["duplicate_of"] in {"b", "c"}  # same name as b, same number as c
     assert items["b"]["duplicate_of"] == "a"
     assert items["c"]["duplicate_of"] == "a"
+
+
+async def test_list_preserves_contact_owners_alongside_paging_and_conference(hass, photo_ws):
+    from dataclasses import replace
+
+    from custom_components.voip_stack.ha.configuration.paging_config import normalize_paging_group
+    from custom_components.voip_stack.ha.contacts.projection import remote_roster_entry
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.pbx.plan.roster import parse_roster_json
+
+    ws = photo_ws
+    ws.store.upsert_manual([
+        replace(manual("off", "Disabled", "+9613123456"), enabled=False),
+        replace(manual("hidden", "Private", "+9613999999"), share_override="hide"),
+        replace(manual("visible", "External"), sip_uris=("sip:office@example.org",)),
+    ])
+    synced = remote(ws.source_id, "remote", "bedroom0", "+9613666666")
+    ws.store.replace_partition(ws.source_id, [synced])
+    ws.store.set_share_override(synced.id, "share")
+    pid = await ws.runtime.contact_photos.async_store(__import__("base64").b64decode(png_b64("green")))
+    ws.store.set_fallback_photos({("sip_account", "bedroom1"): pid})
+    for data in (
+        row("gate", "Gate", extension="215", sip_uri="sip:outside@192.0.2.27", metadata={"sip_profile": "dahua"}),
+        row("guest", "Guest", extension="216", number="+9613888888"),
+    ):
+        hass.config_entries.async_add_subentry(ws.entry, ConfigSubentry(
+            subentry_type="contact", title=data["name"] + " editor", unique_id="contact:" + data["id"], data=data))
+    add_conference(ws, "bedroom0", "bedroom1")
+    paging = normalize_paging_group({"name": "All floors", "members": ["bedroom0"], "timeout": 30,
+                                     "extension": "228", "enabled": False})
+    hass.config_entries.async_add_subentry(ws.entry, ConfigSubentry(
+        subentry_type="paging", title="Floors editor", unique_id="paging:" + paging["paging_group_id"], data=paging))
+    await async_refresh_directory(hass, peers=[])
+    # A synced presentation record has a different LDAP uid from the stored contact.
+    ws.runtime.directory.upsert(parse_roster_json([remote_roster_entry(synced)])[0])
+
+    result = ok(await ws.call("list"))
+    items = {item["id"]: item for item in result["items"]}
+    assert result["total"] == len(items) == 10
+    assert {item["id"] for item in result["items"] if item["source_id"] == "manual"} == {"off", "hidden", "visible"}
+    assert items["visible"]["sip_uris"] == ["sip:office@example.org"]
+    assert items[synced.id]["source_id"] == ws.source_id and items[synced.id]["shared"]
+    assert items["gate"]["kind"] == "sip_device" and items["gate"]["editor_title"] == "Gate editor"
+    assert items["gate"]["sip_uris"] == [f"sip:215@127.0.0.1:{ws.runtime.transport_config['sip_port']}"]
+    assert items["guest"]["kind"] == "native" and items["guest"]["numbers"][0]["raw"] == "+9613888888"
+    assert items["bedroom1"]["photo_url"] == photo_url(ws, pid)
+    assert items["bedroom0"]["duplicate_of"] == synced.id
+    assert ok(await ws.call("list", source_id=ws.source_id))["items"][0]["duplicate_of"] == "bedroom0"
+    conference, = ok(await ws.call("list", kind="conference"))["items"]
+    assert conference["editor_title"] == "Staff" and conference["shared"]
+    group, = ok(await ws.call("list", kind="paging", shared=False))["items"]
+    assert group["editor_title"] == "Floors editor" and not group["enabled"]
+    assert {i["id"] for i in ok(await ws.call("list", shared=False))["items"]} == {"off", "hidden", group["id"]}
+    assert "192.0.2.27" not in json.dumps(result)
+
+
+async def test_list_keeps_destinations_when_editor_or_pbx_address_is_unavailable(hass, ws):
+    account = next(s for s in ws.entry.subentries.values() if s.title == "bedroom0")
+    hass.config_entries.async_update_subentry(ws.entry, account, data={**account.data, "endpoint_id": "mismatch"})
+    ws.runtime.transport_config["advertise_host"] = "invalid host"
+    items = {item["id"]: item for item in ok(await ws.call("list"))["items"]}
+    assert set(items) == {"bedroom0", "bedroom1", "Wakeup-Caller"}
+    assert "subentry_id" not in items["bedroom0"] and "editor_title" not in items["bedroom0"]
+    assert items["bedroom1"]["editor_title"] == "bedroom1"
+    assert all(not item["sip_uris"] for item in items.values())
 
 
 async def test_save_creates_and_updates(hass, ws):
@@ -732,7 +869,8 @@ async def test_set_photo_and_remove(hass, photo_ws):
     assert valid_photo_id(pid) and item["photo"] == pid and item["photo_url"] == photo_url(ws, pid)
     assert ws.runtime.contact_photos.has(pid) and len(ws.writes) == 1
     listed = ok(await ws.call("list"))["items"]
-    assert [(i["id"], i["photo_url"]) for i in listed] == [("alice", photo_url(ws, pid))]
+    assert [(i["id"], i["photo_url"]) for i in listed] == [
+        ("alice", photo_url(ws, pid)), ("bedroom0", ""), ("bedroom1", ""), ("Wakeup-Caller", "")]
 
     removed = ok(await ws.call("set_photo", contact_id="alice", data=None))["contact"]
     assert removed["photo"] == "" and removed["photo_url"] == ""
@@ -748,7 +886,8 @@ async def test_list_items_carry_photo_url_for_synced_contacts(hass, photo_ws):
         replace(remote(ws.source_id, "r1", "Remote Example", "+9613000009"), photo=pid)])
     ws.store.upsert_manual([manual("bob", "Bob Example", "+9613000002")])
     items = {i["name"]: i["photo_url"] for i in ok(await ws.call("list"))["items"]}
-    assert items == {"Bob Example": "", "Remote Example": photo_url(ws, pid)}
+    assert items == {"Bob Example": "", "Remote Example": photo_url(ws, pid),
+                     "bedroom0": "", "bedroom1": "", "Wakeup-Caller": ""}
 
 
 async def test_set_photo_refuses_synced_and_subentry_contacts(hass, photo_ws):

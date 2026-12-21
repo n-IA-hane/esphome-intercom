@@ -252,3 +252,15 @@ def test_search_accepts_unicode_digits():
     book = ContactBook([mk("1", MANUAL_SOURCE, "Mom", "03123456")], {}, REGION)
     assert [c.id for c in book.search("٠٣١٢٣")[0]] == ["1"]
     assert [c.id for c in book.search("०३१२३")[0]] == ["1"]
+
+
+def test_search_extension_and_panel_filter_agree():
+    from custom_components.voip_stack.pbx.contacts.book import contact_matches
+
+    media = mk("speaker", MANUAL_SOURCE, "Kitchen", extension="0104")
+    other = mk("other", MANUAL_SOURCE, "Study", extension="410", sip_uris=("sip:desk@192.0.2.104",))
+    book = ContactBook([media, other], {}, REGION)
+    for query in ("104", "٠١٠٤", "01 04"):
+        assert book.search(query) == ([media], 1)
+        assert contact_matches(media, query) and not contact_matches(other, query)
+    assert book.search("00104") == ([], 0)

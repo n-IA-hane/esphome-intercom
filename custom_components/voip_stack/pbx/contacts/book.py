@@ -164,11 +164,13 @@ class ContactBook:
 
     @staticmethod
     def _matches(c: Contact, text: str, digits: str) -> bool:
-        if text in c.display_name().casefold() or text in c.organization.casefold():
+        if text in c.display_name().casefold() or text in c.organization.casefold() or text in c.extension.casefold():
             return True
         if any(text in cat.casefold() for cat in c.categories):
             return True
         if digits:
+            if digits in _digits(c.extension):
+                return True
             for n in c.numbers:
                 if digits in _digits(n.raw) or digits in _digits(n.e164):
                     return True
@@ -176,7 +178,7 @@ class ContactBook:
 
 
 def contact_matches(contact: Contact, query: str) -> bool:
-    """The text, category and number match that ``ContactBook.search`` applies."""
+    """The text, category, extension and number match that ``ContactBook.search`` applies."""
     text = (query or "").strip().casefold()
     if not text:
         return True

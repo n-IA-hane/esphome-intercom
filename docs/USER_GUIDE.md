@@ -431,6 +431,16 @@ only accepts direct SIP calls, add its SIP address as a contact for calls
 
 ## Contacts and directories
 
+Open **Contacts** in the Home Assistant sidebar as an administrator to see
+the whole phonebook. Search by name, extension, number or category. Use the
+type filter to see only SIP accounts, queues, media players or another kind
+of destination. **Edit in VoIP Stack** takes you to the owner's settings.
+
+The ESP summary counts internal destinations separately. If you have 12
+internal destinations and 8 reserved slots, you can still add 44 shared
+address book contacts. A shared row is eligible for the directory. Individual
+phones may have different limits.
+
 ### Add a contact
 
 Choose **Add contact** in VoIP Stack settings. The type determines what
@@ -483,11 +493,18 @@ in Home Assistant to use a plain background. The phone remembers your choice.
 
 ### Import contacts and sync an address book
 
-For a one-time import, open **Contacts** in the HA sidebar as an administrator.
-Select a CSV or vCard file, choose **Merge** and check the preview. Use
-**Replace manual contacts** only if you intend to replace the saved list.
-Edit contacts created in VoIP Stack settings at their original configuration
-gear. The panel links back to it.
+To copy the phonebook, use [**Contacts > Export**](CONTACT_SOURCES.md#export-contacts).
+Choose CSV for a spreadsheet, vCard for a phone or VoIP Stack JSON to
+compare destinations with another installation. The export covers all
+matching pages. Private contacts require a separate check mark.
+
+For a one-time import, select **Import**, choose the file and review the
+preview in **Merge** mode. If an extension belongs to a phone or a speaker,
+the preview names it so you can correct the file or skip the conflict.
+**Replace manual contacts** removes the previous list of panel contacts.
+VoIP Stack keeps accounts, groups and synchronized contacts with their
+original editors. See [managed destinations](CONTACT_SOURCES.md#review-managed-destinations)
+for restoring a missing media or automation contact.
 
 For a directory you maintain elsewhere, use **Add address book**.
 

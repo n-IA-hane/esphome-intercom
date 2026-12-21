@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 import logging
@@ -37,16 +37,19 @@ from ...pbx.contacts.book import (
     contact_matches,
     esp_contact_budget,
 )
+from ...pbx.contacts.import_plan import ImportPlan, number_keys, plan_import, unique_id
 from ...pbx.contacts.legacy import (
     contact_from_roster_record,
     is_address_book_record,
     roster_record_from_contact,
 )
 from ...pbx.contacts.model import MANUAL_SOURCE, Contact, ContactNumber
-from ...pbx.contacts.numbers import dialable, with_e164
+from ...pbx.contacts.numbers import with_e164
 from ...pbx.contacts.vcard import ParsedCard, cards_to_contacts, parse_contacts_csv, parse_vcards
+from .panel_directory import DIRECTORY_SOURCE, PanelRow as _Row, internal_rows
 from .photo_http import photo_path
-from .projection import is_publishable
+from .projection import is_publishable, valid_sip_uri
+from .transfer import export_file, read_file, review_portable, review_references
 from .runtime import (
     ADDRESS_BOOK_SUBENTRY,
     build_book,
@@ -67,7 +70,6 @@ MAX_PHOTO_UPLOAD = 2 * 1024 * 1024
 MAX_PAGE = 500
 MAX_BATCH = 5000
 MAX_CONFLICTS_NAMED = 5
-MAX_CONFLICT_PASSES = 5
 DESK_PHONE_RESULT_LIMIT = 256
 SUBENTRY_SOURCE = "subentry"
 
@@ -109,6 +111,11 @@ class ContactCommandPorts:
     prepare_group_release: Callable[
         [HomeAssistant, Any, list[str], list[dict[str, Any]]], Callable[[], None]
     ]
+    # Canonical PBX dialing addresses and native editor owners, never registration bindings.
+    directory_uri: Callable[[HomeAssistant, Any], str]
+    directory_owners: Callable[[Any], dict[tuple[str, str], str]]
+    check_destination: Callable[[HomeAssistant, Any, dict], Any]
+    prepare_destination: Callable[[HomeAssistant, Any, dict], Callable[[], None]]
 
 
 def _ports(hass: HomeAssistant) -> ContactCommandPorts:
@@ -119,18 +126,11 @@ class _Invalid(ValueError):
     """A contact the admin sent is malformed. The message names the field."""
 
 
-@dataclass(frozen=True, slots=True)
-class _Row:
-    contact: Contact
-    kind: str
-    shared: bool
-    subentry_id: str = ""
-
-
 def async_register_contact_commands(hass: HomeAssistant, ports: ContactCommandPorts) -> None:
     hass.data[DATA_KEY] = ports
     for handler in (
-        websocket_list, websocket_save, websocket_delete, websocket_set_share,
+        websocket_list, websocket_export, websocket_create_destination,
+        websocket_save, websocket_delete, websocket_set_share,
         websocket_import_preview, websocket_import_commit, websocket_sources,
         websocket_sync_now, websocket_reorder_sources, websocket_settings, websocket_set_photo,
     ):
@@ -170,7 +170,8 @@ def _command(schema: dict) -> Callable:
             if resolved is None:
                 return
             if (not resolved[1].contacts.manual_readable and
-                    (handler in (websocket_save, websocket_delete, websocket_set_share, websocket_set_photo)
+                    (handler in (websocket_save, websocket_delete, websocket_set_share, websocket_set_photo,
+                                 websocket_export, websocket_create_destination)
                      or handler is websocket_import_commit and msg["mode"] == "merge")):
                 connection.send_error(msg["id"], "invalid_contact", "Some saved contacts cannot be read.")
                 return
@@ -220,7 +221,7 @@ def _book(entry, runtime) -> ContactBook:
 
 
 def _subentry_kind(data: Any) -> str:
-    metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    metadata = data.get("metadata") if isinstance(data.get("metadata"), Mapping) else {}
     if data.get("type") == "automation" or metadata.get("virtual_endpoint") == "automation":
         return "automation"
     if data.get("type") == "media" or metadata.get("virtual_endpoint") == "media":
@@ -228,7 +229,7 @@ def _subentry_kind(data: Any) -> str:
     return "native" if is_address_book_record(data) else "sip_device"
 
 
-def _subentry_contacts(hass, entry, region: str) -> list[tuple[Contact, str, str]]:
+def _subentry_contacts(hass, entry, region: str) -> list[_Row]:
     """Native contact rows are edited in their existing subentry flows."""
     rows = []
     for _identity, data, subentry_id in _ports(hass).subentry_contacts(entry):
@@ -236,8 +237,10 @@ def _subentry_contacts(hass, entry, region: str) -> list[tuple[Contact, str, str
             contact = contact_from_roster_record(data, region=region)
         except (ValueError, TypeError, AttributeError):
             continue
-        rows.append((replace(contact, source_id=SUBENTRY_SOURCE), _subentry_kind(data), subentry_id))
-    rows.sort(key=lambda row: (row[0].display_name().casefold(), row[0].id))
+        metadata = data.get("metadata") or {}
+        visible = contact.enabled and isinstance(metadata, Mapping) and bool(metadata.get("directory_shared", True))
+        rows.append(_Row(replace(contact, source_id=SUBENTRY_SOURCE), _subentry_kind(data), visible, subentry_id))
+    rows.sort(key=lambda row: (row.contact.display_name().casefold(), row.contact.id))
     return rows
 
 
@@ -254,12 +257,14 @@ def _rows(hass, entry, runtime) -> list[_Row]:
     stored = [in_region(c, region) for c in runtime.contacts.contacts()]
     stored.sort(key=lambda c: (tiers.get(c.source_id, last), c.display_name().casefold(), c.id))
     rows = [_Row(c, "address_book", (c.source_id, c.id) in shared) for c in stored]
-    rows.extend(_Row(c, kind, c.enabled, sub_id) for c, kind, sub_id in _subentry_contacts(hass, entry, region))
+    native = _subentry_contacts(hass, entry, region)
+    directory = runtime.directory
+    ports = _ports(hass)
+    rows.extend(internal_rows(
+        native, directory.snapshot() if directory is not None else (), ports.directory_owners(entry),
+        lambda row: ports.directory_uri(hass, row),
+    ))
     return rows
-
-
-def _number_keys(contact: Contact) -> set[str]:
-    return {n.e164 or dialable(n.raw) for n in contact.numbers if n.e164 or dialable(n.raw)}
 
 
 def _duplicate_finder(rows: Iterable[_Row]) -> Callable[[Contact], str]:
@@ -271,14 +276,14 @@ def _duplicate_finder(rows: Iterable[_Row]) -> Callable[[Contact], str]:
         name = contact.display_name().casefold()
         if name:
             by_name.setdefault(name, []).append(contact)
-        for key in _number_keys(contact):
+        for key in number_keys(contact):
             by_number.setdefault(key, []).append(contact)
 
     def find(contact: Contact) -> str:
         me = (contact.source_id, contact.id)
         name = contact.display_name().casefold()
         pools = [by_name.get(name, ())] if name else []
-        pools.extend(by_number.get(key, ()) for key in sorted(_number_keys(contact)))
+        pools.extend(by_number.get(key, ()) for key in sorted(number_keys(contact)))
         for pool in pools:
             for other in pool:
                 if (other.source_id, other.id) != me:
@@ -302,13 +307,16 @@ def _contact_item(runtime, contact: Contact) -> dict[str, Any]:
     return {**contact.to_dict(), "photo_url": _photo_url(runtime, pid), **({"person": person} if person else {})}
 
 
-def _item(runtime, row: _Row, duplicate_of: str) -> dict[str, Any]:
+def _item(entry, runtime, row: _Row, duplicate_of: str) -> dict[str, Any]:
     item = _contact_item(runtime, row.contact)
+    if row.kind == "sip_account":
+        item["photo_url"] = _photo_url(runtime, runtime.contacts.fallback_photo("sip_account", row.contact.id))
     item.update(
         display_name=row.contact.display_name(), shared=row.shared, kind=row.kind, duplicate_of=duplicate_of,
     )
-    if row.subentry_id:
+    if row.subentry_id and (owner := entry.subentries.get(row.subentry_id)) is not None:
         item["subentry_id"] = row.subentry_id
+        item["editor_title"] = owner.title
     return item
 
 
@@ -380,16 +388,20 @@ def _checked(contact: Contact) -> Contact:
     _text(contact.id, "id", limit=_MAX_ID, required=True)
     _text(contact.name, "name", limit=_MAX_NAME)
     _text(contact.organization, "organization")
-    _text(contact.extension, "extension", limit=64)
+    extension = _text(contact.extension, "extension", limit=64)
+    if not contact.display_name().strip() or not (contact.numbers or contact.sip_uris or extension):
+        raise _Invalid("A contact needs a name and a dial target")
     if contact.share_override not in _OVERRIDES:
         raise _Invalid("share_override must be inherit, share or hide")
     if len(contact.numbers) > _MAX_NUMBERS or len(contact.sip_uris) > _MAX_URIS or len(contact.categories) > _MAX_CATEGORIES:
         raise _Invalid("too many numbers, SIP URIs or categories")
     for number in contact.numbers:
-        _text(number.raw, "number", limit=64)
+        if not any(ch.isdigit() for ch in _text(number.raw, "number", limit=64, required=True)):
+            raise _Invalid("a number needs at least one digit")
         _text(number.label, "label", limit=32)
     for uri in contact.sip_uris:
-        _text(uri, "sip_uris")
+        if not valid_sip_uri(_text(uri, "sip_uris", required=True)):
+            raise _Invalid("Invalid SIP URI")
     for category in contact.categories:
         _text(category, "categories")
     return contact
@@ -439,16 +451,6 @@ def _taken_ids(hass, entry, runtime) -> set[str]:
     return taken
 
 
-def _unique_id(base: str, taken: set[str]) -> str:
-    """``base``, else ``base~2``, ``base~3``... the same rule the importers use."""
-    candidate, n = base, 1
-    while candidate.casefold() in taken:
-        n += 1
-        candidate = f"{base}~{n}"
-    taken.add(candidate.casefold())
-    return candidate
-
-
 def _check_namespace(hass: HomeAssistant, contacts: list[Contact], *, replacing: set[str]) -> None:
     """Reject a contact whose extension, number or name shadows an existing route."""
     if contacts:
@@ -471,10 +473,31 @@ def _conflicts(
 # -- list ---------------------------------------------------------------------------------
 
 
-@_command({
+def _filtered_rows(hass, entry, runtime, msg, *, rows: list[_Row] | None = None) -> list[_Row]:
+    """Apply the same filters to every page and the full export."""
+    if rows is None:
+        rows = _rows(hass, entry, runtime)
+    source = msg.get("source_id")
+    sources = (DIRECTORY_SOURCE, SUBENTRY_SOURCE) if source == "internal" else (source,)
+    return [
+        row for row in rows
+        if (source is None or row.contact.source_id in sources)
+        and ("kind" not in msg or row.kind == msg["kind"])
+        and ("shared" not in msg or row.shared == msg["shared"])
+        and contact_matches(row.contact, msg.get("query", ""))
+    ]
+
+
+_FILTERS = {
     vol.Optional("query", default=""): vol.All(str, vol.Length(max=200)),
     vol.Optional("source_id"): str,
+    vol.Optional("kind"): str,
     vol.Optional("shared"): bool,
+}
+
+
+@_command({
+    **_FILTERS,
     vol.Optional("offset", default=0): vol.All(int, vol.Range(min=0)),
     vol.Optional("limit", default=100): vol.All(int, vol.Range(min=1, max=MAX_PAGE)),
 })
@@ -482,18 +505,45 @@ async def websocket_list(hass, connection, msg, entry, runtime):
     if (sources := getattr(getattr(runtime, "contact_photos", None), "sources", None)) is not None:
         await sources.wait()
     rows = _rows(hass, entry, runtime)
-    matched = [
-        row for row in rows
-        if ("source_id" not in msg or row.contact.source_id == msg["source_id"])
-        and ("shared" not in msg or row.shared == msg["shared"])
-        and contact_matches(row.contact, msg["query"])
-    ]
+    matched = _filtered_rows(hass, entry, runtime, msg, rows=rows)
     page = matched[msg["offset"]: msg["offset"] + msg["limit"]]
     duplicate_of = _duplicate_finder(rows) if page else None
     connection.send_result(msg["id"], {
-        "items": [_item(runtime, row, duplicate_of(row.contact)) for row in page],
+        "items": [_item(entry, runtime, row, duplicate_of(row.contact)) for row in page],
         "total": len(matched),
     })
+
+
+@_command({
+    **_FILTERS,
+    vol.Required("format"): vol.In(("csv", "vcf", "json")),
+    vol.Optional("include_private", default=False): bool,
+})
+async def websocket_export(hass, connection, msg, entry, runtime):
+    """Export a coherent admin-only snapshot, including matches beyond the current page."""
+    filtered = _filtered_rows(hass, entry, runtime, msg)
+    rows = [row for row in filtered if row.shared or msg["include_private"]]
+    if len(rows) > MAX_BATCH:
+        connection.send_error(msg["id"], "content_too_large", "This export is too large. Narrow the filters and try again.")
+        return
+    content = await hass.async_add_executor_job(export_file, rows, msg["format"], dict(entry.subentries))
+    if _too_large(content):
+        connection.send_error(msg["id"], "content_too_large", "This export is too large. Narrow the filters and try again.")
+        return
+    connection.send_result(msg["id"], {"count": len(rows), "content": content})
+
+
+@_command({vol.Required("reference"): dict})
+async def websocket_create_destination(hass, connection, msg, entry, runtime):
+    """Explicit, single native creation. No owner changes during a bulk import."""
+    try:
+        create = _ports(hass).prepare_destination(hass, entry, msg["reference"])
+        create()
+    except ValueError:
+        connection.send_error(msg["id"], "invalid_contact",
+                              "This call destination cannot be added. Check its settings in VoIP Stack.")
+        return
+    connection.send_result(msg["id"], {})
 
 
 # -- save / delete / share ------------------------------------------------------------------
@@ -543,7 +593,7 @@ async def websocket_save(hass, connection, msg, entry, runtime):
         contact = _incoming_contact(raw, region, manual_by_id.get(wanted))
         if not wanted:
             taken = _taken_ids(hass, entry, runtime)
-            contact = replace(contact, id=_unique_id(slugify(contact.name) or "contact", taken))
+            contact = replace(contact, id=unique_id(slugify(contact.name) or "contact", taken))
         _checked(contact)
     except _Invalid as err:
         connection.send_error(msg["id"], "invalid_contact", str(err))
@@ -651,10 +701,13 @@ def _import_contacts(
     errors = list(errors)
     contacts = []
     for contact in cards_to_contacts(cards, source_id=MANUAL_SOURCE, region=region, photo_for=photo_for):
-        if contact.display_name() and (contact.numbers or contact.sip_uris):
-            contacts.append(contact)
-        else:
+        if not contact.display_name() or not (contact.numbers or contact.sip_uris or contact.extension):
             errors.append(f"skipped {contact.display_name() or 'a card'}: no name or no number")
+            continue
+        try:
+            contacts.append(_checked(contact))
+        except _Invalid as err:
+            errors.append(f"skipped {contact.display_name()}: {err}")
     return contacts, errors
 
 
@@ -669,38 +722,16 @@ async def _store_card_photos(runtime, cards: list[ParsedCard]) -> Callable[[Pars
     return lambda card: by_card.get(id(card), "")
 
 
-class _Matcher:
-    """Find the stored manual contact an incoming one updates."""
-
-    def __init__(self, existing: Iterable[Contact]) -> None:
-        self._by_id: dict[str, Contact] = {}
-        self._by_uid: dict[str, Contact] = {}
-        self._by_name: dict[str, list[Contact]] = {}
-        for contact in existing:
-            self._by_id.setdefault(contact.id.casefold(), contact)
-            if contact.remote_uid:
-                self._by_uid.setdefault(contact.remote_uid, contact)
-            name = contact.name.casefold().strip()
-            if name:
-                self._by_name.setdefault(name, []).append(contact)
-
-    def find(self, incoming: Contact) -> Contact | None:
-        found = self._by_id.get(incoming.id.casefold())
-        if found is None and incoming.remote_uid:
-            found = self._by_uid.get(incoming.remote_uid)
-        if found is not None:
-            return found
-        name = incoming.name.casefold().strip()
-        keys = _number_keys(incoming)
-        if name and keys:
-            for candidate in self._by_name.get(name, ()):
-                if keys & _number_keys(candidate):
-                    return candidate
-        return None
+def _plan_import(hass, entry, runtime, incoming, region, mode) -> tuple[dict[str, Contact], ImportPlan]:
+    existing = {c.id: in_region(c, region) for c in runtime.contacts.contacts(MANUAL_SOURCE)}
+    return existing, plan_import(
+        incoming, existing, _taken_ids(hass, entry, runtime), merge=mode == "merge",
+        check_routes=lambda rows, freed: _conflicts(hass, rows, freed),
+    )
 
 
 @_command({
-    vol.Required("format"): vol.In(("vcf", "csv")),
+    vol.Required("format"): vol.In(("vcf", "csv", "json")),
     vol.Required("content"): str,
     # The commit mode the admin is considering: replace frees every stored manual contact's routes.
     vol.Optional("mode", default="merge"): vol.In(("merge", "replace")),
@@ -710,48 +741,66 @@ async def websocket_import_preview(hass, connection, msg, entry, runtime):
         connection.send_error(msg["id"], "content_too_large", "The file is too large to import")
         return
     region = _region(runtime)
-    cards, errors = await hass.async_add_executor_job(_parse_cards, msg["format"], msg["content"])
-    # A preview stores photo files, never contacts: an unused file is pruned later.
-    photo_for = await _store_card_photos(runtime, cards)
-    contacts, errors = await hass.async_add_executor_job(_import_contacts, cards, errors, region, photo_for)
-    stored = [in_region(c, region) for c in runtime.contacts.contacts(MANUAL_SOURCE)]
-    matcher = _Matcher(stored)
-    duplicates = []
-    for contact in contacts:
-        existing = matcher.find(contact)
-        if existing is not None:
-            duplicates.append({"incoming": contact.to_dict(), "existing_id": existing.id})
-    # A contact that merges into a stored one does not conflict with that contact.
-    freed = {c.id for c in stored} if msg["mode"] == "replace" else {d["existing_id"] for d in duplicates}
-    conflicts = _conflicts(hass, contacts, freed)
+    references = []
+    protected = []
+    errors = []
+    if msg["format"] == "json":
+        try:
+            incoming, references = await hass.async_add_executor_job(read_file, msg["content"])
+            contacts = [_checked(in_region(c, region)) for c in incoming]
+        except (vol.Invalid, ValueError, TypeError, RecursionError):
+            connection.send_error(msg["id"], "invalid_format", "Choose a VoIP Stack JSON export from Contacts.")
+            return
+    else:
+        cards, errors = await hass.async_add_executor_job(_parse_cards, msg["format"], msg["content"])
+        protected = [card for card in cards if card.voip_reference]
+        if protected:
+            cards = [card for card in cards if not card.voip_reference]
+        # A preview stores photo files, never contacts: an unused file is pruned later.
+        photo_for = await _store_card_photos(runtime, cards)
+        contacts, errors = await hass.async_add_executor_job(_import_contacts, cards, errors, region, photo_for)
+    if len(contacts) + len(references) + len(protected) > MAX_BATCH:
+        connection.send_error(msg["id"], "content_too_large",
+                              "The file contains too many contacts. Split it into smaller files.")
+        return
+
+    def can_add(record):
+        try:
+            _ports(hass).check_destination(hass, entry, record)
+        except ValueError:
+            return False
+        return True
+
+    managed = []
+    if protected:
+        managed = review_portable(protected, _rows(hass, entry, runtime))
+    elif references:
+        managed = review_references(references, contacts, _rows(hass, entry, runtime), entry.subentries, can_add)
+    try:
+        _, plan = _plan_import(hass, entry, runtime, contacts, region, msg["mode"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "namespace_conflict", str(err))
+        return
+    duplicates = [
+        {"incoming": incoming.to_dict(), "existing_id": stored.id, "existing_name": stored.display_name()}
+        for incoming, stored in plan.matches
+    ]
     connection.send_result(msg["id"], {
         "contacts": [c.to_dict() for c in contacts],
         "duplicates": duplicates,
-        "conflicts": conflicts,
+        "unchanged": plan.unchanged,
+        "revision": plan.revision(runtime.contacts.revision, msg["mode"]),
+        "references": managed,
+        "conflicts": plan.conflicts,
         "errors": errors,
     })
-
-
-def _merge(existing: Contact, incoming: Contact) -> Contact:
-    """The incoming data over the stored contact; the admin's own settings stay."""
-    return replace(
-        incoming,
-        id=existing.id,
-        share_override=existing.share_override,
-        enabled=existing.enabled,
-        extension=existing.extension or incoming.extension,
-        organization=incoming.organization or existing.organization,
-        sip_uris=incoming.sip_uris or existing.sip_uris,
-        categories=incoming.categories or existing.categories,
-        remote_uid=incoming.remote_uid or existing.remote_uid,
-        photo=incoming.photo or existing.photo,
-    )
 
 
 @_command({
     vol.Required("contacts"): vol.All([dict], vol.Length(max=MAX_BATCH)),
     vol.Required("mode"): vol.In(("merge", "replace")),
     vol.Optional("skip_conflicts", default=False): bool,
+    vol.Optional("revision"): str,
 })
 async def websocket_import_commit(hass, connection, msg, entry, runtime):
     store = runtime.contacts
@@ -774,60 +823,42 @@ async def websocket_import_commit(hass, connection, msg, entry, runtime):
     wanted = {c.photo for c in incoming if c.photo}
     present = await photos.async_existing(wanted) if photos is not None and wanted else set()
     incoming = [c if c.photo in present or not c.photo else replace(c, photo="") for c in incoming]
-
-    existing = [in_region(c, region) for c in store.contacts(MANUAL_SOURCE)]
-    stored = {c.id: c for c in existing}
+    if not incoming:
+        connection.send_error(msg["id"], "invalid_contact", "No contacts can be imported. Existing contacts were kept.")
+        return
+    try:
+        stored, plan = _plan_import(hass, entry, runtime, incoming, region, msg["mode"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "namespace_conflict", str(err))
+        return
+    if runtime.contacts is not store or (
+        "revision" in msg and msg["revision"] != plan.revision(store.revision, msg["mode"])
+    ):
+        connection.send_error(msg["id"], "preview_changed", "Contacts changed. Review the new preview before importing.")
+        return
     merge = msg["mode"] == "merge"
-    matcher = _Matcher(existing)
-    # Replace discards every stored manual id, so only the other owners' ids are taken.
-    taken = _taken_ids(hass, entry, runtime)
-    if not merge:
-        taken -= {c.id.casefold() for c in existing}
-    changes: dict[str, Contact] = {}
-    for contact in incoming:
-        match = matcher.find(contact) if merge else None
-        if match is not None and match.id not in changes:
-            changes[match.id] = _merge(match, contact)
-            continue
-        contact = replace(contact, id=_unique_id(contact.id, taken))
-        changes[contact.id] = contact
-    if merge:
-        changes = {cid: c for cid, c in changes.items() if c != stored.get(cid)}
-        if not changes:
-            connection.send_result(msg["id"], {"added": 0, "updated": 0, "removed": 0, "skipped": []})
-            return
-
-    skipped: dict[str, Contact] = {}
-    for _attempt in range(MAX_CONFLICT_PASSES):
-        # What a contact being rewritten frees: its stored version, or every stored one on replace.
-        freed = set(changes) if merge else set(stored)
-        pending = list(changes.values())
-        conflicts = _conflicts(hass, pending, freed)
-        if not conflicts:
-            break
-        if not msg["skip_conflicts"]:
-            names = ", ".join(
-                f"{c['name'] or c['incoming']} ({c['field']} used by {c['with'] or 'a route'})"
-                for c in conflicts[:MAX_CONFLICTS_NAMED]
-            )
-            more = f" and {len(conflicts) - MAX_CONFLICTS_NAMED} more" if len(conflicts) > MAX_CONFLICTS_NAMED else ""
-            connection.send_error(
-                msg["id"], "namespace_conflict",
-                f"{len(conflicts)} contact(s) conflict with existing routes: {names}{more}",
-            )
-            return
-        dropped = [c["incoming"] for c in conflicts]
-        skipped.update({cid: changes.pop(cid) for cid in dropped})
-        if not merge or not any(cid in stored for cid in dropped):
-            break  # only a dropped update brings its stored version back into the namespace
-    else:
-        connection.send_error(msg["id"], "namespace_conflict", "The contacts keep conflicting after skipping")
+    changes = plan.changes
+    conflicts = plan.conflicts
+    if conflicts and not msg["skip_conflicts"]:
+        names = ", ".join(
+            f"{c['name'] or c['incoming']} ({c['field']} used by {c['with'] or 'a route'})"
+            for c in conflicts[:MAX_CONFLICTS_NAMED]
+        )
+        more = f" and {len(conflicts) - MAX_CONFLICTS_NAMED} more" if len(conflicts) > MAX_CONFLICTS_NAMED else ""
+        connection.send_error(
+            msg["id"], "namespace_conflict",
+            f"{len(conflicts)} contact(s) conflict with existing routes: {names}{more}",
+        )
+        return
+    if not merge and not changes:
+        connection.send_error(msg["id"], "namespace_conflict", "No contacts can be imported. Existing contacts were kept.")
         return
 
     added = len(changes) if not merge else sum(1 for cid in changes if cid not in stored)
     updated = len(changes) - added if merge else 0
     if merge:
-        store.upsert_manual(changes.values())
+        if changes:
+            store.upsert_manual(changes.values())
         removed = 0
     else:
         try:
@@ -839,10 +870,10 @@ async def websocket_import_commit(hass, connection, msg, entry, runtime):
         # A replacement import may reuse an old id for a different person.
         store.replace_manual(changes.values(), preserve_people=False)
         commit()
-        removed = len(existing)
+        removed = len(stored)
     connection.send_result(msg["id"], {
         "added": added, "updated": updated, "removed": removed,
-        "skipped": [c.name or c.id for c in skipped.values()],
+        "skipped": [c["name"] or c["incoming"] for c in conflicts],
     })
 
 

@@ -65,6 +65,7 @@ class ContactStore:
         self._fallback_photos: dict[tuple[str, str], str] = {}
         self._subscribers: list[Callable[[], None]] = []
         self._loaded = False
+        self._revision = secrets.token_hex(12)
         self._damaged_manual: Any = _VALID
         self._owners: dict[str, str] = {}
 
@@ -103,6 +104,7 @@ class ContactStore:
                     if isinstance(v, Mapping)
                 }
             self._load_settings(data.get("settings"))
+        self._revision = secrets.token_hex(12)
         self._loaded = True
 
     def _load_partitions(self, partitions: Any) -> None:
@@ -176,7 +178,13 @@ class ContactStore:
             **({"people": dict(self._people)} if self._people else {}),
         }
 
+    @property
+    def revision(self) -> str:
+        """Invalidate pending import previews on edits, sync changes or a reload."""
+        return self._revision
+
     def _changed(self) -> None:
+        self._revision = secrets.token_hex(12)
         self._store.async_delay_save(self._snapshot, _SAVE_DELAY)
         self._notify()
 
