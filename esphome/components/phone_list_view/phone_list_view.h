@@ -23,6 +23,10 @@
 #include <esp_heap_caps.h>
 #endif
 
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+namespace esphome::ldap_directory { class LdapDirectory; }
+#endif
+
 namespace esphome::phone_list_view {
 
 struct RowData {
@@ -89,6 +93,11 @@ class PhoneListView : public Component {
   void setup() override;
   void refresh() { this->order_dirty_ = true; this->refresh_(); }
   void request_refresh() { if (!this->is_failed()) this->enable_loop_soon_any_context(); }
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  void set_directory(ldap_directory::LdapDirectory *directory) { this->directory_ = directory; }
+  void request_directory_refresh() { this->reset_scroll_ = true; this->request_refresh(); }
+  bool select_directory(std::string_view id, uint8_t action, std::string_view scope);
+#endif
   void loop() override {
     this->disable_loop();
     this->order_dirty_ = true;
@@ -121,6 +130,10 @@ class PhoneListView : public Component {
   void stop_blink_();
   bool visible_() const;
   void paint_(Slot &slot, uint32_t index);
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  ldap_directory::LdapDirectory *directory_{nullptr};
+  bool quick_header_{false}, browsing_{false}, reset_scroll_{false};
+#endif
   lv_obj_t *parent_{nullptr}, *spacer_{nullptr}, *screen_{nullptr}, *empty_{nullptr};
   std::string empty_text_{"No entries"};
   const lv_font_t *text_font_{LV_FONT_DEFAULT}, *icon_font_{LV_FONT_DEFAULT};

@@ -4,6 +4,9 @@
 # https://github.com/sponsors/n-IA-hane
 
 # Contacts and optional BLF share one bounded row renderer.
+substitutions:
+  # Older custom directory components can opt out without losing quick dial.
+  _phone_list_browse: ${ 'directory' in firmware_features and (phonebook_browse | default(true)) }
 external_components:
   - source: ${ext_components_source}
     components:
@@ -13,8 +16,21 @@ font:
     id: phone_list_icons
     size: 20
     glyphs: ${ _contacts_base_glyphs + (_contacts_blf_glyphs if 'blf' in firmware_features
-      else []) }
+      else []) + (_contacts_browse_glyphs if _phone_list_browse else []) }
 defaults:
+  _contacts_browse:
+    ldap_directory:
+      browse: true
+      on_browse_change:
+        - lambda: id(contacts_list_view).request_directory_refresh();
+    esphome:
+      on_boot:
+        - priority: 350
+          then:
+            - lambda: id(contacts_list_view).set_directory(id(phone_directory));
+  _contacts_browse_glyphs:
+    - "\U000F0141"
+    - "\U000F0142"
   _contacts_order_presence: |-
     const auto state = id(phone).get_contact_blf(contact->stable_id(), id(phone).get_contact_account_view(*contact));
     if (state.presence == PresenceState::CLOSED &&
@@ -65,6 +81,7 @@ defaults:
     - "\U000F05E1"
     - "\U000F0DEF"
 packages:
+  directory_browser: ${ _contacts_browse if _phone_list_browse else {} }
   blf_updates: ${ _contacts_blf_updates if 'blf' in firmware_features else {} }
 phone_list_view:
   - id: contacts_list_view
@@ -112,6 +129,7 @@ phone_list_view:
     on_select:
       - lambda: !lambda |
           if (!id(phone).is_idle()) return;
+          ${ 'if (id(contacts_list_view).select_directory(row_id, action, row_scope)) return;' if _phone_list_browse else '' }
           ${ 'if (action == 1) id(phone).pickup_contact(row_id, row_scope); else ' if 'blf' in firmware_features else '' }id(phone).call_contact(row_id, row_scope);
 voip_stack:
   on_phonebook_update:

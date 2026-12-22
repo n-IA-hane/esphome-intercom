@@ -4,8 +4,99 @@
 // https://github.com/sponsors/n-IA-hane
 
 #include "phone_list_view.h"
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+#include "esphome/components/ldap_directory/ldap_directory.h"
+#endif
 
 namespace esphome::phone_list_view {
+
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+namespace {
+
+// Quick calls and BLF pickup use 0 and 1. An LDAP id can equal a label or
+// navigation key, so identity alone must never choose the action.
+enum BrowseAction : uint8_t { OPEN_BOOK = 2, CLOSE_BOOK, PREVIOUS_PAGE, NEXT_PAGE, RETRY_PAGE, CALL_ENTRY };
+constexpr auto BOOK_ICON = "\U000F011C";
+constexpr auto LEFT_ICON = "\U000F0141";
+constexpr auto RIGHT_ICON = "\U000F0142";
+
+uint32_t page_size(const ldap_directory::LdapDirectory &directory) {
+  if (directory.browse_busy() || directory.browse_error()) return 2;
+  return 1 + directory.browse_has_previous() + std::max<size_t>(directory.browse_count(), 1) +
+         directory.browse_has_next();
+}
+
+void render_directory(const ldap_directory::LdapDirectory &directory, uint32_t index, RowData &row) {
+  auto command = [&row](BrowseAction action, const char *id, const char *name, const char *icon) {
+    row.action = action;
+    row.set_id(id);
+    row.set_name(name);
+    row.set_leading(icon);
+    row.color = 0x7DD3FC;
+  };
+  if (!directory.browsing()) {
+    command(OPEN_BOOK, "open", "Phonebook", BOOK_ICON);
+    row.set_trailing(RIGHT_ICON);
+    return;
+  }
+  row.set_scope(directory.browse_scope());
+  if (index == 0) {
+    command(CLOSE_BOOK, "back", "Quick dial", LEFT_ICON);
+    return;
+  }
+  if (directory.browse_busy()) {
+    row.set_name("Loading...");
+    row.enabled = false;
+    return;
+  }
+  if (directory.browse_error()) {
+    command(RETRY_PAGE, "retry", "Try again", RIGHT_ICON);
+    row.set_detail("Unavailable");
+    return;
+  }
+  --index;
+  if (directory.browse_has_previous()) {
+    if (index == 0) {
+      command(PREVIOUS_PAGE, "previous", "Previous page", LEFT_ICON);
+      return;
+    }
+    --index;
+  }
+  if (directory.browse_count() == 0 && index == 0) {
+    row.set_name("No entries");
+    row.enabled = false;
+  } else if (index >= directory.browse_count()) {
+    if (directory.browse_has_next()) command(NEXT_PAGE, "next", "Next page", RIGHT_ICON);
+  } else if (const auto *contact = directory.browse_contact(index)) {
+    row.action = CALL_ENTRY;
+    row.set_id(contact->stable_id());
+    row.set_name(contact->name);
+    row.set_detail(contact->number);
+    row.set_leading(BOOK_ICON);
+  }
+}
+
+}  // namespace
+
+bool PhoneListView::select_directory(std::string_view id, uint8_t action, std::string_view scope) {
+  auto *directory = this->directory_;
+  if (action < OPEN_BOOK) return directory != nullptr && directory->browsing();
+  if (directory == nullptr) return true;
+  if (!directory->browsing()) {
+    if (action == OPEN_BOOK && directory->browse_available()) directory->browse_open();
+    return true;
+  }
+  if (scope != directory->browse_scope()) return true;
+  if (action == CLOSE_BOOK) directory->browse_close();
+  else if (!directory->browse_busy()) {
+    if (action == RETRY_PAGE && directory->browse_error()) directory->browse_open();
+    else if (action == PREVIOUS_PAGE && directory->browse_has_previous()) directory->browse_previous();
+    else if (action == NEXT_PAGE && directory->browse_has_next()) directory->browse_next();
+    else if (action == CALL_ENTRY && !directory->browse_error()) directory->browse_call(id, scope);
+  }
+  return true;
+}
+#endif
 
 void PhoneListView::setup() {
   this->disable_loop();
@@ -110,6 +201,9 @@ int32_t PhoneListView::rebuild_order_(uint32_t count, int32_t scroll) {
     const auto &slot = this->slots_[i];
     if (slot.generation != 0 && !lv_obj_has_flag(slot.button, LV_OBJ_FLAG_HIDDEN) &&
         lv_obj_get_style_y(slot.button, LV_PART_MAIN) == top) {
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+      if (this->directory_ != nullptr && slot.row.action >= OPEN_BOOK) break;
+#endif
       anchor = slot.row.id.data();
       anchor_scope = slot.row.scope.data();
       break;
@@ -133,8 +227,12 @@ int32_t PhoneListView::rebuild_order_(uint32_t count, int32_t scroll) {
   this->ordered_count_ = count;
   if (!anchor.empty())
     for (uint32_t i = 0; i < count; ++i)
-      if (const auto key = this->key_(this->projection_->indices[i]); key.id == anchor && key.scope == anchor_scope)
+      if (const auto key = this->key_(this->projection_->indices[i]); key.id == anchor && key.scope == anchor_scope) {
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+        if (this->quick_header_) ++i;
+#endif
         return i * this->row_height_ + scroll % this->row_height_;
+      }
   return scroll;
 }
 
@@ -142,13 +240,27 @@ void PhoneListView::refresh_() {
   if (this->slots_ == nullptr || this->repainting_) return;
   if (!this->visible_()) { this->stop_blink_(); return; }
   this->repainting_ = true;
-  const uint32_t count = this->count_();
+  uint32_t count = this->count_();
   int32_t scroll = std::max<int32_t>(0, lv_obj_get_scroll_y(this->parent_));
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  // Only actual quick contacts occupy the 64 ordering slots. A directory
+  // page arrives in server order and never participates in BLF polling.
+  this->browsing_ = this->directory_ != nullptr && this->directory_->browsing();
+  this->quick_header_ = this->directory_ != nullptr && !this->browsing_ && this->directory_->browse_available();
+  if (this->browsing_) count = 0;
+  const bool reset_scroll = this->reset_scroll_;
+  this->reset_scroll_ = false;
+#endif
   const bool reorder = this->projection_ != nullptr && (this->order_dirty_ || count != this->ordered_count_);
   // A callback may request another update while painting. Consume only the
   // pending update that led here, so that request survives to the next loop.
   this->order_dirty_ = false;
   if (reorder) scroll = this->rebuild_order_(count, scroll);
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  if (reset_scroll) scroll = 0;
+  if (this->browsing_) count = page_size(*this->directory_);
+  else if (this->quick_header_) ++count;
+#endif
   if (count == 0) lv_obj_remove_flag(this->empty_, LV_OBJ_FLAG_HIDDEN);
   else lv_obj_add_flag(this->empty_, LV_OBJ_FLAG_HIDDEN);
   lv_obj_set_height(this->spacer_, std::max<uint32_t>(1, count * this->row_height_));
@@ -182,7 +294,17 @@ void PhoneListView::refresh_() {
 
 void PhoneListView::paint_(Slot &slot, uint32_t index) {
   RowData next;
-  this->render_(this->ordered_count_ != 0 ? this->projection_->indices[index] : index, next);
+  uint32_t source = index;
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  if (this->browsing_ || (this->quick_header_ && index == 0)) {
+    render_directory(*this->directory_, index, next);
+  } else {
+    if (this->quick_header_) --source;
+#endif
+    this->render_(this->ordered_count_ != 0 ? this->projection_->indices[source] : source, next);
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  }
+#endif
   if (next.id[0] == '\0') next.enabled = false;
   const bool first_paint = slot.generation == 0;
   if (slot.row.id != next.id || slot.row.scope != next.scope || slot.row.action != next.action) ++slot.generation;
@@ -290,8 +412,12 @@ void PhoneListView::parent_event_(lv_event_t *event) {
 
 void PhoneListView::page_event_(lv_event_t *event) {
   auto *self = static_cast<PhoneListView *>(lv_event_get_user_data(event));
-  if (lv_event_get_code(event) == LV_EVENT_SCREEN_UNLOADED) self->stop_blink_();
-  else self->refresh();
+  if (lv_event_get_code(event) == LV_EVENT_SCREEN_UNLOADED) {
+    self->stop_blink_();
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+    if (self->directory_ != nullptr && self->directory_->browsing()) self->directory_->browse_close();
+#endif
+  } else self->refresh();
 }
 
 }  // namespace esphome::phone_list_view
