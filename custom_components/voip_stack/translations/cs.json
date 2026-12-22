@@ -2052,6 +2052,11 @@
         "before": "Před jménem volajícího",
         "after": "Za jménem volajícího"
       }
+    },
+    "ringtone_profile": {
+      "options": {
+        "default": "Výchozí"
+      }
     }
   },
   "system_health": {

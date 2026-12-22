@@ -2052,6 +2052,11 @@
         "before": "Avant le nom de l’appelant",
         "after": "Après le nom de l’appelant"
       }
+    },
+    "ringtone_profile": {
+      "options": {
+        "default": "Par défaut"
+      }
     }
   },
   "system_health": {
