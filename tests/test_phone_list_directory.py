@@ -21,7 +21,9 @@ LANDSCAPE = "full-experience/single-bus/waveshare-p4-touch-full-afe-landscape-vi
 @pytest.mark.parametrize("name", [BOX, LANDSCAPE])
 def test_display_directory_uses_the_existing_phone_list(name):
     config = profile(name)
-    assert config["ldap_directory"]["browse"] is True
+    # --no-defaults preserves the package option before provider validation.
+    assert config["ldap_directory"]["browse"] == "auto"
+    assert config["ldap_directory"]["managed_by_ha"] is True
     assert "id(contacts_list_view).request_directory_refresh()" in text(config["ldap_directory"]["on_browse_change"])
     assert "id(contacts_list_view).set_directory(id(phone_directory))" in text(config["esphome"]["on_boot"])
     action = text(by_id(config["phone_list_view"], "contacts_list_view")["on_select"])

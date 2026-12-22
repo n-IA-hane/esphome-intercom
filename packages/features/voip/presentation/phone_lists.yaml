@@ -20,7 +20,7 @@ font:
 defaults:
   _contacts_browse:
     ldap_directory:
-      browse: true
+      browse: auto
       on_browse_change:
         - lambda: id(contacts_list_view).request_directory_refresh();
     esphome:
