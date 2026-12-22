@@ -12,9 +12,9 @@ const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIC
 const { publicDisplayName, publicDisplayAddress } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { installWheelScrollHandoff } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
-const { localPhonebookPage, contactNumbers, telephoneAddress, dialableExtension, phonebookControls, phonebookStyles, openPhonebook, stillListed } =
+const { localPhonebookPage, contactNumbers, telephoneAddress, dialableExtension, phonebookControls, phonebookStyles, openPhonebook, stillListed, inPhonebook } =
   await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
-export { openPhonebook, stillListed, dialableExtension };
+export { openPhonebook, stillListed, dialableExtension, inPhonebook };
 
 class VoipPhonebookView extends HTMLElement {
   constructor() {
@@ -151,7 +151,7 @@ class VoipPhonebookView extends HTMLElement {
     // Registration updates can change metadata without changing a single row.
     // Older roster-only sensors keep their existing continuous list. A
     // configured sensor is always searched locally, never through the PBX.
-    const browse = this._config.entity || contacts.some(c => c.metadata?.contact_source);
+    const browse = this._config.entity || contacts.some(inPhonebook);
     const visible = JSON.stringify([this._hass?.language, this._config, browse,
       contacts.map(c => [c.id, this._name(c), c.extension, dialableExtension(c), contactNumbers(c), c.metadata?.organization,
         c.metadata?.categories, c.sip_uri])]);

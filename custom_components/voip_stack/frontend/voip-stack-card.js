@@ -58,7 +58,7 @@ const [
     terminalPeerLabel,
   },
   { buildMainCardSkeleton, buildUnconfiguredCardSkeleton, buildMailboxList, buildMailboxReader, renderMailboxIndicator },
-  { openPhonebook, stillListed, dialableExtension },
+  { openPhonebook, stillListed, dialableExtension, inPhonebook },
 ] = await Promise.all([
   import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
   import(`./voip-stack-i18n.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
@@ -1511,7 +1511,7 @@ class VoipStackCard extends HTMLElement {
       }
     }
     const rosterEntries = [];
-    this._directory = contacts.filter(entry => entry?.enabled !== false && entry?.metadata?.contact_source);
+    this._directory = contacts.filter(inPhonebook);
     for (const owner of [this, this._transferDraft]) {
       const field = owner === this ? "_directoryChoice" : "directoryChoice";
       if (owner?.[field] && !stillListed(this._directory, owner[field])) owner[field] = null;
@@ -2585,7 +2585,7 @@ class VoipStackCard extends HTMLElement {
     if (temporary) {
       const opt = document.createElement("option");
       opt.value = temporary.label;
-      opt.textContent = temporary.name + " · " + temporary.label;
+      opt.textContent = temporary.name === temporary.label ? temporary.name : temporary.name + " · " + temporary.label;
       opt.selected = true;
       options.push(opt);
     }

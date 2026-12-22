@@ -26,7 +26,7 @@ DIRECTORY = """size => {
     const {query, offset, limit} = request;
     if (query==="lag") return new Promise(resolve => {window.release = () => resolve({items:[contacts[3]],total:1});});
     if (query==="error") throw Error("offline");
-    const matches=contacts.filter(c=>[c.name,c.number,c.metadata.organization,
+    const matches=contacts.filter(c=>[c.name,c.number,c.extension,c.metadata.organization,
       ...c.metadata.categories||[],...c.metadata.contact_numbers||[]]
       .some(value=>value && value.toLowerCase().includes(query.toLowerCase())));
     return {items:matches.slice(offset,offset+limit), total:matches.length};
@@ -398,3 +398,119 @@ def test_read_only_phonebook_finds_external_numbers_by_the_saved_extension(phone
     page.get_by_role("searchbox").fill("412")
     assert page.get_by_role("listitem").count() == 1
     assert page.get_by_role("link").get_attribute("href") == "tel:+12025550111"
+
+
+def internal_directory(page):
+    page.set_default_timeout(2800)
+    page.evaluate("""() => {
+      window.service={id:'announce', name:'Annunci ufficio', extension:'7998', enabled:true,
+        metadata:{virtual_endpoint:'media',quick_dial:false}};
+      window.person=contacts[1];
+      window.install=rows=>{
+        contacts=rows.filter(row=>row.enabled!==false && (row.metadata.contact_source || row.metadata.quick_dial===false))
+          .map(row=>row.metadata.contact_source ? row : {...row,metadata:{contact_source:'internal', quick_dial:false}});
+        publish(rows);
+      };
+      install([service]);
+    }""")
+
+
+def test_dashboard_internal_destination_can_move_between_quick_dial_phonebook_and_hidden(dashboard_page):
+    page = dashboard_page
+    directory_dashboard(page)
+    internal_directory(page)
+    tile = page.locator('[data-key="contact:announce"]')
+    book = page.locator(".directory-tile button")
+    assert tile.count() == 0 and book.count() == 1
+    book.click()
+    page.get_by_role("searchbox").fill("7998")
+    page.get_by_text("Annunci ufficio", exact=True).click()
+    assert page.evaluate("calls") == [["studio", "7998"]]
+    page.evaluate("install([{...service,metadata:{virtual_endpoint:'media'}}])")
+    assert book.count() == 0
+    tile.locator("button.tile-main").click()
+    assert page.evaluate("calls") == [["studio", "7998"], ["studio", "7998"]]
+    page.evaluate("install([service,person])")
+    book.click()
+    page.get_by_text("Annunci ufficio", exact=True).wait_for()
+    page.evaluate("""() => {
+      const stale=card.shadowRoot.querySelector('.directory-person');
+      publish([person]); // The previous server page still contains the removed service.
+      stale.click();
+    }""")
+    page.get_by_text("Person 0002", exact=True).wait_for()
+    assert not page.get_by_text("Annunci ufficio", exact=True).count()
+    assert page.evaluate("calls.length") == 2
+    page.evaluate("install([{...service,enabled:false}])")
+    assert not book.count() and not tile.count()
+    assert not page.locator("dialog.phonebook-picker[open]").count()
+
+
+@pytest.mark.parametrize("transfer", [True, False])
+def test_internal_phonebook_selection_needs_confirmation_and_is_revoked_on_removal(card_page, transfer):
+    page = card_page
+    sip_directory(page)
+    internal_directory(page)
+    picker = page.locator(".destination-select")
+    if transfer:
+        page.evaluate("startTransfer()")
+    assert picker.locator("option").all_text_contents() == ["Phonebook…", "Destination"]
+    picker.select_option(index=0)
+    page.get_by_text("Annunci ufficio", exact=True).click()
+    assert picker.input_value() == "7998"
+    assert page.evaluate("calls.length + transfers.length") == 0
+    page.evaluate("install([person])")
+    assert "7998" not in picker.inner_text()
+    assert page.evaluate("card._els.callBtn.disabled")
+    page.evaluate("install([service])")
+    picker.select_option(index=0)
+    page.get_by_text("Annunci ufficio", exact=True).click()
+    page.evaluate("card._els.callBtn.click()")
+    page.wait_for_function("calls.length + transfers.length === 1")
+    assert page.evaluate("transfers[0]?.destination || calls[0]") == "7998"
+
+
+@pytest.mark.parametrize("extra,expected", [
+    ({}, "Welcome 7"),
+    ({"sip_uri":"sip:desk@example.test;transport=tcp"}, "sip:desk@example.test;transport=tcp"),
+    ({"extension":"301","sip_uri":"sip:desk@example.test"}, "301"),
+])
+def test_phonebook_service_uses_the_same_address_as_its_shortcut(dashboard_page, extra, expected):
+    page = dashboard_page
+    directory_dashboard(page)
+    internal_directory(page)
+    page.evaluate("""extra => {
+      service={...service,name:'Welcome 7',extension:'',...extra};
+      install([service]);
+    }""", extra)
+    page.locator(".directory-tile button").click()
+    page.get_by_text("Welcome 7", exact=True).first.click()
+    page.evaluate("install([{...service,metadata:{virtual_endpoint:'automation'}}])")
+    page.locator('[data-key="contact:announce"] .tile-main').click()
+    assert page.evaluate("calls") == [["studio", expected], ["studio", expected]]
+
+
+def test_internal_search_keeps_the_shortcut_uri_and_dismisses_obsolete_routes(dashboard_page):
+    page = dashboard_page
+    directory_dashboard(page)
+    internal_directory(page)
+    page.evaluate("""() => {
+      service={...service,name:'Front door', extension:'',sip_uri:'sip:door@example.test;transport=tcp;custom=internal'};
+      install([service]);
+      contacts[0].sip_uri='sip:door@example.test;transport=tcp';
+    }""")
+    page.locator(".directory-tile button").click()
+    choice = page.locator(".directory-person")
+    choice.wait_for()
+    assert "custom" not in choice.inner_html() and "transport" not in choice.inner_html()
+    choice.click()
+    assert page.evaluate("calls") == [["studio", "sip:door@example.test;transport=tcp;custom=internal"]]
+    page.locator(".directory-tile button").click()
+    choice.wait_for()
+    page.evaluate("""() => {
+      window.stale=card.shadowRoot.querySelector('.directory-person');
+      publish([{...service,sip_uri:'sip:door@example.test;transport=udp'}]);
+      stale.click();
+    }""")
+    page.get_by_text("No matching contacts.", exact=True).wait_for()
+    assert page.evaluate("calls.length") == 1

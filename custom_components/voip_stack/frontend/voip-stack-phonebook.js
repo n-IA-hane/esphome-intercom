@@ -10,6 +10,17 @@ const { publicDialTarget, publicDisplayName, publicDisplayAddress } =
 
 const PAGE = 50;
 
+// The sensor supplies a source for address book records. Internal destinations
+// enter the picker only when their own shortcut has been turned off.
+export function inPhonebook(row) {
+  return row?.enabled !== false && !!(row?.metadata?.contact_source || row?.metadata?.quick_dial === false);
+}
+
+function isInternal(row) {
+  const source = row.metadata?.contact_source;
+  return source === "internal" || (!source && row.metadata?.quick_dial === false);
+}
+
 function element(tag, className, text) {
   const node = document.createElement(tag);
   node.className = className;
@@ -54,14 +65,17 @@ function routeKey(address) {
 // Keep the selected route distinct from the label, even for a contact with
 // both an extension and multiple numbers. Never put full SIP URIs in the DOM.
 function destinations(row) {
+  if (isInternal(row)) return [publicDialTarget(row)].filter(Boolean);
   const numbers = contactNumbers(row);
   return [...new Set([dialableExtension(row), ...numbers, row.sip_uri].filter(Boolean).map(String))];
 }
 
 export function stillListed(rows, choice) {
   const row = rows?.find(entry => entry.id === choice?.id && entry.enabled !== false);
-  const selected = routeKey(publicDialTarget(choice));
-  return !!row && destinations(row).some(address => routeKey(address) === selected);
+  if (!row || isInternal(row) !== !!choice.internal) return false;
+  const address = publicDialTarget(choice);
+  if (choice.internal) return address === publicDialTarget(row);
+  return destinations(row).some(value => routeKey(value) === routeKey(address));
 }
 
 export function localPhonebookPage(rows, query, offset) {
@@ -164,12 +178,15 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
   header.append(element("h2", "", t("Phonebook")), close);
   const list = element("div", "directory-list");
   let generation = 0;
+  let published = rows();
+  let pageOffset = 0;
   let timer;
   let local = !hass.callWS;
   const active = () => dialog.open && dialog.isConnected && current();
   const select = (row, address, request) => {
     if (!active() || generation !== request) return;
     const target = {id: row.id, kind: "contact", name: publicDisplayAddress(publicDisplayName(row)),
+      internal: isInternal(row),
       label: publicDisplayAddress(address),
       ...(/^sips?:/i.test(address) ? {sip_uri:address} : {number:address})};
     if (!stillListed(rows(), target)) {
@@ -189,7 +206,8 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
     const name = publicDisplayAddress(publicDisplayName(row));
     copy.append(element("strong", "", name));
     const label = options.map(publicDisplayAddress).join(" · ");
-    copy.append(element("small", "", [row.metadata?.organization, label].filter(Boolean).join(" · ")));
+    const detail = [row.metadata?.organization, label !== name && label].filter(Boolean).join(" · ");
+    if (detail) copy.append(element("small", "", detail));
     button.append(copy);
     entry.append(button);
     if (options.length === 1) {
@@ -239,7 +257,22 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
     }
     if (offset && offset >= page.total) { change(query, 0); return; }
     list.replaceChildren();
-    for (const row of page.items) append(row, request);
+    // A reply may describe the previous directory while HA updates its sensor.
+    const allowed = new Map(rows().map(row => [row.id, row]));
+    for (const row of page.items) {
+      const source = allowed.get(row.id);
+      if (!source || isInternal(source) !== isInternal(row)) continue;
+      if (isInternal(row)) {
+        // Search strips private URI parameters. Use the same complete route
+        // as a shortcut, only while the published destination still agrees.
+        const address = publicDialTarget(row);
+        const publishedAddress = publicDialTarget(source);
+        if (address !== publishedAddress &&
+            (!/^sips?:/i.test(address) || routeKey(address) !== routeKey(publishedAddress))) continue;
+        append(source, request);
+      } else append(row, request);
+    }
+    pageOffset = offset;
     if (!list.childElementCount) list.append(element("div", "directory-status", t("No matching contacts.")));
     controls.update(offset, page.total);
     list.scrollTop = 0;
@@ -262,7 +295,16 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
   dialog.append(style, header);
   if (direct) dialog.append(element("p", "directory-hint", t("Select a contact to call.")));
   dialog.append(controls.search, list, controls.pager);
-  const picker = { close: () => dialog.close(), check: () => { if (!active()) dialog.close(); } };
+  const picker = { close: () => dialog.close(), check: () => {
+    if (!active()) { dialog.close(); return; }
+    const next = rows();
+    if (published === next) return;
+    const changed = published.length !== next.length || next.some((item, index) =>
+      item.id !== published[index].id || item.name !== published[index].name ||
+      publicDialTarget(item) !== publicDialTarget(published[index]));
+    published = next;
+    if (changed) change(controls.search.value, pageOffset);
+  }};
   dialog.onclose = () => { clearTimeout(timer); dialog.remove(); release(picker); };
   root.append(dialog);
   dialog.showModal();

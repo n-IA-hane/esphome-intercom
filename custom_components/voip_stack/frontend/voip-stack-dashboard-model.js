@@ -6,7 +6,8 @@
 /** Pure projections for the operator dashboard. Call state stays in HA. */
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 const { phoneCallPresentation, publicDialTarget, publicDisplayName, publicDisplayAddress } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
-const { dialableExtension } = await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(VERSION)}`);
+const { dialableExtension, inPhonebook } = await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(VERSION)}`);
+export { inPhonebook };
 
 const ACTIVE_STATES = new Set(["ringing", "calling", "connecting", "answering", "in_call", "held", "terminating"]);
 const INTERNAL_KINDS = new Set(["browser", "sip_account", "esphome", "sip_account"]);

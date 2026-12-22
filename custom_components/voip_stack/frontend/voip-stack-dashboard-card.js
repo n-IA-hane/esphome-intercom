@@ -12,7 +12,7 @@ const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIC
 const { phoneCallPresentation, publicDialTarget } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
 const { renderMailboxIndicator } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VERSION)}`);
 const {
-  normaliseDashboardConfig, parseDashboardRoster, ownerDeviceInfo,
+  normaliseDashboardConfig, parseDashboardRoster, ownerDeviceInfo, inPhonebook,
   dashboardSections, phonePresentation, dashboardCanCall,
   dashboardPickupCandidate, dashboardColumnCount, dashboardTranslate, dashboardIconFor, dashboardTypeFor,
 } = await import(`./voip-stack-dashboard-model.js?v=${encodeURIComponent(VERSION)}`);
@@ -205,7 +205,7 @@ class VoipStackDashboardCard extends HTMLElement {
     if (raw === this._rosterRaw) return;
     this._rosterRaw = raw;
     const rows = parseDashboardRoster(raw);
-    this._directory = rows.filter(row => row.metadata?.contact_source);
+    this._directory = rows.filter(inPhonebook);
     this._roster = rows.filter(row => row.metadata?.quick_dial !== false);
     this._renderKey = "";
   }
