@@ -134,6 +134,9 @@ async def route_invite(
         registered_entries = _registered_roster_entries(hass)
     roster_entries = _roster_from_peers(hass, peers, registered_entries)
     trunk_invite = _is_trunk_invite(invite)
+    from ...pbx.plan.inbound_numbers import match_number
+    number_match = (match_number(_get_inbound_trunk_config(hass), invite.called_number, roster_entries)
+                    if trunk_invite else None)
     direct_fallback_target = ""
     registry = _call_registry(hass)
     endpoint_registry = endpoint_directory(hass)
@@ -159,8 +162,15 @@ async def route_invite(
         # normalized its destination. An intentionally empty DID must not
         # fall back to the registration username in the raw Request-URI.
         decision = (_inbound_route_decision(invite, peers, roster_entries,
-                                           lookup_target=invite.called_number)
+                                           lookup_target=number_match.destination if number_match else invite.called_number)
                     if trunk_invite else _inbound_route_decision(invite, peers, roster_entries))
+        if number_match is not None and (
+            not number_match.destination or decision.action is RouteAction.TRUNK
+            or (number_match.generated and (
+                decision.entry is None or decision.entry.extension != number_match.destination
+            ))
+        ):
+            decision = RouteDecision(RouteAction.REJECT, target=invite.called_number, reason=RouteReason.ROUTE_NOT_FOUND)
     if getattr(decision, "trunk_id", ""):
         invite = replace(invite, outbound_trunk_id=decision.trunk_id)
     if trunk_invite:
@@ -170,7 +180,7 @@ async def route_invite(
         default_target = trunk_default_target(trunk_cfg)
         # Keep the original called address for routing automations. Only an
         # unmatched destination uses the configured inbound fallback.
-        if (default_target and decision.entry is None and not decision.action.is_local_application
+        if (number_match is None and default_target and decision.entry is None and not decision.action.is_local_application
                 and not _is_ha_target(invite.called_number)):
             direct_fallback_target = default_target
             selected_target = default_target
@@ -262,7 +272,10 @@ async def route_invite(
             return refuse_invite(TerminalReason.FORBIDDEN, detail=error.translation_key or 'forbidden')
 
     if route_action != "answer_ha":
+        from ..composition.routing.mobile import mobile_resolver
+
         target_resolution = resolve_phone_target(
+            mobile_resolver=mobile_resolver(hass, invite.outbound_trunk_id),
             call_id=invite.call_id,
             decision=decision,
             endpoint_registry=endpoint_registry,

@@ -94,6 +94,7 @@ def normalized_trunk_config(data) -> dict:
     """Normalize one persisted trunk independently of its HA storage record."""
     from ...core.codec_policy import AUDIO_CODECS, VIDEO_CODECS, normalize_codecs
     from ...drivers.sip.inbound_identity import normalized_did_config
+    from ...pbx.plan.inbound_numbers import number_plan
     from ...pbx.account.identity import identity_text
     from ...drivers.sip.outbound_identity import normalized_outbound_identity_config
     codecs = {key: list(normalize_codecs(data[key], supported, allow_empty=key == "trunk_video_codecs"))
@@ -107,6 +108,7 @@ def normalized_trunk_config(data) -> dict:
         **options,
         **normalized_invite_size_config(data),
         **normalized_did_config(data),
+        **number_plan(data),
         **normalized_outbound_identity_config(data),
         "trunk_inbound_account": identity_text(data.get("trunk_inbound_account", ""), "inbound account"),
         CONF_TRUNK_ENABLED: bool(data.get(CONF_TRUNK_ENABLED, False)),

@@ -25,6 +25,74 @@ from .test_trunk_calls_ha import trunks as trunks
 pytestmark = pytest.mark.ha
 
 
+def test_direct_inward_dialling_exact_exceptions_and_unassigned_numbers():
+    from custom_components.voip_stack.pbx.plan.inbound_numbers import match_number, number_plan
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+    data = number_plan({
+        "trunk_did_blocks": [{"prefix": "009900", "digits": 2, "extension_prefix": "4"}],
+        "trunk_did_exceptions": [{"number": "00990088", "destination": "Office hours"},
+                                 {"number": "00990099", "destination": "Welcome"},
+                                 {"number": "009900", "destination": "Reception"}],
+        "trunk_did_unassigned": "Mailbox",
+    })
+    entries = [RosterEntry(f"user{x}", extension=f"4{x:02}", enabled=x != 55) for x in range(100) if x != 63]
+    for x in range(100):
+        mapped = match_number(data, f"009900{x:02}", entries)
+        assert mapped.destination == {88: "Office hours", 99: "Welcome",
+                                      55: "Mailbox", 63: "Mailbox"}.get(x, f"4{x:02}")
+    assert match_number(data, "009900", entries).destination == "Reception"
+    assert match_number(data, "0099003", entries) is None
+    assert match_number(data, "009900003", entries) is None
+    assert match_number(data, "009900A3", entries) is None
+    assert match_number({}, "00990003", entries) is None
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_direct_number_block_fails_closed_instead_of_redialing_or_falling_back(trunks):
+    from .test_peer_trunk_ingress_ha import bind_peer, peer_client
+    from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
+
+    lab = trunks
+    lab.runtime.endpoints.update("bedroom1", extension="403")
+    lab.roster[:] = [replace(row, extension="403") if row.id == "bedroom1" else row for row in lab.roster]
+    lab.runtime.directory.replace(lab.roster)
+    bind_peer(lab)
+    cfg = lab.runtime.trunk_configs["remote"]
+    cfg.update(trunk_inbound_default_target="bedroom0",
+               trunk_did_blocks=[{"prefix": "009900", "digits": 2, "extension_prefix": "4"}],
+               trunk_did_exceptions=[{"number": "00990088", "destination": "bedroom0"}])
+    for number, expected in (("00990003", 1), ("00990088", 0), ("00990077", None), ("00990078", 0)):
+        if number == "00990078":
+            cfg["trunk_did_unassigned"] = "bedroom0"
+        peer = peer_client("UDP")
+        peer.transport, peer.protocol = await lab.hass.loop.create_datagram_endpoint(
+            lambda: SipDatagramQueueProtocol(peer.queue), local_addr=("127.0.0.7", 0))
+        peer.local_sip_port = peer.transport.get_extra_info("sockname")[1]
+        before = [len(phone.invites) for phone in lab.phones]
+        try:
+            result = await peer.invite(target=number, remote_host="127.0.0.1",
+                remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=4)
+            if result == "ringing":
+                result = await peer.wait_for_final(timeout=4)
+            if expected is None:
+                assert result == "sip_404"
+            else:
+                assert result == "in_call"
+                call = lab.calls.get_session(peer.dialog_ids.call_id)
+                assert call.metadata["called_number_raw"] == call.metadata["called_number"] == number
+                await peer.terminate()
+                await asyncio.wait_for(call.terminated.wait(), 4)
+            assert [len(phone.invites) - count for phone, count in zip(lab.phones, before)] == [
+                int(expected == 0), int(expected == 1)]
+        finally:
+            await peer.close()
+        async with asyncio.timeout(3):
+            while lab.calls.sessions:
+                await asyncio.sleep(.01)
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
+
+
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_direct_did_policy_and_fallback_reach_real_registered_peers(trunks):
     lab = trunks

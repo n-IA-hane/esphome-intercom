@@ -48,11 +48,12 @@ from .const import (
     VOIP_STACK_SIP_PORT,
 )
 from .form_fields import SectionedSchema, _group_route_values, _port_selector, flatten_form_sections
+from ...pbx.plan.inbound_numbers import BLOCKS, EXACT, UNASSIGNED
 
 TRUNK_FORM_SECTIONS = {
     "connection": {CONF_TRUNK_TRANSPORT, CONF_TRUNK_PORT, CONF_TRUNK_DOMAIN,
                    CONF_TRUNK_AUTH_USERNAME, CONF_TRUNK_EXPIRES, CONF_TRUNK_OUTBOUND_PROXY},
-    "incoming": {"trunk_did_source", "trunk_did_header", "trunk_did_fixed",
+    "incoming": {BLOCKS, EXACT, UNASSIGNED, "preview_dids", "trunk_did_source", "trunk_did_header", "trunk_did_fixed",
                  "trunk_did_fallbacks", "trunk_did_prefix_rules", "trunk_inbound_account",
                  CONF_TRUNK_ALLOWED_IPS, CONF_AUTOMATION_ROUTING_ENABLED},
     "identity": {"trunk_caller_id_policy", "trunk_caller_id", "trunk_caller_name"},
@@ -100,6 +101,8 @@ def _trunk_target_choices(hass, entry, existing):
 def _disabled_trunk_data(data: dict, existing: Mapping[str, Any]) -> dict:
     """Return entry data with trunk explicitly disabled."""
     from ...drivers.sip.outbound_identity import normalized_outbound_identity_config
+    from ...drivers.sip.inbound_identity import normalized_did_config
+    from ...pbx.plan.inbound_numbers import number_plan
     from ...pbx.plan.trunk_policy import inbound_trunk_destination
 
     def legacy_value(key: str, default: Any) -> Any:
@@ -112,6 +115,8 @@ def _disabled_trunk_data(data: dict, existing: Mapping[str, Any]) -> dict:
         {
             TRUNK_OPTIONS_INTERVAL: TRUNK_OPTIONS_FIELD.validate(existing.get(TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD.default)),
             **normalized_invite_size_config(existing),
+            **normalized_did_config(existing),
+            **number_plan(existing),
             **normalized_outbound_identity_config(existing),
             "trunk_inbound_account": existing.get("trunk_inbound_account", ""),
             "trunk_outbound_media_address": existing.get("trunk_outbound_media_address", ""),
@@ -172,6 +177,7 @@ class TrunkFormMixin:
         )
 
     async def async_step_trunk(self, user_input=None):
+        from ...pbx.plan.inbound_numbers import number_plan
         from .inbound_identity_form import did_form_fields, validate_did_form
         from .trunk_identity_form import trunk_identity_fields, validate_trunk_identity_form
 
@@ -188,6 +194,10 @@ class TrunkFormMixin:
                 target_default = preferred.username or preferred.extension or preferred.name
         target_choices, target_references = trunk_destination_projection(
             self.hass, _current_entry, target_choices, target_default)
+        from .mailbox_config import mailbox_options
+        deposits = await mailbox_options(self.hass, _current_entry, self.context.get("language"))
+        target_choices.extend(row for row in deposits if not any(
+            choice["value"] == row["value"] for choice in target_choices))
         register = getattr(
             self, "_trunk_register", existing.get(CONF_TRUNK_REGISTER, True)
         )
@@ -216,7 +226,7 @@ class TrunkFormMixin:
                     BooleanSelector(),
                 vol.Required(TRUNK_PATH_MTU, default=existing.get(TRUNK_PATH_MTU, 0)):
                     NumberSelector(NumberSelectorConfig(min=0, max=65535, step=1, mode="box", unit_of_measurement="B")),
-                **did_form_fields(existing),
+                **did_form_fields(existing, target_choices),
                 vol.Optional("trunk_media_nat", default=existing.get("trunk_media_nat") or (
                     "manual" if existing.get("trunk_outbound_media_address") else "auto"
                 )): SelectSelector(SelectSelectorConfig(
@@ -408,6 +418,7 @@ class TrunkFormMixin:
                     errors[key] = "trunk_codecs_invalid"
                 user_input.pop(key + "_inherit", None)
             if not errors:
+                review = user_input.pop("preview_dids", False)
                 data = dict(self._base_input or {})
                 data[CONF_TRUNK_ENABLED] = True
                 data.setdefault("sip_accounts", existing.get("sip_accounts", []))
@@ -419,6 +430,9 @@ class TrunkFormMixin:
                 if current_entry is None:
                     await self.async_set_unique_id(DOMAIN)
                     self._abort_if_unique_id_configured()
+                if review or (number_plan(existing) != number_plan(data) and (data[BLOCKS] or data[EXACT])):
+                    self._did_candidate = data
+                    return await self.async_step_did_preview()
                 return await self._async_store_trunk(data)
         display_errors = dict(errors)
         for field, error in errors.items():
@@ -434,6 +448,43 @@ class TrunkFormMixin:
             schema, TRUNK_FORM_SECTIONS, errors=display_errors, error_key="trunk_section_invalid"),
             errors=display_errors)
 
+
+    async def async_step_did_preview(self, user_input=None):
+        """Review the number block without restarting or registering the line."""
+        from .inbound_identity_form import did_preview
+        from ..runtime.entry import runtime_data
+        from homeassistant.helpers.translation import async_get_translations
+
+        data = self._did_candidate
+        values = user_input or {}
+        if values.get("choice") == "save":
+            self._did_candidate = None
+            return await self._async_store_trunk(data)
+        if values.get("choice") == "edit":
+            # Never return a password to the browser or keep an unsaved secret.
+            self._draft = {key: value for key, value in data.items() if key != CONF_TRUNK_PASSWORD}
+            self._did_candidate = None
+            return await self.async_step_trunk()
+        errors = {}
+        runtime = runtime_data(self.hass)
+        entries = list(runtime.directory.snapshot()) if runtime and runtime.directory else []
+        language = self.context.get("language") or self.hass.config.language
+        labels = await async_get_translations(self.hass, language, "selector", [DOMAIN])
+        prefix = f"component.{DOMAIN}.selector.did_preview.options."
+        sample = str(values.get("number") or "").strip()
+        try:
+            summary = did_preview(data, entries, sample,
+                unavailable=labels.get(prefix + "unavailable", "Unassigned"),
+                unchanged=labels.get(prefix + "unchanged", "Normal routing"))
+        except ValueError:
+            errors["number"] = "trunk_number_plan_invalid"
+            summary = ""
+        return self.async_show_form(step_id="did_preview", description_placeholders={"preview": summary},
+            errors=errors, data_schema=vol.Schema({
+                vol.Optional("number", default=sample): TextSelector(),
+                vol.Required("choice", default="save"): SelectSelector({
+                    "options": ["save", "test", "edit"], "translation_key": "did_preview", "mode": "list"}),
+            }))
 
     async def _async_store_trunk(self, data):
         return self._store_entry(data)

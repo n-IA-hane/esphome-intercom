@@ -42,6 +42,44 @@ def sections(schema):
     return {key.schema: value for key, value in schema.schema.items() if key.schema in TRUNK_FORM_SECTIONS}
 
 
+async def test_number_plan_review_does_not_store_or_register_until_confirmed(hass):
+    from custom_components.voip_stack.ha.configuration.trunk_form import _disabled_trunk_data
+    flow = editor(hass)
+    form = await flow.async_step_trunk()
+    values = credentials(incoming={
+        "trunk_did_blocks": [{"prefix": "009900", "extension_prefix": "4", "digits": 2}],
+        "trunk_did_exceptions": [{"number": "00990099", "destination": "Welcome"}],
+        "trunk_did_unassigned": "Reception",
+    })
+    review = await flow.async_step_trunk(form["data_schema"](values))
+    assert review["step_id"] == "did_preview"
+    assert "Welcome" in review["description_placeholders"]["preview"]
+    assert values["trunk_password"] not in str(review)
+    flow._store_entry.assert_not_called()
+    updated = await flow.async_step_did_preview({"number": "00990003", "choice": "test"})
+    assert "Reception" in updated["description_placeholders"]["preview"]
+    assert "00990003" in updated["description_placeholders"]["preview"]
+    flow._store_entry.assert_not_called()
+    saved = await flow.async_step_did_preview({"choice": "save"})
+    assert saved["trunk_did_blocks"][0]["digits"] == 2 and "preview_dids" not in saved
+    assert _disabled_trunk_data({}, saved)["trunk_did_exceptions"] == saved["trunk_did_exceptions"]
+
+
+@pytest.mark.parametrize("change", [
+    {"trunk_did_blocks": [{"prefix": "000", "digits": 0}]},
+    {"trunk_did_blocks": [{"prefix": "000", "digits": 1.5}]},
+    {"trunk_did_blocks": [{"prefix": "000", "digits": 2}] * 2},
+    {"trunk_did_blocks": [{"prefix": 1, "digits": 2}]},
+    {"trunk_did_exceptions": [{"number": "00001", "destination": "trunk.other.123"}]},
+    {"trunk_did_unassigned": "sip:service@example.org"},
+])
+async def test_reject_ambiguous_or_invalid_number_plans(hass, change):
+    flow = editor(hass)
+    result = await flow.async_step_trunk(credentials(**change))
+    assert result["errors"]["incoming"] == "trunk_number_plan_invalid"
+    flow._store_entry.assert_not_called()
+
+
 @pytest.mark.parametrize("explicit_destination", [False, True])
 async def test_minimal_registered_trunk_uses_native_defaults_and_flat_storage(hass, explicit_destination):
     flow = editor(hass)

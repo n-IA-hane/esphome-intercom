@@ -61,6 +61,36 @@ the pre-retarget use of `P-Called-Party-ID` is described in
 [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html#section-4.2), and request
 history in [RFC 7044](https://www.rfc-editor.org/rfc/rfc7044.html).
 
+## Set up direct dial numbers in the editor
+
+Open **Incoming calls** on the receiving SIP trunk. Under **Direct dial number
+blocks**, add the prefix delivered by the line, the number of variable digits
+and your internal prefix. These fields use the number after any configured
+prefix replacement. For example, enter `009900`, **2** and `4`.
+
+| Number on this line | Result |
+| --- | --- |
+| `00990003` | Extension `403` |
+| `00990018` | Extension `418` |
+| `00990088` | The exact destination you configured for this number |
+| `009900` | Its own exact destination or the normal incoming route |
+
+Under **Exact incoming numbers** add the complete number and choose its local
+destination. Exact numbers take priority. For overlapping blocks, the longest
+matching prefix with the correct number of remaining digits wins. An empty
+internal prefix keeps just the variable digits, including any leading zero.
+
+Set **Unassigned extension** to a local destination, such as a reception
+queue. Leaving it empty rejects calls to missing or ambiguous extensions. A
+generated number cannot dial a provider line. An existing account can still
+apply its own authorized forwarding settings.
+
+When you change mappings, review the examples before saving. Choose **Review
+number rules** to check existing rules too. Test an individual number with
+**Preview again**. This does not register a line or place a call. A native
+routing automation can still override the initial decision, and its original
+called number and incoming trunk remain available.
+
 ## Route a block with one ordinary HA automation
 
 Create a native **VoIP route requested** trigger. Select the incoming trunk to
