@@ -63,6 +63,11 @@ options.
 | **Link an existing account** | Choose Office, then Home. Each account keeps its own login, devices, mailbox and call rules. |
 | **Create a SIP account** | Enter a free **New account extension** and select **Continue**. The Home Assistant account editor suggests the extension as the SIP username and generates a password. You can change either. Cancelling leaves the contact and account unchanged. |
 
+Here Alex is adding an office phone on extension **201**. Choose **Create
+a SIP account** to open the account editor when you continue.
+
+<img src="images/contacts-new-account.png" width="390" alt="Add contact for Alex with Create a SIP account selected and 201 in New account extension">
+
 You can also start on an existing SIP account. Choose **Contact details**
 beside the account and select a manual contact or **New contact**. A single
 account can belong to one contact at a time. Use **Unlink** and save before
@@ -87,6 +92,12 @@ extra dialable name or extension.
    [incoming call settings](PHONE_ROUTING.md), choose the mobile number for
    the desired rule. Configure the ringing time, physical phones, groups
    and queues there too. Home has its own settings.
+
+Office now forwards busy calls to Alex's mobile. Home uses the same
+number for unanswered calls. The count below **Private number** shows
+that changing this number will affect both rules.
+
+<img src="images/contacts-linked-accounts.png" width="390" alt="Alex's contact links Office 201 and Home 302, with a private mobile number used by two forwarding rules">
 
 Edit the same number field to keep its forwarding rules. The editor shows
 how many rules use each number. Removing the number, changing its label,
