@@ -34,6 +34,7 @@ _VALID = object()
 _SAVE_DELAY = 1.0
 _ESP_RESERVE_RANGE = range(0, 57)
 _OVERRIDE_VALUES = ("inherit", "share", "hide")
+_DESTINATION_OVERRIDES = ("book", "hidden")
 _PHOTO_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 _PHOTO_FOLDER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_. -]{0,63}")
 _PERSON = re.compile(r"person\.[a-z0-9_]+")
@@ -70,6 +71,7 @@ class ContactStore:
         self._manual: dict[str, Contact] = {}
         self._partitions: dict[str, dict[str, Contact]] = {}
         self._overrides: dict[str, str] = {}
+        self._destination_visibility: dict[str, str] = {}
         self._sync_state: dict[str, dict[str, str]] = {}
         self._settings: dict[str, Any] = {}
         self._people: dict[str, str] = {}
@@ -90,6 +92,7 @@ class ContactStore:
         self._damaged_manual = _VALID
         self._partitions = {}
         self._overrides = {}
+        self._destination_visibility = {}
         self._sync_state = {}
         self._settings = {}
         self._people = {}
@@ -117,6 +120,12 @@ class ContactStore:
             if isinstance(overrides, Mapping):
                 self._overrides = {
                     str(k): v for k, v in overrides.items() if v in ("share", "hide")
+                }
+            visibility = data.get("destination_visibility")
+            if isinstance(visibility, Mapping):
+                self._destination_visibility = {
+                    key: value for key, value in visibility.items()
+                    if isinstance(key, str) and key and key == key.strip() and value in _DESTINATION_OVERRIDES
                 }
             states = data.get("sync_state")
             if isinstance(states, Mapping):
@@ -198,6 +207,7 @@ class ContactStore:
             "partitions": partitions,
             "owners": dict(self._owners),
             "overrides": dict(self._overrides),
+            **({"destination_visibility": dict(self._destination_visibility)} if self._destination_visibility else {}),
             "sync_state": {k: dict(v) for k, v in self._sync_state.items()},
             "settings": dict(self._settings),
             **({"people": dict(self._people)} if self._people else {}),
@@ -230,6 +240,7 @@ class ContactStore:
         self._damaged_manual = _VALID
         self._manual, self._partitions, self._owners = {}, {}, {}
         self._overrides, self._sync_state, self._settings = {}, {}, {}
+        self._destination_visibility = {}
         self._people, self._fallback_photos = {}, {}
         self._linked = {}
 
@@ -530,6 +541,25 @@ class ContactStore:
         return removed
 
     # -- sharing ------------------------------------------------------------
+
+    def destination_visibility(self, subentry_id: str) -> str:
+        """Native destinations keep their default quick dial entry until changed."""
+        return self._destination_visibility.get(subentry_id, "quick")
+
+    def set_destination_visibility(self, subentry_id: str, visibility: str) -> None:
+        """Persist only exceptions, keyed by the native destination's stable owner."""
+        self._require_loaded()
+        if not isinstance(subentry_id, str) or not subentry_id or subentry_id != subentry_id.strip():
+            raise ValueError("Invalid destination subentry ID")
+        if visibility != "quick" and visibility not in _DESTINATION_OVERRIDES:
+            raise ValueError("Invalid destination visibility")
+        if visibility == self.destination_visibility(subentry_id):
+            return
+        if visibility == "quick":
+            del self._destination_visibility[subentry_id]
+        else:
+            self._destination_visibility[subentry_id] = visibility
+        self._changed()
 
     def set_presentation(self, refs: list[tuple[str, str]], *, quick_dial: bool | None,
                          ringtone_id: str | None) -> None:
