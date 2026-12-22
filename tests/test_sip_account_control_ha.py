@@ -10,9 +10,8 @@ import pytest
 from homeassistant.core import Context, ServiceCall
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 
-from custom_components.voip_stack.apps.queue.coordinator import QueueDefinition
 from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
-from custom_components.voip_stack.apps.queue.policy import QueuePolicy
+from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
 from custom_components.voip_stack.ha.runtime.phone_commands import CallControlRequest, PhoneOperation
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from custom_components.voip_stack.pbx.plan.routing import RouteAction
@@ -408,13 +407,19 @@ async def ringing_group(trunks, registered_phones, request):
     kind = request.param
     manager = None
     if kind == "queue":
+        from homeassistant.config_entries import ConfigSubentry
+
         entry = lab.hass.config_entries.async_entries("voip_stack")[0]
+        # Preparing the SIP fork refreshes the queue catalog from HA declarations.
+        data = normalize_group_data({
+            "kind": "queue", "name": "Controlled", "members": ["transfer_b", "transfer_c"],
+            "policy": {"ring_timeout": 5},
+        }, identity="controlled-queue")
+        lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+            subentry_type="group", title=data["name"], unique_id=f"group:{data['group_id']}", data=data))
         manager = QueueManager(lab.hass, entry)
-        manager.definitions["controlled-queue"] = QueueDefinition("controlled-queue", "Controlled", ("transfer_b", "transfer_c"))
-        from custom_components.voip_stack.ha.configuration.queue_config import initial_queue_policy
-        manager.policies["controlled-queue"] = QueuePolicy.from_data(initial_queue_policy({"ring_timeout": 5}))
-        manager.agent_states["controlled-queue"] = {"transfer_b": "available", "transfer_c": "available"}
         lab.runtime.queues = manager
+        manager.refresh()
         lab.roster.extend(manager.roster_entries())
     else:
         lab.roster.append(RosterEntry("Controlled", ha_bridge=True,
@@ -426,6 +431,10 @@ async def ringing_group(trunks, registered_phones, request):
     session = next(iter(lab.calls.sessions.values()))
     await wait_until(lambda: all(any(leg.endpoint_id == identity and leg.state == "remote_ringing"
         for leg in session.legs.values()) for identity in ("transfer_b", "transfer_c")))
+    if manager is not None:
+        ticket = manager.reservations["transfer_b"]
+        assert manager.reservations["transfer_c"] is ticket
+        assert ticket.call_id == session.call_id and ticket.queue_id == "controlled-queue"
     yield SimpleNamespace(lab=lab, caller=caller, first=first, second=second, session=session, manager=manager)
     await asyncio.to_thread(caller.hangup)
     await wait_until(lambda: not lab.calls.sessions)
