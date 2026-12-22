@@ -46,6 +46,7 @@ from ....drivers.sip.sip_client import SipCallClient
 
 if TYPE_CHECKING:
     from ....pbx.call.leg_driver import LegDriver
+    from ....pbx.dial.offers import IncomingPresentation
     from ....pbx.plan.peer import Peer
     from ....pbx.plan.roster import RosterEntry
     from ....drivers.sip.sip_listener import SipInvite
@@ -186,6 +187,7 @@ class EndpointDialer:
         invite: SipInvite | None = None,
         source_call_id: str = "",
         source_driver: LegDriver | None = None,
+        incoming_presentation: IncomingPresentation | None = None,
         source_capabilities=None,
         port_reservation: RtpPortReservation | None = None,
         roster_entry_override: RosterEntry | None = None,
@@ -257,11 +259,15 @@ class EndpointDialer:
         registration_only = (getattr(invite, "authenticated_username", "")
                              and not getattr(invite, "received_via_trunk", False)
                              and not getattr(invite, "identified_source_endpoint_id", ""))
-        if self.config.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS) or registration_only or source_call_id:
+        local_offer = incoming_presentation if target_endpoint is not None else None
+        if self.config.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS) or registration_only or source_call_id or local_offer:
             from ...runtime.entry import require_runtime_data
 
             access_runtime = require_runtime_data(self.hass)
-            if (policy.use_trunk_flow or is_any_trunk_uri(access_runtime, str(uri))) and (registration_only or call_external_call_denied(
+            external = policy.use_trunk_flow or is_any_trunk_uri(access_runtime, str(uri))
+            if external:
+                local_offer = None
+            if external and (registration_only or call_external_call_denied(
                 access_runtime, invite.call_id if invite is not None else source_call_id, number=uri.user
             )):
                 _LOGGER.info("External call denied for group or forward member=%s", member)
@@ -422,6 +428,8 @@ class EndpointDialer:
                     caller_name=local_name, source_call_id=source_call_id,
                 )
             client = SipCallClient(
+                incoming_display_name=local_offer.display_name if local_offer else "",
+                alert_info=local_offer.alert_info if local_offer else "",
                 caller_icon=("" if policy.use_trunk_flow else
                              _incoming_icon(self.hass, member_entry, uri, invite, source_call_id, source_driver)),
                 audio_profile=rtp_audio_profile,

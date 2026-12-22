@@ -140,6 +140,20 @@ def offered_peer(session, endpoint_id):
     return peer if peer is not None and peer.phase not in {LegPhase.CLOSING, LegPhase.CLOSED} else None
 
 
+def incoming_offer_fields(session, endpoint_id):
+    """Expose hints only while this recipient has a live incoming offer."""
+    if session is None or not session.live:
+        return {}
+    dial = session.artifacts.dial_attempt
+    if dial is None or not dial.accepting or offered_peer(session, endpoint_id) is None:
+        return {}
+    offer = dial.incoming_presentation
+    if offer is None:
+        return {}
+    return {"incoming_display_name": offer.display_name, "caller_number": offer.caller_number,
+            "ringtone_source": offer.ringtone_source}
+
+
 def _contract(runtime, session, descriptor):
     """Read the accepted signaling contract, including its video directions."""
     invite = descriptor.get("invite")

@@ -43,6 +43,7 @@ from ..runtime.entry import (
 )
 from ..runtime.local_identity import home_phone_name as _ha_peer_name
 from .call_events import phone_projection_state as _phone_projection_state
+from .call_presentation import incoming_offer_fields
 from .browser_phone_data import (
     _endpoint_store_id,
     _browser_phone_store,
@@ -528,6 +529,7 @@ def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
             "local_name", endpoint.name if endpoint is not None else _ha_peer_name(hass)
         ),
         "peer_name": peer_name,
+        **(incoming_offer_fields(session, endpoint_id) if direction == "incoming" and not paging else {}),
         "dialed_target": dialed_target,
         "connected_party": store.get("connected_party", ""),
         "answered_by": store.get("answered_by", ""),

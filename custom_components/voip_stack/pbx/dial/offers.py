@@ -151,9 +151,21 @@ CloseOperation = Callable[[LegCloseMode], Coroutine[object, object, None]]
 WinnerCommit = Callable[["DialCandidate", DialOutcome], bool]
 
 
+@dataclass(frozen=True, slots=True)
+class IncomingPresentation:
+    """Immutable hints for local recipients of a single Dial attempt."""
+
+    display_name: str
+    caller_number: str
+    ringtone_source: str = ""
+    alert_info: str = ""
+
+
 class AccountOfferObserver(Protocol):
     """Observe the offers for one admitted set of logical account candidates."""
 
+    @property
+    def queue_id(self) -> str: ...
     @property
     def endpoints(self) -> tuple[str, ...]: ...
     def owns_reservation(self, endpoint_id: str) -> bool: ...

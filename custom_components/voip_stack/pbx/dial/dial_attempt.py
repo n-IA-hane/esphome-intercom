@@ -47,6 +47,7 @@ from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.clock import Clock, EventLoopClock, wait_until
 
 if TYPE_CHECKING:
+    from .offers import IncomingPresentation
     from .forward_plan import ForwardPlan
     from ..call.media_capabilities import SourceMediaCapabilities
     from ..call.application_receipt import ApplicationCommitReceipt
@@ -161,6 +162,7 @@ class DialAttempt[OfferSet: OfferInventory = OfferInventory,
         offers.bind(self)
         self.commit_slot = asyncio.Lock()
         self.routing_request: ForwardPlan | None = None
+        self.incoming_presentation: IncomingPresentation | None = None
         self.selected_payload: object | None = None
         self.selected_candidate: DialCandidate | None = None
         self.adoption: asyncio.Future[DialAdoption | None] = asyncio.get_running_loop().create_future()

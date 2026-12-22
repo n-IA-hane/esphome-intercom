@@ -224,9 +224,13 @@ When two contacts share a number, the more specific source names the caller.
 Exact directory matches take priority, followed by normalized matches on panel
 contacts and then address books in the order shown on the **Sources** tab. Use the
 arrow buttons to change that order. If two different contacts in the same tier
-have the same number, no name is shown, and the next tier is not consulted.
+have the same number, the lookup stops without selecting either contact.
 
-A display name sent by the caller's own phone is still preferred.
+For an incoming trunk call, a unique match takes precedence over the name
+supplied by the provider, even when the match is private. Without a match,
+you see the original SIP display name or, if absent, the original number.
+Withheld numbers remain private. Local authenticated phones keep their own
+explicit display names.
 
 ## Phone numbers and the home region
 

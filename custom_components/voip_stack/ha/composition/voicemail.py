@@ -122,6 +122,8 @@ async def start_voicemail_application(hass, session, invite, endpoint, local_ip,
     identity = endpoint.endpoint_id if endpoint is not None else ""
 
     recorded_caller = session.callee if previous is not None and previous.outgoing else session.caller
+    if session.routing_origin.inbound_trunk_id and not (previous is not None and previous.outgoing):
+        recorded_caller = str(session.metadata.get("caller_name") or recorded_caller)
     if (registry.get_session(session.call_id, generation=generation) is not session
             or not session.live or session.control is not control or session.revision != revision):
         raise ServiceValidationError("The call changed before voicemail could take control")

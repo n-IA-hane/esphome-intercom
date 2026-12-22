@@ -22,6 +22,7 @@ from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 
 from .dialog_info import snapshot, snapshot_all
+from .call_presentation import incoming_offer_fields
 from ...pbx.account.endpoint_registry import EndpointRegistryEvent, EndpointRegistryEventType
 from ...pbx.call.phases import SessionPhase
 from ..runtime.entry import require_runtime_data
@@ -60,6 +61,7 @@ def phone_state_dto(phone, *, peer_readable):
             "peer_endpoint_id": peer_id if peer_id and peer_readable(peer_id) else "",
             "peer_name": str(call.get("peer_name") or ""),
             "pickup_available": bool(call.get("pickup_available")),
+            **{key: call[key] for key in ("incoming_display_name", "caller_number", "ringtone_source") if key in call},
         })
     mailbox = phone["mailbox"]
     return {
@@ -140,6 +142,9 @@ def _phone_projection(hass, runtime, endpoint, dialogs, paging):
         value["pickup_available"] = (
             item.state == "early" and item.direction == "recipient"
         )
+        if item.direction == "recipient" and item.state in {"trying", "proceeding", "early"}:
+            session = runtime.sip.get_session(item.session_id, generation=item.generation)
+            value.update(incoming_offer_fields(session, endpoint.endpoint_id))
         calls.append(value)
     from .account_fields import ha_phone_device_fields
     from ...pbx.plan.trunk_policy import EXTERNAL_CALL_ALLOWED_NUMBERS, external_call_denied

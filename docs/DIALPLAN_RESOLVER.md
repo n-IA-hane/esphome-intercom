@@ -45,8 +45,10 @@ roster `extension`, then falls back to `number` or trunk rules where allowed.
 
 Routing identity and presentation identity are separate. A stable SIP URI user
 selects the endpoint, while the standard quoted display name preserves the
-human name, including spaces. The resolver never replaces an incoming peer's
-valid `From` display name with a roster label. After answer, RFC 4916 connected
+human name, including spaces. For incoming trunk numbers, a unique directory
+match is displayed ahead of the provider's name. This leaves the original
+`From` name and number available to routing rules. A local phone retains its
+explicit display name. After answer, RFC 4916 connected
 identity can report the canonical destination selected by an extension or
 group route.
 

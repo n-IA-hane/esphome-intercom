@@ -117,14 +117,7 @@ class SipIngressPolicy:
                 return runtime.directory.caller_display_name(user)
             return ""
 
-        def same_number(number: str, label: str) -> bool:
-            from ...pbx.contacts.numbers import caller_number_echo
-            runtime = runtime_data(self.hass)
-            store = runtime.contacts if runtime is not None else None
-            region = store.settings().home_region if store is not None else self.hass.config.country
-            return caller_number_echo(number, label, region or "")
-
-        return ingress.apply_caller_identity(request, classified, display_name=display_name, same_number=same_number,
+        return ingress.apply_caller_identity(request, classified, display_name=display_name,
             trunk_config=lambda identity: trunk_config(self.hass, trunk_id=identity) if identity else trunk_config(self.hass))
 
     def codec_policy_for_invite(self, initial: SipInitialInvite) -> CodecPolicy:

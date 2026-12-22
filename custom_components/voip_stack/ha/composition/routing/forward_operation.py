@@ -63,6 +63,7 @@ class ForwardOperation:
         self.resume_plan = resume_plan
         self.initial_offers = tuple(initial_offers)
         self.invite = source.invite
+        self.incoming_presentation = None
         self.client = self.outbound_leg = self.prepared_media = None
         self.destination_call_id = self.claimed_endpoint_id = ""
         self.commit_receipt = None
@@ -151,6 +152,12 @@ class ForwardOperation:
             entry_task=self.admission.task if self.admission is not None else None)
 
         async def dial(_execution, _request):
+            from .incoming_offer import incoming_presentation
+
+            self.incoming_presentation = incoming_presentation(
+                self.runtime.hass, self.invite, self.source.driver.endpoint_id,
+                self.plan.decision, self.queue_offer,
+            )
             return await ForwardGroup(self).run()
 
         result = await plan.execute(execution, request, dial=dial)
@@ -169,7 +176,8 @@ class ForwardOperation:
 
     def prepare_outbound_leg(self, **kwargs):
         """Bind direct, forked and newly registered offers to the same retained caller."""
-        return self.runtime.prepare_outbound_leg(source_driver=self.source.driver, **kwargs)
+        return self.runtime.prepare_outbound_leg(source_driver=self.source.driver,
+            incoming_presentation=self.incoming_presentation, **kwargs)
 
     def prepare_sip_target(self):
         registry = self.registry

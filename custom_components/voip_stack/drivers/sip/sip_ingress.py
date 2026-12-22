@@ -174,7 +174,6 @@ def authorize_initial_invite(
 def apply_caller_identity(
     request: SipMessage, classified: SipInitialInvite, *,
     trunk_config: Callable[[str], dict[str, Any]], display_name: Callable[[str, str], str],
-    same_number: Callable[[str, str], bool],
 ) -> SipInitialInvite:
     """Resolve an admitted identity while honoring the peer's SIP privacy headers."""
     if classified.received_via_trunk:
@@ -196,9 +195,11 @@ def apply_caller_identity(
                            caller_route="anonymous")
         return classified
     number_key = normalize_roster_key(user)
+    # Resolve a trunk's admitted number, never a provider-supplied label.
+    # An authenticated local account still owns its explicit display name.
     if not number_key or (display and not (
-        number_key.isdecimal() and (normalize_roster_key(display) == number_key
-                                    or classified.received_via_trunk and same_number(user, display))
+        number_key.isdecimal() and (classified.received_via_trunk
+                                    or normalize_roster_key(display) == number_key)
     )):
         return classified
     name = display_name(classified.identified_source_endpoint_id, user)

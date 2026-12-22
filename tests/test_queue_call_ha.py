@@ -176,11 +176,13 @@ async def test_public_browser_queue_call_uses_main_udp_for_provisional_and_compl
     from custom_components.voip_stack.ha.presentation.phone_state import phone_states, phone_state_dto
     from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
     from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+    from .test_gnr_forward_ha import add_ringtone
     lab, wire = queue_lab, wire_lab
     assert wire.lab is not None and wire.lab.runtime is lab.runtime
     entry = lab.hass.config_entries.async_entries("voip_stack")[0]
     lab.manager.entry = entry
     group = normalize_group_data({"kind": "queue", "name": "Reception", "extension": "401",
+        "caller_label": "Desk", "ringtone_id": add_ringtone(lab, "desk"),
         "policy": asdict(lab.manager.policies[lab.identity])}, identity=lab.identity)
     lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(subentry_type="group",
         title=group["name"], unique_id=f"group:{lab.identity}", data=group))
@@ -189,6 +191,12 @@ async def test_public_browser_queue_call_uses_main_udp_for_provisional_and_compl
     lab.runtime.endpoints.register(peer)
     lab.manager.refresh()
     await register_phone(wire, outbound=False)
+    # queue_lab supplies its own directory snapshot. Apply the same account
+    # association as the live directory to this newly registered Contact.
+    from custom_components.voip_stack.ha.directory.entries import merge_registered_entries
+    lab.roster[:] = merge_registered_entries(
+        [row for row in lab.roster if row.id != peer.username],
+        wire.registrar.registered_roster_entries(), lab.runtime.endpoints)
     lab.manager.definitions[lab.identity] = replace(lab.manager.definitions[lab.identity], members=(peer.endpoint_id,))
     lab.manager.agent_states[lab.identity] = {peer.endpoint_id: "available"}
     source = PhoneEndpoint(endpoint_id="browser-queue-wire", name="Test", username="Test",
@@ -254,6 +262,11 @@ async def test_public_browser_queue_call_uses_main_udp_for_provisional_and_compl
         caller = phone_state_dto(snapshot[source.endpoint_id], peer_readable=lambda _identity: True)
         recipient = phone_state_dto(snapshot[peer.endpoint_id], peer_readable=lambda _identity: True)
         assert any(row["state"] == "confirmed" for row in caller["calls"])
+        assert sip.name_addr_display_name(invite.header("From")) == "Desk - Test"
+        assert invite.header("Alert-Info") == "<http://127.0.0.1>;info=desk"
+        assert recipient["calls"][0]["incoming_display_name"] == "Desk - Test"
+        assert recipient["calls"][0]["ringtone_source"] == "media-source://media_source/local/desk.wav"
+        assert "incoming_display_name" not in caller["calls"][0]
         assert recipient["calls"][0]["state"] == "early"
         assert recipient["calls"][0]["id"] == call_id
         assert recipient["calls"][0]["leg_id"] == invite.header("Call-ID")
@@ -267,6 +280,7 @@ async def test_public_browser_queue_call_uses_main_udp_for_provisional_and_compl
         assert cancel_address == ack_address == wire.listener
         assert cancel.header("Call-ID") == ack.header("Call-ID") == invite.header("Call-ID")
         assert cancel.header("Via") == ack.header("Via") == invite.header("Via")
+        assert cancel.header("From") == ack.header("From") == invite.header("From")
         assert cancel.header("CSeq").split()[0] == ack.header("CSeq").split()[0] == invite.header("CSeq").split()[0]
         with pytest.raises(TimeoutError):
             async with asyncio.timeout(lab.manager.policies[lab.identity].ring_timeout + 0.1):
@@ -1475,6 +1489,20 @@ async def test_browser_queue_winner_finishes_its_real_offer_only_after_media_com
             members=("bedroom0", endpoint.endpoint_id))
         lab.manager.agent_states[lab.identity] = {identity: "available" for identity in lab.manager.definitions[lab.identity].members}
         lab.phones[0].auto_answer = False
+    from homeassistant.config_entries import ConfigSubentry
+
+    from custom_components.voip_stack.core import sip
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
+    from custom_components.voip_stack.ha.presentation.phone_state import phone_state, phone_state_dto
+    from .test_gnr_forward_ha import add_ringtone
+
+    entry, = lab.hass.config_entries.async_entries("voip_stack")
+    lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+        subentry_type="group", title="Reception", unique_id="group:" + lab.identity,
+        data=normalize_group_data({"kind": "queue", "name": "Reception", "extension": "401",
+            "members": list(lab.manager.definitions[lab.identity].members),
+            "caller_label": "Desk", "ringtone_id": add_ringtone(lab, "desk")}, identity=lab.identity)))
     document_id = queue_document(lab, endpoint, "queue-agent-client")
     client, audio = await dial_queue(lab)
     session = lab.calls.get_session(client.dialog_ids.call_id)
@@ -1482,6 +1510,22 @@ async def test_browser_queue_winner_finishes_its_real_offer_only_after_media_com
     try:
         await asyncio.wait_for(lab.phones[0].invited.wait(), 2)
         await wait_until(lambda: lab.runtime.browser_phone_states.get(endpoint.endpoint_id, {}).get("state") == "ringing")
+        expected = {"incoming_display_name": "Desk - Source", "caller_number": "source",
+                    "ringtone_source": "media-source://media_source/local/desk.wav"}
+        state = _account_state(lab.hass, endpoint.endpoint_id)
+        assert expected.items() <= state.items()
+        monitor = phone_state_dto(phone_state(lab.hass, endpoint.endpoint_id), peer_readable=lambda _: True)
+        assert expected.items() <= monitor["calls"][0].items()
+        assert "incoming_display_name" not in _account_state(lab.hass, "source")
+        assert session.caller == "Source"
+        offer = lab.phones[0].invites[0]
+        # These two fixture phones also serve as the configured SIP trunks.
+        # Local hints must stay off a known provider socket.
+        from custom_components.voip_stack.ha.sip.trunk_access import is_any_trunk_uri
+        assert is_any_trunk_uri(lab.runtime, offer.uri)
+        assert sip.name_addr_display_name(offer.header("From")) == "Source"
+        assert sip.name_addr_uri(offer.header("From")).startswith("sip:source@")
+        assert not offer.header("Alert-Info")
         forwarding = lab.calls.task_for(session.call_id, "forward")
         pending = asyncio.create_task(lab.hass.services.async_call("voip_stack", "answer", {
             "device_id": endpoint.device_id, "call_id": session.call_id, "media_client_id": document_id,
@@ -1496,6 +1540,9 @@ async def test_browser_queue_winner_finishes_its_real_offer_only_after_media_com
         browser.send_ready()
         await asyncio.wait_for(pending, 2)
         assert (await asyncio.wait_for(asyncio.shield(forwarding), 2)).status == "connected"
+        connected = _account_state(lab.hass, endpoint.endpoint_id)
+        assert "incoming_display_name" not in connected and "ringtone_source" not in connected
+        assert connected["peer_name"] == "Source"
         ended = [event for event in lab.queue_events if event["event_type"] == "offer_ended"]
         started = [event for event in lab.queue_events if event["event_type"] == "offer_started"]
         assert {event["endpoint_id"] for event in ended} == {endpoint.endpoint_id, "bedroom0"}

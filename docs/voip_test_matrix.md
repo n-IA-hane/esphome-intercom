@@ -238,9 +238,11 @@ snapshots.
   profile separately; do not infer its support from a PCM FULL/P4 case.
 - A FRITZBox-style PCMA call that advertises 16 ms but sends 10 ms RTP packets
   is reframed without decode drops and produces complete Assist input frames.
-- A caller with display name `Front Desk` remains exactly `Front Desk` on the
-  receiving card and ESP. Spaces must not become underscores, and roster data
-  must not replace the peer's valid `From` display name.
+- A local caller with display name `Front Desk` remains exactly `Front Desk`
+  on the receiving card and ESP. An external caller with a unique number match
+  shows the directory name even if the provider sends a different display name.
+  Verify the original `From` number, privacy, and the active group's label on a
+  menu forward and fallback.
 - A caller that dials a numeric extension receives the selected endpoint's
   canonical name through connected identity when RFC 4916 is supported.
 - A Wildix-routed call delivers `0123456789*#` in order through the negotiated

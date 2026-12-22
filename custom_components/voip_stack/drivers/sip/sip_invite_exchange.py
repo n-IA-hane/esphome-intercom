@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Self
 
 from ...core import sdp, sip
+from ...core.sip_alert import alert_key
 from ...core.sip_invite_size import compact_invite
 from ...core.sip_transport import SIP_UDP_SAFE_REQUEST_BYTES, udp_fallback_allowed_before_send
 
@@ -56,7 +57,7 @@ class InviteExchange:
         remote_uri: str, dialog: sip.SipDialogIds, contact_uri: str,
         body: bytes, transport: str, via_sent_by: tuple[str, int],
         local_name: str, target_display_name: str, answer_mode: str = "",
-        max_forwards: int = 70, caller_icon: str = "",
+        max_forwards: int = 70, caller_icon: str = "", alert_info: str = "",
         authorization_headers: Iterable[tuple[str, str]] = (),
     ) -> bytes:
         """Compose current transaction facts without changing client or dialog state."""
@@ -86,12 +87,16 @@ class InviteExchange:
                 ])
         authorization_headers = tuple(authorization_headers)
         headers.extend(authorization_headers)
+        # Caller hints are optional. A phone must not change transport,
+        # lose a codec or receive an auto-answer command for a ringtone.
+        hints = []
+        if not answer_mode and alert_info:
+            hints.append(("Alert-Info", f"<http://127.0.0.1>;info={alert_key(alert_info)}"))
         if (caller_icon and len(caller_icon) <= 512 and caller_icon.startswith(("http://", "https://"))
                 and caller_icon.isascii() and all(32 < ord(c) < 127 and c not in '<>"' for c in caller_icon)):
-            # RFC 3261 section 20.9. Keep answer-after independent. An optional
-            # icon must never force TCP, fragment an INVITE or cost a codec.
-            decorated = sip.build_request("INVITE", routing.request_uri,
-                [*headers, ("Call-Info", f"<{caller_icon}>;purpose=icon")], body)
+            hints.append(("Call-Info", f"<{caller_icon}>;purpose=icon"))
+        while hints:
+            decorated = sip.build_request("INVITE", routing.request_uri, [*headers, *hints], body)
             if transport.upper() != "UDP" or len(decorated) <= SIP_UDP_SAFE_REQUEST_BYTES:
                 return decorated
             # A local audio/video offer may already fill most of the packet.
@@ -100,6 +105,7 @@ class InviteExchange:
             if (len(compact.request) <= SIP_UDP_SAFE_REQUEST_BYTES
                     and (not authorization_headers or compact.body == body)):
                 return compact.request
+            hints.pop()
         return sip.build_request("INVITE", routing.request_uri, headers, body)
 
     def next_hop(self, outbound_proxy: str, *, transport: str = "") -> sip.SipUri:

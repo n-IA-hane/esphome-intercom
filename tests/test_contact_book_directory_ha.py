@@ -66,6 +66,9 @@ async def test_internal_literal_match_wins(hass, book_lab):
     directory.replace([*directory.snapshot(), RosterEntry("alice", name="Alice Account", extension="101")])
     book_lab.store.replace_partition(book_lab.source_id, [remote(book_lab.source_id, "u1", "Remote 101", "101")])
     assert directory.caller_display_name("101") == "Alice Account"
+    directory.replace([RosterEntry("alice", name="Alice Account", number=MOM)])
+    book_lab.store.replace_partition(book_lab.source_id, [remote(book_lab.source_id, "u1", "Other", MOM)])
+    assert directory.caller_match(MOM) == ("Alice Account", None)
 
 
 async def test_remote_contact_is_not_routable(hass, book_lab):
@@ -160,7 +163,7 @@ async def test_assist_resolves_remote_contact_to_number(hass, book_lab, monkeypa
     assert resolution.canonical == MOM and not resolution.error
 
 
-async def test_peer_from_display_name_still_wins(hass, book_lab):
+async def test_unique_private_number_names_peer_without_rewriting_original_from(hass, book_lab):
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.core.sip import parse_sip_uri
     from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
@@ -176,20 +179,33 @@ async def test_peer_from_display_name_still_wins(hass, book_lab):
                      authenticated_username="remote_pbx", source_host="127.0.0.7", caller_uri=parse_sip_uri(f"sip:{MOM}@peer.example"))
     policy = SipIngressPolicy(hass, runtime.transport_config, "127.0.0.1", None)
 
-    def admitted(from_header):
+    def admitted(from_header, *, privacy=False):
         invite_ = replace(invite, caller="Provider Name")
         request = sip.parse_message(sip.build_request("INVITE", str(invite.request_uri), [
             ("Via", "SIP/2.0/UDP 127.0.0.7:5060;branch=z9hG4bK-from"), ("From", from_header + ";tag=peer"),
-            ("To", "<sip:Casa@home.example>"), ("Call-ID", "from-name"), ("CSeq", "1 INVITE")]))
+            ("To", "<sip:Casa@home.example>"), ("Call-ID", "from-name"), ("CSeq", "1 INVITE"),
+            *([("Privacy", "id")] if privacy else [])]))
         return policy.identity_for_invite(request, invite_)
 
     named = admitted(f'"Provider Name" <sip:{MOM}@peer.example>')
-    assert (named.caller_name, named.caller) == ("Provider Name", "Provider Name")
+    from custom_components.voip_stack.ha.sip.caller_identity import outbound_identity
+    assert (named.caller_name, named.caller_number, named.caller) == ("Provider Name", MOM, "Mom")
+    forwarded = outbound_identity(hass, {"trunk_caller_id_policy": "caller"}, invite=named)
+    assert (forwarded.name, forwarded.user) == ("Provider Name", MOM)
+    private = admitted(f'"Provider Name" <sip:{MOM}@peer.example>', privacy=True)
+    assert (private.caller, private.routing_caller) == ("Anonymous", "anonymous")
+    forwarded = outbound_identity(hass, {"trunk_caller_id_policy": "caller"}, invite=private)
+    assert (forwarded.name, forwarded.user) == ("Anonymous", "anonymous")
     anonymous = replace(invite, caller=MOM)
     request = sip.parse_message(sip.build_request("INVITE", str(invite.request_uri), [
         ("Via", "SIP/2.0/UDP 127.0.0.7:5060;branch=z9hG4bK-bare"), ("From", f"<sip:{MOM}@peer.example>;tag=peer"),
         ("To", "<sip:Casa@home.example>"), ("Call-ID", "bare-from"), ("CSeq", "1 INVITE")]))
     assert policy.identity_for_invite(request, anonymous).caller == "Mom"
+    book_lab.store.replace_partition(book_lab.source_id, [
+        remote(book_lab.source_id, "u1", "Mom", MOM),
+        remote(book_lab.source_id, "u2", "Dad", MOM)])
+    assert admitted(f'"Provider Name" <sip:{MOM}@peer.example>').caller == "Provider Name"
+    assert policy.identity_for_invite(request, anonymous).caller == MOM
 
 
 async def test_assist_resolves_number_less_remote_contact_to_its_sip_uri(hass, book_lab, monkeypatch):

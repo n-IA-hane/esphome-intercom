@@ -19,12 +19,25 @@ Every call has these layers:
 - SIP identity: URI users provide stable routes, quoted display names preserve
   human names, and RFC 4916 can report the selected callee after answer.
 
-An incoming call shows the SIP `From` display name when the peer supplies one.
-If the name is absent or repeats the calling number, a unique phonebook match
-supplies the name. An unmatched number keeps its original spelling, including
-a leading `+`. Anonymous and privacy-marked calls keep their SIP presentation. If an endpoint
-answers a call that was dialed by extension, its canonical name can be returned
-in a connected-identity UPDATE after the initial ACK.
+For incoming trunk calls, a unique match for the calling number takes
+precedence over the provider's SIP `From` display name. Otherwise the
+provider's display name is used, or the number as received, including any
+leading `+`. The original `caller_name` and `caller_number` remain distinct.
+Anonymous and privacy-marked calls keep their private presentation. A local
+authenticated account keeps its explicit SIP display name.
+
+A ring group or queue can add a label while its recipients ring. For example,
+the Sales team sees `Sales - Alex`. If the call falls back to Support, that
+team can show `Alex - Support`. A direct extension has no department label.
+The number in the SIP URI stays the same throughout. The PBX checks ringtone
+profiles in order, starting with the caller, then the current group or queue,
+and finally the incoming trunk. It uses the first available profile.
+Compatible local SIP phones receive a configured
+`Alert-Info` key. The PBX omits this optional hint when it would exceed the
+UDP size budget. Paging keeps its separate auto-answer instructions.
+
+When an endpoint answers a call dialed by extension, it can return its
+canonical name in a connected-identity UPDATE after the initial ACK.
 
 ## ESP to ESP direct
 

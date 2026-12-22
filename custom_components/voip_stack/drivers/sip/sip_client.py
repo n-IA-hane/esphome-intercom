@@ -141,6 +141,8 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         codec_policy=None,
         peer_user_agent: str = "",
         caller_icon: str = "",
+        incoming_display_name: str = "",
+        alert_info: str = "",
         include_dahua_pcm: bool | None = None,
         match_received_codec: bool = False,
         local_video_rtp_port: int = 0,
@@ -166,7 +168,9 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self.prepare_media: Callable[[str], Awaitable[None]] | None = None
         self.media_socket_provider = None
         self.discover_media_sockets = None
-        self.local_name = local_name
+        # SIP transaction requests must repeat the INVITE's From. Keep
+        # routing and credentials derived from the undecorated identity.
+        self.local_name = incoming_display_name or local_name
         self.local_uri_user = str(local_uri_user or username or local_name).strip()
         self.local_identity_uri = str(local_identity_uri or "").strip()
         self.fixed_local_identity = bool(fixed_local_identity)
@@ -225,6 +229,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self.match_received_codec = bool(match_received_codec)
         self.peer_user_agent = str(peer_user_agent or "").strip()
         self.caller_icon = caller_icon
+        self.alert_info = alert_info
         self.include_dahua_pcm = (
             supports_dahua_pcm(self.peer_user_agent)
             if include_dahua_pcm is None else bool(include_dahua_pcm)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ...drivers.sip.inbound_identity import identity_fields
 from ...drivers.sip.outbound_identity import CallerIdentity, resolve_trunk_caller
 
 
@@ -34,6 +35,9 @@ def outbound_identity(
             # Its authenticated link account is a transport principal, not the
             # calling extension. Do not replace the admitted remote originator.
             caller_uri = str(getattr(invite, "caller_uri", "") or "")
+            if caller_uri:
+                # The local address book is not an outgoing caller-ID source.
+                caller_name = identity_fields(invite)["caller_name"] or caller_user
             endpoint = None
         elif endpoint is None and runtime is not None:
             endpoint = runtime.endpoints.get(getattr(invite, "identified_source_endpoint_id", ""))

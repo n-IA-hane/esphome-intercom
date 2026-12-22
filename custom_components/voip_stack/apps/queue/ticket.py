@@ -34,6 +34,10 @@ class QueueOfferObserver:
     _attempts: dict[str, QueueOffer] = field(default_factory=dict, init=False)
 
     @property
+    def queue_id(self) -> str:
+        return self.ticket.queue_id
+
+    @property
     def endpoints(self) -> tuple[str, ...]:
         """Return the logical agents observed during this Dial attempt."""
         return tuple(self._attempts)

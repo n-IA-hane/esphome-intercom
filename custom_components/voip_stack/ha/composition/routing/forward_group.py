@@ -549,6 +549,7 @@ class ForwardGroup:
                 bind_live_sip=self._bind_live_sip,
             )
             self.dial_attempt.routing_request = self.operation.plan
+            self.dial_attempt.incoming_presentation = self.operation.incoming_presentation
             if self.candidates.browser_legs:
                 self.publish_ringing()
         pickup = self.operation.pickup_claim

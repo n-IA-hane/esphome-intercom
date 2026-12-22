@@ -45,7 +45,7 @@ MULTIMEDIA_SDP = (
 ).encode()
 
 
-def _request(body=MINIMAL_SDP, *, authorization=(), cseq=1, icon="", transport="UDP", answer=""):
+def _request(body=MINIMAL_SDP, *, authorization=(), cseq=1, icon="", transport="UDP", answer="", alert=""):
     return InviteExchange.compose_request(
         request_uri="sip:003901234567@provider.example.org;user=phone",
         route_set=("<sip:proxy.example.org:5060;lr>",),
@@ -57,7 +57,7 @@ def _request(body=MINIMAL_SDP, *, authorization=(), cseq=1, icon="", transport="
         ),
         contact_uri="sip:line@192.0.2.10:5060;transport=udp;ob",
         body=body, transport=transport, via_sent_by=("192.0.2.10", 5060),
-        caller_icon=icon, answer_mode=answer,
+        caller_icon=icon, answer_mode=answer, alert_info=alert,
         local_name='Reception "North"', target_display_name="External number",
         authorization_headers=authorization,
     )
@@ -328,3 +328,19 @@ def test_registered_portrait_fits_udp_after_equivalent_audio_video_compaction():
     assert _media_contract(sent.body) == _media_contract(MULTIMEDIA_SDP)
     for header in ("From", "To", "Contact", "Via", "Call-ID", "CSeq"):
         assert sent.header(header) == sip.parse_message(original).header(header)
+
+
+def test_local_alert_is_optional_and_never_changes_auto_answer_or_udp_budget():
+    line = b"Alert-Info: <http://127.0.0.1>;info=front_desk-7\r\n"
+    decorated = _request(alert="front_desk-7")
+    assert line in decorated and decorated.replace(line, b"") == _request()
+    assert _request(answer="Auto", alert="front_desk-7") == _request(answer="Auto")
+    multimedia = _request(body=MULTIMEDIA_SDP, alert="front_desk-7")
+    assert len(multimedia) <= 1300 and line in multimedia
+    assert _media_contract(sip.parse_message(multimedia).body) == _media_contract(MULTIMEDIA_SDP)
+    large = MULTIMEDIA_SDP + b"a=x-description:" + b"A" * 250 + b"\r\n"
+    assert _request(body=large, alert="front_desk-7") == _request(body=large)
+    assert line in _request(body=large, transport="TCP", alert="front_desk-7")
+    for key in ("alert-autoanswer", "https://example.test/tone", "bad\r\nX-Header: extra"):
+        with pytest.raises(ValueError, match="invalid_alert_info"):
+            _request(alert=key)

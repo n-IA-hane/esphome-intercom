@@ -189,8 +189,9 @@ async def test_local_account_can_authenticate_on_an_ambiguous_provider_address(t
 @pytest.mark.parametrize(("number", "display", "privacy", "expected"), [
     ("+393331234567", "", "", "Cliente"),
     ("+393331234567", "+393331234567", "", "Cliente"),
-    ("+393331234567", "Mario Rossi", "", "Mario Rossi"),
+    ("+393331234567", "Mario Rossi", "", "Cliente"),
     ("+393339876543", "", "", "+393339876543"),
+    ("+393339876543", "Mario Rossi", "", "Mario Rossi"),
     ("+393331234567", "Anonymous", "id", "Anonymous"),
     ("anonymous", "", "id", "anonymous"),
 ])

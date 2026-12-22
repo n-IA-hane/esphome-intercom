@@ -51,6 +51,7 @@ class SipInviteTransactions:
             transport=self.signaling_transport,
             via_sent_by=(self.local_ip, self.local_sip_port),
             local_name=self.local_name,
+            alert_info=self.alert_info,
             target_display_name=self._pending_target_display,
             answer_mode=getattr(self, "_pending_answer_mode", ""),
             caller_icon=self.caller_icon,
@@ -60,9 +61,9 @@ class SipInviteTransactions:
                 for header, (_challenge, value, _count) in self._pending_invite_auth.items()
             ),
         )
-        # An unsigned offer may have been compacted to keep a caller icon.
+        # An unsigned offer may have been compacted to keep caller hints.
         # Further transactions must use the exact description we sent.
-        if self.caller_icon and not request.endswith(self._pending_invite_body):
+        if (self.caller_icon or self.alert_info) and not request.endswith(self._pending_invite_body):
             self._pending_invite_body = sip.parse_message(request).body
             self._local_sdp_body = self._pending_invite_body.decode("utf-8")
         return request

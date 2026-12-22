@@ -18,6 +18,7 @@ from ..account.identity import normalize_roster_key
 
 if TYPE_CHECKING:
     from ..contacts.book import ContactBook
+    from ..contacts.model import Contact
 
 _LOGGER = logging.getLogger(__name__)
 _PRIVATE_FIELDS = {"password", "auth_password", "secret", "token", "pin", "pin_hash", "authorization"}
@@ -157,16 +158,26 @@ class PhoneDirectory:
 
     def caller_display_name(self, user: str) -> str:
         """Return a name only for a unique published caller number or SIP user."""
+        return self.caller_match(user)[0]
+
+    def caller_match(self, user: str) -> "tuple[str, Contact | None]":
+        """Keep the contact supplying a ringtone consistent with the selected name."""
         key = normalize_roster_key(user)
         matches = [
             row for row in self._matching_rows(key)
             if row.enabled and not row.addressing.application
             and any(normalize_roster_key(value) == key for value in (row.id, row.extension, row.number) if value)
         ]
-        if len(matches) == 1 and matches[0].name:
-            return matches[0].name
-        # Contacts only name callers. They are never routing rows.
-        return self._contact_book.caller_name(user) if self._contact_book is not None else ""
+        literal = matches[0] if len(matches) == 1 and matches[0].name else None
+        if literal is not None and not literal.metadata.get("contact_source"):
+            return literal.name, None
+        book = self._contact_book
+        contact = book.caller_contact(user) if book is not None else None
+        if literal is not None:
+            if contact and (literal.id, literal.metadata["contact_source"]) != (contact.id, contact.source_id):
+                contact = None
+            return literal.name, contact
+        return (contact.display_name(), contact) if contact is not None else ("", None)
 
     @property
     def contact_book(self) -> "ContactBook | None":

@@ -1,0 +1,60 @@
+"""Resolve a ringing presentation once, without changing the admitted source."""
+
+from __future__ import annotations
+
+from ....pbx.dial.offers import IncomingPresentation
+from ....pbx.plan.directory import GroupKind
+from ....pbx.plan.routing import RouteAction
+from ...configuration.account_records import phone_subentry_by_endpoint_id
+from ...configuration.entry import config_entry
+from ...configuration.group_records import group_records
+from ...configuration.ringtones import ringtone_profile
+from ...runtime.entry import require_runtime_data
+
+
+def _current_group(entry, decision, queue_offer):
+    """Only a live queue attempt or an explicitly selected ring group qualifies."""
+    if entry is None or decision.action is not RouteAction.GROUP or decision.account is not None:
+        return {}
+    if queue_offer is not None:
+        return group_records(entry, "queue").get(queue_offer.queue_id, {})
+    group = decision.entry.group if decision.entry is not None else None
+    if group is not None and group.kind is GroupKind.RING and group.identity:
+        return group_records(entry, "ring").get(group.identity, {})
+    return {}
+
+
+def incoming_presentation(hass, invite, source_endpoint_id, decision, queue_offer) -> IncomingPresentation:
+    """Use the retained peer and this destination, never a previous Dial or fallback."""
+    runtime = require_runtime_data(hass)
+    entry = config_entry(hass)
+    group = _current_group(entry, decision, queue_offer)
+    number = invite.routing_caller
+    name = invite.caller or number
+    label = group.get("caller_label")
+    if label:
+        name = f"{name} - {label}" if group.get("caller_label_position") == "after" else f"{label} - {name}"
+
+    contact = None
+    trunk = {}
+    if invite.received_via_trunk:
+        # The admitted URI already respects Privacy. A raw provider header
+        # can contain a withheld number or a different person's display name.
+        directory = runtime.directory
+        if directory is not None and not directory.closed:
+            matched_name, matched_contact = directory.caller_match(number)
+            if matched_name == invite.caller:
+                contact = matched_contact
+        # A retained outbound trunk dialog has no incoming provider policy.
+        if getattr(invite, "caller_uri", None) is not None:
+            trunk = runtime.trunk_configs.get(invite.trunk_id, {}) if invite.trunk_id else runtime.trunk_config
+    elif entry is not None and source_endpoint_id and runtime.contacts is not None:
+        phone = phone_subentry_by_endpoint_id(entry, source_endpoint_id)
+        if phone is not None:
+            contact = runtime.contacts.contact_for_account(entry.entry_id, phone.subentry_id)
+
+    for identity in (contact.ringtone_id if contact and contact.enabled else "",
+                     group.get("ringtone_id"), trunk.get("ringtone_id")):
+        if profile := ringtone_profile(entry, identity):
+            return IncomingPresentation(name, number, profile["media"], profile["alert_info"])
+    return IncomingPresentation(name, number)
