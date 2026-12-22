@@ -42,10 +42,12 @@ from homeassistant.helpers.selector import (
 from .ha.configuration.config_validation import entry_route_mappings as _entry_route_mappings
 from .ha.configuration.codec_settings import without_codec_preferences
 from homeassistant.data_entry_flow import Optional as visible_optional, Required as visible_required, section
+from .pbx.plan.mailbox_address import MailboxCodes
 from .pbx.plan.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
 from .ha.configuration.config_validation import (
     extension_conflicts,
     route_namespace_conflicts,
+    mailbox_conflicting_route,
     mailbox_namespace_conflicts,
 )
 from .ha.configuration.phone_config import PHONE_SUBENTRY_TYPE
@@ -94,6 +96,8 @@ def _pbx_advanced_fields(existing):
     field = LOCAL_REDIRECT_HOPS_FIELD
     fields[vol.Required(LOCAL_REDIRECT_MAX_HOPS, default=existing.get(LOCAL_REDIRECT_MAX_HOPS, field.default))] = NumberSelector(
         NumberSelectorConfig(min=field.minimum, max=field.maximum, step=1, mode="box"))
+    fields.update({vol.Optional(key, default=value): TextSelector()
+                   for key, value in MailboxCodes.from_data(existing).as_data().items()})
     return fields
 
 
@@ -110,6 +114,9 @@ def _apply_pbx_advanced(user_input, existing):
                 **{key: value for key, value in advanced.items() if key in initial_service_timeouts()}}
     user_input["service_timeouts"] = initial_service_timeouts(settings)
     policy = {**registrar_policy_defaults(), **existing, **advanced}
+    codes = MailboxCodes.from_data(policy)
+    codes.validate()
+    user_input.update(codes.as_data())
     user_input[SIP_INVITE_TIMEOUT] = SIP_INVITE_TIMEOUT_FIELD.validate(
         policy.get(SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD.default))
     validated = validate_registrar_policy(policy)
@@ -439,8 +446,10 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
             }
         )
         errors: dict[str, str] = {}
+        placeholders = {}
 
         if user_input is not None:
+            submitted = user_input
             user_input = without_codec_preferences(user_input)
             if ASSIST_LIMIT in user_input:
                 try:
@@ -449,8 +458,14 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors[ASSIST_LIMIT] = "invalid_assist_limit"
             try:
                 _apply_pbx_advanced(user_input, existing)
-            except (ValueError, TypeError, OverflowError):
-                errors["advanced"] = "advanced_policy_invalid"
+                if MailboxCodes.from_data(user_input) != MailboxCodes.from_data(existing):
+                    mappings = _entry_route_mappings(_current_entry, {**existing, **user_input})
+                    if route := mailbox_conflicting_route(mappings):
+                        errors["advanced"] = "voicemail_code_in_use"
+                        placeholders["route"] = route
+            except (ValueError, TypeError, OverflowError) as error:
+                errors["advanced"] = ("invalid_mailbox_codes" if str(error) == "invalid_mailbox_codes"
+                                      else "advanced_policy_invalid")
             from .pbx.plan.ringing_policy import validate_ringing_timeout
             try:
                 user_input["default_ringing_timeout"] = validate_ringing_timeout(
@@ -494,7 +509,11 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                     self._abort_if_unique_id_configured()
                 return await self._finish_optional_features(data)
 
-        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+            schema = self.add_suggested_values_to_schema(schema, submitted)
+            if "advanced" in errors:
+                schema.schema["advanced"].options["collapsed"] = False
+        return self.async_show_form(step_id="user", data_schema=schema, errors=errors,
+                                    description_placeholders=placeholders)
 
     async def async_step_video(self, user_input=None):
         """Configure optional browser video features without affecting audio."""
@@ -582,7 +601,7 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                     candidate_routes=(extension,),
                     existing=_entry_route_mappings(
                         current_entry,
-                        existing,
+                        {**existing, **(self._base_input or {})},
                         include_assist=False,
                     ),
                 )
