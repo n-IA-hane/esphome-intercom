@@ -704,8 +704,11 @@ class _Connection:
         rows = self.server.ranked_records()
         reserve = (self.server.esp_reserve_for(self.principal)
                    if self._esp_view and self.server.esp_reserve_for is not None else None)
-        limit = min(request.size_limit or self.server.limits.results, self.server.limits.results)
-        page_limit = min(request.page_size, limit) if paged else limit
+        # RFC 2696 bounds each page. The client's LDAP sizeLimit applies
+        # across the entire search, including entries sent on earlier pages.
+        page_limit = self.server.limits.results
+        if paged:
+            page_limit = min(request.page_size, page_limit)
         seconds = min(request.time_limit or self.server.limits.search_seconds, self.server.limits.search_seconds)
         deadline = now + seconds
         matched = sent = 0
@@ -728,11 +731,14 @@ class _Connection:
             if selected and matches(request.filter, attributes) is True:
                 matched += 1
                 if matched > offset:
-                    if matched > limit:
+                    if request.size_limit and matched > request.size_limit:
                         code = 4
                         break
                     if sent >= page_limit:
-                        more = True
+                        if paged and sent:
+                            more = True
+                        else:
+                            code = 4
                         break
                     await self._send(codec.encode_entry(request.message_id, dn,
                         self.server.select_attributes(attributes, request.attributes), types_only=request.types_only), generation)

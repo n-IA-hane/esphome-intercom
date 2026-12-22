@@ -18,6 +18,7 @@ from .test_phone_services_lifecycle_ha import start
 
 pytestmark = [pytest.mark.ha, pytest.mark.usefixtures("socket_enabled")]
 
+BIND_PASSWORD = b"fixture-only-password"
 HOST = "pbx.example.org"
 PORT = 5060
 DAD = "+9613999999"
@@ -88,7 +89,7 @@ async def make_server():
 
     async def make(directory, reserve=8, photo_uri=None):
         async def authenticate(username, password):
-            return username if username in {"kitchen", "desk"} and password == b"fixture-only-password" else None
+            return username if username in {"kitchen", "desk"} and password == BIND_PASSWORD else None
 
         server = LdapDirectoryServer(
             directory, authenticate,
@@ -437,6 +438,57 @@ async def test_desk_phone_gets_full_shared_set(make_server):
     directory = make_directory(21, book_of(many(50), src="all"))
     rows = await query(await make_server(directory), "desk")
     assert len(contacts_only(rows)) == 50
+
+
+@pytest.mark.parametrize(("view", "page_size", "size_limit", "pages", "final_code"), [
+    ("desk", 100, 0, [100] * 9, 0),
+    ("desk", 100, 900, [100] * 9, 0),
+    ("desk", 512, 0, [256, 256, 256, 132], 0),
+    ("desk", 100, 350, [100, 100, 100, 50], 4),
+    ("desk", 100, 200, [100, 100], 4),
+    ("desk", None, 0, [256], 4),
+    ("esp", 20, 0, [20, 20, 16], 0),
+])
+async def test_large_ldap_directory_paging_respects_each_limit(
+    make_server, view, page_size, size_limit, pages, final_code,
+):
+    """Walk one immutable shared set using an independent phone client."""
+    import ldap3
+
+    contacts = many(900)
+    server = await make_server(make_directory(1, book_of(contacts, src="all")))
+    principal = "uid=kitchen,ou=espbooks," if view == "esp" else "uid=desk,ou=accounts,"
+
+    def read_pages():
+        connection = ldap3.Connection(ldap3.Server("127.0.0.1", port=server.port, get_info=ldap3.NONE),
+            user=principal + BASE, password=BIND_PASSWORD.decode(), receive_timeout=5)
+        names = []
+        cookie = None
+        try:
+            assert connection.bind()
+            for index, count in enumerate(pages):
+                connection.search(BASE, "(&(ou=contact)(uid=*))", ldap3.SUBTREE, attributes=["cn"],
+                    size_limit=size_limit, paged_size=page_size, paged_cookie=cookie)
+                last = index == len(pages) - 1
+                assert len(connection.entries) == count
+                assert connection.result["result"] == (final_code if last else 0)
+                names.extend(entry.cn.value for entry in connection.entries)
+                if page_size is not None:
+                    cookie = connection.result["controls"]["1.2.840.113556.1.4.319"]["value"]["cookie"]
+                    assert bool(cookie) == (not last)
+            return names
+        finally:
+            connection.unbind()
+
+    received = await asyncio.to_thread(read_pages)
+    expected = {item.name for item in contacts}
+    assert len(set(received)) == len(received)
+    assert set(received) <= expected
+    if view == "desk" and not final_code:
+        assert set(received) == expected
+    if view == "esp":
+        # A filter matching only shared contacts leaves 64 slots less eight reserved.
+        assert set(received) == set(sorted(expected)[:56])
 
 
 async def test_esp_budget_order_is_stable(make_server):
