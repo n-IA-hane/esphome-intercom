@@ -96,6 +96,7 @@ const front = new URL("../custom_components/voip_stack/frontend/", import.meta.u
 const {voipStackEngine: engine} = await import(new URL("voip-stack-engine.js", front));
 const cardModel = await import(new URL("voip-stack-card-model.js", front));
 const entityIds = await import(new URL("voip-stack-entity-ids.js", front));
+const phonebook = await import(new URL("voip-stack-phonebook.js", front));
 engine.addEventListener("error", event => errors.push(event.detail));
 
 // Only the DOM renderer is inert. Binding, operation admission, snapshots,
@@ -106,7 +107,7 @@ class HTMLElement extends EventTarget {
 }
 const elements = new Map();
 const context = vm.createContext({
-  __engine: {voipStackEngine: engine}, __cardModel: cardModel, __entityIds: entityIds,
+  __engine: {voipStackEngine: engine}, __cardModel: cardModel, __entityIds: entityIds, __phonebook: phonebook,
   __i18n: {voipStackTranslate: (_hass, value) => String(value ?? "")},
   __cardView: {buildMainCardSkeleton() {}, buildUnconfiguredCardSkeleton() {}},
   HTMLElement, ResizeObserver: class { observe() {} disconnect() {} },
@@ -120,13 +121,12 @@ let source = fs.readFileSync(new URL("voip-stack-card.js", front), "utf8");
 for (const [name, dependency] of [
   ["voip-stack-entity-ids", "__entityIds"], ["voip-stack-i18n", "__i18n"],
   ["voip-stack-engine", "__engine"], ["voip-stack-card-model", "__cardModel"],
-  ["voip-stack-card-view", "__cardView"],
+  ["voip-stack-card-view", "__cardView"], ["voip-phonebook-card", "__phonebook"],
 ]) {
   source = source.replace(new RegExp(`import\\(\`\\./${name}\\.js[^\`]+\`\\)`),
     `Promise.resolve(globalThis.${dependency})`);
 }
 source = source
-  .replace(/import\(`\.\/voip-phonebook-card\.js[^`]+`\)/, "Promise.resolve({})")
   .replace(/await import[^;]*voip-stack-dashboard-card[^;]*;/, "")
   .replace("class VoipStackCard extends HTMLElement", "export class VoipStackCard extends HTMLElement");
 const module = new vm.SourceTextModule(source, {context});

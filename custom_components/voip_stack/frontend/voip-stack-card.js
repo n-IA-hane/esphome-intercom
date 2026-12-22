@@ -58,7 +58,7 @@ const [
     terminalPeerLabel,
   },
   { buildMainCardSkeleton, buildUnconfiguredCardSkeleton, buildMailboxList, buildMailboxReader, renderMailboxIndicator },
-  { openPhonebook, stillListed },
+  { openPhonebook, stillListed, dialableExtension },
 ] = await Promise.all([
   import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
   import(`./voip-stack-i18n.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
@@ -1526,7 +1526,7 @@ class VoipStackCard extends HTMLElement {
         name: String(entry.name || "").trim(),
         address: String(entry.address || entry.host || "").trim(),
         sip_uri: String(entry.sip_uri || "").trim(),
-        extension: String(entry.extension ?? "").trim(),
+        extension: dialableExtension(entry),
         number: String(entry.number ?? "").trim(),
         port: Number(entry.port || 0),
         ha_bridge: !!entry.ha_bridge,

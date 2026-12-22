@@ -12,9 +12,9 @@ const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIC
 const { publicDisplayName, publicDisplayAddress } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { installWheelScrollHandoff } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
-const { localPhonebookPage, contactNumbers, telephoneAddress, phonebookControls, phonebookStyles, openPhonebook, stillListed } =
+const { localPhonebookPage, contactNumbers, telephoneAddress, dialableExtension, phonebookControls, phonebookStyles, openPhonebook, stillListed } =
   await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
-export { openPhonebook, stillListed };
+export { openPhonebook, stillListed, dialableExtension };
 
 class VoipPhonebookView extends HTMLElement {
   constructor() {
@@ -106,7 +106,8 @@ class VoipPhonebookView extends HTMLElement {
 
     const details = document.createElement("div");
     details.className = "details";
-    if (contact.extension) {
+    const dialExtension = dialableExtension(contact);
+    if (dialExtension) {
       const extension = document.createElement("div");
       const arrow = document.createElement("span");
       arrow.className = "arrow";
@@ -114,7 +115,7 @@ class VoipPhonebookView extends HTMLElement {
       const label = document.createElement("span");
       label.textContent = voipStackTranslate(this._hass, "Extension:");
       const value = document.createElement("code");
-      value.textContent = String(contact.extension);
+      value.textContent = dialExtension;
       extension.append(arrow, label, value);
       details.appendChild(extension);
     }
@@ -152,7 +153,7 @@ class VoipPhonebookView extends HTMLElement {
     // configured sensor is always searched locally, never through the PBX.
     const browse = this._config.entity || contacts.some(c => c.metadata?.contact_source);
     const visible = JSON.stringify([this._hass?.language, this._config, browse,
-      contacts.map(c => [c.id, this._name(c), c.extension, contactNumbers(c), c.metadata?.organization,
+      contacts.map(c => [c.id, this._name(c), c.extension, dialableExtension(c), contactNumbers(c), c.metadata?.organization,
         c.metadata?.categories, c.sip_uri])]);
     if (visible === this._lastVisible) return;
     this._lastVisible = visible;

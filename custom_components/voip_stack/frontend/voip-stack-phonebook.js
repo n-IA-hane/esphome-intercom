@@ -24,6 +24,14 @@ export function contactNumbers(row) {
     .map(number => String(number ?? "").trim()).filter(Boolean))];
 }
 
+// An external number's optional extension remains searchable. Only a SIP
+// destination can route that extension to the contact (see _route_ha_entry).
+export function dialableExtension(row) {
+  if (row.metadata?.contact_source === "manual" && row.number &&
+      !row.sip_uri && !row.address && !row.host) return "";
+  return String(row.extension ?? "").trim();
+}
+
 // The sensor can retain formatting from an imported file. Search returns
 // dialable strings. Keep the leading plus and feature codes on both paths.
 export function telephoneAddress(raw) {
@@ -47,7 +55,7 @@ function routeKey(address) {
 // both an extension and multiple numbers. Never put full SIP URIs in the DOM.
 function destinations(row) {
   const numbers = contactNumbers(row);
-  return [...new Set([row.extension, ...numbers, row.sip_uri].filter(Boolean).map(String))];
+  return [...new Set([dialableExtension(row), ...numbers, row.sip_uri].filter(Boolean).map(String))];
 }
 
 export function stillListed(rows, choice) {
@@ -62,7 +70,7 @@ export function localPhonebookPage(rows, query, offset) {
   const matches = text ? rows.filter(row => {
     const meta = row.metadata || {};
     const values = [publicDisplayName(row), meta.organization, ...(Array.isArray(meta.categories) ? meta.categories : []),
-      ...destinations(row)].map(publicDisplayAddress);
+      row.extension, ...contactNumbers(row), row.sip_uri].map(publicDisplayAddress);
     return values.some(value => value.toLowerCase().includes(text) ||
       (digits && value.replace(/\D/g, "").includes(digits)));
   }) : rows;

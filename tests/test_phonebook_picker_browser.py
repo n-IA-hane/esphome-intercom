@@ -310,3 +310,91 @@ def test_small_screen_picker_restores_the_original_destination_on_cancel(card_pa
     page.keyboard.press("Escape")
     assert picker.input_value() == "302"
     assert page.evaluate("calls") == []
+
+
+def test_external_contact_can_be_found_by_extension_but_dials_the_number(dashboard_page):
+    page = dashboard_page
+    directory_dashboard(page)
+    page.evaluate("""() => {
+      contacts = [{id:'shop',name:'Shop',extension:'412',number:'+12025550111',
+        metadata:{contact_source:'manual',contact_numbers:['+12025550111','+12025550112']}}];
+      publish(contacts);
+      hass.callWS = async () => { throw {code:'unknown_command'}; };
+    }""")
+    tile = page.locator('[data-key="contact:shop"]')
+    assert tile.locator(".tile-extension").inner_text() == "+12025550111"
+    tile.locator(".tile-main").click()
+    assert page.evaluate("calls") == [["studio", "+12025550111"]]
+    page.locator(".directory-tile button").click()
+    page.get_by_role("searchbox").fill("412")
+    page.locator(".directory-person").click()
+    assert page.locator(".directory-number").all_text_contents() == ["+12025550111", "+12025550112"]
+    page.locator(".directory-number").last.click()
+    assert page.evaluate("calls") == [["studio", "+12025550111"], ["studio", "+12025550112"]]
+
+
+def test_extension_is_a_dial_choice_only_when_the_number_has_a_sip_route(card_page):
+    page = card_page
+    sip_directory(page)
+    page.evaluate("""() => {
+      contacts = [{id:'shop',name:'Shop',extension:'412',number:'+12025550111',
+        metadata:{contact_source:'manual',contact_numbers:['+12025550111','+12025550112']}}];
+      publish(contacts);
+      card._hass.callWS = async request => {
+        if(request.type==='voip_stack/phonebook/search') {
+          return {items:contacts.map(c=>({...c,extension:c.sip_uri?c.extension:''})),total:1};
+        }
+        if(request.service==='transfer') {
+          transfers.push(request.service_data);
+          return {response:{success:true}};
+        }
+        throw Error('Unexpected request');
+      };
+    }""")
+    picker = page.locator(".destination-select")
+    assert picker.input_value() == "+12025550111"
+    page.evaluate("card._els.callBtn.click()")
+    page.wait_for_function("calls.length===1 && !card._starting")
+    assert page.evaluate("calls") == ["+12025550111"]
+    page.evaluate("startTransfer()")
+    assert picker.input_value() == "+12025550111"
+    picker.select_option(index=0)
+    page.locator(".directory-person").click()
+    assert page.locator(".directory-number").all_text_contents() == ["+12025550111", "+12025550112"]
+    page.locator(".directory-number").last.click()
+    page.evaluate("card._els.callBtn.click()")
+    assert page.evaluate("transfers[0].destination") == "+12025550112"
+    page.evaluate("""() => {
+      card._accountSnapshot={...card._accountSnapshot,state:'idle',call_id:''};
+      contacts[0].sip_uri='sip:shop@example.test';
+      publish(contacts);
+    }""")
+    assert picker.locator('option[value="412"]').count() == 1
+    picker.select_option(index=0)
+    page.locator(".directory-person").click()
+    assert page.locator(".directory-number").all_text_contents() == [
+        "412", "+12025550111", "+12025550112", "sip:shop@example.test"]
+    page.locator(".directory-number").first.click()
+    assert picker.input_value() == "412"
+    picker.select_option(index=0)
+    page.locator(".directory-person").click()
+    page.locator(".directory-number").nth(1).click()
+    page.evaluate("card._els.callBtn.click()")
+    page.wait_for_function("calls.length===2 && !card._starting")
+    assert page.evaluate("calls[1]") == "+12025550111"
+
+
+def test_read_only_phonebook_finds_external_numbers_by_the_saved_extension(phonebook):
+    page = phonebook
+    page.evaluate("""async () => {
+      hass.states['sensor.shared']=sensor([
+        {id:'shop',name:'Shop',extension:'412',number:'+12025550111',metadata:{contact_source:'manual'}},
+        {id:'office',name:'Office',extension:'413',sip_uri:'sip:office@example.test',
+         number:'+12025550112',metadata:{contact_source:'manual'}},
+      ]);
+      await mount({});
+    }""")
+    assert page.locator("code").all_text_contents() == ["413"]
+    page.get_by_role("searchbox").fill("412")
+    assert page.get_by_role("listitem").count() == 1
+    assert page.get_by_role("link").get_attribute("href") == "tel:+12025550111"

@@ -36,6 +36,7 @@ import assert from "assert/strict";
 import {{ pathToFileURL }} from "url";
 
 const cardModel = await import(pathToFileURL({json.dumps(str(CARD_MODEL))}));
+const phonebook = await import(pathToFileURL({json.dumps(str(CARD.with_name("voip-stack-phonebook.js")))}));
 const entityIds = await import(pathToFileURL({json.dumps(str(CARD.with_name("voip-stack-entity-ids.js")))}));
 
 let source = fs.readFileSync({json.dumps(str(CARD))}, "utf8");
@@ -45,7 +46,7 @@ source = source
     /import\(`\.\/voip-stack-i18n\.js[^`]+`\)/,
     "Promise.resolve(globalThis.__i18n)",
   )
-  .replace(/import\(`\.\/voip-phonebook-card\.js[^`]+`\)/, "Promise.resolve({{}})")
+  .replace(/import\(`\.\/voip-phonebook-card\.js[^`]+`\)/, "Promise.resolve(globalThis.__phonebook)")
   .replace(/await import\(`\.\/voip-stack-card-editor\.js[^;]+;/, "")
   .replace(
     /import\(`\.\/voip-stack-card-view\.js[^`]+`\)/,
@@ -285,6 +286,7 @@ const context = vm.createContext({{
   __engine: {{ voipStackEngine: engine }},
   __i18n: {{ voipStackTranslate: (_hass, value) => String(value ?? "") }},
   __cardModel: cardModel,
+  __phonebook: phonebook,
   __entityIds: entityIds,
   __cardView: {{
     buildMainCardSkeleton() {{}},
