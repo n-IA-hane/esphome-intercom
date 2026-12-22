@@ -57,7 +57,8 @@ const checks = [
   [{{ language: "ar" }}, "Calling Answer...", "جارٍ الاتصال بـ Answer..."],
   [{{ language: "ar" }}, "Call with *42 $& {{name}} ended.", "انتهت المكالمة مع *42 $& {{name}}."],
   [{{ language: "ar" }}, "Reason: Busy", "السبب: مشغول"],
-  [{{ language: "fr" }}, "Call popups", "Call popups"],
+  [{{ language: "fr" }}, "Call popups", "Fenêtres d'appel"],
+  [{{ language: "fi" }}, "Call popups", "Call popups"],
   [{{ language: "cs" }}, "Unknown provider response", "Unknown provider response"],
 ];
 for (const [hass, source, expected] of checks) {{
@@ -77,6 +78,7 @@ const locales = {
   "cs-CZ": ["Typ kontaktu", "Upravit ve VoIP Stack", "Exportovat", "Stáhnout"],
   "pt-BR": ["Tipo de contato", "Editar no VoIP Stack", "Exportar", "Baixar"],
   "de-DE": ["Kontakttyp", "In VoIP Stack bearbeiten", "Exportieren", "Herunterladen"],
+  "fr-FR": ["Type de contact", "Modifier dans VoIP Stack", "Exporter", "Télécharger"],
   "it-IT": ["Tipo di contatto", "Modifica in VoIP Stack", "Esporta", "Scarica"],
   "ar-LB": ["نوع جهة الاتصال", "تعديل في VoIP Stack", "تصدير", "تنزيل"],
 };
@@ -112,7 +114,12 @@ for (const [language, expected] of Object.entries(locales)) {
   assert.deepEqual(labels.map(translate), expected);
   for (const source of messages) {
     const translated = translate(source);
-    assert.notEqual(translated, source, language + " " + source);
+    // These labels have identical spelling in French and English.
+    if (language === "fr-FR" && ["1 contact", "Assist", "Service"].includes(source)) {
+      assert.equal(translated, source);
+    } else {
+      assert.notEqual(translated, source, language + " " + source);
+    }
     assert.deepEqual(placeholders(translated), placeholders(source), language + " " + source);
   }
 }
@@ -170,7 +177,7 @@ for (const language of ["en", "fr", "de", "it", "cs"]) {{
   ]) check(language, source, source);
 }}
 // A head that a language already has is now translated; the detail stays literal.
-for (const language of ["de", "it", "cs"]) {{
+for (const language of ["de", "it", "cs", "fr"]) {{
   const head = voipStackTranslate({{ language }}, "Local error");
   if (head === "Local error") throw new Error(`${{language}}: missing "Local error"`);
   check(language, `Local error: "${{detail}}"`, `${{head}}: "${{detail}}"`);

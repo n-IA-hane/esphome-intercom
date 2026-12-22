@@ -680,6 +680,8 @@ PY
       tests/test_provisioning_panel_browser.py
       tests/test_contacts_panel_browser.py
       tests/test_quick_dial_admin_browser.py
+      tests/test_contact_files_guidance_browser.py
+      tests/test_contact_sources_guidance_browser.py
       tests/test_phonebook_picker_browser.py
       tests/test_frontend_cold_start.py
       tests/test_video_decoder_recovery_browser.py

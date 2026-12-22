@@ -176,3 +176,87 @@ def test_guided_migration_opens_an_editable_suggestion_without_linking_automatic
         assert not calls(page, "save")
         assert calls(page, "accounts")[0]["contact_id"] == "anna"
         browser.close()
+
+
+def test_contacts_follow_the_home_assistant_user_language_on_each_tab():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.set_viewport_size({"width": 320, "height": 720})
+        mount(page)
+        page.wait_for_function("panel.sourcesData?.sources?.length")
+        for language, title in (
+            ("it-IT", "Rubrica e interni"),
+            ("de-DE", "Kontakte und Nebenstellen"),
+            ("fr-FR", "Contacts et postes"),
+            ("pt-BR", "Contatos e ramais"),
+            ("cs-CZ", "Kontakty a linky"),
+            ("ar", "جهات الاتصال والأرقام الداخلية"),
+            ("en", "Contacts and extensions"),
+        ):
+            state = page.evaluate("""async language => {
+                document.documentElement.dir = language === "ar" ? "rtl" : "ltr";
+                panel.hass = {...panel.hass, language, locale: {language: "de"}};
+                const root = panel.shadowRoot;
+                const widths = [];
+                for (const id of ["sources", "import", "contacts"]) {
+                    panel.selectTab(id);
+                    widths.push(document.documentElement.scrollWidth);
+                }
+                await panel.openEditor(null);
+                const dialog = panel.editDialog;
+                const heading = root.querySelector("h1").textContent;
+                const visible = dialog.innerText;
+                const overflow = dialog.scrollWidth - dialog.clientWidth;
+                dialog.close();
+                return {heading, widths, visible, overflow};
+            }""", language)
+            assert state["heading"] == title
+            assert max(state["widths"]) <= 320 and state["overflow"] <= 1
+            assert "[object " not in state["visible"] and "null" not in state["visible"].splitlines()
+        page.evaluate("panel.hass = {...panel.hass, language:undefined, locale:{language:'it'}}")
+        assert page.locator("h1").inner_text() == "Rubrica e interni"
+        browser.close()
+
+
+def test_visibility_is_independent_of_quick_dial_and_account_creation():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("""() => {
+            const original = handlers.sources;
+            handlers.sources = async () => ({...await original(), entry_id: "pbx"});
+            handlers.accounts = async () => ({entry_id: "pbx", accounts: [], contact: null});
+        }""")
+        mount(page, "it")
+        page.wait_for_function("panel.sourcesData?.entry_id")
+        row = page.locator('li[data-id="pizza"]')
+        assert row.locator("option").all_text_contents() == ["Visibile in rubrica", "Nascosto dalla rubrica"]
+        synced = page.locator('li[data-id="mom"]')
+        assert synced.locator("option").first.inner_text() == "Come nella rubrica di origine"
+        page.get_by_role("button", name="Aggiungi contatto", exact=True).click()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_label("Nome", exact=True).fill("Alex")
+        dialog.get_by_label("Numero", exact=True).fill("020000000")
+        visible = dialog.get_by_label("Mostra nelle card e nelle rubriche dei telefoni")
+        quick = dialog.get_by_label("Mostra tra le destinazioni rapide")
+        private = dialog.get_by_label("Numero privato", exact=True)
+        visible.uncheck()
+        expect(quick).to_be_disabled()
+        expect(dialog).to_contain_text("Anche per i contatti nascosti")
+        visible.check()
+        private.check()
+        expect(visible).to_be_disabled()
+        expect(visible).not_to_be_checked()
+        expect(quick).to_be_disabled()
+        private.uncheck()
+        expect(visible).to_be_checked()
+        quick.uncheck()
+        dialog.get_by_role("button", name="Salva", exact=True).click()
+        page.wait_for_function("requests.some(r => r.type.endsWith('/save'))")
+        saved, = calls(page, "save")
+        assert "create_account" not in saved and saved["contact"]["account_links"] == []
+        assert saved["contact"]["share_override"] == "share" and not saved["contact"]["quick_dial"]
+        browser.close()

@@ -1,15 +1,22 @@
 # Contact sources and contact management
 
-Open **Contacts** in the Home Assistant sidebar as an administrator. Search
-for an extension to see who answers it. You can find a SIP account, an
-automation, Assist, a group, a queue or a kitchen speaker in the same list
-as your saved contacts. Existing identifiers and automations stay in place.
+Open **Contacts** in the Home Assistant sidebar as an administrator.
+
+- **People and numbers** is your address book. Choose **Add contact**, enter
+  a name and number and save. You can now recognize that person when they
+  call. An outside caller needs no account.
+- **Extensions and services** lists the destinations on your phone system.
+  Choose **Set up a phone or service** to open VoIP Stack settings. This is
+  where you register phones and set up voicemail, forwarding and groups.
+
+If Alex also has an extension, [link it to the contact](#link-sip-accounts-to-one-contact).
+Change Alex's mobile number here. Decide when to call it in the SIP account.
 
 Select **Internal destinations** to focus on the PBX. The labels show
 which numbers ring several phones at once (**All desks**), put callers
 in a queue (**Appointments**) or reach one account (**Atrium**).
 
-<img src="images/contacts-overview.png" width="570" alt="Six of the twelve destinations in Contacts with their types, dial addresses and edit links">
+<img src="images/contacts-overview.png" width="570" alt="Alex under People and numbers and six destinations under Extensions and services">
 
 For example, enter `613` to find the kitchen speaker. Select **Edit in VoIP
 Stack** to open the integration page filtered to that destination. Use the
@@ -36,7 +43,7 @@ are added, shared and limited. For the wire formats, see the
 | Automation contact | A native contact subentry with a service device | The integration page |
 
 In the Contacts panel, **Add contact** opens the address book editor.
-**Add call destination** links to the integration page, where you can create
+**Set up a phone or service** opens the integration page, where you can create
 a contact, an automation or a media player destination. The panel lists those
 destinations as read-only and links back to their editor.
 
@@ -97,7 +104,7 @@ options.
 | **Link an existing account** | Choose Office, then Home. Each account keeps its own login, devices, mailbox and call rules. |
 | **Create a SIP account** | Enter a free **New account extension** and select **Continue**. The Home Assistant account editor suggests the extension as the SIP username and generates a password. You can change either. Cancelling leaves the contact and account unchanged. |
 
-Here Alex is adding an office phone on extension **201**. Choose **Create
+Under **Want this person to have an extension?**, choose **Create
 a SIP account** to open the account editor when you continue.
 
 <img src="images/contacts-new-account.png" width="390" alt="Add contact for Alex with Create a SIP account selected and 201 in New account extension">
@@ -240,8 +247,13 @@ phones, in the **Share with phones** option:
 | **All** | Every contact is published |
 | **Categories** | A contact is published when it has any of the listed categories, for example `Intercom` or `Favorites` |
 
-Panel contacts are shared by default. Panel and synced contacts can be set to **Inherit**, **Share** or **Hide**, which overrides
-its source. An override on a synced contact survives the next sync.
+For a person you add here, choose **Visible in the phonebook** or **Hidden
+from the phonebook**. In the editor, **Show in cards and phone directories**
+controls the same setting. **Show in quick dial** adds shortcuts for everyone.
+
+For a synced contact, choose **Use address book settings** to follow the
+rule above. Selecting visible or hidden for that person overrides the
+rule and survives the next sync.
 
 The shared set is the same everywhere a person can see it:
 
@@ -309,7 +321,7 @@ budget = 64 - internal entries - static contact reserve
 
 The ESP summary counts internal destinations separately from shared address
 book contacts. For example, 12 internal destinations and 8 reserved slots
-leave room for 44 address book contacts. **Shared** marks a destination
+leave room for 44 address book contacts. **Visible in the phonebook** marks a destination
 eligible for distribution. A particular phone may still need a directory refresh.
 In the contact list, a shared contact that does not fit
 is marked **Not on ESP handsets**. The panel's internal count does not subtract
@@ -330,11 +342,12 @@ The panel is in the sidebar for administrators. It has three tabs.
   Searching and filtering cover every page.
 - **Add contact** and **Edit** work on panel contacts with photo, name, numbers
   with a label and a preferred flag, extension, SIP address, categories,
-  enabled, and the share override.
+  visibility and quick dial. Open **More contact details** for the photo,
+  organization and categories.
 - Select several manual contacts and use **Delete selected**.
 - Edit synced contacts on the source server. For SIP accounts use
-  [**Contact details**](#link-sip-accounts-to-one-contact). **Add call
-  destination** and **Edit in VoIP Stack** link to the integration page.
+  [**Contact details**](#link-sip-accounts-to-one-contact). **Set up a phone or
+  service** and **Edit in VoIP Stack** link to the integration page.
 - Badges show the source, whether the contact is shared, disabled contacts, and
   duplicates. A contact with a photo shows it next to the name.
 

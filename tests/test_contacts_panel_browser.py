@@ -333,18 +333,18 @@ def test_search_edit_and_share_override():
 
         # Synced rows offer only the share override. Subentry rows link to the editor.
         mom = rows.filter(has_text="Mom")
-        expect(mom.get_by_role("combobox", name="Share override for Mom", exact=True)).to_be_visible()
+        expect(mom.get_by_role("combobox", name="Phonebook visibility for Mom", exact=True)).to_be_visible()
         expect(mom.get_by_role("button")).to_have_count(0)
         expect(mom.get_by_role("checkbox")).to_have_count(0)
         desk = rows.filter(has_text="Desk")
         expect(desk).to_contain_text("SIP device")
         link = desk.get_by_role("link", name="Edit")
         expect(link).to_have_attribute("href", "/config/integrations/integration/voip_stack")
-        expect(page.get_by_role("link", name="Add call destination")).to_have_attribute(
+        expect(page.get_by_role("link", name="Set up a phone or service")).to_have_attribute(
             "href", "/config/integrations/integration/voip_stack"
         )
 
-        mom.get_by_role("combobox", name="Share override for Mom", exact=True).select_option("share")
+        mom.get_by_role("combobox", name="Phonebook visibility for Mom", exact=True).select_option("share")
         page.wait_for_function("requests.some(r => r.type.endsWith('/set_share'))")
         assert calls(page, "set_share")[0] == {
             "type": "voip_stack/contacts/set_share", "contact_id": "mom", "value": "share",
@@ -559,7 +559,8 @@ def test_internal_only_esp_directory_counts_and_filters_in_italian():
         mount(page, "it")
         panel = page.get_by_role("tabpanel")
         expect(panel.get_by_role("listitem")).to_have_count(12)
-        expect(panel.get_by_role("listitem").get_by_text("Condiviso", exact=True)).to_have_count(12)
+        expect(panel.get_by_role("listitem").get_by_text("Visibile in rubrica", exact=True)).to_have_count(12)
+        panel.get_by_text("Dove vedo i contatti?").click()
         expect(panel).to_contain_text("12 destinazioni interne · 44 posti disponibili per i contatti della rubrica")
         expect(panel).not_to_contain_text("0 di 0")
         expect(panel.get_by_role("link", name="Modifica in VoIP Stack · Desk 0")).to_be_visible()
