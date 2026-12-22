@@ -81,16 +81,21 @@ def open_panel(runner, language="en"):
     return browser, page
 
 
-def mount(page, language="en"):
+def mount(page, language="en", *, delayed_module=False):
     page.evaluate(
-        """async (language) => {
-            await import('/voip-stack-contacts.js?v=contacts-test');
+        """async ({language, delayed}) => {
+            const load = () => import('/voip-stack-contacts.js?v=contacts-test');
+            if (!delayed) await load();
             window.panel = document.createElement('voip-stack-contacts');
+            if (delayed) document.body.append(panel);
             panel.hass = hass(language);
-            panel.route = {path: '/contacts'};
-            document.body.append(panel);
+            panel.route = {path: '/voip-stack-contacts'};
+            panel.narrow = true;
+            panel.panel = {url_path: 'voip-stack-contacts'};
+            if (delayed) await load();
+            else document.body.append(panel);
         }""",
-        language,
+        {"language": language, "delayed": delayed_module},
     )
 
 
@@ -100,7 +105,7 @@ def calls(page, name):
     )
 
 
-def linked_panel(page, *, deep=False, language="en"):
+def linked_panel(page, *, deep=False, language="en", delayed_module=False):
     page.set_default_timeout(4000)
     page.set_viewport_size({"width": 320, "height": 720})
     page.evaluate("""deep => {
@@ -119,8 +124,32 @@ def linked_panel(page, *, deep=False, language="en"):
         account_links:[{entry_id:"pbx",subentry_id:"desk"}]} : null;
       handlers.accounts = async req => ({entry_id:"pbx", accounts, contact:person});
     }""", deep)
-    mount(page, language)
+    mount(page, language, delayed_module=delayed_module)
     page.wait_for_function("panel.sourcesData?.entry_id === 'pbx'")
+
+
+def test_reload_with_panel_properties_set_before_the_module_loads():
+    """HA can populate a connected element before its custom element definition arrives."""
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        mount(page, "it", delayed_module=True)
+        assert len(calls(page, "list")) == len(calls(page, "sources")) == 1
+        expect(page.get_by_role("tab", name="Importa")).to_be_visible()
+        expect(page.get_by_role("listitem")).to_have_count(3)
+
+        # HA pushes state changes frequently while retaining the same connection.
+        page.evaluate("panel.hass = {...panel.hass, language:'en'}")
+        expect(page.get_by_role("tab", name="Import", exact=True)).to_be_visible()
+        assert len(calls(page, "list")) == len(calls(page, "sources")) == 1
+        page.evaluate("panel.hass = hass('it')")
+        expect(page.get_by_role("tab", name="Importa")).to_be_visible()
+        assert len(calls(page, "list")) == len(calls(page, "sources")) == 2
+        page.evaluate("panel.remove(); document.body.append(panel)")
+        expect(page.get_by_role("listitem")).to_have_count(3)
+        assert len(calls(page, "list")) == len(calls(page, "sources")) == 3
+        browser.close()
 
 
 def test_link_accounts_from_an_existing_phone_without_creating_a_second_account():
@@ -148,12 +177,13 @@ def test_link_accounts_from_an_existing_phone_without_creating_a_second_account(
         browser.close()
 
 
-def test_account_link_opens_the_right_contact_and_marks_orphaned_rules_once():
+@pytest.mark.parametrize("delayed_module", [False, True])
+def test_account_link_opens_the_right_contact_and_marks_orphaned_rules_once(delayed_module):
     from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as runner:
         browser, page = open_panel(runner)
-        linked_panel(page, deep=True)
+        linked_panel(page, deep=True, delayed_module=delayed_module)
         dialog = page.get_by_role("dialog")
         expect(dialog.get_by_label("Name", exact=True)).to_have_value("Alex")
         numbers = dialog.get_by_label("Number", exact=True)

@@ -279,7 +279,17 @@ class ContactsPanel extends HTMLElement {
 
   set panel(value) { this._panel = value; }
 
-  connectedCallback() { this.attach(); }
+  connectedCallback() {
+    // On a direct page load, HA may set these before the module finishes loading.
+    // Own properties shadow the setters. Replay hass last so the route is ready.
+    for (const name of ["panel", "narrow", "route", "hass"]) {
+      if (!Object.hasOwn(this, name)) continue;
+      const value = this[name];
+      delete this[name];
+      this[name] = value;
+    }
+    this.attach();
+  }
 
   disconnectedCallback() {
     clearTimeout(this.searchTimer);
