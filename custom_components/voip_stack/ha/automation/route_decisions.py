@@ -176,12 +176,14 @@ def set_pending_route_decision(hass: HomeAssistant, data: dict, *, selection=Non
         for value in (route.ring_group_endpoint_ids or ())
         if str(value or "").strip()
     )
-    selected_endpoint = (
-        endpoint_directory(hass).get(endpoint_id)
-        if endpoint_id
-        else preferred_browser_phone(hass)
-    )
-    if action in {"answer_ha", "decline", "busy", "cancel"} and not endpoint_id:
+    # A refusal in the initial routing window belongs to the pending Call.
+    # Answering or responding to an offered phone still needs that phone.
+    initial_refusal = (action in {"decline", "busy", "cancel"}
+                       and route.decision_scope is not None and route.decision_scope[0] == "initial"
+                       and not ring_endpoint_ids and not data.get("media_client_id") and termination_intent is None)
+    selected_endpoint = endpoint_directory(hass).get(endpoint_id) if endpoint_id else None
+    if action in {"answer_ha", "decline", "busy", "cancel"} and not endpoint_id and not initial_refusal:
+        selected_endpoint = preferred_browser_phone(hass)
         if selected_endpoint is None:
             raise _service_error(
                 "Select a Home Assistant phone",

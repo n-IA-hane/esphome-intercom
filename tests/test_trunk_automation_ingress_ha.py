@@ -54,3 +54,93 @@ async def test_authenticated_trunk_automation_native_ingress_filter(lab, protoco
         async with asyncio.timeout(3):
             while lab.calls.sessions:
                 await asyncio.sleep(.005)
+
+
+@pytest.mark.parametrize("action,status", [("decline", 603), ("busy", 486), ("cancel", 487)])
+async def test_initial_trunk_rejection_needs_no_preferred_browser_phone(lab, action, status):
+    """A native call-global rejection must win before the fallback phone rings."""
+    from custom_components.voip_stack.ha.runtime.entry import preferred_browser_phone
+    from .test_native_route_precedence_ha import attach
+
+    await register_native_services(lab.hass)
+    bind_peer(lab)
+    assert preferred_browser_phone(lab.hass) is None
+    lab.runtime.trunk_configs["remote"]["trunk_inbound_default_target"] = "bedroom1"
+    decision = await attach(lab, {"ingress": "trunk", "trunk": "remote", "destination_number": "8500"},
+                            [{"action": "voip_stack.route", "data": {"action": action}}])
+    caller = peer_client("UDP", host="127.0.0.1")
+    try:
+        result = await caller.invite(target="8500", remote_host="127.0.0.1",
+            remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
+        if result == "ringing":
+            await caller.wait_for_final(timeout=3)
+        event, = decision.snapshots
+        assert event["inbound_trunk_id"] == "remote" and event["called_number"] == "8500"
+        assert not any(phone.invites for phone in lab.phones)
+        assert caller.last_sip_status_code == status
+        await asyncio.gather(*decision.tasks)
+    finally:
+        decision.detach()
+        await caller.terminate()
+        await caller.close()
+        await asyncio.gather(*decision.tasks, return_exceptions=True)
+        async with asyncio.timeout(3):
+            while lab.calls.sessions:
+                await asyncio.sleep(.005)
+    assert not lab.calls.endpoint_claims_snapshot()
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
+
+
+async def test_trunk_rejection_keeps_authorization_generation_and_phone_answer_guards(
+    lab, hass_read_only_user, hass_admin_user,
+):
+    from homeassistant.core import Context
+    from homeassistant.exceptions import ServiceValidationError, Unauthorized
+    from .test_native_route_precedence_ha import attach
+
+    await register_native_services(lab.hass)
+    bind_peer(lab)
+    lab.runtime.trunk_configs["remote"]["trunk_inbound_default_target"] = "bedroom1"
+    gate = asyncio.Event()
+    decision = await attach(lab, {"ingress": "trunk", "trunk": "remote", "destination_number": "8500"},
+                            [{"action": "voip_stack.route", "data": {"action": "decline"}}], gate=gate)
+    caller = peer_client("UDP", host="127.0.0.1")
+    other = peer_client("UDP", caller="102", host="127.0.0.1")
+    invite = asyncio.create_task(caller.invite(target="8500", remote_host="127.0.0.1",
+        remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3))
+    try:
+        await asyncio.wait_for(decision.started.wait(), 2)
+        event, = decision.snapshots
+        route = lab.calls.artifact_for(event["call_id"], "pending_route")
+        command = {"call_id": event["call_id"], "action": "decline"}
+        with pytest.raises(Unauthorized):
+            await lab.hass.services.async_call("voip_stack", "route", command,
+                blocking=True, context=Context(user_id=hass_read_only_user.id))
+        for invalid in ({"expected_generation": event["generation"] + 1}, {"action": "answer_ha"}):
+            with pytest.raises(ServiceValidationError):
+                await lab.hass.services.async_call("voip_stack", "route", {**command, **invalid},
+                    blocking=True, context=Context(user_id=hass_admin_user.id))
+        assert not route.future.done()
+        gate.set()
+        if await invite == "ringing":
+            await caller.wait_for_final(timeout=3)
+        assert caller.last_sip_status_code == 603
+        assert not any(phone.invites for phone in lab.phones)
+        result = await other.invite(target="8501", remote_host="127.0.0.1",
+            remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
+        if result == "ringing":
+            result = await other.wait_for_final(timeout=3)
+        assert result == "in_call" and len(lab.phones[1].invites) == 1
+        assert len(decision.snapshots) == 1
+    finally:
+        gate.set()
+        decision.detach()
+        await asyncio.gather(invite, *decision.tasks, return_exceptions=True)
+        for peer in (caller, other):
+            await peer.terminate()
+            await peer.close()
+        async with asyncio.timeout(3):
+            while lab.calls.sessions:
+                await asyncio.sleep(.005)
+    assert not lab.calls.endpoint_claims_snapshot()
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
