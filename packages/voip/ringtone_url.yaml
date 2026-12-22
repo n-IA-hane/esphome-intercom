@@ -1,0 +1,12 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+!lambda |-
+  const char *fallback = "audio-file://voip_ringing_sound";
+  #ifdef USE_ESPHOME_VOIP_DISTINCTIVE_RINGTONES
+  return id(phone).get_ringtone_url(fallback);
+  #else
+  return fallback;
+  #endif

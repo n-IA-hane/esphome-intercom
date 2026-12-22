@@ -267,12 +267,38 @@ def test_standalone_ringtone_uses_the_file_source_and_player_owner(relative) -> 
     plays = [node['media_player.play_media'] for node in nodes(ring)
              if 'media_player.play_media' in node]
     assert len(plays) == 1
-    assert plays[0]['media_url'] == 'audio-file://voip_ringing_sound'
+    assert 'audio-file://voip_ringing_sound' in plays[0]['media_url']
+    assert 'id(phone).get_ringtone_url(fallback)' in plays[0]['media_url']
     assert cv.boolean(plays[0]['announcement']) is True
     stops = [node['media_player.stop'] for node in nodes(config['script'])
              if 'media_player.stop' in node]
     assert any(cv.boolean(stop['announcement']) for stop in stops)
     assert 'media_player.speaker.play_on_device_media_file' not in values_text(ring)
+
+
+@pytest.mark.parametrize('path,features', [
+    ('yamls/voip-only/single-bus/spotpear-ball-v2-voip.yaml', ['voip']),
+    ('yamls/voip-only/single-bus/waveshare-s3-voip.yaml', ['voip']),
+    ('yamls/full-experience/single-bus/waveshare-s3-full-afe.yaml', ['voice', 'voip']),
+])
+def test_distinctive_ringtone_uses_the_existing_local_playback_loop(tmp_path, path, features):
+    from tests.test_package_composition import device_config
+
+    config = device_config(tmp_path, features, path)
+    with config.open('a') as stream:
+        stream.write(
+            '\naudio_file:\n  - id: desk_ring\n    file: ${assets_base}assets/sounds/available.flac\n'
+            'voip_stack:\n  distinctive_ringtones:\n    sales: desk_ring\n'
+        )
+    result = subprocess.run(
+        [sys.executable, '-m', 'esphome', 'compile', '--only-generate', str(config)],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    cpp = next(tmp_path.rglob('main.cpp')).read_text()
+    assert '.url = "audio-file://desk_ring"' in cpp
+    assert 'audio-file://voip_ringing_sound' in cpp
+    assert cpp.count('phone->get_ringtone_url(fallback)') == 1
 
 
 def test_sendspin_artwork_uses_the_official_image_platform() -> None:

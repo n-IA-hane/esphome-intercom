@@ -43,7 +43,7 @@ script:
           then:
             - media_player.play_media:
                 id: speaker_media_player
-                media_url: "audio-file://voip_ringing_sound"
+                media_url: !include '../voip/ringtone_url.yaml'
                 announcement: true
             - wait_until:
                 condition:
