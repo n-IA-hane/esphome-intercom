@@ -36,6 +36,7 @@ GROUP_FORM_SECTIONS = {
 
 def destination_options(hass, entry):
     """Take one public directory snapshot for readable destination selectors."""
+    from ..contacts.projection import pinned_file_numbers, quick_destination
     runtime = getattr(entry, "runtime_data", None)
     directory = getattr(runtime, "directory", None)
     options = {}
@@ -49,10 +50,9 @@ def destination_options(hass, entry):
         if endpoint is not None:
             value = endpoint.username
         else:
-            value = row.extension or row.number or row.sip_uri or row.name
+            value = quick_destination(row)
         if value:
             options.setdefault(value, row.display_name)
-    from ..contacts.projection import pinned_file_numbers
     for value, label in pinned_file_numbers(directory):
         options.setdefault(value, label)
     return [{"value": value, "label": label} for value, label in options.items()]

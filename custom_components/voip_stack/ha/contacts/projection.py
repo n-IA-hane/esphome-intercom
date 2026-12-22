@@ -91,6 +91,14 @@ def remote_roster_entry(contact: Contact) -> dict[str, Any]:
     }
 
 
+def quick_destination(row) -> str:
+    """An extension without a SIP binding cannot forward a call to a public number."""
+    if (row.metadata.get("contact_source") == "manual" and row.number
+            and not row.sip_address.request_uri()):
+        return row.number
+    return row.extension or row.number or row.sip_uri or row.name
+
+
 def pinned_file_numbers(directory):
     """Offer pinned numbers as literals. No contact name becomes a dial plan alias."""
     from ...pbx.plan.router import looks_public_number

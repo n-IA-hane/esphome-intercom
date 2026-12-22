@@ -235,3 +235,21 @@ async def test_active_trunk_keeps_its_client_and_rejects_connection_changes(hass
     assert old.ready and old._outbound_dialogs is dialogs
     assert entry.subentries[current.subentry_id].data == previous
     create.assert_not_called()
+
+@pytest.mark.parametrize("submitted, expected", [("", None), ("new-profile", "new-profile"), (None, "original")])
+async def test_trunk_ringtone_reconfigure_removes_only_an_explicitly_cleared_choice(hass, submitted, expected):
+    entry = MockConfigEntry(domain="voip_stack", data={})
+    entry.add_to_hass(hass)
+    current = ConfigSubentry(subentry_type="trunk", title="Carrier", unique_id="trunk:carrier",
+        data={"trunk_id":"carrier","ringtone_id":"original", "other_setting": "unchanged"})
+    hass.config_entries.async_add_subentry(entry, current)
+    flow = TrunkSubentryFlowHandler()
+    flow.hass = hass
+    flow._current = current
+    flow._name = "Carrier"
+    flow._identity = "carrier"
+    flow._get_entry = lambda: entry
+    flow.async_update_and_abort = Mock(side_effect=lambda *_args, **kwargs: kwargs["data"])
+    result = flow._store_entry(credentials(**({"ringtone_id":submitted} if submitted is not None else {})))
+    assert result.get("ringtone_id") == expected
+    assert result["other_setting"] == "unchanged"

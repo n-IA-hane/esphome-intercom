@@ -93,14 +93,14 @@ async def async_update_phone_service_selectors(hass: HomeAssistant, directory: P
     if (runtime is None or runtime.directory is not directory or directory.closed
             or directory.generation != generation):
         return
+    from ..contacts.projection import pinned_file_numbers, quick_destination
     destinations = {}
     for row in rows:
         if not row.enabled or not row.metadata.get("quick_dial", True) or not row.metadata.get("directory_shared", True):
             continue
-        target = row.id if row.addressing.managed_account else row.extension or row.number or row.sip_uri or row.name
+        target = row.id if row.addressing.managed_account else quick_destination(row)
         if target:
             destinations.setdefault(target, row.display_name)
-    from ..contacts.projection import pinned_file_numbers
     for target, label in pinned_file_numbers(directory):
         destinations.setdefault(target, label)
     destination_options = [{"value": target, "label": label}

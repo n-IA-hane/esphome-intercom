@@ -77,6 +77,7 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
         }))
 
     def _store_entry(self, data):
+        reset_ringtone = "ringtone_id" in data and not data["ringtone_id"]
         entry = self._get_entry()
         data = {**normalized_trunk_config(data), "trunk_id": self._identity, "name": self._name}
         runtime = runtime_data(self.hass)
@@ -94,6 +95,8 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
             replaced = LEGACY_TRUNK_MENU_KEYS | RETIRED_CODEC_PREFERENCE_KEYS | RETIRED_TRUNK_CODEC_INHERIT_KEYS | {
                 "trunk_inbound_unknown_target", "trunk_audio_codecs", "trunk_video_codecs",
             }
+            if reset_ringtone:
+                replaced = replaced | {"ringtone_id"}
             current = entry.subentries[self._current.subentry_id]
             retained = {key: value for key, value in current.data.items() if key not in replaced}
             result = self.async_update_and_abort(entry, current, data={**retained, **data}, title=self._name)
