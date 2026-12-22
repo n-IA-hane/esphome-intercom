@@ -431,6 +431,8 @@ def activity_details(activity):
         details["parking_slot"] = activity.slot
     elif kind is CallActivityKind.AUTOMATION_REQUESTED:
         details["called_extension"] = activity.called_extension
+        if activity.queue_id and activity.queue_exit_reason:
+            details.update(queue_id=activity.queue_id, queue_exit_reason=activity.queue_exit_reason)
         # This occurrence addresses the receiving application. The caller's
         # separate phone projection may legitimately be outgoing.
         details["direction"] = "incoming"

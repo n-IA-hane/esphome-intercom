@@ -29,6 +29,8 @@ class DestinationSelection:
     destination: str
     source: DestinationSource = DestinationSource.ACTION
     scope: DestinationScope = DestinationScope.EXTERNAL_DESTINATIONS
+    queue_id: str = ""
+    queue_exit_reason: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "destination", str(self.destination or "").strip())
@@ -51,8 +53,8 @@ class DestinationSelection:
                    else DestinationScope.LOCAL_DESTINATIONS)
 
     @classmethod
-    def configured(cls, destination: str) -> DestinationSelection:
-        return cls(destination, DestinationSource.CONFIGURATION)
+    def configured(cls, destination: str, *, queue_id: str = "", queue_exit_reason: str = "") -> DestinationSelection:
+        return cls(destination, DestinationSource.CONFIGURATION, queue_id=queue_id, queue_exit_reason=queue_exit_reason)
 
     def redirected(self, destination: str) -> DestinationSelection:
         """A remote redirect retains the authority of the original selection."""

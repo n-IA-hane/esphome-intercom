@@ -108,6 +108,137 @@ attempt to zero. The queue maximum wait still applies. Existing explicit
 20-second offers and 30-second ring-group policies survive migration; only
 inherited values use the PBX setting. See [ringing policy](RINGING_POLICY.md).
 
+## Decide when callers can enter and stay
+
+Open the queue editor. Under **Queue limits**, choose **Allow callers to join**
+and **Keep callers waiting** independently. A receptionist can finish a
+conversation while the next caller waits, yet callers can go straight to
+voicemail when the last receptionist signs out.
+
+| Condition | Who counts |
+| --- | --- |
+| Always (`always`) | The condition always passes, even with no members. Capacity and queue opening still apply. |
+| At least one logged-in operator (`logged_in`) | Includes paused and offline members who are still logged in. |
+| At least one online, unpaused operator (`online`) | Includes busy, ringing and reserved members, Do not disturb and after-call pauses. |
+| At least one operator ready to answer (`ready`) | Requires a free, reachable, logged-in operator. |
+| Custom exclusions (`custom`) | Select which states to exclude at entry (`join_exclude`) or during the wait (`stay_exclude`). |
+
+The caller cannot serve their own call. A logged-out operator never counts
+as staff. The custom choices are `paused`, `offline`, `busy`, `dnd`, `ringing`,
+`reserved` and `wrap_up`. A reservation or ring for this same caller does not
+make the caller lose their place. Eligibility to ring an agent still requires
+a free phone, even when the policy permits waiting for a busy one.
+
+New and existing queues start with `join_when: always` and `stay_when: online`.
+The **Entry grace period** (`join_wait`) defaults to zero. A positive duration
+reserves a place and counts toward the maximum wait. If the condition is
+satisfied during the grace period, normal distribution starts. Once admitted,
+only the waiting condition applies. **Wait without operators** (`no_agent_wait`)
+starts when that condition fails and resets when it recovers. It also applies
+while an offer is ringing. Zero makes the corresponding decision immediate.
+
+### Add a backup team
+
+Choose **Level** beside an operator in **Members in order**. The first level is 1.
+Under **Ringing and timing**, set **Time before adding the next level** in seconds.
+Each interval makes one more configured level eligible, up to 16. The
+current offer is bounded by the next opening. The next attempt includes
+earlier levels, so the first team can still answer. **Skip levels with no
+free operators** opens the next staffed level immediately. With the timer
+at zero and skipping disabled, the existing strategy uses all members.
+The FIFO and reservations across queues still apply.
+
+### Let callers hear their position or leave a message
+
+Under **Hold audio**, add a row in **Caller messages and operator confirmations**.
+Choose an audio file or enter a message and select the text-to-speech provider.
+Speech can include `{queue}` and `{position}`. The first caller is number 1.
+For recordings, select **Queue position** and set **Only for position** to
+play a specific recording for that place. An empty position applies to all
+other places. Use only one row for each event or specific position.
+
+**Welcome** plays once. The position and periodic messages repeat at the
+**Announcement interval** (30 seconds by default). A configured exit
+recording or speech plays before leaving. A prompt on an otherwise refused
+entry answers the call so the message can be heard. With no prompt the
+existing unanswered fallback behavior is preserved. Operator confirmations
+play to the operator who dialed the authenticated login or pause key, after
+the state changes. They are optional for login, logout, pause and resume.
+
+Under **Fallback destinations**, configure a single **Key to leave the queue**
+and its destination. The key works during the greeting, music and agent
+ringing. Leave it empty to disable it. The caller needs negotiated keypad
+events or SIP INFO. A caller can use the key to reach an Automation contact
+that offers a callback or selects a destination by calendar.
+
+This example updates an existing Support queue. Replace the account, TTS
+provider and destination names with your own. The service uses the same
+settings as the editor. Omitted fields keep their saved values.
+
+```yaml
+action: voip_stack.configure_queue
+data:
+  queue: Support
+  join_when: logged_in
+  stay_when: online
+  join_wait: 0
+  no_agent_wait: 3
+  max_wait: 90
+  strategy: ring_all
+  agent_levels:
+    - phone: Night desk
+      level: 2
+  escalate_after: 20
+  skip_empty_levels: true
+  fallback_join_empty: Closed office
+  fallback_no_agents: Closed office
+  fallback_timeout: Record a message
+  exit_key: "9"
+  fallback_key: Request callback
+  announcement_tts: tts.home
+  announcement_interval: 30
+  announcements:
+    - event: welcome
+      message: Welcome to support. Press nine for a callback.
+    - event: position
+      message: "Your position in {queue} is {position}."
+    - event: periodic
+      media: media-source://media_source/local/thank-you.wav
+    - event: login
+      message: "You are signed in to {queue}."
+```
+
+### Handle several exits in one automation
+
+Choose an Automation contact as the destination for each exit you
+want to handle. In **VoIP call received** select its **Automation contact device**.
+**Reason for leaving the queue** reads `trigger.call.queue_exit_reason`.
+The event also carries the queue's stable `trigger.call.queue_id`. Direct
+calls to the contact do not have a queue exit reason. Keep an explicit
+default branch for them. The event names for recorded or spoken messages
+use the last column below.
+
+| Exit | Destination | Reason | Message |
+| --- | --- | --- | --- |
+| Entry condition failed | `fallback_join_empty` | `queue_join_empty` | `join_empty` |
+| Waiting condition failed | `fallback_no_agents` | `queue_no_agents` | `no_agents` |
+| Maximum wait | `fallback_timeout` | `queue_timeout` | `timeout` |
+| Caller pressed the exit key | `fallback_key` | `queue_key` | `key` |
+| Queue full | `fallback_full` | `queue_full` | `full` |
+| Disabled | `fallback_disabled` | `queue_disabled` | `disabled` |
+| Removed while waiting | `fallback_removed` | `queue_removed` | `removed` |
+
+**Original authenticated SIP account** selects the local SIP login
+verified at the initial INVITE. The field
+`trigger.call.original_caller_account_username` follows the retained call
+through forwarding and transfers. A provider presenting the same caller
+number cannot satisfy that filter. A shared account identifies the login,
+so give a door phone its own account if its calls need special handling.
+For a public caller, select **SIP trunk** and the incoming line. The
+corresponding fields are `trigger.call.ingress` and
+`trigger.call.inbound_trunk_id`. For schedules, use Home Assistant's
+time or calendar conditions and the existing **Forward call** action.
+
 ## Actions
 
 | Action | Fields |
@@ -188,10 +319,10 @@ Busy, DND, offline, cancelled offers and losing legs do not count as missed
 answers. A successful answer or setting the operator available clears the
 counter. The pause reason is `no_answer`; other queues retain their state.
 
-The common `fallback` is inherited by empty specific exit settings:
-`fallback_full`, `fallback_timeout`, `fallback_no_agents`, `fallback_disabled`
-and `fallback_removed`. Their reasons remain distinct in activity. Without a
-fallback, a full queue rejects admission with SIP 486; a caller already answered
+Empty specific destinations inherit the common `fallback`. An empty
+`fallback_join_empty` first tries `fallback_no_agents`. Their reasons remain
+distinct in activity. Without a fallback or announcement, a full queue
+rejects admission with SIP 486. A caller already answered
 is terminated through its existing call owner. A transfer between two distinct
 queues preserves the caller and replaces the admission atomically. The same
 queue cannot immediately re-enter itself, and genuine routing loops remain

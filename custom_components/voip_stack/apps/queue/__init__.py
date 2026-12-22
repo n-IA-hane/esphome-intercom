@@ -6,6 +6,7 @@
 """Waiting, retry and fallback policy over a Call and one queue ticket port."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -15,10 +16,12 @@ from ...pbx.call.causes import TerminalReason
 from ...pbx.call.observations import CallState
 from ...pbx.call.termination import TerminationIntent
 from ...pbx.call.operations import OperationRevoked
+from ...pbx.call.dtmf import DigitPolicy, DtmfInputClosed
+from ...pbx.call.route_selection import DestinationSelection
 from .policy import QueuePolicy
 
 
-from .ticket import QueueSnapshot
+from .ticket import QueuePresence, QueueSnapshot
 
 
 class QueueServices(Protocol):
@@ -28,7 +31,7 @@ class QueueServices(Protocol):
         """Capture current declarations, availability and the admitted deadline."""
         ...
 
-    def audio(self, reference: str) -> AudioStream:
+    def audio(self, state: QueueSnapshot) -> AudioStream:
         """Resolve configured hold content without managing the participation."""
         ...
 
@@ -36,11 +39,16 @@ class QueueServices(Protocol):
         """Observe an unavailable content source while retaining the caller."""
         ...
 
+    async def announce(self, event: str, *, remaining: float | None = None) -> None:
+        """Speak or play a configured prompt on the existing attachment."""
+        ...
+
     def claim_turn(self) -> tuple[str, ...]:
         """Reserve agents through the single shared queue coordinator."""
         ...
 
-    async def ring(self, members: tuple[str, ...], *, remaining: float | None, ring_timeout: float | None) -> None:
+    async def ring(self, members: tuple[str, ...], *, remaining: float | None, ring_timeout: float | None,
+                   presence: QueuePresence, interrupt: asyncio.Task[bool] | None = None) -> bool:
         """Submit and await the exact accepted common route for these agents."""
         ...
 
@@ -79,12 +87,56 @@ class Queue:
     services: QueueServices
     detached: bool = False
     closing_reason: str = ""
+    _key: asyncio.Task[bool] | None = None
 
     def start_music(self) -> None:
         """Start at most one owned hold-content producer."""
-        policy = self.services.snapshot().policy
-        self.call.start_hold_music(policy.hold_media, self.services.audio,
+        state = self.services.snapshot()
+        if not state.policy.hold_media and not any(
+                item.event in {"position", "periodic"} for item in state.policy.announcements):
+            return
+        self.call.start_hold_music(state.queue_id, lambda _queue: self.services.audio(state),
             on_error=self.services.audio_unavailable, name="queue-hold-media")
+
+    async def _listen(self, key: str) -> bool:
+        """Only DTMF admitted on the original caller side can request an exit."""
+        digits = self.call.digits()
+        try:
+            while True:
+                choice = await digits.collect(DigitPolicy(maximum=1))
+                if choice.digits == key:
+                    self.services.notify()
+                    return True
+        except DtmfInputClosed:
+            return False
+        finally:
+            digits.close()
+
+    def _exit_requested(self) -> bool:
+        return bool(self._key and self._key.done() and not self._key.cancelled() and self._key.result())
+
+    async def _stop_input(self) -> None:
+        key, self._key = self._key, None
+        if key is not None:
+            if not key.done():
+                key.cancel()
+            await asyncio.gather(key, return_exceptions=True)
+
+    async def _welcome(self, state: QueueSnapshot) -> None:
+        remaining = state.deadline - state.now if state.deadline is not None else None
+        if state.policy.prompt("welcome") is None or remaining is not None and remaining <= 0:
+            return
+        prompt = self.call.spawn(self.services.announce("welcome", remaining=remaining), name="queue-welcome")
+        try:
+            if self._key is not None:
+                await asyncio.wait((prompt, self._key), return_when=asyncio.FIRST_COMPLETED)
+                if self._exit_requested():
+                    return
+            await prompt
+        finally:
+            if not prompt.done():
+                prompt.cancel()
+            await asyncio.gather(prompt, return_exceptions=True)
 
     async def resume(self) -> None:
         """Resume the retained waiting application after an uncommitted route."""
@@ -104,6 +156,7 @@ class Queue:
 
     async def close(self) -> None:
         """Release policy resources and observe the captured departure once."""
+        await self._stop_input()
         await self.call.stop_hold_music()
         reason = self.closing_reason
         if reason == "forwarded":
@@ -118,24 +171,34 @@ class Queue:
         if not self.call.current:
             return
         destination = policy.fallback_for(reason)
+        queue_id = self.services.snapshot().queue_id
         self.services.record_exit(reason, destination)
+        await self._stop_input()
+        await self.call.stop_hold_music()
+        if policy.prompt(reason.removeprefix("queue_")) is not None:
+            await self.services.announce(reason.removeprefix("queue_"))
         if destination:
-            task = await self.call.forward(destination, on_failure="terminate")
+            task = await self.call.forward(destination, on_failure="terminate",
+                selection=DestinationSelection.configured(destination, queue_id=queue_id, queue_exit_reason=reason))
             if task is not None:
                 await asyncio.shield(task)
         else:
             cause = (TerminalReason.TIMEOUT if reason == "queue_timeout" else
                 TerminalReason.UNAVAILABLE if reason in {
-                    "queue_no_agents", "queue_disabled", "queue_removed", "queue_full"}
+                    "queue_no_agents", "queue_disabled", "queue_removed", "queue_full", "queue_join_empty"}
+                else TerminalReason.COMPLETED if reason == "queue_key"
                 else TerminalReason.PROTOCOL_ERROR)
             await self.call.terminate(TerminationIntent(cause, detail=reason))
 
     async def run(self) -> None:
         """Apply waiting, retry and no-agent policy over the admitted ticket."""
-        no_agent_since = None
+        presence = QueuePresence()
+        joined = False
         try:
+            entry_policy = self.services.snapshot().policy
+            if entry_policy.exit_key:
+                self._key = self.call.spawn(self._listen(entry_policy.exit_key), name="queue-exit-input")
             await self.call.answer()
-            self.start_music()
             while not self.detached:
                 await self.call.wait_current()
                 state = self.services.snapshot()
@@ -150,28 +213,52 @@ class Queue:
                 if not policy.enabled or state.deadline is not None and state.now >= state.deadline:
                     await self.fallback(policy, "queue_disabled" if not policy.enabled else "queue_timeout")
                     return
-                if state.online_agents:
-                    no_agent_since = None
-                elif no_agent_since is None:
-                    no_agent_since = state.now
-                if no_agent_since is not None and state.now - no_agent_since >= policy.no_agent_wait:
+                if self._exit_requested():
+                    await self.fallback(entry_policy, "queue_key")
+                    return
+                if not joined and not state.join_allowed:
+                    if state.join_deadline is None or state.now >= state.join_deadline:
+                        await self.fallback(policy, "queue_join_empty")
+                        return
+                    self.start_music()
+                    end = min(state.join_deadline, state.deadline) if state.deadline is not None else state.join_deadline
+                    await self.services.wait_changed(min(policy.retry_delay, end - state.now))
+                    continue
+                if not joined:
+                    joined = True
+                    if policy.prompt("welcome") is not None:
+                        await self.call.stop_hold_music()
+                        await self._welcome(state)
+                        self.start_music()
+                        continue
+                    self.start_music()
+                leave_at = presence.deadline(state)
+                if leave_at is not None and state.now >= leave_at:
                     await self.fallback(policy, "queue_no_agents")
                     return
                 members = self.services.claim_turn()
                 if members:
+                    state = self.services.snapshot()
+                    limits = [t for t in (state.deadline, state.next_escalation) if t is not None]
                     try:
-                        await self.services.ring(members,
-                            remaining=state.deadline - state.now if state.deadline is not None else None,
-                            ring_timeout=policy.ring_timeout)
+                        interrupted = await self.services.ring(members,
+                            remaining=max(0.001, min(limits) - state.now) if limits else None,
+                            ring_timeout=policy.ring_timeout, presence=presence, interrupt=self._key)
                     finally:
                         self.services.release_attempt()
                     if self.detached:
                         return
                     await self.call.wait_current()
+                    if (interrupted or self._exit_requested()
+                            or state.next_escalation is not None and self.call.time() >= state.next_escalation):
+                        continue
                 state = self.services.snapshot()
                 remaining = state.deadline - state.now if state.deadline is not None else policy.retry_delay
-                if no_agent_since is not None:
-                    remaining = min(remaining, policy.no_agent_wait - (state.now - no_agent_since))
+                if state.next_escalation is not None:
+                    remaining = min(remaining, state.next_escalation - state.now)
+                leave_at = presence.deadline(state)
+                if leave_at is not None:
+                    remaining = min(remaining, leave_at - state.now)
                 await self.services.wait_changed(max(0.01, min(policy.retry_delay, remaining)))
         except OperationRevoked:
             return
@@ -183,6 +270,7 @@ class Queue:
                     detail="queue_failed"))
             raise
         finally:
+            await self._stop_input()
             # A transfer may already own this call while the ticket is still
             # attached. Its departure must be published by the committed close.
             if not self.detached and self.call.current:
@@ -193,11 +281,22 @@ class Queue:
 class QueueFallback:
     call: ApplicationCall
     destination: str
+    queue_id: str = ""
+    reason: str = ""
+    announcement: Callable[[], Awaitable[None]] | None = None
 
     async def run(self) -> None:
         """Submit the configured rejected-admission continuation."""
         try:
-            task = await self.call.forward(self.destination, on_failure="terminate")
+            if self.announcement is not None:
+                await self.call.answer()
+                await self.announcement()
+            if not self.destination:
+                self.call.finish(TerminationIntent(TerminalReason.UNAVAILABLE, detail=self.reason))
+                return
+            task = await self.call.forward(self.destination, on_failure="terminate",
+                selection=DestinationSelection.configured(self.destination, queue_id=self.queue_id,
+                                                          queue_exit_reason=self.reason))
             if task is not None:
                 await asyncio.shield(task)
         except Exception:

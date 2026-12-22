@@ -6,6 +6,7 @@
 """One authenticated queue key, independent of the host and caller transport."""
 
 from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
 from typing import Protocol
 
 from .coordinator import QueueCoordinator
@@ -43,6 +44,7 @@ class QueueAgent:
     call: ApplicationCall
     states: AgentState
     control: QueueAgentControl
+    confirm: Callable[[str], Awaitable[None]] | None = None
 
     async def run(self) -> None:
         """Answer, apply the authenticated membership key and complete the Call."""
@@ -53,6 +55,10 @@ class QueueAgent:
             state = ("available" if previous == "logged_out" else "logged_out") if self.control == QueueAgentControl.LOGIN else (
                 "available" if previous == "paused" else "paused")
             self.states.write(state)
+            if self.confirm is not None:
+                event = ("logout" if state == "logged_out" else "pause" if state == "paused"
+                         else "resume" if previous == "paused" else "login")
+                await self.confirm(event)
         finally:
             self.call.finish(TerminationIntent(TerminalReason.COMPLETED, detail="queue_agent_complete"))
 

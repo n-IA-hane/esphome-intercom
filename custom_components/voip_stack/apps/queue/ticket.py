@@ -76,6 +76,26 @@ class QueueSnapshot:
     now: float
     deadline: float | None
     online_agents: bool
+    join_allowed: bool = True
+    join_deadline: float | None = None
+    next_escalation: float | None = None
+    position: int = 0
+    queue_id: str = ""
+
+
+@dataclass(slots=True)
+class QueuePresence:
+    """Keep the same absence deadline across ringing, cancellation and retries."""
+
+    missing_since: float | None = None
+
+    def deadline(self, state: QueueSnapshot) -> float | None:
+        if state.online_agents:
+            self.missing_since = None
+            return None
+        if self.missing_since is None:
+            self.missing_since = state.now
+        return self.missing_since + state.policy.no_agent_wait
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,10 +122,16 @@ class QueueTicketLifecycle:
         manager, ticket = self.manager, self.ticket
         definition = manager.resolve(ticket.queue_id)
         policy = manager.policy(ticket.queue_id) if definition is not None else ticket.policy
+        source = ticket.source_endpoint_id or self.call.facts.source_endpoint_id
+        position = next((index for index, row in enumerate(manager.waiting.get(ticket.queue_id, ()), 1)
+                         if row is ticket), 0)
         return QueueSnapshot(policy, definition.name if definition is not None else "",
             definition is not None, manager.closed, manager.clock(), ticket.deadline,
-            bool(definition is not None and manager.has_online_agents(ticket.queue_id,
-                exclude_endpoint_id=self.call.facts.source_endpoint_id)))
+            manager.has_matching_agents(ticket.queue_id, policy.stay_when, policy.stay_exclude,
+                                        exclude_endpoint_id=source, ticket=ticket),
+            manager.has_matching_agents(ticket.queue_id, policy.join_when, policy.join_exclude,
+                                        exclude_endpoint_id=source, ticket=ticket),
+            ticket.enqueued + policy.join_wait, manager.next_escalation(ticket), position, ticket.queue_id)
 
     def claim_turn(self) -> tuple[str, ...]:
         self.call.require_current()

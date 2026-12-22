@@ -31,8 +31,16 @@ async def enter_queue_agent_application(hass, request, local_ip):
             return manager.agent_states[queue_id][endpoint_id]
         def write(self, state):
             manager.set_agent_state(queue_id, endpoint_id, state)
+    def agent(call):
+        async def confirm(event):
+            from .prompts import announce
+            queue = manager.resolve(queue_id)
+            if queue is not None:
+                await announce(call, hass, manager.policy(queue_id), event, queue.name)
+        return QueueAgent(call, States(), control, confirm)
+
     application = attach_application_policy("queue_agent",
-        lambda call: QueueAgent(call, States(), control), hass, session, request.source,
+        agent, hass, session, request.source,
         RosterEntry("queue_agent", name="Queue membership"), local_ip,
         local_source=request.participant, previous=request.previous,
         source_driver=request.source_driver, membership_change=request.membership_change)

@@ -15,7 +15,8 @@ from ....pbx.plan.directory import GroupDestination, GroupKind
 from ....pbx.plan.directory import DirectoryService
 from ...runtime.entry import get_queue_manager
 from ....apps.queue.entry import QueueEntry
-from ....apps.queue.ticket import QueueDeparture, QueueTicketLifecycle
+from ....apps.queue.ticket import QueueDeparture, QueuePresence, QueueSnapshot, QueueTicketLifecycle
+from ....core.clock import wait_until
 from ....pbx.call.session import CleanupStage
 from ....pbx.call.application import AudioStream
 from ....pbx.call.snapshots import CallPrecondition
@@ -38,6 +39,8 @@ _QUEUE_CAUSE_TEXT = {
     "queue_timeout": "maximum waiting time expired",
     "queue_no_agents": "no agents are available",
     "queue_full": "queue capacity reached",
+    "queue_join_empty": "no agents meet the entry condition",
+    "queue_key": "caller selected the exit key",
 }
 
 
@@ -57,7 +60,7 @@ def prepare_queue_admission(hass: HomeAssistant, request: ApplicationRequest[obj
         raise PlanAdmissionError(TerminalReason.UNAVAILABLE, "The queue requires an existing call")
     target = request.decision.entry
     entry = QueueEntry.resolve(get_queue_manager(hass), target.service_identity(DirectoryService.QUEUE) if target else "",
-        session.call_id, session.generation)
+        session.call_id, session.generation, request.source_endpoint_id or session.participants.source_endpoint_id)
     if entry is None:
         raise PlanAdmissionError(TerminalReason.NOT_FOUND,
             "The selected queue no longer exists", code="queue_removed")
@@ -69,7 +72,8 @@ def prepare_queue_admission(hass: HomeAssistant, request: ApplicationRequest[obj
     if not rejection.destination:
         raise PlanAdmissionError(TerminalReason.BUSY,
             queue_cause_text(rejection.cause), code=rejection.cause)
-    return ApplicationContinuation(DestinationSelection.configured(rejection.destination))
+    return ApplicationContinuation(DestinationSelection.configured(rejection.destination,
+        queue_id=entry.queue.queue_id, queue_exit_reason=rejection.cause))
 
 
 class QueueServices(QueueTicketLifecycle):
@@ -97,15 +101,25 @@ class QueueServices(QueueTicketLifecycle):
 
         return QueueDeparture(winner, ticket.forward_destination, observe_end)
 
-    def audio(self, reference: str) -> AudioStream:
+    def audio(self, state: QueueSnapshot) -> AudioStream:
         from ...media.announcement_media import async_audio_stream
-        return async_audio_stream(self._hass, reference)
+        from .prompts import waiting_audio
+        if any(item.event in {"periodic", "position"} for item in state.policy.announcements):
+            return waiting_audio(self._hass, state.policy, state.name,
+                lambda: self.snapshot().position, self._session.state_runtime.clock, self.ticket.enqueued)
+        return async_audio_stream(self._hass, state.policy.hold_media)
+
+    async def announce(self, event: str, *, remaining: float | None = None) -> None:
+        from .prompts import announce
+        state = self.snapshot()
+        await announce(self.call, self._hass, state.policy, event, state.name, state.position, remaining)
 
     @staticmethod
     def audio_unavailable(error: Exception) -> None:
         _LOGGER.warning("Queue hold audio is unavailable; retaining the caller in silence: %s", error)
 
-    async def ring(self, members: tuple[str, ...], *, remaining: float | None, ring_timeout: float | None) -> None:
+    async def ring(self, members: tuple[str, ...], *, remaining: float | None, ring_timeout: float | None,
+                   presence: QueuePresence, interrupt: asyncio.Task[bool] | None = None) -> bool:
         from ...configuration.duration_policy import resolve_service_timeout
         from ....pbx.plan.routing import RouteAction, RouteDecision
         from ....pbx.plan.ringing_policy import resolve_ringing_timeout, cap_ringing_timeout
@@ -115,7 +129,7 @@ class QueueServices(QueueTicketLifecycle):
         manager, ticket, session = self.manager, self.ticket, self._session
         definition = manager.resolve(ticket.queue_id)
         if definition is None:
-            return
+            return True
         if tuple(members) != ticket.reserved:
             raise RuntimeError("The queue attempt no longer owns these candidates")
         runtime = require_runtime_data(self._hass)
@@ -131,7 +145,32 @@ class QueueServices(QueueTicketLifecycle):
             session, manager, ticket, tuple(members), decision,
             cap_ringing_timeout(budget, remaining), CallPrecondition.capture(session),
         ))
+        while (not admitted.task.done() and not ticket.closed and not ticket.adopted_agent
+               and admitted.operation is not None and admitted.operation.current):
+            ticket.changed.clear()
+            state = self.snapshot()
+            deadline = presence.deadline(state)
+            if (not state.exists or not state.policy.enabled or state.closed
+                    or deadline is not None and state.now >= deadline
+                    or interrupt is not None and interrupt.done() and not interrupt.cancelled() and interrupt.result()):
+                # Only this still-pending attempt can be cancelled. Drain the
+                # normal resume barrier before rechecking the caller's policy.
+                admitted.task.cancel()
+                await asyncio.gather(admitted.task, return_exceptions=True)
+                return True
+            changed = session.create_task(ticket.changed.wait(), name="queue-offer-change")
+            try:
+                waiters = [admitted.task, changed]
+                if interrupt is not None and not interrupt.done():
+                    waiters.append(interrupt)
+                await wait_until(waiters, deadline if deadline is not None else float("inf"),
+                                 clock=session.state_runtime.clock)
+            finally:
+                if not changed.done():
+                    changed.cancel()
+                await asyncio.gather(changed, return_exceptions=True)
         await asyncio.shield(admitted.task)
+        return False
 
     def record_exit(self, reason: str, destination: str) -> None:
         super().record_exit(reason, destination)

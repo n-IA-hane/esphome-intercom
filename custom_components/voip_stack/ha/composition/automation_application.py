@@ -158,7 +158,7 @@ async def enter_automation_application(hass, request, local_ip):
         expected_control=application.commit_receipt.control, expected_revision=session.revision)
     if claimed is None:
         return ApplicationResult.refused(TerminalReason.CANCELLED, "application_owner_changed")
-    queue_automation_request(application)
+    queue_automation_request(application, selection=request.selection)
     return (ApplicationResult.accepted(application) if application.answered
         else ApplicationResult.deferred(application))
 

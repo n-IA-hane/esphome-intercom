@@ -196,7 +196,7 @@ def automation_call(hass, call_id: str) -> AutomationCall | None:
     return call_registry(hass).resource_for(call_id, "automation")
 
 
-def queue_automation_request(application: AutomationCall) -> None:
+def queue_automation_request(application: AutomationCall, *, selection=None) -> None:
     """Publish the accepted application target, suppressing superseded routes."""
     session = application.session
     revision, contact, receipt = session.revision, application.contact, application.commit_receipt
@@ -206,7 +206,9 @@ def queue_automation_request(application: AutomationCall) -> None:
                 or not receipt.current):
             return
         application.arm_deadline()
-        session.record_activity(CallActivityKind.AUTOMATION_REQUESTED, called_extension=contact.extension, destination=contact.display_name)
+        session.record_activity(CallActivityKind.AUTOMATION_REQUESTED, called_extension=contact.extension,
+            destination=contact.display_name, queue_id=selection.queue_id if selection else "",
+            queue_exit_reason=selection.queue_exit_reason if selection else "")
 
     application.hass.loop.call_soon(publish)
 

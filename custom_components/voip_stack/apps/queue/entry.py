@@ -16,18 +16,30 @@ class QueueEntry:
     queue: QueueDefinition
     call_id: str
     generation: int
+    source_endpoint_id: str = ""
 
     @classmethod
     def resolve(cls, coordinator: QueueCoordinator | None, reference: str,
-                call_id: str, generation: int) -> "QueueEntry | None":
+                call_id: str, generation: int, source_endpoint_id: str = "") -> "QueueEntry | None":
         if coordinator is None:
             return None
         queue = coordinator.resolve(reference)
-        return cls(coordinator, queue, call_id, generation) if queue is not None else None
+        return cls(coordinator, queue, call_id, generation, source_endpoint_id) if queue is not None else None
+
+    def rejection(self, *, retained_queue: str = "") -> QueueExit | None:
+        return self.coordinator.admission_rejection(self.queue.queue_id, retained_queue=retained_queue,
+                                                    source_endpoint_id=self.source_endpoint_id)
+
+    def announces(self, rejection: QueueExit) -> bool:
+        """Only explicit audio requires answering a rejected entry."""
+        return (not self.coordinator.closed and self.coordinator.policy(self.queue.queue_id).prompt(
+            rejection.cause.removeprefix("queue_")) is not None)
 
     def preflight(self, *, retained_queue: str = "") -> QueueExit | None:
-        rejection = self.coordinator.admission_rejection(self.queue.queue_id, retained_queue=retained_queue)
+        rejection = self.rejection(retained_queue=retained_queue)
         if rejection is not None:
+            if self.announces(rejection):
+                return None
             self.refused(rejection)
         return rejection
 
@@ -35,4 +47,5 @@ class QueueEntry:
         self.coordinator.record_rejection(self.queue.queue_id, self.call_id, self.generation, rejection)
 
     def admit(self) -> QueueTicket:
-        return self.coordinator.enqueue(self.queue.queue_id, self.call_id, self.generation)
+        return self.coordinator.enqueue(self.queue.queue_id, self.call_id, self.generation,
+                                        source_endpoint_id=self.source_endpoint_id)

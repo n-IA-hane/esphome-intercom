@@ -121,9 +121,10 @@ async def agents(trunks):
             peer.transport.close()
 
 
-async def _dial_key(lab, peer, listener, target, call_id, *, from_user=None, retransmit=False, expected=200, credentials=True):
+async def _dial_key(lab, peer, listener, target, call_id, *, from_user=None, retransmit=False, expected=200,
+                    credentials=True, media_port=35000):
     body = (f"v=0\r\no=- 1 1 IN IP4 {peer.address[0]}\r\ns=Queue key\r\nc=IN IP4 {peer.address[0]}\r\n"
-            "t=0 0\r\nm=audio 35000 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=ptime:20\r\na=sendrecv\r\n").encode()
+            f"t=0 0\r\nm=audio {media_port} RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=ptime:20\r\na=sendrecv\r\n").encode()
     raw = peer.request("INVITE", target, call_id, from_user=from_user, body=body)
     peer.transport.sendto(raw, listener)
     response = await peer.response(call_id, method="INVITE")
@@ -201,3 +202,39 @@ async def test_queue_control_rejects_spoofed_registered_identity_wrong_source_an
         assert not any(phone.invites for phone in lab.phones)
     finally:
         transport.close()
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_agent_hears_the_committed_state_once_per_authenticated_key(agents, monkeypatch):
+    from dataclasses import replace
+    from homeassistant.components import tts
+    from custom_components.voip_stack.apps.queue.policy import QueuePrompt
+    from custom_components.voip_stack.core import rtp
+    from .sip_peer_sockets import bind_media_pair
+
+    lab, manager, peers, listener = agents
+    heard = []
+
+    class Voice:
+        def async_set_message(self, value):
+            self.message = value
+
+        async def async_stream_result(self):
+            heard.append((self.message, manager.agent_states["support"]["sip:queue_agent_a"]))
+            yield b"\x80\x01" * 1600
+
+    monkeypatch.setattr(tts, "async_create_stream", lambda *_args, **_kwargs: Voice())
+    manager.policies["support"] = replace(manager.policy("support"), announcement_tts="tts.test",
+        announcements=tuple(QueuePrompt(key, key) for key in ("login", "pause", "resume", "logout")))
+    for index, key in enumerate(("login", "pause", "pause", "login")):
+        media, rtcp = bind_media_pair()
+        with media, rtcp:
+            await _dial_key(lab, peers[0], listener, f"queue-{key}+support", f"prompt-{index}",
+                media_port=media.getsockname()[1], retransmit=True)
+            async with asyncio.timeout(1):
+                while True:
+                    packet = rtp.parse_packet(await lab.hass.loop.sock_recv(media, 4096))
+                    if packet.payload_type == 0 and packet.payload.count(b"\xdf") >= 140:
+                        break
+    assert heard == [("login", "available"), ("pause", "paused"), ("resume", "available"), ("logout", "logged_out")]
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports

@@ -123,13 +123,14 @@ async def enter_queue_application(hass, request, local_ip):
     session, decision, previous = request.session, request.decision, request.previous
     manager = get_queue_manager(hass)
     entry = QueueEntry.resolve(manager, decision.entry.service_identity(DirectoryService.QUEUE) if decision.entry else "",
-        session.call_id, session.generation)
+        session.call_id, session.generation, request.source_endpoint_id or session.participants.source_endpoint_id)
     if entry is None:
         return ApplicationResult.refused(TerminalReason.NOT_FOUND)
     if require_runtime_data(hass).queue_route is None:
         return ApplicationResult.refused(TerminalReason.APPLICATION_FAILED, "queue_unavailable")
     session.configure_policy(ringing_timeout=decision.ringing_timeout)
-    if previous is not None:
+    rejection = entry.rejection()
+    if previous is not None and not (rejection is not None and entry.announces(rejection)):
         application = await previous.reenter_route(decision, request.source, local_ip)
         if application is not None:
             application.entry_task = request.entry_task
@@ -145,23 +146,35 @@ async def enter_queue_application(hass, request, local_ip):
         rejection = error.rejection
         entry.refused(rejection)
         fallback = rejection.destination
+        announce_exit = entry.announces(rejection)
         trace_call(_LOGGER, session.call_id,
             "Queue %s rejects admission: %s (reason=%s); %s", entry.queue.name,
             queue_cause_text(rejection.cause), rejection.cause,
             "fallback=" + fallback if fallback else "no fallback configured")
-        if not fallback:
+        if not fallback and not announce_exit:
             return ApplicationResult.refused(TerminalReason.BUSY, rejection.cause)
         registry.transition(session.call_id, owner="router",
             state="in_call" if request.already_answered else "ringing")
         application = attach_local_application(QueueAdmissionCall, hass, session,
-            request.source, decision.entry, local_ip, local_source=request.participant,
+            request.source, decision.entry, local_ip, local_source=request.participant, previous=previous,
             source_driver=request.source_driver, membership_change=request.membership_change,
-            resource_key=f"queue_admission:{session.call_id}", entry_task=request.entry_task)
+            resource_key=f"queue_admission:{entry.queue.queue_id}:{session.call_id}", entry_task=request.entry_task)
         from ..application_host import bind_application_policy
-        bind_application_policy(application, lambda call: QueueFallback(call, fallback),
+        from .prompts import announce
+        policy = manager.policy(entry.queue.queue_id)
+
+        def continuation(call):
+            async def play():
+                await announce(call, hass, policy, rejection.cause.removeprefix("queue_"), entry.queue.name)
+            return QueueFallback(call, fallback, entry.queue.queue_id, rejection.cause, play if announce_exit else None)
+
+        bind_application_policy(application, continuation,
             routing=require_runtime_data(hass).application_route)
+        if previous is not None:
+            await previous.retire_for_route()
         session.create_task(application.run(), name="queue-admission-forward")
-        return ApplicationResult.deferred(application)
+        return (ApplicationResult.accepted(application) if application.answered
+                else ApplicationResult.deferred(application))
     # A queue always answers its admitted caller. During forwarding its
     # runner waits for this installing route, so publish the answer here
     # before the route returns its committed attachment receipt.
@@ -212,7 +225,7 @@ def start_queue_application(hass, session, invite, contact, local_ip, *, entry: 
 
 @dataclass(slots=True)
 class QueueAdmissionCall(LocalCallApplication):
-    """Retain an unanswered caller solely for an existing fallback route."""
+    """Keep the caller while a rejected admission plays its prompt or forwards."""
     owner: ClassVar[str] = "router"
     policy: QueueFallback | None = None
     entry_task: asyncio.Task[TransferResult] | None = None

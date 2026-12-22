@@ -40,6 +40,8 @@ class CallActivityFacts(TypedDict, total=False):
     activity_account: str
     slot: str
     called_extension: str
+    queue_id: str
+    queue_exit_reason: str
     caller_route: str
     target_route: str
     dialed_target: str
@@ -67,6 +69,8 @@ class CallActivity:
     activity_account: str = ""
     slot: str = ""
     called_extension: str = ""
+    queue_id: str = ""
+    queue_exit_reason: str = ""
     caller_route: str = ""
     target_route: str = ""
     dialed_target: str = ""
