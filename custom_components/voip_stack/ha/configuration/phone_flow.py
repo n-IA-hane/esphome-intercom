@@ -23,7 +23,7 @@ from homeassistant.helpers.selector import (
 )
 from .config_validation import entry_route_mappings as _entry_route_mappings
 from .account_records import validate_account_person
-from .mailbox_config import CONF_VOICEMAIL_TRANSCRIPTION_ENABLED, account_mailbox_settings
+from .mailbox_config import CONF_VOICEMAIL_TRANSCRIPTION_ENABLED, INITIAL_MAILBOX_MAX_SECONDS, account_mailbox_settings
 from .codec_settings import without_codec_preferences
 from .managed_phones import CONF_ESPHOME_ENROLLMENTS, EXTRA_LINE, MANAGED_ACCOUNT_ID, bound_handset
 from homeassistant.data_entry_flow import Required as visible_required
@@ -70,6 +70,12 @@ ACCOUNT_FORM_SECTIONS = {
                  CONF_PHONE_AUTO_ANSWER, "voicemail_enabled", CONF_VOICEMAIL_TRANSCRIPTION_ENABLED,
                  "voicemail_email_recipient"},
 }
+
+
+def _mailbox_snapshot(data):
+    """Treat omitted defaults and the values saved by an untouched form alike."""
+    return {"enabled": False, "transcription_enabled": False, "max_seconds": INITIAL_MAILBOX_MAX_SECONDS,
+            **data.get("voicemail", {})}
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,7 +307,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 "options": [{"value": key, "label": name} for key, (name, _) in self._companion_options.items()],
                 "multiple": True, "mode": "dropdown" if self._companion_options else "list"})
         voicemail = current.get("voicemail", {})
-        self._initial_mailbox = dict(voicemail)
+        self._initial_mailbox = _mailbox_snapshot(current)
         fields[vol.Optional("voicemail_enabled", default=bool(voicemail.get("enabled")))] = BooleanSelector()
         fields[vol.Optional(CONF_VOICEMAIL_TRANSCRIPTION_ENABLED, default=bool(
             voicemail.get("transcription_enabled")
@@ -721,7 +727,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                                         errors={"base": "phone_forward_loop" if str(error) == 'phone_forward_loop' else "phone_alias_conflict"})
         current = None
         if self._reconfigure:
-            if row.data.get("voicemail", {}) != prior.get("voicemail", {}):
+            if _mailbox_snapshot(row.data) != _mailbox_snapshot(prior):
                 return self.async_abort(reason="account_changed")
             if remove_mailbox and self._current_data().get("voicemail", {}).get("enabled"):
                 from ..runtime.entry import require_runtime_data
@@ -889,7 +895,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             return self.async_abort(reason="account_changed")
         if user_input is not None:
             if (self._reconfigure and self._initial_mailbox is not None
-                    and self._initial_mailbox != self._current_data().get("voicemail", {})):
+                    and self._initial_mailbox != _mailbox_snapshot(self._current_data())):
                 return self.async_abort(reason="account_changed")
             data, errors = self._normalized_common(
                 user_input, kind=EndpointKind.SIP_ACCOUNT
