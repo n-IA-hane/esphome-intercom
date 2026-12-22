@@ -130,7 +130,9 @@ protocol and hardware evidence has the scope stated in each document.
 
 ## Release notes
 
-Read the [2026.12.2 release notes](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.2) for the latest changes. The table below keeps the earlier versions and their test results.
+Try the [2027.1 development preview](WHATS_NEW_2027_1_0_DEV.md) for linked contacts, mobile forwarding, direct dial blocks, team mailboxes and telephone assistants.
+
+Read the [2026.12.2 release notes](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.2) for the latest stable changes. The table below keeps the earlier versions and their test results.
 
 | Release | Notes |
 | --- | --- |

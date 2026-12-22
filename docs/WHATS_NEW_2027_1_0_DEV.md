@@ -1,0 +1,134 @@
+# VoIP Stack 2027.1.0-dev
+
+## Two extensions and one mobile
+
+Alex answers **Office (201)** by day and **Home (302)** in the evening.
+The mobile number changes. I want to edit it once and know exactly which
+calls will follow it.
+
+Open **Contacts** as an administrator. Add Alex or edit an existing manual
+contact. Choose **Link an existing account** for Office and Home. Each
+account keeps its own phones, password, voicemail and incoming call rules.
+
+Starting from scratch? Choose **Create a SIP account**, enter an unused
+extension and select **Continue**. The account editor suggests a username
+and generates a password. You can change both before saving. For someone
+who only needs an address book entry, choose **Contact only**.
+
+<img src="images/contacts-new-account.png" width="390" alt="Creating Office extension 201 from Alex's new contact">
+
+### Forward a missed call
+
+1. Under **Numbers**, enter the number and choose **Mobile**. Keep
+   **Private number** checked to leave it out of directories and exports.
+   VoIP Stack can still recognize Alex on incoming calls.
+2. Select **Save and configure** beside Office. Open **Incoming calls**.
+   Choose Alex's **Mobile** under **If unavailable**. When the desk phone is
+   offline, the caller goes straight to the mobile.
+3. To try the desk first when it is online, set **If unanswered** to the
+   same mobile. Turn off **Use system ringing time** and enter **20** seconds.
+   Leave **Always** and **If busy** at **No rule** for this example.
+
+<img src="images/phone-mobile-routing.png" width="390" alt="Office sends unavailable and unanswered calls to the mobile with a 20 second ringing time">
+
+Back in Contacts, the count beneath **Private number** tells you that two
+rules use this number. Edit the existing number to keep those rules. Home
+can have a different schedule or send missed calls to its own voicemail.
+
+<img src="images/contacts-linked-accounts.png" width="390" alt="One private mobile number with two forwarding rules and two linked accounts">
+
+Mobile forwarding uses an authorized outgoing line and may incur charges.
+If the carrier's voicemail answers, the call stays there. Personal
+forwarding applies to direct calls. Groups and queues choose their own
+destinations when nobody answers.
+
+When a provider repeats an incoming number as the caller name, it can
+format one with the country code and the other without it. VoIP Stack now
+checks the contact using the configured home region. You can see Alex's
+name and still call the original number back. Anonymous calls stay anonymous.
+
+[Manage contacts](CONTACT_SOURCES.md) · [Set forwarding rules](PHONE_ROUTING.md)
+
+## One rule for a hundred incoming numbers
+
+Suppose your provider sends numbers from `00990000` to `00990099`.
+You want the last two digits to choose an extension, except that
+`00990088` should always play your **Welcome** menu.
+
+Open the receiving SIP trunk's **Incoming calls** settings. Under
+**Direct dial number blocks**, select **Add**. Use public prefix
+`009900`, **2** variable digits and extension prefix `4`. Save the row.
+
+<img src="images/incoming-number-block.png" width="410" alt="Two public digits become the last two digits of an extension starting with 4">
+
+Under **Exact incoming numbers**, add `00990088` and select **Welcome**.
+Exact numbers take priority, even if extension 488 exists.
+
+<img src="images/incoming-number-exact.png" width="410" alt="An exact number selects the Welcome menu">
+
+Choose **Reception** for unassigned extensions, or leave the field empty
+to reject those calls. Turn on **Review number rules** and submit.
+
+<img src="images/incoming-number-rules.png" width="410" alt="Both rules and the destination for unassigned extensions on one SIP trunk">
+
+In the preview, **03** reaches Sales at **403** and **18** reaches Support
+at **418**. Nobody has to pick up a phone to check your arithmetic. Try a
+number with **Preview again**, then select **Save rules** and submit.
+
+<img src="images/incoming-number-preview.png" width="410" alt="The preview shows the exact exception and sample destinations before saving">
+
+These rules apply to the selected line after prefix replacement. The
+[incoming numbers guide](INBOUND_NUMBERS.md) explains how they interact
+with existing Home Assistant automations.
+
+## When the last operator goes home
+
+I like hold music. I draw the line at making someone listen until Monday.
+
+Create an enabled SIP account called **SalesMail**, give it extension
+**3000** and turn on **Voicemail**. Leave the phones unassigned. Choose a
+greeting and a PIN. You can repeat this for each team with its own extension.
+
+In the Sales queue, let callers join and set **Keep callers waiting** to
+**At least one online, unpaused operator**. Under **Fallback without operators**, choose
+the Sales mailbox. A busy operator can finish a call while the next caller
+waits. When the last operator signs out, the caller hears your greeting
+after the configured **Wait without operators** interval.
+
+- To leave a message immediately, dial `*603000`. To listen from another
+  extension, dial `*98` and enter the mailbox extension and PIN.
+- To receive the recording by email, configure an SMTP recipient in Home
+  Assistant and select it under **Email voicemail to** on the account.
+  Enable **Transcribe new messages** to include the saved text. If speech
+  recognition fails, the email can still carry the audio.
+- Add a backup team after a delay, announce the caller's position, or
+  offer a key to leave the queue. Operators can hear a confirmation when
+  they sign in, sign out, pause or resume.
+
+[Configure queues](GROUPS_AND_QUEUES.md) · [Set up a department mailbox](VOICEMAIL.md)
+
+## A receptionist and a second assistant for you
+
+Give each assistant its own extension and Home Assistant voice pipeline.
+Two people can hold separate conversations at once, subject to your call
+limits and the capacity of your speech providers.
+
+Start with two internal calls. Choose **Add telephone assistant** in VoIP
+Stack and leave **Allow external calls** off. For the receptionist, use a
+dedicated native OpenAI Conversation or Ollama agent with only the
+**VoIP Stack telephone only** API. Choose which transfers it may make.
+Try an internal extension without diversions first. A queue whose fallback
+opens an automation will be refused by this restricted assistant.
+
+The internal assistant can keep the tools you assigned to it in Home
+Assistant. Follow the [two-assistant setup](ASSIST_INTENTS.md) to test
+both roles and their permissions.
+
+## Additional desk phone profiles
+
+A separate integration can now add models to the existing provisioning
+editor. The built-in catalog remains available. A profile describes what
+to send to a phone. Check that the exact model and firmware apply it before
+setting up the rest of the desks.
+
+[Phone provisioning](PHONE_PROVISIONING.md)

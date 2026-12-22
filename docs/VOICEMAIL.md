@@ -20,7 +20,7 @@ messages, greeting, unread count and delivery settings.
 | Reach the mailbox by dialing just `3000` | On SalesMail set **Incoming calls > Always** to **Voicemail** |
 | Listen from a different registered extension | Dial `*98`, enter the mailbox extension and its PIN |
 
-Use the direct deposit address under **No agents** on a queue. Only callers
+Use the direct deposit address under **Fallback without operators** on a queue. Only callers
 leaving for that reason go there. The queue's members keep their personal
 settings. For a live menu, select **Send call to voicemail** and choose the
 account under **Destination mailbox**. This passes the existing call to the
