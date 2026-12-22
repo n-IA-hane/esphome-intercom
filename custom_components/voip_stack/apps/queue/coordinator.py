@@ -22,7 +22,7 @@ from uuid import uuid4
 
 from ...core.clock import Timer
 from ...core.transactions import after_commit, current_journal, on_rollback
-from .policy import QueuePolicy
+from .policy import QUEUE_EXCLUSIONS, QueuePolicy
 
 AGENT_STATES = frozenset({"available", "paused", "logged_out"})
 
@@ -50,6 +50,7 @@ class QueueEndpoint:
     online: bool
     dnd: bool
     active_call_id: str
+    ringing: bool = False
 
 
 class QueueEventKind(StrEnum):
@@ -145,7 +146,9 @@ class QueueAdmissionRefused(ValueError):
     """Capacity or policy refused this admission with its exact fallback."""
 
     def __init__(self, rejection: QueueExit) -> None:
-        super().__init__("The queue is disabled" if rejection.cause == "queue_disabled" else "The queue is full")
+        super().__init__({"queue_disabled": "The queue is disabled",
+                          "queue_join_empty": "The queue has no matching operators"}.get(
+                              rejection.cause, "The queue is full"))
         self.rejection = rejection
 
 
@@ -169,6 +172,9 @@ class QueueTicket:
     adopted_agent: str = ""
     forward_destination: str = ""
     exit: QueueExit | None = None
+    source_endpoint_id: str = ""
+    previous_queues: frozenset[str] = frozenset()
+    open_level: int = 0
 
     def continue_to(self, destination: str) -> None:
         self.forward_destination = destination
@@ -224,6 +230,8 @@ class QueueCoordinator:
             raise ValueError("Unknown queue; declare it on at least one phone first")
         if any(member not in queue.members for member in policy.agent_order):
             raise ValueError("Agent order must contain only configured queue members")
+        if any(row.phone not in queue.members for row in policy.agent_levels):
+            raise ValueError("Levels must contain only configured queue members")
         ordered = tuple(dict.fromkeys((*policy.agent_order, *queue.members)))
         return replace(queue, members=ordered), replace(policy, agent_order=ordered)
 
@@ -285,12 +293,44 @@ class QueueCoordinator:
         Busy, DND, reserved and wrap-up agents still count as online. Only
         operator availability and transport presence govern no-agent waiting.
         """
+        return self.has_matching_agents(ref, "online", (), exclude_endpoint_id=exclude_endpoint_id)
+
+    def has_matching_agents(self, ref: str, mode: str, exclusions: tuple[str, ...], *,
+                            exclude_endpoint_id: str = "", ticket: QueueTicket | None = None) -> bool:
+        """Evaluate presence independently of who can receive this particular offer."""
         queue = self.resolve(ref)
         if queue is None:
             return False
+        if mode == "always":
+            return True
+        ignored = {"logged_in": (), "online": ("paused", "offline"),
+                   "ready": QUEUE_EXCLUSIONS}.get(mode, exclusions)
+        now = self.clock()
         states = self.agent_states.get(queue.queue_id, {})
-        return any(member != exclude_endpoint_id and states.get(member) == "available"
-            and (endpoint := self._ports.endpoint(member)) is not None and endpoint.online for member in queue.members)
+        for member in queue.members:
+            state = states.get(member, "logged_out")
+            if member == exclude_endpoint_id or state == "logged_out":
+                continue
+            if state == "paused" and "paused" in ignored:
+                continue
+            endpoint = self._ports.endpoint(member)
+            if endpoint is None or ("offline" in ignored and not endpoint.online):
+                continue
+            if "dnd" in ignored and endpoint.dnd:
+                continue
+            if "wrap_up" in ignored and self.wrap_until.get(member, 0) > now:
+                continue
+            reserved = self.reservations.get(member)
+            if reserved is not None and reserved is not ticket and "reserved" in ignored:
+                continue
+            # A waiting caller must not fail the test by ringing its own agent.
+            if endpoint.active_call_id and (ticket is None or endpoint.active_call_id != ticket.call_id):
+                ringing = endpoint.ringing or (reserved is not None and
+                    any(agent == member for agent, _ in reserved.offers.values()))
+                if ("ringing" if ringing else "busy") in ignored:
+                    continue
+            return True
+        return False
 
     def eligible(self, ref: str, *, call_id: str = "") -> tuple[str, ...]:
         """Return agents free of presence, intent, reservation, DND and wrap-up exclusions."""
@@ -307,7 +347,8 @@ class QueueCoordinator:
             and not endpoint.dnd
             and not endpoint.active_call_id)
 
-    def admission_rejection(self, ref: str, *, retained_queue: str = "") -> QueueExit | None:
+    def admission_rejection(self, ref: str, *, retained_queue: str = "",
+                            source_endpoint_id: str = "") -> QueueExit | None:
         """Return the same admission policy before routing and at commit."""
         queue = self.resolve(ref)
         if queue is None:
@@ -321,15 +362,26 @@ class QueueCoordinator:
         held = sum(ticket.queue_id == queue.queue_id for ticket in self.staged_admissions.values())
         if len(pending) + held >= policy.max_waiting:
             return QueueExit("queue_full", "rejected", policy.fallback_for("queue_full"))
+        if not policy.join_wait and not self.has_matching_agents(
+                ref, policy.join_when, policy.join_exclude, exclude_endpoint_id=source_endpoint_id):
+            return QueueExit("queue_join_empty", "rejected", policy.fallback_for("queue_join_empty"))
         return None
 
-    def enqueue(self, ref: str, call_id: str, generation: int, *, replacing: QueueTicket | None = None) -> QueueTicket:
+    def enqueue(self, ref: str, call_id: str, generation: int, *, replacing: QueueTicket | None = None,
+                source_endpoint_id: str = "") -> QueueTicket:
         """Admit one bounded waiting ticket or stage an exact queue-to-queue transfer."""
         queue = self.resolve(ref)
         if queue is None:
             raise ValueError("Unknown queue")
         policy = self.policy(ref)
-        if rejection := self.admission_rejection(ref):
+        visited: frozenset[str] = frozenset()
+        if replacing is not None:
+            source_endpoint_id = replacing.source_endpoint_id
+            if replacing.exit is not None:
+                visited = replacing.previous_queues | {replacing.queue_id}
+                if queue.queue_id in visited:
+                    raise ValueError("A queue fallback cannot return to a previous queue")
+        if rejection := self.admission_rejection(ref, source_endpoint_id=source_endpoint_id):
             raise QueueAdmissionRefused(rejection)
         existing = [ticket for rows in self.waiting.values() for ticket in rows if ticket.call_id == call_id]
         if replacing is not None and (replacing.closed or replacing not in existing
@@ -340,7 +392,8 @@ class QueueCoordinator:
                 ticket.call_id == call_id for ticket in self.staged_admissions.values()):
             raise ValueError("The call already has a queue ticket")
         now = self.clock()
-        ticket = QueueTicket(queue.queue_id, call_id, generation, now, now + policy.max_wait if policy.max_wait else None, policy=policy)
+        ticket = QueueTicket(queue.queue_id, call_id, generation, now, now + policy.max_wait if policy.max_wait else None,
+                             policy=policy, source_endpoint_id=source_endpoint_id, previous_queues=visited)
         if replacing is not None:
             ticket.admitted = False
             self.staged_admissions[ticket.entry_id] = ticket
@@ -466,6 +519,31 @@ class QueueCoordinator:
             self.staged_admissions.pop(prepared.entry_id)
             prepared.closed = True
 
+    def _level_window(self, ticket: QueueTicket, members: tuple[str, ...]) -> tuple[dict[str, int], float | None]:
+        """Return the cumulative level and next opening on the admission clock."""
+        policy = self.policy(ticket.queue_id)
+        if not policy.agent_levels or not (policy.escalate_after or policy.skip_empty_levels):
+            return {}, None
+        configured = {row.phone: row.level for row in policy.agent_levels}
+        levels = {member: configured.get(member, 1) for member in members}
+        order = sorted(set(levels.values()))
+        if not order:
+            return {}, None
+        delay = policy.escalate_after
+        elapsed = max(0.0, self.clock() - ticket.enqueued)
+        index = min(int(elapsed / delay), len(order) - 1) if delay else 0
+        index = max(index, sum(level <= ticket.open_level for level in order) - 1)
+        ticket.open_level = order[index]
+        deadline = (ticket.enqueued + delay * (index + 1)
+                    if delay and index + 1 < len(order) else None)
+        return levels, deadline
+
+    def next_escalation(self, ticket: QueueTicket) -> float | None:
+        queue = self.resolve(ticket.queue_id)
+        if queue is None or not self.policy(ticket.queue_id).agent_levels:
+            return None
+        return self._level_window(ticket, queue.members)[1]
+
     def claim_turn(self, ticket: QueueTicket) -> tuple[str, ...]:
         """The FIFO head atomically reserves agents across all queues."""
         pending = self.waiting.get(ticket.queue_id, ())
@@ -478,7 +556,12 @@ class QueueCoordinator:
         members = self.eligible(ticket.queue_id, call_id=ticket.call_id)
         policy = self.policy(ticket.queue_id)
         order = tuple(dict.fromkeys((*policy.agent_order, *definition.members)))
-        members = tuple(member for member in order if member in members)
+        members = tuple(member for member in order if member in members and member != ticket.source_endpoint_id)
+        levels, _ = self._level_window(ticket, definition.members)
+        if levels and members:
+            if policy.skip_empty_levels:
+                ticket.open_level = max(ticket.open_level, min(levels[member] for member in members))
+            members = tuple(member for member in members if levels[member] <= ticket.open_level)
         if policy.strategy != "ring_all" and members:
             untried = tuple(member for member in members if member not in ticket.tried)
             if not untried:

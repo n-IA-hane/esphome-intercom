@@ -54,8 +54,16 @@ async def async_configure_queue(call: ServiceCall):
         changes = {key: value for key, value in call.data.items() if key != "queue"}
         if isinstance(changes.get("hold_media"), dict):
             changes["hold_media"] = changes["hold_media"]["media_content_id"]
+        if "announcements" in changes:
+            from ..configuration.queue_config import stored_prompts
+
+            changes["announcements"] = stored_prompts(changes["announcements"])
+        if "agent_levels" in changes:
+            changes["agent_levels"] = [
+                {"phone": resolve_phone(call.hass, row["phone"]).endpoint_id, "level": row["level"]}
+                for row in changes["agent_levels"]]
         manager.configure(queue_ref, changes)
-    except (ValueError, TypeError) as error:
+    except (ValueError, TypeError, KeyError) as error:
         raise ServiceValidationError(str(error)) from error
 
 

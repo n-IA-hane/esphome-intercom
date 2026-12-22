@@ -476,3 +476,99 @@ def test_transfer_to_unlimited_queue_preserves_absent_deadline(manager):
     assert manager.claim_turn(prepared) == ("sip:2",)
     manager.finish(prepared)
     assert not manager.waiting and not manager.reservations
+
+
+def test_queue_admission_uses_the_caller_and_inherits_the_empty_destination(manager):
+    manager.configure("1002", {"join_when": "logged_in", "fallback_no_agents": "Closed"})
+    manager.set_agent_state("1002", "sip:2", "logged_out")
+    assert manager.admission_rejection("1002") is None
+    blocked = manager.admission_rejection("1002", source_endpoint_id="sip:1")
+    assert (blocked.cause, blocked.destination) == ("queue_join_empty", "Closed")
+    with pytest.raises(queue_policy.QueueAdmissionRefused):
+        manager.enqueue("1002", "caller", 1, source_endpoint_id="sip:1")
+    assert not manager.waiting and not manager.reservations
+    manager.configure("1002", {"fallback_join_empty": "After hours"})
+    assert manager.admission_rejection("1002", source_endpoint_id="sip:1").destination == "After hours"
+    manager.configure("1002", {"join_wait": 2})
+    ticket = manager.enqueue("1002", "caller", 1, source_endpoint_id="sip:1")
+    assert not manager.claim_turn(ticket)
+    manager.set_agent_state("1002", "sip:2", "available")
+    assert manager.claim_turn(ticket) == ("sip:2",)
+    manager.finish(ticket)
+
+
+@pytest.mark.parametrize("reason", ["paused", "offline", "busy", "ringing", "dnd", "reserved", "wrap_up"])
+def test_custom_queue_presence_distinguishes_eligibility_and_login(manager, monkeypatch, reason):
+    manager.set_agent_state("1002", "sip:1", "logged_out")
+    second = "sip:2"
+    other = None
+    if reason == "paused":
+        manager.set_agent_state("1002", second, "paused")
+    elif reason == "offline":
+        manager.endpoints.update(second, availability=phones.EndpointAvailability.OFFLINE)
+    elif reason == "busy":
+        manager.endpoints.claim_call(second, "elsewhere")
+    elif reason == "ringing":
+        monkeypatch.setattr(manager._ports, "endpoint", lambda _: queue_policy.QueueEndpoint(True, False, "elsewhere", True))
+    elif reason == "dnd":
+        manager.endpoints.update(second, dnd=True)
+    elif reason == "reserved":
+        other = manager.enqueue("Support", "elsewhere", 1)
+        assert manager.claim_turn(other) == (second,)
+    elif reason == "wrap_up":
+        manager.start_wrap_up("Support", second, duration=5)
+    assert manager.has_matching_agents("1002", "always", ())
+    assert manager.has_matching_agents("1002", "logged_in", ())
+    assert manager.has_matching_agents("1002", "online", ()) == (reason not in {"paused", "offline"})
+    assert not manager.has_matching_agents("1002", "ready", ())
+    assert not manager.has_matching_agents("1002", "custom", (reason,))
+    assert manager.has_matching_agents("1002", "custom", tuple(
+        item for item in queue_policy.QUEUE_EXCLUSIONS if item != reason))
+    if other is not None:
+        manager.finish(other)
+
+
+def test_timed_queue_levels_expand_with_fifo_and_shared_reservations(manager):
+    manager.configure("1002", {"agent_levels": [{"phone": "sip:2", "level": 2}], "escalate_after": 3})
+    first = manager.enqueue("1002", "first", 1)
+    second = manager.enqueue("1002", "second", 1)
+    other = manager.enqueue("Support", "other", 1)
+    assert manager.claim_turn(first) == ("sip:1",)
+    assert manager.next_escalation(first) == 103
+    assert manager.claim_turn(other) == ("sip:2",)
+    assert not manager.claim_turn(second)
+    manager.test_clock[0] += 3
+    manager.release_attempt(first)
+    assert manager.claim_turn(first) == ("sip:1",)
+    manager.finish(other)
+    manager.release_attempt(first)
+    assert manager.next_escalation(first) is None
+    assert manager.claim_turn(first) == ("sip:1", "sip:2")
+    manager.finish(first)
+    manager.finish(second)
+    assert not manager.reservations and not manager.waiting
+
+
+def test_skip_empty_levels_never_claims_an_unavailable_first_agent(manager):
+    manager.set_agent_state("1002", "sip:1", "paused")
+    manager.configure("1002", {"agent_levels": [{"phone": "sip:2", "level": 2}],
+                              "escalate_after": 60, "skip_empty_levels": True})
+    ticket = manager.enqueue("1002", "first", 1)
+    assert manager.claim_turn(ticket) == ("sip:2",)
+    assert manager.next_escalation(ticket) is None
+    manager.finish(ticket)
+
+
+@pytest.mark.parametrize("changes", [
+    {"agent_levels": [{"phone": "absent", "level": 2}]},
+    {"agent_levels": [{"phone": "sip:1", "level": 0}]},
+    {"join_when": "none"}, {"stay_exclude": ["unknown"]}, {"exit_key": "45"},
+    {"announcements": [{"event": "welcome", "message": "No provider"}]},
+    {"announcements": [{"event": "welcome", "media": "start"}, {"event": "welcome", "media": "other"}]},
+    {"join_wait": -1}, {"announcement_interval": 0}, {"escalate_after": -1},
+])
+def test_invalid_queue_options_preserve_existing_policy(manager, changes):
+    previous = manager.policy("1002")
+    with pytest.raises(ValueError):
+        manager.configure("1002", changes)
+    assert manager.policy("1002") == previous

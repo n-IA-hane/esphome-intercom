@@ -26,3 +26,29 @@ def initial_queue_policy(data=None) -> dict:
         result.setdefault(key, value)
     QueuePolicy.from_data(result)
     return result
+
+
+def stored_prompts(rows):
+    """Keep the media source ID, never the temporary UI metadata or a resolved URL."""
+    if not isinstance(rows, (list, tuple)):
+        raise ValueError("Choose queue announcements")
+    result = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise ValueError("Choose a queue announcement")
+        item = dict(row)
+        if isinstance(media := item.get("media"), Mapping):
+            item["media"] = media["media_content_id"]
+        result.append(item)
+    return result
+
+
+def prompt_rows(rows):
+    """Reconstruct native media selectors when editing a saved policy."""
+    result = []
+    for row in rows:
+        value = {key: item for key, item in row.items() if item}
+        if isinstance(value.get("media"), str):
+            value["media"] = {"media_content_id": value["media"], "media_content_type": "music"}
+        result.append(value)
+    return result

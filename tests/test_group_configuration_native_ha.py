@@ -540,3 +540,64 @@ async def test_two_way_paging_form_persists_and_can_disable_mode(phone_lab):
     assert result["type"] == "abort", result.get("errors")
     assert row.data["two_way"] is False
     assert row.data["members"] == ["First", "Second"]
+
+
+async def test_queue_presence_levels_and_prompts_survive_native_editor_and_service(phone_lab):
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
+    from custom_components.voip_stack.ha.services.queue import async_configure_queue
+    from custom_components.voip_stack.ha.services.services import async_register_services
+
+    lab = phone_lab
+    prepare_flows(lab)
+    _, office = add_account(lab, "Office")
+    _, backup = add_account(lab, "Backup")
+    lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data, "group_membership_version": 1})
+    flows = lab.hass.config_entries.subentries
+    flow = await flows.async_init((lab.entry.entry_id, "group"), context={"source": "user"})
+    form = await flows.async_configure(flow["flow_id"], {"kind": "queue"})
+    recording = {"media_content_type": "audio/wav", "media_content_id": "media-source://media_source/local/start.wav"}
+    saved = await flows.async_configure(form["flow_id"], {
+        "name": "Reception", "members": [{"device": office.id}, {"device": backup.id, "level": 2}],
+        "settings": {"extension": "1002"},
+        "capacity": {"join_when": "logged_in", "stay_when": "custom", "stay_exclude": ["dnd", "offline"],
+                     "join_wait": 4},
+        "ringing": {"no_agent_wait": 2, "escalate_after": 15, "skip_empty_levels": True},
+        "fallbacks": {"fallback_join_empty": "After hours", "exit_key": "9", "fallback_key": "Callback"},
+        "hold_audio": {"announcement_tts": "tts.test", "announcement_interval": 20,
+                       "announcements": [{"event": "welcome", "media": recording},
+                                         {"event": "position", "message": "Position {position}"}]},
+    })
+    assert saved["type"] == "create_entry", saved
+    queue, = [row for row in lab.entry.subentries.values() if row.subentry_type == "group"]
+    assert queue.data["members"] == ["Office", "Backup"]
+    assert queue.data["policy"]["agent_levels"] == [{"phone": "Backup", "level": 2}]
+    assert queue.data["policy"]["announcements"][0]["media"] == recording["media_content_id"]
+    manager = QueueManager(lab.hass, lab.entry)
+    lab.runtime.queues = manager
+    manager.refresh()
+    policy = manager.policy("Reception")
+    assert policy.join_when == "logged_in" and policy.join_wait == 4
+    assert policy.stay_when == "custom" and policy.stay_exclude == ("dnd", "offline")
+    assert policy.skip_empty_levels and policy.escalate_after == 15
+    assert policy.exit_key == "9" and policy.fallback_key == "Callback"
+    await async_register_services(lab.hass, {"configure_queue": async_configure_queue})
+    await lab.hass.services.async_call("voip_stack", "configure_queue", {
+        "queue": "Reception", "stay_when": "ready", "agent_levels": [{"phone": office.id, "level": 3}],
+        "announcements": [{"event": "periodic", "media": recording}],
+    }, blocking=True)
+    manager.refresh()
+    updated = manager.policy("Reception")
+    assert updated.join_when == policy.join_when and updated.stay_when == "ready"
+    assert updated.agent_levels[0].phone == "Office" and updated.agent_levels[0].level == 3
+    assert updated.prompt("periodic").media == recording["media_content_id"]
+    form = await flows.async_init((lab.entry.entry_id, "group"),
+        context={"source": "reconfigure", "subentry_id": queue.subentry_id})
+    defaults = form["data_schema"]({})
+    assert defaults["members"] == [{"device": office.id, "level": 3}, {"device": backup.id}]
+    assert defaults["announcements"][0]["media"]["media_content_id"] == recording["media_content_id"]
+    assert defaults["stay_when"] == "ready" and defaults["join_wait"] == 4
+    result = await flows.async_configure(form["flow_id"], defaults)
+    assert result["type"] == "abort" and result["reason"] == "reconfigure_successful"
+    manager.refresh()
+    assert manager.policy("Reception") == updated
+    await manager.close()

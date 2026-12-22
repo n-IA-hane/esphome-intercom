@@ -106,7 +106,8 @@ class QueueManager(EntryQueue):
                 data["members"] = list(queue.members)
             if "enabled" in changes:
                 data["enabled"] = updated.enabled
-            policy_fields = {key: getattr(updated, key) for key in changes if key not in {"agent_order", "enabled"}}
+            settings = asdict(updated)
+            policy_fields = {key: settings[key] for key in changes if key not in {"agent_order", "enabled"}}
             if policy_fields:
                 data["policy"] = {**data["policy"], **policy_fields}
             self.hass.config_entries.async_update_subentry(self.entry, item, data=data)

@@ -9,7 +9,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigSubentryFlow
 from homeassistant.data_entry_flow import Required as visible_required
 from homeassistant.helpers.selector import (
-    BooleanSelector, MediaSelector, NumberSelector, ObjectSelector, SelectSelector, TextSelector,
+    BooleanSelector, EntitySelector, MediaSelector, NumberSelector, ObjectSelector, SelectSelector, TextSelector,
 )
 
 from .device_selection import selection_device_picker, selection_device_refs
@@ -17,17 +17,19 @@ from .group_config import (
     INITIAL_RING_STEP_TIMEOUT, group_members, normalize_group_data, validate_group_namespace,
 )
 from .group_memberships import iter_phone_memberships
-from .form_fields import SectionedSchema
-from ...apps.queue.policy import QUEUE_DURATION_LIMITS
+from .form_fields import SectionedSchema, flatten_form_sections
+from .queue_config import prompt_rows, stored_prompts
+from ...apps.queue.policy import QUEUE_CRITERIA, QUEUE_DURATION_LIMITS, QUEUE_EXCLUSIONS, QUEUE_PROMPTS
 
 GROUP_FORM_SECTIONS = {
     "settings": {"extension", "keep_empty"},
     "ringing": {"strategy", "inherit_ringing_timeout", "overall_timeout", "ring_timeout", "step_timeout",
-                "retry_delay", "no_agent_wait", "wrap_up", "auto_pause_after"},
-    "capacity": {"max_waiting", "max_wait"},
+                "retry_delay", "no_agent_wait", "wrap_up", "auto_pause_after", "escalate_after", "skip_empty_levels"},
+    "capacity": {"max_waiting", "max_wait", "join_when", "stay_when", "join_wait", "join_exclude", "stay_exclude"},
     "fallbacks": {"fallback", "fallback_full", "fallback_timeout", "fallback_no_agents",
-                  "fallback_disabled", "fallback_removed"},
-    "hold_audio": {"hold_media", "clear_hold_media"},
+                  "fallback_disabled", "fallback_removed", "fallback_join_empty", "exit_key", "fallback_key"},
+    "hold_audio": {"hold_media", "clear_hold_media", "announcement_tts", "announcement_language",
+                   "announcements", "announcement_interval"},
 }
 
 
@@ -52,10 +54,11 @@ def destination_options(hass, entry):
     return [{"value": value, "label": label} for value, label in options.items()]
 
 
-def member_rows(members, device_refs):
+def member_rows(members, device_refs, agent_levels=()):
     devices = {identity: device for device, identity in device_refs.items()}
-    return [{"device": devices[identity]} if identity in devices else {"destination": identity}
-            for identity in members]
+    levels = {item["phone"]: item["level"] for item in agent_levels}
+    return [{**({"device": devices[identity]} if identity in devices else {"destination": identity}),
+             **({"level": levels[identity]} if identity in levels else {})} for identity in members]
 
 
 def ordered_members_selector(hass, device_refs, options, *, allow_destinations, previous=()):
@@ -76,6 +79,8 @@ def ordered_members_selector(hass, device_refs, options, *, allow_destinations, 
     if allow_destinations or choices:
         fields["destination"] = {"selector": SelectSelector({"options": choices, "custom_value": allow_destinations,
                                                               "mode": "dropdown"})}
+    if not allow_destinations and fields:
+        fields["level"] = {"selector": NumberSelector({"min": 1, "max": 16, "step": 1, "mode": "box"})}
     return ObjectSelector({"multiple": True, "read_only": not fields,
                            "translation_key": "group_members", "fields": fields})
 
@@ -142,19 +147,33 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
         values = {**previous.get("policy", {}), **previous}
         errors = {}
         if user_input is not None:
-            values.update(user_input)
             try:
-                selected = selected_members(self.hass, entry, user_input.get("members", member_rows(members, device_refs)),
+                # The native flow may submit the sections intact. Resolve them
+                # before merging saved defaults, including repeatable prompts.
+                user_input = flatten_form_sections(user_input, GROUP_FORM_SECTIONS)
+                values.update(user_input)
+                rows = user_input.get("members", member_rows(members, device_refs, values.get("agent_levels", ())))
+                selected = selected_members(self.hass, entry, rows,
                     device_refs, allow_destinations=self._kind != "queue", previous=members)
                 policy_fields = (("max_waiting", "max_wait", "ring_timeout", "no_agent_wait", "retry_delay", "wrap_up",
                     "fallback", "strategy", "auto_pause_after", "fallback_full", "fallback_timeout", "fallback_no_agents",
-                    "fallback_disabled", "fallback_removed") if self._kind == "queue" else
+                    "fallback_disabled", "fallback_removed", "join_when", "stay_when", "join_wait", "join_exclude",
+                    "stay_exclude", "fallback_join_empty", "fallback_key", "exit_key", "escalate_after", "skip_empty_levels",
+                    "announcement_tts", "announcement_language", "announcement_interval") if self._kind == "queue" else
                     ("strategy", "overall_timeout", "step_timeout") if self._kind == "ring" else ())
                 policy = {**previous.get("policy", {}), **{key: values[key] for key in policy_fields if key in values}}
                 timeout_key = "ring_timeout" if self._kind == "queue" else "overall_timeout"
                 if self._kind != "conference" and user_input.get("inherit_ringing_timeout") is True:
                     policy[timeout_key] = None
                 if self._kind == "queue":
+                    previous_levels = {row["phone"]: row["level"] for row in policy.get("agent_levels", ())}
+                    policy["agent_levels"] = [
+                        {"phone": member, "level": row.get("level", previous_levels.get(member, 1))}
+                        for member, row in zip(selected, rows, strict=True)
+                        if row.get("level", previous_levels.get(member, 1)) != 1
+                    ]
+                    if "announcements" in user_input:
+                        policy["announcements"] = stored_prompts(user_input["announcements"])
                     for integer in ("max_waiting", "auto_pause_after"):
                         if integer in policy:
                             if float(policy[integer]) != int(policy[integer]):
@@ -181,7 +200,7 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
             vol.Required("name", default=values.get("name", "")): TextSelector(),
             vol.Optional("extension", default=values.get("extension", "")): TextSelector(),
             vol.Required("members", default=values.get("members") if user_input is not None and "members" in user_input
-                         else member_rows(members, device_refs)): ordered_members_selector(self.hass, device_refs, options,
+                         else member_rows(members, device_refs, values.get("agent_levels", ()))): ordered_members_selector(self.hass, device_refs, options,
                              allow_destinations=self._kind != "queue", previous=members),
             vol.Required("keep_empty", default=values.get("origin") != "auto"): BooleanSelector(),
         }
@@ -201,8 +220,17 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
             fields[vol.Optional("fallback", default=values.get("fallback", ""))] = SelectSelector({
                 "options": options, "custom_value": True, "mode": "dropdown"})
         elif self._kind == "queue":
+            for key, initial in (("join_when", "always"), ("stay_when", "online")):
+                fields[vol.Optional(key, default=values.get(key, initial))] = SelectSelector({
+                    "options": list(QUEUE_CRITERIA), "translation_key": "queue_criteria", "mode": "dropdown"})
+            for key in ("join_exclude", "stay_exclude"):
+                fields[vol.Optional(key, default=list(values.get(key, ("paused", "offline"))))] = SelectSelector({
+                    "options": list(QUEUE_EXCLUSIONS), "translation_key": "queue_exclusions", "multiple": True,
+                    "mode": "dropdown"})
             for key, default, minimum, maximum in (
                 ("max_waiting", 10, 1, 64), ("max_wait", 60, *QUEUE_DURATION_LIMITS["max_wait"]),
+                ("join_wait", 0, 0, 120), ("escalate_after", 0, 0, 3600),
+                ("announcement_interval", 30, 1, 3600),
                 ("no_agent_wait", 1, 0, 120), ("retry_delay", 1, 0.1, 120), ("wrap_up", 0, 0, 3600)):
                 config = {"min": minimum, "max": maximum, "mode": "box", "step": 1 if key == "max_waiting" else 0.1}
                 if key != "max_waiting":
@@ -212,13 +240,29 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
                 "options": ["ring_all", "round_robin", "longest_idle", "ordered"], "translation_key": "queue_strategy"})
             fields[vol.Optional("auto_pause_after", default=values.get("auto_pause_after", 0))] = NumberSelector({
                 "min": 0, "max": 100, "step": 1, "mode": "box"})
-            for key in ("fallback", "fallback_full", "fallback_timeout", "fallback_no_agents", "fallback_disabled", "fallback_removed"):
+            fields[vol.Optional("skip_empty_levels", default=values.get("skip_empty_levels", False))] = BooleanSelector()
+            fields[vol.Optional("exit_key", default=values.get("exit_key", ""))] = SelectSelector({
+                "options": ["", *"0123456789*#"], "mode": "dropdown"})
+            for key in ("fallback", "fallback_full", "fallback_timeout", "fallback_join_empty", "fallback_no_agents",
+                        "fallback_disabled", "fallback_removed", "fallback_key"):
                 fields[vol.Optional(key, default=values.get(key, ""))] = SelectSelector({
                     "options": options, "custom_value": True, "mode": "dropdown"})
             media_default = values["hold_media"] if isinstance(values.get("hold_media"), dict) else (
                 {"media_content_id": values["hold_media"], "media_content_type": "music"} if values.get("hold_media") else vol.UNDEFINED)
             fields[vol.Optional("hold_media", default=media_default)] = MediaSelector({"accept": ["audio/*"]})
             fields[vol.Optional("clear_hold_media", default=False)] = BooleanSelector()
+            fields[vol.Optional("announcement_tts", default=values.get("announcement_tts") or vol.UNDEFINED)] = EntitySelector(
+                {"domain": "tts"})
+            fields[vol.Optional("announcement_language", default=values.get("announcement_language", ""))] = TextSelector()
+            fields[vol.Optional("announcements", default=prompt_rows(values.get("announcements", ())))] = ObjectSelector({
+                "multiple": True, "translation_key": "queue_prompts",
+                "fields": {
+                    "event": {"required": True, "selector": SelectSelector({
+                        "options": list(QUEUE_PROMPTS), "translation_key": "queue_prompt_event", "mode": "dropdown"})},
+                    "message": {"selector": TextSelector({"multiline": True})},
+                    "media": {"selector": MediaSelector({"accept": ["audio/*"]})},
+                    "position": {"selector": NumberSelector({"min": 1, "max": 64, "step": 1, "mode": "box"})},
+                }})
         expanded_errors = ({**errors, **{name: errors["base"] for name in GROUP_FORM_SECTIONS}}
                            if "base" in errors else errors)
         return self.async_show_form(step_id="group", errors=errors, data_schema=SectionedSchema(

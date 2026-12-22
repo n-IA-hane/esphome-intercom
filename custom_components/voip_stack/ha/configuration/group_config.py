@@ -63,6 +63,7 @@ def normalize_group_data(data, *, identity="", legacy_policy=False):
         from dataclasses import asdict
         policy = initial_queue_policy(policy)
         policy = asdict(QueuePolicy.from_data({**policy, 'enabled': enabled, "agent_order": members}))
+        policy["agent_levels"] = [row for row in policy["agent_levels"] if row["phone"] in members]
         policy.pop("agent_order", None)
         policy.pop('enabled', None)
     elif kind == "ring":

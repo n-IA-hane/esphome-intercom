@@ -82,7 +82,8 @@ def bind_service_handlers(hass: HomeAssistant, handlers: ServiceHandlers) -> Act
 
             fields = {"destination", "fallback_destination", "return_destination", "forward_to", "busy_to",
                       "unavailable_to", "no_answer_to", "fallback", "fallback_full", "fallback_timeout",
-                      "fallback_no_agents", "fallback_disabled", "fallback_removed", "endpoint_id",
+                      "fallback_no_agents", "fallback_disabled", "fallback_removed", "fallback_key",
+                      "fallback_join_empty", "endpoint_id",
                       "source_endpoint_id", "dest_endpoint_id", "target_endpoint_id", "targets"}
             values = dict(call.data)
             identity_fields = {"endpoint_id", "source_endpoint_id", "dest_endpoint_id", "target_endpoint_id"}

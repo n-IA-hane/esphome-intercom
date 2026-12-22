@@ -44,9 +44,13 @@ class QueueHostPorts:
     def endpoint(self, endpoint_id: str) -> QueueEndpoint | None:
         """Project only the facts used by queue eligibility."""
         endpoint = self._endpoints.get(endpoint_id)
+        calls = self._entry.runtime_data.sip if self._hass is not None else None
+        active = (calls.get_session(endpoint.active_call_id)
+                  if endpoint is not None and endpoint.active_call_id and calls is not None else None)
         return (None if endpoint is None else QueueEndpoint(
             endpoint.availability is EndpointAvailability.AVAILABLE,
             endpoint.dnd, endpoint.active_call_id,
+            bool(active is not None and active.state in {"ringing", "remote_ringing", "calling", "answering"}),
         ))
 
     @staticmethod
