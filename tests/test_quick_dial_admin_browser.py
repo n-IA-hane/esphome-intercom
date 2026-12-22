@@ -20,13 +20,20 @@ def destination_panel(page):
     page.set_viewport_size({"width": 320, "height": 720})
     page.evaluate("""() => {
         window.mode = "quick";
+        window.viewers = [];
+        handlers.accounts = async () => ({accounts: [
+          {subentry_id: "one", name: "Ufficio", extension: "201", username: "desk", enabled: true, contact_id: "other"},
+          {subentry_id: "two", name: "Studio", extension: "202", username: "studio", enabled: true},
+        ]});
         handlers.list = async () => ({total: 2, items: [
             {...fixtures.desk, id: "office", subentry_id: "office-id", kind: "native",
              display_name: "Annunci ufficio", extension: "7998", directory_visibility: mode,
-             shared: mode !== "hidden"},
+             shared: mode !== "hidden" && !viewers.length, visible_to: viewers},
             {...fixtures.desk, source_id: "directory", subentry_id: "", kind: "service"}
         ]});
-        handlers.set_destination_visibility = async req => { window.mode = req.visibility; return {}; };
+        handlers.set_destination_visibility = async req => {
+          window.mode = req.visibility; window.viewers = req.visible_to; return {};
+        };
     }""")
     mount(page, "it")
     page.wait_for_function("panel.sourcesData && panel.items.length === 2")
@@ -39,40 +46,105 @@ def test_internal_destination_visibility_follows_the_server_in_all_languages():
     with sync_playwright() as runner:
         browser, page = open_panel(runner)
         row = destination_panel(page)
-        chooser = row.get_by_role("combobox")
-        for language, direct in (
-            ("en", "Direct dialing only"), ("fr-FR", "Composition directe uniquement"),
-            ("ar", "الاتصال المباشر فقط"), ("de-DE", "Nur Direktwahl"),
-            ("cs-CZ", "Jen přímá volba"), ("pt-BR", "Somente discagem direta"),
-            ("it-IT", "Solo composizione diretta"),
+        button = row.locator(".visibility-button")
+        dialog = page.get_by_role("dialog")
+        for language, limited in (
+            ("en", "Selected extensions only"), ("fr-FR", "Certains postes uniquement"),
+            ("ar", "أرقام داخلية محددة فقط"), ("de-DE", "Nur ausgewählte Nebenstellen"),
+            ("cs-CZ", "Pouze vybrané linky"), ("pt-BR", "Somente alguns ramais"),
+            ("it-IT", "Solo alcuni interni"),
         ):
             page.evaluate("language => panel.hass = {...panel.hass, language}", language)
-            expect(chooser).to_have_value("quick")
-            expect(chooser.locator('option[value="hidden"]')).to_have_text(direct)
             page.locator(".guide summary").click()
-            expect(page.locator(".guide")).to_contain_text(direct)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            button.click()
+            scope = dialog.get_by_role("combobox")
+            expect(scope).to_have_value("share")
+            expect(scope.locator('option[value="selected"]')).to_have_text(limited)
+            scope.select_option("selected")
+            expect(dialog.locator(".extension-picker select")).to_be_visible()
+            assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+            page.keyboard.press("Escape")
+        assert not calls(page, "set_destination_visibility")
         expect(row).to_contain_text("Numero del centralino")
         expect(row).to_contain_text("7998")
         expect(row.get_by_text("Visibile in rubrica", exact=True)).to_have_count(0)
         other = page.locator('li[data-id="desk"]')
-        expect(other.get_by_role("combobox")).to_have_count(0)
+        expect(other.locator(".visibility-button")).to_have_count(0)
         expect(other).to_contain_text("Visibile in rubrica")
-        expect(page.locator(".guide")).to_contain_text("La visibilità cambia per tutti")
-        assert chooser.locator("option").all_text_contents() == [
-            "Rubrica e destinazioni rapide", "Solo in rubrica", "Solo composizione diretta",
-        ]
+        expect(page.locator(".guide")).to_contain_text("digitando il numero o il nome")
+        expect(button).to_contain_text("Tutti")
         previous = "quick"
         for value in ("book", "hidden", "quick"):
-            chooser.select_option(value)
+            button.click()
+            scope = dialog.get_by_label("Chi può vederlo?")
+            assert scope.locator("option").all_text_contents() == ["Tutti", "Nessuno", "Solo alcuni interni"]
+            scope.select_option("hide" if value == "hidden" else "share")
+            quick = dialog.get_by_label("Mostra tra le destinazioni rapide")
+            if value == "hidden":
+                expect(quick).to_be_disabled()
+                expect(dialog).to_contain_text("digitando il numero o il nome")
+            else:
+                quick.set_checked(value == "quick")
+            dialog.get_by_role("button", name="Salva").click()
             page.wait_for_function("v => panel.items[0].directory_visibility === v", arg=value)
-            expect(chooser).to_have_value(value)
+            expect(button).to_contain_text({"quick":"Destinazione rapida","book":"Solo in rubrica",
+                                            "hidden":"Solo composizione diretta"}[value])
             assert calls(page, "set_destination_visibility")[-1] == {
                 "type": "voip_stack/contacts/set_destination_visibility", "subentry_id": "office-id",
-                "visibility": value, "previous": previous,
+                "visibility": value, "previous": previous, "visible_to": [], "previous_visible_to": [],
             }
             previous = value
         assert not calls(page, "set_share") and not calls(page, "set_presentation")
+        browser.close()
+
+
+def test_destination_picker_keeps_restrictions_until_explicit_save():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        row = destination_panel(page)
+        dialog = page.get_by_role("dialog")
+        button = row.locator(".visibility-button")
+        button.click()
+        scope = dialog.get_by_label("Chi può vederlo?")
+        scope.select_option("selected")
+        add = dialog.get_by_label("Interni", exact=True)
+        save = dialog.get_by_role("button", name="Salva")
+        expect(save).to_be_disabled()
+        add.select_option("one")
+        add.select_option("two")
+        expect(dialog.locator(".extension-chip")).to_have_count(2)
+        assert not calls(page, "set_destination_visibility")
+        save.click()
+        expect(button).to_contain_text("2 interni")
+        assert calls(page, "set_destination_visibility")[-1]["visible_to"] == ["one", "two"]
+        button.click()
+        expect(dialog.get_by_label("Mostra tra le destinazioni rapide")).to_be_checked()
+        dialog.locator(".extension-chip").first.click()
+        dialog.locator(".extension-chip").first.click()
+        expect(scope).to_have_value("selected")
+        expect(save).to_be_disabled()
+        expect(dialog).to_contain_text("Scegli almeno un interno")
+        dialog.get_by_role("button", name="Annulla").click()
+        expect(button).to_contain_text("2 interni")
+        assert len(calls(page, "set_destination_visibility")) == 1
+        button.click()
+        dialog.locator(".extension-chip").first.click()
+        dialog.get_by_label("Mostra tra le destinazioni rapide").uncheck()
+        save.click()
+        expect(button).to_contain_text("1 interno")
+        assert calls(page, "set_destination_visibility")[-1] == {
+            "type":"voip_stack/contacts/set_destination_visibility", "subentry_id":"office-id",
+            "previous":"quick", "visibility":"book", "previous_visible_to":["one","two"], "visible_to":["two"],
+        }
+        button.click()
+        scope.select_option("share")
+        save.click()
+        expect(button).to_contain_text("Tutti")
+        assert calls(page, "set_destination_visibility")[-1]["previous_visible_to"] == ["two"]
+        assert calls(page, "set_destination_visibility")[-1]["visible_to"] == []
         browser.close()
 
 
@@ -86,18 +158,21 @@ def test_concurrent_visibility_change_reloads_the_actual_destination():
             handlers.set_destination_visibility = async () => {
                 await new Promise(resolve => { window.finishChange = resolve; });
                 window.mode = "book";
-                throw new Error("Destination changed");
+                throw new Error("Contacts changed. Refresh and retry.");
             };
         }""")
-        chooser = row.get_by_role("combobox")
-        chooser.select_option("hidden")
+        button = row.locator(".visibility-button")
+        button.click()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_role("combobox").select_option("hide")
+        dialog.get_by_role("button", name="Salva").click()
         page.evaluate("panel.renderList()")
-        expect(chooser).to_be_disabled()
-        expect(chooser).to_have_value("hidden")
+        assert dialog.evaluate("el => el.inert")
+        expect(dialog.locator("select")).to_have_value("hide")
         page.evaluate("finishChange()")
-        expect(chooser).to_have_value("book")
-        expect(chooser).to_be_enabled()
-        expect(page.locator(".toast")).to_have_text("Destination changed")
+        expect(button).to_contain_text("Solo in rubrica")
+        expect(button).to_be_enabled()
+        expect(page.locator(".toast")).to_have_text("I contatti sono cambiati. Aggiorna e riprova.")
         browser.close()
 
 
@@ -216,7 +291,7 @@ def test_bulk_quick_dial_and_select_ringtone_on_an_existing_contact():
             and bulk["quick_dial"] is False
         )
         page.get_by_role("listitem").filter(has_text="Pizza").get_by_role(
-            "button"
+            "button", name="Modifica Pizza"
         ).click()
         dialog = page.get_by_role("dialog")
         dialog.get_by_label("Mostra tra le destinazioni rapide").uncheck()
@@ -318,30 +393,182 @@ def test_visibility_is_independent_of_quick_dial_and_account_creation():
         mount(page, "it")
         page.wait_for_function("panel.sourcesData?.entry_id")
         row = page.locator('li[data-id="pizza"]')
-        assert row.locator("option").all_text_contents() == ["Visibile in rubrica", "Nascosto dalla rubrica"]
+        row.locator(".visibility-button").click()
+        dialog = page.get_by_role("dialog")
+        assert dialog.locator("option").all_text_contents() == ["Tutti", "Nessuno", "Solo alcuni interni"]
+        dialog.get_by_role("button", name="Annulla").click()
         synced = page.locator('li[data-id="mom"]')
-        assert synced.locator("option").first.inner_text() == "Come nella rubrica di origine"
+        synced.locator(".visibility-button").click()
+        expect(dialog.get_by_role("combobox")).to_have_value("inherit")
+        expect(dialog.locator('option[value="inherit"]')).to_have_text("Come nella rubrica di origine")
+        dialog.get_by_role("button", name="Annulla").click()
         page.get_by_role("button", name="Aggiungi contatto", exact=True).click()
         dialog = page.get_by_role("dialog")
         dialog.get_by_label("Nome", exact=True).fill("Alex")
         dialog.get_by_label("Numero", exact=True).fill("020000000")
-        visible = dialog.get_by_label("Mostra nelle card e nelle rubriche dei telefoni")
+        visible = dialog.get_by_label("Chi può vederlo?")
         quick = dialog.get_by_label("Mostra tra le destinazioni rapide")
         private = dialog.get_by_label("Numero privato", exact=True)
-        visible.uncheck()
+        visible.select_option("hide")
         expect(quick).to_be_disabled()
         expect(dialog).to_contain_text("Anche per i contatti nascosti")
-        visible.check()
+        visible.select_option("share")
         private.check()
         expect(visible).to_be_disabled()
-        expect(visible).not_to_be_checked()
+        expect(quick).not_to_be_checked()
         expect(quick).to_be_disabled()
         private.uncheck()
-        expect(visible).to_be_checked()
+        expect(visible).to_be_enabled()
+        expect(visible).to_have_value("share")
         quick.uncheck()
         dialog.get_by_role("button", name="Salva", exact=True).click()
         page.wait_for_function("requests.some(r => r.type.endsWith('/save'))")
         saved, = calls(page, "save")
         assert "create_account" not in saved and saved["contact"]["account_links"] == []
         assert saved["contact"]["share_override"] == "share" and not saved["contact"]["quick_dial"]
+        assert "visible_to" not in saved["contact"]
+        browser.close()
+
+
+def personal_phonebook(page):
+    page.set_viewport_size({"width": 360, "height": 720})
+    page.evaluate("""() => {
+        const original = handlers.sources;
+        handlers.sources = async () => ({...await original(), entry_id: "pbx"});
+        fixtures.pizza.visible_to = ["old"];
+        fixtures.pizza.share_override = "share";
+        fixtures.pizza.shared = false;
+        fixtures.pizza.quick_dial = true;
+        handlers.accounts = async req => ({entry_id: "pbx", accounts: [
+            {subentry_id: "other", name: "Kitchen", extension: "201", username: "kitchen", contact_id: "mom"},
+            {subentry_id: "old", name: "Desk", extension: "202", username: "desk", enabled: false},
+        ], contact: req.contact_id ? fixtures.pizza : null});
+        handlers.set_contact_visibility = async req => {
+          Object.assign(req.contact_id === "mom" ? fixtures.mom : fixtures.pizza, {
+            visible_to: req.visible_to, quick_dial: req.quick_dial, share_override: req.value,
+            shared: req.value === "share" && !req.visible_to.length,
+          });
+          return {};
+        };
+    }""")
+    mount(page)
+    page.wait_for_function("panel.sourcesData?.entry_id && panel.items.length === 3")
+
+
+@pytest.mark.parametrize("contact,source", [("pizza", "manual"), ("mom", "src1")])
+def test_contact_visibility_is_independent_of_linked_accounts_and_source_rules(contact, source):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        personal_phonebook(page)
+        button = page.locator(f'li[data-id="{contact}"] .visibility-button')
+        dialog = page.get_by_role("dialog")
+        button.click()
+        scope = dialog.get_by_label("Who can see it?")
+        if source == "manual":
+            expect(scope).to_have_value("selected")
+            expect(dialog.get_by_label("Show in quick dial")).to_be_checked()
+            dialog.locator(".extension-chip").click()
+        else:
+            expect(scope).to_have_value("inherit")
+            scope.select_option("selected")
+        add = dialog.get_by_label("Extensions", exact=True)
+        expect(add).to_contain_text("Kitchen")
+        add.select_option("other")
+        dialog.get_by_label("Show in quick dial").uncheck()
+        assert not calls(page, "set_contact_visibility")
+        dialog.get_by_role("button", name="Save").click()
+        expect(button).to_contain_text("1 extension")
+        expect(button).to_contain_text("Phonebook only")
+        assert calls(page, "set_contact_visibility") == [{
+            "type": "voip_stack/contacts/set_contact_visibility", "contact_id": contact, "source_id": source,
+            "value": "share", "quick_dial": False, "visible_to": ["other"],
+            "previous_visible_to": ["old"] if source == "manual" else [],
+        }]
+        button.click()
+        expect(scope).to_have_value("selected")
+        expect(dialog.locator(".extension-chip")).to_contain_text("Kitchen")
+        reset = "inherit" if source != "manual" else "hide"
+        scope.select_option(reset)
+        dialog.get_by_role("button", name="Save").click()
+        expect(button).to_contain_text("Use address book settings" if source != "manual" else "Nobody")
+        command = calls(page, "set_contact_visibility")[-1]
+        assert command["value"] == reset and command["visible_to"] == [] and command["previous_visible_to"] == ["other"]
+        assert not calls(page, "set_share") and not calls(page, "set_presentation")
+        browser.close()
+
+
+@pytest.mark.parametrize("action", ["create", "retain", "clear"])
+def test_manual_contact_editor_preserves_and_validates_the_audience(action):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        personal_phonebook(page)
+        dialog = page.get_by_role("dialog")
+        save = dialog.get_by_role("button", name="Save", exact=True)
+        scope = dialog.get_by_label("Who can see it?")
+        if action == "create":
+            page.get_by_role("button", name="Add contact", exact=True).click()
+            dialog.get_by_label("Name", exact=True).fill("Alex")
+            dialog.get_by_label("Number", exact=True).fill("020000000")
+            scope.select_option("selected")
+            dialog.get_by_label("Extensions", exact=True).select_option("other")
+            dialog.locator(".extension-chip").click()
+            expect(save).to_be_disabled()
+            expect(scope).to_have_value("selected")
+            dialog.get_by_label("Extensions", exact=True).select_option("other")
+            expected = ["other"]
+        else:
+            page.get_by_role("button", name="Edit Pizza", exact=True).click()
+            expect(scope).to_have_value("selected")
+            expect(dialog.locator(".extension-chip")).to_contain_text("Desk")
+            if action == "clear":
+                scope.select_option("share")
+            expected = [] if action == "clear" else ["old"]
+        dialog.get_by_role("button", name="Add number").click()
+        if expected:
+            expect(dialog.locator(".extension-chip")).to_have_count(1)
+        save.click()
+        expect(dialog).to_have_count(0)
+        submitted, = calls(page, "save")
+        assert submitted["contact"]["visible_to"] == expected
+        assert submitted["contact"]["share_override"] == "share"
+        assert not submitted["contact"]["account_links"]
+        browser.close()
+
+
+def test_native_extension_selector_uses_the_same_confirmed_audience_as_the_html_picker():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("customElements.define('ha-selector', class extends HTMLElement {})")
+        personal_phonebook(page)
+        page.locator('li[data-id="pizza"] .visibility-button').click()
+        dialog = page.get_by_role("dialog")
+        selector = dialog.locator("ha-selector")
+        expect(selector).to_have_count(1)
+        options = selector.evaluate("el => el.selector.select")
+        assert options["multiple"] and options["mode"] == "dropdown"
+        assert [row["value"] for row in options["options"]] == ["other", "old"]
+        assert selector.evaluate("el => el.value") == ["old"]
+
+        def change(ids):
+            selector.evaluate("""(el, value) =>
+              el.dispatchEvent(new CustomEvent("value-changed", {detail:{value}}))""", ids)
+
+        change([])
+        save = dialog.get_by_role("button", name="Save")
+        expect(save).to_be_disabled()
+        expect(dialog.get_by_label("Who can see it?")).to_have_value("selected")
+        change(["not-an-account"])
+        expect(save).to_be_disabled()
+        change(["other", "other"])
+        assert not calls(page, "set_contact_visibility")
+        save.click()
+        expect(dialog).to_have_count(0)
+        command, = calls(page, "set_contact_visibility")
+        assert command["visible_to"] == ["other"] and command["previous_visible_to"] == ["old"]
         browser.close()
