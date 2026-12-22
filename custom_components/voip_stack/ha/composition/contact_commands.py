@@ -11,13 +11,17 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from ...pbx.contacts.model import AccountLink
 from ...pbx.plan.roster import parse_roster_json
-from ..configuration.account_records import PhoneIdentityConflict, phone_endpoint_id, phone_subentries
+from ..configuration.account_records import (
+    PhoneIdentityConflict, phone_endpoint_id, phone_subentries, sip_account_subentries,
+)
 from ..configuration.contact_rules import bulk_namespace_conflicts
 from ..configuration.contact_config import contact_subentries, contact_subentry_identity
 from ..configuration.const import DOMAIN
 from ..configuration.contact_destination_import import check_destination, prepare_destination
 from ..configuration.group_records import group_subentries
+from ..configuration.mobile import mobile_route_usage
 from ..configuration.store import manual_roster_entries
 from ..contacts.websocket import ContactCommandPorts, async_register_contact_commands
 from ..directory.directory_runtime import directory_uri
@@ -47,6 +51,69 @@ def _directory_owners(entry) -> dict[tuple[str, str], str]:
         if row.subentry_type == "paging":
             owners["paging", str(row.data.get("paging_group_id") or row.subentry_id)] = row.subentry_id
     return owners
+
+
+def _accounts(entry) -> dict[str, dict[str, Any]]:
+    """Only public identity labels and local associations. Never copy a phone's data."""
+    store = entry.runtime_data.contacts
+    result = {}
+    for row in sip_account_subentries(entry):
+        contact = store.contact_for_account(entry.entry_id, row.subentry_id)
+        result[row.subentry_id] = {
+            "entry_id": entry.entry_id, "subentry_id": row.subentry_id,
+            "name": str(row.data.get("name") or row.title),
+            "username": str(row.data.get("username") or ""),
+            "extension": str(row.data.get("extension") or ""),
+            "enabled": bool(row.data.get("enabled", True)),
+            "usage": mobile_route_usage(entry, row.subentry_id),
+            **({"contact_id": contact.id, "contact_name": contact.display_name()} if contact else {}),
+        }
+    return result
+
+
+async def _start_account(hass, entry, contact, person, extension):
+    """Stage a contact until HA accepts a new phone through its normal account editor."""
+    from dataclasses import replace
+
+    from homeassistant.config_entries import SOURCE_USER
+
+    from ...pbx.contacts.legacy import roster_record_from_contact
+    from ..configuration.config_validation import route_namespace_conflicts
+    from ..configuration.phone_flow import PendingAccountContact
+
+    store = entry.runtime_data.contacts
+    revision = store.revision
+    record = roster_record_from_contact(contact) if contact.has_directory_target() else None
+    store.check_manual(contact, person=person)
+
+    def valid(username: str, account_extension: str) -> bool:
+        if (getattr(getattr(entry, "runtime_data", None), "contacts", None) is not store
+                or store.revision != revision):
+            return False
+        if record:
+            try:
+                _check_namespace(hass, [record], {contact.id})
+            except ValueError:
+                return False
+            if route_namespace_conflicts(
+                candidate_routes=(contact.id, contact.name, contact.extension, record["number"]),
+                existing=[{"username": username, "extension": account_extension}],
+            ):
+                return False
+        current = _accounts(entry)
+        return all(link.subentry_id in current for link in contact.account_links)
+
+    def attach(subentry_id: str) -> None:
+        link = AccountLink(entry.entry_id, subentry_id)
+        store.upsert_manual([replace(contact, account_links=(*contact.account_links, link))], person=person)
+
+    draft = PendingAccountContact(contact.name, extension, valid, attach)
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "phone"), context={"source": SOURCE_USER}, data={"contact_draft": draft},
+    )
+    if result["type"] != "form":
+        raise ValueError("The account editor could not be opened.")
+    return result["flow_id"]
 
 
 def _check_namespace(hass: HomeAssistant, records: list[dict[str, Any]], replacing: set[str]) -> None:
@@ -96,5 +163,6 @@ def async_register_contact_websocket(hass: HomeAssistant) -> None:
             bulk_check_namespace=_bulk_check_namespace, prepare_group_release=_prepare_group_release,
             directory_uri=directory_uri, directory_owners=_directory_owners,
             check_destination=check_destination, prepare_destination=prepare_destination,
+            accounts=_accounts, start_account=_start_account,
         ),
     )

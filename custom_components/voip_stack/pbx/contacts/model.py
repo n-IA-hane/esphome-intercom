@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 import re
 from typing import Any, Literal
 
@@ -26,11 +26,30 @@ def valid_photo_id(value: Any) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
+class AccountLink:
+    """Local reference to one HA phone subentry, independent of its SIP login."""
+
+    entry_id: str
+    subentry_id: str
+
+    def __post_init__(self) -> None:
+        if not all(isinstance(value, str) and value and value == value.strip()
+                   for value in (self.entry_id, self.subentry_id)):
+            raise ValueError("An account link requires an entry and a phone")
+
+    def to_dict(self) -> dict[str, str]:
+        return {"entry_id": self.entry_id, "subentry_id": self.subentry_id}
+
+
+@dataclass(frozen=True, slots=True)
 class ContactNumber:
     raw: str
     e164: str = ""
     label: str = "other"
     preferred: bool = False
+    # Local identity is deliberately not part of portable contact equality.
+    number_id: str = field(default="", compare=False)
+    private: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +68,47 @@ class Contact:
     remote_etag: str = ""
     # Content id of the contact's stored photo, or "" for none.
     photo: str = ""
+    account_links: tuple[AccountLink, ...] = ()
+
+    def number_by_id(self, number_id: str) -> ContactNumber | None:
+        return next((n for n in self.numbers if number_id and n.number_id == number_id), None)
+
+    def mobile_numbers(self) -> tuple[ContactNumber, ...]:
+        """Only an enabled contact can supply a number for a forwarding rule."""
+        return tuple(n for n in self.numbers if n.label == "cell") if self.enabled else ()
+
+    def public_copy(self) -> Contact:
+        """Directory and export data never carry local links, private numbers or rule IDs."""
+        if not self.account_links and not any(n.private or n.number_id for n in self.numbers):
+            return self
+        return replace(self, account_links=(),
+                       numbers=tuple(replace(n, number_id="") for n in self.numbers if not n.private))
+
+    def has_directory_target(self) -> bool:
+        """An account-only card or a private mobile must not create another dial alias."""
+        return bool(self.extension or self.sip_uris or any(not n.private for n in self.numbers))
+
+    def retain_local_settings(self, previous: Contact) -> Contact:
+        """Merge portable data without reassigning a rule to a different number."""
+        private_keys = {n.e164 or n.raw for n in previous.numbers if n.private}
+        available = [n for n in previous.numbers if not n.private]
+        result: list[ContactNumber] = []
+        for number in self.numbers:
+            if (number.e164 or number.raw) in private_keys:
+                continue
+            match = next((old for old in available if old.raw == number.raw), None)
+            if match is None and number.e164:
+                match = next((old for old in available if old.e164 == number.e164), None)
+            if match is not None:
+                available.remove(match)
+                number = replace(number, number_id=match.number_id)
+            result.append(number)
+        for index, old in enumerate(previous.numbers):
+            if old.private:
+                result.insert(index, old)
+        if any(n.private and n.preferred for n in result):
+            result = [n if n.private else replace(n, preferred=False) for n in result]
+        return replace(self, numbers=tuple(result), account_links=previous.account_links)
 
     def display_name(self) -> str:
         if self.name:
@@ -78,6 +138,8 @@ class Contact:
                     "e164": n.e164,
                     "label": n.label,
                     "preferred": n.preferred,
+                    **({"number_id": n.number_id} if n.number_id else {}),
+                    **({"private": True} if n.private else {}),
                 }
                 for n in self.numbers
             ],
@@ -89,6 +151,7 @@ class Contact:
             "remote_uid": self.remote_uid,
             "remote_etag": self.remote_etag,
             "photo": self.photo,
+            **({"account_links": [link.to_dict() for link in self.account_links]} if self.account_links else {}),
         }
 
     @classmethod
@@ -104,6 +167,8 @@ class Contact:
                     e164=str(n.get("e164", "")),
                     label=str(n.get("label", "other")),
                     preferred=bool(n.get("preferred", False)),
+                    number_id=str(n.get("number_id") or ""),
+                    private=bool(n.get("private", False)),
                 )
                 for n in raw.get("numbers") or ()
             ),
@@ -115,4 +180,5 @@ class Contact:
             remote_uid=str(raw.get("remote_uid", "")),
             remote_etag=str(raw.get("remote_etag", "")),
             photo=raw["photo"] if valid_photo_id(raw.get("photo")) else "",
+            account_links=tuple(AccountLink(**link) for link in raw.get("account_links") or ()),
         )

@@ -131,7 +131,7 @@ def export_contacts(entry, store) -> list[dict[str, Any]]:
     }
     rows = []
     for contact in store.contacts():
-        item = contact.to_dict()
+        item = contact.public_copy().to_dict()
         item["shared"] = (contact.source_id, contact.id) in shared
         item["source_title"] = (
             "manual" if contact.source_id == MANUAL_SOURCE else titles.get(contact.source_id, "")

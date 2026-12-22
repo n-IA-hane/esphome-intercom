@@ -25,7 +25,7 @@ from homeassistant.helpers.storage import Store
 import phonenumbers
 
 from ...pbx.contacts.book import DEFAULT_ESP_RESERVE
-from ...pbx.contacts.model import MANUAL_SOURCE, Contact, ShareOverride
+from ...pbx.contacts.model import MANUAL_SOURCE, AccountLink, Contact, ShareOverride
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,9 +46,20 @@ class ContactSettings:
     photo_folder: str = ""
 
 
+def _number_ids(contact: Contact) -> Contact:
+    """Allocate local row IDs on admission, never from a number, position or label."""
+    if all(n.number_id for n in contact.numbers):
+        return contact
+    return replace(contact, numbers=tuple(
+        n if n.number_id else replace(n, number_id=secrets.token_hex(16)) for n in contact.numbers
+    ))
+
+
 class ContactStore:
     def __init__(self, hass, entry_id: str) -> None:
         self._hass = hass
+        self._entry_id = entry_id
+        self._linked: dict[AccountLink, str] = {}
         self._store: Store[dict[str, Any]] = Store(
             hass,
             STORAGE_VERSION,
@@ -73,7 +84,9 @@ class ContactStore:
 
     async def async_load(self) -> None:
         data = await self._store.async_load()
+        upgraded = False
         self._manual = {}
+        self._linked = {}
         self._damaged_manual = _VALID
         self._partitions = {}
         self._overrides = {}
@@ -87,6 +100,15 @@ class ContactStore:
             if isinstance(owners, Mapping):
                 self._owners = {str(k): str(v) for k, v in owners.items()}
             self._load_partitions(data.get("partitions"))
+            if self.manual_readable:
+                try:
+                    self._linked = self._index_links(self._manual)
+                except ValueError:
+                    self._damaged_manual = data["partitions"][MANUAL_SOURCE]
+                else:
+                    if any(not number.number_id for c in self._manual.values() for number in c.numbers):
+                        self._manual = {key: _number_ids(c) for key, c in self._manual.items()}
+                        upgraded = True
             people = data.get("people")
             if isinstance(people, Mapping):
                 self._people = {key: value for key, value in people.items() if key in self._manual
@@ -104,6 +126,9 @@ class ContactStore:
                     if isinstance(v, Mapping)
                 }
             self._load_settings(data.get("settings"))
+        if upgraded:
+            # A forwarding rule must never bind a key that could change on restart.
+            await self._store.async_save(self._snapshot())
         self._revision = secrets.token_hex(12)
         self._loaded = True
 
@@ -206,6 +231,7 @@ class ContactStore:
         self._manual, self._partitions, self._owners = {}, {}, {}
         self._overrides, self._sync_state, self._settings = {}, {}, {}
         self._people, self._fallback_photos = {}, {}
+        self._linked = {}
 
     def subscribe(self, callback: Callable[[], None]) -> Callable[[], None]:
         self._subscribers.append(callback)
@@ -295,6 +321,13 @@ class ContactStore:
 
     def manual_contact(self, identity: str) -> Contact | None:
         return self._manual.get(identity)
+
+    def contact_for_account(self, entry_id: str, subentry_id: str) -> Contact | None:
+        """A renamed login keeps its link. A new owner of the old login does not."""
+        if not entry_id or not subentry_id:
+            return None
+        identity = self._linked.get(AccountLink(entry_id, subentry_id))
+        return self._manual.get(identity) if identity is not None else None
 
     def sync_state(self, source_id: str) -> Mapping[str, str] | None:
         state = self._sync_state.get(source_id)
@@ -426,12 +459,35 @@ class ContactStore:
                 raise ValueError(f"Contact {contact.id} is not a manual contact")
             if contact.id in out:
                 raise ValueError(f"Duplicate contact id: {contact.id}")
-            out[contact.id] = contact
+            out[contact.id] = _number_ids(contact)
         return out
+
+    def _index_links(self, contacts: Mapping[str, Contact]) -> dict[AccountLink, str]:
+        linked: dict[AccountLink, str] = {}
+        numbers: set[str] = set()
+        for contact in contacts.values():
+            for link in contact.account_links:
+                if link.entry_id != self._entry_id or link in linked:
+                    raise ValueError("This SIP account is already linked or belongs to another entry")
+                linked[link] = contact.id
+            for number in contact.numbers:
+                if number.number_id:
+                    if number.number_id in numbers:
+                        raise ValueError("Duplicate contact number reference")
+                    numbers.add(number.number_id)
+        return linked
+
+    def check_manual(self, contact: Contact, *, person: str | None = None) -> None:
+        """Validate a staged edit without persisting it or allocating a number ID."""
+        self._require_manual()
+        if person and not _PERSON.fullmatch(person):
+            raise ValueError("Select one Home Assistant person")
+        self._index_links({**self._manual, contact.id: contact})
 
     def upsert_manual(self, contacts: Iterable[Contact], *, person: str | None = None) -> None:
         self._require_manual()
         incoming = self._unique(contacts)
+        linked = self._index_links({**self._manual, **incoming})
         if person is not None:
             if len(incoming) != 1 or (person and not _PERSON.fullmatch(person)):
                 raise ValueError("Select one Home Assistant person")
@@ -441,10 +497,13 @@ class ContactStore:
             else:
                 self._people.pop(identity, None)
         self._manual.update(incoming)
+        self._linked = linked
         self._changed()
 
     def replace_manual(self, contacts: Iterable[Contact], *, preserve_people: bool = True) -> None:
-        self._manual = self._unique(contacts)
+        incoming = self._unique(contacts)
+        self._linked = self._index_links(incoming)
+        self._manual = incoming
         self._people = {key: value for key, value in self._people.items() if preserve_people and key in self._manual}
         self._damaged_manual = _VALID
         self._changed()
@@ -453,7 +512,9 @@ class ContactStore:
         self._require_manual()
         removed = 0
         for contact_id in ids:
-            if self._manual.pop(contact_id, None) is not None:
+            if (contact := self._manual.pop(contact_id, None)) is not None:
+                for link in contact.account_links:
+                    self._linked.pop(link, None)
                 self._people.pop(contact_id, None)
                 removed += 1
         self._changed()

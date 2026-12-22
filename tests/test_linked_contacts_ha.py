@@ -1,0 +1,305 @@
+"""A contact can name several SIP accounts without publishing its private numbers."""
+
+import json
+
+import pytest
+from homeassistant.config_entries import ConfigSubentry
+
+from .test_contacts_websocket_ha import (
+    PREFIX, SECRET, book_lab as book_lab, failed, lab as lab, manual, ok, ws as ws,
+)
+from .test_trunk_access_ha import _custom_integrations as _custom_integrations
+
+pytestmark = pytest.mark.ha
+
+
+def account(ws, username, extension, name="Office"):
+    row = ConfigSubentry(
+        subentry_type="phone", title=name, unique_id=f"phone:{username}",
+        data={"kind": "sip_account", "name": name, "username": username, "password": SECRET,
+              "extension": extension, "username_source": "user", "enabled": True},
+    )
+    ws.hass.config_entries.async_add_subentry(ws.entry, row)
+    return {"entry_id": ws.entry.entry_id, "subentry_id": row.subentry_id}
+
+
+async def test_manual_number_identity_survives_reload_and_edits_but_not_deletion(ws):
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+
+    ws.store.upsert_manual([manual("alex", "Alex", "03111111", "03222222")])
+    first, second = ws.store.manual_contact("alex").numbers
+    assert first.number_id and first.number_id != second.number_id
+    await ws.store.async_flush()
+    reloaded = ContactStore(ws.hass, ws.entry.entry_id)
+    await reloaded.async_load()
+    assert reloaded.manual_contact("alex").number_by_id(second.number_id).raw == "03222222"
+    saved = ok(await ws.call("save", contact={"id": "alex", "name": "Alex",
+        "numbers": [{"number_id": second.number_id, "raw": "03333333", "label": "cell"}]}))["contact"]
+    assert saved["numbers"][0]["number_id"] == second.number_id
+    assert ws.store.manual_contact("alex").mobile_numbers()[0].raw == "03333333"
+    failed(await ws.call("save", contact={"id": "alex", "name": "Alex",
+        "numbers": [{"number_id": first.number_id, "raw": "03111111"}]}), "contact_changed")
+    saved = ok(await ws.call("save", contact={"id": "alex", "name": "Alex",
+        "numbers": ["03111111"]}))["contact"]
+    assert saved["numbers"][0]["number_id"] not in {first.number_id, second.number_id}
+
+
+async def test_explicit_links_survive_account_rename_and_never_follow_a_reused_login(ws):
+    from custom_components.voip_stack.ha.configuration.store import manual_contact_dicts
+
+    desk = account(ws, "desk-a", "101")
+    lab_phone = account(ws, "desk-b", "102")
+    contact = ok(await ws.call("save", contact={
+        "name": "Office", "account_links": [desk, lab_phone],
+        "numbers": [{"raw": "03123456", "label": "cell", "private": True}],
+    }))["contact"]
+    assert contact["account_links"] == [desk, lab_phone]
+    assert not any(row["id"] == contact["id"] for row in manual_contact_dicts(ws.entry))
+    for link in (desk, lab_phone):
+        assert ws.store.contact_for_account(**link).id == contact["id"]
+    row = ws.entry.subentries[desk["subentry_id"]]
+    ws.hass.config_entries.async_update_subentry(ws.entry, row, unique_id="phone:desk-c",
+        data={**row.data, "username": "desk-c", "extension": "103"})
+    assert ws.store.contact_for_account(**desk).id == contact["id"]
+    ws.hass.config_entries.async_remove_subentry(ws.entry, desk["subentry_id"])
+    fresh = account(ws, "desk-c", "103")
+    assert ws.store.contact_for_account(**fresh) is None
+    assert ws.store.contact_for_account(**lab_phone).id == contact["id"]
+    ok(await ws.call("delete", ids=[contact["id"]]))
+    assert ws.store.contact_for_account(**lab_phone) is None
+    assert lab_phone["subentry_id"] in ws.entry.subentries
+
+
+async def test_private_number_is_available_for_matching_but_not_for_publication(ws):
+    from custom_components.voip_stack.ha.configuration.store import manual_contact_dicts
+    from custom_components.voip_stack.ha.contacts.runtime import export_contacts
+
+    phone = account(ws, "alex-office", "104")
+    contact = ok(await ws.call("save", contact={"name": "Alex", "account_links": [phone],
+        "numbers": [{"raw": "+9613111111", "label": "cell", "private": True, "preferred": True},
+                    {"raw": "+9613222222", "label": "work"}]}))["contact"]
+    private = contact["numbers"][0]
+    assert ws.runtime.directory.caller_display_name("03111111") == "Alex"
+    public = next(r for r in manual_contact_dicts(ws.entry) if r["id"] == contact["id"])
+    assert public["number"] == "+9613222222"
+    assert public["metadata"]["contact_numbers"] == ["+9613222222"]
+    assert "3111111" not in json.dumps(export_contacts(ws.entry, ws.store))
+    for fmt in ("json", "vcf", "csv"):
+        exported = ok(await ws.call("export", format=fmt, include_private=True))["content"]
+        for forbidden in ("3111111", private["number_id"], phone["subentry_id"], SECRET):
+            assert forbidden not in exported
+        preview = ok(await ws.call("import_preview", format=fmt, content=exported))
+        ok(await ws.call("import_commit", mode="merge", contacts=preview["contacts"], revision=preview["revision"]))
+        assert ws.store.contact_for_account(**phone).number_by_id(private["number_id"]).private
+
+
+async def test_account_picker_is_admin_only(ws, hass, hass_ws_client, hass_read_only_access_token):
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    await client.send_json_auto_id({"type": PREFIX + "accounts"})
+    failed(await client.receive_json(), "unauthorized")
+    phone = account(ws, "alex-office", "104")
+    result = ok(await ws.call("accounts", subentry_id=phone["subentry_id"]))
+    assert SECRET not in json.dumps(result) and "password" not in json.dumps(result)
+    assert result["entry_id"] == ws.entry.entry_id
+    assert any(row["subentry_id"] == phone["subentry_id"] for row in result["accounts"])
+
+
+@pytest.mark.parametrize("outcome", ["cancel", "stale", "create"])
+async def test_new_phone_uses_the_native_flow_and_links_only_after_admission(ws, outcome):
+    from .support.ha_frontend import prepare_frontend_dependency
+
+    ws.hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(ws.hass)
+    before = set(ws.entry.subentries)
+    opened = ok(await ws.call("save", contact={"name": "Field office",
+        "numbers": [{"raw": "03123456", "label": "cell"}]}, create_account={"extension": "485"}))
+    assert set(opened) == {"flow_id", "contact_id"}
+    assert not ws.store.contacts("manual") and set(ws.entry.subentries) == before
+    manager = ws.hass.config_entries.subentries
+    result = await manager.async_configure(opened["flow_id"])
+    assert result["step_id"] == "sip_account"
+    defaults = {key.schema: key.default() for key in result["data_schema"].schema
+                if key.schema in {"name", "username", "extension", "password"}}
+    assert defaults["name"] == "Field office"
+    assert defaults["username"] == defaults["extension"] == "485"
+    assert defaults["password"] and defaults["password"] not in json.dumps(opened)
+    if outcome == "cancel":
+        manager.async_abort(opened["flow_id"])
+    else:
+        if outcome == "stale":
+            ws.store.upsert_manual([manual("field_office", "Updated elsewhere", "03111111")])
+        result = await manager.async_configure(opened["flow_id"], {
+            "name": "Field office", "extension": "485", "username": "485", "password": SECRET,
+        })
+    if outcome != "create":
+        assert set(ws.entry.subentries) == before
+        if outcome == "stale":
+            assert result["type"] == "abort" and result["reason"] == "account_changed"
+            assert ws.store.manual_contact("field_office").name == "Updated elsewhere"
+        else:
+            assert not ws.store.contacts("manual")
+        return
+    assert result["type"] == "create_entry"
+    new, = set(ws.entry.subentries) - before
+    assert ws.entry.subentries[new].unique_id == "phone:485"
+    contact = ws.store.contact_for_account(ws.entry.entry_id, new)
+    assert contact.id == opened["contact_id"] and contact.mobile_numbers()[0].private
+    assert SECRET not in json.dumps(ok(await ws.call("accounts", subentry_id=new)))
+
+
+async def test_invalid_or_duplicate_link_cannot_claim_another_contacts_phone(ws):
+    phone = account(ws, "lab", "101")
+    saved = ok(await ws.call("save", contact={"name": "Lab", "account_links": [phone]}))["contact"]
+    assert saved["account_links"] == [phone]
+    for bad_link in ({**phone, "entry_id": "different"}, {**phone, "password": SECRET}):
+        failed(await ws.call("save", contact={"name": "Stranger", "account_links": [bad_link]}), "invalid_contact")
+    for bad_link in (phone, {**phone, "subentry_id": "deleted"}):
+        failed(await ws.call("save", contact={"name": "Stranger", "account_links": [bad_link]}), "contact_changed")
+    failed(await ws.call("import_commit", mode="merge", contacts=[saved]), "invalid_contact")
+    assert ws.store.contact_for_account(**phone).id == saved["id"]
+    assert len(ws.store.contacts("manual")) == 1
+
+
+async def test_combined_contact_search_preserves_both_account_routes_and_a_public_alias(ws):
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction
+
+    links = [account(ws, "lab-a", "481", "Study"), account(ws, "lab-b", "482", "Cabin")]
+    sync_registry_from_entry(ws.hass, ws.entry)
+    await async_refresh_directory(ws.hass, peers=[])
+    before = ws.runtime.directory.snapshot()
+    targets = ("lab-a", "lab-b", "481", "482", "Study", "Cabin")
+    previous = {key: ws.runtime.directory.resolve(key).id for key in targets}
+    existing = ok(await ws.call("save", contact={"name": "Alex", "numbers": ["+9613222222"]}))["contact"]
+    linked = ok(await ws.call("save", contact={**existing, "account_links": links}))["contact"]
+    assert linked["id"] == existing["id"]
+    await async_refresh_directory(ws.hass, peers=[])
+    current = ws.runtime.directory.snapshot()
+    assert len(current) == len(before) + 1
+    assert {key: ws.runtime.directory.resolve(key).id for key in targets} == previous
+    route = resolve_ha_router("Alex", list(current), trunk_ready=True)
+    assert route.action is RouteAction.TRUNK and route.target == "+9613222222"
+    for query in ("Alex", "Study", "lab-b", "482"):
+        listing = ok(await ws.call("list", query=query))
+        assert listing["total"] == 1
+        item = listing["items"][0]
+        assert item["id"] == existing["id"]
+        assert {account["extension"] for account in item["accounts"]} == {"481", "482"}
+    assert ok(await ws.call("list", kind="sip_account", query="48"))["total"] == 2
+    failed(await ws.call("save", contact={**linked, "extension": "481"}), "namespace_conflict")
+    failed(await ws.call("save", contact=linked, previous_revision=existing["revision"]), "contact_changed")
+    recovered = ok(await ws.call("accounts", subentry_id=links[1]["subentry_id"]))
+    assert recovered["contact"]["id"] == existing["id"]
+    assert SECRET not in json.dumps(recovered)
+
+
+async def test_private_number_filter_reaches_the_sensor_and_both_ldap_views(ws):
+    from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
+
+    ref = account(ws, "desk-privacy", "494")
+    saved = ok(await ws.call("save", contact={"name": "Nina", "account_links": [ref],
+        "numbers": [{"raw": "+9613111111", "label": "cell"}, {"raw": "+9613222222", "label": "work"}]}))["contact"]
+    assert saved["numbers"][0]["private"]
+    snapshot = await async_refresh_directory(ws.hass, peers=[])
+    sensor = dump_roster_json(ws.runtime.phonebook._published_rows(snapshot))
+    assert "3111111" not in sensor and "3222222" in sensor and "number_id" not in sensor
+    directory = ws.runtime.directory
+    server = LdapDirectoryServer(directory, lambda *_: None, contact_book=lambda: directory.contact_book)
+    # Desk phones and managed ESPs consume the same ranked records before trimming.
+    records = [(attrs, rank) for _, attrs, rank in server.ranked_records() if attrs.get("cn") == (b"Nina",)]
+    assert len(records) == 1 and records[0][1] == 0
+    assert records[0][0]["telephonenumber"] == (b"+9613222222",)
+    assert b"3111111" not in str(records).encode()
+    assert not directory.contact_book.search("3111111", shared=True)[1]
+    saved["numbers"][1]["private"] = True
+    ok(await ws.call("save", contact=saved))
+    snapshot = await async_refresh_directory(ws.hass, peers=[])
+    assert "Nina" not in dump_roster_json(ws.runtime.phonebook._published_rows(snapshot))
+    assert not any(attrs.get("cn") == (b"Nina",) for _, attrs, _ in server.ranked_records())
+    assert directory.caller_display_name("03111111") == "Nina"
+
+
+async def test_replace_never_restores_local_link_or_reuses_a_deleted_number_id(ws):
+    ref = account(ws, "desk-import", "495")
+    saved = ok(await ws.call("save", contact={"name": "Nina", "account_links": [ref],
+        "numbers": [{"raw": "+9613222222", "label": "cell", "private": False}]}))["contact"]
+    old_id = saved["numbers"][0]["number_id"]
+    raw = ok(await ws.call("export", format="json", source_id="manual"))["content"]
+    assert old_id not in raw and "account_links" not in raw
+    preview = ok(await ws.call("import_preview", format="json", content=raw, mode="replace"))
+    accounts = set(ws.entry.subentries)
+    ok(await ws.call("import_commit", mode="replace", contacts=preview["contacts"], revision=preview["revision"]))
+    assert ws.store.contact_for_account(**ref) is None
+    assert set(ws.entry.subentries) == accounts
+    replacement = ws.store.manual_contact(saved["id"])
+    assert replacement.numbers[0].number_id and replacement.numbers[0].number_id != old_id
+    assert not replacement.account_links
+
+
+async def test_old_store_allocates_number_ids_once_without_changing_user_choices(hass, hass_storage):
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+
+    person = manual("nina", "Nina", "03111111", "03222222")
+    hass_storage["voip_stack.contacts.upgrade"] = {"version": 1, "data": {
+        "partitions": {"manual": [person.to_dict()]}, "people": {"nina": "person.nina"},
+        "settings": {"home_region": "IT"},
+    }}
+    store = ContactStore(hass, "upgrade")
+    await store.async_load()
+    first = store.manual_contact("nina")
+    keys = [n.number_id for n in first.numbers]
+    assert first == person and all(keys) and len(set(keys)) == 2
+    await store.async_flush()
+    store = ContactStore(hass, "upgrade")
+    await store.async_load()
+    assert [n.number_id for n in store.manual_contact("nina").numbers] == keys
+    assert store.settings().home_region == "IT" and store.person_for("nina") == "person.nina"
+
+
+async def test_forwarding_counts_follow_number_edits_and_report_stale_selections(ws):
+    from custom_components.voip_stack.ha.configuration.mobile import selected_mobile
+
+    ref = account(ws, "desk", "475")
+    saved = ok(await ws.call("save", contact={"name": "Alex", "account_links": [ref],
+        "numbers": [{"raw": "03111111", "label": "cell"}]}))["contact"]
+    key = saved["numbers"][0]["number_id"]
+    row = ws.entry.subentries[ref["subentry_id"]]
+    rules = {name: {"kind": "mobile", "target": key} for name in ("busy", "unavailable")}
+    ws.hass.config_entries.async_update_subentry(ws.entry, row, data={**row.data, "call_policy": rules})
+
+    async def usage():
+        data = ok(await ws.call("accounts", subentry_id=row.subentry_id))
+        return next(r for r in data["accounts"] if r["subentry_id"] == row.subentry_id)["usage"]
+
+    assert await usage() == {key: 2}
+    saved["numbers"][0]["raw"] = "03222222"
+    updated = ok(await ws.call("save", contact=saved))["contact"]
+    assert selected_mobile(ws.entry, ws.runtime, "desk", key) == "03222222"
+    updated["numbers"] = []
+    ok(await ws.call("save", contact=updated))
+    assert not selected_mobile(ws.entry, ws.runtime, "desk", key) and await usage() == {key: 2}
+    updated["numbers"] = [{"raw": "03222222", "label": "cell"}]
+    new = ok(await ws.call("save", contact=updated))["contact"]
+    assert new["numbers"][0]["number_id"] != key
+    assert not selected_mobile(ws.entry, ws.runtime, "desk", key)
+
+
+async def test_merge_cannot_publish_an_existing_private_number_or_claim_its_identity(ws):
+    ref = account(ws, "desk", "475")
+    saved = ok(await ws.call("save", contact={"name": "Alex", "account_links": [ref],
+        "numbers": [{"raw": "03111111", "label": "cell"}, {"raw": "03222222", "label": "work"}]}))["contact"]
+    key = saved["numbers"][0]["number_id"]
+    incoming = manual(saved["id"], "Alex", "03222222", "+9613111111", "03111111", "03333333").to_dict()
+    ok(await ws.call("import_commit", mode="merge", contacts=[incoming]))
+    current = ws.store.contact_for_account(**ref)
+    assert current.number_by_id(key).private
+    assert [n.raw for n in current.public_copy().numbers] == ["03222222", "03333333"]
+    for row in ({"number_id": key}, {"private": False}):
+        edited = manual("other", "Other", "03444444").to_dict()
+        edited["numbers"][0].update(row)
+        failed(await ws.call("import_commit", mode="merge", contacts=[edited]), "invalid_contact")
+    assert len(ws.store.contacts("manual")) == 1

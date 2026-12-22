@@ -60,7 +60,7 @@ def manual_contact_dicts(entry) -> list[dict]:
             roster_record_from_contact(
                 with_contact_photo(store, contact), shared=True if book is None else book.is_shared(contact)
             )
-            for contact in store.contacts(MANUAL_SOURCE)
+            for contact in store.contacts(MANUAL_SOURCE) if contact.has_directory_target()
         )
     return rows
 
@@ -94,7 +94,8 @@ def manual_roster_entries(hass: HomeAssistant):
         return []
 
 
-def store_manual_roster_entries(hass: HomeAssistant, entries) -> None:
+def store_manual_roster_entries(hass: HomeAssistant, entries, *, preserve_profiles: bool = False,
+                                removed_name: str = "") -> None:
     from ...pbx.plan.roster import dump_roster_json, parse_roster_json
 
     entry = config_entry(hass)
@@ -137,6 +138,18 @@ def store_manual_roster_entries(hass: HomeAssistant, entries) -> None:
         contact_from_roster_record(row, region=region, previous=previous.get(row["id"]))
         for row in book
     ]
+    # Add/remove rewrite a list which does not contain private-only profiles.
+    # Explicit set/clear operations still replace the complete manual list.
+    if preserve_profiles:
+        private = {key: c for key, c in previous.items() if not c.has_directory_target()}
+        if private.keys() & {row["id"] for row in payload}:
+            raise ValueError("This contact is managed in Contacts")
+        for contact in private.values():
+            if removed_name and removed_name in {
+                contact.id.casefold(), contact.name.casefold(), *(n.raw.casefold() for n in contact.numbers),
+            }:
+                continue
+            converted.append(contact)
     panel_ids = {contact.id for contact in converted}
     replace_contacts(hass, entry, [row for row in payload if row["id"] not in panel_ids])
     if previous or not store.manual_readable:

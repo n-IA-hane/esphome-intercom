@@ -353,7 +353,12 @@ async def test_invalid_manual_rows_survive_unrelated_sync_and_reload(hass, hass_
         store.remove_manual(["m1"])
     store.replace_manual([_manual("new")])
     await store.async_flush()
-    assert hass_storage["voip_stack.contacts.e1"]["data"]["partitions"]["manual"] == [_manual("new").to_dict()]
+    # A newly admitted number also gets its own persistent forwarding reference.
+    expected = _manual("new").to_dict()
+    number_id = store.manual_contact("new").numbers[0].number_id
+    assert number_id
+    expected["numbers"][0]["number_id"] = number_id
+    assert hass_storage["voip_stack.contacts.e1"]["data"]["partitions"]["manual"] == [expected]
 
 
 async def test_owner_change_across_restart_drops_old_contacts_and_override(hass):

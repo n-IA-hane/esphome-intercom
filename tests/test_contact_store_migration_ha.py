@@ -191,6 +191,25 @@ async def test_clear_contacts_clears_both(lab):
     assert not contact_titles(lab.entry)
 
 
+@pytest.mark.parametrize("operation", ["remove_contact", "set_contacts", "clear_contacts"])
+async def test_private_profile_survives_unrelated_actions_and_honors_explicit_removal(lab, operation):
+    from custom_components.voip_stack.pbx.contacts.model import AccountLink, Contact, ContactNumber
+
+    profile = Contact("private", "manual", "Work profile", account_links=(AccountLink(lab.entry.entry_id, "phone"),),
+                      numbers=(ContactNumber("03111111", label="cell", private=True),))
+    lab.store.upsert_manual([profile])
+    key = lab.store.manual_contact("private").numbers[0].number_id
+    await lab.hass.services.async_call("voip_stack", "add_contact",
+        {"name": "Supplier", "number": "+12025550180"}, blocking=True)
+    await lab.hass.services.async_call("voip_stack", "remove_contact", {"name": "Supplier"}, blocking=True)
+    kept = lab.store.contact_for_account(lab.entry.entry_id, "phone")
+    assert kept == profile and kept.number_by_id(key).private
+    payload = {"remove_contact": {"name": "Work profile"}, "set_contacts": {"roster_json": "[]"},
+               "clear_contacts": {}}[operation]
+    await lab.hass.services.async_call("voip_stack", operation, payload, blocking=True)
+    assert not lab.store.contacts("manual") and lab.store.contact_for_account(lab.entry.entry_id, "phone") is None
+
+
 async def test_add_contact_routes_by_shape(lab):
     await lab.hass.services.async_call("voip_stack", "add_contact",
         {"name": "Pizza", "number": PIZZA_NUMBER}, blocking=True)

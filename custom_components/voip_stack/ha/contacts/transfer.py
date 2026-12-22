@@ -84,7 +84,7 @@ def _scope(rows: Iterable[PanelRow]) -> set[str]:
 
 
 def reference(row: PanelRow, subentries: Mapping, selected: set[str]) -> dict[str, Any]:
-    contact = row.contact
+    contact = row.contact.public_copy()
     synced = row.kind == "address_book"
     owner = subentries.get(row.subentry_id)
     return {
@@ -100,6 +100,7 @@ def reference(row: PanelRow, subentries: Mapping, selected: set[str]) -> dict[st
 
 
 def _manual_record(contact: Contact) -> dict[str, Any]:
+    contact = contact.public_copy()
     return {
         "source_id": MANUAL_SOURCE, "id": contact.id, "name": contact.name,
         "organization": contact.organization, "extension": contact.extension,

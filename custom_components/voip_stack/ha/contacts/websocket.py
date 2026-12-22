@@ -43,7 +43,7 @@ from ...pbx.contacts.legacy import (
     is_address_book_record,
     roster_record_from_contact,
 )
-from ...pbx.contacts.model import MANUAL_SOURCE, Contact, ContactNumber
+from ...pbx.contacts.model import MANUAL_SOURCE, AccountLink, Contact, ContactNumber
 from ...pbx.contacts.numbers import with_e164
 from ...pbx.contacts.vcard import ParsedCard, cards_to_contacts, parse_contacts_csv, parse_vcards
 from .panel_directory import DIRECTORY_SOURCE, PanelRow as _Row, internal_rows
@@ -83,13 +83,13 @@ _OVERRIDES = ("inherit", "share", "hide")
 
 _CONTACT_KEYS = frozenset({
     "id", "name", "organization", "numbers", "sip_uris", "extension",
-    "categories", "share_override", "enabled", "person",
+    "categories", "share_override", "enabled", "person", "account_links",
 })
 # Fields the list returns. A client may send an edited list item straight back.
 # ``photo`` is echoed but never taken from a save: only ``set_photo`` attaches a photo.
 _ECHO_KEYS = frozenset({
     "source_id", "remote_uid", "remote_etag", "display_name", "shared", "kind", "duplicate_of",
-    "photo", "photo_url",
+    "photo", "photo_url", "accounts", "revision",
 })
 
 
@@ -116,6 +116,8 @@ class ContactCommandPorts:
     directory_owners: Callable[[Any], dict[tuple[str, str], str]]
     check_destination: Callable[[HomeAssistant, Any, dict], Any]
     prepare_destination: Callable[[HomeAssistant, Any, dict], Callable[[], None]]
+    accounts: Callable[[Any], dict[str, dict[str, Any]]]
+    start_account: Callable
 
 
 def _ports(hass: HomeAssistant) -> ContactCommandPorts:
@@ -129,7 +131,7 @@ class _Invalid(ValueError):
 def async_register_contact_commands(hass: HomeAssistant, ports: ContactCommandPorts) -> None:
     hass.data[DATA_KEY] = ports
     for handler in (
-        websocket_list, websocket_export, websocket_create_destination,
+        websocket_list, websocket_accounts, websocket_export, websocket_create_destination,
         websocket_save, websocket_delete, websocket_set_share,
         websocket_import_preview, websocket_import_commit, websocket_sources,
         websocket_sync_now, websocket_reorder_sources, websocket_settings, websocket_set_photo,
@@ -194,7 +196,7 @@ def _release_from_groups(hass, entry, runtime, removed_ids: list[str], remaining
     """Prepare dropping deleted contacts from conference groups: it may raise before any write."""
     if not removed_ids:
         return lambda: None
-    records = [roster_record_from_contact(c) for c in remaining]
+    records = [roster_record_from_contact(c) for c in remaining if c.has_directory_target()]
     return _ports(hass).prepare_group_release(hass, entry, removed_ids, records)
 
 
@@ -304,10 +306,11 @@ def _contact_item(runtime, contact: Contact, *, photo_key: tuple[str, str] | Non
     store = runtime.contacts
     pid = contact.photo or store.fallback_photo(*(photo_key or (contact.source_id, contact.id)))
     person = store.person_for(contact.id) if contact.source_id == MANUAL_SOURCE else ""
-    return {**contact.to_dict(), "photo_url": _photo_url(runtime, pid), **({"person": person} if person else {})}
+    return {**contact.to_dict(), "photo_url": _photo_url(runtime, pid), **({"person": person} if person else {}),
+            **({"revision": store.revision} if contact.source_id == MANUAL_SOURCE else {})}
 
 
-def _item(entry, runtime, row: _Row, duplicate_of: str) -> dict[str, Any]:
+def _item(entry, runtime, row: _Row, duplicate_of: str, accounts) -> dict[str, Any]:
     item = _contact_item(runtime, row.contact, photo_key=row.photo_key)
     item.update(
         display_name=row.contact.display_name(), shared=row.shared, kind=row.kind, duplicate_of=duplicate_of,
@@ -315,6 +318,9 @@ def _item(entry, runtime, row: _Row, duplicate_of: str) -> dict[str, Any]:
     if row.subentry_id and (owner := entry.subentries.get(row.subentry_id)) is not None:
         item["subentry_id"] = row.subentry_id
         item["editor_title"] = owner.title
+    if row.contact.account_links:
+        item["accounts"] = [accounts.get(link.subentry_id, {**link.to_dict(), "missing": True})
+                            for link in row.contact.account_links]
     return item
 
 
@@ -350,12 +356,43 @@ def _text(value: Any, field: str, *, limit: int = _MAX_TEXT, required: bool = Fa
     return value
 
 
-def _numbers(value: Any, region: str) -> tuple[ContactNumber, ...]:
+class _Changed(_Invalid):
+    """A number or account selected in the editor is no longer available."""
+
+
+def _links(entry, store, accounts, raw, previous) -> tuple[AccountLink, ...]:
+    existing = previous.account_links if previous else ()
+    if "account_links" not in raw:
+        return existing
+    requested = raw["account_links"]
+    if not isinstance(requested, list) or len(requested) > MAX_PAGE:
+        raise _Invalid("Choose SIP accounts from this integration")
+    links: list[AccountLink] = []
+    for fields in requested:
+        if not isinstance(fields, dict) or set(fields) != {"entry_id", "subentry_id"}:
+            raise _Invalid("Choose SIP accounts from this integration")
+        try:
+            link = AccountLink(**fields)
+        except ValueError as err:
+            raise _Invalid("Choose SIP accounts from this integration") from err
+        if link.entry_id != entry.entry_id or link in links:
+            raise _Invalid("Choose SIP accounts from this integration")
+        if link.subentry_id not in accounts and link not in existing:
+            raise _Changed("The selected SIP account no longer exists.")
+        owner = store.contact_for_account(link.entry_id, link.subentry_id)
+        if owner is not None and owner is not previous:
+            raise _Changed("This SIP account already belongs to another contact.")
+        links.append(link)
+    return tuple(links)
+
+
+def _numbers(value: Any, region: str, previous: Contact | None, *, linked: bool) -> tuple[ContactNumber, ...]:
     if value is None:
         return ()
     if not isinstance(value, (list, tuple)) or len(value) > _MAX_NUMBERS:
         raise _Invalid("numbers must be a short list")
     out: list[ContactNumber] = []
+    claimed: set[str] = set()
     for item in value:
         if isinstance(item, str):
             item = {"raw": item}
@@ -365,12 +402,32 @@ def _numbers(value: Any, region: str) -> tuple[ContactNumber, ...]:
         if not any(ch.isdigit() for ch in raw):
             raise _Invalid("a number needs at least one digit")
         label = _text(item.get("label") or "other", "label", limit=32) or "other"
-        out.append(ContactNumber(raw=raw, label=label, preferred=bool(item.get("preferred", False))))
+        number_id = _text(item.get("number_id"), "number_id", limit=64)
+        if number_id:
+            before = previous.number_by_id(number_id) if previous else None
+            if before is None or number_id in claimed:
+                raise _Changed("This number has changed. Reopen the contact.")
+        else:
+            # Older clients omit IDs. Only the same unchanged value can retain its identity.
+            before = next((n for n in previous.numbers if n.raw == raw and n.number_id not in claimed),
+                          None) if previous and "number_id" not in item else None
+        if before is not None:
+            number_id = before.number_id
+            claimed.add(number_id)
+        private = item.get("private", before.private if before else linked and label == "cell")
+        if not isinstance(private, bool):
+            raise _Invalid("Choose whether the number is private")
+        out.append(ContactNumber(raw=raw, label=label, preferred=bool(item.get("preferred", False)),
+                                 number_id=number_id, private=private))
     if out and not any(n.preferred for n in out):
         out[0] = replace(out[0], preferred=True)
     first = next((i for i, n in enumerate(out) if n.preferred), None)
     out = [replace(n, preferred=i == first) for i, n in enumerate(out)]
-    return with_e164(out, region)
+    numbers = with_e164(out, region)
+    private_values = {n.e164 or n.raw for n in numbers if n.private}
+    if any((n.e164 or n.raw) in private_values for n in numbers if not n.private):
+        raise _Invalid("The same number cannot be both public and private.")
+    return numbers
 
 
 def _strings(value: Any, field: str, *, limit: int) -> tuple[str, ...]:
@@ -381,13 +438,15 @@ def _strings(value: Any, field: str, *, limit: int) -> tuple[str, ...]:
     return tuple(dict.fromkeys(item for item in (_text(v, field) for v in value) if item))
 
 
-def _checked(contact: Contact) -> Contact:
+def _checked(contact: Contact, *, creating_account: bool = False) -> Contact:
     """Bounds for a contact that arrives as a stored-contact dict (import)."""
     _text(contact.id, "id", limit=_MAX_ID, required=True)
     _text(contact.name, "name", limit=_MAX_NAME)
     _text(contact.organization, "organization")
     extension = _text(contact.extension, "extension", limit=64)
-    if not contact.display_name().strip() or not (contact.numbers or contact.sip_uris or extension):
+    if not contact.display_name().strip() or not (
+        contact.numbers or contact.sip_uris or extension or contact.account_links or creating_account
+    ):
         raise _Invalid("A contact needs a name and a dial target")
     if contact.share_override not in _OVERRIDES:
         raise _Invalid("share_override must be inherit, share or hide")
@@ -410,17 +469,19 @@ def _roster_record(raw: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in raw.items() if k not in _CONTACT_KEYS and k not in _ECHO_KEYS}
 
 
-def _incoming_contact(raw: dict[str, Any], region: str, previous: Contact | None) -> Contact:
-    numbers = _numbers(raw.get("numbers"), region)
+def _incoming_contact(raw: dict[str, Any], region: str, previous: Contact | None,
+                      links: tuple[AccountLink, ...], *, creating_account: bool) -> Contact:
+    linked = bool(links) or creating_account
+    numbers = _numbers(raw.get("numbers"), region, previous, linked=linked)
     sip_uris = _strings(raw.get("sip_uris"), "sip_uris", limit=_MAX_URIS)
     extra = _roster_record(raw)
     if not numbers and extra.get("number"):
-        numbers = _numbers([extra["number"]], region)
+        numbers = _numbers([extra["number"]], region, previous, linked=linked)
     if not sip_uris and extra.get("sip_uri"):
         sip_uris = _strings([extra["sip_uri"]], "sip_uri", limit=1)
     name = _text(raw.get("name"), "name", limit=_MAX_NAME, required=True)
     extension = _text(raw.get("extension"), "extension", limit=64)
-    if not (numbers or sip_uris or extension):
+    if not (numbers or sip_uris or extension or linked):
         raise _Invalid("A contact needs a number, a SIP URI or an extension")
     override = raw.get("share_override", previous.share_override if previous else "inherit")
     if override not in _OVERRIDES:
@@ -431,6 +492,7 @@ def _incoming_contact(raw: dict[str, Any], region: str, previous: Contact | None
         name=name,
         organization=_text(raw.get("organization"), "organization"),
         numbers=numbers,
+        account_links=links,
         sip_uris=sip_uris,
         extension=extension,
         categories=frozenset(_strings(raw.get("categories"), "categories", limit=_MAX_CATEGORIES)),
@@ -471,18 +533,29 @@ def _conflicts(
 # -- list ---------------------------------------------------------------------------------
 
 
-def _filtered_rows(hass, entry, runtime, msg, *, rows: list[_Row] | None = None) -> list[_Row]:
+def _filtered_rows(hass, entry, runtime, msg, *, rows: list[_Row] | None = None, accounts=None) -> list[_Row]:
     """Apply the same filters to every page and the full export."""
     if rows is None:
         rows = _rows(hass, entry, runtime)
     source = msg.get("source_id")
     sources = (DIRECTORY_SOURCE, SUBENTRY_SOURCE) if source == "internal" else (source,)
+    query = msg.get("query", "")
+    def matches(contact):
+        if contact_matches(contact, query):
+            return True
+        if accounts and contact.account_links:
+            for link in contact.account_links:
+                row = accounts.get(link.subentry_id)
+                if row and any(query.casefold() in row[key].casefold() for key in ("name", "username", "extension")):
+                    return True
+        return False
+
     return [
         row for row in rows
         if (source is None or row.contact.source_id in sources)
         and ("kind" not in msg or row.kind == msg["kind"])
         and ("shared" not in msg or row.shared == msg["shared"])
-        and contact_matches(row.contact, msg.get("query", ""))
+        and matches(row.contact)
     ]
 
 
@@ -503,12 +576,44 @@ async def websocket_list(hass, connection, msg, entry, runtime):
     if (sources := getattr(getattr(runtime, "contact_photos", None), "sources", None)) is not None:
         await sources.wait()
     rows = _rows(hass, entry, runtime)
-    matched = _filtered_rows(hass, entry, runtime, msg, rows=rows)
+    accounts = _ports(hass).accounts(entry)
+    matched = _filtered_rows(hass, entry, runtime, msg, rows=rows, accounts=accounts)
+    # Keep one person in the combined view. The SIP account filter and
+    # managed exports still expose each separately owned PBX destination.
+    grouped = {link.subentry_id for row in matched for link in row.contact.account_links}
+    if grouped:
+        matched = [row for row in matched if row.subentry_id not in grouped]
+        rows = [row for row in rows if row.subentry_id not in grouped]
     page = matched[msg["offset"]: msg["offset"] + msg["limit"]]
     duplicate_of = _duplicate_finder(rows) if page else None
     connection.send_result(msg["id"], {
-        "items": [_item(entry, runtime, row, duplicate_of(row.contact)) for row in page],
+        "items": [_item(entry, runtime, row, duplicate_of(row.contact), accounts) for row in page],
         "total": len(matched),
+    })
+
+
+@_command({vol.Optional("subentry_id"): str, vol.Optional("contact_id"): str})
+async def websocket_accounts(hass, connection, msg, entry, runtime):
+    """Resolve an exact account even when its contact is on a different page."""
+    accounts = _ports(hass).accounts(entry)
+    selected = msg.get("subentry_id")
+    if selected and selected not in accounts:
+        connection.send_error(msg["id"], "contact_changed", "The selected SIP account no longer exists.")
+        return
+    contact = runtime.contacts.contact_for_account(entry.entry_id, selected) if selected else None
+    if "contact_id" in msg:
+        chosen = runtime.contacts.manual_contact(msg["contact_id"])
+        if not chosen or (contact and chosen is not contact):
+            connection.send_error(msg["id"], "contact_changed", "This contact has changed. Reopen it.")
+            return
+        contact = chosen
+    connection.send_result(msg["id"], {
+        "entry_id": entry.entry_id,
+        "accounts": list(accounts.values()),
+        "contact": _contact_item(runtime, contact) if contact else None,
+        **({"contacts": [{"id": c.id, "name": c.display_name(), "extension": c.extension}
+                         for c in runtime.contacts.contacts(MANUAL_SOURCE)]}
+           if selected and contact is None else {}),
     })
 
 
@@ -520,7 +625,8 @@ async def websocket_list(hass, connection, msg, entry, runtime):
 async def websocket_export(hass, connection, msg, entry, runtime):
     """Export a coherent admin-only snapshot, including matches beyond the current page."""
     filtered = _filtered_rows(hass, entry, runtime, msg)
-    rows = [row for row in filtered if row.shared or msg["include_private"]]
+    rows = [row for row in filtered if (row.shared or msg["include_private"])
+            and (row.contact.source_id != MANUAL_SOURCE or row.contact.has_directory_target())]
     if len(rows) > MAX_BATCH:
         connection.send_error(msg["id"], "content_too_large", "This export is too large. Narrow the filters and try again.")
         return
@@ -567,6 +673,8 @@ def _person_changed(hass, store, msg, contact_id, person) -> bool:
     vol.Required("contact"): dict,
     vol.Optional("previous_person"): str,
     vol.Optional("selected_person_id"): str,
+    vol.Optional("previous_revision"): str,
+    vol.Optional("create_account"): {vol.Required("extension"): vol.All(str, vol.Length(max=64))},
 })
 async def websocket_save(hass, connection, msg, entry, runtime):
     raw = msg["contact"]
@@ -582,22 +690,34 @@ async def websocket_save(hass, connection, msg, entry, runtime):
         return
     wanted = str(raw.get("id") or "").strip()
     manual_by_id = {c.id: c for c in store.contacts(MANUAL_SOURCE)}
+    previous = manual_by_id.get(wanted)
+    creating = "create_account" in msg
+    if "previous_revision" in msg and (not previous or msg["previous_revision"] != store.revision):
+        connection.send_error(msg["id"], "contact_changed", "This contact has changed. Reopen it.")
+        return
     if wanted and wanted not in manual_by_id and wanted.casefold() in _taken_ids(hass, entry, runtime) - {
         i.casefold() for i in manual_by_id
     }:
         connection.send_error(msg["id"], "not_address_book", "That id belongs to a read-only contact")
         return
     try:
-        contact = _incoming_contact(raw, region, manual_by_id.get(wanted))
+        links = _links(entry, store, _ports(hass).accounts(entry), raw, previous)
+        contact = _incoming_contact(raw, region, previous, links, creating_account=creating)
         if not wanted:
             taken = _taken_ids(hass, entry, runtime)
+            if links or creating:
+                taken.update(key.casefold() for kind, key in _ports(hass).directory_owners(entry) if kind == "phone")
             contact = replace(contact, id=unique_id(slugify(contact.name) or "contact", taken))
-        _checked(contact)
+        _checked(contact, creating_account=creating)
+    except _Changed as err:
+        connection.send_error(msg["id"], "contact_changed", str(err))
+        return
     except _Invalid as err:
         connection.send_error(msg["id"], "invalid_contact", str(err))
         return
     try:
-        _check_namespace(hass, [contact], replacing={contact.id})
+        if contact.has_directory_target():
+            _check_namespace(hass, [contact], replacing={contact.id})
     except ValueError as err:
         connection.send_error(msg["id"], "namespace_conflict", str(err))
         return
@@ -607,11 +727,18 @@ async def websocket_save(hass, connection, msg, entry, runtime):
             connection.send_error(msg["id"], "contact_changed",
                                   "The person assignment changed. Reopen the editor and try again.")
             return
+        if creating:
+            extension = _text(msg["create_account"]["extension"], "extension", limit=64, required=True)
+            if not extension.isascii() or not extension.isdigit():
+                raise _Invalid("Enter a numeric extension for the SIP account.")
+            flow_id = await _ports(hass).start_account(hass, entry, contact, person, extension)
+            connection.send_result(msg["id"], {"flow_id": flow_id, "contact_id": contact.id})
+            return
         store.upsert_manual([contact], person=person)
     except ValueError as err:
         connection.send_error(msg["id"], "invalid_contact", str(err))
         return
-    connection.send_result(msg["id"], {"contact": _contact_item(runtime, contact)})
+    connection.send_result(msg["id"], {"contact": _contact_item(runtime, store.manual_contact(contact.id))})
 
 
 @_command({vol.Required("ids"): vol.All([str], vol.Length(max=MAX_BATCH))})
@@ -806,6 +933,10 @@ async def websocket_import_commit(hass, connection, msg, entry, runtime):
     try:
         incoming = []
         for raw in msg["contacts"]:
+            if "account_links" in raw or (isinstance(raw.get("numbers"), list) and any(
+                isinstance(n, dict) and ("number_id" in n or "private" in n) for n in raw["numbers"]
+            )):
+                raise _Invalid("Account links and local number settings cannot be imported.")
             try:
                 contact = Contact.from_dict(raw)
             except (KeyError, TypeError, ValueError, AttributeError) as err:
@@ -953,6 +1084,7 @@ async def websocket_sources(hass, connection, msg, entry, runtime):
     if esp["budget"] == 0 and esp["shared"] > 0:
         warnings.append("esp_budget_exhausted")
     connection.send_result(msg["id"], {
+        "entry_id": entry.entry_id,
         "sources": [_source_dict(runtime, source) for source in _sorted_sources(entry)],
         "settings": _settings_dict(runtime),
         "shared_count": shared_count,

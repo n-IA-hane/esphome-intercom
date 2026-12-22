@@ -154,6 +154,7 @@ def _vcard(row: _Row) -> Iterator[str]:
 
 def _rows(rows: Iterable[tuple[Contact, str]]) -> Iterator[_Row]:
     for contact, kind in rows:
+        contact = contact.public_copy()
         manual = kind == "address_book" and contact.source_id == MANUAL_SOURCE
         public = replace(contact, id=contact.id if manual else "",
                          sip_uris=tuple(portable_sip_uris(contact.sip_uris)))

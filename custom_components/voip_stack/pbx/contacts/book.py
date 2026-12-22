@@ -83,7 +83,7 @@ class ContactBook:
             )
         )
         self._all: tuple[Contact, ...] = tuple(kept)
-        self._shared: tuple[Contact, ...] = tuple(c for c in kept if self.is_shared(c))
+        self._shared: tuple[Contact, ...] = tuple(c.public_copy() for c in kept if self.is_shared(c))
         self._rank = {(c.source_id, c.id): i for i, c in enumerate(self._shared)}
         self._shared_keys = frozenset(self._rank)
         self._rank_by_id: dict[str, int] = {}
@@ -105,6 +105,8 @@ class ContactBook:
         return self._all
 
     def is_shared(self, contact: Contact) -> bool:
+        if (contact.account_links or any(n.private for n in contact.numbers)) and not contact.has_directory_target():
+            return False
         if contact.share_override == "share":
             return True
         if contact.share_override == "hide":
@@ -151,7 +153,7 @@ class ContactBook:
         text = (query or "").strip().casefold()
         digits = _digits(text)
         matched: list[Contact] = []
-        for c in self._all:
+        for c in self._shared if shared else self._all:
             if source_id is not None and c.source_id != source_id:
                 continue
             if shared is not None and ((c.source_id, c.id) in self._shared_keys) != shared:

@@ -456,6 +456,12 @@ phones may have different limits.
 
 ### Add a contact
 
+To keep several SIP accounts and a private mobile number on one person's
+contact, open **Contacts** in the sidebar. Choose **Add contact** or
+**Contact details** beside an existing account. See
+[link SIP accounts to one contact](CONTACT_SOURCES.md#link-sip-accounts-to-one-contact)
+for forwarding, ringing time and account settings.
+
 Choose **Add contact** in VoIP Stack settings. The type determines what
 happens when someone dials the name.
 
@@ -522,6 +528,8 @@ To copy the phonebook, use [**Contacts > Export**](CONTACT_SOURCES.md#export-con
 Choose CSV for a spreadsheet, vCard for a phone or VoIP Stack JSON to
 compare destinations with another installation. The export covers all
 matching pages. Private contacts require a separate check mark.
+Numbers marked **Private number** and local SIP account links stay in
+Home Assistant even when you include unshared contacts.
 
 For a one-time import, select **Import**, choose the file and review the
 preview in **Merge** mode. If an extension belongs to a phone or a speaker,

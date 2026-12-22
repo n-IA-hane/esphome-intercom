@@ -47,6 +47,54 @@ cannot shadow a phone, an extension or a short number, and it is not offered in
 the destination pickers. A rename or delete on the server therefore cannot break
 saved routing.
 
+## Link SIP accounts to one contact
+
+Alex answers **Office (201)** during the day and **Home (302)** in the
+evening. Keep both accounts and put Alex's mobile number in one place. A
+change to that number then follows every rule that uses it.
+
+Open **Contacts** as an administrator. Choose **Add contact**, or select
+**Edit** on a manual contact. Under **SIP accounts** choose one of these
+options.
+
+| Choice | What happens when you save |
+| --- | --- |
+| **Contact only** | Save an address book contact with a number, extension or SIP address. |
+| **Link an existing account** | Choose Office, then Home. Each account keeps its own login, devices, mailbox and call rules. |
+| **Create a SIP account** | Enter a free **New account extension** and select **Continue**. The Home Assistant account editor suggests the extension as the SIP username and generates a password. You can change either. Cancelling leaves the contact and account unchanged. |
+
+You can also start on an existing SIP account. Choose **Contact details**
+beside the account and select a manual contact or **New contact**. A single
+account can belong to one contact at a time. Use **Unlink** and save before
+moving it. Changing the account's username keeps the link. Deleting and
+recreating an account with the same login does not restore it.
+
+The combined list shows Alex once. Search for either extension to find the
+same contact. Select **SIP account** in the type filter to see individual
+accounts. Keep the contact's own **Extension** and **SIP URI** empty unless
+you need a separate address book route. Linking an account alone adds no
+extra dialable name or extension.
+
+### Use a mobile number for forwarding
+
+1. Choose **Add number**, enter the number and select **Mobile**. Mark
+   **Preferred** only if you want it to be the contact's usual number.
+2. Leave **Private number** checked to keep it out of the phonebook sensor,
+   desk phones, ESP directories and downloaded files. New mobile numbers on
+   linked contacts start private. Linking an existing contact keeps the
+   visibility of its saved numbers. Caller identification can still use them.
+3. Select **Save and configure** beside Office. In its
+   [incoming call settings](PHONE_ROUTING.md), choose the mobile number for
+   the desired rule. Configure the ringing time, physical phones, groups
+   and queues there too. Home has its own settings.
+
+Edit the same number field to keep its forwarding rules. The editor shows
+how many rules use each number. Removing the number, changing its label,
+disabling the contact or unlinking the account can leave a rule without a
+mobile destination. Choose a replacement in that account's settings.
+Adding a number with the same digits does not repair the previous rule.
+Deleting a contact keeps the SIP accounts.
+
 ## Add an address book
 
 1. Open **Settings > Devices & services > VoIP Stack**.
@@ -234,9 +282,9 @@ The panel is in the sidebar for administrators. It has three tabs.
   with a label and a preferred flag, extension, SIP address, categories,
   enabled, and the share override.
 - Select several manual contacts and use **Delete selected**.
-- Synced and native contacts are read-only here. Keep editing synced contacts
-  on the source server. **Add call destination** and **Edit in VoIP Stack**
-  link to the integration page.
+- Edit synced contacts on the source server. For SIP accounts use
+  [**Contact details**](#link-sip-accounts-to-one-contact). **Add call
+  destination** and **Edit in VoIP Stack** link to the integration page.
 - Badges show the source, whether the contact is shared, disabled contacts, and
   duplicates. A contact with a photo shows it next to the name.
 
@@ -247,6 +295,12 @@ Set the filters you want, choose **Export**, pick a format and select
 the first one. Clear the filters to export the shared phonebook. To include
 private or disabled contacts, explicitly select **Include contacts that are
 not shared** for that download.
+
+**Private number** applies to an individual number even when the contact
+is shared. This number and the local links to SIP accounts stay in Home
+Assistant, including when you export unshared contacts. A profile containing
+only private numbers and account links has no separate address book row to
+download. The managed SIP accounts still appear as references.
 
 <img src="images/contacts-export.png" width="390" alt="Export dialog with VoIP Stack JSON selected and private contacts excluded">
 
@@ -275,6 +329,11 @@ Use a Home Assistant backup to move the full PBX configuration.
    preview. If another edit changes the proposed import, review it again.
 4. Choose **Import** or skip the conflicting rows. A file with no importable
    rows cannot clear the list.
+
+**Merge** preserves links and private numbers on matching contacts.
+**Replace manual contacts** removes the old profiles and their local links.
+Review forwarding rules before replacing the list. An import never creates
+a SIP account or links one by matching a name, username or extension.
 
 Before upload, the browser turns the first embedded photo of each card into a
 small square JPEG, and removes logos, sounds, keys and photos given as a URL.

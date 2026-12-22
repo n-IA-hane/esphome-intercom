@@ -1,0 +1,214 @@
+// From https://github.com/n-IA-hane/esphome-intercom
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
+// Contacts only owns the link. HA's native phone subentry flow supplies the
+// fields, labels, validation, account creation and device assignments.
+const version = new URL(import.meta.url).searchParams.get("v") || "dev";
+const { ensureNativeForm } = await import(`./voip-stack-form.js?v=${encodeURIComponent(version)}`);
+const FLOW = "config/config_entries/subentries/flow";
+const PREFIX = "component.voip_stack.config_subentries.phone.";
+
+function initialValues(schema) {
+  const data = {};
+  for (const field of schema) {
+    const value = field.description?.suggested_value ?? field.default;
+    if (value !== undefined) data[field.name] = value;
+    else if (field.type === "expandable") data[field.name] = initialValues(field.schema);
+  }
+  return data;
+}
+
+// A direct link can open Contacts before Lovelace registers ha-form. In
+// that case show only the native creation step's text selectors. Existing
+// settings stay in their HA editor and are never copied into a partial form.
+function accountTextFields(hass, step, data, t) {
+  const form = document.createElement("fieldset");
+  form.data = {};
+  const prefix = PREFIX + "step." + step.step_id + ".data.";
+  for (const field of step.data_schema) {
+    if (!field.selector?.text) continue;
+    const label = document.createElement("label");
+    label.className = "field";
+    label.textContent = hass.localize?.(prefix + field.name) || field.name;
+    const control = document.createElement("input");
+    const credential = field.selector.text.type === "password";
+    control.type = credential ? "password" : "text";
+    control.autocomplete = credential ? "new-password" : "off";
+    control.value = form.data[field.name] = data[field.name] ?? "";
+    control.oninput = () => { form.data[field.name] = control.value; };
+    label.append(control);
+    form.append(label);
+    if (credential) {
+      const show = document.createElement("label");
+      show.className = "choice";
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.onchange = () => { control.type = check.checked ? "text" : "password"; };
+      show.append(check, t("Show password"));
+      form.append(show);
+    }
+    if (step.errors?.[field.name]) {
+      const error = document.createElement("span");
+      error.className = "error";
+      error.textContent = hass.localize?.(PREFIX + "error." + step.errors[field.name]) || t("The account could not be saved.");
+      form.append(error);
+    }
+  }
+  if (!("password" in form.data)) throw Error("Missing account credentials field");
+  return form;
+}
+
+function nativeForm(hass, step, data) {
+  const form = document.createElement("ha-form");
+  const prefix = PREFIX + "step." + step.step_id + ".";
+  const translate = (key) => hass.localize?.(key, step.description_placeholders);
+  const fieldKey = (field, options, helper) => {
+    if (field.type === "expandable") return prefix + "sections." + field.name + (helper ? ".description" : ".name");
+    const section = options?.path?.[0];
+    return prefix + (section ? "sections." + section + "." : "") + (helper ? "data_description." : "data.") + field.name;
+  };
+  form.hass = hass;
+  form.context = { handler: step.handler, domain: "voip_stack" };
+  form.narrow = true;
+  form.computeLabel = (field, _, options) => translate(fieldKey(field, options, false)) || field.name;
+  form.computeHelper = (field, options) => {
+    const help = translate(fieldKey(field, options, true)) || "";
+    if (!help || !customElements.get("ha-markdown")) return help;
+    const markdown = document.createElement("ha-markdown");
+    markdown.content = help;
+    return markdown;
+  };
+  form.computeError = (code) => translate(PREFIX + "error." + code) || code;
+  form.localizeValue = (key, values) => hass.localize?.("component.voip_stack.selector." + key, values);
+  form.error = step.errors;
+  form.schema = step.data_schema;
+  form.data = data;
+  form.addEventListener("value-changed", event => { form.data = event.detail.value; });
+  return form;
+}
+
+/** Present exactly one HA-owned flow and release it on cancellation or navigation. */
+export async function editAccount(panel, { entryId, subentryId, flowId, settingsUrl }) {
+  const hass = panel.hass;
+  const t = text => panel.translate(text);
+  const headers = { "HA-Frontend-Base": location.origin };
+  const dialog = document.createElement("dialog");
+  dialog.className = "dialog account-dialog";
+  dialog.setAttribute("aria-label", t("SIP account"));
+  const heading = document.createElement("h2");
+  heading.textContent = t("SIP account");
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  status.textContent = t("Loading...");
+  const controls = document.createElement("div");
+  controls.className = "buttons";
+  const cancel = document.createElement("button");
+  cancel.textContent = t("Cancel");
+  cancel.type = "button";
+  const submit = document.createElement("button");
+  submit.type = "button";
+  submit.className = "primary";
+  submit.textContent = t("Save");
+  submit.disabled = true;
+  controls.append(cancel, submit);
+  dialog.append(heading, status, controls);
+  panel.shadowRoot.append(dialog);
+  let current = flowId;
+  let form, finished = false, saving = false;
+  const live = () => panel.isConnected && panel.hass.connection === hass.connection && dialog.open;
+  const closeFlow = () => {
+    const id = current;
+    current = undefined;
+    if (id) void hass.callApi("DELETE", FLOW + "/" + id).catch(() => {});
+  };
+  const done = new Promise(resolve => {
+    dialog.onclose = () => {
+      if (!saving) closeFlow();
+      form?.remove();
+      dialog.remove();
+      if (panel.accountDialog === dialog) panel.accountDialog = null;
+      resolve(finished);
+    };
+  });
+  const showError = message => {
+    status.setAttribute("role", "alert");
+    status.className = "error";
+    status.textContent = message;
+    status.scrollIntoView({block: "nearest"});
+  };
+  const render = step => {
+    if (step.type === "create_entry" || (step.type === "abort" && step.reason === "reconfigure_successful")) {
+      current = undefined;
+      finished = true;
+      dialog.close();
+      return;
+    }
+    if (step.type !== "form") {
+      current = undefined;
+      submit.disabled = true;
+      showError(hass.localize?.(PREFIX + "abort." + step.reason) || t("The account could not be saved."));
+      return;
+    }
+    current = step.flow_id;
+    // A blank native edit field keeps the existing credential on the server.
+    if (subentryId) {
+      step.data_schema = step.data_schema.map(field => field.name === "password" ? { ...field, default: "" } : field);
+    }
+    const values = form?.data || initialValues(step.data_schema);
+    form?.remove();
+    form = customElements.get("ha-form") ? nativeForm(hass, step, values) : accountTextFields(hass, step, values, t);
+    controls.before(form);
+    status.textContent = "";
+    submit.disabled = false;
+    if (step.errors?.base) showError(form.computeError(step.errors.base));
+  };
+  dialog.oncancel = event => { if (saving) event.preventDefault(); };
+  cancel.onclick = () => dialog.close();
+  submit.onclick = async () => {
+    if (saving || !current || !form) return;
+    saving = submit.disabled = cancel.disabled = form.disabled = true;
+    try {
+      const step = await hass.callApi("POST", FLOW + "/" + current, form.data, headers);
+      if (live()) render(step);
+    } catch {
+      if (live()) {
+        submit.disabled = false;
+        showError(t("The account could not be saved."));
+      }
+    } finally {
+      saving = cancel.disabled = form.disabled = false;
+      if (!live()) closeFlow();
+    }
+  };
+  panel.accountDialog = dialog;
+  dialog.showModal();
+  try {
+    await Promise.all([
+      ensureNativeForm().catch(() => {}),
+      hass.loadBackendTranslation?.("config_subentries", "voip_stack"),
+      hass.loadBackendTranslation?.("selector", "voip_stack"),
+    ]);
+    if (!live()) return done;
+    if (!customElements.get("ha-form") && subentryId) {
+      const link = document.createElement("a");
+      link.className = "button";
+      link.href = settingsUrl;
+      link.textContent = t("Edit in VoIP Stack");
+      status.replaceChildren(link);
+      submit.hidden = true;
+      return done;
+    }
+    const step = current
+      ? await hass.callApi("GET", FLOW + "/" + current, undefined, headers)
+      : await hass.callApi("POST", FLOW, { handler: [entryId, "phone"], subentry_id: subentryId }, headers);
+    current = step.flow_id;
+    if (live()) render(step);
+    else closeFlow();
+  } catch {
+    closeFlow();
+    if (live()) showError(t("The account editor could not be opened."));
+  }
+  return done;
+}

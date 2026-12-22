@@ -120,7 +120,7 @@ def contact_from_roster_record(
     if previous is not None and sip_uri and previous.sip_uris[:1] == (sip_uri,):
         sip_uris = previous.sip_uris
     categories = frozenset(_text(c) for c in (metadata.get("categories") or ()) if _text(c))
-    return Contact(
+    contact = Contact(
         id=contact_id,
         source_id=MANUAL_SOURCE,
         name=name,
@@ -133,10 +133,12 @@ def contact_from_roster_record(
         enabled=bool(raw.get("enabled", True)),
         photo=previous.photo if previous is not None else "",
     )
+    return contact.retain_local_settings(previous) if previous is not None else contact
 
 
 def roster_record_from_contact(contact: Contact, *, shared: bool = True) -> dict[str, Any]:
     """Project a manual contact into the roster record the directory consumes."""
+    contact = contact.public_copy()
     preferred = contact.preferred_number()
     metadata: dict[str, Any] = {
         "contact_source": MANUAL_SOURCE,

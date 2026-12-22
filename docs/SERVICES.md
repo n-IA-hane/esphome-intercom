@@ -733,8 +733,10 @@ contains routes that belong to SIP accounts, groups and services.
   contact fields plus `source_id`, `source_title` (the address book title, or
   `manual`), `share_override` and `shared` (whether phones and cards see it).
 
-Neither field ever includes credentials. For the shared set that phones and
-cards see, see [contact sources](CONTACT_SOURCES.md#share-contacts-with-phones).
+Neither field includes credentials, numbers marked **Private number** or
+[local links to SIP accounts](CONTACT_SOURCES.md#link-sip-accounts-to-one-contact).
+This also applies with `include_contacts: true`. For the shared set that
+phones and cards see, see [contact sources](CONTACT_SOURCES.md#share-contacts-with-phones).
 
 ### `voip_stack.push_phonebook`
 

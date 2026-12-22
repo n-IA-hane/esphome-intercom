@@ -71,7 +71,7 @@ def _merge(existing: Contact, incoming: Contact) -> Contact:
     uris = incoming.sip_uris
     if not uris or uris == tuple(portable_sip_uris(existing.sip_uris)):
         uris = existing.sip_uris
-    return replace(
+    merged = replace(
         incoming,
         id=existing.id,
         share_override=existing.share_override,
@@ -84,6 +84,7 @@ def _merge(existing: Contact, incoming: Contact) -> Contact:
                     else incoming.remote_uid or existing.remote_uid),
         photo=incoming.photo or existing.photo,
     )
+    return merged.retain_local_settings(existing)
 
 
 @dataclass(slots=True)

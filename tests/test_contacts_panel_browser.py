@@ -70,7 +70,7 @@ def open_panel(runner, language="en"):
 
     def serve(route):
         name = route.request.url.rsplit("/", 1)[-1].partition("?")[0]
-        if name in {"voip-stack-contacts.js", "voip-stack-i18n.js"}:
+        if name in {"voip-stack-contacts.js", "voip-stack-i18n.js", "voip-stack-account-form.js", "voip-stack-form.js"}:
             route.fulfill(content_type="text/javascript", body=(ASSETS / name).read_text())
         else:
             route.fulfill(content_type="text/html", body="<html></html>")
@@ -98,6 +98,198 @@ def calls(page, name):
     return page.evaluate(
         "(name) => requests.filter(r => r.type === 'voip_stack/contacts/' + name)", name
     )
+
+
+def linked_panel(page, *, deep=False, language="en"):
+    page.set_default_timeout(4000)
+    page.set_viewport_size({"width": 320, "height": 720})
+    page.evaluate("""deep => {
+      if (deep) history.replaceState(null, "", "/voip-stack-contacts?entry_id=pbx&account=desk&mobile=1");
+      window.accounts = [
+        {entry_id:"pbx", subentry_id:"desk", name:"Office", extension:"201", username:"desk", enabled:true,
+          usage:{second:2, missing:1}},
+        {entry_id:"pbx", subentry_id:"home", name:"Living room", extension:"202", username:"home", enabled:true,usage:{}},
+      ];
+      const source = handlers.sources;
+      handlers.sources = async () => ({...await source(), entry_id:"pbx"});
+      handlers.list = async () => ({total:1,items:[{...fixtures.desk, name:"Office", display_name:"Office",
+        kind:"sip_account", subentry_id:"desk", source_id:"directory"}]});
+      window.person = deep ? {...fixtures.pizza,id:"alex",name:"Alex",numbers:[
+        {raw:"03111111",label:"cell",private:true,preferred:true,number_id:"second"}],
+        account_links:[{entry_id:"pbx",subentry_id:"desk"}]} : null;
+      handlers.accounts = async req => ({entry_id:"pbx", accounts, contact:person});
+    }""", deep)
+    mount(page, language)
+    page.wait_for_function("panel.sourcesData?.entry_id === 'pbx'")
+
+
+def test_link_accounts_from_an_existing_phone_without_creating_a_second_account():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        linked_panel(page)
+        page.get_by_role("button", name="Contact details · Office").click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog.get_by_label("Name", exact=True)).to_have_value("Office")
+        dialog.get_by_label("Link an existing account").select_option("home")
+        expect(dialog.get_by_text("Living room · 202 · home", exact=True)).to_be_visible()
+        dialog.get_by_label("Number", exact=True).fill("03333333")
+        expect(dialog.get_by_label("Private number")).to_be_checked()
+        assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth")
+        dialog.get_by_role("button", name="Save", exact=True).click()
+        expect(dialog).to_have_count(0)
+        saved, = calls(page, "save")
+        assert saved["contact"]["account_links"] == [
+            {"entry_id": "pbx", "subentry_id": identity} for identity in ("desk", "home")
+        ]
+        assert saved["contact"]["numbers"][0]["private"] is True
+        assert "create_account" not in saved and "password" not in str(saved)
+        browser.close()
+
+
+def test_account_link_opens_the_right_contact_and_marks_orphaned_rules_once():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        linked_panel(page, deep=True)
+        dialog = page.get_by_role("dialog")
+        expect(dialog.get_by_label("Name", exact=True)).to_have_value("Alex")
+        numbers = dialog.get_by_label("Number", exact=True)
+        expect(numbers).to_have_count(2)
+        expect(numbers.last).to_be_focused()
+        expect(dialog.get_by_text("Forwarding rules using this number: 2")).to_be_visible()
+        expect(dialog.get_by_text("Forwarding rules with a missing mobile number: 1")).to_be_visible()
+        assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth")
+        numbers.last.fill("03222222")
+        dialog.get_by_role("button", name="Remove number", exact=True).first.click()
+        expect(dialog.get_by_text("Forwarding rules with a missing mobile number: 3")).to_be_visible()
+        dialog.get_by_role("button", name="Cancel").click()
+        page.evaluate("panel.route = {path:'/voip-stack-contacts'}")
+        expect(dialog).to_have_count(0)
+        assert len(calls(page, "accounts")) == 1 and not calls(page, "save")
+        assert "account=" not in page.url and "mobile=" not in page.url
+        browser.close()
+
+
+def test_contact_account_form_uses_only_the_native_subentry_api_and_can_cancel():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        linked_panel(page)
+        page.evaluate("""() => {
+          window.nativeCalls=[];
+          // Only HA's form host and HTTP boundary are controlled.
+          customElements.define('ha-form',class extends HTMLElement {
+            set schema(value){this.textContent=value.map(field=>this.computeLabel(field)).join(' ')}
+          });
+          handlers.save = async req => {
+            window.pending=req.contact;
+            return {flow_id:'create-desk',contact_id:'desk-profile'};
+          };
+          panel.hass.callApi=async(method,url,data)=>{
+            nativeCalls.push({method,url});
+            if(method==='GET')return {flow_id:'create-desk',type:'form',step_id:'sip_account',
+              handler:['pbx','phone'],data_schema:[
+                {name:'extension',default:'451'},{name:'username',default:'451'},
+                {name:'routing',type:'expandable',schema:[]},
+                {name:'membership',type:'expandable',schema:[]},
+              ]};
+            if(method==='DELETE')return {};
+            if(data.username!=='451')throw Error('wrong login');
+            person={...pending,id:'desk-profile',account_links:[{entry_id:'pbx',subentry_id:'desk'}]};
+            return {type:'create_entry'};
+          };
+        }""")
+        page.get_by_role("button", name="Add contact").click()
+        edit = page.get_by_role("dialog", name="Add contact")
+        edit.get_by_label("Name", exact=True).fill("Office")
+        edit.get_by_role("combobox", name="SIP account", exact=True).select_option("create")
+        edit.get_by_label("New account extension").fill("451")
+        edit.get_by_role("button", name="Continue").click()
+        account = page.get_by_role("dialog", name="SIP account")
+        expect(account.locator("ha-form")).to_contain_text("routing membership")
+        account.get_by_role("button", name="Cancel").click()
+        expect(account).to_have_count(0)
+        expect(edit).to_be_visible()
+        edit.get_by_role("button", name="Continue").click()
+        account.get_by_role("button", name="Save").click()
+        expect(page.get_by_text("Contact saved.")).to_be_visible()
+        assert [c["method"] for c in page.evaluate("nativeCalls")] == ["GET", "DELETE", "GET", "POST"]
+        assert all(c["url"] == "config/config_entries/subentries/flow/create-desk" for c in page.evaluate("nativeCalls"))
+        assert all(c["create_account"] == {"extension": "451"} and "password" not in str(c)
+                   for c in calls(page, "save"))
+        browser.close()
+
+
+def test_direct_panel_load_can_finish_native_creation_without_lovelace():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        linked_panel(page, language="it")
+        page.evaluate("""() => {
+          window.submitted = false;
+          handlers.save = async req => {
+            window.pending = req.contact;
+            return {flow_id:'cold', contact_id:'profile'};
+          };
+          panel.hass.localize = key => ({name:'Nome account',username:'Utente SIP',password:'Password SIP',
+              extension:'Interno'})[key.split('.').at(-1)];
+          panel.hass.callApi = async (method,url,data) => {
+            if(method==='GET')return {flow_id:'cold',type:'form',step_id:'sip_account',
+              data_schema:[
+                {name:'name',selector:{text:{}},default:'Studio'},
+                {name:'extension',selector:{text:{}},default:'207'},
+                {name:'username',selector:{text:{}},default:'207'},
+                {name:'password',selector:{text:{type:'password'}},default:crypto.randomUUID()},
+              ]};
+            if(method==='POST'){
+              submitted = data.username==='studio' && Boolean(data.password);
+              person = {...pending,id:'profile',account_links:[{entry_id:'pbx',subentry_id:'desk'}]};
+              return {type:'create_entry'};
+            }
+            return {};
+          };
+        }""")
+        page.get_by_role("button", name="Aggiungi contatto").click()
+        edit = page.get_by_role("dialog", name="Aggiungi contatto")
+        edit.get_by_label("Nome", exact=True).fill("Studio")
+        edit.get_by_role("combobox", name="Account SIP", exact=True).select_option("create")
+        edit.get_by_label("Interno del nuovo account").fill("207")
+        expect(edit.get_by_label("Numero privato")).to_be_checked()
+        edit.get_by_role("button", name="Continua").click()
+        account = page.get_by_role("dialog", name="Account SIP")
+        expect(account.get_by_label("Utente SIP")).to_have_value("207")
+        assert account.locator('input[type="password"]').evaluate("el=>Boolean(el.value)")
+        account.get_by_label("Utente SIP").fill("studio")
+        account.get_by_role("button", name="Salva").click()
+        expect(page.get_by_text("Contatto salvato.")).to_be_visible()
+        assert page.evaluate("submitted") and "password" not in str(calls(page, "save"))
+        browser.close()
+
+
+def test_forwarding_warning_can_cancel_before_a_number_is_removed():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        linked_panel(page, deep=True)
+        edit = page.get_by_role("dialog", name="Edit contact")
+        edit.get_by_role("button", name="Remove number").first.click()
+        edit.get_by_role("button", name="Save", exact=True).click()
+        warning = page.get_by_role("dialog", name="Please confirm")
+        expect(warning).to_contain_text("2 forwarding rules")
+        warning.get_by_role("button", name="Cancel").click()
+        assert calls(page, "save") == []
+        expect(edit).to_be_visible()
+        edit.get_by_role("button", name="Save", exact=True).click()
+        warning.get_by_role("button", name="Continue").click()
+        expect(edit).to_have_count(0)
+        assert calls(page, "save")[0]["contact"]["numbers"] == []
+        browser.close()
 
 
 def test_search_edit_and_share_override():
