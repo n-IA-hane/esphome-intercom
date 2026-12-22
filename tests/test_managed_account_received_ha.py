@@ -177,7 +177,7 @@ async def test_registered_managed_account_received(
         elif origin == "trunk":
             provider, _ = await trunk_stack.enter_async_context(incoming(lab, "UDP", destination=dialed))
             result = await invite(lab, provider, target="450")
-            if result == "ringing":
+            if result in {"progress", "ringing"}:
                 result = await provider.wait_for_final(timeout=5)
             assert result == "in_call", provider.last_sip_status_code
             await connected()

@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 from .media_leg_updates import prepare_accepted_leg_update
 from ...pbx.bridge.early_media import prepare_early_media, selected_early_media
+from ...pbx.call.phases import LegKind
 from ...pbx.call.session import SessionHandoff
 from .sip_client_types import PreparedDialogMediaUpdate
 from .sip_local_media import admit_local_offer
@@ -33,6 +34,7 @@ class SipOfferProgress:
         self.closed = False
         self.selection = None
         self.final_contract = None
+        self._remove_audio_observer = None
         self._preparations: set[asyncio.Task[PreparedDialogMediaUpdate | None]] = set()
         self.callback = self.prepare
         self.retry_callback = self.retire_transaction
@@ -40,6 +42,43 @@ class SipOfferProgress:
             raise RuntimeError("The offered leg already has a provisional media owner")
         self.client.on_provisional_media = self.callback
         self.client.on_initial_invite_retry = self.retry_callback
+
+    async def indicate(self, status: int) -> None:
+        """Forward progress without fabricating alerting or duplicating a selected SDP."""
+        if (self.closed or not self.operation.current or self.session.answer_committed
+                or not self.source.current() or not self.destination.current()
+                or selected_early_media(self.session) is not None):
+            return
+        if status == 181:
+            await self.source.indicate("forwarded")
+        elif status == 182:
+            await self.source.indicate("queued")
+        elif status == 183:
+            await self.source.indicate("progress")
+
+    def _stop_observing_audio(self):
+        if self._remove_audio_observer is not None:
+            self._remove_audio_observer()
+            self._remove_audio_observer = None
+
+    def _observe_initial_audio(self, audio):
+        """Only the calling document needs notification of the first decoded RTP audio."""
+        selected = self.selection
+        if self.source.leg.kind != LegKind.BROWSER or selected.received_audio:
+            return
+
+        def received(pcm, _fmt):
+            if audio.receiver.comfort_noise_active or not any(pcm):
+                return
+            self._stop_observing_audio()
+            if (not self.closed and self.operation.current and not self.session.answer_committed
+                    and selected_early_media(self.session) is selected and not selected.adopted):
+                selected.received_audio = True
+                self.session.state_changed()
+
+        # Packet counters include silence and do not establish that the
+        # caller has heard audio. The document also observes its playout.
+        self._remove_audio_observer = audio.observe_pcm(received)
 
     async def prepare(self, candidate):
         """Keep a provisional READY wait owned by this exact Call operation.
@@ -147,6 +186,8 @@ class SipOfferProgress:
                     self.operation.commit(
                         lambda: self.destination.leg.observe_early_media(actual.remote_tag)
                     )
+                    if prepared is not None:
+                        self._observe_initial_audio(audio)
             finally:
                 admission.release()
 
@@ -164,6 +205,7 @@ class SipOfferProgress:
 
     async def accept_final(self) -> None:
         """Apply the final peer SDP on the already allocated early media leg."""
+        self._stop_observing_audio()
         value, candidate = self.selection, self.client.dialog
         if value is None or value.adopted or candidate is self.final_contract:
             return
@@ -203,6 +245,7 @@ class SipOfferProgress:
 
     async def retire_transaction(self):
         """Drain rejected early media while retaining this Dial, driver and socket."""
+        self._stop_observing_audio()
         self.final_contract = None
         preparations = tuple(self._preparations)
         for task in preparations:

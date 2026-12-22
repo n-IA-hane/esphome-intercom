@@ -1029,7 +1029,7 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
                 ("192.0.2.20", 5060),
             )
         )
-        self.assertEqual(await asyncio.wait_for(invite_task, timeout=0.2), "ringing")
+        self.assertEqual(await asyncio.wait_for(invite_task, timeout=0.2), "progress")
         final_task = asyncio.create_task(client.wait_for_final(timeout=0.2))
         client.queue.put_nowait(
             (
@@ -1126,7 +1126,7 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
 
         client.queue.put_nowait((progress("branch-a", 101, 42000), ("192.0.2.20", 5060)))
         await acknowledge_latest_prack(1)
-        self.assertEqual(await asyncio.wait_for(invite_task, timeout=0.2), "ringing")
+        self.assertEqual(await asyncio.wait_for(invite_task, timeout=0.2), "progress")
 
         final_task = asyncio.create_task(client.wait_for_final(timeout=0.2))
         client.queue.put_nowait((progress("branch-b", 201, 43000), ("192.0.2.20", 5060)))

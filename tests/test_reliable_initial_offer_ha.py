@@ -91,7 +91,7 @@ async def test_reliable_183_correlates_offer_and_answer_on_real_udp(hass, socket
             assert not prack.body
         result = await asyncio.wait_for(invite_task, 3)
         evidence["invite_result"] = result
-        if result == "ringing":
+        if result == "progress":
             result = await client.wait_for_final(timeout=3)
         evidence["final_result"] = result
         assert result == "in_call"
@@ -201,12 +201,12 @@ async def test_reliable_offer_retransmission_and_cancel_reuse_the_dialog_flow(ha
             remote_sip_port=port, delayed_offer=True, timeout=3)
         signaling = client.transport if protocol == "UDP" else client.writer
         if cancel:
-            assert result == "ringing"
+            assert result == "progress"
             assert client.request_cancel()
             assert await client.wait_for_final(timeout=3) == "cancelled"
             assert client.dialog is None
         else:
-            if result == "ringing":
+            if result == "progress":
                 result = await client.wait_for_final(timeout=3)
             assert result == "in_call"
             assert client.dialog is not None and client.dialog.remote_rtp_port == 42000

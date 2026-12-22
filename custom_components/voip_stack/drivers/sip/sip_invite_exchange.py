@@ -39,6 +39,7 @@ class InviteExchange:
     selection_errors: list[OSError | RuntimeError] = field(default_factory=list)
     request: bytes = b""
     udp_fallback_used: bool = False
+    on_progress: Callable[[int], Awaitable[None]] | None = None
 
     @classmethod
     def for_target(

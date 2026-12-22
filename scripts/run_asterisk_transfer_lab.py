@@ -196,7 +196,7 @@ module_app account.so
         outcome = await client.invite(
             target="1001", remote_host="127.0.0.1", remote_sip_port=sip_port, timeout=5
         )
-        if outcome == "ringing":
+        if outcome in {"ringing", "progress"}:
             outcome = await client.wait_for_final(timeout=5)
         assert outcome == "in_call", outcome
         watcher = asyncio.create_task(client.wait_for_dialog_termination())
@@ -269,7 +269,7 @@ module_app account.so
                 remote_sip_port=sip_port,
                 timeout=5,
             )
-            if outcome == "ringing":
+            if outcome in {"ringing", "progress"}:
                 outcome = await consultation.wait_for_final(timeout=5)
             assert outcome == "in_call", outcome
             consultation_watcher = asyncio.create_task(

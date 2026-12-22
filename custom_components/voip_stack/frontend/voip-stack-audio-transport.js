@@ -8,12 +8,14 @@ const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 const CLOSE_TIMEOUT_MS = 750;
 
 export class BrowserAudioTransport {
-  constructor(url, onStats) {
+  constructor(url, onStats, onRemoteAudio) {
     this.readyState = 0;
     this.bufferedAmount = 0;
     this.agreement = 0;
     this.onopen = this.onmessage = this.onerror = this.onclose = null;
     this._onStats = onStats;
+    this._onRemoteAudio = onRemoteAudio;
+    this.remoteAudio = false;
     this._requests = new Map();
     this._sequence = 0;
     this._connectUrl = url;
@@ -48,6 +50,9 @@ export class BrowserAudioTransport {
     } else if (message.type === "control") {
       this.agreement = message.agreement;
       this.onmessage?.({ target: this, data: message.data });
+    } else if (message.type === "remote_audio") {
+      this.remoteAudio = true;
+      this._onRemoteAudio?.();
     } else if (message.type === "stats") {
       this.bufferedAmount = message.bufferedAmount;
       this._onStats?.(message.stats);

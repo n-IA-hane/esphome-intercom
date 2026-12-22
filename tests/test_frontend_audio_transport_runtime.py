@@ -88,6 +88,12 @@ assert.equal(driver.agreement,agreement);
 assert.equal(driver.graph.id,4,"Video-only and identical audio contracts preserve the graph");
 driver.receive(frame(640));
 assert.equal(current.rx.messages.filter(x=>x.type==="audio").length,audioCount+1);
+assert.ok(!messages.some(x=>x.type==="remote_audio"),"Clocked silence is not remote audio");
+for(let index=0;index<2;index++){
+  const quiet=new Uint8Array(frame(640));quiet[1]=1;
+  driver.receive(quiet.buffer);
+}
+assert.equal(messages.filter(x=>x.type==="remote_audio").length,1,"Signal even one LSB, once per socket");
 current.tx.deliver({type:"audio",buffer:new Uint8Array(640).fill(7).buffer});
 assert.equal(driver.socket.sent.at(-1)[0],1);
 assert.equal(driver.socket.sent.at(-1)[1],7);

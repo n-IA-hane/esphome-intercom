@@ -187,12 +187,12 @@ class WebLegDriver(ParticipantDriver):
                 final_response_sent=True)
         return AnswerCommitResult(True, False)
 
-    async def indicate(self, indication: Literal["ringing", "progress"], *,
+    async def indicate(self, indication: Literal["ringing", "forwarded", "queued", "progress"], *,
                        media: object | None = None) -> bool:
         from ...pbx.call.observations import CallState
 
         self.require_current()
-        if indication not in {"ringing", "progress"}:
+        if indication not in {"ringing", "forwarded", "queued", "progress"}:
             raise ValueError("Unsupported document progress indication")
         if indication == "ringing" and not self.answered:
             self.registry.observe_leg(self.session.call_id, self.leg,

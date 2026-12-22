@@ -10,6 +10,7 @@ from __future__ import annotations
 from ...core.media import negotiator as media_negotiator
 
 import asyncio
+from collections.abc import Awaitable, Callable
 
 from ...core.task_runtime import create_deferred_task
 from ...core.worker_tasks import WorkerTasks
@@ -352,6 +353,7 @@ class SipInviteTransactions:
         delayed_offer: bool = False,
         answer_mode: str = "",
         audio_direction: str = "sendrecv",
+        on_progress: Callable[[int], Awaitable[None]] | None = None,
     ) -> str:
         """Run one owned INVITE transaction that survives caller-task cancellation."""
         if answer_mode not in {"", "Auto", "Manual"}:
@@ -376,6 +378,7 @@ class SipInviteTransactions:
                 delayed_offer=delayed_offer,
                 answer_mode=answer_mode,
                 audio_direction=audio_direction,
+                on_progress=on_progress,
             ),
             name=f"voip-sip-client-invite-{self.dialog_ids.call_id}",
         )
@@ -417,12 +420,14 @@ class SipInviteTransactions:
         delayed_offer: bool = False,
         answer_mode: str = "",
         audio_direction: str = "sendrecv",
+        on_progress: Callable[[int], Awaitable[None]] | None = None,
     ) -> str:
         self._invite_setup_deadline = asyncio.get_running_loop().time() + max(0.0, float(timeout))
         self._pending_answer_mode = answer_mode
         exchange = InviteExchange.for_target(
             target, remote_host, remote_sip_port, request_uri, self.signaling_transport,
         )
+        exchange.on_progress = on_progress
         if self.initial_next_hop is not None:
             # A trunk's transport address is independent of the called domain.
             # Only the initial transaction uses it; dialog routing stays owned
@@ -808,9 +813,13 @@ class SipInviteTransactions:
             # Proceeding is bounded by the caller/application policy,
             # not an implicit 60-second ringing limit (RFC 3261 17.1.1.2).
             transaction.reset_deadline(None)
+            # The first provisional frees the caller to wait on its application
+            # deadline. A later 180 still needs to reach the same Dial.
+            if exchange.on_progress is not None:
+                await exchange.on_progress(msg.status_code)
             progress = self._invite_progress
             if progress is not None and not progress.done():
-                progress.set_result("ringing")
+                progress.set_result("ringing" if msg.status_code == 180 else "progress")
         # A peer or controlled test transport can deliver a burst of
         # provisional responses without blocking. Yield so the caller
         # can observe progress or request cancellation promptly.

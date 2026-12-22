@@ -18,7 +18,7 @@ from custom_components.voip_stack.ha.web.media_call_lifetime import listen_for_m
 from custom_components.voip_stack.pbx.bridge.early_media import selected_early_media
 from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
 from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
-from tests.native_document_test_inputs import begin_call, drain_tasks, register_documents
+from tests.native_document_test_inputs import begin_call, drain_tasks, register_documents, until
 from tests.test_automation_originate_ha import lab as lab, assert_call_resources_released
 from tests.test_trunk_calls_ha import trunks as trunks
 from tests.test_sip_phone_transfers_ha import registered_phones as registered_phones
@@ -26,9 +26,55 @@ from tests.test_sip_phone_transfers_ha import registered_phones as registered_ph
 pytestmark = pytest.mark.ha
 
 
-@pytest.mark.parametrize("final_answer", [False, True])
+async def test_progress_alone_does_not_ring_the_calling_document(lab, monkeypatch, hass_admin_user):
+    source = PhoneEndpoint(endpoint_id="progress", name="Progress", username="Progress",
+        device_id="progress-device", kind="browser", availability="available")
+    document_id = "progress-owner"
+    context = await register_documents(lab, (source,), hass_admin_user, (document_id,))
+    phone = lab.phones[0]
+    phone.auto_answer = False
+    respond = phone.respond
+
+    def defer_alerting(request, address, status, body=b""):
+        if status != 180:
+            respond(request, address, status, body)
+
+    monkeypatch.setattr(phone, "respond", defer_alerting)
+    tasks = []
+    session = None
+    try:
+        session, _document, _command = await begin_call(lab, source, "bedroom0", document_id, context, tasks)
+        await asyncio.wait_for(phone.invited.wait(), 2)
+
+        def snapshot():
+            return _account_state(lab.hass, source.endpoint_id)
+
+        for code, reason in ((181, "Call Is Being Forwarded"), (182, "Queued"), (183, "Session Progress")):
+            phone.transport.sendto(sip.build_uas_response(
+                phone.last_request, code, reason, to_tag="bedroom"), phone.remote)
+            await until(lambda: snapshot()["sip_status_code"] == code)
+            state = snapshot()
+            assert state["state"] == "connecting"
+            assert not state["ringback"] and not state["early_media"] and not state["early_audio"]
+            assert state["call_id"] == session.call_id and state["generation"] == session.generation
+        respond(phone.last_request, phone.remote, 180)
+        await until(lambda: snapshot()["ringback"])
+        state = snapshot()
+        assert state["sip_status_code"] == 180 and state["state"] == "remote_ringing"
+        assert not session.answer_committed and state["connected_elapsed"] == 0
+    finally:
+        if session is not None:
+            await lab.hass.services.async_call("voip_stack", "hangup", {
+                "device_id": source.device_id, "call_id": session.call_id,
+            }, blocking=True, context=context)
+            await lab.hass.async_block_till_done()
+        await drain_tasks(tasks)
+    assert_call_resources_released(lab)
+
+
+@pytest.mark.parametrize("final_answer,alerted", [(False, True), (True, True), (True, False)])
 async def test_browser_183_keeps_media_owner_and_releases(
-    lab, monkeypatch, hass_admin_user, final_answer,
+    lab, monkeypatch, hass_admin_user, final_answer, alerted,
 ):
     source = PhoneEndpoint(
         endpoint_id="browser-early", name="Early", username="Early",
@@ -40,6 +86,8 @@ async def test_browser_183_keeps_media_owner_and_releases(
     original = phone.respond
 
     def provisional(request, address, status, body=b""):
+        if status == 180 and not alerted:
+            return
         if status == 200 and body:
             headers = [(name, request.header(name))
                 for name in ("Via", "From", "Call-ID", "CSeq")]
@@ -74,14 +122,18 @@ async def test_browser_183_keeps_media_owner_and_releases(
         assert selection.source_driver is source_leg.driver
         assert client.dialog is None, "183 must remain an early SIP dialog"
         state = _account_state(lab.hass, source.endpoint_id)
-        assert state["state"] == "remote_ringing" and not session.answer_committed
+        expected = "remote_ringing" if alerted else "connecting"
+        assert state["state"] == expected and not session.answer_committed
+        assert state["sip_status_code"] == 183
+        assert state["ringback"] is alerted
+        assert not state["early_audio"]
         assert state.get("early_media") is True, state
         assert state["can_attach_media"] is True
         assert state["connected_elapsed"] == 0.0
         # RouteLaunch acknowledges Dial admission; only the committed Call
         # answers. The public service may already have returned at 183.
         assert not session.committed_state.answer_committed
-        assert source_leg.state == "remote_ringing"
+        assert source_leg.state == expected
 
         # A stale rendered view must not select or revoke the real participant.
         lab.runtime.browser_phone_states[source.endpoint_id].update(
@@ -132,6 +184,7 @@ async def test_browser_183_keeps_media_owner_and_releases(
             assert _account_state(lab.hass, source.endpoint_id)["early_media"] is False
             answered_state = _account_state(lab.hass, source.endpoint_id)
             assert answered_state["state"] == "in_call" and session.answer_committed
+            assert not answered_state["ringback"] and not answered_state["early_audio"]
             event_context = lab.calls.event_context(call_id)
             assert answered_state["connected_elapsed"] == pytest.approx(
                 time.monotonic() - event_context.connected_at, abs=0.1

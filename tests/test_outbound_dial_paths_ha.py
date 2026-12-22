@@ -16,6 +16,7 @@ import socket
 import pytest
 
 from custom_components.voip_stack.drivers.sip import outbound_dial
+from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
@@ -99,13 +100,26 @@ async def test_browser_origination_returns_before_shared_attempt_completes(
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("end", ["answer", "busy", "cancel"])
+@pytest.mark.parametrize("end,progress_code", [
+    ("answer", None), ("busy", None), ("cancel", None),
+    ("cancel", 181), ("cancel", 182), ("cancel", 183),
+])
 async def test_inbound_bridge_returns_180_before_shared_attempt_completes(
-    trunks, observe_attempt, end
+    trunks, observe_attempt, end, progress_code, monkeypatch
 ):
     lab = trunks
     phone = lab.phones[0]
     phone.auto_answer = False
+    respond = phone.respond
+    if progress_code:
+        def deferred_ringing(request, address, status, body=b""):
+            if status != 180:
+                return respond(request, address, status, body)
+            headers = [(name, request.header(name)) for name in ("Via", "From", "Call-ID", "CSeq")]
+            headers.append(("To", request.header("To") + ";tag=bedroom"))
+            reason = {181: "Call Is Being Forwarded", 182: "Queued", 183: "Session Progress"}[progress_code]
+            phone.transport.sendto(sip.build_response(progress_code, reason, headers), address)
+        monkeypatch.setattr(phone, "respond", deferred_ringing)
     port = phone.transport.get_extra_info("sockname")[1]
     uri = f"sip:independent@127.0.0.1:{port}"
     lab.roster.append(await phone.static_entry(lab, uri, user="independent"))
@@ -132,20 +146,31 @@ async def test_inbound_bridge_returns_180_before_shared_attempt_completes(
         caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
         progress = await caller.invite(target="450", remote_host=listener[0],
             remote_sip_port=listener[1], timeout=3)
-        assert progress == "ringing"
+        assert progress == ("progress" if progress_code else "ringing")
         await wait_until(lambda: bool(started))
         dial, = started
         session = lab.calls.get_session(caller.dialog_ids.call_id)
         assert session is not None and session.live
         token = session.token
         assert sip_calls.sip_client_for(lab.calls, dial.client.dialog_ids.call_id) is dial.client
-        assert dial.initial_result == "ringing" and dial.client.dialog is None
+        if progress_code:
+            assert dial.initial_result == "calling"
+            assert [r.status_code for r in caller.protocol.invite_responses if r.status_code > 100] == [progress_code]
+            assert session.state != "remote_ringing"
+            for _ in range(2):
+                respond(phone.last_request, phone.remote, 180)
+            await wait_until(lambda: caller.last_sip_status_code == 180)
+            assert session.state == "remote_ringing"
+        else:
+            assert dial.initial_result == "ringing"
+        assert dial.client.dialog is None
         assert not session.answer_committed and not completed
         assert any(response.status_code == 180 for response in caller.protocol.invite_responses)
         assert not any(response.status_code >= 200 for response in caller.protocol.invite_responses)
         if end == "cancel":
             caller.request_cancel()
             assert await caller.wait_for_final(timeout=3) == "cancelled"
+            assert sum(r.status_code == 180 for r in caller.protocol.invite_responses) == 1
             await wait_until(lambda: any(message.method == "CANCEL" for message in phone.requests))
         else:
             phone.final_status = 486 if end == "busy" else 200

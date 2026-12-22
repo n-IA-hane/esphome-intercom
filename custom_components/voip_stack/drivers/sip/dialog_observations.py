@@ -60,6 +60,24 @@ def selected_client_dialog(registry: CallRegistry, call_id: str) -> SipDialog | 
     return dialog
 
 
+def provisional_status(session: CallSession) -> int:
+    """Prefer the selected early dialog and avoid reporting an arbitrary fork."""
+    if session.answer_committed or not session.live:
+        return 0
+    statuses = set()
+    for leg in session.legs.values():
+        if leg.role != "callee" or leg.phase not in {LegPhase.INVITING, LegPhase.RINGING}:
+            continue
+        code = getattr(leg.dialog, "last_sip_status_code", 0)
+        if code in {180, 181, 182, 183}:
+            if leg.early_dialog_tag:
+                return code
+            statuses.add(code)
+    if 180 in statuses:
+        return 180
+    return next(iter(statuses)) if len(statuses) == 1 else 0
+
+
 def has_outbound_signaling(session: CallSession, endpoint_id: str) -> bool:
     """Include a client's pending INVITE until its exact transaction settles."""
     return any(

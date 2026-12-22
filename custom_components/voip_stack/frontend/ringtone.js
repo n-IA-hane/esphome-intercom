@@ -5,6 +5,84 @@
 
 export const RINGTONE_REPEAT_MS = 2600;
 
+// ITU national tone plans (Operational Bulletin 955). Each cadence alternates
+// sound and silence in milliseconds. Dual frequencies sound simultaneously.
+function progressPlan(hz, ring, busy, congestion) {
+  return {
+    ringback: [[hz], ring],
+    busy: [[hz], [busy, busy]],
+    congestion: [[hz], [congestion, congestion]],
+  };
+}
+const ITU = progressPlan(425, [1000, 4000], 500, 200);
+const NORTH_AMERICA = {
+  ringback: [[440, 480], [2000, 4000]],
+  busy: [[480, 620], [500, 500]],
+  congestion: [[480, 620], [250, 250]],
+};
+const DOUBLE_RING = [[400, 450], [400, 200, 400, 2000]];
+const PROGRESS_PLANS = new Map(Object.entries({
+  IT: ITU, CH: ITU,
+  AT: progressPlan(420, [1000, 5000], 400, 200),
+  DE: progressPlan(425, [1000, 4000], 480, 240),
+  PT: progressPlan(425, [1000, 5000], 500, 200),
+  FR: progressPlan(440, [1500, 3500], 500, 250),
+  NL: progressPlan(425, [1000, 4000], 500, 250),
+  CZ: progressPlan(425, [1000, 4000], 330, 165),
+  BR: progressPlan(425, [1000, 4000], 250, 125),
+  ES: progressPlan(425, [1000, 4000], 500, 250),
+  SA: progressPlan(425, [1200, 4600], 500, 250),
+  US: NORTH_AMERICA, CA: NORTH_AMERICA,
+  GB: {ringback: DOUBLE_RING, busy: [[400], [375, 375]], congestion: [[400], [400, 350, 225, 525]]},
+  AU: {ringback: DOUBLE_RING, busy: [[425], [375, 375]], congestion: [[425], [375, 375]]},
+}));
+
+/** Render one bounded cycle on the audio clock, independent of page timers. */
+export function playVoipProgress(context, country, kind) {
+  if (context?.state !== "running" || !["ringback", "busy", "congestion"].includes(kind)) return null;
+  const plan = PROGRESS_PLANS.get(String(country || "").trim().toUpperCase()) || ITU;
+  const [frequencies, cadence] = plan[kind];
+  const loop = kind === "ringback";
+  const segments = loop ? cadence : [cadence[0], cadence[1], cadence[2] ?? cadence[0]];
+  // All national frequencies are below 1 kHz. A six-second mono cycle at
+  // 8 kHz needs at most 192 kB and has exact millisecond sample boundaries.
+  const rate = 8000;
+  const buffer = context.createBuffer(1, segments.reduce((a, b) => a + b) * 8, rate);
+  const samples = buffer.getChannelData(0);
+  const gain = 0.08 / frequencies.length;
+  let offset = 0;
+  for (const [index, duration] of segments.entries()) {
+    const count = duration * 8;
+    if (index % 2 === 0) {
+      for (const frequency of frequencies) {
+        const step = 2 * Math.PI * frequency / rate;
+        for (let i = 0; i < count; i++) {
+          const envelope = Math.min(1, i / 40, (count - 1 - i) / 40);
+          samples[offset + i] += Math.sin(i * step) * gain * envelope;
+        }
+      }
+    }
+    offset += count;
+  }
+  const playback = new ScheduledRingtone(context);
+  try {
+    const source = context.createBufferSource();
+    const resource = playback.track(source);
+    source.buffer = buffer;
+    source.loop = loop;
+    source.connect(context.destination);
+    source.start();
+    resource.started = true;
+  } catch (error) {
+    void playback.stop();
+    throw error;
+  } finally {
+    playback.sealed = true;
+    playback.finish();
+  }
+  return {stop: () => playback.stop(), drained: playback.drained};
+}
+
 const NOTE_INDEX = Object.freeze({
   C: 0,
   "C#": 1,

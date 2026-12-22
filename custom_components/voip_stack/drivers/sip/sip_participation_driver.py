@@ -495,10 +495,12 @@ class SipLegDriver(ParticipantDriver):
             audio_rtp_source=source.audio_leg.sender)
         return result
 
-    async def indicate(self, indication: Literal["ringing", "progress"], *,
+    async def indicate(self, indication: Literal["ringing", "forwarded", "queued", "progress"], *,
                        media: object | None = None) -> bool:
         self.require_current()
-        if indication not in {"ringing", "progress"}:
+        indications = {"ringing": (180, "Ringing"), "forwarded": (181, "Call Is Being Forwarded"),
+                       "queued": (182, "Queued"), "progress": (183, "Session Progress")}
+        if indication not in indications:
             raise ValueError("Unsupported SIP progress indication")
         if self.answered:
             return False
@@ -507,8 +509,7 @@ class SipLegDriver(ParticipantDriver):
             if media is not None:
                 answer_sdp = self.source_answer_sdp(media)
             return self.ports.send_response(self.leg.sip_call_id or self.leg_id,
-                180 if indication == "ringing" else 183,
-                "Ringing" if indication == "ringing" else "Session Progress",
+                *indications[indication],
                 answer_sdp=answer_sdp,
                 media_contract=self.media_source().invite if answer_sdp else None,
                 expected_generation=self.session.generation)

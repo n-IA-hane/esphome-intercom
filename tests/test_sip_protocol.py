@@ -5453,7 +5453,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 remote_host="192.0.2.10",
                 remote_sip_port=5060,
             ),
-            "ringing",
+            "progress",
         )
         self.assertEqual(await client.wait_for_final(), "in_call")
         messages = [sip.parse_message(raw) for raw, _addr in transport.sent]
@@ -6157,7 +6157,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             ["INVITE", "CANCEL", "ACK"],
         )
 
-    async def test_invite_treats_183_session_progress_as_ringing(self) -> None:
+    async def test_invite_reports_183_session_progress_without_alerting(self) -> None:
         sent: list[bytes] = []
         responses: asyncio.Queue[bytes] = asyncio.Queue()
         responses.put_nowait(
@@ -6194,7 +6194,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             remote_sip_port=5060,
             timeout=0.2,
         )
-        self.assertEqual(result, "ringing")
+        self.assertEqual(result, "progress")
         self.assertEqual(client.last_sip_status_code, 183)
         self.assertTrue(sent)
 

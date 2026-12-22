@@ -831,7 +831,7 @@ async def test_registered_sip_caller_receives_default_trunk_early_media(trunks, 
                         assert video_leg(owner.video).peer is None and owner.video.attachment is None
                 assert not re.search(rb"m=video [1-9]\d*", progress.body)
         else:
-            assert progress.status_code == 180 and not progress.body
+            assert progress.status_code == 183 and not progress.body
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(lab.hass.loop.sock_recv(audio, 2048), .1)
     finally:
@@ -1044,7 +1044,7 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
                             queued, _ = await caller.receive()
                             assert not (queued.status_code == 200 and queued.header("CSeq") == f"{ids.cseq} INVITE")
                 acknowledge_progress(first)
-        early = await source_response(180 if mode == "forward-bare" else 183)
+        early = await source_response(183)
         packet = None
         if mode == "forward-bare":
             assert not early.body

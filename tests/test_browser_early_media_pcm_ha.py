@@ -26,7 +26,7 @@ pytestmark = pytest.mark.ha
 @pytest.mark.parametrize("final_answer", [False, True])
 async def test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
     lab, monkeypatch, aiohttp_client, hass_admin_user, final_answer,
-    *, check_rtcp=False, before_connect=None,
+    *, check_rtcp=False, before_connect=None, alerted=True,
 ):
     from custom_components.voip_stack.ha.web import audio_ws_view
     from custom_components.voip_stack.core.media.audio_ws import decode_audio_frame
@@ -48,6 +48,12 @@ async def test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
     ))
     phone = lab.phones[0]
     phone.auto_answer = False
+    if not alerted:
+        original = phone.respond
+        def no_alert(request, address, status, body=b""):
+            if status != 180:
+                original(request, address, status, body)
+        monkeypatch.setattr(phone, "respond", no_alert)
     tasks = []
     call_id = ""
     ws = None
@@ -113,6 +119,8 @@ async def test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
         )
         ws = document.socket
         await wait_for(lambda: _account_state(lab.hass, endpoint.endpoint_id).get("early_media"))
+        before_audio = _account_state(lab.hass, endpoint.endpoint_id)
+        assert before_audio["ringback"] is alerted and not before_audio["early_audio"]
         # The service returns admission, not the eventual Dial answer.
         assert not session.answer_committed
         assert not session.committed_state.answer_committed
@@ -169,8 +177,17 @@ async def test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
         assert sum(abs(value + 32256) <= 32 for value in samples) > 500
         assert client.dialog is None, "The decoded audio must arrive before any final answer"
         state = _account_state(lab.hass, endpoint.endpoint_id)
-        assert state["state"] == "remote_ringing" and state["connected_elapsed"] == 0
+        assert state["state"] == ("remote_ringing" if alerted else "connecting")
+        assert state["connected_elapsed"] == 0
+        assert state["early_audio"] and not state["ringback"]
         assert not session.answer_committed
+        if not alerted:
+            # A later 180 can announce alerting without covering an announcement.
+            original(phone.last_request, phone.remote, 180)
+            await wait_for(lambda: _account_state(lab.hass, endpoint.endpoint_id)["state"] == "remote_ringing")
+            later = _account_state(lab.hass, endpoint.endpoint_id)
+            assert later["early_audio"] and not later["ringback"]
+            assert later["connected_elapsed"] == 0
 
         if check_rtcp:
             async with asyncio.timeout(5):
@@ -247,6 +264,14 @@ async def test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
     assert frame_audio.closed and document_lease.released.is_set()
     assert_call_resources_released(lab)
 
+
+
+async def test_183_alone_plays_remote_audio_without_local_ringback(
+    lab, monkeypatch, aiohttp_client, hass_admin_user,
+):
+    await test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
+        lab, monkeypatch, aiohttp_client, hass_admin_user, True, alerted=False,
+    )
 
 
 async def test_browser_rtcp_rr_before_answer_sr_after_answer_and_bye(

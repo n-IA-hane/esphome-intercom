@@ -440,7 +440,7 @@ async def _run_refer() -> dict[str, object]:
             remote_sip_port=callee.port,
             request_uri=f"sip:callee@127.0.0.1:{callee.port}",
         )
-        if result == "ringing":
+        if result in {"ringing", "progress"}:
             result = await client.wait_for_final()
         if result != "in_call":
             raise RuntimeError(f"REFER peer INVITE failed: {result}")

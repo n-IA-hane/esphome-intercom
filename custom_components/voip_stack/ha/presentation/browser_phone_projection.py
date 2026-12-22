@@ -12,6 +12,7 @@ from ..diagnostics import registry_snapshot
 
 
 from ...drivers.sip import calls as sip_calls
+from ...drivers.sip.dialog_observations import provisional_status
 
 
 import time
@@ -28,6 +29,7 @@ from ..configuration.const import (
 from ..runtime.entry import call_runtime_artifacts as call_registry
 from ..runtime.counterpart_display import counterpart_display
 from ...pbx.call.observations import CallState
+from ...pbx.call.phases import LegPhase
 from .call_observation import sip_phone_state
 from ...pbx.account.phone_endpoint import (
     EndpointAvailability,
@@ -322,7 +324,6 @@ def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
         elif store.get("state") in {"in_call", "held"} and selected_state in {"in_call", "held"}:
             store.update(state=selected_state, sip_state=selected_state)
     elif projection is not None and store.get("state") in {"calling", "connecting", "ringing", "remote_ringing", "answering", "in_call", "held", "terminating"}:
-        from ...pbx.call.phases import LegPhase
         registry = call_registry(hass)
         current = registry.get_session(registry.resolve_session_id(str(store.get("call_id") or "")))
         participates = current is not None and current.live and (
@@ -446,6 +447,18 @@ def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
             else "inactive"
         )
     view_state = _phone_projection_state(store.get("state", CallState.IDLE.value), direction)
+    outgoing_offer = bool(can_attach_media and direction == "outgoing"
+        and view_state in {"calling", "connecting", "remote_ringing"}
+        and session is not None and session.live and not session.answer_committed)
+    early_media = outgoing_offer and session.early_media_active
+    selected = registry.resource_for(session.call_id, "early_media") if early_media else None
+    early_audio = selected is not None and selected.received_audio
+    if outgoing_offer:
+        last_status = provisional_status(session) or last_status
+    ringback = bool(outgoing_offer and not early_audio and view_state == "remote_ringing"
+        and any(leg.phase == LegPhase.RINGING and leg.role in {"callee", "browser_phone"}
+                and leg.endpoint_id != endpoint_id
+                for leg in session.legs.values()))
     occurrence = call_occurrence.event_fields(registry, str(call_id or ""), view_state)
     can_answer = bool(session is not None and session.live
         and view_state in {CallState.RINGING.value, "incoming"} and direction == "incoming"
@@ -490,9 +503,9 @@ def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
         ),
         "connected_documents": connected_documents,
         "ha_client_supported": bool(endpoint is not None and endpoint.supports_ha_client),
-        "early_media": bool(can_attach_media and direction == "outgoing"
-            and view_state in {"calling", "connecting", "remote_ringing"}
-            and session is not None and session.early_media_active),
+        "early_media": early_media,
+        "early_audio": early_audio,
+        "ringback": ringback,
         "can_attach_media": can_attach_media,
         "media_prepared": media_prepared,
         **({"media_handoff": media_handoff} if media_handoff is not None else {}),

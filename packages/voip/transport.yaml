@@ -19,15 +19,18 @@ esphome:
   min_version: 2026.12.0
 
 defaults:
+  voip_tone_country: '${ voip_tone_country | default("ITU") }'
   voip_transport: '${ voip_transport | default("udp") }'
   voip_sip_port: '${ voip_sip_port | default("5060") }'
   voip_rtp_port: '${ voip_rtp_port | default("40000") }'
 
 substitutions:
+  voip_tone_country: ${voip_tone_country}
   voip_transport: ${voip_transport}
   voip_sip_port: ${voip_sip_port}
   voip_rtp_port: ${voip_rtp_port}
 voip_stack:
+  tone_country: ${voip_tone_country}
   # SIP signaling: udp by default; set voip_transport: tcp for SIP/TCP.
   transport: ${voip_transport}
   sip_port: ${voip_sip_port}

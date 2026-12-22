@@ -179,6 +179,12 @@ export class AudioTransportWorker {
     if (!this.graph?.receive || !this.graph.rx) return;
     const bytes = new Uint8Array(data);
     if (bytes[0] !== AUDIO || bytes.byteLength < 2) return;
+    // The local playout clock can supply zero-filled PCM before remote audio.
+    // Stop competing progress tones before the first signal reaches playback.
+    if (!this.remoteAudio && bytes.subarray(1).some(value => value !== 0)) {
+      this.remoteAudio = true;
+      this.emit({ type: "remote_audio" });
+    }
     this.graph.rx.postMessage({ type: "audio", buffer: data, byteOffset: 1 }, [data]);
     this.stats.received++;
     if ((this.stats.received & 31) === 0) this.emitStats();

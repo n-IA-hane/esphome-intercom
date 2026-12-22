@@ -5,6 +5,7 @@
 
 """Fingerprint HA descriptor/presentation facts without owning call mutation."""
 
+from ...drivers.sip.dialog_observations import provisional_status
 from ...drivers.ws.frame_ports import document_audio_port, document_video_port
 
 
@@ -45,8 +46,11 @@ def presentation_facts(session):
     """
     values = [(key, _immutable(session.metadata.get(key))) for key in _PRESENTATION_METADATA]
     values.extend((("observation_only", session.observation_only),
+                   ("provisional_status", provisional_status(session)),
                    ("early_media", session.early_media_active)))
     for resource in session.resources:
+        if resource.name.startswith("early_media:"):
+            values.append((resource.name, resource.value.received_audio))
         if resource.name.startswith(("softphone_media", "preanswered:")):
             value = resource.value
             data = (tuple((key, _immutable(value.get(key))) for key in _DESCRIPTOR_FACTS)

@@ -446,6 +446,7 @@ export class PhoneCommands {
     if (scope.expected_generation === undefined && Number.isSafeInteger(knownGeneration) && knownGeneration > 0) {
       scope.expected_generation = knownGeneration;
     }
+    if (service === "hangup") this.media.cancelProgress?.(scope);
     const exactGeneration = Number.isSafeInteger(scope.expected_generation) && scope.expected_generation > 0;
     const exactDial = Number.isSafeInteger(scope.dial_id) && scope.dial_id > 0;
     const sameOccurrence = value => !value?.call_id || (String(value.call_id) === scope.call_id &&

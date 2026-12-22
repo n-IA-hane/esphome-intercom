@@ -14,7 +14,7 @@ const MODULE_VERSION = (() => {
   }
 })();
 const [
-  { RINGTONE_REPEAT_MS, playVoipRingtone, resolveRingtone },
+  { RINGTONE_REPEAT_MS, playVoipRingtone, resolveRingtone, playVoipProgress },
   {
     desiredAudioPaths,
     hasAudioSessionContract,
@@ -227,6 +227,7 @@ class VoipStackEngine extends EventTarget {
       this._ensureBusSubscriptions(this._busConnection);
     };
     this._phoneStateDisconnected = () => {
+      this._resetProgress();
       this._stopBusSubscription();
       this._resetBrowserTerminals();
       this._resetAccountScopeSubscriptions();
@@ -281,6 +282,8 @@ class VoipStackEngine extends EventTarget {
     this._ringtonePlaybacks = new Set();
     this._ringtoneRun = null;
     this._ringtoneDrain = null;
+    this._progressCall = null;
+    this._progressTone = null;
     this._video = null;
     this._videoLoadPromise = null;
     this._videoCanvas = null;
@@ -309,6 +312,7 @@ class VoipStackEngine extends EventTarget {
       this._stopBusSubscription();
       this._syncControlHealthMonitor();
       this._ringtoneRequests.clear();
+      this._resetProgress();
       this._stopRingtone();
       void this.close("pagehide");
     });
@@ -329,6 +333,7 @@ class VoipStackEngine extends EventTarget {
     this._syncControlHealthMonitor();
     if (this._video) this._video.configure(hass, this._mediaClientId);
     const conn = hass?.connection || null;
+    if (!conn || conn !== this._busConnection) this._resetProgress();
     if (!conn) return;
     if (conn !== this._busConnection) {
       this._busConnection?.removeEventListener?.("ready", this._phoneStateReady);
@@ -707,6 +712,7 @@ class VoipStackEngine extends EventTarget {
       if (previous?.callId !== wanted || previous.generation !== version) {
         this._localMediaResources.set(endpoint, Object.freeze({callId: wanted, generation: version,
           acquiredAfter: this._snapshotStore.receipt(endpoint)}));
+        if (snapshot?.call_id === wanted && snapshot.generation === version) this._syncProgress(snapshot);
       }
     } else {
       this._localMediaResources.delete(endpoint);
@@ -764,6 +770,7 @@ class VoipStackEngine extends EventTarget {
       return this._mediaIntent.token === token;
     }
     if (this.hasLocalMediaForOtherEndpoint(selected)) return false;
+    this._resetProgress();
     this._mediaIntent = { endpointId: selected, token };
     return true;
   }
@@ -801,6 +808,7 @@ class VoipStackEngine extends EventTarget {
         claim: (callId, endpointId) => this.retainLocalMedia(callId, endpointId),
         release: (callId, endpointId) => this.releaseLocalMedia(callId, endpointId),
         releaseTerminal: (callId, endpointId) => this._releaseTerminalMedia(callId, endpointId),
+        cancelProgress: scope => this._cancelProgress(scope),
         terminalIdentity: () => this._mediaIdentity(),
         activeFor: (callId, endpointId) => this.active && this.callId === callId && this.endpointId === endpointId,
         otherAccount: endpointId => this.hasLocalMediaForOtherEndpoint(endpointId),
@@ -839,6 +847,9 @@ class VoipStackEngine extends EventTarget {
     if (captured && this._localMediaResources.get(endpoint) !== captured) return;
     if (!wanted || !this._localMediaResources.has(endpoint) || wanted === this.localMediaCallIdFor(endpoint)) {
       const owned = this._localMediaResources.has(endpoint);
+      if (owned && this._progressCall?.endpoint === endpoint && !this._progressCall.settled) {
+        this._stopProgressTone();
+      }
       this._localMediaResources.delete(endpoint);
       const hint = this._mediaResumeHints.get(endpoint);
       if (!wanted || hint?.callId === wanted) this._mediaResumeHints.delete(endpoint);
@@ -1674,6 +1685,7 @@ class VoipStackEngine extends EventTarget {
   _publishAccountSnapshot(state, subscriptionSelector = null, context = null) {
     const receipt = this._snapshotStore.receipt(state.endpoint_id);
     const delivery = {...context, receipt};
+    this._syncProgress(state);
     if (!this._mediaInspectionReceipts.has(receipt)) {
       void this._adoptAccountReplacement(state).catch((error) => {
         if (error instanceof AudioSetupSupersededError) return;
@@ -1897,6 +1909,109 @@ class VoipStackEngine extends EventTarget {
     return this._phoneCommands.pickup(owner, target, candidate);
   }
 
+  _resetProgress() {
+    this._progressCall = null;
+    this._stopProgressTone();
+  }
+
+  _cancelProgress(scope) {
+    const call = this._progressCall;
+    if (!call || call.endpoint !== scope.endpoint_id || call.id !== scope.call_id ||
+        (scope.expected_generation && call.generation !== scope.expected_generation)) return;
+    call.cancelled = true;
+    this._stopProgressTone();
+  }
+
+  _stopProgressTone() {
+    const run = this._progressTone;
+    this._progressTone = null;
+    if (run?.playback) void run.playback.stop().catch(() => {});
+  }
+
+  async _playProgressTone(kind) {
+    if (this._progressTone?.kind === kind) return;
+    this._stopProgressTone();
+    if (!kind || this._pageHiding || this._ringtoneRequests.size) return;
+    const run = this._progressTone = {kind};
+    try {
+      const context = this._ensureRingtoneContext();
+      if (!context) return;
+      // A late autoplay grant must never replay a cancelled or answered call.
+      if (context.state === "suspended") await settleWithin(context.resume(), 500);
+      if (this._progressTone !== run || context.state !== "running") return;
+      const output = this._mediaDevices.preference("audiooutput") || "";
+      if (context.setSinkId && context.sinkId !== output) await context.setSinkId(output);
+      if (this._progressTone !== run) return;
+      run.playback = playVoipProgress(context, this._hass?.config?.country, kind);
+      await run.playback?.drained;
+    } catch (error) {
+      // A blocked audio output cannot affect SIP admission or teardown.
+      console.warn("voip-stack-engine: call progress audio unavailable", error);
+    } finally {
+      if (this._progressTone === run) this._progressTone = null;
+    }
+  }
+
+  _syncProgress(snapshot) {
+    if (!snapshot) return;
+    const {endpoint_id: endpoint, call_id: id, generation} = snapshot;
+    const call = this._progressCall;
+    const same = call && call.endpoint === endpoint && call.id === id && call.generation === generation;
+    if (snapshot.kind === "closed" || snapshot.can_control === false || !id || this._pageHiding) {
+      if (call?.endpoint === endpoint) this._resetProgress();
+      return;
+    }
+    const {state, outgoing} = phoneCallPresentation(snapshot);
+    if (TERMINAL_ACCOUNT_STATES.has(state)) {
+      // Terminal snapshots have no media grant. Only the exact occurrence
+      // previously admitted on this document can produce one final signal.
+      if (!same || call.settled) return;
+      call.terminal = true;
+      const code = Number(snapshot.sip_status_code);
+      // Releasing the media port can publish idle with the previous 180
+      // before the SIP result for this same occurrence reaches the document.
+      if (state === "idle" && !snapshot.terminal_reason && !(code >= 300)) {
+        this._stopProgressTone();
+        return;
+      }
+      call.settled = true;
+      const cancelled = !outgoing || state === "cancelled" ||
+        ["cancelled", "local_hangup", "superseded"].includes(snapshot.terminal_reason);
+      const tone = cancelled || call.cancelled || call.audio || snapshot.early_audio === true
+        ? null : [486, 600].includes(code) ? "busy" : code === 503 ? "congestion" : null;
+      void this._playProgressTone(tone);
+      return;
+    }
+    if (same && (state === "terminating" || (state === "remote_ringing" && !snapshot.can_attach_media))) {
+      // The audio WebSocket may be retired before the final SIP observation.
+      this._stopProgressTone();
+      return;
+    }
+    const retained = this._localMediaResources.get(endpoint);
+    const local = retained?.callId === id && retained.generation === generation;
+    const pending = this._pendingCallMedia?.sent && this._mediaIntent?.endpointId === endpoint &&
+      this._mediaIntent.token.kind === "call" && !this._mediaIntent.token.cancelled;
+    if (!outgoing || !["calling", "remote_ringing", "connecting"].includes(state) ||
+        !Number.isSafeInteger(generation) || generation <= 0 ||
+        snapshot.can_attach_media !== true || !["available", "self"].includes(snapshot.media_owner) ||
+        (!local && !pending)) {
+      if (call?.endpoint === endpoint) this._resetProgress();
+      return;
+    }
+    if (!same) {
+      this._resetProgress();
+      this._progressCall = {endpoint, id, generation};
+    }
+    const current = this._progressCall;
+    current.audio ||= snapshot.early_audio === true ||
+      (this._endpointId === endpoint && this._callId === id && this._callGeneration === generation &&
+       this._ws?.remoteAudio === true);
+    // SDP alone cannot prove audio arrived. Only an observed alert authorizes ringback.
+    const ring = snapshot.ringback === true && !snapshot.audio_connection_held &&
+      !current.audio && !current.cancelled && !current.terminal;
+    void this._playProgressTone(ring ? "ringback" : null);
+  }
+
   setRingtoneRequest(key, active, enabled, source = "", offer) {
     if (!key) return;
     const shouldRing = !!active && !!enabled;
@@ -1937,6 +2052,7 @@ class VoipStackEngine extends EventTarget {
 
   _startRingtone(source = "", offer) {
     if (this._ringtoneRun) return;
+    this._stopProgressTone();
     const ctx = this._ensureRingtoneContext();
     if (!ctx) return;
     ctx.resume().catch((err) => console.warn("voip-stack-engine: ringtone resume failed", err));
@@ -2073,6 +2189,12 @@ class VoipStackEngine extends EventTarget {
       if (this._ws !== ws) return;
       this._stats = { ...this._stats, ...stats };
       this._emit();
+    }, () => {
+      const call = this._progressCall;
+      if (this._ws !== ws || !call || call.endpoint !== wantedEndpointId ||
+          call.id !== wantedCallId || call.generation !== wantedGeneration) return;
+      call.audio = true;
+      this._stopProgressTone();
     });
     this._ws = ws;
     ws.binaryType = "arraybuffer";
@@ -2130,6 +2252,7 @@ class VoipStackEngine extends EventTarget {
         if (!opened) reject(error);
         if (this._ws !== ws) return;
         this._ws = null;
+        if (!this._progressCall?.settled) this._stopProgressTone();
         void this._cleanupAudio("ws_close");
       };
     });
@@ -2854,6 +2977,7 @@ class VoipStackEngine extends EventTarget {
   }
 
   async close(_reason = "", preserveAttach = false, preserveConnect = false, preserveVideo = false) {
+    if (!preserveConnect && !this._progressCall?.settled) this._stopProgressTone();
     const previousCleanup = this._mediaCleanupPromise;
     let finishCleanup;
     const currentCleanup = new Promise((resolve) => { finishCleanup = resolve; });

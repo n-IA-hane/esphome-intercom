@@ -46,6 +46,7 @@ class EarlyMediaSelection:
         self.control = session.control
         self._close_task: asyncio.Task[None] | None = None
         self.adopted = False
+        self.received_audio = False
 
     def validate(self) -> None:
         self.operation.require_current()

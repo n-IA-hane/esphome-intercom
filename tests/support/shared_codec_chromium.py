@@ -215,6 +215,26 @@ with sync_playwright() as runner:
                 elif action == "snapshot":
                     result = page.evaluate("""()=>hass.callWS({type:'voip_stack/account_state',
                         device_id:window.__voipTestDeviceId,media_client_id:engine.mediaClientId})""")
+                elif action == "progress":
+                    result = page.evaluate("""() => {
+                      if (!window.progressSources) {
+                        window.progressSources = [];
+                        const start = AudioBufferSourceNode.prototype.start;
+                        AudioBufferSourceNode.prototype.start = function(...args) {
+                          const result = start.apply(this, args);
+                          if (this.buffer?.sampleRate === 8000) {
+                            const record = {loop:this.loop, duration:this.buffer.duration, ended:false};
+                            this.addEventListener("ended", () => {record.ended = true;}, {once:true});
+                            progressSources.push(record);
+                          }
+                          return result;
+                        };
+                      }
+                      return {sources:progressSources, events:controlEvents
+                        .map(m => m.event).filter(e => e?.endpoint_id && e?.state)
+                        .map(e => [e.state,e.generation,e.direction,e.media_owner,e.ringback,
+                                   e.early_audio,e.sip_status_code,e.terminal_reason])};
+                    }""")
                 elif action == "group-settings":
                     page.evaluate("""async () => {
                       const states=await hass.callWS({type:'get_states'});
@@ -250,15 +270,20 @@ with sync_playwright() as runner:
                     result = {"before": before, "after": page.evaluate("()=>engine.mediaClientId"),
                               "navigation": page.evaluate("()=>performance.getEntriesByType('navigation')[0].type")}
                 elif action == "add-card":
-                    result = page.evaluate("""() => {
-                      const sibling=document.createElement('voip-stack-card');
-                      sibling.setConfig({mode:'sip_account',device_id:window.__voipTestDeviceId,name:'Second view'});
+                    result = page.evaluate("""async dashboard => {
+                      if (dashboard) await import('/voip-stack/voip-stack-dashboard-card.js');
+                      const sibling=document.createElement(dashboard ? 'voip-stack-dashboard-card' : 'voip-stack-card');
+                      sibling.setConfig(dashboard ? {device_id:window.__voipTestDeviceId} :
+                        {mode:'sip_account',device_id:window.__voipTestDeviceId,name:'Second view'});
                       sibling.hass=hass;document.getElementById('card').append(sibling);
                       window.siblingCard=sibling;
                       return {mediaClientId:engine.mediaClientId};
-                    }""")
-                    page.wait_for_function("""()=>siblingCard._accountSnapshot?.state==='in_call'
-                      && siblingCard._accountSnapshot?.call_id===card._accountSnapshot?.call_id""", timeout=5000)
+                    }""", command.get("dashboard", False))
+                    page.wait_for_function("""state=>{
+                      const snapshot=siblingCard._accountSnapshot || siblingCard._ownerSnapshot;
+                      return snapshot?.state===state && snapshot?.call_id===card._accountSnapshot?.call_id;
+                    }""",
+                      arg=command.get("state", "in_call"), timeout=5000)
                 elif action == "control":
                     result = page.evaluate("""async command => {
                       try {return {success:true,result:await hass.callWS(command)};}

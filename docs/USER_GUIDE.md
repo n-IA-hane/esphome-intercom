@@ -15,7 +15,7 @@ line and ESP hardware are optional.
 - **[Contacts and directories](#contacts-and-directories)** · [Add a contact](#add-a-contact) · [Caller photos](#show-a-callers-photo) · [Import contacts and sync an address book](#import-contacts-and-sync-an-address-book) · [Put the directory on a desk phone](#put-the-directory-on-a-desk-phone) · [Busy lamps on SIP phones](#busy-lamps-on-sip-phones)
 - **[Groups and queues](#groups-and-queues)** · [Ring groups](#ring-groups) · [Call queues](#call-queues) · [Paging groups](#paging-groups) · [Conferences](#conferences)
 - **[Outside lines](#outside-lines)** · [Configure a trunk](#configure-a-trunk) · [Route each incoming number](#route-each-incoming-number) · [Choose the outgoing caller ID](#choose-the-outgoing-caller-id) · [Control external calls](#control-external-calls)
-- **[During a call](#during-a-call)** · [Audio and video calls](#audio-and-video-calls) · [Ringtones and automatic answering](#ringtones-and-automatic-answering) · [Forward or transfer a call](#forward-or-transfer-a-call) · [Parking and picking up calls](#parking-and-picking-up-calls) · [Record a phone call](#record-a-phone-call)
+- **[During a call](#during-a-call)** · [Audio and video calls](#audio-and-video-calls) · [Outgoing tones](#what-you-hear-when-you-call) · [Ringtones and automatic answering](#ringtones-and-automatic-answering) · [Forward or transfer a call](#forward-or-transfer-a-call) · [Parking and picking up calls](#parking-and-picking-up-calls) · [Record a phone call](#record-a-phone-call)
 - **[Missed calls and messages](#missed-calls-and-messages)** · [Choose what happens when nobody answers](#choose-what-happens-when-nobody-answers) · [Voicemail](#voicemail) · [Transcribe new messages](#transcribe-new-messages) · [Read and listen to messages](#read-and-listen-to-messages) · [Send a SIP text message](#send-a-sip-text-message)
 - **[Automations and Assist](#automations-and-assist)** · [Choose the calling phone in the editor](#choose-the-calling-phone-in-the-editor) · [Build a keypad menu](#build-a-keypad-menu) · [Make an announcement without a browser](#make-an-announcement-without-a-browser) · [Notify a phone when the dashboard is closed](#notify-a-phone-when-the-dashboard-is-closed) · [Make Assist callable](#make-assist-callable) · [Recover a ringing call from an automation](#recover-a-ringing-call-from-an-automation) · [Check phone state in a script](#check-phone-state-in-a-script)
 - **[Maintenance and troubleshooting](#maintenance-and-troubleshooting)** · [Update an existing installation](#update-an-existing-installation) · [Rename Home Assistant entities](#rename-home-assistant-entities) · [When something goes wrong](#when-something-goes-wrong)
@@ -766,11 +766,41 @@ to dial.
 
 <img src="images/phone-cards/softphone-dtmf.png" width="360" alt="Keypad for sending tones during a call">
 
+### What you hear when you call
+
+The SIP account card and Dashboard share one audio output on the same page.
+Only the browser handling the outgoing call plays these tones. To choose the
+local sound, open [Settings > System > Home information](https://www.home-assistant.io/docs/configuration/basic/).
+Under **Region**, set **Country** and select **Save**. This setting applies
+to the whole Home Assistant installation.
+
+| What the destination reports | What you hear |
+| --- | --- |
+| Ringing (SIP 180) | Ringback until the call is answered, cancelled or remote audio starts. |
+| Forwarded, queued or progressing (181, 182 or 183) | These updates alone start no tone. An audio offer can arrive before any sound. |
+| Busy (486 or 600) | Two short busy tones. |
+| Service unavailable (503) | Two short congestion tones. |
+
+Remote audio takes priority, so a provider announcement replaces local tones.
+Cancelling the call or putting it on hold adds no tone. Muting your microphone
+only affects what you send. Browser autoplay restrictions can prevent
+playback. The **Ringtone** option below controls incoming calls separately.
+
+The browser recognizes AT, AU, BR, CA, CH, CZ, DE, ES, FR, GB, IT, NL, PT,
+SA and US. Other or missing country codes use the ITU default.
+
+For an ESPHome phone built from these packages, add `voip_tone_country: IT`
+under `substitutions` for Italian tones. Choose `"OFF"` to disable local
+tones or leave the default `ITU`. In a stand-alone configuration, the
+setting is `tone_country` under `voip_stack`. Rebuild and install the
+firmware after changes. The `on_call_progress` trigger exposes `code` for
+181, 182 and 183.
+
 ### Ringtones and automatic answering
 
-A new card starts silent. A browser with incoming popups enabled rings by
-default. Set **Options > Ringtone** to choose the behavior for this account
-on this browser, including its dashboard and popup.
+A new card starts with its incoming ringtone off. A browser with incoming
+popups enabled rings by default. Set **Options > Ringtone** to choose the
+behavior for this account on this browser, including its dashboard and popup.
 
 For a custom ringtone, put a browser-compatible audio clip in Home Assistant
 Media (up to 30 seconds and 1 MiB). Pick it under **Ringtone sound**.

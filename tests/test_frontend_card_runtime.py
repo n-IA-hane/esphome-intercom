@@ -174,6 +174,7 @@ function publishActivity(activity) {{
 }}
 Object.assign(engine, {{
   _mediaDevices: documentRuntime._mediaDevices,
+  _ringtoneRequests: new Map(),
   _snapshotStore: new documentRuntime._snapshotStore.constructor(),
   _mediaInspectionReceipts: new WeakSet(),
   _accountScopeSubscriptions: new Map(), _failedMediaAttempts: new Set(), _mediaResumeHints: new Map(), _documentRequestSequence: 0,
@@ -193,6 +194,7 @@ for (const [internal, publicName] of [["_mediaIntent","mediaIntent"],["_localMed
 }}
 for (const name of ["rememberAccountState", "accountStateFor", "readAccountState", "readPhoneState",
   "_publishAccountSnapshot", "_adoptAccountReplacement", "_syncUnmountedAccountState", "_mediaAttachState",
+  "_syncProgress", "_resetProgress", "_cancelProgress", "_playProgressTone", "_stopProgressTone", "_ensureRingtoneContext",
   "_mediaIdentity", "_mediaAttemptKey", "_retireMediaAttempt", "newDocumentRequestId",
   "retainLocalMedia", "releaseLocalMedia", "hasLocalMedia", "localMediaCallIdFor",
   "tryRetainAuthorizedMedia", "documentMediaAuthorized", "hasLocalMediaForOtherEndpoint", "canSendDtmf",

@@ -125,8 +125,9 @@ async def test_failed_attempt_retains_remote_status_and_diagnostic(result, statu
 
 
 @pytest.mark.asyncio
-async def test_ringing_deadline_requests_cancel_and_reports_no_answer():
-    client = Client(gate=asyncio.Event())
+@pytest.mark.parametrize("first", ["ringing", "progress"])
+async def test_ringing_deadline_requests_cancel_and_reports_no_answer(first):
+    client = Client(first=first, gate=asyncio.Event())
     result = await driver.async_dial_outbound_leg(attempt(client), ringing_timeout=.01)
     assert result.disposition is DialDisposition.TIMEOUT and result.reason == "no_answer"
     assert client.cancelled == 1 and client.dialog is None

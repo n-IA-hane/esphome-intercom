@@ -14,7 +14,7 @@ they never start another INVITE or final-response waiter.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 import logging
 from typing import TYPE_CHECKING
 
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 
 _LOGGER = logging.getLogger(__name__)
-_PROVISIONAL = frozenset({"ringing", "calling", "remote_ringing"})
+_PROVISIONAL = frozenset({"ringing", "calling", "remote_ringing", "progress"})
 
 
 class OutboundDial:
@@ -54,7 +54,8 @@ class OutboundDial:
                  ringing_deadline: float | None = None,
                  on_state: Callable[[str], None] | None = None) -> None:
         self.client = client
-        self.initial_result = "ringing" if initial_result in _PROVISIONAL else initial_result
+        self.initial_result = ("calling" if initial_result == "progress"
+                               else "ringing" if initial_result in _PROVISIONAL else initial_result)
         self._deadline = ringing_deadline
         self._on_state = on_state
         self._task: asyncio.Task[DialOutcome] | None = None
@@ -122,6 +123,7 @@ async def async_start_outbound_dial(
     answer_mode: str = "",
     audio_direction: str = "sendrecv",
     on_state: Callable[[str], None] | None = None,
+    on_progress: Callable[[int], Awaitable[None]] | None = None,
 ) -> OutboundDial:
     """Start once, returning on first progress without blocking for the answer.
 
@@ -129,6 +131,17 @@ async def async_start_outbound_dial(
     budget is resolved by the caller's policy; the driver adds no default.
     Provisional SDP stays with the client's existing media update callback.
     """
+    alerted = False
+
+    async def provisional(status: int) -> None:
+        nonlocal alerted
+        if status == 180:
+            if not alerted and on_state is not None:
+                on_state("remote_ringing")
+            alerted = True
+        elif on_progress is not None:
+            await on_progress(status)
+
     try:
         if on_state is not None:
             on_state("calling")
@@ -139,6 +152,7 @@ async def async_start_outbound_dial(
             remote_sip_port=sip_default_port(uri),
             request_uri=str(uri),
             timeout=invite_timeout,
+            on_progress=provisional,
             **({"answer_mode": answer_mode, "audio_direction": audio_direction}
                if answer_mode or audio_direction != "sendrecv" else {}),
         )
@@ -147,10 +161,9 @@ async def async_start_outbound_dial(
             started = (client.invite_sent_at if deadline_from_invite
                        else asyncio.get_running_loop().time())
             deadline = started + ringing_timeout
-        dial = OutboundDial(client, result, ringing_deadline=deadline, on_state=on_state)
-        if result in _PROVISIONAL and on_state is not None:
+        if result in {"ringing", "calling", "remote_ringing"} and not alerted and on_state is not None:
             on_state("remote_ringing")
-        return dial
+        return OutboundDial(client, result, ringing_deadline=deadline, on_state=on_state)
     except BaseException:
         client.request_cancel()
         raise
@@ -168,10 +181,12 @@ async def async_dial_outbound_leg(
     on_state: Callable[[str], None] | None = None,
 ) -> DialOutcome:
     """Run the same attempt through its final result for a fork candidate."""
+    progress = getattr(attempt, "offer_progress", None)
     attempt.dial_attempt = await async_start_outbound_dial(
         client=attempt.client, uri=attempt.uri, member=attempt.member,
         display_name=(attempt.target_display_name if display_name is None else display_name),
         invite_timeout=invite_timeout,
         ringing_timeout=ringing_timeout, deadline_from_invite=deadline_from_invite,
-        answer_mode=answer_mode, audio_direction=audio_direction, on_state=on_state)
+        answer_mode=answer_mode, audio_direction=audio_direction, on_state=on_state,
+        on_progress=progress.indicate if progress is not None else None)
     return await attempt.dial_attempt.wait()

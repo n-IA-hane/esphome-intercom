@@ -492,7 +492,7 @@ def test_device_parameter_overrides_are_not_shadowed_or_concatenated(tmp_path: P
     config = device_config(tmp_path, FULL + ['display'], 'yamls/full-experience/single-bus/spotpear-ball-v2-full-afe.yaml')
     document = yaml_util.load_yaml(config)
     document['substitutions'].update({
-        'voip_transport': 'tcp', 'voip_sip_port': '5090', 'voip_rtp_port': '41000',
+        'voip_transport': 'tcp', 'voip_sip_port': '5090', 'voip_rtp_port': '41000', 'voip_tone_country': 'GB',
         'mww_task_priority': '5', 'afe_mode_options': ['sr_low_cost'],
         'afe_initial_mode': 'sr_low_cost',
     })
@@ -508,6 +508,7 @@ def test_device_parameter_overrides_are_not_shadowed_or_concatenated(tmp_path: P
     assert current['voip_stack']['transport'] == 'tcp'
     assert int(current['voip_stack']['sip_port']) == 5090
     assert int(current['voip_stack']['rtp_port']) == 41000
+    assert current['voip_stack']['tone_country'] == 'GB'
     mode = next(item for item in current['select'] if item['id'] == 'aec_mode_select')
     assert mode['options'] == ['sr_low_cost']
     assert mode['initial_option'] == 'sr_low_cost'
