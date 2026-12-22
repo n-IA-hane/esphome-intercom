@@ -16,6 +16,9 @@ dnspython==2.8.0
 phonenumbers==9.0.45
 pyasn1==0.6.5
 
+# Core's SMTP integration and registry are exercised with network I/O mocked.
+aiosmtplib==5.1.3
+
 # Dependencies of the HA TTS modules exercised directly by the suite.
 mutagen==1.48.1
 ha-ffmpeg==3.2.2

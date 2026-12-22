@@ -22,8 +22,76 @@ async def test_exports_are_admin_only_even_with_no_filters(hass, ws, hass_ws_cli
 
 
 @pytest.mark.parametrize("fmt", ["json", "csv", "vcf"])
+async def test_admin_export_preserves_email_without_exposing_private_numbers_or_cloning_synced_contacts(ws, fmt):
+    from custom_components.voip_stack.pbx.contacts.model import ContactNumber
+
+    address = "+team@example.org"
+    first = manual("ann", "Ann", "+9613111111")
+    private = ContactNumber("+9613333333", label="cell", private=True)
+    ws.store.upsert_manual([
+        replace(first, numbers=(*first.numbers, private), email=address),
+        replace(manual("ben", "Ben", "+9613222222"), share_override="hide", email=address),
+        replace(manual("cy", "Cy"), numbers=(replace(private, raw="+9613555555"),), email="hidden@example.org"),
+    ])
+    ws.store.replace_partition(ws.source_id, [
+        remote(ws.source_id, "dee", "Dee", "+9613444444", email="remote@example.org"),
+    ])
+    found = ok(await ws.call("list", query="TEAM@EXAMPLE.ORG"))["items"]
+    assert {item["id"] for item in found} == {"ann", "ben"}
+    assert all(item["email"] == address and not item["duplicate_of"] for item in found)
+    public = ok(await ws.call("export", format=fmt, scope="contacts"))
+    assert public["count"] == 1 and address in public["content"]
+    data = ok(await ws.call("export", format=fmt, scope="contacts", include_private=True))
+    assert data["count"] == 3 and "remote@example.org" in data["content"]
+    assert private.raw not in data["content"] and "hidden@example.org" not in data["content"]
+    if fmt == "csv":
+        assert "'+team@example.org" in data["content"]
+    elif fmt == "vcf":
+        assert "EMAIL:+team@example.org\r\n" in data["content"]
+    ws.store.remove_manual(["ann", "ben"])
+    preview = ok(await ws.call("import_preview", format=fmt, content=data["content"]))
+    assert not preview["errors"] and not preview["conflicts"]
+    assert [(row["name"], row["status"]) for row in preview["references"]] == [("Dee", "matched")]
+    assert [(c["id"], c["email"]) for c in preview["contacts"]] == [("ann", address), ("ben", address)]
+    result = ok(await ws.call("import_commit", mode="merge", contacts=preview["contacts"], revision=preview["revision"]))
+    assert result["added"] == 2 and result["updated"] == 0
+    await ws.store.async_flush()
+    await ws.store.async_load()
+    assert ws.store.manual_contact("ann").email == ws.store.manual_contact("ben").email == address
+    assert ws.store.contacts(ws.source_id)[0].email == "remote@example.org"
+
+
+async def test_bulk_email_merge_preserves_distinct_people_and_older_files(ws):
+    ws.store.upsert_manual([replace(manual("ann", "Ann", "+9613111111"), email="old@example.org")])
+    for fields, expected in (("", "old@example.org"), (",new@example.org", "new@example.org")):
+        content = ("Name,Phone,Email\n" if fields else "Name,Phone\n") + f"Ann,+9613111111{fields}\n"
+        preview = ok(await ws.call("import_preview", format="csv", content=content))
+        ok(await ws.call("import_commit", mode="merge", contacts=preview["contacts"], revision=preview["revision"]))
+        assert ws.store.manual_contact("ann").email == expected
+    content = "Name,Phone,Email\nBen,+9613222222,new@example.org\nNo number,,another@example.org\n"
+    preview = ok(await ws.call("import_preview", format="csv", content=content))
+    assert not preview["duplicates"] and len(preview["errors"]) == 1
+    result = ok(await ws.call("import_commit", mode="merge", contacts=preview["contacts"]))
+    assert result["added"] == 1 and result["updated"] == 0
+    assert {c.name for c in ws.store.contacts("manual")} == {"Ann", "Ben"}
+
+
+async def test_invalid_email_rejected_before_preview_and_direct_commit(ws):
+    ws.store.upsert_manual([manual("ann", "Ann", "+9613111111")])
+    data = json.loads(ok(await ws.call("export", format="json", scope="contacts"))["content"])
+    ws.writes.clear()
+    for bad in (None, False, 0, ["a@example.org"], "ann@example.org\r\nBcc: other@example.org"):
+        data["contacts"][0]["email"] = bad
+        failed(await ws.call("import_preview", format="json", content=json.dumps(data)), "invalid_format")
+        failed(await ws.call("import_commit", mode="replace", contacts=data["contacts"]), "invalid_contact")
+    assert not ws.writes
+
+
+@pytest.mark.parametrize("fmt", ["json", "csv", "vcf"])
 async def test_export_applies_filters_before_pagination_and_excludes_private_by_default(ws, fmt):
-    ws.store.upsert_manual([manual(f"desk{i}", f"Studio {i}", f"+9613{i:06d}") for i in range(125)])
+    entries = [replace(manual(f"desk{i}", f"Studio {i}", f"+9613{i:06d}"), email=f"team{i // 2}@example.org")
+               for i in range(125)]
+    ws.store.upsert_manual(entries)
     ws.store.upsert_manual([replace(manual("secret", "Studio hidden", "+9613222222"), share_override="hide")])
     ws.store.replace_partition(ws.source_id, [remote(ws.source_id, URL, "Family", "+9613123456")])
     ws.writes.clear()
@@ -33,6 +101,7 @@ async def test_export_applies_filters_before_pagination_and_excludes_private_by_
         assert private not in export["content"]
     preview = ok(await ws.call("import_preview", format=fmt, content=export["content"]))
     assert len(preview["contacts"]) == len(preview["duplicates"]) == len(preview["unchanged"]) == 125
+    assert {row["id"]: row["email"] for row in preview["contacts"]} == {c.id: c.email for c in entries}
     assert not preview["conflicts"] and not preview["errors"]
     assert preview["duplicates"][0]["existing_name"].startswith("Studio ")
     result = ok(await ws.call("import_commit", mode="merge", contacts=preview["contacts"], revision=preview["revision"]))

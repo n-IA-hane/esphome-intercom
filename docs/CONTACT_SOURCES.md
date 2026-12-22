@@ -7,7 +7,9 @@ Open **Contacts** in the Home Assistant sidebar as an administrator.
   call. An outside caller needs no account.
 - **Extensions and services** lists the destinations on your phone system.
   Choose **Set up a phone or service** to open VoIP Stack settings. This is
-  where you register phones and set up voicemail, forwarding and groups.
+  where you register phones and set up forwarding and groups. You can also
+  [manage voicemail delivery](VOICEMAIL.md#receive-voicemail-by-email)
+  from the linked contact.
 
 If Alex also has an extension, [link it to the contact](#link-sip-accounts-to-one-contact).
 Change Alex's mobile number here. Decide when to call it in the SIP account.
@@ -154,6 +156,21 @@ same contact. Select **SIP account** in the type filter to see individual
 accounts. Keep the contact's own **Extension** and **SIP URI** empty unless
 you need a separate address book route. Linking an account alone adds no
 extra dialable name or extension.
+
+### Email and voicemail
+
+You can add an **Email address** to a contact and search for it in Contacts.
+This address stays out of the phonebook on desk phones and ESP devices.
+An administrator can import or export email addresses with contact files.
+
+To email messages from **SalesMail (3000)**, open **Contact details** for
+the extension, enter the team address, enable **Voicemail** for SalesMail and
+check **Send to** with that address. Choose **Save**. If another extension
+is linked to this contact, it keeps its own delivery settings.
+
+Changing the contact address leaves existing voicemail delivery in place
+until you choose a new recipient. See [setting up SMTP and managing
+recipients](VOICEMAIL.md#receive-voicemail-by-email) for details.
 
 ### Use a mobile number for forwarding
 
@@ -380,6 +397,12 @@ is shared. This number and the local links to SIP accounts stay in Home
 Assistant, including when you export unshared contacts. A profile containing
 only private numbers and account links has no separate address book row to
 download. The managed SIP accounts still appear as references.
+
+CSV, vCard and JSON files can include one email address per address book
+contact. Importing 900 addresses creates zero SMTP recipients. For
+vCard and CardDAV, VoIP Stack reads the preferred valid email address.
+The first sync after this update rereads existing cards to pick up their
+email addresses. Later syncs resume normal incremental updates.
 
 <img src="images/contacts-export.png" width="390" alt="JSON export with extension suggestions, all matching rows and unshared contacts excluded">
 

@@ -188,6 +188,40 @@ async def test_sensor_carries_only_shared_set(hass, sensor_lab):
     assert "Dad" not in lab.coordinator.phonebook and "Pal" not in lab.coordinator.phonebook
 
 
+async def test_contact_email_is_absent_from_the_sensor_card_esp_and_ldap(hass, sensor_lab, make_server):
+    from custom_components.voip_stack.ha.contacts.projection import shared_set_signature
+    from custom_components.voip_stack.ha.contacts.runtime import export_contacts
+    from custom_components.voip_stack.ha.web.phonebook_search import directory_page
+
+    lab = sensor_lab
+    source = lab.sources["shared"]
+    address = "private@example.org"
+    local = manual_contact("pal", "Pal", "+9613000002", email=address)
+    dad = contact(source, "dad", "Dad", DAD, email=address)
+    lab.store.upsert_manual([local])
+    lab.store.replace_partition(source, [dad, contact(source, "empty", "No target", email=address)])
+    lab.store.set_presentation([(source, dad.id)], quick_dial=True, ringtone_id=None)
+    await hass.async_block_till_done()
+    book = lab.runtime.directory.contact_book
+    assert {c.name for c in book.shared()} == {"Pal", "Dad"}
+    assert all("email" not in c.to_dict() for c in book.shared())
+    assert book.search(address, shared=True) == ([], 0)
+    assert directory_page(book, address, 0, 10)["total"] == 0
+    assert address not in str(directory_page(book, "", 0, 10))
+    assert address not in lab.coordinator.roster_json
+    assert address not in str(export_contacts(lab.entry, lab.store))
+    directory = make_directory(2, book, [manual_row(local)])
+    server = await make_server(directory)
+    for user in ("desk", "kitchen"):
+        rows = await query(server, user, attributes=("*",))
+        assert {attrs["cn"][0] for _, attrs in contacts_only(rows)} == {"Pal", "Dad"}
+        assert address not in str(rows)
+    signature = shared_set_signature(book, 8)
+    lab.store.upsert_manual([replace(local, email="new@example.org")])
+    await hass.async_block_till_done()
+    assert shared_set_signature(lab.runtime.directory.contact_book, 8) == signature
+
+
 async def test_remote_contact_without_number_uses_its_sip_uri_on_the_sensor(hass, sensor_lab):
     lab = sensor_lab
     shared = lab.sources["shared"]

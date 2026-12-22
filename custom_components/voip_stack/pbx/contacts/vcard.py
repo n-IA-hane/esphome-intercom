@@ -16,7 +16,7 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from .model import MANUAL_SOURCE, Contact, ContactNumber, ShareOverride
+from .model import MANUAL_SOURCE, Contact, ContactNumber, ShareOverride, normalize_email
 from .numbers import with_e164
 from .portable import (
     CSV_ENABLED,
@@ -53,6 +53,7 @@ class ParsedCard:
     voip_kind: str = ""
     voip_enabled: bool = True
     voip_share_override: ShareOverride = "inherit"
+    email: str = ""
 
 
 _LABELS = {
@@ -175,6 +176,22 @@ class _Prop:
     group: str
 
 
+def _import_email(value: str) -> str:
+    """A malformed optional address must not discard a usable phone contact."""
+    try:
+        return normalize_email(value)
+    except ValueError:
+        return ""
+
+
+def _email_preference(prop: _Prop) -> int:
+    """vCard 3 marks the preferred address by type. Version 4 ranks it from 1 to 100."""
+    if any(t.lower() == "pref" for t in prop.params.get("TYPE", ())):
+        return 1
+    rank = next(iter(prop.params.get("PREF", ())), "")
+    return int(rank) if re.fullmatch(r"[1-9][0-9]?|100", rank) else 101
+
+
 def _typed_value(props: list[_Prop], name: str, value_type: str) -> str | None:
     """Distinguish an absent field from a malformed or repeated privacy setting."""
     found = [prop for prop in props if prop.name == name]
@@ -268,6 +285,8 @@ def _photo(prop: _Prop) -> bytes:
 
 def _build_card(props: list[_Prop]) -> ParsedCard:
     fn = family = given = org = uid = kind = extension = ""
+    email = ""
+    email_rank = 102
     voip_reference = voip_kind = ""
     numbers: list[ContactNumber] = []
     sips: list[str] = []
@@ -293,6 +312,10 @@ def _build_card(props: list[_Prop]) -> ParsedCard:
             given = _unescape(parts[1]).strip() if len(parts) > 1 else ""
         elif name == "ORG":
             org = _unescape(_split_unescaped(prop.value, ";")[0]).strip()
+        elif name == "EMAIL":
+            rank = _email_preference(prop)
+            if rank < email_rank and (address := _import_email(_unescape(prop.value))):
+                email, email_rank = address, rank
         elif name == VCARD_KIND:
             voip_kind = _unescape(prop.value).strip()
         elif name == VCARD_REFERENCE:
@@ -343,6 +366,7 @@ def _build_card(props: list[_Prop]) -> ParsedCard:
         uid=uid or _fallback_uid(fn or name, nums),
         name=name,
         organization=org,
+        email=email,
         numbers=nums,
         sip_uris=tuple(sips),
         extension=extension,
@@ -375,7 +399,10 @@ def parse_vcards(text: str) -> tuple[list[ParsedCard], list[str]]:
                 errors.append("END:VCARD without BEGIN")
                 continue
             try:
-                cards.append(_build_card(current))
+                card = _build_card(current)
+                if not card.email and any(p.name == "EMAIL" and p.value.strip() for p in current):
+                    errors.append(f"card {index}: ignored invalid email address")
+                cards.append(card)
             except Exception as err:  # noqa: BLE001 - one bad card must not stop the sync
                 errors.append(f"card {index}: {err}")
             current = None
@@ -411,6 +438,7 @@ _OUTLOOK_PHONES = {
     "telephone": ("other", False),
 }
 _GOOGLE_PHONE = re.compile(r"^phone (\d+) - (value|type|label|preferred)$")
+_EMAIL_COLUMN = re.compile(r"e-?mail(?: [0-9]+)?(?: - value| address)?")
 _SIP_URI = re.compile(r"^sip(?:[ _]uri)?(?: \d+)?$")
 _PORTABLE_HEADERS = {key.lower() for key in (CSV_ID, CSV_REFERENCE, CSV_ENABLED, CSV_SHARE)}
 
@@ -425,6 +453,23 @@ def _first(row: dict[str, str], cols: tuple[str, ...]) -> str:
 
 def _csv_values(text: str) -> list[str]:
     return [v.strip() for v in text.split(":::") if v.strip()]
+
+
+def _csv_email(row: dict[str, str]) -> str:
+    """First valid address in a plain, Outlook or Google export, respecting Google's star."""
+    first = ""
+    for key, value in row.items():
+        if not _EMAIL_COLUMN.fullmatch(key):
+            continue
+        prefix = key.removesuffix(" - value")
+        label = _first(row, (prefix + " - type", prefix + " - label"))
+        for item in value.split(":::"):
+            if address := _import_email(item):
+                if label.startswith("*"):
+                    return address
+                first = first or address
+                break
+    return first
 
 
 def _csv_card(row: dict[str, str]) -> ParsedCard | None:
@@ -489,6 +534,7 @@ def _csv_card(row: dict[str, str]) -> ParsedCard | None:
         uid=row.get(CSV_ID.lower(), "").strip() or _fallback_uid(name, nums),
         name=name,
         organization=org,
+        email=_csv_email(row),
         numbers=nums,
         sip_uris=sips,
         extension=extension,
@@ -533,6 +579,8 @@ def parse_contacts_csv(text: str) -> tuple[list[ParsedCard], list[str]]:
             errors.append(f"csv row {line}: {err}")
             continue
         if card is not None:
+            if not card.email and any(_EMAIL_COLUMN.fullmatch(k) and v.strip() for k, v in row.items()):
+                errors.append(f"csv row {line}: ignored invalid email address")
             cards.append(card)
     return cards, errors
 
@@ -570,6 +618,7 @@ def cards_to_contacts(
                 source_id=source_id,
                 name=card.name,
                 organization=card.organization,
+                email=card.email,
                 numbers=with_e164(card.numbers, region),
                 sip_uris=card.sip_uris,
                 extension=card.extension,

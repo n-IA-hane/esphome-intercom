@@ -29,6 +29,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import slugify
 
@@ -43,7 +44,7 @@ from ...pbx.contacts.legacy import (
     is_address_book_record,
     roster_record_from_contact,
 )
-from ...pbx.contacts.model import MANUAL_SOURCE, AccountLink, Contact, ContactNumber
+from ...pbx.contacts.model import MANUAL_SOURCE, AccountLink, Contact, ContactNumber, normalize_email
 from ...pbx.contacts.numbers import with_e164
 from ...pbx.contacts.vcard import ParsedCard, cards_to_contacts, parse_contacts_csv, parse_vcards
 from .panel_directory import DIRECTORY_SOURCE, PanelRow as _Row, internal_rows
@@ -84,7 +85,7 @@ _MAX_TEXT = 256
 _OVERRIDES = ("inherit", "share", "hide")
 
 _CONTACT_KEYS = frozenset({
-    "id", "name", "organization", "numbers", "sip_uris", "extension",
+    "id", "name", "organization", "email", "numbers", "sip_uris", "extension",
     "categories", "share_override", "enabled", "person", "account_links", "quick_dial", "ringtone_id", "visible_to",
 })
 # Fields the list returns. A client may send an edited list item straight back.
@@ -120,6 +121,9 @@ class ContactCommandPorts:
     prepare_destination: Callable[[HomeAssistant, Any, dict], Callable[[], None]]
     accounts: Callable[[Any], dict[str, dict[str, Any]]]
     start_account: Callable
+    mailbox_options: Callable
+    set_voicemail: Callable
+    remove_recipient: Callable
     ringtones: Callable
 
 
@@ -134,7 +138,8 @@ class _Invalid(ValueError):
 def async_register_contact_commands(hass: HomeAssistant, ports: ContactCommandPorts) -> None:
     hass.data[DATA_KEY] = ports
     for handler in (
-        websocket_list, websocket_accounts, websocket_export, websocket_create_destination,
+        websocket_list, websocket_accounts, websocket_set_voicemail, websocket_remove_recipient,
+        websocket_export, websocket_create_destination,
         websocket_save, websocket_delete, websocket_set_share, websocket_set_presentation,
         websocket_set_destination_visibility, websocket_set_contact_visibility, websocket_import_preview, websocket_import_commit, websocket_sources,
         websocket_sync_now, websocket_reorder_sources, websocket_settings, websocket_set_photo,
@@ -175,7 +180,7 @@ def _command(schema: dict) -> Callable:
             if resolved is None:
                 return
             if (not resolved[1].contacts.manual_readable and
-                    (handler in (websocket_save, websocket_delete, websocket_set_share, websocket_set_photo, websocket_set_presentation,
+                    (handler in (websocket_save, websocket_set_voicemail, websocket_delete, websocket_set_share, websocket_set_photo, websocket_set_presentation,
                                  websocket_set_destination_visibility, websocket_set_contact_visibility,
                                  websocket_export, websocket_create_destination)
                      or handler is websocket_import_commit and msg["mode"] == "merge")):
@@ -452,14 +457,18 @@ def _strings(value: Any, field: str, *, limit: int) -> tuple[str, ...]:
     return tuple(dict.fromkeys(item for item in (_text(v, field) for v in value) if item))
 
 
-def _checked(contact: Contact, *, creating_account: bool = False) -> Contact:
+def _checked(contact: Contact, *, creating_account: bool = False, previous: Contact | None = None) -> Contact:
     """Bounds for a contact that arrives as a stored-contact dict (import)."""
     _text(contact.id, "id", limit=_MAX_ID, required=True)
     _text(contact.name, "name", limit=_MAX_NAME)
     _text(contact.organization, "organization")
     extension = _text(contact.extension, "extension", limit=64)
+    # Removing a linked account may leave just the person's saved email.
+    # Keep that existing record editable without creating a dial target.
+    retained = (previous is not None and previous.email and contact.email
+                and not previous.account_links and not previous.has_directory_target())
     if not contact.display_name().strip() or not (
-        contact.numbers or contact.sip_uris or extension or contact.account_links or creating_account
+        contact.numbers or contact.sip_uris or extension or contact.account_links or creating_account or retained
     ):
         raise _Invalid("A contact needs a name and a dial target")
     if contact.share_override not in _OVERRIDES:
@@ -495,8 +504,6 @@ def _incoming_contact(raw: dict[str, Any], region: str, previous: Contact | None
         sip_uris = _strings([extra["sip_uri"]], "sip_uri", limit=1)
     name = _text(raw.get("name"), "name", limit=_MAX_NAME, required=True)
     extension = _text(raw.get("extension"), "extension", limit=64)
-    if not (numbers or sip_uris or extension or linked):
-        raise _Invalid("A contact needs a number, a SIP URI or an extension")
     override = raw.get("share_override", previous.share_override if previous else "inherit")
     if override not in _OVERRIDES:
         raise _Invalid("share_override must be inherit, share or hide")
@@ -505,6 +512,7 @@ def _incoming_contact(raw: dict[str, Any], region: str, previous: Contact | None
         source_id=MANUAL_SOURCE,
         name=name,
         organization=_text(raw.get("organization"), "organization"),
+        email=raw["email"],
         numbers=numbers,
         account_links=links,
         quick_dial=raw.get("quick_dial", previous.quick_dial if previous else True),
@@ -609,10 +617,21 @@ async def websocket_list(hass, connection, msg, entry, runtime):
     })
 
 
-@_command({vol.Optional("subentry_id"): str, vol.Optional("contact_id"): str})
+@_command({vol.Optional("subentry_id"): str, vol.Optional("contact_id"): str,
+           vol.Optional("include_voicemail", default=False): bool})
 async def websocket_accounts(hass, connection, msg, entry, runtime):
     """Resolve an exact account even when its contact is on a different page."""
+    options = {}
+    if msg["include_voicemail"]:
+        try:
+            options = await _ports(hass).mailbox_options(hass, entry)
+        except (HomeAssistantError, ValueError):
+            connection.send_error(msg["id"], "voicemail_unavailable", "Mailbox settings are unavailable.")
+            return
     accounts = _ports(hass).accounts(entry)
+    for identity, mailbox in options.pop("voicemail", {}).items():
+        if identity in accounts:
+            accounts[identity]["voicemail"] = mailbox
     selected = msg.get("subentry_id")
     if selected and selected not in accounts:
         connection.send_error(msg["id"], "contact_changed", "The selected SIP account no longer exists.")
@@ -627,11 +646,55 @@ async def websocket_accounts(hass, connection, msg, entry, runtime):
     connection.send_result(msg["id"], {
         "entry_id": entry.entry_id,
         "accounts": list(accounts.values()),
+        **options,
         "contact": _contact_item(runtime, contact) if contact else None,
         **({"contacts": [{"id": c.id, "name": c.display_name(), "extension": c.extension}
                          for c in runtime.contacts.contacts(MANUAL_SOURCE)]}
            if selected and contact is None else {}),
     })
+
+
+# Only explicit administrative actions can affect mailbox delivery. A save,
+# directory import or CardDAV update never reaches either command.
+_MAILBOX_ERRORS = {
+    "contact_changed": "The account or contact changed. Reopen it.",
+    "invalid_email": "Enter a valid email address.",
+    "smtp_unavailable": "Check the selected SMTP sender and recipient.",
+    "voicemail_delete_confirmation": "Confirm deleting the mailbox and its recordings.",
+    "voicemail_transcription_unavailable": "Check the voicemail transcription settings.",
+    "voicemail_unavailable": "Check the mailbox settings.",
+}
+
+
+async def _mailbox_command(command, hass, connection, msg, entry):
+    try:
+        result = await command(hass, entry, msg)
+    except (ValueError, HomeAssistantError) as err:
+        code = str(err) if str(err) in _MAILBOX_ERRORS else "voicemail_unavailable"
+        connection.send_error(msg["id"], code, _MAILBOX_ERRORS[code])
+        return
+    connection.send_result(msg["id"], result)
+
+
+@_command({
+    vol.Required("contact_id"): str,
+    vol.Required("subentry_id"): str,
+    vol.Required("revision"): str,
+    vol.Required("enabled"): bool,
+    vol.Required("transcription_enabled"): bool,
+    vol.Required("delivery"): vol.In(("keep", "off", "contact")),
+    vol.Optional("email", default=""): str,
+    vol.Optional("sender_id", default=""): str,
+    vol.Optional("remove_previous", default=False): bool,
+    vol.Optional("confirm_delete", default=False): bool,
+})
+async def websocket_set_voicemail(hass, connection, msg, entry, runtime):
+    await _mailbox_command(_ports(hass).set_voicemail, hass, connection, msg, entry)
+
+
+@_command({vol.Required("recipient_id"): str})
+async def websocket_remove_recipient(hass, connection, msg, entry, runtime):
+    await _mailbox_command(_ports(hass).remove_recipient, hass, connection, msg, entry)
 
 
 @_command({
@@ -722,13 +785,18 @@ async def websocket_save(hass, connection, msg, entry, runtime):
         connection.send_error(msg["id"], "not_address_book", "That id belongs to a read-only contact")
         return
     try:
+        email = normalize_email(raw.get("email", previous.email if previous else ""))
+    except ValueError:
+        connection.send_error(msg["id"], "invalid_email", "Enter a valid email address.")
+        return
+    try:
         if "quick_dial" in raw and not isinstance(raw["quick_dial"], bool):
             raise _Invalid("Invalid quick dial choice")
         if "ringtone_id" in raw:
             _require_ringtone(hass, entry, raw["ringtone_id"], previous)
         accounts = _ports(hass).accounts(entry)
         links = _links(entry, store, accounts, raw, previous)
-        contact = _incoming_contact(raw, region, previous, links, creating_account=creating)
+        contact = _incoming_contact({**raw, "email": email}, region, previous, links, creating_account=creating)
         viewers = _viewers(raw.get("visible_to", list(previous.visible_to) if previous else []), accounts)
         if viewers and contact.share_override != "share":
             raise _Invalid("Choose who can see this contact")
@@ -738,7 +806,7 @@ async def websocket_save(hass, connection, msg, entry, runtime):
             if links or creating:
                 taken.update(key.casefold() for kind, key in _ports(hass).directory_owners(entry) if kind == "phone")
             contact = replace(contact, id=unique_id(slugify(contact.name) or "contact", taken))
-        _checked(contact, creating_account=creating)
+        _checked(contact, creating_account=creating, previous=previous)
     except _Changed as err:
         connection.send_error(msg["id"], "contact_changed", str(err))
         return

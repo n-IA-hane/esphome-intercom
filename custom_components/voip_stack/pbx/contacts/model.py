@@ -18,6 +18,25 @@ ShareOverride = Literal["inherit", "share", "hide"]
 ShareMode = Literal["caller_id_only", "all", "categories"]
 
 _PHOTO_ID = re.compile(r"[0-9a-f]{40}")
+_EMAIL_ATOM = re.compile(r"[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+")
+_DOMAIN_LABEL = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
+
+
+def normalize_email(value: object) -> str:
+    """Accept an empty field or one plain mailbox, without names, lists or headers."""
+    if not isinstance(value, str):
+        raise ValueError("Email must be text")
+    address = value.strip(" ")
+    if not address:
+        return ""
+    local, _, domain = address.partition("@")
+    if (
+        len(address) > 254 or len(local) > 64 or "." not in domain
+        or not all(_EMAIL_ATOM.fullmatch(atom) for atom in local.split("."))
+        or not all(_DOMAIN_LABEL.fullmatch(label) for label in domain.split("."))
+    ):
+        raise ValueError("Enter a single email address")
+    return address
 
 
 def valid_photo_id(value: Any) -> bool:
@@ -74,6 +93,7 @@ class Contact:
     directory_only: bool = False
     ringtone_id: str = ""
     visible_to: tuple[str, ...] = ()
+    email: str = field(default="", repr=False)
 
     def number_by_id(self, number_id: str) -> ContactNumber | None:
         return next((n for n in self.numbers if number_id and n.number_id == number_id), None)
@@ -83,11 +103,17 @@ class Contact:
         return tuple(n for n in self.numbers if n.label == "cell") if self.enabled else ()
 
     def public_copy(self) -> Contact:
-        """Directory and export data never carry local links, private numbers or rule IDs."""
-        if not self.visible_to and not self.ringtone_id and not self.account_links and not any(n.private or n.number_id for n in self.numbers):
+        """Strip private details and local settings before publishing a directory row."""
+        if not (self.email or self.visible_to or self.ringtone_id or self.account_links
+                or any(n.private or n.number_id for n in self.numbers)):
             return self
-        return replace(self, account_links=(), ringtone_id="", visible_to=(),
+        return replace(self, email="", account_links=(), ringtone_id="", visible_to=(),
                        numbers=tuple(replace(n, number_id="") for n in self.numbers if not n.private))
+
+    def portable_copy(self) -> Contact:
+        """Admin contact files may carry email alongside the public directory fields."""
+        public = self.public_copy()
+        return replace(public, email=self.email) if self.email else public
 
     def has_directory_target(self) -> bool:
         """An account-only card or a private mobile must not create another dial alias."""
@@ -116,7 +142,8 @@ class Contact:
                 result.insert(index, old)
         if any(n.private and n.preferred for n in result):
             result = [n if n.private else replace(n, preferred=False) for n in result]
-        return replace(self, numbers=tuple(result), account_links=previous.account_links,
+        return replace(self, numbers=tuple(result), email=self.email or previous.email,
+                       account_links=previous.account_links,
                        quick_dial=previous.quick_dial, visible_to=previous.visible_to, directory_only=previous.directory_only and not self.extension,
                        ringtone_id=previous.ringtone_id)
 
@@ -142,6 +169,7 @@ class Contact:
             "source_id": self.source_id,
             "name": self.name,
             "organization": self.organization,
+            **({"email": self.email} if self.email else {}),
             "numbers": [
                 {
                     "raw": n.raw,
@@ -179,6 +207,7 @@ class Contact:
             source_id=str(raw["source_id"]),
             name=str(raw.get("name", "")),
             organization=str(raw.get("organization", "")),
+            email=normalize_email(raw.get("email", "")),
             numbers=tuple(
                 ContactNumber(
                     raw=str(n.get("raw", "")),

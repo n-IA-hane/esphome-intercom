@@ -632,8 +632,8 @@ class ContactStore:
                         self._overrides[old.id] = "hide"
                 if old.account_links and not links and not new.has_directory_target():
                     # Only discard a bare account label. A person's own data,
-                    # including a private mobile, must survive the deletion.
-                    if (bucket is self._manual and not new.numbers and not new.organization
+                    # including a private mobile or email, must survive the deletion.
+                    if (bucket is self._manual and not new.numbers and not new.organization and not new.email
                             and not new.categories and not new.photo and key not in self._people
                             and not new.ringtone_id):
                         del bucket[key]

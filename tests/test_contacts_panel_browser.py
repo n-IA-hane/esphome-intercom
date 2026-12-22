@@ -452,7 +452,7 @@ def test_directory_owners_and_extension_filters_on_a_narrow_screen():
         types = page.get_by_role("combobox", name="Contact type")
         types.select_option("sip_account")
         search = page.get_by_role("searchbox")
-        expect(search).to_have_attribute("placeholder", "Search by name, extension, number or category")
+        expect(search).to_have_attribute("placeholder", "Search by name, extension, number, email or category")
         search.fill("0021")
         expect(rows).to_have_count(1)
         expect(rows.first).to_contain_text("Extension 0021")

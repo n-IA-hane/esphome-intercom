@@ -40,6 +40,8 @@ _NS = (
 )
 _XML_HEAD = '<?xml version="1.0" encoding="utf-8"?>'
 _MULTIGET_CHUNK = 100
+# A prior snapshot without EMAIL cannot be completed from a token or unchanged etags.
+_CARD_SCHEMA = "2"
 _MAX_REDIRECTS = 5
 _REDIRECT_STATUSES = frozenset({301, 302, 307, 308})
 
@@ -91,6 +93,7 @@ class _Part:
     state: dict[str, str]
     # The collection held group cards at its last full fetch.
     groups: bool = False
+    missed: frozenset[str] = frozenset()
 
 
 def _status_code(text: str | None) -> int | None:
@@ -397,7 +400,11 @@ class CardDavAdapter:
         cards: list[ParsedCard] = []
         removed: list[str] = []
         new_state: dict[str, str] = {}
-        for part in parts:
+        for url, part in zip(urls, parts, strict=True):
+            # A schema refresh must not erase a known card and its sharing override
+            # if the server listed it but omitted it from the multiget response.
+            if part.full and part.missed and not part.missed.isdisjoint(self._load(prior_all.get(f"{url}|uids"))):
+                raise SourceError("protocol", "incomplete address book response")
             cards.extend(part.cards)
             removed.extend(part.removed)
             new_state.update(part.state)
@@ -411,6 +418,8 @@ class CardDavAdapter:
 
     @staticmethod
     def _prior_for(url: str, state: Mapping[str, str]) -> dict[str, str] | None:
+        if state.get(f"{url}|schema") != _CARD_SCHEMA:
+            return None
         keys = {s: f"{url}|{s}" for s in ("token", "ctag", "etags", "uids", "groups")}
         if not all(k in state for k in (keys["etags"], keys["uids"])):
             return None
@@ -435,6 +444,7 @@ class CardDavAdapter:
         groups: bool = False,
     ) -> dict[str, str]:
         return {
+            f"{url}|schema": _CARD_SCHEMA,
             f"{url}|token": token,
             f"{url}|ctag": ctag,
             f"{url}|etags": json.dumps(etags, sort_keys=True),
@@ -502,7 +512,7 @@ class CardDavAdapter:
             uids,
             groups,
         )
-        return _Part(full, cards, [] if full else removed, state, groups)
+        return _Part(full, cards, [] if full else removed, state, groups, missed)
 
     async def _via_ctag(
         self, url: str, base: str, info: _Resp, prior: dict[str, str] | None
@@ -543,7 +553,7 @@ class CardDavAdapter:
         cards, missed = await self._collect(base, changed, etags, uids, removed)
         groups = self._had_groups(full, prior, cards)
         state = self._make_state(url, "", "" if missed else ctag, etags, uids, groups)
-        return _Part(full, cards, [] if full else removed, state, groups)
+        return _Part(full, cards, [] if full else removed, state, groups, missed)
 
     async def _collect(
         self,
@@ -552,22 +562,23 @@ class CardDavAdapter:
         etags: dict[str, str],
         uids: dict[str, str],
         removed: list[str],
-    ) -> tuple[list[ParsedCard], bool]:
+    ) -> tuple[list[ParsedCard], frozenset[str]]:
         """Multiget `paths`; update etags/uids in place; queue replaced uids as removed.
 
-        Returns the cards and whether any requested resource came back missing
+        Returns the cards and paths of requested resources that came back missing
         or malformed. An explicit error status for a resource is not a miss: it
         is gone, and the next report says so.
         """
         fetched, gone = await self._multiget(base, paths)
         cards: list[ParsedCard] = []
-        missed = False
+        missed: set[str] = set()
         for path in paths:
             key = _norm_path(path)
             got = fetched.get(key)
             if not got:
                 etags.pop(key, None)
-                missed = missed or key not in gone
+                if key not in gone:
+                    missed.add(key)
                 continue
             card_list, etag = got
             for card in card_list:
@@ -578,7 +589,7 @@ class CardDavAdapter:
             uids[key] = card_list[0].uid
             if etag:
                 etags[key] = etag
-        return cards, missed
+        return cards, frozenset(missed)
 
     async def _sync_report(self, base: str, token: str) -> ET.Element:
         body = (

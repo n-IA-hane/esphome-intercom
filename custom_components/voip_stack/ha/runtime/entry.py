@@ -58,6 +58,7 @@ class VoipStackRuntime:
     default_trunk_id: str = ""
     trunk_update_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     archive_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    contact_mailbox_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     preferred_phone_device_id: str = ""
     ha_bindings: Any | None = None
     # Keep the original Store instances through unload for permanent removal.

@@ -129,7 +129,9 @@ class ContactBook:
     def is_shared(self, contact: Contact) -> bool:
         if contact.visible_to:
             return False
-        if (contact.account_links or any(n.private for n in contact.numbers)) and not contact.has_directory_target():
+        if not contact.has_directory_target() and (
+            contact.email or contact.account_links or any(n.private for n in contact.numbers)
+        ):
             return False
         if contact.share_override == "share":
             return True
@@ -208,7 +210,8 @@ class ContactBook:
 
     @staticmethod
     def _matches(c: Contact, text: str, digits: str) -> bool:
-        if text in c.display_name().casefold() or text in c.organization.casefold() or text in c.extension.casefold():
+        if (text in c.display_name().casefold() or text in c.organization.casefold()
+                or text in c.extension.casefold() or text in c.email.casefold()):
             return True
         if any(text in cat.casefold() for cat in c.categories):
             return True
@@ -222,7 +225,7 @@ class ContactBook:
 
 
 def contact_matches(contact: Contact, query: str) -> bool:
-    """The text, category, extension and number match that ``ContactBook.search`` applies."""
+    """Apply the same field matching as ``ContactBook.search`` to the supplied view."""
     text = (query or "").strip().casefold()
     if not text:
         return True

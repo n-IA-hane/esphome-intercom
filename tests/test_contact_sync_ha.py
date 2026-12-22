@@ -123,6 +123,26 @@ async def test_sync_full_then_delta(hass, env):
     assert env.adapters[sid].states == [None, {"ctag": "1"}]
 
 
+async def test_synced_email_is_owned_by_the_card_and_survives_reload(env):
+    from custom_components.voip_stack.pbx.contacts.vcard import parse_vcards
+
+    def person(address):
+        data = f"BEGIN:VCARD\nUID:u1\nFN:Ann\nTEL:03123456\nEMAIL:{address}\nEND:VCARD\n"
+        cards, errors = parse_vcards(data)
+        assert not errors
+        return cards[0]
+
+    sid = env.add("ab", full(person("a@example.org")), delta([person("new@example.org")]),
+                  delta([card("u1", "Ann")]))
+    await env.manager.async_reconcile()
+    for expected in ("a@example.org", "new@example.org", ""):
+        status = await env.manager.async_sync_now(sid)
+        assert status.count == 1 and status.state == "idle"
+        await env.store.async_flush()
+        await env.store.async_load()
+        assert env.store.contacts(sid)[0].email == expected
+
+
 def png(color="red"):
     import io
 

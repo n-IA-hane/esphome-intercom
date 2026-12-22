@@ -153,6 +153,7 @@ def _prepare_group_release(hass: HomeAssistant, entry, removed_ids: list[str], r
 
 def async_register_contact_websocket(hass: HomeAssistant) -> None:
     from ..configuration.ringtones import ringtone_options
+    from .contact_mailbox import async_mailbox_options, async_remove_recipient, async_set_voicemail
     async_register_contact_commands(
         hass,
         ContactCommandPorts(domain=DOMAIN, subentry_contacts=_subentry_contacts, check_namespace=_check_namespace,
@@ -160,5 +161,7 @@ def async_register_contact_websocket(hass: HomeAssistant) -> None:
             directory_uri=directory_uri, directory_owners=_directory_owners,
             check_destination=check_destination, prepare_destination=prepare_destination,
             accounts=_accounts, start_account=_start_account, ringtones=ringtone_options,
+            mailbox_options=async_mailbox_options, set_voicemail=async_set_voicemail,
+            remove_recipient=async_remove_recipient,
         ),
     )

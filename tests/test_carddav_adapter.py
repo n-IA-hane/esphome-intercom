@@ -59,6 +59,7 @@ class Book:
 class FakeDav:
     def __init__(self, *, sync: bool = True, digest: bool = False) -> None:
         self.sync = sync
+        self.ctag = True
         self.digest = digest
         self.user = "user"
         self.password = "pw"
@@ -154,7 +155,7 @@ class FakeDav:
         return (
             "<D:resourcetype><D:collection/><C:addressbook/></D:resourcetype>"
             f"<D:displayname>{escape(book.name)}</D:displayname>{report}"
-            f"<CS:getctag>ctag-{book.ctag}</CS:getctag>"
+            + (f"<CS:getctag>ctag-{book.ctag}</CS:getctag>" if self.ctag else "")
         )
 
     def _propfind(self, path: str, depth: str) -> web.Response:
@@ -364,6 +365,32 @@ async def test_state_keys(make_server):
     base = str(server.make_url(CONTACTS))
     assert {f"{base}|ctag", f"{base}|etags", f"{base}|uids"} <= set(result.state)
     assert len([k for k in result.state if k.startswith(str(server.make_url(WORK)))]) == 0
+
+
+@pytest.mark.parametrize("mode", ["etag", "ctag", "token"])
+async def test_old_snapshot_reads_existing_email_once_then_resumes_deltas(make_server, mode):
+    fake = seeded(sync=mode == "token")
+    fake.ctag = mode != "etag"
+    card = vcard("a", "Alice").replace("END:VCARD", "EMAIL:alice@example.org\r\nEND:VCARD")
+    fake.books[CONTACTS].put("a.vcf", card)
+    ad, _ = await adapter(make_server, fake, collections=(CONTACTS,))
+    first = await ad.async_fetch(None)
+    legacy = {key: value for key, value in first.state.items() if not key.endswith("|schema")}
+    # An incomplete refresh would drop the omitted contact and its local visibility overrides.
+    fake.omit = {CONTACTS + "a.vcf"}
+    with pytest.raises(SourceError):
+        await ad.async_fetch(legacy)
+    fake.omit.clear()
+    fake.multiget_hrefs.clear()
+    refreshed = await ad.async_fetch(legacy)
+    assert refreshed.full and fake.multiget_hrefs
+    assert next(c.email for c in refreshed.upserts if c.uid == "a") == "alice@example.org"
+    fake.multiget_hrefs.clear()
+    unchanged = await ad.async_fetch(refreshed.state)
+    assert not unchanged.full and not unchanged.upserts and not fake.multiget_hrefs
+    fake.books[CONTACTS].put("a.vcf", vcard("a", "Alice"))
+    changed = await ad.async_fetch(unchanged.state)
+    assert not changed.full and [(c.uid, c.email) for c in changed.upserts] == [("a", "")]
 
 
 async def test_invalid_sync_token_falls_back_to_full(make_server):

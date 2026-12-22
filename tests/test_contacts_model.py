@@ -2,7 +2,7 @@
 
 import pytest
 
-from custom_components.voip_stack.pbx.contacts.model import Contact, ContactNumber
+from custom_components.voip_stack.pbx.contacts.model import Contact, ContactNumber, normalize_email
 from custom_components.voip_stack.pbx.contacts.numbers import (
     caller_keys,
     dialable,
@@ -28,6 +28,30 @@ def test_preferred_number_order():
 def test_round_trip_dict():
     c = Contact(id="a", source_id="s", name="x", categories=frozenset({"B", "A"}), share_override="hide")
     assert Contact.from_dict(c.to_dict()) == c and c.to_dict()["categories"] == ["A", "B"]
+
+
+def test_email_is_optional_and_never_a_dial_target():
+    original = Contact("ann", "manual", "Ann")
+    assert "email" not in original.to_dict()
+    assert Contact.from_dict(original.to_dict()).email == normalize_email("  ") == ""
+    address = "Ann.Smith+alerts@sub-domain.example.org"
+    saved = Contact.from_dict({**original.to_dict(), "email": f" {address} "})
+    assert saved.email == saved.to_dict()["email"] == address
+    assert saved.public_copy() == original and saved.portable_copy() == saved
+    assert not saved.has_route() and not saved.has_directory_target()
+
+
+@pytest.mark.parametrize("value", [
+    None, 1, [], "no-at", "@example.org", "a@localhost", "a@@example.org",
+    "a b@example.org", ".a@example.org", "a..b@example.org", "a.@example.org",
+    "a@-example.org", "a@example-.org", "a@example..org", "a@ex_ample.org",
+    "A <a@example.org>", "a@example.org,b@example.org", "a@example.org;b@example.org",
+    "a@example.org\r\nBcc: other@example.org", "a@example.org\n", "\ta@example.org", "a\0@example.org",
+    "a" * 65 + "@example.org", "a@" + "x" * 64 + ".org", "a@" + ("x" * 63 + ".") * 4 + "org",
+])
+def test_email_rejects_malformed_or_multiple_addresses(value):
+    with pytest.raises(ValueError):
+        Contact.from_dict({"id": "a", "source_id": "manual", "email": value})
 
 
 def test_round_trip_with_numbers():
@@ -90,7 +114,7 @@ def test_photo_round_trips_and_rejects_bad_ids():
     assert Contact.from_dict(raw).photo == ""
 
 
-def test_roster_round_trip_keeps_photo():
+def test_roster_round_trip_keeps_photo_and_email():
     from dataclasses import replace
 
     from custom_components.voip_stack.pbx.contacts.legacy import (
@@ -101,10 +125,13 @@ def test_roster_round_trip_keeps_photo():
     from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE, Contact, ContactNumber
 
     stored = Contact(id="alice", source_id=MANUAL_SOURCE, name="Alice Example", photo="d" * 40,
+                     email="alice@example.org",
                      numbers=(ContactNumber(raw="+15550100", preferred=True),))
     record = roster_record_from_contact(stored)
     assert record["metadata"]["photo"] == "d" * 40 and is_address_book_record(record)
-    assert contact_from_roster_record(record, region="US", previous=stored).photo == "d" * 40
+    edited = contact_from_roster_record(record, region="US", previous=stored)
+    assert edited.photo == "d" * 40 and edited.email == stored.email
+    assert stored.email not in str(record)
     # The roster never attaches a photo of its own: only the stored contact's survives.
     assert contact_from_roster_record(record, region="US").photo == ""
     assert "photo" not in roster_record_from_contact(replace(stored, photo=""))["metadata"]

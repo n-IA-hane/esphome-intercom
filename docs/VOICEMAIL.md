@@ -33,11 +33,47 @@ need a mailbox. A department account can also exist without a personal contact.
 
 ## Receive voicemail by email
 
-Set up the [Home Assistant SMTP integration](https://www.home-assistant.io/integrations/smtp/)
-with a notification recipient for each team. Reopen the SIP account and select
-**Email voicemail to** under **Account options**. This selector appears once
-an SMTP recipient is configured. Select **No email** to stop delivery without
-deleting messages. Keep the mailbox enabled.
+You can send the recording and transcript to a team inbox without writing an
+automation. Add [SMTP](https://www.home-assistant.io/integrations/smtp/) in
+**Settings > Devices & services** and configure the outgoing email account.
+Home Assistant asks for a first recipient during setup. You can use the team
+address here, or add it from Contacts later.
+
+1. In **Contacts**, find extension **3000**. Open **Contact details** on the
+   account, or **Edit** on the linked contact. Enter `sales@example.org` in
+   **Email address**.
+2. Under **SalesMail**, turn on **Voicemail**. For a transcript, select a
+   [speech recognition provider and language](#save-transcripts-on-new-messages)
+   and check **Transcribe new messages**.
+3. Check **Send to sales@example.org**. If several senders are available,
+   select **SMTP sender**. Choose **Save**.
+
+<img src="images/contacts-voicemail-email.png" width="390" alt="Contact details for SalesMail 3000 with voicemail, transcription and delivery to the Sales inbox enabled">
+
+VoIP Stack reuses the recipient on the selected SMTP account or asks Home
+Assistant to create it. Saving an address alone never creates a recipient.
+**Email voicemail to** in the SIP account's **Account options** controls the
+same setting. Each linked account keeps its own choice.
+
+**Changing the address?** Check **Current recipient**. Choose **Send to**
+with the new address to move delivery. Otherwise the previous inbox keeps
+receiving messages, even after an import or sync.
+
+**To stop email and keep recordings**, choose **Stop sending email** in
+Contacts or **No email** in the SIP account. Disabling **Voicemail** deletes
+the recordings, transcripts, PIN and mailbox settings.
+
+SMTP recipients stay in Home Assistant by default. When the last mailbox
+stops using a recipient created by VoIP Stack, **Also remove … from SMTP**
+lets you delete it. You can also review **Contacts > Sources > SMTP recipients
+no longer used by voicemail** later. Check your automations first. Other
+automations may still need that recipient. VoIP Stack leaves existing
+recipients created outside the PBX alone.
+
+If you delete the **3000 SIP account**, its mailbox and recordings are
+deleted. The contact keeps its email address and the SMTP recipient stays
+in Home Assistant. You can decide whether to reuse or remove that recipient
+from **Sources**.
 
 For each new recording, VoIP Stack uses `smtp.send_message` to attach the
 original audio. If **Transcribe new messages** is enabled, it waits for that

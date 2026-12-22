@@ -15,7 +15,7 @@ import voluptuous as vol
 
 from ...pbx.contacts.book import ldap_contact_uid
 from ...pbx.contacts.documents import read_document
-from ...pbx.contacts.model import MANUAL_SOURCE, Contact
+from ...pbx.contacts.model import MANUAL_SOURCE, Contact, normalize_email
 from ...pbx.contacts.portable import export_contacts, portable_sip_uris
 from ...pbx.contacts.vcard import ParsedCard
 from .panel_directory import DIRECTORY_SOURCE, PanelRow
@@ -33,6 +33,7 @@ _ID = vol.All(str, vol.Length(min=1, max=1024))
 _NUMBER = {"raw": _TEXT, "label": _TEXT, "preferred": bool}
 _MANUAL = {
     "source_id": MANUAL_SOURCE, "id": _ID, "name": _TEXT, "organization": _TEXT,
+    vol.Optional("email"): _TEXT,
     "extension": _TEXT, "numbers": [_NUMBER], "sip_uris": [_TEXT], "categories": [_TEXT],
     "share_override": vol.In(("inherit", "share", "hide")), "enabled": bool,
 }
@@ -42,6 +43,7 @@ _REFERENCE = {
     "kind": vol.In(("address_book", "native", "sip_device", "media", "automation", "sip_account",
                     "ring_group", "conference", "paging", "queue", "assist", "service", "group")),
     "id": _ID, "name": _TEXT, "extension": _TEXT, "enabled": bool, "shared": bool,
+    vol.Optional("email"): normalize_email,
     "numbers": [_TEXT], "sip_uris": [_TEXT], "categories": [_TEXT],
     "settings": {
         vol.Optional("media_player"): _TEXT,
@@ -92,13 +94,14 @@ def _scope(rows: Iterable[PanelRow]) -> set[str]:
 
 
 def reference(row: PanelRow, subentries: Mapping, selected: set[str]) -> dict[str, Any]:
-    contact = row.contact.public_copy()
+    contact = row.contact.portable_copy()
     synced = row.kind == "address_book"
     owner = subentries.get(row.subentry_id)
     return {
         "source": "synced" if synced else contact.source_id,
         "id": ldap_contact_uid(contact) if synced else contact.id,
         "kind": row.kind, "name": contact.display_name(), "extension": contact.extension,
+        **({"email": contact.email} if synced and contact.email else {}),
         "enabled": contact.enabled, "shared": row.shared,
         "numbers": [number.raw for number in contact.numbers],
         "sip_uris": list(portable_sip_uris(contact.sip_uris)),
@@ -108,10 +111,11 @@ def reference(row: PanelRow, subentries: Mapping, selected: set[str]) -> dict[st
 
 
 def _manual_record(contact: Contact) -> dict[str, Any]:
-    contact = contact.public_copy()
+    contact = contact.portable_copy()
     return {
         "source_id": MANUAL_SOURCE, "id": contact.id, "name": contact.name,
         "organization": contact.organization, "extension": contact.extension,
+        **({"email": contact.email} if contact.email else {}),
         "numbers": [{"raw": n.raw, "label": n.label, "preferred": n.preferred} for n in contact.numbers],
         "sip_uris": list(portable_sip_uris(contact.sip_uris)),
         "categories": sorted(contact.categories), "enabled": contact.enabled,
@@ -222,7 +226,7 @@ def review_portable(cards: list[ParsedCard], current: list[PanelRow]) -> list[di
             c = row.contact
             matches = (
                 row.kind == card.voip_kind and name == c.display_name() and c.extension == card.extension
-                and c.organization == card.organization
+                and c.organization == card.organization and c.email == card.email
                 and [(n.raw, n.label, n.preferred) for n in c.numbers] ==
                 [(n.raw, n.label, n.preferred) for n in card.numbers]
                 and tuple(portable_sip_uris(c.sip_uris)) == card.sip_uris

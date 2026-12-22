@@ -83,6 +83,7 @@ def test_csv_google_export():
     assert errors == [] and cards[0].numbers and cards[0].name
     ada = cards[0]
     assert ada.name == "Ada Lovelace" and ada.organization == "Analytical Engines"
+    assert ada.email == "ada@example.com" and not cards[1].email
     assert [(n.raw, n.label) for n in ada.numbers] == [
         ("+44 20 7946 0958", "cell"),
         ("020 7946 0000", "work"),
@@ -90,6 +91,42 @@ def test_csv_google_export():
     ]
     assert ada.categories == {"Friends"}
     assert cards[1].numbers[0].label == "home"
+
+
+@pytest.mark.parametrize(("columns", "address"), [
+    ("Email", "ann@example.org"),
+    ("E-mail Address", "ann@example.org"),
+    ("E-mail Address,E-mail 2 Address", "bad,ann@example.org"),
+    ("Email 1 - Value,Email 2 - Label,Email 2 - Value", "other@example.org,* Home,ann@example.org"),
+    ("E-mail 1 - Value", "bad ::: ann@example.org"),
+])
+def test_csv_first_valid_or_preferred_email(columns, address):
+    cards, errors = parse_contacts_csv(f"Name,Phone,{columns}\nAnn,012,{address}\n")
+    assert not errors and cards[0].email == "ann@example.org"
+
+
+@pytest.mark.parametrize("properties", [
+    "EMAIL:ann@example.org\nEMAIL:second@example.org",
+    "EMAIL:second@example.org\nitem1.EMAIL;TYPE=internet,pref:ann@example.org",
+    "EMAIL;PREF=20:second@example.org\nEMAIL;PREF=3:ann@example.org\nEMAIL;PREF=1:bad",
+    "EMAIL;ENCODING=QUOTED-PRINTABLE:ann=40example.\n org",
+])
+def test_vcard_preferred_email_survives_conversion(properties):
+    cards, errors = parse_vcards(f"BEGIN:VCARD\nFN:Ann\nTEL:012\n{properties}\nEND:VCARD\n")
+    assert not errors and cards[0].email == "ann@example.org"
+    for source in (MANUAL_SOURCE, "synced"):
+        contact, = cards_to_contacts(cards, source_id=source, region="")
+        assert contact.email == cards[0].email and not contact.sip_uris
+
+
+def test_bad_imported_email_does_not_discard_a_number_or_create_a_sip_address():
+    for cards, errors in (
+        parse_contacts_csv('Name,Phone,Email\nAnn,012,"ann@example.org,other@example.org"\n'),
+        parse_vcards("BEGIN:VCARD\nFN:Ann\nTEL:012\nEMAIL:ann@example.org\\nBcc: other@example.org\nEND:VCARD\n"),
+    ):
+        assert len(errors) == 1 and "invalid email" in errors[0] and "@" not in errors[0]
+        assert cards[0].numbers[0].raw == "012"
+        assert not cards[0].email and not cards[0].sip_uris
 
 
 def test_csv_outlook_export():

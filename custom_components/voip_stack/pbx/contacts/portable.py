@@ -80,6 +80,9 @@ def _csv(rows: list[_Row]) -> str:
     for i in range(1, phones + 1):
         header.extend(f"Phone {i} - {field}" for field in ("Label", "Value", "Preferred"))
     header.extend(f"SIP URI {i}" for i in range(1, sips + 1))
+    include_email = any(row.contact.email for row in rows)
+    if include_email:
+        header.append("Email")
     writer.writerow(header)
     for item in rows:
         contact = item.contact
@@ -93,6 +96,8 @@ def _csv(rows: list[_Row]) -> str:
         row.extend([""] * (3 * (phones - len(contact.numbers))))
         row.extend(contact.sip_uris)
         row.extend([""] * (sips - len(contact.sip_uris)))
+        if include_email:
+            row.append(contact.email)
         writer.writerow(map(_csv_text, row))
     return output.getvalue()
 
@@ -133,6 +138,8 @@ def _vcard(row: _Row) -> Iterator[str]:
         yield f"{VCARD_SHARE};VALUE=text:" + _escape(row.share_override)
     if contact.organization:
         yield "ORG:" + _escape(contact.organization)
+    if contact.email:
+        yield "EMAIL:" + _escape(contact.email)
     if contact.extension:
         # A regular TEL for other phones, distinguishable from an outside number on import.
         yield f"TEL;VALUE=text;TYPE=voice;{VCARD_EXTENSION}=1:" + _escape(contact.extension)
@@ -154,7 +161,7 @@ def _vcard(row: _Row) -> Iterator[str]:
 
 def _rows(rows: Iterable[tuple[Contact, str]]) -> Iterator[_Row]:
     for contact, kind in rows:
-        contact = contact.public_copy()
+        contact = contact.portable_copy() if kind == "address_book" else contact.public_copy()
         manual = kind == "address_book" and contact.source_id == MANUAL_SOURCE
         public = replace(contact, id=contact.id if manual else "",
                          sip_uris=tuple(portable_sip_uris(contact.sip_uris)))
