@@ -63,6 +63,13 @@ def reserve_udp_tcp_sockets(*, host="127.0.0.1", port=None):
     raise RuntimeError("No free UDP/TCP port in the SIP fixture range")
 
 
+def sip_listener_port():
+    """Probe the wildcard address used by the lab SIP endpoint on both transports."""
+    udp, tcp = reserve_udp_tcp_sockets(host="0.0.0.0")
+    with udp, tcp:
+        return udp.getsockname()[1]
+
+
 def _reserve_media_pair():
     """Hold an even RTP port and the adjacent RTCP port for this wire peer."""
     for _ in range(128):

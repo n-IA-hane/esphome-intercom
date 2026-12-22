@@ -34,6 +34,7 @@ from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+from tests.test_udp_outbound_flow_ha import sip_listener_port
 from tests.test_automation_originate_ha import lab as lab
 from tests.test_camera_intent_wire_ha import bootstrap_camera_phone_configuration, observe_camera_offers
 from .native_document_test_inputs import begin_call, drain_tasks, register_documents, until
@@ -50,10 +51,7 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(
 ):
     """Wire and ownership proof; no browser or synthetic RTP counter is used."""
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
-        udp.bind(("127.0.0.1", 0))
-        listener_port = udp.getsockname()[1]
-        tcp.bind(("127.0.0.1", listener_port))
+    listener_port = sip_listener_port()
     lab.runtime.transport_config.update({
         "sip_port": listener_port, "sip_registrar_enabled": True,
         CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True,

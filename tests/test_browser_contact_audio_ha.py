@@ -15,9 +15,7 @@ from custom_components.voip_stack.drivers.sip import calls as sip_calls
 from tests.terminal_test_inputs import legacy_intent_from
 
 import asyncio
-import secrets
 import re
-import socket
 from unittest.mock import AsyncMock
 
 import pytest
@@ -31,6 +29,7 @@ from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+from tests.test_udp_outbound_flow_ha import sip_listener_port
 from tests.test_automation_originate_ha import lab as lab
 from tests.test_sip_capabilities_ha import CAPS as BASE_CAPS
 from .native_document_test_inputs import begin_call, drain_tasks, register_documents, until
@@ -45,12 +44,7 @@ pytestmark = pytest.mark.ha
 async def test_generic_registered_phone_negotiates_declared_audio_and_answer(lab, monkeypatch, hass_admin_user, profile):
     """Public browser call to a generic SIP account, without ESP identity rules."""
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
-        # Stay outside the host client ephemeral range: releasing a successful
-        # bind(0) probe otherwise races concurrent outgoing test connections.
-        udp.bind(("127.0.0.1", 20000 + secrets.randbelow(10000)))
-        listener_port = udp.getsockname()[1]
-        tcp.bind(("127.0.0.1", listener_port))
+    listener_port = sip_listener_port()
     lab.runtime.transport_config.update({
         "sip_port": listener_port, "sip_registrar_enabled": True,
         CONF_SIP_VIDEO: False, CONF_VIDEO_CAMERA_SEND: False,

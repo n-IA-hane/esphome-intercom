@@ -17,7 +17,6 @@ from tests.terminal_test_inputs import legacy_intent_from
 import asyncio
 import json
 import re
-import socket
 from unittest.mock import AsyncMock
 
 import pytest
@@ -32,6 +31,7 @@ from custom_components.voip_stack.core.sip_auth import build_digest_authorizatio
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 from custom_components.voip_stack.ha.configuration.store import config_entry
+from tests.test_udp_outbound_flow_ha import sip_listener_port
 from tests.test_automation_originate_ha import lab as lab
 from .native_document_test_inputs import begin_call, drain_tasks, register_documents, until
 from tests.test_sip_capabilities_ha import CAPS as BASE_CAPS
@@ -117,10 +117,7 @@ def observe_camera_offers(monkeypatch, observations):
 async def test_camera_intent_follows_connected_wire_dialog_and_releases_each_generation(lab, monkeypatch, tmp_path, hass_admin_user, initial_send):
     """Wire and ownership proof; no browser or synthetic RTP counter is used."""
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
-        udp.bind(("127.0.0.1", 0))
-        listener_port = udp.getsockname()[1]
-        tcp.bind(("127.0.0.1", listener_port))
+    listener_port = sip_listener_port()
     lab.runtime.transport_config.update({
         "sip_port": listener_port, "sip_registrar_enabled": True,
         CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True,

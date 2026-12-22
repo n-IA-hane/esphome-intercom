@@ -26,6 +26,7 @@ from custom_components.voip_stack.core import rtp, sdp, video_rtp
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
+from tests.test_udp_outbound_flow_ha import sip_listener_port
 from tests.test_automation_originate_ha import lab as lab
 from tests.test_trunk_calls_ha import sip_test_account
 
@@ -500,6 +501,21 @@ async def test_unknown_jpeg_size_changes_keep_one_dialog_and_restore_passthrough
     )
 
 
+@pytest.mark.parametrize("transport", [socket.SOCK_STREAM, socket.SOCK_DGRAM], ids=["tcp", "udp"])
+def test_sip_listener_avoids_a_port_used_on_just_one_transport(socket_enabled, monkeypatch, transport):
+    # Start both searches at the same candidate. A free UDP port alone is
+    # insufficient because the actual SIP listener also binds TCP.
+    monkeypatch.setattr(secrets, "randbelow", lambda limit: 0)
+    occupied = sip_listener_port()
+    with socket.socket(socket.AF_INET, transport) as busy:
+        busy.bind(("127.0.0.1", occupied))
+        selected = sip_listener_port()
+        assert selected != occupied
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
+            udp.bind(("0.0.0.0", selected))
+            tcp.bind(("0.0.0.0", selected))
+
+
 @pytest.mark.parametrize("caller_fps", [10, 2])
 @pytest.mark.parametrize("direction,receiver_limit,expected_invites", [
     pytest.param("sendrecv", 2, 2, id="direction-only-unchanged-receiver"),
@@ -509,10 +525,7 @@ async def test_unknown_jpeg_size_changes_keep_one_dialog_and_restore_passthrough
 ])
 async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, direction, receiver_limit, expected_invites, caller_fps):
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
-        udp.bind(("127.0.0.1", 0))
-        listener_port = udp.getsockname()[1]
-        tcp.bind(("127.0.0.1", listener_port))
+    listener_port = sip_listener_port()
     lab.runtime.transport_config.update(sip_port=listener_port)
     lab.runtime.transport_config[CONF_SIP_VIDEO] = True
     monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host", AsyncMock(return_value="127.0.0.1"))

@@ -18,6 +18,7 @@ import pytest
 from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+from tests.test_udp_outbound_flow_ha import sip_listener_port
 from tests.test_automation_originate_ha import lab as lab, register_shared_phone
 from .native_document_test_inputs import begin_call, drain_tasks, register_documents
 
@@ -419,10 +420,7 @@ async def test_registered_managed_target_negotiates_video_after_audio_only_disco
     pytest_socket.socket_allow_hosts(['127.0.0.1', '127.0.0.2', '127.0.0.3'])
 
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
-        udp.bind(('127.0.0.1', 0))
-        listener = udp.getsockname()[1]
-        tcp.bind(('127.0.0.1', listener))
+    listener = sip_listener_port()
     lab.runtime.transport_config.update({"sip_port": listener, CONF_SIP_VIDEO: True})
     assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
     lab.calls = lab.runtime.sip
