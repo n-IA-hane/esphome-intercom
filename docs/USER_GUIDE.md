@@ -1023,6 +1023,13 @@ In **VoIP Stack > Reconfigure**, enable **Include voice assistant**, pick
 an Assist pipeline and assign an unused extension. Dial that extension
 and speak after connection. You can also forward unanswered calls to it.
 
+For a second extension, choose **Add telephone assistant** on the VoIP
+Stack entry. Give it a name, an unused number and its own pipeline.
+The original extension stays internal. Start a receptionist with
+**Allow external calls** off and follow the
+[telephone assistant setup and test](ASSIST_INTENTS.md#add-a-telephone-assistant)
+before routing calls from a trunk.
+
 For the reverse task, saying "Call Kitchen" to a voice satellite, enable
 **Assist intents**. Copy the [sentences for your language](ASSIST_INTENTS.md)
 into the Home Assistant configuration directory, for example

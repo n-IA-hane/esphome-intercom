@@ -139,10 +139,12 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         from .ha.configuration.contact_flow import ContactSubentryFlowHandler
         from .ha.configuration.trunk_flow import TrunkSubentryFlowHandler
         from .ha.configuration.paging_flow import PagingSubentryFlowHandler
+        from .ha.configuration.assist_flow import AssistPhoneFlow
         from .ha.configuration.group_flow import GroupSubentryFlowHandler
         from .ha.contacts.address_book_flow import AddressBookSubentryFlowHandler
 
         result = {PHONE_SUBENTRY_TYPE: PhoneSubentryFlowHandler, "contact": ContactSubentryFlowHandler,
+                "assist_phone": AssistPhoneFlow,
                 "trunk": TrunkSubentryFlowHandler, "paging": PagingSubentryFlowHandler,
                 "group": GroupSubentryFlowHandler, "address_book": AddressBookSubentryFlowHandler}
         from .ha.configuration.physical_phone import PHYSICAL_PHONE_SUBENTRY_TYPE, provisioning_enabled
@@ -374,6 +376,7 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         softphone and SIP router/B2BUA, and it listens on both SIP/UDP and
         SIP/TCP like a normal SIP endpoint.
         """
+        from .ha.configuration.assist_profiles import ASSIST_LIMIT, DEFAULT_ASSIST_LIMIT, MAX_ASSIST_LIMIT, call_limit
         _current_entry, existing = self._current_entry_data()
         if _current_entry is not None and self.source == SOURCE_USER:
             return self.async_abort(reason="single_instance_allowed")
@@ -409,6 +412,8 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_ASSIST_ENDPOINT_ENABLED,
                     default=defaults[CONF_ASSIST_ENDPOINT_ENABLED],
                 ): BooleanSelector(),
+                vol.Optional(ASSIST_LIMIT, default=existing.get(ASSIST_LIMIT, DEFAULT_ASSIST_LIMIT)): NumberSelector(
+                    NumberSelectorConfig(min=1, max=MAX_ASSIST_LIMIT, step=1, mode="box")),
                 vol.Required(
                     CONF_DEBUG_MODE, default=defaults[CONF_DEBUG_MODE]
                 ): BooleanSelector(),
@@ -436,6 +441,11 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             user_input = without_codec_preferences(user_input)
+            if ASSIST_LIMIT in user_input:
+                try:
+                    user_input[ASSIST_LIMIT] = call_limit(user_input[ASSIST_LIMIT])
+                except ValueError:
+                    errors[ASSIST_LIMIT] = "invalid_assist_limit"
             try:
                 _apply_pbx_advanced(user_input, existing)
             except (ValueError, TypeError, OverflowError):

@@ -173,6 +173,9 @@ class PreparedTransferConnection:
     def validate(self) -> None:
         for operation in self.operations:
             operation.require_current()
+        if self.original is not self.consultation and not self.original.routing_permissions.permits_replacement(
+                self.consultation.routing_permissions):
+            raise RuntimeError("The transfer requires a verified destination")
         self.source_driver.require_current()
         self.destination_driver.require_current()
         if self.authorize is not None and self.authorize() is False:
@@ -289,6 +292,8 @@ async def attended_transfer(original: CallSession, operator: CallLeg, consultati
     _established(consultation)
     if original is consultation:
         raise ValueError("An attended transfer requires two distinct calls")
+    if not original.routing_permissions.permits_replacement(consultation.routing_permissions):
+        return TransferOutcome(False, TerminalReason.FORBIDDEN, detail="destination_not_allowed")
     if consultation_operator is None:
         if not operator.endpoint_id:
             raise RuntimeError("The consultation requires an identified operator")

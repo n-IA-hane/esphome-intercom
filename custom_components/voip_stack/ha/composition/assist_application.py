@@ -7,32 +7,70 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from ...apps.assist import Assist
 from ...pbx.application import bind_application_policy
+from ...pbx.call.causes import TerminalReason
+from ...pbx.call.origin import CallPermissions
+from ...pbx.plan.errors import PlanAdmissionError
 from ...pbx.plan.roster import RosterEntry
 from ...pbx.plan.plan import ApplicationResult
 from ..assist.assist_application import AssistCall
+from ..configuration.assist_profiles import ASSIST_LIMIT, DEFAULT_ASSIST_LIMIT, call_limit, profile_for_entry
+from ..configuration.entry import config_entry
 from ..media.local_application import rollback_application_preparation
 from ..runtime.entry import call_runtime_artifacts as call_registry
 from .local_application import attach_local_application
 
 
+def _admit_assist(hass, request):
+    """Recheck the call origin, profile and both limits immediately before acquiring the call."""
+    from ..assist.receptionist import telephone_agent
+
+    session = request.session
+    try:
+        profile = profile_for_entry(hass, request.decision.entry)
+        entry = config_entry(hass)
+        limit = call_limit(entry.data.get(ASSIST_LIMIT, DEFAULT_ASSIST_LIMIT) if entry else DEFAULT_ASSIST_LIMIT)
+    except ValueError as error:
+        raise PlanAdmissionError(TerminalReason.UNAVAILABLE, "Assistant unavailable", code="assist_unavailable") from error
+    if session is None:
+        raise PlanAdmissionError(TerminalReason.UNAVAILABLE, "Assist needs an active call")
+    origin = session.routing_origin
+    external = (CallPermissions.for_session(session).external_participant
+                or origin.ingress != "extension" or origin.inbound_trunk_id
+                or getattr(request.source, "received_via_trunk", False) or getattr(request.source, "trunk_id", ""))
+    if external and not (profile.receptionist and profile.external):
+        raise PlanAdmissionError(TerminalReason.FORBIDDEN, "This assistant is internal only", code="assist_internal_only")
+    active = [other.control.application for other in call_registry(hass).sessions.values()
+              if other is not session and other.live and isinstance(other.control.application, AssistCall)]
+    same = sum((app.profile.identity if app.profile else "") == profile.identity for app in active)
+    if len(active) >= limit or same >= profile.limit:
+        raise PlanAdmissionError(TerminalReason.BUSY, "Assistant is busy", code="assist_in_use")
+    try:
+        return profile, telephone_agent(hass, profile) if profile.receptionist else None
+    except ValueError as error:
+        raise PlanAdmissionError(TerminalReason.FORBIDDEN, "Telephone-only agent unavailable",
+                                 code="assist_receptionist_pipeline") from error
+
+
+async def prepare_assist_application(hass, request):
+    """Reject before an admitted forward can take over a previous application."""
+    _admit_assist(hass, request)
+
+
 async def enter_assist_application(hass, request, local_ip):
     """Install Assist policy through the same PCM application boundary."""
     from ..assist.assist_pipeline import AssistConversation, AssistServices, build_call_connected_intent
-    from ..configuration.config import assist_config
-    from ..configuration.const import CONF_ASSIST_ADVANCED_CALL_CONTEXT, CONF_ASSIST_PIPELINE
     from ...pbx.plan.pbx_routing import roster_entry_for_target
     from ..directory.entries import registered_roster_entries
     from ..configuration.store import manual_roster_entries
-    from ...pbx.call.causes import TerminalReason
 
-    registry = call_registry(hass)
-    if any(session is not request.session and session.live
-            and isinstance(session.control.application, AssistCall)
-            for session in registry.sessions.values()):
-        return ApplicationResult.refused(TerminalReason.BUSY, "assist_in_use")
-    config = assist_config(hass)
+    try:
+        profile, agent = _admit_assist(hass, request)
+    except PlanAdmissionError as error:
+        return ApplicationResult.refused(error.cause, error.code)
     source = request.source
     entries = [*registered_roster_entries(hass), *manual_roster_entries(hass)]
     caller_entry = roster_entry_for_target(source.routing_caller, entries)
@@ -41,22 +79,28 @@ async def enter_assist_application(hass, request, local_ip):
             if source.caller and str(entry.number or "").strip() == source.caller), None)
     caller_id = source.routing_caller or source.source_host or "Unknown"
     caller = (caller_entry.name or caller_entry.id) if caller_entry else source.caller or caller_id
-    destination = str(config.get("name") or "Assist").strip() or "Assist"
-    contact = request.decision.entry or RosterEntry("Assist", name=destination)
+    contact = request.decision.entry or RosterEntry("Assist", name=profile.name)
     application = attach_local_application(AssistCall, hass, request.session,
         source, contact, local_ip, previous=request.previous, local_source=request.participant,
-        source_driver=request.source_driver, membership_change=request.membership_change)
+        source_driver=request.source_driver, membership_change=request.membership_change,
+        profile=profile, telephone_agent=agent)
     try:
         await application.answer()
         application.require_current()
+        if agent is not None:
+            agent.verify(hass)
+        if profile.identity and (profile.receptionist or "transfer" in profile.tools):
+            session = request.session
+            session.set_routing(permissions=replace(CallPermissions.for_session(session),
+                allowed_routes=profile.destinations if "transfer" in profile.tools else frozenset()))
         prompt = build_call_connected_intent(caller=caller, caller_id=caller_id,
             caller_in_phonebook=caller_entry is not None,
             source=request.session.routing_origin.ingress or "sip",
             called_extension=request.decision.target or source.target,
-            include_advanced_context=bool(config.get(CONF_ASSIST_ADVANCED_CALL_CONTEXT, False)))
+            include_advanced_context=profile.advanced)
         def policy(call):
-            conversation = AssistConversation(application.media,
-                str(config.get(CONF_ASSIST_PIPELINE) or "preferred"), prompt, call=call)
+            conversation = AssistConversation(application.media, profile.pipeline, prompt,
+                                              call=call, telephone_agent=agent)
             application.conversation = conversation
             return Assist(call, AssistServices(conversation, call), speak_first=bool(prompt))
         bind_application_policy(application, policy)

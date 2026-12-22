@@ -23,6 +23,12 @@ pytestmark = pytest.mark.ha
 EXAMPLES = Path(__file__).parents[1] / "examples/home-assistant/custom_sentences"
 
 
+@pytest.fixture(autouse=True)
+def isolated_sentence_directory(hass, tmp_path):
+    """Keep generated sentence variants out of the checked-in HA fixture."""
+    hass.config.config_dir = str(tmp_path)
+
+
 @pytest.fixture
 def contact_directory(hass, monkeypatch):
     """Use native HA areas and phonebook state with a bounded ESP inventory."""

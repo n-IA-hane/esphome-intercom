@@ -16,7 +16,8 @@ from functools import partial
 from dataclasses import replace
 
 
-from .assist_application import enter_assist_application
+from .assist_application import enter_assist_application, prepare_assist_application
+from ..assist.transfer_policy import require_allowed_route
 from .media_application import enter_media_application
 from .conference import enter_conference_application
 from .automation_application import enter_automation_application
@@ -72,6 +73,7 @@ def compose_plan(hass, resolver, local_ip, *, applications=None, dial=None, ring
                 raise PlanAdmissionError(TerminalReason.INVALID_INPUT,
                     "The SIP destination is malformed", code="destination_uri_invalid") from error
         decision = admit_selection(selection, decision, is_external_uri=is_external_uri)
+        require_allowed_route(runtime, decision, permissions)
         if external_call_denied(runtime.transport_config, permissions=permissions, number=external_number(decision)) and (
                 decision.action is RouteAction.TRUNK or is_external_uri(decision.sip_uri)):
             from ...pbx.plan.errors import PlanAdmissionError
@@ -93,4 +95,5 @@ def compose_plan(hass, resolver, local_ip, *, applications=None, dial=None, ring
     return Plan(resolve=resolver.route, admit=admit, dial=dial,
         applications=ApplicationRegistry(entries, bind_source=bind_participant,
             admissions={"queue": partial(prepare_queue_admission, hass)},
-            preflights={"voicemail": partial(prepare_voicemail_application, hass)}))
+            preflights={"voicemail": partial(prepare_voicemail_application, hass),
+                        "assist": partial(prepare_assist_application, hass)}))

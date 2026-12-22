@@ -16,6 +16,7 @@ from homeassistant.helpers.llm import Tool
 def call_for_context(hass, context):
     from .assist_application import AssistCall
     from ..runtime.entry import runtime_data
+    from ..configuration.assist_profiles import profile_current
 
     runtime = runtime_data(hass)
     if runtime is None or runtime.sip is None or context is None:
@@ -24,13 +25,16 @@ def call_for_context(hass, context):
         application = session.control.application
         if session.live and isinstance(application, AssistCall):
             conversation = application.conversation
-            if conversation is not None and not conversation.detached and conversation.context.id == context.id:
+            if (conversation is not None and not conversation.detached and conversation.context is context
+                    and profile_current(hass, application.profile)):
                 return session, application
     return None
 
 
 class CurrentCallTool(Tool):
     """Never accept a model-provided Call-ID, user or privilege selection."""
+
+    integration = "voip_stack"
 
     def __init__(self, session, application, action):
         self.call_id, self.generation = session.call_id, session.generation
@@ -60,6 +64,15 @@ class CurrentCallTool(Tool):
             return {"error": "call_context_expired"}
         registry = call_registry(hass)
         application = self.application
+        if application.profile is not None and self.action not in application.profile.tools:
+            return {"error": "call_context_expired"}
+        if agent := application.telephone_agent:
+            if not agent.accepts(llm_context):
+                return {"error": "call_context_expired"}
+            try:
+                agent.verify(hass)
+            except ValueError:
+                return {"error": "call_context_expired"}
         if self.action == "status":
             return {"state": session.state, "transfer_result": session.metadata.get("assist_transfer_result", ""),
                     "destination": session.metadata.get("assist_transfer_destination", "")}
@@ -84,6 +97,10 @@ class CurrentCallTool(Tool):
         from ...pbx.plan.router import resolve_ha_router
         entries = list(runtime.directory.snapshot()) if runtime.directory is not None else []
         route = resolve_ha_router(destination, entries, trunk_ready=False)
+        if application.profile is not None and application.profile.identity:
+            from .transfer_policy import transfer_allowed
+            if not transfer_allowed(runtime, route, application.profile.destinations):
+                return {"error": "destination_not_allowed"}
         target = runtime.endpoints.get(str((route.entry.metadata if route.entry else {}).get("endpoint_id") or ""))
         allowed = target is not None or route.action is RouteAction.QUEUE
         if route.action is RouteAction.GROUP and route.entry is not None and route.entry.group is not None:
@@ -93,8 +110,17 @@ class CurrentCallTool(Tool):
         route = runtime.forwarding
         if route is None:
             return {"error": "routing_unavailable"}
+        from ...pbx.call.snapshots import CallPrecondition
+        from ...pbx.plan.errors import PlanAdmissionError
         session.update_metadata(assist_transfer_destination=destination, assist_transfer_result="pending")
-        task = await route.forward(call_id=self.call_id, destination=destination, on_failure="resume")
+        try:
+            task = await route.forward(call_id=self.call_id, destination=destination, on_failure="resume",
+                                       precondition=CallPrecondition.capture(session))
+        except PlanAdmissionError:
+            if self._current(hass, llm_context.context) is None:
+                return {"error": "call_context_expired"}
+            session.update_metadata(assist_transfer_result="destination_not_allowed")
+            return {"error": "destination_not_allowed"}
         try:
             result = await asyncio.shield(task)
             status = result.status
@@ -115,8 +141,13 @@ class CurrentCallTool(Tool):
         return {"status": status}
 
 
-def current_call_tools(hass, context):
+def current_call_tools(hass, context, *, telephone_only=False):
     current = call_for_context(hass, context)
     if current is None:
         return []
-    return [CurrentCallTool(*current, action) for action in ("status", "transfer", "hangup", "resume")]
+    from ..configuration.assist_profiles import CALL_TOOLS
+    profile = current[1].profile
+    if bool(profile and profile.receptionist) != telephone_only:
+        return []
+    return [CurrentCallTool(*current, action) for action in CALL_TOOLS
+            if profile is None or action in profile.tools]

@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
@@ -15,6 +17,14 @@ if TYPE_CHECKING:
     from ...pbx.call.application import ApplicationHost
     from ...pbx.plan.routing import RouteDecision
     from ...pbx.plan.roster import RosterEntry
+
+
+@dataclass(frozen=True, slots=True)
+class AssistEditor:
+    """Expose the current pipeline check and local choices to the profile editor."""
+
+    validate_pipeline: Callable[[str, bool], None]
+    destinations: Callable[[], dict[str, tuple[str, str]]]
 
 
 class NativeDeviceLookup(Protocol):

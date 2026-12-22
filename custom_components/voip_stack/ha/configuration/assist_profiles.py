@@ -1,0 +1,127 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+"""Resolve callable assistants from their native, entry-owned configuration."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ...pbx.plan.directory import DirectoryReference, DirectoryService, ServiceDestination
+from ...pbx.plan.roster import RosterEntry
+from .entry import config_entry
+
+ASSIST_SUBENTRY = "assist_phone"
+ASSIST_REFERENCE = "service:assist_pipeline"
+ASSIST_LIMIT = "assist_max_calls"
+DEFAULT_ASSIST_LIMIT = 4
+MAX_ASSIST_LIMIT = 16
+CALL_TOOLS = ("status", "transfer", "hangup", "resume")
+
+
+def call_limit(value):
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not 1 <= value <= MAX_ASSIST_LIMIT or int(value) != value):
+        raise ValueError("invalid_assist_limit")
+    return int(value)
+
+
+@dataclass(frozen=True, slots=True)
+class AssistProfile:
+    identity: str
+    name: str
+    extension: str
+    pipeline: str
+    advanced: bool
+    receptionist: bool
+    external: bool
+    limit: int
+    tools: frozenset[str]
+    destinations: frozenset[str]
+
+    @classmethod
+    def from_data(cls, identity: str, data):
+        name = data.get("name", "")
+        extension = data.get("extension", "")
+        pipeline = data.get("pipeline") or "preferred"
+        mode = data.get("mode", "internal")
+        external = data.get("allow_external", False)
+        advanced = data.get("advanced_call_context", False)
+        tools = data.get("tools", ())
+        targets = data.get("destinations", ())
+        if (not isinstance(name, str) or not name.strip() or len(name) > 100
+                or any(ord(char) < 32 or ord(char) == 127 for char in name)
+                or not isinstance(extension, str) or not extension.isascii() or not extension.isdigit()
+                or len(extension) > 255 or not isinstance(pipeline, str) or not pipeline.strip()
+                or mode not in ("internal", "receptionist") or type(external) is not bool
+                or type(advanced) is not bool or not isinstance(tools, (list, tuple))
+                or any(tool not in CALL_TOOLS for tool in tools)
+                or not isinstance(targets, (list, tuple))
+                or any(not isinstance(key, str) or not key.startswith(("phone:", "ring:", "queue:")) for key in targets)):
+            raise ValueError("invalid_assist_phone")
+        if external and mode != "receptionist":
+            raise ValueError("assist_external_requires_receptionist")
+        if mode == "receptionist" and pipeline.strip() == "preferred":
+            raise ValueError("assist_receptionist_pipeline")
+        if "transfer" in tools and not targets:
+            raise ValueError("assist_transfer_targets")
+        return cls(identity, name.strip(), extension, pipeline.strip(), advanced, mode == "receptionist",
+                   external, call_limit(data.get("max_calls", 1)), frozenset(tools), frozenset(targets))
+
+    def as_data(self):
+        return {"name": self.name, "extension": self.extension, "pipeline": self.pipeline,
+                "mode": "receptionist" if self.receptionist else "internal", "allow_external": self.external,
+                "advanced_call_context": self.advanced, "max_calls": self.limit,
+                "tools": sorted(self.tools), "destinations": sorted(self.destinations)}
+
+    def roster_entry(self):
+        return RosterEntry(id=self.name, name=self.name, extension=self.extension, ha_bridge=True,
+                           reference=DirectoryReference(ASSIST_REFERENCE + ":" + self.identity, "service"),
+                           service=ServiceDestination(DirectoryService.ASSIST, self.identity))
+
+
+def profiles(entry):
+    """Invalid stored records are never usable as the default assistant."""
+    if entry is not None:
+        for record in entry.subentries.values():
+            if record.subentry_type == ASSIST_SUBENTRY:
+                try:
+                    yield AssistProfile.from_data(record.subentry_id, record.data)
+                except ValueError:
+                    continue
+
+
+def profile_for_entry(hass, destination):
+    """Resolve the stable destination ID again, including after an editor update."""
+    ref = destination.reference.endpoint_id if destination is not None else ""
+    if ref and ref != ASSIST_REFERENCE:
+        if not ref.startswith(ASSIST_REFERENCE + ":"):
+            raise ValueError("unknown_assist_phone")
+        identity = ref.removeprefix(ASSIST_REFERENCE + ":")
+        entry = config_entry(hass)
+        record = entry.subentries.get(identity) if entry else None
+        if record is None or record.subentry_type != ASSIST_SUBENTRY:
+            raise ValueError("unknown_assist_phone")
+        return AssistProfile.from_data(identity, record.data)
+    from .config import assist_config
+    from .const import CONF_ASSIST_ADVANCED_CALL_CONTEXT, CONF_ASSIST_ENDPOINT_ENABLED, CONF_ASSIST_EXTENSION, CONF_ASSIST_PIPELINE
+
+    old = assist_config(hass)
+    if old.get(CONF_ASSIST_ENDPOINT_ENABLED) is False:
+        raise ValueError("unknown_assist_phone")
+    # Keep the existing Assistant's public address, preferred pipeline, tools
+    # and single-call behavior. It never grants access to an outside caller.
+    return AssistProfile("", old.get("name") or "Assist", old.get(CONF_ASSIST_EXTENSION) or "",
+                         old.get(CONF_ASSIST_PIPELINE) or "preferred", bool(old.get(CONF_ASSIST_ADVANCED_CALL_CONTEXT)),
+                         False, False, 1, frozenset(CALL_TOOLS), frozenset())
+
+
+def profile_current(hass, profile):
+    """An old tool must not acquire permissions from a different configuration."""
+    if profile is None or not profile.identity:
+        return True
+    try:
+        return profile_for_entry(hass, profile.roster_entry()) == profile
+    except ValueError:
+        return False

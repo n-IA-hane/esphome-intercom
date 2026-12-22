@@ -11,6 +11,8 @@ Only entry setup and endpoint startup/restart call this composition boundary.
 
 from __future__ import annotations
 
+from functools import partial
+
 from .driver_composition import compose_leg_drivers
 from ...drivers.sip.calls import remember_invite_identity
 from ..sip.endpoints import inbound_signaling_endpoints
@@ -20,6 +22,7 @@ from ...pbx.runtime.registry import CallRegistry
 from ...pbx.runtime.state import RuntimePhase
 from ..diagnostics.pbx_trace import CallStateTrace
 from ..runtime.entry import require_runtime_data, runtime_data
+from ..runtime.ports import AssistEditor
 from .call_views import bind_state_publisher
 from ..presentation.call_projection import project_session_termination
 from ..runtime.services import RuntimeServices, ServicePhase
@@ -47,6 +50,11 @@ def compose_call_runtime(hass, runtime):
     publisher = services.get("state_publisher")
     if publisher is not None and publisher.registry is not calls:
         raise RuntimeError("The services belong to a different Call runtime")
+
+    from ..assist.receptionist import validate_pipeline
+    from ..assist.transfer_policy import destination_choices
+
+    runtime.assist_editor = AssistEditor(partial(validate_pipeline, hass), partial(destination_choices, runtime))
 
     if services.get("call_digits") is None:
         from ..sip.in_dialog import CallDigits

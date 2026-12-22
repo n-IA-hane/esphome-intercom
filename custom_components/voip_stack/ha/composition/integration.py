@@ -139,6 +139,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) -> bool:
     """Set up VoIP Stack from a config entry (UI setup)."""
     from ...core.codec_capabilities import preload_codec_capabilities
+    from ..configuration.assist_profiles import profiles
+    from ..assist.receptionist import register_telephone_api
 
     if not async_ensure_duration_policies(hass, entry):
         raise ConfigEntryError("Correct the saved duration policy through Repairs")
@@ -223,10 +225,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
             for subentry in phone_subentries(entry)
         },
         entry_contacts_signature=tuple(contact_dicts(entry)),
+        entry_assist_signature=tuple(profiles(entry)),
         browser_phone_states=(
             previous_runtime.browser_phone_states if previous_runtime is not None else {}
         ),
     )
+    register_telephone_api(hass, entry)
     # Load the contact store before anything reads manual contacts: the
     # directory, validation and the phonebook coordinator all consume it.
     from ..contacts.store import ContactStore

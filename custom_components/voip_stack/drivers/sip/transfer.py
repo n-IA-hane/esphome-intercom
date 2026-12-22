@@ -153,6 +153,8 @@ def consultation_for_replaces(registry, servers, replaces):
 
 
 async def _delegate_remote_replaces(ports, session, operator, target):
+    if not session.routing_permissions.permits_replacement():
+        return SipTransferResult(False, 403, "destination_not_allowed")
     retained = select_participant(session, peer_of=operator.leg_id)
     driver = retained.driver
     if DriverCapability.REFER not in driver.capabilities:

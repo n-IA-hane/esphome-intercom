@@ -702,12 +702,11 @@ class CallSession:
             target_endpoint_id=previous.target_endpoint_id if target_endpoint_id is None else target_endpoint_id,
             ring_endpoint_ids=previous.ring_endpoint_ids if ring_endpoint_ids is None else tuple(ring_endpoint_ids),
         )
-        self._routing_permissions = CallPermissions(
-            tuple(dict.fromkeys((*self._routing_permissions.endpoint_ids,
+        self._routing_permissions = replace(self._routing_permissions,
+            endpoint_ids=tuple(dict.fromkeys((*self._routing_permissions.endpoint_ids,
                 *filter(None, (self._participants.source_endpoint_id,
                                self._participants.dest_endpoint_id,
                                self._participants.endpoint_id))))),
-            self._routing_permissions.registration_only_caller,
         )
         self.state_changed()
 
@@ -855,8 +854,8 @@ class CallSession:
             raise TypeError("Routing permissions require CallPermissions")
         if origin is not None:
             self._routing_origin = origin
-        if permissions is not None:
-            self._routing_permissions = permissions
+        self._routing_permissions = (permissions or self._routing_permissions).retain_limits(
+            self._routing_permissions, self._routing_origin)
         self.state_changed()
 
     def inherit_routing(self, source: CallSession, *participants: CallSession) -> None:

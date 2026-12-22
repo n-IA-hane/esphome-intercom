@@ -15,6 +15,8 @@ from ..media.local_application import LocalCallApplication
 from ...apps.assist import Assist
 if TYPE_CHECKING:
     from .assist_pipeline import AssistConversation
+    from .receptionist import TelephoneAgent
+    from ..configuration.assist_profiles import AssistProfile
 
 
 @dataclass(slots=True)
@@ -26,6 +28,8 @@ class AssistCall(LocalCallApplication):
     conversation: AssistConversation | None = None
     consumer_task: asyncio.Task[None] | None = None
     policy: Assist | None = None
+    profile: AssistProfile | None = None
+    telephone_agent: TelephoneAgent | None = None
 
     async def resume(self):
         self.require_current()

@@ -619,7 +619,8 @@ def test_call_connected_turn_uses_native_intent_to_tts_pipeline() -> None:
         )
 
         @contextmanager
-        def async_get_chat_session(_hass, conversation_id=None):
+        def async_get_chat_session(_hass, conversation_id=None, *, context):
+            assert context is session.conversation.context
             captured["conversation_id"] = conversation_id
             yield types.SimpleNamespace(conversation_id=conversation_id)
 
@@ -688,7 +689,8 @@ def test_spoken_turn_gates_call_details_without_changing_audio_input() -> None:
         sys.modules["homeassistant.components.assist_pipeline"] = assist_module
 
         @contextmanager
-        def async_get_chat_session(_hass, conversation_id=None):
+        def async_get_chat_session(_hass, conversation_id=None, *, context):
+            assert context is session.conversation.context
             yield types.SimpleNamespace(
                 conversation_id=conversation_id or "conversation-spoken"
             )

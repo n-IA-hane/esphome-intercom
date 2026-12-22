@@ -256,7 +256,7 @@ def entry_route_mappings(
         )
         mappings.extend(
             subentry.data for subentry in entry.subentries.values()
-            if subentry.subentry_type in {"group", "paging"} and subentry.subentry_id != exclude_subentry_id
+            if subentry.subentry_type in {"group", "paging", "assist_phone"} and subentry.subentry_id != exclude_subentry_id
         )
         from .managed_phones import managed_route_mappings
 

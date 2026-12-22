@@ -464,7 +464,13 @@ def test_idle_browser_removal_immediately_forgets_runtime_store() -> None:
     assert "hall" not in stores
 
 
-def test_sip_account_services_share_contact_assist_and_group_namespace() -> None:
+def test_sip_account_services_share_contact_assist_and_group_namespace(monkeypatch) -> None:
+    # This route check loads the contact store even when run without the SIP
+    # test modules that also supply Home Assistant's storage exception.
+    if "homeassistant.exceptions" not in sys.modules:
+        errors = types.ModuleType("homeassistant.exceptions")
+        errors.ConfigEntryError = type("ConfigEntryError", (Exception,), {})
+        monkeypatch.setitem(sys.modules, "homeassistant.exceptions", errors)
     browser = types.SimpleNamespace(
         subentry_type=phone_config.PHONE_SUBENTRY_TYPE,
         subentry_id="phone-reception",
@@ -486,7 +492,8 @@ def test_sip_account_services_share_contact_assist_and_group_namespace() -> None
             "assist_endpoint_enabled": True,
             "assist_extension": "999",
         },
-        subentries={browser.subentry_id: browser},
+        subentries={browser.subentry_id: browser, "receptionist": types.SimpleNamespace(
+            subentry_type="assist_phone", subentry_id="receptionist", data={"name": "Assistant", "extension": "404"})},
     )
 
     base = {
@@ -506,6 +513,7 @@ def test_sip_account_services_share_contact_assist_and_group_namespace() -> None
     for changes in (
         {phone_config.CONF_PHONE_USERNAME: "410"},
         {phone_config.CONF_PHONE_EXTENSION: "999"},
+        {phone_config.CONF_PHONE_EXTENSION: "404"},
         {phone_config.CONF_PHONE_RING_GROUP: "Reception"},
     ):
         with pytest.raises(ValueError, match="conflicts"):

@@ -88,6 +88,8 @@ def prepare_replacement_grant(calls, servers, call_id, target, source_client):
     consultation = calls.control_session(target.replaces.call_id)
     if original is None or consultation is None or not original.live or not consultation.live:
         raise ReplacementRejected(481)
+    if not original.routing_permissions.permits_replacement(consultation.routing_permissions):
+        raise ReplacementRejected(403)
     if target.replaces.early_only:
         raise ReplacementRejected(486)
     from .transfer import referring_participant

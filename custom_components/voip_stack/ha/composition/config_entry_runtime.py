@@ -24,6 +24,7 @@ from ..configuration.phone_config import (
 )
 from ..configuration.account_records import phone_subentries, phone_endpoint_id, phone_subentry_data
 from ..configuration.change_signature import entry_configuration_signature
+from ..configuration.assist_profiles import ASSIST_LIMIT, profiles
 from ...pbx.account.phone_endpoint import EndpointKind
 from ..runtime.ports import PhonebookRuntimePort
 from ..runtime.phonebook import async_refresh_directory
@@ -60,6 +61,7 @@ def entry_runtime_signature(entry: ConfigEntry) -> dict:
             "esphome_phone_memberships",
             "phone_services",
             "phone_provisioning",
+            ASSIST_LIMIT,
             "group_membership_version", "conference_membership_version", "legacy_phone_references", CONF_REGISTRAR_ENABLED,
         }
     }
@@ -162,7 +164,7 @@ async def _async_config_entry_updated(hass, entry, runtime, revision):
         phone_projection_required = runtime.entry_configuration_signature is None
         runtime.entry_configuration_signature = None
         ledger_fields = ("entry_runtime_signature", "entry_phone_signature", "entry_phone_records",
-            "entry_contacts_signature", "entry_group_records", "entry_paging_records", "entry_membership_signature")
+            "entry_contacts_signature", "entry_assist_signature", "entry_group_records", "entry_paging_records", "entry_membership_signature")
         previous_ledger = {name: getattr(runtime, name) for name in ledger_fields}
         try:
             await _async_apply_full_config_update(hass, entry, phone_projection_required=phone_projection_required)
@@ -238,6 +240,8 @@ async def _async_apply_full_config_update(hass: HomeAssistant, entry: ConfigEntr
     # reconciling. Their canonical subentries, not the old projection, win.
     phone_signature = entry_phone_signature(entry)
     contacts_signature = tuple(contact_dicts(entry))
+    assist_signature = tuple(profiles(entry))
+    assistants_changed = assist_signature != runtime.entry_assist_signature
     previous_phones = runtime.entry_phone_signature
     previous_contacts = runtime.entry_contacts_signature
     phones_changed = previous_phones is not None and previous_phones != phone_signature
@@ -296,11 +300,12 @@ async def _async_apply_full_config_update(hass: HomeAssistant, entry: ConfigEntr
         for _identity, _title, data in phone_signature
     }
     runtime.entry_contacts_signature = contacts_signature
+    runtime.entry_assist_signature = assist_signature
 
     directory_phones_changed = phones_changed and not _only_browser_camera_send_changed(
         previous_phones, phone_signature
     )
-    if directory_phones_changed or contacts_changed or groups_changed:
+    if directory_phones_changed or contacts_changed or groups_changed or assistants_changed:
         await async_refresh_directory(hass)
     from ..presentation.action_descriptions import async_update_duration_service_defaults
     await async_update_duration_service_defaults(hass)

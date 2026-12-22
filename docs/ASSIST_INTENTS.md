@@ -18,6 +18,102 @@ transfer hands the call to the existing bridge and ends the Assist media
 consumer. Use a conversation agent supporting Home Assistant's Assist LLM tools;
 ordinary sentence-only agents do not gain these tools automatically.
 
+### Add a telephone assistant
+
+Keep the original **Include voice assistant** extension in **Reconfigure**
+if you already use it. It keeps its pipeline, advanced call details and
+single-call limit. It accepts internal calls only. Additional assistants
+work independently of that switch.
+
+1. In Home Assistant, choose a pipeline for each role under **Settings >
+   Voice assistants**. The pipeline selects speech recognition, language,
+   conversation agent, speech synthesis and voice. Set the personality in
+   the conversation agent's instructions.
+2. Open **Settings > Devices & services > VoIP Stack** and choose
+   **Add telephone assistant**. Enter a unique name and an unused numeric
+   extension. For example, use *Office* on `403` and *Reception* on `404`.
+3. Use **Internal assistant** for trusted callers. Leaving the pipeline
+   blank uses the preferred pipeline. Its agent keeps the permissions you
+   assigned in Home Assistant. The **Call controls** selection limits
+   VoIP Stack tools for the current call. It does not remove other tools
+   from an internal agent.
+4. Choose the call controls that the agent needs. To enable **Transfer this
+   call**, select at least one **Allowed transfer destination**. Accounts,
+   ring groups and queues keep their configured identities across display
+   name changes.
+5. Set **Simultaneous calls to this extension**. The default is one.
+   **Reconfigure > Maximum simultaneous Assist calls** defaults to four
+   across all assistants, including the original extension. Both limits
+   accept 1 to 16. A call receives a busy response when either limit is
+   reached. Allow for the capacity and usage limits of the selected
+   speech and conversation providers.
+
+Each call has its own Home Assistant context, conversation history and
+media stream. Two calls can use the same verified agent at once. Deleting
+or changing a profile revokes tools issued under the old settings.
+
+### Set up a telephone-only receptionist
+
+Start with **Allow external calls** off. Use a separate conversation agent
+for this role, even for an internal trial. A prompt asking an unrestricted
+agent to avoid home controls cannot enforce this separation.
+
+1. In the native **OpenAI Conversation** or **Ollama** integration, add a
+   conversation agent. In the list of Home Assistant APIs select only
+   **VoIP Stack telephone only**. Remove the general Assist API and every
+   other API. Turn off web search and code interpreter where available.
+   Use plain instructions without templates. For example,
+   `Ask which department the caller needs. Offer only the destinations
+   provided by the phone system. If nobody answers, ask whether to retry.`
+2. Create a dedicated, named voice assistant with that agent, speech
+   recognition and speech synthesis. Disable **Prefer handling commands
+   locally**. Choose this specific pipeline for the telephone assistant and
+   set **Access mode** to **Telephone-only receptionist**.
+3. Leave **Provide advanced call details** off unless the agent needs the
+   opening message with the caller's name, number, directory match, source
+   and called extension. Treat those details as untrusted. A cloud speech
+   or conversation provider receives the audio or text it processes.
+4. Select only the required telephone controls. When transferring, the
+   model receives names and dial targets from the approved list. Unknown
+   destinations, other assistants, voicemail, automation menus, arbitrary
+   SIP addresses and outside numbers are refused. Each selected group or
+   queue must contain only local accounts. Check all account diversions,
+   group fallback and queue exits, including timeout, keypad exit, no
+   agents and disabled queues. Each resulting target must also be on the
+   approved list. The restriction follows the call through forwarding.
+   The PBX also rejects a phone's SIP redirect and attended transfers that
+   would replace an existing conversation without a fresh destination
+   check. A normal transfer to an approved destination remains available.
+
+The receptionist checks the loaded agent and its selected APIs before
+answering, before each turn and on tool use. Speech recognition feeds the
+verified conversation agent directly. The generic Assist intent stage,
+including local sentence triggers, is skipped. The reply uses the
+pipeline's speech synthesis. Unsupported providers, mixed APIs and
+unverifiable settings prevent the receptionist from starting. Other
+internal assistants remain available. These compatibility checks cover
+the native agent interfaces in Home Assistant 2026.11.1 and 2026.12.3.
+
+### Test one department before allowing outside calls
+
+1. Make a test ring group or queue called *Sales* with one internal account
+   and no diversions or exit routes. Authorize only *Sales* for *Reception*.
+   A production queue whose fallback opens an automation to play a message
+   or record voicemail is ineligible. Keep that production routing intact
+   and use the separate test destination.
+2. Dial `404` from an internal phone. Ask for *Sales* and answer on the
+   member phone. Repeat with an unanswered offer. A transfer to a queue
+   hands control to the queue when it admits the call. Its waiting and exit
+   policy then applies. For an unanswered direct transfer the caller can
+   continue with the same assistant.
+3. Try a different extension, a home control and an outside number. None
+   should execute. Keep a second phone on `403` while testing `404` and
+   verify that each call retains its own conversation and controls.
+4. Only after these checks, enable **Allow external calls** for the
+   receptionist if required. Configure the inbound trunk destination
+   separately. Enabling this switch leaves inbound routing unchanged.
+   A trunk caller cannot reach an internal assistant via a transfer.
+
 ## Voice commands from a satellite
 
 Enable **Assist intents** in the VoIP Stack integration to use voice commands

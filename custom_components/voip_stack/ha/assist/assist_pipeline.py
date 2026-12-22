@@ -79,12 +79,13 @@ class AssistTurn:
     input: PcmInput | None = None
     output: asyncio.Task[None] | None = None
     failed: bool = False
+    recognized: str = ""
 
 
 class AssistConversation:
     """Invoke a single native HA turn over the captured application media."""
 
-    def __init__(self, media: LocalCallMedia, pipeline_id: str, call_connected_intent: str, *, call):
+    def __init__(self, media: LocalCallMedia, pipeline_id: str, call_connected_intent: str, *, call, telephone_agent=None):
         self.media = media
         self.hass = media.hass
         self._call = call
@@ -92,6 +93,7 @@ class AssistConversation:
         self.call_connected_intent = str(call_connected_intent or "").strip()
         self._turn: AssistTurn | None = None
         self.context = Context()
+        self.telephone_agent = telephone_agent
         self.detached = False
 
     def begin_turn(self, *, listen: bool) -> AssistTurn:
@@ -162,6 +164,8 @@ class AssistConversation:
             getattr(event, "type", None), "value", getattr(event, "type", "")
         )
         if event_type in {"stt-vad-end", "stt-end"}:
+            if self.telephone_agent is not None and event_type == "stt-end":
+                turn.recognized = str(((event.data or {}).get("stt_output") or {}).get("text") or "")
             if turn.input is not None:
                 turn.input.close()
             return
@@ -203,26 +207,40 @@ class AssistConversation:
 
     async def _run_call_connected_turn(self, conversation_id: str) -> None:
         """Let the selected agent speak first using the native text pipeline input."""
+        self.media.counters["pipeline_runs"] += 1
+        turn = self.begin_turn(listen=False)
+        await self._text_turn(conversation_id, self.call_connected_intent, turn)
+
+    async def _text_turn(self, conversation_id, text, turn):
         from homeassistant.components.assist_pipeline import AudioSettings, PipelineStage
         from homeassistant.components.assist_pipeline.pipeline import PipelineInput, PipelineRun
         from homeassistant.helpers import chat_session
 
-        self.media.counters["pipeline_runs"] += 1
-        turn = self.begin_turn(listen=False)
-        with chat_session.async_get_chat_session(self.hass, conversation_id) as session:
+        if self.telephone_agent is None:
+            stage, inputs = PipelineStage.INTENT, {"intent_input": text}
+            pipeline = configured_pipeline(self.hass, self.pipeline_id)
+        else:
+            await self._call.wait_current()
+            reply = await self.telephone_agent.respond(self.hass, self.context, conversation_id, text)
+            await self._call.wait_current()
+            if not reply.strip():
+                return
+            stage, inputs = PipelineStage.TTS, {"tts_input": reply}
+            pipeline = self.telephone_agent.pipeline
+        with chat_session.async_get_chat_session(self.hass, conversation_id, context=self.context) as session:
             await PipelineInput(
                 run=PipelineRun(
                     self.hass,
                     context=self.context,
-                    pipeline=configured_pipeline(self.hass, self.pipeline_id),
-                    start_stage=PipelineStage.INTENT,
+                    pipeline=pipeline,
+                    start_stage=stage,
                     end_stage=PipelineStage.TTS,
                     event_callback=partial(self._pipeline_event, turn),
                     tts_audio_output=tts_audio_output(),
                     audio_settings=AudioSettings(is_vad_enabled=False),
                 ),
                 session=session,
-                intent_input=self.call_connected_intent,
+                **inputs,
             ).execute(validate=True)
         if turn.failed:
             raise RuntimeError("Assist call-connected pipeline reported an error")
@@ -244,6 +262,11 @@ class AssistConversation:
             return False
         self.media.counters["pipeline_runs"] += 1
         try:
+            stages = {}
+            if self.telephone_agent is not None:
+                from homeassistant.components.assist_pipeline import PipelineStage
+                self.telephone_agent.verify(self.hass)
+                stages["end_stage"] = PipelineStage.STT
             await async_pipeline_from_audio_stream(self.hass, context=self.context,
                 event_callback=partial(self._pipeline_event, turn),
                 stt_metadata=stt.SpeechMetadata(language="", format=stt.AudioFormats.WAV,
@@ -254,13 +277,15 @@ class AssistConversation:
                 pipeline_id=None if self.pipeline_id in {"", "preferred"} else self.pipeline_id,
                 conversation_id=conversation_id, tts_audio_output=tts_audio_output(),
                 audio_settings=AudioSettings(noise_suppression_level=_CALL_NOISE_SUPPRESSION_LEVEL,
-                    is_vad_enabled=True))
+                    is_vad_enabled=True), **stages)
         finally:
             await stream.aclose()
             reader.close()
         await self._call.wait_current()
         if turn.failed:
             raise RuntimeError("Assist pipeline reported an error")
+        if self.telephone_agent is not None and turn.recognized.strip():
+            await self._text_turn(conversation_id, turn.recognized, turn)
         return True
 
 
@@ -281,7 +306,7 @@ class AssistServices:
     def open(self) -> None:
         from homeassistant.helpers import chat_session
         self.__call.require_current()
-        with chat_session.async_get_chat_session(self.__conversation.hass) as session:
+        with chat_session.async_get_chat_session(self.__conversation.hass, context=self.__conversation.context) as session:
             self.__conversation_id = session.conversation_id
 
     async def opening(self) -> None:

@@ -26,7 +26,7 @@ from ...pbx.account.phone_endpoint import PhoneEndpoint
 from .services import RuntimeServices
 from .phone_commands import DocumentCommandResult, PhoneDispatcher
 from .command_receipts import CommandReceipts
-from .ports import AutomationCommands, NativeDeviceLookup, PagingCommands, PhonebookRuntimePort
+from .ports import AssistEditor, AutomationCommands, NativeDeviceLookup, PagingCommands, PhonebookRuntimePort
 
 if TYPE_CHECKING:
     from homeassistant.core import ServiceCall
@@ -89,6 +89,8 @@ class VoipStackRuntime:
     entry_phone_signature: tuple[Any, ...] | None = None
     entry_phone_records: dict[str, dict[str, Any]] = field(default_factory=dict)
     entry_contacts_signature: tuple[dict[str, Any], ...] | None = None
+    entry_assist_signature: tuple = ()
+    assist_editor: AssistEditor | None = None
     entry_group_records: dict[str, dict[str, Any]] = field(default_factory=dict)
     entry_paging_records: dict[str, dict[str, Any]] = field(default_factory=dict)
     entry_membership_signature: tuple | None = None
