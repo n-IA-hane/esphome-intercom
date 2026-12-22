@@ -2,12 +2,18 @@
 
 <a id="development-firmware-for-esphome-202612"></a>
 
-## Firmware requirements for 2026.12.1
+<a id="firmware-requirements-for-2026121"></a>
+
+## Firmware requirements for 2026.12.2
 
 Use ESPHome 2026.12.0 or newer. The S3 and P4 packages explicitly select ESP-IDF 6.1.1.
 Remove copied framework source overrides and old audio HTTP and wake-word
 component pins. Update the device package and external components together.
 The Home Assistant integration keeps its separate Core requirement.
+
+If you maintain a custom standalone `esp_aec` configuration in SR or FD mode,
+use `filter_length` **2**, **4** or **8**. The default of **4** still works.
+The VoIP echo cancellation mode accepts values from 1 to 8.
 
 Keep the ESPHome name, encryption key, Wi-Fi and OTA credentials. Record
 volume, gain and other restored settings before switching firmware.
