@@ -85,7 +85,7 @@ _OVERRIDES = ("inherit", "share", "hide")
 
 _CONTACT_KEYS = frozenset({
     "id", "name", "organization", "numbers", "sip_uris", "extension",
-    "categories", "share_override", "enabled", "person", "account_links", "quick_dial", "ringtone_id",
+    "categories", "share_override", "enabled", "person", "account_links", "quick_dial", "ringtone_id", "visible_to",
 })
 # Fields the list returns. A client may send an edited list item straight back.
 # ``photo`` is echoed but never taken from a save: only ``set_photo`` attaches a photo.
@@ -136,7 +136,7 @@ def async_register_contact_commands(hass: HomeAssistant, ports: ContactCommandPo
     for handler in (
         websocket_list, websocket_accounts, websocket_export, websocket_create_destination,
         websocket_save, websocket_delete, websocket_set_share, websocket_set_presentation,
-        websocket_import_preview, websocket_import_commit, websocket_sources,
+        websocket_set_destination_visibility, websocket_set_contact_visibility, websocket_import_preview, websocket_import_commit, websocket_sources,
         websocket_sync_now, websocket_reorder_sources, websocket_settings, websocket_set_photo,
     ):
         websocket_api.async_register_command(hass, handler)
@@ -176,6 +176,7 @@ def _command(schema: dict) -> Callable:
                 return
             if (not resolved[1].contacts.manual_readable and
                     (handler in (websocket_save, websocket_delete, websocket_set_share, websocket_set_photo, websocket_set_presentation,
+                                 websocket_set_destination_visibility, websocket_set_contact_visibility,
                                  websocket_export, websocket_create_destination)
                      or handler is websocket_import_commit and msg["mode"] == "merge")):
                 connection.send_error(msg["id"], "invalid_contact", "Some saved contacts cannot be read.")
@@ -268,7 +269,14 @@ def _rows(hass, entry, runtime) -> list[_Row]:
         native, directory.snapshot() if directory is not None else (), ports.directory_owners(entry),
         lambda row: ports.directory_uri(hass, row),
     ))
-    return rows
+    # Admin listings include hidden destinations. Exports and filters use the
+    # stored choice even while the coordinator is rebuilding the public view.
+    return [
+        replace(row, shared=False) if row.subentry_id
+        and (runtime.contacts.destination_visibility(row.subentry_id) == "hidden"
+             or runtime.contacts.destination_viewers(row.subentry_id)) else row
+        for row in rows
+    ]
 
 
 def _duplicate_finder(rows: Iterable[_Row]) -> Callable[[Contact], str]:
@@ -320,6 +328,10 @@ def _item(entry, runtime, row: _Row, duplicate_of: str, accounts) -> dict[str, A
     if row.subentry_id and (owner := entry.subentries.get(row.subentry_id)) is not None:
         item["subentry_id"] = row.subentry_id
         item["editor_title"] = owner.title
+        if owner.subentry_type in _DESTINATION_TYPES:
+            item["directory_visibility"] = runtime.contacts.destination_visibility(row.subentry_id)
+            if viewers := runtime.contacts.destination_viewers(row.subentry_id):
+                item["visible_to"] = list(viewers)
     if row.contact.account_links:
         item["accounts"] = [accounts.get(link.subentry_id, {**link.to_dict(), "missing": True})
                             for link in row.contact.account_links]
@@ -714,8 +726,13 @@ async def websocket_save(hass, connection, msg, entry, runtime):
             raise _Invalid("Invalid quick dial choice")
         if "ringtone_id" in raw:
             _require_ringtone(hass, entry, raw["ringtone_id"], previous)
-        links = _links(entry, store, _ports(hass).accounts(entry), raw, previous)
+        accounts = _ports(hass).accounts(entry)
+        links = _links(entry, store, accounts, raw, previous)
         contact = _incoming_contact(raw, region, previous, links, creating_account=creating)
+        viewers = _viewers(raw.get("visible_to", list(previous.visible_to) if previous else []), accounts)
+        if viewers and contact.share_override != "share":
+            raise _Invalid("Choose who can see this contact")
+        contact = replace(contact, visible_to=viewers)
         if not wanted:
             taken = _taken_ids(hass, entry, runtime)
             if links or creating:
@@ -799,6 +816,74 @@ async def websocket_set_presentation(hass, connection, msg, entry, runtime):
         connection.send_error(msg["id"], "invalid_contact", "Check the selected contacts and ringtone")
         return
     connection.send_result(msg["id"], {"count": len(set(refs))})
+
+
+_DESTINATION_TYPES = {"contact", "group", "paging"}
+_VISIBILITY = vol.In(("quick", "book", "hidden"))
+_VIEWERS = {
+    vol.Optional("visible_to", default=list): [str],
+    vol.Optional("previous_visible_to", default=list): [str],
+}
+
+
+def _viewers(values, accounts) -> tuple[str, ...]:
+    if not isinstance(values, list) or not all(isinstance(v, str) and v in accounts for v in values):
+        raise _Invalid("The selected SIP account no longer exists.")
+    return tuple(dict.fromkeys(values))
+
+
+@_command({
+    vol.Required("contact_id"): str,
+    vol.Required("source_id"): str,
+    vol.Required("value"): vol.In(_OVERRIDES),
+    vol.Required("quick_dial"): bool,
+    **_VIEWERS,
+})
+async def websocket_set_contact_visibility(hass, connection, msg, entry, runtime):
+    store = runtime.contacts
+    source = msg["source_id"]
+    current = next((c for c in store.contacts(source) if c.id == msg["contact_id"]), None)
+    if current is None or list(current.visible_to) != msg["previous_visible_to"]:
+        connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
+        return
+    try:
+        viewers = _viewers(msg["visible_to"], _ports(hass).accounts(entry))
+        store.set_contact_visibility(source, current.id, value=msg["value"],
+                                     quick_dial=msg["quick_dial"], visible_to=viewers)
+    except (ValueError, KeyError, _Invalid):
+        connection.send_error(msg["id"], "invalid_contact", "Check the selected contacts and ringtone")
+        return
+    if runtime.phonebook is not None:
+        await runtime.phonebook.async_refresh()
+    connection.send_result(msg["id"], {})
+
+
+@_command({
+    vol.Required("subentry_id"): str,
+    vol.Required("previous"): _VISIBILITY,
+    vol.Required("visibility"): _VISIBILITY,
+    **_VIEWERS,
+})
+async def websocket_set_destination_visibility(hass, connection, msg, entry, runtime):
+    """Update presentation without disabling a service or touching its settings."""
+    owner = entry.subentries.get(msg["subentry_id"])
+    if owner is None or owner.subentry_type not in _DESTINATION_TYPES:
+        connection.send_error(msg["id"], "not_found", "Unknown contact")
+        return
+    store = runtime.contacts
+    if (store.destination_visibility(owner.subentry_id) != msg["previous"]
+            or list(store.destination_viewers(owner.subentry_id)) != msg["previous_visible_to"]):
+        connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
+        return
+    try:
+        viewers = _viewers(msg["visible_to"], _ports(hass).accounts(entry))
+    except _Invalid as err:
+        connection.send_error(msg["id"], "invalid_contact", str(err))
+        return
+    store.set_destination_visibility(owner.subentry_id, msg["visibility"], viewers)
+    if runtime.phonebook is not None:
+        await runtime.phonebook.async_refresh()
+    connection.send_result(msg["id"], {})
 
 
 @_command({
@@ -985,7 +1070,7 @@ async def websocket_import_commit(hass, connection, msg, entry, runtime):
     try:
         incoming = []
         for raw in msg["contacts"]:
-            if "ringtone_id" in raw or "account_links" in raw or (isinstance(raw.get("numbers"), list) and any(
+            if "visible_to" in raw or "ringtone_id" in raw or "account_links" in raw or (isinstance(raw.get("numbers"), list) and any(
                 isinstance(n, dict) and ("number_id" in n or "private" in n) for n in raw["numbers"]
             )):
                 raise _Invalid("Account links and local number settings cannot be imported.")
@@ -1119,7 +1204,7 @@ def esp_stats(entry, runtime, book: ContactBook) -> dict[str, Any]:
     reserve = runtime.contacts.settings().esp_reserve
     internal = ldap_internal_count(runtime)
     budget = esp_contact_budget(internal, reserve)
-    ranked = [c for c in book.shared() if c.source_id == MANUAL_SOURCE or is_publishable(c)]
+    ranked = [c for c in book.shared() if c.quick_dial and (c.source_id == MANUAL_SOURCE or is_publishable(c))]
     return {
         "internal": internal,
         "reserve": reserve,

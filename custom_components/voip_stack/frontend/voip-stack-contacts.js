@@ -566,7 +566,7 @@ class ContactsPanel extends HTMLElement {
             textContent: t("Set up a phone or service"), title: t("Open VoIP Stack settings") }))),
       h("details", { class: "guide" }, h("summary", {textContent: t("Where do contacts appear?")}),
         h("p", {textContent: t("Choose who can find each entry in the phonebook. Hiding a destination keeps it active for direct dialing by number or name.")}),
-        h("p", {textContent: t("Quick dial adds a Dashboard tile and a call menu shortcut for everyone who can see this entry.")}),
+        h("p", {textContent: t("Call without opening Phonebook. Use the Dashboard tile, the call menu or the quick list on an ESP phone.")}),
         h("p", {textContent: t("Hidden contacts still identify callers. Only administrators can browse them here.")}),
         h("strong", {textContent: t("ESP phone storage")}), this.espLine,
         h("p", {textContent: t("The estimate uses 64 slots per ESP phone. This limit only affects the phone's directory. The PBX keeps all contacts.")})),
@@ -605,7 +605,17 @@ class ContactsPanel extends HTMLElement {
     return source?.title || item.source_id;
   }
 
+  accountOnly(item) {
+    return item.source_id === MANUAL && item.accounts?.length && !item.numbers?.length &&
+      !item.extension && !item.sip_uris?.length;
+  }
+
   summary(item, all = false) {
+    if (this.accountOnly(item) && !all) {
+      return item.accounts.map(account => account.name === (item.display_name || item.name)
+        ? account.extension ? `${this.translate("Extension")} ${account.extension}` : ""
+        : this.accountLabel(account)).filter(Boolean).join(" · ");
+    }
     const numbers = item.numbers || [];
     const preferred = numbers.find((n) => n.preferred) || numbers[0];
     return [
@@ -640,7 +650,7 @@ class ContactsPanel extends HTMLElement {
       const people = [], destinations = [];
       rows.forEach((element, index) => {
         const source = this.items[index].source_id;
-        (source === SUBENTRY || source === DIRECTORY ? destinations : people).push(element);
+        (source === SUBENTRY || source === DIRECTORY || this.accountOnly(this.items[index]) ? destinations : people).push(element);
       });
       for (const [heading, entries] of [["People and numbers", people], ["Extensions and services", destinations]]) {
         if (entries.length) parts.push(h("h2", {class: "directory-heading", textContent: t(heading)}),
@@ -677,7 +687,9 @@ class ContactsPanel extends HTMLElement {
       : (this.sourcesData?.entry_id || item.visible_to?.length) && item.enabled && (!manual || this.hasPublicNumber(item));
     const hasEditor = item.source_id === SUBENTRY || (managed && (item.subentry_id || item.kind === "assist"));
     const badges = [];
-    if (managed) {
+    if (this.accountOnly(item)) {
+      badges.push(h("span", {class: "badge kind", textContent: t("Linked SIP account")}));
+    } else if (managed) {
       badges.push(h("span", { class: "badge kind", textContent: t(CONTACT_TYPES[item.kind] || item.kind) }));
       if (!hasEditor) badges.push(h("span", { class: "badge", textContent: t("Read-only") }));
     } else {
@@ -713,7 +725,7 @@ class ContactsPanel extends HTMLElement {
         class: "button", href, onclick: navigate, textContent: label, "aria-label": `${label} · ${name}`,
       }));
     } else if (!managed) {
-      if (item.enabled && !configurable) {
+      if (item.enabled && !configurable && !this.accountOnly(item)) {
         if (manual && !this.hasPublicNumber(item)) badges.push(h("span", {class: "badge", textContent: t("Hidden from the phonebook")}));
         else if (this.sourcesData) actions.push(this.shareSelect(item, name));
       }
@@ -813,7 +825,7 @@ class ContactsPanel extends HTMLElement {
 
   visibilityFields(state, accounts, changed) {
     const t = text => this.translate(text);
-    const scope = h("select", {"aria-label": t("Who can see it?")},
+    const scope = h("select", {"aria-label": t("Who can find this in Phonebook?")},
       Object.entries(AUDIENCE).filter(([mode]) => (mode !== "inherit" || state.synced) &&
         (mode !== "selected" || accounts !== null || state.ids.length))
         .map(([value, label]) => h("option", {value, textContent: t(label)})));
@@ -824,10 +836,12 @@ class ContactsPanel extends HTMLElement {
     const help = h("p", {class: "muted", textContent: t(state.destination
       ? "Hiding this destination still allows direct dialing by number or name."
       : "Hidden contacts still identify callers. Only administrators can browse them here.")});
+    const shortcut = h("div", {},
+      h("label", {class: "choice"}, quick, t("Also add a quick dial button")),
+      h("p", {class: "muted", textContent: t("Call without opening Phonebook. Use the Dashboard tile, the call menu or the quick list on an ESP phone.")}));
     const node = h("fieldset", {class: "visibility"},
-      h("legend", {textContent: t("Who can see it?")}), scope, picker, required, help,
-      accounts !== null && h("label", {class: "choice"}, quick, t("Show in quick dial")),
-      accounts !== null && h("p", {class: "muted", textContent: t("Quick dial adds a Dashboard tile and a call menu shortcut for everyone who can see this entry.")}));
+      h("legend", {textContent: t("Who can find this in Phonebook?")}), scope, picker, required, help,
+      accounts !== null && shortcut);
     let blocked = false;
     const refresh = (disabled = blocked) => {
       blocked = disabled;
@@ -838,7 +852,8 @@ class ContactsPanel extends HTMLElement {
         this.extensionPicker(picker, accounts, state, refresh);
       }
       required.hidden = !missingAudience(state);
-      quick.disabled = disabled || state.mode === "hide";
+      shortcut.hidden = disabled || state.mode === "hide";
+      quick.disabled = shortcut.hidden;
       quick.checked = !quick.disabled && state.quick;
       help.hidden = disabled || state.mode !== "hide";
       changed();
@@ -1308,7 +1323,7 @@ class ContactsPanel extends HTMLElement {
             type: "button", "data-configure": name,
             onclick: () => this.contactChanged(draft) ? this.saveDraft(link.subentry_id) : this.configureLinked(draft, row),
           }) : null,
-          h("button", {type: "button", textContent: t("Unlink"), "aria-label": `${t("Unlink")} · ${name}`,
+          h("button", {type: "button", textContent: t("Unlink from this contact"), "aria-label": `${t("Unlink from this contact")} · ${name}`,
             onclick: () => {
               draft.links = links.filter(value => value !== link);
               if (!draft.links.length) draft.accountMode = "contact";
@@ -1442,16 +1457,29 @@ class ContactsPanel extends HTMLElement {
         count ? h("span", {class: "usage", textContent: this.fmt("Forwarding rules using this number: {count}", {count})}) : null);
     });
 
+    let emptyAfterSplit = false;
     const visibility = this.visibilityFields(draft.visibility, draft.options?.accounts ?? null, () => {
       this.updateConfigureLabels();
-      const empty = missingAudience(draft.visibility);
+      const empty = emptyAfterSplit || missingAudience(draft.visibility);
       for (const button of this.editDialog.querySelectorAll("[data-configure], .buttons .primary")) button.disabled = empty;
     });
     const sound = this.soundPicker(draft.ringtone, v => { draft.ringtone = v; });
+    const noNumber = h("p", {class: "muted", textContent: t("The extension belongs to the SIP account. Phonebook visibility here only applies to additional numbers.")});
+    const unlinked = h("p", {class: "notice", role: "status"});
     const refreshQuick = () => {
+      const blank = !draft.numbers.some(row => row.raw.trim()) && !draft.extension.trim() &&
+        !draft.sip_uris.some(uri => uri.trim());
+      const split = draft.previousLinks.some(old => !draft.links.some(link => link.subentry_id === old.subentry_id));
+      emptyAfterSplit = split && !draft.links.length && blank && draft.accountMode === "contact";
+      unlinked.hidden = !split;
+      unlinked.textContent = t(emptyAfterSplit
+        ? "To save this contact separately, add a number or link another account. The extension and voicemail stay active."
+        : "Only the link is removed. The account, phones and voicemail stay in place.");
       const onlyPrivate = !this.hasPublicNumber(draft) && draft.numbers.some(row => row.private && row.raw.trim());
       privateOnly.hidden = !draft.enabled || !onlyPrivate;
       disabledHelp.hidden = draft.enabled;
+      noNumber.hidden = !(blank && draft.links.length);
+      visibility.node.hidden = !noNumber.hidden;
       visibility.refresh(!draft.enabled || onlyPrivate);
     };
     this.editDialog.onchange = refreshQuick;
@@ -1469,8 +1497,8 @@ class ContactsPanel extends HTMLElement {
           type: "button", textContent: t("Add number"),
           onclick: () => { this.addNumber(); this.renderEditor(""); this.editDialog.querySelectorAll(".number-row input[type=text]").item(draft.numbers.length - 1)?.focus(); },
         })),
-      visibility.node, privateOnly, disabledHelp,
-      this.accountFields(draft) || "",
+      visibility.node, noNumber, privateOnly, disabledHelp,
+      this.accountFields(draft) || "", unlinked,
       ...(sound ? [field(t("Ringtone"), sound),
         h("p", {class: "muted", textContent: t("Use this sound when this person calls.")})] : []),
       h("details", {class: "extra", open: draft.moreOpen ?? (!draft.options || !!(draft.organization || draft.categories.length || draft.photo.url || draft.person)),
@@ -1755,23 +1783,25 @@ class ContactsPanel extends HTMLElement {
     const visible = h("input", {type:"checkbox", checked:this.imp.publish, disabled:this.imp.busy,
       "aria-describedby":"import-sharing-help"});
     const quick = h("input", {type:"checkbox", checked:this.imp.quick, "aria-describedby":"import-quick-help"});
+    const shortcut = h("label", {class:"choice"}, quick, t("Also add a quick dial button"));
     const update = () => {
+      shortcut.hidden = !visible.checked;
       this.imp.publish = visible.checked;
       if (!visible.checked) quick.checked = false;
       quick.disabled = this.imp.busy || !visible.checked;
       this.imp.quick = quick.checked;
       quickHelp.hidden = !visible.checked;
       quickHelp.textContent = t(quick.checked
-        ? "Adds a tile on VoIP Dashboard and a shortcut in the phone menu for everyone."
+        ? "Each new contact gets its own Dashboard tile and a place in the call menu and ESP quick list."
         : "Leave this off to find contacts in Phonebook without adding a Dashboard tile for each one.");
     };
     visible.onchange = quick.onchange = update;
     update();
     return h("fieldset", {class:"import-visibility"},
       h("legend", {textContent:t(this.imp.mode === "replace" ? "Contacts from the file" : "New contacts")}),
-      h("label", {class:"choice"}, visible, t("Visible in cards and phone directories")),
+      h("label", {class:"choice"}, visible, t("List the new contacts in everyone's phonebook")),
       h("p", {id:"import-sharing-help", class:"muted", textContent:t("When off, only administrators can browse these contacts. Caller identification still works.")}),
-      h("label", {class:"choice"}, quick, t("Show in quick dial")), quickHelp);
+      shortcut, quickHelp);
   }
 
   renderPreview(preview) {

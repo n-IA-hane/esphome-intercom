@@ -16,7 +16,7 @@ Select **Internal destinations** to focus on the PBX. The labels show
 which numbers ring several phones at once (**All desks**), put callers
 in a queue (**Appointments**) or reach one account (**Atrium**).
 
-<img src="images/contacts-overview.png" width="570" alt="Alex under People and numbers and six destinations under Extensions and services">
+<img src="images/contacts-overview.png" width="410" alt="Alex under People and numbers and six destinations under Extensions and services">
 
 For example, enter `613` to find the kitchen speaker. Select **Edit in VoIP
 Stack** to open the integration page filtered to that destination. Use the
@@ -60,27 +60,45 @@ You have 900 customers. You want to see their names when they call, look up
 any of them from a desk phone, and keep only the courier on speed dial.
 
 1. In **Contacts > Import**, choose your file and check the preview. Keep
-   **Visible in cards and phone directories** on. Leave **Show in quick dial**
+   **List the new contacts in everyone's phonebook** on. Leave **Also add a quick dial button**
    off. Complete the import.
-2. In **Contacts**, find the courier and choose **Edit**. Turn on **Show in
-   quick dial** and save. To change several manual contacts together, select
+2. In **Contacts**, find the courier and choose **Edit**. Turn on **Also add a quick dial button** and save. To change several manual contacts together, select
    their rows and choose **Add to quick dial** or **Remove from quick dial**.
 3. On [VoIP Dashboard or the phone card](DIALING_CONTACTS.md), the courier is
    immediately available. Open **Phonebook** to find any other customer.
 
 <img src="images/contact-import-visibility.png" width="390" alt="The import keeps new contacts searchable without adding individual shortcuts">
 
-**Visibility** decides who can look up the numbers. Turn it off when only
-administrators should be able to browse them. An enabled contact can still
-identify an incoming call. A number marked **Private number** stays off
-devices even when another number for the same person is shared.
+## Give two extensions a shortcut
 
-**Quick dial** is a shortcut for everyone who can see that contact. It
-does not create a SIP account, register a phone or change the preferred
-number. Only shared contacts appear in quick dial. Existing contacts retain
-their shortcuts on upgrade. For a CardDAV contact, edit its name or number
-on the source server. Quick dial and [ringtone](DISTINCTIVE_RINGING.md)
-choices stay local and survive a sync of the same contact.
+Alex and Sam make announcements. Everyone else just needs the ordinary
+phonebook. In **Contacts**, find **Announcements (7998)** and select its
+visibility button. Under **Who can find this in Phonebook?**, choose
+**Selected extensions only**. Add Alex and Sam, check **Also add a quick
+dial button** and save.
+
+<img src="images/contacts-visibility.png" width="390" alt="Announcements on 7998 is visible to Alex 201 and Sam 302. Both get a quick dial button.">
+
+- **Everyone** adds the entry to the common phonebook.
+- **Selected extensions only** adds it only for the chosen accounts. Remove a
+  name with the cross. To remove the last account, choose **Nobody**.
+- **Nobody** leaves the entry in the administration panel. It can still
+  identify an incoming caller. Someone who knows the number can still dial it.
+- **Also add a quick dial button** puts a shortcut on the Dashboard, in the
+  call menu and in the ESP phone's quick list. Leave this off to find
+  the entry only when opening **Phonebook**.
+
+The selected account sees the common phonebook plus its own entries.
+A person using a shared phone can see the directory of the line they
+select. This setting controls listings, not permission to call a number.
+A **Private number** stays off the phones even if other numbers are visible.
+
+The same choices apply to people, synced contacts and configurable call
+destinations including queues, groups and paging. The PBX's account
+monitor is separate. A synced contact can also follow its address book's
+settings. Change synced names and numbers on the CardDAV server.
+Visibility, quick dial and [ringtone](DISTINCTIVE_RINGING.md) choices stay
+local and survive a sync of the same contact.
 
 New entries imported through the panel without an extension are dialed by
 number or SIP address. The import does not reserve their names as PBX
@@ -111,9 +129,25 @@ a SIP account** to open the account editor when you continue.
 
 You can also start on an existing SIP account. Choose **Contact details**
 beside the account and select a manual contact or **New contact**. A single
-account can belong to one contact at a time. Use **Unlink** and save before
+account can belong to one contact at a time. Use **Unlink from this contact** and save before
 moving it. Changing the account's username keeps the link. Deleting and
 recreating an account with the same login does not restore it.
+
+If a contact has just a linked account and no other number, look under
+**Extensions and services** for **Linked SIP account**. The account owns the
+extension. An additional number on the contact has its own visibility.
+
+**Unlink from this contact** leaves the phone, extension and mailbox intact.
+Save to confirm. If that would leave an empty contact, add a number or link
+a different account first. Check any forwarding rules that used its mobile.
+
+Deleting the **SIP account** is a separate operation. It removes its mailbox,
+messages and transcripts along with its directory access. Other selected
+accounts keep their access. If the last selected account is deleted,
+visibility becomes **Nobody**. A new account using the same number does not
+inherit the previous account's choices. An empty label that existed only
+to link that account also disappears. A contact with its own phone numbers
+or personal details stays in the address book.
 
 The combined list shows Alex once. Search for either extension to find the
 same contact. Select **SIP account** in the type filter to see individual
@@ -247,23 +281,15 @@ phones, in the **Share with phones** option:
 | **All** | Every contact is published |
 | **Categories** | A contact is published when it has any of the listed categories, for example `Intercom` or `Favorites` |
 
-For a person you add here, choose **Visible in the phonebook** or **Hidden
-from the phonebook**. In the editor, **Show in cards and phone directories**
-controls the same setting. **Show in quick dial** adds shortcuts for everyone.
+Choose **Use address book settings** on a synced contact to follow its
+source. A [choice for an individual contact](#give-two-extensions-a-shortcut)
+overrides that source and survives the next sync.
 
-For a synced contact, choose **Use address book settings** to follow the
-rule above. Selecting visible or hidden for that person overrides the
-rule and survives the next sync.
-
-The shared set is the same everywhere a person can see it:
-
-- the LDAP directory on desk phones and ESP phones;
-- the `sensor.voip_phonebook` attributes, which the dashboard cards read.
-
-Any Home Assistant user can read sensor state, so a hidden or caller-ID-only
-contact never appears there. The whole address book is visible only to
-administrators in the Contacts panel. Assist can dial shared contacts only.
-Caller ID can still identify incoming callers from private contacts.
+The common list is available to Home Assistant users through the
+`sensor.voip_phonebook` attributes and the standalone phonebook card.
+Account-specific entries are requested separately by the phone using that
+account. They are excluded from the common sensor. Assist uses the common
+directory. Administrators manage all entries in **Contacts**.
 
 ### Precedence
 
@@ -293,42 +319,23 @@ caller has no leading zero.
 
 ## The ESP contact limit
 
-ESP firmware stores up to 64 entries including local contacts. Configured
-`max_entries` may limit LDAP entries further. When new shared contacts are
-available, a managed ESP uses a separate LDAP view of its existing account.
-A desk phone using the same account retains the full shared directory.
-The PBX leaves internal entries intact and estimates space for shared contacts.
+A managed ESP keeps up to **64 local entries**, including static contacts,
+internal phones and quick dial entries. The **Phonebook** row on supported
+displays opens the full directory in pages of up to 32 entries. Rebuild the
+display firmware to use the new row. See [using a phone](DIALING_CONTACTS.md)
+and [LDAP setup](LDAP_PHONES.md#limits-for-esp-phones).
 
-```text
-budget = 64 - internal entries - static contact reserve
-```
+The panel estimates the room for common shortcuts. For example, six internal
+destinations and eight reserved slots leave 50 slots for quick dial contacts.
+Account-specific choices, local contacts and a smaller firmware `max_entries`
+can change what fits. A phone skips its own entry, so it may have one extra
+slot. The central directory can hold many more contacts.
 
-- Internal entries include accounts, groups, services and native contacts. The phone's own row is not
-  counted, because the firmware skips it.
-- The reserve keeps room for the phone's own static contacts. The default is 8
-  and it can be 0 to 56. Change it in the panel's **Sources** tab, as **ESP
-  static contact reserve**. Increase it for more local entries or a smaller
-  firmware limit. When the remaining capacity is too small, the firmware
-  chooses the entries that fit and reports omissions.
-- Search filters apply first. The budget then keeps the highest-priority shared
-  contacts: manual contacts, then address books in precedence order, then by
-  name.
-- If the internal entries alone use all the space after the reserve, no shared
-  contacts are sent, and the panel shows a warning.
-- Desk phones, which are not managed ESP phones, and every other LDAP client get
-  the full shared set. Up to 256 results are returned per search, and paging
-  continues beyond that. The panel warns when more than 256 contacts are shared.
-
-The ESP summary counts internal destinations separately from shared address
-book contacts. For example, 12 internal destinations and 8 reserved slots
-leave room for 44 address book contacts. **Visible in the phonebook** marks a destination
-eligible for distribution. A particular phone may still need a directory refresh.
-In the contact list, a shared contact that does not fit
-is marked **Not on ESP handsets**. The panel's internal count does not subtract
-any one phone's own row, so a given phone may have one more slot than shown.
-
-To show specific contacts on every ESP phone, share fewer contacts, for example
-by sharing by category, or lower the reserve.
+Change **ESP static contact reserve** in **Sources** if you need more or
+less room for contacts in the firmware. The default is 8, adjustable from
+0 to 56. The phone keeps internal destinations first, then contacts added
+here and synced contacts in source priority order. When there is no space
+for more shortcuts, use **Phonebook** to browse the remaining numbers.
 
 ## Manage contacts in the panel
 

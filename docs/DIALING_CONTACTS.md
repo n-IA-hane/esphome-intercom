@@ -37,15 +37,26 @@ independent.
 
 ## Choose which contacts get shortcuts
 
-Open **Contacts** as an administrator. Turn on **Show in quick dial** for a
+Open **Contacts** as an administrator. Turn on **Also add a quick dial button** for a
 shared contact to add a Dashboard tile and a shortcut in the destination
-menu for everyone. Turn it off to keep that person in the searchable
+menu for everyone who can see that contact. Turn it off to keep that person in the searchable
 phonebook only. Existing shortcuts are preserved when you upgrade.
 
-When importing a file, keep **Visible in cards and phone directories**
-selected and leave **Show in quick dial** off to add the new contacts to
+When importing a file, keep **List the new contacts in everyone's phonebook**
+selected and leave **Also add a quick dial button** off to add the new contacts to
 the phonebook without filling the Dashboard. For contacts that should
 only identify incoming callers, see [contact sharing](CONTACT_SOURCES.md).
+
+## Browse from an ESP display
+
+On an updated ESP display with LDAP enabled, select **Phonebook** at the
+top of the quick list. Use **Next page** and **Previous page** to browse
+the directory for the selected account. Tap a name to call its preferred
+number. Going back returns to the quick list. Changing the managed line
+closes the old page and loads that account's shortcuts.
+
+For example, an account can have two shortcuts and still browse 900 contacts.
+See [how to choose the accounts](CONTACT_SOURCES.md#give-two-extensions-a-shortcut).
 
 ## Browse without starting a VoIP call
 

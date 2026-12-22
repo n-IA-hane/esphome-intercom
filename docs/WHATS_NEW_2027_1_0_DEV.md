@@ -2,14 +2,27 @@
 
 ## Find a customer without filling the screen
 
-Import your address book in **Contacts**. Leave **Visible in cards and phone
-directories** on to look people up on your phones. Turn it off for a list
+Import your address book in **Contacts**. Leave **List the new contacts in everyone's phonebook** on to look people up on your phones. Turn it off for a list
 that only administrators can browse. Both settings support caller ID.
 
 <img src="images/contact-import-visibility.png" width="390" alt="Shared contacts are searchable and quick dial starts off for new imports">
 
-Enable **Show in quick dial** for the people you call most. Find the others
+Enable **Also add a quick dial button** for the people you call most. Find the others
 under [Phonebook](DIALING_CONTACTS.md), including during a transfer.
+
+## Choose who can use a shortcut
+
+In **Contacts**, find **Announcements (7998)**. Open its visibility button,
+choose **Selected extensions only** and add two accounts. Check **Also add
+a quick dial button** if they should be able to call it without opening
+**Phonebook**. Removing a shortcut leaves the number available in the
+directory. **Nobody** hides it while keeping direct dialing active.
+
+<img src="images/contacts-visibility.png" width="390" alt="Alex and Sam both have a shortcut for Announcements.">
+
+The [directory follows the account](CONTACT_SOURCES.md#give-two-extensions-a-shortcut)
+on the Dashboard, on SIP cards and on managed ESP phones. Rebuild supported
+ESP display firmware to browse the full phonebook in pages.
 
 ## Send missed calls to a mobile
 

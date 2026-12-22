@@ -590,6 +590,11 @@ async def test_esp_stats_and_warnings(hass, ws):
     ws.store.replace_partition(ws.source_id, [remote(ws.source_id, "r1", "Zed Remote", "+9617000001")])
     ws.store.set_share_override(f"{ws.source_id}:r1", "share")
     assert ldap_internal_count(ws.runtime) == 50
+    # The ESP scroll list contains quick dial entries. A new synced contact is
+    # searchable on the desk phone before it takes a slot in that list.
+    before = ok(await ws.call("sources"))
+    assert before["shared_count"] == 11 and before["esp"]["shared"] == 10
+    ws.store.set_presentation([(ws.source_id, f"{ws.source_id}:r1")], quick_dial=True, ringtone_id=None)
 
     result = ok(await ws.call("sources"))
     assert result["shared_count"] == 11 and "warnings" in result and result["warnings"] == []

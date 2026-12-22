@@ -73,6 +73,7 @@ class Contact:
     quick_dial: bool = True
     directory_only: bool = False
     ringtone_id: str = ""
+    visible_to: tuple[str, ...] = ()
 
     def number_by_id(self, number_id: str) -> ContactNumber | None:
         return next((n for n in self.numbers if number_id and n.number_id == number_id), None)
@@ -83,9 +84,9 @@ class Contact:
 
     def public_copy(self) -> Contact:
         """Directory and export data never carry local links, private numbers or rule IDs."""
-        if not self.ringtone_id and not self.account_links and not any(n.private or n.number_id for n in self.numbers):
+        if not self.visible_to and not self.ringtone_id and not self.account_links and not any(n.private or n.number_id for n in self.numbers):
             return self
-        return replace(self, account_links=(), ringtone_id="",
+        return replace(self, account_links=(), ringtone_id="", visible_to=(),
                        numbers=tuple(replace(n, number_id="") for n in self.numbers if not n.private))
 
     def has_directory_target(self) -> bool:
@@ -116,7 +117,7 @@ class Contact:
         if any(n.private and n.preferred for n in result):
             result = [n if n.private else replace(n, preferred=False) for n in result]
         return replace(self, numbers=tuple(result), account_links=previous.account_links,
-                       quick_dial=previous.quick_dial, directory_only=previous.directory_only and not self.extension,
+                       quick_dial=previous.quick_dial, visible_to=previous.visible_to, directory_only=previous.directory_only and not self.extension,
                        ringtone_id=previous.ringtone_id)
 
     def display_name(self) -> str:
@@ -160,6 +161,7 @@ class Contact:
             "remote_uid": self.remote_uid,
             "remote_etag": self.remote_etag,
             "photo": self.photo,
+            **({"visible_to": list(self.visible_to)} if self.visible_to else {}),
             **({"quick_dial": False} if not self.quick_dial else {}),
             **({"directory_only": True} if self.directory_only else {}),
             **({"ringtone_id": self.ringtone_id} if self.ringtone_id else {}),
@@ -168,7 +170,11 @@ class Contact:
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> Contact:
+        viewers = raw.get("visible_to", ())
+        if not isinstance(viewers, (list, tuple)) or not all(isinstance(v, str) and v for v in viewers):
+            raise ValueError("Invalid directory audience")
         return cls(
+            visible_to=tuple(viewers),
             id=str(raw["id"]),
             source_id=str(raw["source_id"]),
             name=str(raw.get("name", "")),

@@ -114,7 +114,7 @@ def pinned_file_numbers(directory):
             yield number, contact.display_name()
 
 
-def shared_set_signature(book: ContactBook | None, esp_reserve: int) -> str:
+def shared_set_signature(book: ContactBook | None, esp_reserve: int, viewer: str = "") -> str:
     """Stable digest of the contact set a managed ESP can see.
 
     It covers the shared contacts (identity, name, what is dialed, photo,
@@ -124,8 +124,8 @@ def shared_set_signature(book: ContactBook | None, esp_reserve: int) -> str:
     """
     rows = [] if book is None else [
         [c.source_id, c.id, c.display_name(), *remote_dial_target(c), list(remote_numbers(c)),
-         c.photo, sorted(c.categories)]
-        for c in book.shared()
+         c.photo, sorted(c.categories), c.quick_dial]
+        for c in (*book.shared(), *book.personal(viewer))
     ]
     payload = json.dumps([int(esp_reserve), rows], separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()

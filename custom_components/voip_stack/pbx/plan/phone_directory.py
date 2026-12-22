@@ -92,6 +92,18 @@ class PhoneDirectory:
     def snapshot(self) -> tuple[RosterEntry, ...]:
         return tuple(self._copy(entry) for entry in self._entries.values())
 
+    def listing_current(self, row: RosterEntry) -> bool:
+        """Fail closed while a store change is awaiting a rebuilt directory."""
+        return not row.listing_revision or (
+            self._contact_book is not None and row.listing_revision == self._contact_book.revision)
+
+    def listed_destinations(self, viewer: str = "", *, personal_only: bool = False) -> tuple[RosterEntry, ...]:
+        """Only published service rows or additions for the authenticated viewer."""
+        return tuple(self._copy(row) for row in self._entries.values() if row.enabled and self.listing_current(row) and (
+            (viewer and viewer in row.visible_to)
+            or (not personal_only and row.metadata.get("directory_destination")
+                and row.metadata.get("directory_shared", True))))
+
     def key_contact(self, reference: str) -> RosterEntry | None:
         wanted = str(reference).casefold()
         matches = [entry for entry in self._entries.values()
@@ -209,6 +221,10 @@ class PhoneDirectory:
                 raise RosterError("Duplicate directory identity")
             wanted[key] = self._copy(entry)
         if list(wanted.items()) == list(self._entries.items()):
+            # A change in the publication revision alone does not affect routing.
+            if any(row.listing_revision != self._entries[key].listing_revision for key, row in wanted.items()):
+                self._entries = wanted
+                self._public_aliases = None
             return False
         self._entries = wanted
         self._changed()

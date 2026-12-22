@@ -31,7 +31,7 @@ class PanelRow:
     photo_key: tuple[str, str] | None = None
 
 
-def _editor(row: RosterEntry, owners: Mapping[tuple[str, str], str]) -> str:
+def destination_owner(row: RosterEntry, owners: Mapping[tuple[str, str], str]) -> str:
     """Resolve the native editor by durable identity even after a rename."""
     if account := directory_account_id(row):
         return owners.get(("phone", account), "")
@@ -39,7 +39,9 @@ def _editor(row: RosterEntry, owners: Mapping[tuple[str, str], str]) -> str:
         return owners.get(("group", queue), "")
     if paging := row.service_identity(DirectoryService.PAGING):
         return owners.get(("paging", paging), "")
-    return owners.get(("group", row.group.identity), "") if row.group else ""
+    if row.group:
+        return owners.get(("group", row.group.identity), "")
+    return owners.get(("contact", row.id.casefold()), "")
 
 
 def internal_rows(
@@ -83,7 +85,7 @@ def internal_rows(
         )
         account = directory_account_id(row)
         managed.append(PanelRow(
-            contact, "native" if kind == "contact" else kind, shared, _editor(row, owners),
+            contact, "native" if kind == "contact" else kind, shared, destination_owner(row, owners),
             route=row.account_username or row.id, photo_key=("sip_account", account) if account else None,
         ))
     managed.sort(key=lambda row: (row.contact.display_name().casefold(), row.contact.id))

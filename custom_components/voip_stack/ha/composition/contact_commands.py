@@ -20,7 +20,7 @@ from ..configuration.contact_rules import bulk_namespace_conflicts
 from ..configuration.contact_config import contact_subentries, contact_subentry_identity
 from ..configuration.const import DOMAIN
 from ..configuration.contact_destination_import import check_destination, prepare_destination
-from ..configuration.group_records import group_subentries
+from ..configuration.destination_visibility import destination_owners
 from ..configuration.mobile import mobile_route_usage
 from ..configuration.store import manual_roster_entries
 from ..contacts.websocket import ContactCommandPorts, async_register_contact_commands
@@ -38,18 +38,13 @@ def _subentry_contacts(entry) -> list[tuple[str, dict[str, Any], str]]:
 
 def _directory_owners(entry) -> dict[tuple[str, str], str]:
     """Resolve stable directory identities to the editor that owns each record."""
-    owners = {}
+    owners = destination_owners(entry)
     for row in phone_subentries(entry):
         try:
             owners["phone", phone_endpoint_id(row)] = row.subentry_id
         except PhoneIdentityConflict:
             # Keep the directory readable while the administrator repairs this account.
             continue
-    for row in group_subentries(entry):
-        owners["group", str(row.data.get("group_id") or row.subentry_id)] = row.subentry_id
-    for row in entry.subentries.values():
-        if row.subentry_type == "paging":
-            owners["paging", str(row.data.get("paging_group_id") or row.subentry_id)] = row.subentry_id
     return owners
 
 

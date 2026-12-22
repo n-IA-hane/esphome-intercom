@@ -21,6 +21,7 @@ from ..directory.directory_runtime import async_refresh_directory as refresh_dir
 from ..runtime.phonebook import PHONEBOOK_UPDATED
 from ..runtime.ports import PhonebookRuntimePort
 from ..presentation.phonebook_runtime import format_entry_unified
+from ..presentation.phonebook_references import visible_references
 from ...pbx.plan.roster import dump_roster_json
 from ..runtime.entry import runtime_data
 
@@ -46,6 +47,7 @@ class PhonebookCoordinator(PhonebookRuntimePort):
         self.runtime = runtime
         self.phonebook = ""
         self.roster_json = dump_roster_json([])
+        self.account_directory = ""
         self.count = 0
         self._name_conflicts: tuple[str, ...] | None = None
         self._tracked_entities: set[str] = set()
@@ -184,7 +186,11 @@ class PhonebookCoordinator(PhonebookRuntimePort):
         self._report_name_conflicts(rows)
         phonebook = ",".join(compact_rows)
         published = self._published_rows(rows)
-        roster_json = dump_roster_json(published)
+        directory = self.runtime.directory
+        book = directory.contact_book if directory is not None else None
+        scoped = any(row.visible_to for row in rows) or (book is not None and book.has_personal_contacts())
+        self.account_directory = f"{directory.generation}:{directory.contact_generation}" if scoped else ""
+        roster_json = dump_roster_json(published, account_directory=self.account_directory)
         changed = self.phonebook != phonebook or self.roster_json != roster_json
         if changed:
             self.phonebook, self.roster_json, self.count = phonebook, roster_json, len(published)
@@ -209,7 +215,7 @@ class PhonebookCoordinator(PhonebookRuntimePort):
         from ..contacts.projection import is_publishable, remote_roster_entry
         from ...pbx.contacts.model import MANUAL_SOURCE
 
-        published = [row for row in rows if (row.metadata or {}).get("directory_shared", True)]
+        published = [row for row in rows if not row.visible_to and row.metadata.get("directory_shared", True)]
         directory = self.runtime.directory
         book = directory.contact_book if directory is not None else None
         if book is not None:
@@ -221,7 +227,7 @@ class PhonebookCoordinator(PhonebookRuntimePort):
                     published.extend(parse_roster_json([remote_roster_entry(contact)]))
                 except ValueError:  # RosterError
                     _LOGGER.debug("Skipping a remote contact the roster cannot hold")
-        return published
+        return visible_references(published, rows, book)
 
     @callback
     def _report_name_conflicts(self, entries) -> None:

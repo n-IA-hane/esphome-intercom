@@ -373,3 +373,178 @@ def test_directory_search_only_offers_current_dial_targets():
     assert (first["extension"], first["number"]) == ("", "+12025550001")
     assert directory_page(book, "412", 0, 50)["items"] == [first]
     assert (second["extension"], second["sip_uri"]) == ("413", "sip:door@example.org")
+
+
+@pytest.mark.parametrize("kind", ["contact", "media", "automation", "ring", "queue", "paging"])
+async def test_hide_a_destination_without_disabling_direct_calls(
+    hass, ws, hass_ws_client, hass_read_only_access_token, kind,
+):
+    from custom_components.voip_stack.ha.composition.phonebook import PhonebookCoordinator
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+    from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer
+    from .test_contacts_websocket_ha import row
+
+    websocket_api.async_register_command(hass, websocket_search)
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    name = "Office announcements"
+    target = "7998"
+    if kind in {"ring", "queue"}:
+        data = normalize_group_data({"kind": kind, "name": name, "extension": target,
+                                     "members": ["bedroom0"]})
+        sub = ConfigSubentry(subentry_type="group", title=name, unique_id="group:" + data["group_id"], data=data)
+    elif kind == "paging":
+        sub = ConfigSubentry(subentry_type="paging", title=name, unique_id="paging:page7998",
+                             data={"paging_group_id": "page7998", "name": name, "extension": target,
+                                   "members": ["bedroom0"], "two_way": False})
+    else:
+        data = row("office", name, number=target)
+        if kind != "contact":
+            data = row("office", name, extension=target, ha_bridge=True, metadata={
+                "virtual_endpoint": kind, **({"automation_timeout": 30} if kind == "automation"
+                                             else {"media_target": "media.kitchen"})})
+        sub = ConfigSubentry(subentry_type="contact", title=name, unique_id="contact:office", data=data)
+    hass.config_entries.async_add_subentry(ws.entry, sub)
+    if kind == "queue":
+        ws.runtime.queues = QueueManager(hass, ws.entry)
+    directory = ws.runtime.directory
+    server = LdapDirectoryServer(directory, lambda *_: None, contact_book=lambda: directory.contact_book)
+    original = await async_refresh_directory(hass, peers=[])
+    (item,) = ok(await ws.call("list", query=name))["items"]
+    assert item["subentry_id"] == sub.subentry_id and item["directory_visibility"] == "quick"
+    route = directory.resolve(target)
+    assert route is not None and route.enabled
+    assert any(r.id == route.id for r in original)
+    command = {"subentry_id": sub.subentry_id, "visibility": "hidden", "previous": "quick"}
+    await client.send_json_auto_id({"type": "voip_stack/contacts/set_destination_visibility", **command})
+    failed(await client.receive_json(), "unauthorized")
+    previous = "quick"
+    for mode in ("book", "hidden", "quick"):
+        ok(await ws.call("set_destination_visibility", subentry_id=sub.subentry_id,
+                         visibility=mode, previous=previous))
+        if mode == "hidden":
+            # A delayed coordinator must never return the previously published
+            # target between revocation and the next directory replacement.
+            assert not ok(await search(client, query=target))["items"]
+            assert not any(a.get("cn") == (name.encode(),) for _, a, _ in server.ranked_records())
+        rows = await async_refresh_directory(hass, peers=[])
+        current = directory.resolve(target)
+        assert current and current.id == route.id and current.enabled
+        assert current.metadata.get("quick_dial", True) == (mode == "quick")
+        assert current.metadata.get("directory_shared", True) == (mode != "hidden")
+        (item,) = ok(await ws.call("list", query=name))["items"]
+        assert item["directory_visibility"] == mode and item["shared"] == (mode != "hidden")
+        public = PhonebookCoordinator._published_rows(ws.runtime.phonebook, rows)
+        assert any(r.id == route.id for r in public) == (mode != "hidden")
+        assert any(a.get("cn") == (name.encode(),) for _, a, _ in server.ranked_records()) == (mode != "hidden")
+        assert ok(await ws.call("export", format="csv", query=name))["count"] == int(mode != "hidden")
+        result = ok(await search(client, query=target))
+        assert result["total"] == int(mode != "hidden")
+        if mode == "book":
+            assert result["items"][0]["id"] == current.id and sub.subentry_id not in str(result)
+            failed(await ws.call("set_destination_visibility", **command), "contact_changed")
+        previous = mode
+    failed(await ws.call("set_destination_visibility", **{**command, "subentry_id": ws.source_id}), "not_found")
+
+
+async def test_personal_directory_follows_account_and_forgets_deleted_viewers(
+    hass, ws, hass_ws_client, hass_read_only_access_token, socket_enabled,
+):
+    from custom_components.voip_stack.ha.composition.phonebook import PhonebookCoordinator
+    from custom_components.voip_stack.ha.configuration.destination_visibility import (
+        prune_directory_accounts, viewer_id,
+    )
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+    from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer
+    from custom_components.voip_stack.ha.web.phonebook_search import websocket_for_account
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
+    from .test_contact_sharing_ldap_ha import query
+    from .test_contacts_websocket_ha import row
+
+    for handler in (websocket_search, websocket_for_account):
+        websocket_api.async_register_command(hass, handler)
+    admin = await hass_ws_client(hass)
+    visitor = await hass_ws_client(hass, hass_read_only_access_token)
+    first, _ = add_account(ws, "kitchen", extension="403")
+    second, _ = add_account(ws, "desk", extension="400")
+    for identity in ("kitchen", "desk"):
+        ws.runtime.endpoints.update(identity, entity_ids=(f"event.test_{identity}",))
+    directory = ws.runtime.directory
+    ids = [first.subentry_id, second.subentry_id]
+    sub = ConfigSubentry(subentry_type="contact", title="Announcements", unique_id="contact:announce",
+                         data=row("announce", "Announcements", number="7998"))
+    hass.config_entries.async_add_subentry(ws.entry, sub)
+    await async_refresh_directory(hass, peers=[])
+    ok(await ws.call("set_destination_visibility", subentry_id=sub.subentry_id,
+                     visibility="quick", previous="quick", visible_to=ids[:1]))
+    failed(await ws.call("set_destination_visibility", subentry_id=sub.subentry_id,
+                         visibility="hidden", previous="quick"), "contact_changed")
+
+    async def create(name, phone, viewers, quick):
+        return ok(await ws.call("save", contact={"name": name, "numbers": [{"raw": phone}],
+            "visible_to": viewers, "quick_dial": quick, "share_override": "share"}))["contact"]
+
+    await create("Common", "+12025550101", [], True)
+    await create("Book", "+12025550102", [], False)
+    await create("Both", "+12025550103", ids, True)
+    await create("Finance", "+12025550104", ids[1:], True)
+    await create("Personal", "+12025550105", ids[:1], False)
+    synced = remote(ws.source_id, "service", "Synced", "+12025550106")
+    ws.store.replace_partition(ws.source_id, [synced])
+    ok(await ws.call("set_contact_visibility", source_id=ws.source_id, contact_id=synced.id,
+                     value="share", quick_dial=True, visible_to=ids[1:]))
+    ws.store.replace_partition(ws.source_id, [synced])
+    snapshot = await async_refresh_directory(hass, peers=[])
+    shared = dump_roster_json(PhonebookCoordinator._published_rows(ws.runtime.phonebook, snapshot))
+    assert all(v not in shared for v in [*ids, "Finance", "Personal", "Announcements", "Synced", "Both"])
+    assert "Common" in shared and "Book" in shared
+    assert {item["name"] for item in ok(await search(visitor))["items"]} == {"Common", "Book"}
+    for endpoint, expected in (("desk", {"Both", "Finance", "Synced"}),
+                               ("kitchen", {"Announcements", "Both", "Personal"})):
+        commands = {"type": "voip_stack/phonebook/for_account", "endpoint_id": endpoint}
+        await admin.send_json_auto_id(commands)
+        extra = ok(await admin.receive_json())
+        assert {item["name"] for item in extra["contacts"]} == expected
+        result = ok(await search(admin, endpoint_id=endpoint))
+        assert not any(v in str((extra, result)) for v in ids)
+        assert {item["name"] for item in result["items"]} == expected | {"Common", "Book"}
+        await visitor.send_json_auto_id(commands)
+        failed(await visitor.receive_json(), "unauthorized")
+        failed(await search(visitor, endpoint_id=endpoint), "unauthorized")
+
+    async def authenticate(username, password):
+        return username if username in {"kitchen", "desk"} and password == b"fixture-only-password" else None
+
+    server = LdapDirectoryServer(directory, authenticate,
+        viewer_for=lambda endpoint_id: viewer_id(ws.entry, endpoint_id),
+        esp_reserve_for=lambda principal: 8, contact_book=lambda: directory.contact_book)
+    await server.async_start("127.0.0.1", 0)
+    try:
+        labels = {"Common", "Book", "Personal", "Both", "Synced", "Finance", "Announcements"}
+        for username, managed, expected in (
+            ("kitchen", True, {"Common", "Both", "Announcements"}),
+            ("kitchen", False, {"Common", "Book", "Both", "Personal", "Announcements"}),
+            ("desk", False, {"Common", "Book", "Both", "Synced", "Finance"}),
+        ):
+            rows = await query(server, username, managed=managed)
+            assert {attrs["cn"][0] for _, attrs in rows if "cn" in attrs} & labels == expected
+    finally:
+        await server.async_close()
+
+    link = {"entry_id": ws.entry.entry_id, "subentry_id": second.subentry_id}
+    empty = ok(await ws.call("save", contact={"name": "Office", "account_links": [link]}))["contact"]
+    hass.config_entries.async_remove_subentry(ws.entry, second.subentry_id)
+    prune_directory_accounts(ws.entry)
+    assert ws.store.manual_contact(empty["id"]) is None
+    await ws.store.async_flush()
+    keep = ContactStore(hass, ws.entry.entry_id)
+    await keep.async_load()
+    assert ids[1] not in json.dumps(keep._snapshot())
+    assert keep.manual_contact("both").visible_to == (ids[0],)
+    assert keep.manual_contact("finance").share_override == "hide"
+    assert keep.contacts(ws.source_id)[0].share_override == "hide"
+    hass.config_entries.async_remove_subentry(ws.entry, first.subentry_id)
+    prune_directory_accounts(ws.entry)
+    assert ws.store.destination_visibility(sub.subentry_id) == "hidden"
+    assert ws.store.manual_contact("both").share_override == "hide"
+    assert not any(v in json.dumps(ws.store._snapshot()) for v in ids)

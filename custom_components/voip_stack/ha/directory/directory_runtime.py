@@ -137,6 +137,11 @@ def compose_directory_entries(hass, peers, registered):
             id=group.name, name=group.name, ha_bridge=True, enabled=bool(group.members),
             group=GroupDestination(GroupKind(group.group_type), tuple(group.members), tuple(group.ring_members)),
             metadata={"endpoint_kind": "group", "auto": group.auto})
+    from ..configuration.destination_visibility import destination_owners
+    from ..contacts.panel_directory import destination_owner
+
+    visibility = getattr(getattr(runtime, "contacts", None), "destination_visibility", None)
+    owners = destination_owners(entry) if entry is not None and visibility else {}
     result = []
     for row in entries.values():
         metadata = public_metadata(row.metadata)
@@ -172,8 +177,24 @@ def compose_directory_entries(hass, peers, registered):
                     row.reference.endpoint_id and metadata.get("account_id")):
                 kind = "contact"
             identity = row.reference.endpoint_id or f"contact:{row.id}"
+        # Listing preferences never remove a route from the PBX.
+        viewers = ()
+        if metadata.get("contact_source") and visibility:
+            contact = runtime.contacts.manual_contact(row.id)
+            if contact and contact.share_override == "share" and contact.has_directory_target():
+                viewers = contact.visible_to
+        elif owners and (owner := destination_owner(row, owners)):
+            mode = visibility(owner)
+            metadata["directory_destination"] = True
+            viewers = runtime.contacts.destination_viewers(owner)
+            if mode != "quick":
+                metadata["quick_dial"] = False
+            if mode == "hidden" or viewers:
+                metadata["directory_shared"] = False
         reference = replace(row.reference, endpoint_id=str(identity), endpoint_kind=kind)
-        result.append(replace(row, metadata=metadata, reference=reference,
+        listing = metadata.get("directory_destination") or metadata.get("contact_source")
+        revision = runtime.contacts.revision if visibility and listing else ""
+        result.append(replace(row, metadata=metadata, reference=reference, visible_to=viewers, listing_revision=revision,
             account_username=row.id if kind in {"esphome", "browser", LEGACY_ACCOUNT_CARD_MODE, "sip_account"} else ""))
     return result
 
@@ -200,12 +221,13 @@ async def async_refresh_directory(hass, *, peers=None, registered=None, prepare_
         peers = prepare_peers(peers)
     if registered is None:
         registered = registered_roster_entries(hass)
+    book = directory.contact_book
     entries = compose_directory_entries(hass, peers, registered)
     host = str(runtime.transport_config.get("advertise_host") or "")
     if not host:
         host = next((peer.host for peer in peers if peer.is_ha and peer.host), "") or await async_advertise_host(hass)
     if (runtime_data(hass) is not runtime or runtime.directory is not directory
-            or not directory.owns_refresh(generation)):
+            or not directory.owns_refresh(generation) or book is not directory.contact_book):
         return None
     directory.advertise_host = host
     directory.replace(entries, refresh_generation=generation)

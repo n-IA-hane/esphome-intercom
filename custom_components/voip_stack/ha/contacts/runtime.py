@@ -74,7 +74,7 @@ def in_region(contact: Contact, region: str) -> Contact:
 def build_book(entry, store) -> ContactBook:
     region = store.settings().home_region
     contacts = (in_region(with_contact_photo(store, contact), region) for contact in store.contacts())
-    return ContactBook(contacts, source_policies(entry), region)
+    return ContactBook(contacts, source_policies(entry), region, revision=getattr(store, 'revision', ''))
 
 
 def with_contact_photo(store, contact: Contact) -> Contact:
@@ -110,6 +110,7 @@ def ldap_internal_count(runtime) -> int:
         for row in directory.snapshot()
         if row.enabled
         and (row.metadata or {}).get("directory_shared", True)
+        and row.metadata.get("quick_dial", True)
         and not is_ranked_row(row)
     )
 

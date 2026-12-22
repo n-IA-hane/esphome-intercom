@@ -142,6 +142,7 @@ class LdapDirectoryServer:
                  contact_book: Callable[[], ContactBook | None] | None = None,
                  number_uri: Callable[[str], str] | None = None,
                  esp_reserve_for: Callable[[object], int | None] | None = None,
+                 viewer_for: Callable[[str], str] | None = None,
                  photo_uri: Callable[[str], str] | None = None) -> None:
         self.directory = directory
         self.contact_book = contact_book
@@ -149,6 +150,7 @@ class LdapDirectoryServer:
         # A contact photo's absolute URL, published as a second labeledURI value.
         self.photo_uri = photo_uri
         self.esp_reserve_for = esp_reserve_for
+        self.viewer_for = viewer_for
         self.authenticate = authenticate_callback
         self.authorize = authorize_callback
         self.owner_current = owner_callback
@@ -261,7 +263,7 @@ class LdapDirectoryServer:
         for dn, attributes, _rank in self.ranked_records():
             yield dn, attributes
 
-    def ranked_records(self) -> Iterable[tuple[str, dict[str, tuple[bytes, ...]], int | None]]:
+    def ranked_records(self, viewer="", *, quick_only=False) -> Iterable[tuple[str, dict[str, tuple[bytes, ...]], int | None]]:
         """Every record with its share rank: None for internal rows."""
         self.validate_records()
         base_attributes = {"objectclass": (b"top", b"organizationalUnit")}
@@ -271,12 +273,16 @@ class LdapDirectoryServer:
         yield self.base_dn, base_attributes, None
         for category in _CATEGORIES:
             yield f"ou={category},{self.base_dn}", {"objectclass": (b"top", b"organizationalUnit"), "ou": (category.encode(),)}, None
-        yield from self._directory_records
+        for dn, attributes, rank, viewers, quick in self._directory_records:
+            if (not viewers or viewer in viewers) and (not quick_only or quick):
+                yield dn, attributes, rank
 
     def validate_records(self):
         """Validate one immutable directory generation and notify its HA owner once."""
         generation = self.directory.generation
         key = (generation, self.directory.contact_generation)
+        # A stale snapshot must never refill the cache before a delayed rebuild.
+        current = True
         if self._record_generation == key:
             return self.record_faults
         from ..contacts.runtime import is_ranked_row
@@ -284,7 +290,10 @@ class LdapDirectoryServer:
         book = self.contact_book() if self.contact_book is not None else None
         records, faults = [], {}
         for entry in self.directory.snapshot():
-            if not entry.enabled or not (entry.metadata or {}).get("directory_shared", True):
+            if not self.directory.listing_current(entry):
+                current = False
+                continue
+            if not entry.enabled or (not entry.visible_to and not entry.metadata.get("directory_shared", True)):
                 continue
             try:
                 record = self._record(entry)
@@ -298,11 +307,11 @@ class LdapDirectoryServer:
                 rank = book.share_rank(entry.id) if book is not None else None
                 if rank is None:
                     rank = _UNRANKED
-            records.append((*record, rank))
+            records.append((*record, rank, entry.visible_to, entry.metadata.get("quick_dial", True)))
         if book is not None:
             records.extend(self._remote_records(book))
         self._directory_records = tuple(records)
-        self._record_generation = key
+        self._record_generation = key if current else None
         self.record_faults = faults
         if self.fault_callback is not None:
             self.fault_callback(generation, faults)
@@ -312,7 +321,7 @@ class LdapDirectoryServer:
         """Shared remote contacts, in share order. A bad one is skipped, never a fault."""
         from ..contacts.projection import is_publishable, remote_dial_target, remote_numbers
 
-        for rank, contact in enumerate(book.shared()):
+        for rank, (contact, viewers) in enumerate(book.directory_contacts()):
             if contact.source_id == MANUAL_SOURCE or not is_publishable(contact):
                 continue
             number, sip_uri = remote_dial_target(contact)
@@ -337,7 +346,7 @@ class LdapDirectoryServer:
             except ValueError:
                 _LOGGER.debug("Skipping a contact record over its byte budget")
                 continue
-            yield dn, attributes, rank
+            yield dn, attributes, rank, viewers, contact.quick_dial
 
     def _contact_extras(self, attributes, uri, photo, categories):
         """``labeledURI`` (the dial URI first, then the photo link) and ``businessCategory``.
@@ -701,9 +710,10 @@ class _Connection:
         if paged and len(self._cursors) >= self.server.limits.cursors_per_connection:
             return 51, b""
         base = parse_name_key(request.base_dn)
-        rows = self.server.ranked_records()
+        viewer = self.server.viewer_for(self.endpoint_id) if self.endpoint_id and self.server.viewer_for else ""
         reserve = (self.server.esp_reserve_for(self.principal)
                    if self._esp_view and self.server.esp_reserve_for is not None else None)
+        rows = self.server.ranked_records(viewer, quick_only=reserve is not None)
         # RFC 2696 bounds each page. The client's LDAP sizeLimit applies
         # across the entire search, including entries sent on earlier pages.
         page_limit = self.server.limits.results

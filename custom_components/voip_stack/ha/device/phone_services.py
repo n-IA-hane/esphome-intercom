@@ -153,7 +153,10 @@ class PhoneServices:
                 return
             ir.async_delete_issue(self.hass, DOMAIN, "phone_service_tls")
             try:
+                from ..configuration.destination_visibility import viewer_id
+
                 server = LdapDirectoryServer(self.runtime.directory, self.auth.authenticate,
+                    viewer_for=lambda endpoint_id: viewer_id(self.entry, endpoint_id),
                     base_dn=config["base_dn"], allow_anonymous=config["allow_anonymous"],
                     authorize_callback=self.auth.valid,
                     owner_callback=self._owned,

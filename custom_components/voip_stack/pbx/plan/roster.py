@@ -63,6 +63,9 @@ class RosterEntry:
     sip_address: DirectorySipAddress = field(init=False, repr=False)
 
     application_timeout: float | None = field(default=None, kw_only=True)
+    # Private projection only. Never serialize account IDs into a public roster.
+    visible_to: tuple[str, ...] = field(default=(), kw_only=True, repr=False)
+    listing_revision: str = field(default="", kw_only=True, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "sip_contacts", SipContactCatalog.from_record(
@@ -226,9 +229,10 @@ def parse_roster_json(value: str | bytes | dict[str, object] | list[dict[str, ob
     return out
 
 
-def dump_roster_json(entries: list[RosterEntry]) -> str:
+def dump_roster_json(entries: list[RosterEntry], *, account_directory: str = "") -> str:
     payload = {
         "version": 2,
+        **({"account_directory": account_directory} if account_directory else {}),
         "capabilities": ["extension", "ring_group", "conference_group", "conference_ring"],
         "contacts": [
             {

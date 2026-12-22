@@ -77,10 +77,10 @@ def test_internal_destination_visibility_follows_the_server_in_all_languages():
         previous = "quick"
         for value in ("book", "hidden", "quick"):
             button.click()
-            scope = dialog.get_by_label("Chi può vederlo?")
+            scope = dialog.get_by_label("Chi lo trova in Rubrica?")
             assert scope.locator("option").all_text_contents() == ["Tutti", "Nessuno", "Solo alcuni interni"]
             scope.select_option("hide" if value == "hidden" else "share")
-            quick = dialog.get_by_label("Mostra tra le destinazioni rapide")
+            quick = dialog.get_by_label("Aggiungi anche un tasto rapido")
             if value == "hidden":
                 expect(quick).to_be_disabled()
                 expect(dialog).to_contain_text("digitando il numero o il nome")
@@ -108,7 +108,7 @@ def test_destination_picker_keeps_restrictions_until_explicit_save():
         dialog = page.get_by_role("dialog")
         button = row.locator(".visibility-button")
         button.click()
-        scope = dialog.get_by_label("Chi può vederlo?")
+        scope = dialog.get_by_label("Chi lo trova in Rubrica?")
         scope.select_option("selected")
         add = dialog.get_by_label("Interni", exact=True)
         save = dialog.get_by_role("button", name="Salva")
@@ -121,7 +121,7 @@ def test_destination_picker_keeps_restrictions_until_explicit_save():
         expect(button).to_contain_text("2 interni")
         assert calls(page, "set_destination_visibility")[-1]["visible_to"] == ["one", "two"]
         button.click()
-        expect(dialog.get_by_label("Mostra tra le destinazioni rapide")).to_be_checked()
+        expect(dialog.get_by_label("Aggiungi anche un tasto rapido")).to_be_checked()
         dialog.locator(".extension-chip").first.click()
         dialog.locator(".extension-chip").first.click()
         expect(scope).to_have_value("selected")
@@ -132,7 +132,7 @@ def test_destination_picker_keeps_restrictions_until_explicit_save():
         assert len(calls(page, "set_destination_visibility")) == 1
         button.click()
         dialog.locator(".extension-chip").first.click()
-        dialog.get_by_label("Mostra tra le destinazioni rapide").uncheck()
+        dialog.get_by_label("Aggiungi anche un tasto rapido").uncheck()
         save.click()
         expect(button).to_contain_text("1 interno")
         assert calls(page, "set_destination_visibility")[-1] == {
@@ -195,8 +195,8 @@ def test_file_visibility_is_distinct_from_quick_dial(visibility, quick):
         page.get_by_role("tab", name="Import").click()
         pick_json(page)
         panel = page.get_by_role("tabpanel")
-        visible = panel.get_by_label("Visible in cards and phone directories")
-        pinned = panel.get_by_label("Show in quick dial")
+        visible = panel.get_by_label("List the new contacts in everyone's phonebook")
+        pinned = panel.get_by_label("Also add a quick dial button")
         expect(visible).to_be_checked()
         expect(pinned).not_to_be_checked()
         expect(panel).to_contain_text("Caller identification still works")
@@ -294,7 +294,7 @@ def test_bulk_quick_dial_and_select_ringtone_on_an_existing_contact():
             "button", name="Modifica Pizza"
         ).click()
         dialog = page.get_by_role("dialog")
-        dialog.get_by_label("Mostra tra le destinazioni rapide").uncheck()
+        dialog.get_by_label("Aggiungi anche un tasto rapido").uncheck()
         dialog.get_by_label("Suoneria", exact=True).select_option("ring1")
         dialog.get_by_role("button", name="Salva", exact=True).click()
         expect(dialog).to_have_count(0)
@@ -406,8 +406,8 @@ def test_visibility_is_independent_of_quick_dial_and_account_creation():
         dialog = page.get_by_role("dialog")
         dialog.get_by_label("Nome", exact=True).fill("Alex")
         dialog.get_by_label("Numero", exact=True).fill("020000000")
-        visible = dialog.get_by_label("Chi può vederlo?")
-        quick = dialog.get_by_label("Mostra tra le destinazioni rapide")
+        visible = dialog.get_by_label("Chi lo trova in Rubrica?")
+        quick = dialog.get_by_label("Aggiungi anche un tasto rapido")
         private = dialog.get_by_label("Numero privato", exact=True)
         visible.select_option("hide")
         expect(quick).to_be_disabled()
@@ -465,10 +465,10 @@ def test_contact_visibility_is_independent_of_linked_accounts_and_source_rules(c
         button = page.locator(f'li[data-id="{contact}"] .visibility-button')
         dialog = page.get_by_role("dialog")
         button.click()
-        scope = dialog.get_by_label("Who can see it?")
+        scope = dialog.get_by_label("Who can find this in Phonebook?")
         if source == "manual":
             expect(scope).to_have_value("selected")
-            expect(dialog.get_by_label("Show in quick dial")).to_be_checked()
+            expect(dialog.get_by_label("Also add a quick dial button")).to_be_checked()
             dialog.locator(".extension-chip").click()
         else:
             expect(scope).to_have_value("inherit")
@@ -476,7 +476,7 @@ def test_contact_visibility_is_independent_of_linked_accounts_and_source_rules(c
         add = dialog.get_by_label("Extensions", exact=True)
         expect(add).to_contain_text("Kitchen")
         add.select_option("other")
-        dialog.get_by_label("Show in quick dial").uncheck()
+        dialog.get_by_label("Also add a quick dial button").uncheck()
         assert not calls(page, "set_contact_visibility")
         dialog.get_by_role("button", name="Save").click()
         expect(button).to_contain_text("1 extension")
@@ -508,7 +508,7 @@ def test_manual_contact_editor_preserves_and_validates_the_audience(action):
         personal_phonebook(page)
         dialog = page.get_by_role("dialog")
         save = dialog.get_by_role("button", name="Save", exact=True)
-        scope = dialog.get_by_label("Who can see it?")
+        scope = dialog.get_by_label("Who can find this in Phonebook?")
         if action == "create":
             page.get_by_role("button", name="Add contact", exact=True).click()
             dialog.get_by_label("Name", exact=True).fill("Alex")
@@ -562,7 +562,7 @@ def test_native_extension_selector_uses_the_same_confirmed_audience_as_the_html_
         change([])
         save = dialog.get_by_role("button", name="Save")
         expect(save).to_be_disabled()
-        expect(dialog.get_by_label("Who can see it?")).to_have_value("selected")
+        expect(dialog.get_by_label("Who can find this in Phonebook?")).to_have_value("selected")
         change(["not-an-account"])
         expect(save).to_be_disabled()
         change(["other", "other"])
@@ -571,4 +571,42 @@ def test_native_extension_selector_uses_the_same_confirmed_audience_as_the_html_
         expect(dialog).to_have_count(0)
         command, = calls(page, "set_contact_visibility")
         assert command["visible_to"] == ["other"] and command["previous_visible_to"] == ["old"]
+        browser.close()
+
+
+def test_account_with_no_separate_number_never_looks_like_a_hidden_extension():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.set_viewport_size({"width": 360, "height": 740})
+        page.evaluate("""() => {
+          const base = handlers.sources;
+          handlers.sources = async () => ({...await base(), entry_id: "pbx"});
+          const phone = {subentry_id:"desk", name:"Office", extension:"998", username:"desk",enabled:true};
+          const person = {...fixtures.pizza, id:"office", name:"Office", display_name:"Office",
+            numbers:[], shared:false, accounts:[phone], account_links:[{entry_id:"pbx",subentry_id:"desk"}]};
+          handlers.list = async () => ({total:1,items:[person]});
+          handlers.accounts = async () => ({entry_id:"pbx", accounts:[phone],contact:person});
+        }""")
+        mount(page, "it")
+        row = page.get_by_role("list", name="Interni e servizi").get_by_role("listitem")
+        expect(row).to_contain_text("Interno 998")
+        expect(row).to_contain_text("Account SIP collegato")
+        expect(row).not_to_contain_text("Nascosto")
+        expect(row).not_to_contain_text("Aggiunti o importati")
+        row.get_by_role("button", name="Modifica Office").click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog).to_contain_text("L'interno appartiene all'account SIP")
+        expect(dialog.get_by_label("Chi lo trova in Rubrica?")).to_be_hidden()
+        dialog.get_by_role("button", name="Scollega dalla scheda contatto").click()
+        expect(dialog).to_contain_text("Per salvare una scheda separata")
+        save = dialog.get_by_role("button", name="Salva", exact=True)
+        expect(save).to_be_disabled()
+        dialog.get_by_label("Numero", exact=True).fill("021234567")
+        expect(save).to_be_enabled()
+        save.click()
+        page.wait_for_function("requests.some(r=>r.type.endsWith('/save'))")
+        assert calls(page, "save")[0]["contact"]["account_links"] == []
+        assert not calls(page, "delete")
         browser.close()

@@ -72,6 +72,7 @@ class ContactStore:
         self._partitions: dict[str, dict[str, Contact]] = {}
         self._overrides: dict[str, str] = {}
         self._destination_visibility: dict[str, str] = {}
+        self._destination_viewers: dict[str, tuple[str, ...]] = {}
         self._sync_state: dict[str, dict[str, str]] = {}
         self._settings: dict[str, Any] = {}
         self._people: dict[str, str] = {}
@@ -93,6 +94,7 @@ class ContactStore:
         self._partitions = {}
         self._overrides = {}
         self._destination_visibility = {}
+        self._destination_viewers = {}
         self._sync_state = {}
         self._settings = {}
         self._people = {}
@@ -127,6 +129,13 @@ class ContactStore:
                     key: value for key, value in visibility.items()
                     if isinstance(key, str) and key and key == key.strip() and value in _DESTINATION_OVERRIDES
                 }
+            viewers = data.get("destination_viewers")
+            if isinstance(viewers, Mapping):
+                for key, ids in viewers.items():
+                    if isinstance(ids, list) and ids and all(isinstance(i, str) and i for i in ids):
+                        self._destination_viewers[key] = tuple(ids)
+                    else:
+                        self._destination_visibility[key] = "hidden"
             states = data.get("sync_state")
             if isinstance(states, Mapping):
                 self._sync_state = {
@@ -207,6 +216,8 @@ class ContactStore:
             "partitions": partitions,
             "owners": dict(self._owners),
             "overrides": dict(self._overrides),
+            **({"destination_viewers": {k: list(v) for k, v in self._destination_viewers.items()}}
+               if self._destination_viewers else {}),
             **({"destination_visibility": dict(self._destination_visibility)} if self._destination_visibility else {}),
             "sync_state": {k: dict(v) for k, v in self._sync_state.items()},
             "settings": dict(self._settings),
@@ -241,6 +252,7 @@ class ContactStore:
         self._manual, self._partitions, self._owners = {}, {}, {}
         self._overrides, self._sync_state, self._settings = {}, {}, {}
         self._destination_visibility = {}
+        self._destination_viewers = {}
         self._people, self._fallback_photos = {}, {}
         self._linked = {}
 
@@ -384,7 +396,8 @@ class ContactStore:
     def _with_local_choices(self, source_id: str, rows: tuple[Contact, ...]) -> tuple[Contact, ...]:
         """Sync may change a name or number, never a local presentation choice."""
         current = self._partitions.get(source_id, {})
-        return tuple(replace(row, quick_dial=previous.quick_dial, ringtone_id=previous.ringtone_id)
+        return tuple(replace(row, quick_dial=previous.quick_dial, ringtone_id=previous.ringtone_id,
+                             visible_to=previous.visible_to)
                      if (previous := current.get(row.id)) is not None else replace(row, quick_dial=False)
                      for row in rows)
 
@@ -546,20 +559,93 @@ class ContactStore:
         """Native destinations keep their default quick dial entry until changed."""
         return self._destination_visibility.get(subentry_id, "quick")
 
-    def set_destination_visibility(self, subentry_id: str, visibility: str) -> None:
+    def destination_viewers(self, subentry_id: str) -> tuple[str, ...]:
+        return self._destination_viewers.get(subentry_id, ())
+
+    def set_destination_visibility(self, subentry_id: str, visibility: str,
+                                   visible_to: tuple[str, ...] = ()) -> None:
         """Persist only exceptions, keyed by the native destination's stable owner."""
         self._require_loaded()
         if not isinstance(subentry_id, str) or not subentry_id or subentry_id != subentry_id.strip():
             raise ValueError("Invalid destination subentry ID")
         if visibility != "quick" and visibility not in _DESTINATION_OVERRIDES:
             raise ValueError("Invalid destination visibility")
-        if visibility == self.destination_visibility(subentry_id):
+        if visibility == self.destination_visibility(subentry_id) and visible_to == self.destination_viewers(subentry_id):
             return
+        if visible_to and visibility != "hidden":
+            self._destination_viewers[subentry_id] = visible_to
+        else:
+            self._destination_viewers.pop(subentry_id, None)
         if visibility == "quick":
-            del self._destination_visibility[subentry_id]
+            self._destination_visibility.pop(subentry_id, None)
         else:
             self._destination_visibility[subentry_id] = visibility
         self._changed()
+
+    def set_contact_visibility(self, source: str, identity: str, *, value: ShareOverride,
+                               quick_dial: bool, visible_to: tuple[str, ...]) -> None:
+        """Save quick access and recipients together, with no intermediate public state."""
+        self._require_manual()
+        if value not in _OVERRIDE_VALUES or (visible_to and value != "share"):
+            raise ValueError("Invalid contact visibility")
+        bucket = self._manual if source == MANUAL_SOURCE else self._partitions[source]
+        old = bucket[identity]
+        if source != MANUAL_SOURCE:
+            if value == "inherit":
+                self._overrides.pop(identity, None)
+            else:
+                self._overrides[identity] = value
+        bucket[identity] = replace(old, quick_dial=quick_dial, visible_to=visible_to,
+                                   share_override=value if source == MANUAL_SOURCE else old.share_override)
+        self._changed()
+
+    def prune_directory_accounts(self, valid_account_ids: set[str], valid_destination_ids: set[str]) -> None:
+        """Losing the last viewer must never publish an entry to everyone."""
+        self._require_loaded()
+        changed = False
+        for key in self._destination_viewers.keys() | self._destination_visibility.keys():
+            if key not in valid_destination_ids:
+                self._destination_viewers.pop(key, None)
+                self._destination_visibility.pop(key, None)
+                changed = True
+                continue
+            before = self.destination_viewers(key)
+            keep = tuple(v for v in before if v in valid_account_ids)
+            if keep != before:
+                changed = True
+                if keep:
+                    self._destination_viewers[key] = keep
+                else:
+                    self._destination_viewers.pop(key)
+                    self._destination_visibility[key] = "hidden"
+        for bucket in (self._manual, *self._partitions.values()):
+            for key, old in tuple(bucket.items()):
+                keep = tuple(v for v in old.visible_to if v in valid_account_ids)
+                links = tuple(link for link in old.account_links if link.subentry_id in valid_account_ids)
+                if old.visible_to == keep and old.account_links == links:
+                    continue
+                new = replace(old, visible_to=keep, account_links=links)
+                if old.visible_to and not keep:
+                    if old.source_id == MANUAL_SOURCE:
+                        new = replace(new, share_override="hide")
+                    else:
+                        self._overrides[old.id] = "hide"
+                if old.account_links and not links and not new.has_directory_target():
+                    # Only discard a bare account label. A person's own data,
+                    # including a private mobile, must survive the deletion.
+                    if (bucket is self._manual and not new.numbers and not new.organization
+                            and not new.categories and not new.photo and key not in self._people
+                            and not new.ringtone_id):
+                        del bucket[key]
+                        changed = True
+                        continue
+                    new = replace(new, share_override="hide")
+                bucket[key] = new
+                changed = True
+        if changed:
+            if self.manual_readable:
+                self._linked = self._index_links(self._manual)
+            self._changed()
 
     def set_presentation(self, refs: list[tuple[str, str]], *, quick_dial: bool | None,
                          ringtone_id: str | None) -> None:

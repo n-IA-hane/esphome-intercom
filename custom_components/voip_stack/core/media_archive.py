@@ -1053,7 +1053,7 @@ class MediaArchive:
         for writer in tuple(self._active.values()):
             if writer.disk.entry["mailbox_id"] == mailbox_id and writer.disk.entry["kind"] == "voicemail":
                 await writer.finish()
-        published = set()
+        published: set[str] = set()
         for entry in tuple(self.list(mailbox_id)):
             await self.delete(entry["id"], mailbox_id)
             published.update(segment["file"] for segment in entry["segments"] if "/" in segment["file"])

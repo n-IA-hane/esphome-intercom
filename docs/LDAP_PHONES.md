@@ -128,12 +128,10 @@ prove that an ESP has received a new directory snapshot.
 
 ## Contacts from address books and ESP limits
 
-Contacts synced from an [external address book](CONTACT_SOURCES.md) are
-published only when the book's sharing mode or the contact's own override
-shares them. Manual contacts are shared by default. Contacts that are not
-shared are left out of every search, so a personal address book is not exposed
-to phones. The same shared set feeds the phonebook sensor and the dashboard
-cards.
+Phones see the common list and the extra entries assigned to their
+authenticated SIP account. Choose the [audience](CONTACT_SOURCES.md#give-two-extensions-a-shortcut)
+in Contacts. An anonymous bind can only see the common list. Account-only
+entries stay out of the public phonebook sensor.
 
 A shared synced contact is a record under `ou=contact`:
 
@@ -194,28 +192,20 @@ the photos. Contacts keep working without them.
 
 ### Limits for ESP phones
 
-Managed ESP firmware holds at most 64 total entries. When panel or remote
-contacts are shared, HA provisions the bind DN
-`uid=<username>,ou=espbooks,<directory base>` for managed ESP clients.
-The ordinary `ou=accounts` bind on the same SIP account retains its full
-directory. Both use the same credentials and authorization. The ESP view
-keeps internal entries and estimates room for shared contacts.
+The managed quick list uses `uid=<username>,ou=espbooks,<directory base>`
+when a separate quick list is needed. It has up to 64 slots, including
+static contacts and internal entries. Account-specific contacts appear
+only for the bound account.
 
-```text
-budget = 64 - internal entries - static contact reserve
-```
+Updated ESP displays can open **Phonebook** to query the ordinary
+`ou=accounts` directory with the selected line's credentials. The display
+borrows the existing receive buffer for one page of up to 32 entries.
+Quick dialing is still available after browsing. Phones sharing a device
+use the selected managed line on the same PBX, without merging directories.
 
-Search filters apply first, then the budget trims the shared contacts in
-priority order: manual contacts, then address books in precedence order, then
-by name. The phone's own row is not counted. The reserve defaults to 8 and can
-be 0 to 56, set in the Contacts panel. Account for local contacts and any smaller firmware limit when setting it. If internal entries alone fill the space
-after the reserve, no shared contacts are sent.
-
-A desk phone or other client is not a managed ESP phone and gets the full shared
-set. The result limit of 256 applies to each search, and paged results continue
-past it. The panel warns when more than 256 contacts are shared. For
-the settings and the panel summary, see
-[the ESP contact limit](CONTACT_SOURCES.md#the-esp-contact-limit).
+Desk phones using LDAP simple paged results can browse beyond 256 entries.
+Other clients get up to 256 results per search. A smaller requested total
+limit is respected. See [the ESP contact limit](CONTACT_SOURCES.md#the-esp-contact-limit).
 
 ## Compatibility and troubleshooting
 

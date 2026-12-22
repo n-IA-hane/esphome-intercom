@@ -1,6 +1,9 @@
-"""Paginated read-only directory for phone surfaces. No admin contact data."""
+"""Serve the public phonebook plus a selected account's own entries."""
 
 from __future__ import annotations
+
+from dataclasses import replace
+import json
 
 import voluptuous as vol
 from homeassistant.components import websocket_api
@@ -8,16 +11,24 @@ from homeassistant.components import websocket_api
 from ...pbx.contacts.book import contact_matches, ldap_contact_uid
 from ...pbx.contacts.model import MANUAL_SOURCE
 from ...pbx.contacts.portable import portable_sip_uris
-from ..contacts.projection import is_publishable, remote_dial_target, remote_numbers
+from ...pbx.plan.roster import dump_roster_json, parse_roster_json
+from ..configuration.destination_visibility import viewer_id
+from ..configuration.entry import config_entry
+from ..contacts.projection import is_publishable, remote_dial_target, remote_numbers, remote_roster_entry
 from ..runtime.entity_identity import shared_entity_ids
 from ..runtime.entry import runtime_data
-from .authorization import POLICY_READ, require_websocket_authenticated
+from ..presentation.phonebook_references import visible_references
+from .authorization import POLICY_CONTROL, POLICY_READ, require_user_endpoint_permission, require_websocket_authenticated
 
 
-def directory_page(book, query, offset, limit):
+def directory_page(book, query, offset, limit, viewer="", destinations=()):
+    """Merge visible destinations with contacts before applying the page offset."""
     items = []
     total = 0
-    for contact in book.alphabetical():
+    personal = book.personal(viewer)
+    merge = bool(personal or destinations)
+    people = (*book.alphabetical(), *personal) if personal else book.alphabetical()
+    for contact in people:
         if query and not contact_matches(contact, query):
             continue
         manual = contact.source_id == MANUAL_SOURCE
@@ -28,25 +39,87 @@ def directory_page(book, query, offset, limit):
             uri = next(portable_sip_uris(contact.sip_uris[:1]), "")
         elif uri:
             uri = next(portable_sip_uris([uri]), "")
-        # An extension alone cannot forward a roster entry to its external number.
         extension = contact.extension if manual and (uri or not number) else ""
         if not (number or uri or extension):
             continue
         total += 1
-        if total <= offset or len(items) >= limit:
+        if not merge and (total <= offset or len(items) >= limit):
             continue
         items.append({
-            "id": contact.id if contact.source_id == MANUAL_SOURCE else ldap_contact_uid(contact),
+            "id": contact.id if manual else ldap_contact_uid(contact),
             "name": contact.display_name(), "extension": extension, "number": number, "sip_uri": uri,
             "metadata": {"contact_source": contact.source_id, "quick_dial": contact.quick_dial,
                          "contact_numbers": list(remote_numbers(contact)), "organization": contact.organization,
                          "categories": sorted(contact.categories)},
         })
+    if merge:
+        for row in destinations:
+            if not row.metadata.get("directory_destination"):
+                continue
+            uri = next(portable_sip_uris([row.sip_uri]), "") if row.sip_uri else ""
+            fields = (row.display_name, row.extension, row.number, uri)
+            if query and not any(query.strip().casefold() in f.casefold() for f in fields if f):
+                continue
+            items.append({"id": row.id, "name": row.display_name, "extension": row.extension,
+                          "number": row.number, "sip_uri": uri,
+                          "metadata": {"contact_source": "internal", "quick_dial": row.metadata.get("quick_dial", True)}})
+        items.sort(key=lambda item: (item["name"].casefold(), item["id"]))
+        total = len(items)
+        items = items[offset:offset + limit]
     return {"items": items, "total": total}
+
+
+def _viewer(hass, connection, endpoint_id):
+    entity = shared_entity_ids(hass)["phonebook"]
+    runtime = runtime_data(hass)
+    if not entity or not connection.user.permissions.check_entity(entity, POLICY_READ):
+        return None
+    if not endpoint_id:
+        return ""
+    endpoint = runtime.endpoints.get(endpoint_id) if runtime is not None else None
+    if endpoint is None:
+        return None
+    require_user_endpoint_permission(hass, connection.user, endpoint, POLICY_CONTROL)
+    return viewer_id(config_entry(hass), endpoint.endpoint_id) or None
+
+
+_ENDPOINT = vol.All(str, vol.Length(min=1, max=512))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "voip_stack/phonebook/for_account",
+    vol.Required("endpoint_id"): _ENDPOINT,
+})
+@websocket_api.async_response
+async def websocket_for_account(hass, connection, msg):
+    """Keep local audience identifiers and other accounts off the wire."""
+    require_websocket_authenticated(connection)
+    viewer = _viewer(hass, connection, msg["endpoint_id"])
+    if not viewer:
+        connection.send_error(msg["id"], "unauthorized", "Phonebook access is required")
+        return
+    runtime = runtime_data(hass)
+    directory = runtime.directory
+    if directory is None or directory.closed or directory.contact_book is None:
+        connection.send_error(msg["id"], "not_loaded", "The phonebook is unavailable")
+        return
+    rows = [replace(row, metadata={**row.metadata, "directory_shared": True})
+            for row in directory.listed_destinations(viewer, personal_only=True)]
+    for contact in directory.contact_book.personal(viewer):
+        if contact.source_id != MANUAL_SOURCE and is_publishable(contact):
+            try:
+                rows.extend(parse_roster_json([remote_roster_entry(contact)]))
+            except ValueError:
+                continue
+    if rows:
+        rows = visible_references(rows, directory.snapshot(), directory.contact_book, viewer)
+    connection.send_result(msg["id"], {"contacts": json.loads(dump_roster_json(rows))["contacts"],
+                                       "account_directory": runtime.phonebook.account_directory})
 
 
 @websocket_api.websocket_command({
     vol.Required("type"): "voip_stack/phonebook/search",
+    vol.Optional("endpoint_id"): _ENDPOINT,
     vol.Optional("query", default=""): vol.All(str, vol.Length(max=200)),
     vol.Optional("offset", default=0): vol.All(int, vol.Range(min=0)),
     vol.Optional("limit", default=50): vol.All(int, vol.Range(min=1, max=50)),
@@ -54,20 +127,25 @@ def directory_page(book, query, offset, limit):
 @websocket_api.async_response
 async def websocket_search(hass, connection, msg):
     require_websocket_authenticated(connection)
+    viewer = _viewer(hass, connection, msg.get("endpoint_id"))
     entity = shared_entity_ids(hass)["phonebook"]
     runtime = runtime_data(hass)
     directory = getattr(runtime, "directory", None)
-    if not entity or not connection.user.permissions.check_entity(entity, POLICY_READ):
+    if viewer is None:
         connection.send_error(msg["id"], "unauthorized", "Phonebook access is required")
         return
     book = getattr(directory, "contact_book", None)
     if book is None or directory.closed:
         connection.send_error(msg["id"], "not_loaded", "The phonebook is unavailable")
         return
-    result = await hass.async_add_executor_job(directory_page, book, msg["query"], msg["offset"], msg["limit"])
+    generation = directory.generation
+    additions = directory.listed_destinations(viewer)
+    result = await hass.async_add_executor_job(directory_page, book, msg["query"], msg["offset"], msg["limit"],
+                                               viewer, additions)
     if (runtime_data(hass) is not runtime or runtime.directory is not directory or directory.closed
-            or book is not directory.contact_book or entity != shared_entity_ids(hass)["phonebook"]
-            or not connection.user.permissions.check_entity(entity, POLICY_READ)):
+            or generation != directory.generation or book is not directory.contact_book
+            or entity != shared_entity_ids(hass)["phonebook"]
+            or viewer != _viewer(hass, connection, msg.get("endpoint_id"))):
         connection.send_error(msg["id"], "phonebook_changed", "Reload the phonebook")
         return
     connection.send_result(msg["id"], result)

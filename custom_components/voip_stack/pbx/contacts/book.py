@@ -54,7 +54,9 @@ class ContactBook:
         contacts: Iterable[Contact],
         policies: Mapping[str, SourcePolicy],
         region: str,
+        *, revision: str = "",
     ) -> None:
+        self.revision = revision
         self._region = region
         self.generation = 0
         effective: dict[str, SourcePolicy] = {
@@ -86,6 +88,8 @@ class ContactBook:
         visible = [c for c in kept if self.is_shared(c)]
         # A local file is editable by the administrator. To directory consumers
         # it is a lookup source like CardDAV, never a set of PBX aliases.
+        self._personal = tuple(c for c in kept if c.visible_to and c.share_override == "share"
+                               and c.has_directory_target())
         self._shared: tuple[Contact, ...] = tuple(self._published(c) for c in visible)
         self._alphabetical = tuple(sorted(self._shared, key=lambda c: (c.display_name().casefold(), c.id)))
         self._rank = {(c.source_id, c.id): i for i, c in enumerate(self._shared)}
@@ -108,7 +112,23 @@ class ContactBook:
     def all(self) -> tuple[Contact, ...]:
         return self._all
 
+    def directory_contacts(self) -> Iterable[tuple[Contact, tuple[str, ...]]]:
+        """Yield the directory's public fields with separate private account restrictions."""
+        for contact in self._all:
+            if self.is_shared(contact) or (contact.visible_to and contact.share_override == "share"
+                                           and contact.has_directory_target()):
+                yield self._published(contact), contact.visible_to
+
+    def personal(self, viewer: str) -> tuple[Contact, ...]:
+        """Additional publishable rows for one account, in source priority order."""
+        return tuple(self._published(c) for c in self._personal if viewer in c.visible_to) if viewer else ()
+
+    def has_personal_contacts(self) -> bool:
+        return bool(self._personal)
+
     def is_shared(self, contact: Contact) -> bool:
+        if contact.visible_to:
+            return False
         if (contact.account_links or any(n.private for n in contact.numbers)) and not contact.has_directory_target():
             return False
         if contact.share_override == "share":

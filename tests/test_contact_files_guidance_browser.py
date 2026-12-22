@@ -59,8 +59,8 @@ def test_first_import_in_italian_explains_a_large_phonebook_without_adding_short
     panel.get_by_role("heading", name="Anteprima", exact=True).wait_for()
     assert "Nuovi 900" in panel.inner_text()
     assert panel.locator("tbody tr").count() == 200
-    quick = panel.get_by_label("Mostra tra le destinazioni rapide")
-    visible = panel.get_by_label("Visibili nelle card e nelle rubriche dei telefoni")
+    quick = panel.get_by_label("Aggiungi anche un tasto rapido")
+    visible = panel.get_by_label("Mostra i nuovi contatti nella rubrica di tutti")
     assert visible.is_checked() and not quick.is_checked()
     assert "cercare i contatti in Rubrica" in panel.inner_text()
     quick.check()
