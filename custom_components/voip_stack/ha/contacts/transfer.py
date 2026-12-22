@@ -23,6 +23,9 @@ from .panel_directory import DIRECTORY_SOURCE, PanelRow
 FORMAT = "voip_stack.contacts"
 VERSION = 1
 
+# File categories belong to the directory format, independent of how a call is delivered.
+_EXPORT_SCOPES = {"address_book": "contacts", "sip_account": "accounts"}
+
 # Separate allowlists for editable records and references. In particular, never
 # serialize a config subentry, a device binding, a photo capability or a DAV UID.
 _TEXT = vol.All(str, vol.Length(max=2048))
@@ -52,6 +55,11 @@ _DOCUMENT = vol.Schema(
     {"format": FORMAT, "version": VERSION, "contacts": [_MANUAL], "references": [_REFERENCE]},
     required=True, extra=vol.PREVENT_EXTRA,
 )
+
+
+def export_scope(kind: str) -> str:
+    """Classify panel rows and imported references with the same file vocabulary."""
+    return _EXPORT_SCOPES.get(kind, "services")
 
 
 def _settings(row: PanelRow, data: Mapping, selected: set[str]) -> dict[str, Any]:
@@ -132,7 +140,7 @@ def export_file(rows: list[PanelRow], fmt: str, subentries: Mapping,
 def extension_suggestions(rows: list[PanelRow]) -> list[dict]:
     """Only explicit migration files can suggest a number, never a local account ID."""
     extensions = {r.subentry_id: r.contact.extension for r in rows
-                  if r.kind == "sip_account" and r.contact.extension and r.subentry_id}
+                  if export_scope(r.kind) == "accounts" and r.contact.extension and r.subentry_id}
     return [
         {"contact": c.id if c.has_directory_target() else "", "name": c.name,
          "extension": extensions[link.subentry_id]}
@@ -164,7 +172,7 @@ def read_file(content: str) -> tuple[list[Contact], list[dict], list[dict]]:
     if len({c.id.casefold() for c in contacts}) != len(contacts) or len({_key(r) for r in references}) != len(references):
         raise ValueError("Duplicate record")
     names = {c.id: c.name for c in contacts}
-    numbers = {r["extension"] for r in references if r["kind"] == "sip_account"}
+    numbers = {r["extension"] for r in references if export_scope(r["kind"]) == "accounts"}
     for hint in suggestions:
         if hint["extension"] not in numbers or (hint["contact"] and names.get(hint["contact"]) != hint["name"]):
             raise ValueError("Invalid extension suggestion")

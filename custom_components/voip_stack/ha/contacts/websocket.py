@@ -49,7 +49,9 @@ from ...pbx.contacts.vcard import ParsedCard, cards_to_contacts, parse_contacts_
 from .panel_directory import DIRECTORY_SOURCE, PanelRow as _Row, internal_rows
 from .photo_http import photo_path
 from .projection import is_publishable, valid_sip_uri
-from .transfer import export_file, extension_suggestions, read_file, review_portable, review_references
+from .transfer import (
+    export_file, export_scope, extension_suggestions, read_file, review_portable, review_references,
+)
 from .runtime import (
     ADDRESS_BOOK_SUBENTRY,
     build_book,
@@ -630,11 +632,8 @@ async def websocket_accounts(hass, connection, msg, entry, runtime):
 async def websocket_export(hass, connection, msg, entry, runtime):
     """Export a coherent admin-only snapshot, including matches beyond the current page."""
     filtered = _filtered_rows(hass, entry, runtime, msg)
-    def scope(row):
-        if row.kind == "address_book":
-            return "contacts"
-        return "accounts" if row.kind == "sip_account" else "services"
-    selected = [r for r in filtered if (r.shared or msg["include_private"]) and msg["scope"] in ("all", scope(r))]
+    selected = [r for r in filtered if (r.shared or msg["include_private"])
+                and msg["scope"] in ("all", export_scope(r.kind))]
     suggestions = (extension_suggestions(selected) if msg["migration"] and msg["format"] == "json" else None)
     rows = [row for row in selected if row.contact.source_id != MANUAL_SOURCE or row.contact.has_directory_target()]
     if len(rows) > MAX_BATCH:
