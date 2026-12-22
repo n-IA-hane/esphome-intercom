@@ -37,7 +37,9 @@ def incoming_presentation(hass, invite, source_endpoint_id, decision, queue_offe
 
     contact = None
     trunk = {}
-    if invite.received_via_trunk:
+    # A retained media source can carry caller details without SIP ingress.
+    # Only an explicitly admitted trunk supplies a provider identity.
+    if getattr(invite, "received_via_trunk", False):
         # The admitted URI already respects Privacy. A raw provider header
         # can contain a withheld number or a different person's display name.
         directory = runtime.directory
