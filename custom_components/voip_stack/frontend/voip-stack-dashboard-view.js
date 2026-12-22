@@ -230,6 +230,20 @@ export function buildDashboardSkeleton(shadow, t, callbacks) {
     messages.push([descriptionNode, description], [empty, key === "internals" ? "No extensions available." : "No saved contacts."]);
     section.append(sectionHeader, grid, empty); scroller.append(section); sections[key] = { section, heading: headingNode, grid, empty, label: heading };
   }
+  const phonebook = {root:dashboardElement("article", "tile contact directory-tile"),
+    main:dashboardElement("button", "tile-main"), name:dashboardElement("span", "tile-name"),
+    extension:dashboardElement("span", "tile-extension")};
+  phonebook.root.setAttribute("role", "listitem");
+  phonebook.main.type = "button";
+  phonebook.main.setAttribute("aria-haspopup", "dialog");
+  const bookHead = dashboardElement("span", "tile-head");
+  const bookIcon = dashboardElement("span", "tile-icon");
+  bookIcon.append(dashboardIcon("mdi:book-search-outline"));
+  const bookCopy = dashboardElement("span", "tile-name-copy");
+  bookCopy.append(phonebook.name, phonebook.extension);
+  bookHead.append(bookIcon, bookCopy);
+  phonebook.main.append(bookHead);
+  phonebook.root.append(phonebook.main);
   const dialog = dashboardElement("dialog", "details-dialog");
   const detailsHeading = dashboardElement("div", "details-heading"); const detailsTitle = dashboardElement("h3", "details-title");
   detailsTitle.id = "dashboard-details-title"; dialog.setAttribute("aria-labelledby", detailsTitle.id);
@@ -254,7 +268,7 @@ export function buildDashboardSkeleton(shadow, t, callbacks) {
   };
   localize();
   card.append(header, notice, scroller, phoneHost, dialog); shadow.append(style, card);
-  return { card, localize, title, ownerName, ownerIcon, ownerCall, callIcon, callLabel, callPeer, callNumber, answer, answerVideo, decline, hangup, moreCalls, options, keypad, voicemail, voicemailCount, phoneHost, notice, scroller, sections, dialog, detailsTitle, detailsSummary, detailsRows };
+  return { card, localize, title, ownerName, ownerIcon, ownerCall, callIcon, callLabel, callPeer, callNumber, answer, answerVideo, decline, hangup, moreCalls, options, keypad, voicemail, voicemailCount, phoneHost, notice, scroller, sections, phonebook, dialog, detailsTitle, detailsSummary, detailsRows };
 }
 
 export function buildDashboardTile(key, callbacks) {

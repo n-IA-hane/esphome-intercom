@@ -134,7 +134,10 @@ want to use. Here the card belongs to **Office (102)**.
 
 In **VoIP Dashboard**, set **Calling phone** first. The extension tiles show
 who is available, offline or already talking. Selecting a different calling
-phone changes where the next call starts.
+phone changes where the next call starts. Open **Phonebook** to
+[search shared contacts or choose a second number](DIALING_CONTACTS.md).
+Selecting a number here starts the call. On the SIP account card, choose
+**Phonebook…** in the destination menu and press **Call** to confirm.
 
 <img src="images/phone-cards/dashboard-extensions.png" width="360" alt="Office (102) as the calling phone with Kitchen (101) available">
 
@@ -462,8 +465,8 @@ contact, open **Contacts** in the sidebar. Choose **Add contact** or
 [link SIP accounts to one contact](CONTACT_SOURCES.md#link-sip-accounts-to-one-contact)
 for forwarding, ringing time and account settings.
 
-Choose **Add contact** in VoIP Stack settings. The type determines what
-happens when someone dials the name.
+Choose **Add call destination** in VoIP Stack settings to give a number or
+service a name you can dial. The type determines what happens when you call.
 
 | Choose | Example | What happens |
 | --- | --- | --- |
@@ -486,7 +489,7 @@ an internal phone or the VoIP Stack card. The speaker plays your voice in
 the room. The announcement is one-way. You cannot hear the room through
 the speaker's microphone. Hang up to finish.
 
-In **Settings > Devices & services > VoIP Stack**, choose **Add contact > Media**.
+In **Settings > Devices & services > VoIP Stack**, choose **Add call destination > Media**.
 Enter **Kitchen speaker** under **Name** and select your **Media player**.
 For keypad dialing, enter an unused number such as **613** under
 **Optional extension**. Select **Submit**. You can now choose the speaker
@@ -772,6 +775,9 @@ on this browser, including its dashboard and popup.
 For a custom ringtone, put a browser-compatible audio clip in Home Assistant
 Media (up to 30 seconds and 1 MiB). Pick it under **Ringtone sound**.
 The sound repeats until ringing stops. Choose **Built-in ringtone** to reset it.
+
+To recognize a caller or tell which team is ringing, set up
+[distinctive ringing and caller labels](DISTINCTIVE_RINGING.md).
 
 Use **Auto Answer** only where an incoming call may open the room microphone
 without someone pressing Answer. Grant microphone permission when prompted.

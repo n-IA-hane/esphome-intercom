@@ -76,6 +76,7 @@ export function dashboardSections(phones, roster, ownerId) {
   const deviceIds = new Set(internals.flatMap((phone) => [phone.device_id, phone.account_device_id, phone.hardware_device_id]).filter(Boolean));
   const contacts = roster.filter((entry) => {
     const meta = entry.metadata || {};
+    if (meta.quick_dial === false) return false;
     const endpointId = meta.endpoint_id || entry.endpoint_id;
     const deviceId = meta.device_id || entry.device_id;
     if (endpointIds.has(endpointId) || deviceIds.has(deviceId) ||
@@ -184,7 +185,7 @@ export function phonePresentation(phone, { contactTile = false } = {}) {
   else if (state === "unknown") label = unknownLabel;
   return {
     visual, state, label, summaryLabel: label || unknownLabel, primary, calls,
-    peer: String(primary?.peer_name || ""),
+    peer: String(primary?.incoming_display_name || primary?.peer_name || ""),
     held: calls.filter((call) => call.held),
     incoming: calls.filter((call) => call.pickup_available || phoneCallPresentation(call).incoming),
     // Transfer intent must be explicit; two calls alone do not imply it.

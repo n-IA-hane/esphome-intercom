@@ -12,9 +12,10 @@ For behavior-level routing examples, see
 
 ## If you only want to edit contacts
 
-Use the **Contacts** panel in the sidebar, or the integration's **Add contact**
-flow, first. This page is the wire-format reference for custom firmware and
-integrations, not a request to replace your whole roster JSON by hand. See
+Use the **Contacts** panel in the sidebar for people and address books.
+Choose **Add call destination** in VoIP Stack settings for a number, SIP address,
+automation or media player. This page describes the wire format for custom
+firmware and integrations. See
 [basic concepts](CONCEPTS.md) for the difference between a phone, contact,
 extension and external number, and [contact sources](CONTACT_SOURCES.md) for
 address books, import and sharing.
@@ -186,6 +187,11 @@ The sensor and the LDAP directory publish only the **shared set** of contacts
 (see [contact store and sharing](#contact-store-and-sharing)). A contact that is
 not shared never appears in `roster_json`, `phonebook` or the count, because any
 Home Assistant user can read sensor state.
+
+A shared address book entry with `metadata.quick_dial` set to `false` stays in
+the [searchable phonebook](DIALING_CONTACTS.md). It has no separate Dashboard
+tile or shortcut in the destination menu. A missing flag preserves the
+existing shortcut. This setting does not affect the LDAP directory.
 
 The sensor keeps its existing entity ID, unique ID, count state and `roster_json`
 attribute. Its diagnostic `phonebook` attribute uses six fields per entry:

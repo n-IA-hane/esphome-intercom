@@ -7,6 +7,7 @@
 const VERSION = (() => { try { return new URL(import.meta.url).searchParams.get("v") || "dev"; } catch (_) { return "dev"; } })();
 const { voipStackEngine } = await import(`./voip-stack-engine.js?v=${encodeURIComponent(VERSION)}`);
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VERSION)}`);
+const { openPhonebook, stillListed } = await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(VERSION)}`);
 const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIComponent(VERSION)}`);
 const { phoneCallPresentation, publicDialTarget } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
 const { renderMailboxIndicator } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VERSION)}`);
@@ -152,6 +153,7 @@ class VoipStackDashboardCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._picker?.close();
     this._epoch++;
     this._pending = "";
     this._connection?.removeEventListener?.("ready", this._connectionReady);
@@ -201,7 +203,11 @@ class VoipStackDashboardCard extends HTMLElement {
   _readRoster() {
     const raw = this._hass?.states?.[this._entityIds.phonebook]?.attributes?.roster_json;
     if (raw === this._rosterRaw) return;
-    this._rosterRaw = raw; this._roster = parseDashboardRoster(raw);
+    this._rosterRaw = raw;
+    const rows = parseDashboardRoster(raw);
+    this._directory = rows.filter(row => row.metadata?.contact_source);
+    this._roster = rows.filter(row => row.metadata?.quick_dial !== false);
+    this._renderKey = "";
   }
 
   _owner() { return ownerDeviceInfo(this._devices, this._store.phones, this._config.device_id); }
@@ -262,11 +268,12 @@ class VoipStackDashboardCard extends HTMLElement {
       this._ensurePhoneView();
       this._measure();
     }
-    const key = JSON.stringify([this._epoch, this._store.revision, this._store.ready, this._store.error, this._rosterRaw,
+    const key = JSON.stringify([this._epoch, this._store.revision, this._store.ready, this._store.error,
       this._devicesRevision, this._config, this._ownerSnapshot, this._pending, this._error,
       voipStackEngine.active, voipStackEngine.callId, voipStackEngine.endpointId]);
     if (key === this._renderKey) return;
     this._renderKey = key;
+    this._picker?.check();
     const e = this._els; const owner = this._owner();
     const customTitle = this._config.title?.trim();
     e.title.textContent = customTitle || owner?.name || "";
@@ -287,8 +294,20 @@ class VoipStackDashboardCard extends HTMLElement {
     const retained = new Set();
     for (const sectionName of ["internals", "contacts"]) {
       const values = sections[sectionName]; const section = e.sections[sectionName];
-      section.heading.textContent = `${this._t(section.label)} (${values.length})`; section.empty.hidden = !!values.length;
+      const directory = sectionName === "contacts" && !!this._directory?.length;
+      section.heading.textContent = `${this._t(section.label)} (${values.length + Number(directory)})`;
+      section.empty.hidden = !!values.length || directory;
       let previous = null;
+      if (directory) {
+        const tile = e.phonebook;
+        if (!tile.root.parentNode) section.grid.prepend(tile.root);
+        tile.name.textContent = this._t("Phonebook");
+        tile.extension.textContent = `${this._t("Search contacts")} · ${this._directory.length}`;
+        tile.main.disabled = !this._canOpenPhonebook(owner);
+        tile.main.onclick = () => this._openPhonebook();
+        this._bindCommand(tile.main, "phonebook", owner);
+        previous = tile.root;
+      } else if (sectionName === "contacts") e.phonebook.root.remove();
       for (const value of values) {
         const tileKey = value.tile_key; retained.add(tileKey); this._tileData.set(tileKey, value);
         let tile = this._tiles.get(tileKey);
@@ -386,10 +405,12 @@ class VoipStackDashboardCard extends HTMLElement {
     e.ownerCall.className = `owner-call ${incoming ? "ringing" : "busy"}`;
     e.callIcon.setAttribute("icon", incoming ? "mdi:phone-incoming" : call.held ? "mdi:phone-paused" : "mdi:phone-in-talk");
     e.callLabel.textContent = this._t(incoming ? "Incoming call" : call.held ? "On hold" : value.label);
-    e.callPeer.textContent = call.peer_name || owner.name || "";
+    e.callPeer.textContent = (incoming && (call.incoming_display_name || snapshot.incoming_display_name)) ||
+      call.peer_name || owner.name || "";
     const peer = this._store.phones.get(call.peer_endpoint_id);
     const caller = snapshot.caller || "";
-    e.callNumber.textContent = peer?.extension || (/^[+\d*# ()-]+$/.test(caller) ? caller : "");
+    e.callNumber.textContent = (incoming && (call.caller_number || snapshot.caller_number)) ||
+      peer?.extension || (/^[+\d*# ()-]+$/.test(caller) ? caller : "");
     e.callNumber.hidden = !e.callNumber.textContent;
     const offeredVideo = !!owner?.browser_client && !!snapshot.video_offered;
     e.answerVideo.hidden = !incoming || !offeredVideo;
@@ -450,6 +471,28 @@ class VoipStackDashboardCard extends HTMLElement {
 
   _ownerTileKey() { const owner = this._owner(); return owner ? `endpoint:${owner.endpoint_id}` : ""; }
 
+  _canOpenPhonebook(owner) {
+    return this.isConnected && this._directory?.length && this._store.ready && !this._pending &&
+      owner?.device_id && owner.state === "idle" && !["offline", "unavailable"].includes(owner.availability);
+  }
+
+  _openPhonebook() {
+    const owner = this._owner();
+    if (!this._canOpenPhonebook(owner)) return;
+    const epoch = this._epoch;
+    const current = () => {
+      const active = this._owner();
+      return this._epoch === epoch && this._canOpenPhonebook(active) &&
+        active.device_id === owner.device_id && active.endpoint_id === owner.endpoint_id;
+    };
+    this._picker?.close();
+    this._picker = openPhonebook({root:this.shadowRoot, hass:this._hass, t:text => this._t(text),
+      release:picker => { if (this._picker === picker) this._picker = null; },
+      direct:true, rows:() => this._directory, current, choose:target => this._runAction("call", target, null,
+        () => this._epoch !== epoch || this._owner()?.endpoint_id !== owner.endpoint_id ||
+          !stillListed(this._directory, target))});
+  }
+
   _selectTile(key) {
     const phone = this._tileData.get(key);
     if (dashboardCanCall(this._owner(), phone, this._store.ready && !this._pending)) this._runAction("call", phone);
@@ -482,7 +525,7 @@ class VoipStackDashboardCard extends HTMLElement {
       peer_name: call.peer_name, direction: call.direction };
   }
 
-  async _runAction(action, target, call = null) {
+  async _runAction(action, target, call = null, cancelled = null) {
     const interrupted = this._pending;
     if (interrupted && !(action === "hangup" && interrupted.action === "call" && interrupted.callId === call?.id)) return;
     const owner = this._owner();
@@ -497,7 +540,7 @@ class VoipStackDashboardCard extends HTMLElement {
     try {
       this._phoneView?.focusPhoneView?.();
       if (action === "call") await voipStackEngine.dashboardStartCall(owner, target, {
-        shouldAbort: () => operation.cancelled === true,
+        shouldAbort: () => operation.cancelled === true || cancelled?.() === true,
       });
       else if (action === "pickup") await voipStackEngine.dashboardPickup(owner, target, call);
       else if (action === "answer" || action === "answer_video") {
@@ -545,7 +588,7 @@ class VoipStackDashboardCard extends HTMLElement {
       return;
     }
     for (const call of calls) {
-      const row = dashboardElement("div", "details-row"); row.append(dashboardElement("div", "details-peer", call.peer_name || ""));
+      const row = dashboardElement("div", "details-row"); row.append(dashboardElement("div", "details-peer", call.incoming_display_name || call.peer_name || ""));
       row.append(dashboardElement("div", "details-state", this._t(call.held ? "On hold" : call.state === "confirmed" ? "Connected" : call.direction === "incoming" && call.state === "early" ? "Incoming call" : "Calling")));
       const actions = dashboardElement("div", "details-actions");
       const addAction = (label, icon, action) => {

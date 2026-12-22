@@ -12,6 +12,9 @@ const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIC
 const { publicDisplayName, publicDisplayAddress } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { installWheelScrollHandoff } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
+const { localPhonebookPage, contactNumbers, telephoneAddress, phonebookControls, phonebookStyles, openPhonebook, stillListed } =
+  await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
+export { openPhonebook, stillListed };
 
 class VoipPhonebookView extends HTMLElement {
   constructor() {
@@ -54,6 +57,7 @@ class VoipPhonebookView extends HTMLElement {
 
   setConfig(config) {
     VoipPhonebookView._assertConfig(config);
+    if (this._config.entity !== config.entity) this._page = null;
     this._config = { ...config };
     this._lastRoster = null;
     this._render();
@@ -114,21 +118,19 @@ class VoipPhonebookView extends HTMLElement {
       extension.append(arrow, label, value);
       details.appendChild(extension);
     }
-    if (contact.number) {
+    for (const raw of contactNumbers(contact)) {
       const number = document.createElement("div");
       const arrow = document.createElement("span");
       arrow.className = "arrow";
       arrow.textContent = "↳";
       const label = document.createElement("span");
       label.textContent = voipStackTranslate(this._hass, "Number:");
-      const raw = String(contact.number);
       // A SIP address in an imported number field is not a telephone number.
-      const digits = /^\s*sips?:/i.test(raw) || raw.includes("@") ? "" : raw.replace(/[^\d*#]/g, "");
+      const digits = telephoneAddress(raw);
       const link = document.createElement(digits ? "a" : "span");
       if (digits) {
         // A literal # starts a URI fragment and would truncate the dial string.
-        const prefix = /^[\s(]*\+/.test(raw) ? "+" : "";
-        link.href = `tel:${prefix}${digits.replaceAll("#", "%23")}`;
+        link.href = `tel:${digits.replaceAll("#", "%23")}`;
         link.contactId = contact.id || this._name(contact);
       }
       link.textContent = publicDisplayAddress(raw);
@@ -146,8 +148,12 @@ class VoipPhonebookView extends HTMLElement {
     this._lastRoster = raw;
     const contacts = this._contacts(raw);
     // Registration updates can change metadata without changing a single row.
-    const visible = JSON.stringify([this._hass?.language, this._config,
-      contacts.map(c => [c.id, this._name(c), c.extension, c.number])]);
+    // Older roster-only sensors keep their existing continuous list. A
+    // configured sensor is always searched locally, never through the PBX.
+    const browse = this._config.entity || contacts.some(c => c.metadata?.contact_source);
+    const visible = JSON.stringify([this._hass?.language, this._config, browse,
+      contacts.map(c => [c.id, this._name(c), c.extension, contactNumbers(c), c.metadata?.organization,
+        c.metadata?.categories, c.sip_uri])]);
     if (visible === this._lastVisible) return;
     this._lastVisible = visible;
 
@@ -158,6 +164,7 @@ class VoipPhonebookView extends HTMLElement {
 
     const style = document.createElement("style");
     style.textContent = `
+      ${phonebookStyles}
       :host { display: block; height: 100%; min-height: 0; }
       ha-card {
         box-sizing: border-box;
@@ -184,6 +191,11 @@ class VoipPhonebookView extends HTMLElement {
         -webkit-line-clamp: 2;
       }
       .header[hidden] { display: none; }
+      .directory-search { width:calc(100% - 24px); margin:6px 12px; }
+      .directory-pager { margin-inline:10px; }
+      ha-card.short .directory-search { padding:5px 8px; margin-block:2px; }
+      ha-card.short .directory-pager { padding-block:0; }
+      ha-card.narrow .directory-count { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       .list {
         flex: 1 1 auto;
         min-height: 0;
@@ -246,18 +258,37 @@ class VoipPhonebookView extends HTMLElement {
     list.setAttribute("role", "list");
     list.setAttribute("aria-label", configuredTitle || voipStackTranslate(this._hass, "VoIP phonebook"));
     list.tabIndex = 0;
-    if (!contacts.length) {
-      const empty = document.createElement("div");
-      empty.className = "empty";
-      empty.textContent = this._config.empty_text || voipStackTranslate(this._hass, "No contacts available.");
-      list.appendChild(empty);
-    } else {
-      contacts.forEach((contact) => this._appendContact(list, contact));
-    }
-    card.appendChild(list);
+    const t = text => voipStackTranslate(this._hass, text);
+    const show = (query, offset) => {
+      const page = controls ? localPhonebookPage(contacts, query, offset) : {items:contacts};
+      list.replaceChildren();
+      if (!page.items.length) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = query ? t("No matching contacts.") : this._config.empty_text || t("No contacts available.");
+        list.appendChild(empty);
+      } else {
+        page.items.forEach(contact => this._appendContact(list, contact));
+      }
+      if (controls) {
+        this._page = {query, offset:page.offset};
+        controls.update(page.offset, page.total);
+      }
+      list.scrollTop = 0;
+    };
+    const controls = browse && contacts.length ? phonebookControls(t, show) : null;
+    if (controls) {
+      controls.search.placeholder = t("Search contacts");
+      controls.search.value = this._page?.query || "";
+      card.append(controls.search, list, controls.pager);
+    } else card.appendChild(list);
+    show(controls?.search.value || "", this._page?.offset || 0);
     this.shadowRoot.append(style, card);
     this._observe();
-    if (focused) {
+    if (controls && focused?.classList.contains("directory-search")) {
+      controls.search.focus({preventScroll:true});
+      controls.search.setSelectionRange(focused.selectionStart, focused.selectionEnd);
+    } else if (focused) {
       const sameNumber = focused.href && [...list.querySelectorAll("a")].find(link =>
         link.contactId === focused.contactId && link.href === focused.href);
       (sameNumber || list).focus({ preventScroll: true });

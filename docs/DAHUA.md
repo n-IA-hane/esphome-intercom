@@ -28,9 +28,9 @@ outgoing PCMU. The comparison procedure below isolates the audio offer.
 Keep the VTO's built-in SIP server configuration when it is needed for VTH or
 DMSS. A contact profile does not change those device settings.
 
-1. In **Settings > Devices & services > VoIP Stack**, choose **Add contact**,
-   then an ordinary **Contact**, not an Automation contact.
-2. Enter a unique name and the device's complete **SIP URI**. Include its real
+1. In **Settings > Devices & services > VoIP Stack**, choose **Add call destination**,
+   then **Number or SIP address**.
+2. Enter a unique name and the device's complete **SIP address**. Include its real
    extension, host, port and transport.
 3. Open the closed **Compatibility** section and select **SIP compatibility
    profile: Dahua**.

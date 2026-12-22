@@ -73,7 +73,7 @@ alone does not take ownership or disable the phone's normal fallback.
 | Ordinary contact | A saved destination, such as an external number or SIP address | Mobile number, reception desk |
 | Automation contact | A named service whose call is handled by an HA automation | Welcome, Opening hours, Visitor menu |
 
-Use **Add SIP account** for a phone identity. Use **Add contact > Automation**
+Use **Add SIP account** for a phone identity. Use **Add call destination > Automation**
 for a greeting or menu. An Automation contact has its own HA device and Call
 event entity and appears in the central phonebook as a callable service. It
 supplies no physical microphone or speaker.
@@ -93,7 +93,7 @@ all the call triggers together:
 
 ![VoIP call triggers in the Home Assistant trigger picker](images/automation-trigger-picker.png)
 
-1. Open **Settings > Devices & services > VoIP Stack**. Choose **Add contact**,
+1. Open **Settings > Devices & services > VoIP Stack**. Choose **Add call destination**,
    select **Automation**, and name it `Welcome`.
 2. Leave **Extension** empty if you only want to call it by name. Leave the
    contact's other options at their defaults for this first example.
@@ -1487,7 +1487,7 @@ normal no-answer forward.
 ## Automation contacts
 
 An automation contact is a named telephone service, not a physical phone.
-In the integration, choose **Add contact**, select **Automation**, enter its
+In the integration, choose **Add call destination**, select **Automation**, enter its
 name and optionally a numeric extension. Leave the extension empty to dial
 by its phonebook name. It has a native HA **Automation contact** service device
 and call event entity, so an incoming trunk destination can select it directly.
@@ -1670,7 +1670,7 @@ There is no trunk-wide digit collector to enable.
 
 Before adding the automation:
 
-1. In VoIP Stack, choose **Add contact**, select **Automation**, and name it
+1. In VoIP Stack, choose **Add call destination**, select **Automation**, and name it
    `Welcome`. An optional extension lets internal phones dial the same menu.
 2. Select `Welcome` as the named trunk's incoming destination. Existing DID
    rules can instead select it only for the public numbers that need a menu.
@@ -2041,7 +2041,7 @@ explains how to inspect those traces.
 | --- | --- |
 | Searching for the trigger shows no VoIP call choices | Check that the installed integration contains native call triggers, reload the frontend, and search for `VoIP` |
 | An optional field is greyed out | Enable its checkbox if you want to use that filter; otherwise leave it disabled to match all values |
-| Welcome is missing from the phonebook | Create it with Add contact > Automation, then refresh the phonebook on the card or device |
+| Welcome is missing from the phonebook | Create it with Add call destination > Automation, then refresh the phonebook on the card or device |
 | The contact rings but no message starts | Confirm the automation is enabled and its Destination matches the contact name or extension; inspect its trace |
 | TTS fails | Select an available TTS entity, check its language and provider options, and inspect the failed action in the trace |
 | The greeting plays but the assistant is not reached | Verify Forward call's destination against the phonebook and confirm the Assist endpoint is enabled |
@@ -2168,7 +2168,7 @@ answers, without a dashboard, browser microphone or ESPHome device placing the
 call. For example, call the bedroom on weekday mornings or deliver a spoken
 parcel notification. Home Assistant supplies the schedule or event trigger.
 
-First create **Add contact > Automation**, name it `Wakeup-Caller`, and optionally
+Choose **Add call destination > Automation**, name it `Wakeup-Caller`, and optionally
 assign an unused extension such as `660`. Then create the SIP account `bedroom`
 and register its phone with VoIP Stack. The Automation contact is the caller's
 identity; the registered phone is the destination. The outgoing sequence below

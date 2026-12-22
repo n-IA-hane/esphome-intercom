@@ -1,0 +1,263 @@
+// From https://github.com/n-IA-hane/esphome-intercom
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
+/** Read-only shared directory. Only the owning phone can act on a choice. */
+const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
+const { publicDialTarget, publicDisplayName, publicDisplayAddress } =
+  await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
+
+const PAGE = 50;
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text) node.textContent = text;
+  if (tag === "button") node.type = "button";
+  return node;
+}
+
+export function contactNumbers(row) {
+  const extra = row.metadata?.contact_numbers;
+  return [...new Set([row.number, ...(Array.isArray(extra) ? extra : [])]
+    .map(number => String(number ?? "").trim()).filter(Boolean))];
+}
+
+// The sensor can retain formatting from an imported file. Search returns
+// dialable strings. Keep the leading plus and feature codes on both paths.
+export function telephoneAddress(raw) {
+  const text = String(raw ?? "");
+  if (/^\s*sips?:/i.test(text) || text.includes("@")) return "";
+  const digits = text.replace(/[^\d*#]/g, "");
+  return digits && (/^[\s(]*\+/.test(text) ? "+" : "") + digits;
+}
+
+function routeKey(address) {
+  if (!/^sips?:/i.test(address)) return telephoneAddress(address) || address;
+  // The directory removes credentials, headers and private parameters. Keep
+  // the public transport and user parameters when checking for a changed URI.
+  const host = address.slice(address.lastIndexOf("@") + 1).split("?")[0];
+  const parameters = host.split(";").slice(1).filter(part => /^(transport|user)(=|$)/i.test(part));
+  const display = publicDisplayAddress(address);
+  return display ? [display, ...parameters].join(";") : address;
+}
+
+// Keep the selected route distinct from the label, even for a contact with
+// both an extension and multiple numbers. Never put full SIP URIs in the DOM.
+function destinations(row) {
+  const numbers = contactNumbers(row);
+  return [...new Set([row.extension, ...numbers, row.sip_uri].filter(Boolean).map(String))];
+}
+
+export function stillListed(rows, choice) {
+  const row = rows?.find(entry => entry.id === choice?.id && entry.enabled !== false);
+  const selected = routeKey(publicDialTarget(choice));
+  return !!row && destinations(row).some(address => routeKey(address) === selected);
+}
+
+export function localPhonebookPage(rows, query, offset) {
+  const text = query.trim().toLowerCase();
+  const digits = text.replace(/\D/g, "");
+  const matches = text ? rows.filter(row => {
+    const meta = row.metadata || {};
+    const values = [publicDisplayName(row), meta.organization, ...(Array.isArray(meta.categories) ? meta.categories : []),
+      ...destinations(row)].map(publicDisplayAddress);
+    return values.some(value => value.toLowerCase().includes(text) ||
+      (digits && value.replace(/\D/g, "").includes(digits)));
+  }) : rows;
+  const start = Math.min(offset, Math.max(0, Math.floor((matches.length - 1) / PAGE) * PAGE));
+  return { items: matches.slice(start, start + PAGE), total: matches.length, offset: start };
+}
+
+export const phonebookStyles = `
+  .directory-search { display:block; width:100%; min-width:0; flex:none; box-sizing:border-box;
+    background:color-mix(in srgb,currentColor 5%,transparent); color:inherit; font:inherit;
+    border:1px solid var(--divider-color,#8886); border-radius:12px; padding:11px 13px; font-size:16px; }
+  .directory-search::placeholder { color:var(--secondary-text-color,#888); opacity:1; }
+  .directory-pager { display:flex; gap:4px; justify-content:space-between; align-items:center;
+    padding-block:6px; flex:none; font-size:14px; color:var(--secondary-text-color,inherit); }
+  .directory-pager[hidden] { display:none; }
+  .directory-pager button, .phonebook-picker button { background:none; color:inherit; font:inherit; border:0;
+    border-radius:10px; cursor:pointer; padding:0; min-height:44px; min-width:44px; }
+  .directory-pager button, .phonebook-picker .directory-close { font-size:24px; }
+  .directory-pager button:disabled { opacity:.4; cursor:default; }
+  .directory-pager:dir(rtl) button { transform:scaleX(-1); }
+  .phonebook-picker button:enabled:hover,.directory-pager button:enabled:hover {
+    background:color-mix(in srgb,var(--primary-color,#4895ee) 13%,transparent); }
+  .phonebook-picker button:focus-visible,.directory-pager button:focus-visible,.directory-search:focus-visible {
+    outline:2px solid var(--primary-color,#4895ee); outline-offset:-2px; }
+`;
+
+export function phonebookControls(t, change) {
+  const search = element("input", "directory-search");
+  search.type = "search";
+  search.autocomplete = "off";
+  search.maxLength = 200;
+  search.placeholder = t("Name, number, organization or category");
+  search.setAttribute("aria-label", t("Search contacts"));
+  search.oninput = () => change(search.value, 0);
+  const pager = element("div", "directory-pager");
+  const previous = element("button", "", "‹");
+  const next = element("button", "", "›");
+  previous.setAttribute("aria-label", t("Previous"));
+  next.setAttribute("aria-label", t("Next"));
+  const count = element("span", "directory-count");
+  count.setAttribute("role", "status");
+  pager.append(previous, count, next);
+  pager.hidden = true;
+  return { search, pager, update(offset, total) {
+    pager.hidden = total <= PAGE;
+    previous.disabled = !offset;
+    next.disabled = offset + PAGE >= total;
+    previous.onclick = () => change(search.value, offset - PAGE);
+    next.onclick = () => change(search.value, offset + PAGE);
+    count.textContent = t("{shown} of {total} contacts")
+      .replace("{shown}", `${offset + 1}-${Math.min(offset + PAGE, total)}`).replace("{total}", total);
+  }};
+}
+
+const pickerStyles = `
+  dialog.phonebook-picker[open] { display:flex; flex-direction:column; box-sizing:border-box;
+    width:min(510px,calc(100vw - 20px)); height:min(660px,90dvh); max-height:90dvh;
+    overflow:hidden; padding:12px 18px 6px; border:1px solid var(--divider-color,#8886);
+    border-radius:18px; color:var(--primary-text-color,var(--dash-ink,CanvasText)); font:inherit;
+    background:var(--card-background-color,var(--primary-background-color,var(--dash-surface,Canvas)));
+    box-shadow:0 12px 65px #0004; }
+  .phonebook-picker::backdrop { background:#08162880; backdrop-filter:blur(3px); }
+  .directory-heading { display:flex; justify-content:space-between; align-items:center; gap:10px; flex:none; }
+  .directory-heading h2 { font-size:21px; margin:0; }
+  .directory-hint { color:var(--secondary-text-color,inherit); margin:0 0 10px; font-size:14px; }
+  .directory-list { flex:auto; min-height:0; overflow:auto; overscroll-behavior:contain;
+    margin:10px -8px 0; padding-bottom:6px; }
+  .directory-entry + .directory-entry { border-top:1px solid var(--divider-color,#8885); }
+  .directory-entry .directory-numbers[hidden] { display:none; }
+  .phonebook-picker .directory-entry button { display:flex; align-items:center; width:100%;
+    padding:10px 8px; gap:12px; text-align:start; line-height:1.35; overflow-wrap:anywhere; }
+  .directory-copy { flex:1; min-width:0; }
+  .directory-copy strong,.directory-copy small { display:block; }
+  .directory-copy small { font-size:14px; color:var(--secondary-text-color,inherit); margin-top:3px; }
+  .directory-entry button::after { content:"›"; font-size:24px; color:var(--primary-color,#4895ee); }
+  .directory-entry button:dir(rtl)::after { transform:scaleX(-1); }
+  .directory-entry button[aria-expanded=true]::after { transform:rotate(90deg); }
+  .directory-numbers { padding-inline-start:24px; color:var(--primary-color,#4895ee); }
+  .directory-number { justify-content:space-between; }
+  .directory-status { padding:8px; }
+`;
+
+export function openPhonebook({root, hass, t, rows, current, choose, direct = false, release}) {
+  const dialog = element("dialog", "phonebook-picker");
+  dialog.setAttribute("aria-label", t("Phonebook"));
+  const style = element("style", "", phonebookStyles + pickerStyles);
+  const header = element("div", "directory-heading");
+  const close = element("button", "directory-close", "×");
+  close.setAttribute("aria-label", t("Close"));
+  close.onclick = () => dialog.close();
+  header.append(element("h2", "", t("Phonebook")), close);
+  const list = element("div", "directory-list");
+  let generation = 0;
+  let timer;
+  let local = !hass.callWS;
+  const active = () => dialog.open && dialog.isConnected && current();
+  const select = (row, address, request) => {
+    if (!active() || generation !== request) return;
+    const target = {id: row.id, kind: "contact", name: publicDisplayAddress(publicDisplayName(row)),
+      label: publicDisplayAddress(address),
+      ...(/^sips?:/i.test(address) ? {sip_uri:address} : {number:address})};
+    if (!stillListed(rows(), target)) {
+      change(controls.search.value, 0);
+      return;
+    }
+    dialog.close();
+    choose(target);
+  };
+
+  function append(row, request) {
+    const options = destinations(row);
+    if (!options.length || row.enabled === false) return;
+    const entry = element("div", "directory-entry");
+    const button = element("button", "directory-person");
+    const copy = element("span", "directory-copy");
+    const name = publicDisplayAddress(publicDisplayName(row));
+    copy.append(element("strong", "", name));
+    const label = options.map(publicDisplayAddress).join(" · ");
+    copy.append(element("small", "", [row.metadata?.organization, label].filter(Boolean).join(" · ")));
+    button.append(copy);
+    entry.append(button);
+    if (options.length === 1) {
+      button.onclick = () => select(row, options[0], request);
+    } else {
+      const numbers = element("div", "directory-numbers");
+      numbers.setAttribute("role", "group");
+      numbers.setAttribute("aria-label", t("Choose a number"));
+      numbers.hidden = true;
+      for (const address of options) {
+        const option = element("button", "directory-number", publicDisplayAddress(address));
+        option.onclick = () => select(row, address, request);
+        numbers.append(option);
+      }
+      button.setAttribute("aria-expanded", "false");
+      button.onclick = () => {
+        numbers.hidden = !numbers.hidden;
+        button.setAttribute("aria-expanded", String(!numbers.hidden));
+        if (!numbers.hidden) numbers.scrollIntoView({block:"nearest"});
+      };
+      entry.append(numbers);
+    }
+    list.append(entry);
+  }
+
+  async function load(query, offset, request) {
+    if (!active() || request !== generation) return;
+    let page;
+    if (!local) {
+      try {
+        page = await hass.callWS({type:"voip_stack/phonebook/search", query, offset, limit:PAGE});
+      } catch (error) {
+        if (!active() || request !== generation) return;
+        if (error?.code === "unknown_command") local = true;
+        else {
+          const retry = element("button", "", t("Try again"));
+          retry.onclick = () => change(query, offset);
+          list.replaceChildren(element("div", "directory-status", t("Could not load contacts.")), retry);
+          return;
+        }
+      }
+    }
+    if (!active() || request !== generation) return;
+    if (local) {
+      page = localPhonebookPage(rows(), query, offset);
+      offset = page.offset;
+    }
+    if (offset && offset >= page.total) { change(query, 0); return; }
+    list.replaceChildren();
+    for (const row of page.items) append(row, request);
+    if (!list.childElementCount) list.append(element("div", "directory-status", t("No matching contacts.")));
+    controls.update(offset, page.total);
+    list.scrollTop = 0;
+  }
+
+  function change(query, offset) {
+    clearTimeout(timer);
+    const request = ++generation;
+    controls.pager.hidden = true;
+    list.replaceChildren(element("div", "directory-status", t("Loading...")));
+    timer = setTimeout(() => load(query.trim(), offset, request), query ? 150 : 0);
+  }
+
+  const controls = phonebookControls(t, change);
+  if (matchMedia("(max-width: 480px)").matches) {
+    controls.search.title = controls.search.placeholder;
+    controls.search.placeholder = t("Search contacts");
+  }
+  controls.search.autofocus = true;
+  dialog.append(style, header);
+  if (direct) dialog.append(element("p", "directory-hint", t("Select a contact to call.")));
+  dialog.append(controls.search, list, controls.pager);
+  const picker = { close: () => dialog.close(), check: () => { if (!active()) dialog.close(); } };
+  dialog.onclose = () => { clearTimeout(timer); dialog.remove(); release(picker); };
+  root.append(dialog);
+  dialog.showModal();
+  change("", 0);
+  return picker;
+}

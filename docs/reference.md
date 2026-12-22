@@ -571,8 +571,9 @@ and exposes its result through `voip_stack.is_dtmf_result` or an optional action
 response. Other conditions are `voip_stack.is_call_state`,
 `voip_stack.is_call_origin` and `voip_stack.is_phone_available`.
 
-Add contact is a separate integration configuration flow. Contacts have their
-own configuration records and do not create phone devices or entities.
+Use **Add call destination** in VoIP Stack settings to configure a number,
+a SIP address, an automation or a media player. An Automation destination
+provides a Home Assistant device and Call event for your automation.
 
 ### Wait without answering
 

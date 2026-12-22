@@ -1,0 +1,312 @@
+"""Public phonebook, explicit dialing and the lifetime of a directory selection."""
+
+import pytest
+
+from .test_dashboard_card_runtime import dashboard_page as dashboard_page
+from .test_frontend_card_ux_browser import card_page as card_page
+from .test_frontend_popup_browser import popup_page as popup_page
+from .test_phonebook_card_browser import phonebook as phonebook
+
+
+pytestmark = [pytest.mark.js_runtime, pytest.mark.browser_real]
+
+
+DIRECTORY = """size => {
+  window.contacts = Array.from({length:size}, (_,i) => ({
+    id:"person"+i, name:"Person "+String(i+1).padStart(4,"0"), number:"+1202555"+String(i).padStart(4,"0"),
+    metadata:{contact_source:"manual", quick_dial:false},
+  }));
+  contacts[0].name="Alex Bell";
+  contacts[0].metadata={...contacts[0].metadata, contact_numbers:[contacts[0].number,"+12025550138"],
+    categories:["Night shift"], organization:"Harbour Library"};
+  contacts[1].metadata.contact_source="synced";
+  window.queries=[];
+  window.search = async request => {
+    queries.push(request);
+    const {query, offset, limit} = request;
+    if (query==="lag") return new Promise(resolve => {window.release = () => resolve({items:[contacts[3]],total:1});});
+    if (query==="error") throw Error("offline");
+    const matches=contacts.filter(c=>[c.name,c.number,c.metadata.organization,
+      ...c.metadata.categories||[],...c.metadata.contact_numbers||[]]
+      .some(value=>value && value.toLowerCase().includes(query.toLowerCase())));
+    return {items:matches.slice(offset,offset+limit), total:matches.length};
+  };
+}"""
+
+
+def directory_dashboard(page, size=900):
+    page.evaluate(DIRECTORY, size)
+    page.evaluate("""async () => {
+      const {publicDialTarget} = await import('/voip-stack-card-model.js?v=dev');
+      window.owner = {...fixture.phones.find(p=>p.endpoint_id==='studio'), state:'idle', calls:[]};
+      host.push({kind:'delta',revision:1,phones:[owner]});
+      host.pushOwner({...ownerState,state:'idle',call_id:'',sequence:2,revision:2});
+      window.calls=[];
+      engine.dashboardStartCall = async (phone,target) => calls.push([phone.endpoint_id,publicDialTarget(target)]);
+      const original=hass.callWS;
+      hass.callWS = request => request.type==='voip_stack/phonebook/search' ? search(request) : original(request);
+      window.publish = rows => {
+        const roster_json=JSON.stringify({contacts:rows});
+        hass={...hass,states:{'sensor.renamed_phonebook':{attributes:{roster_json}}}};
+        card.hass=hass;
+      };
+      publish([...contacts,{id:'old',name:'Existing',number:'0041'},
+        {id:'pinned',name:'Pinned',number:'0042',metadata:{contact_source:'manual',quick_dial:true}},
+        {id:'bell',name:'Bell',extension:'301',metadata:{virtual_endpoint:'automation'}}]);
+    }""")
+
+
+@pytest.mark.parametrize("size", [900, 5000])
+def test_dashboard_only_quick_contacts_are_tiles_and_search_has_bounded_pages(dashboard_page, size):
+    page = dashboard_page
+    directory_dashboard(page, size)
+    assert page.locator(".tile.contact .tile-name").all_text_contents() == [
+        "Phonebook", "Bell", "Existing", "Pinned"]
+    assert page.evaluate("queries.length") == 0
+    page.locator(".directory-tile button").click()
+    results = page.locator(".directory-person")
+    results.first.wait_for()
+    assert results.count() == 50
+    assert page.evaluate("queries") == [
+        {"type": "voip_stack/phonebook/search", "query": "", "offset": 0, "limit": 50}]
+    assert page.locator(".directory-list").evaluate("el=>el.scrollHeight>el.clientHeight")
+    page.get_by_role("button", name="Next", exact=True).click()
+    page.get_by_text("Person 0051", exact=True).wait_for()
+    assert page.evaluate("queries.at(-1).offset") == 50
+    page.get_by_role("button", name="Previous", exact=True).click()
+    page.get_by_text("Alex Bell", exact=True).wait_for()
+    search = page.get_by_role("searchbox")
+    for term in ("night shift", "138", "library", "alex"):
+        search.fill(term)
+        page.wait_for_function("term=>queries.at(-1).query===term", arg=term)
+        page.get_by_text("Alex Bell", exact=True).wait_for()
+        assert page.evaluate("queries.at(-1).offset") == 0
+    results.first.click()
+    assert page.evaluate("calls") == []
+    page.locator(".directory-number").nth(1).evaluate("btn=>{btn.click();btn.click()}")
+    assert page.evaluate("calls") == [["studio", "+12025550138"]]
+    page.locator(".directory-tile button").click()
+    page.get_by_text("Person 0002", exact=True).click()
+    assert page.evaluate("calls.at(-1)") == ["studio", "+12025550001"]
+
+
+def test_search_rejects_late_answers_and_cannot_dial_a_changed_owner(dashboard_page):
+    page = dashboard_page
+    directory_dashboard(page)
+    page.locator(".directory-tile button").click()
+    search = page.get_by_role("searchbox")
+    search.fill("lag")
+    page.wait_for_function("window.release !== undefined")
+    search.fill("error")
+    page.get_by_text("Could not load contacts.").wait_for()
+    search.fill("Person 0890")
+    item = page.get_by_text("Person 0890", exact=True)
+    item.wait_for()
+    page.evaluate("release()")
+    assert item.is_visible()
+    page.evaluate("""() => {
+      window.stale=card.shadowRoot.querySelector('.directory-person');
+      card.setConfig({...card._config, device_id:'reception-device'});
+      stale.click();
+    }""")
+    assert not page.locator(".phonebook-picker").is_visible()
+    assert page.evaluate("calls") == []
+    page.locator(".directory-tile button").click()
+    page.get_by_text("Person 0002", exact=True).wait_for()
+    page.evaluate("""() => {
+      const phone=fixture.phones.find(p=>p.endpoint_id==='reception');
+      host.push({kind:'delta',revision:2,phones:[{...phone,state:'ringing'}]});
+    }""")
+    assert not page.locator(".phonebook-picker").is_visible()
+    assert page.evaluate("calls") == []
+
+
+def sip_directory(page):
+    page.evaluate(DIRECTORY, 900)
+    page.evaluate("""async () => {
+      const {voipStackEngine: engine}=await import('/voip-stack-engine.js?v=dev');
+      const {publicDialTarget}=await import('/voip-stack-card-model.js?v=dev');
+      card._hass.language='en';
+      card._sharedEntityIds={phonebook:'sensor.contacts'};
+      window.publish = rows=>{
+        card._hass.states['sensor.contacts']={attributes:{roster_json:JSON.stringify({contacts:rows})}};
+        card._loadSharedRoster();
+        card._render();
+      };
+      window.calls=[];
+      window.transfers=[];
+      card._getDeviceInfo=async()=>card._activeDeviceInfo;
+      engine.originatePhone=async (owner,target)=>{calls.push(publicDialTarget(target));};
+      card._hass.callWS=async request=>{
+        if (request.type === 'voip_stack/phonebook/search') return search(request);
+        if (request.service === 'transfer') {
+          transfers.push(request.service_data);
+          return {response:{success:true}};
+        }
+        throw Error('Unexpected request');
+      };
+      window.startTransfer=()=>{
+        card._accountSnapshot={...card._accountSnapshot,state:'in_call',call_id:'call-1',generation:42};
+        card._toggleTransfer();
+      };
+      publish(contacts);
+    }""")
+
+
+def test_card_requires_confirmation_and_preserves_the_saved_quick_target(card_page):
+    page = card_page
+    sip_directory(page)
+    picker = page.locator(".destination-select")
+    assert picker.locator("option").all_text_contents() == ["Phonebook…", "Destination"]
+    assert page.evaluate("card._getAccountTargetDevice()") is None
+    assert page.evaluate("card._els.callBtn.disabled")
+    page.evaluate("""() => {
+      window.quick={id:'desk-west',name:'West',extension:'712'};
+      publish([...contacts,quick]);
+      card._setAccountTarget('712');
+    }""")
+    picker.select_option(index=0)
+    page.get_by_text("Alex Bell", exact=True).click()
+    page.locator(".directory-number").nth(1).click()
+    assert picker.input_value() == "+12025550138"
+    assert page.evaluate("calls") == []
+    assert page.evaluate("localStorage.getItem('voip_softphone_destination_desk-device')") == "712"
+    page.evaluate("card._els.callBtn.click()")
+    page.wait_for_function("calls.length===1 && !card._starting")
+    assert page.evaluate("calls") == ["+12025550138"]
+    page.evaluate("startTransfer()")
+    assert picker.input_value() == "712"
+    picker.select_option(index=0)
+    page.get_by_text("Person 0002", exact=True).click()
+    assert page.evaluate("transfers") == []
+    page.evaluate("card._els.callBtn.click()")
+    assert page.evaluate("transfers") == [
+        {"device_id":"desk-device", "call_id":"call-1", "expected_generation":42, "destination":"+12025550001"}]
+    assert page.evaluate("localStorage.getItem('voip_softphone_destination_desk-device')") == "712"
+
+
+def test_invalidated_directory_choice_never_falls_through_to_another_destination(card_page):
+    page = card_page
+    sip_directory(page)
+    picker = page.locator(".destination-select")
+    picker.select_option(index=0)
+    page.get_by_text("Person 0002", exact=True).click()
+    page.evaluate("publish([{id:'quick',extension:'772'}, ...contacts.slice(2)])")
+    assert page.evaluate("card._getAccountTargetDevice()") is None
+    assert page.evaluate("card._els.callBtn.disabled")
+    page.evaluate("startTransfer()")
+    picker.select_option(index=0)
+    page.get_by_text("Person 0003", exact=True).wait_for()
+    page.evaluate("""() => {
+      card._accountSnapshot.generation++;
+      card._render();
+    }""")
+    assert not page.locator(".phonebook-picker").is_visible()
+    assert page.evaluate("transfers") == []
+
+
+def test_full_phonebook_pages_local_numbers_and_preserves_telephone_links(phonebook):
+    page = phonebook
+    page.evaluate(DIRECTORY, 5000)
+    page.evaluate("""async () => {
+      hass.states['sensor.shared']=sensor([...contacts,{id:'desk',name:'Desk',extension:'210'}]);
+      await mount({});
+    }""")
+    assert page.get_by_role("listitem").count() == 50
+    assert page.get_by_text("Desk").is_visible()
+    page.get_by_role("button", name="Next", exact=True).click()
+    assert page.get_by_role("listitem").count() == 50
+    page.get_by_role("searchbox").fill("night shift")
+    assert page.get_by_role("listitem").count() == 1
+    assert page.locator("a[href]").evaluate_all("links=>links.map(a=>a.href)") == [
+        "tel:+12025550000", "tel:+12025550138"]
+    page.get_by_role("searchbox").fill("no matches")
+    assert page.get_by_role("listitem").count() == 0
+    assert page.evaluate("queries") == []
+
+
+def test_formatted_sensor_numbers_and_public_sip_routes_survive_search(card_page):
+    page = card_page
+    sip_directory(page)
+    page.evaluate("""() => {
+      contacts[2].number='';
+      contacts[2].sip_uri='sip:bell@example.test;transport=tcp';
+      const formatted=structuredClone(contacts);
+      formatted[0].number='+1 (202) 555-0000';
+      formatted[0].metadata.contact_numbers=[formatted[0].number,'+1 202 555 0138'];
+      formatted[2].sip_uri='sip:bell@example.test;transport=tcp?subject=private';
+      publish(formatted);
+    }""")
+    picker = page.locator(".destination-select")
+    picker.select_option(index=0)
+    page.get_by_text("Alex Bell", exact=True).click()
+    page.locator(".directory-number").nth(1).click()
+    assert page.evaluate("card._getAccountTargetDevice().number") == "+12025550138"
+    picker.select_option(index=0)
+    page.get_by_text("Person 0003", exact=True).click()
+    assert page.evaluate("card._getAccountTargetDevice().sip_uri") == "sip:bell@example.test;transport=tcp"
+    assert "private" not in picker.inner_html()
+    assert "transport=" not in picker.inner_html()
+    page.evaluate("""() => {
+      contacts[2].sip_uri='sip:bell@example.test;transport=udp';
+      publish(contacts);
+    }""")
+    assert page.evaluate("card._getAccountTargetDevice()") is None
+
+
+def test_caller_name_number_and_tone_are_scoped_to_the_incoming_offer(card_page):
+    page = card_page
+    page.evaluate("""async () => {
+      const {voipStackEngine: engine}=await import('/voip-stack-engine.js?v=dev');
+      engine.setRingtoneRequest = (_, ...args) => {window.ringing=args};
+      card._ringtoneEnabled=true;
+      card._ringtoneMedia='media-source://settings';
+      card._accountSnapshot={...card._accountSnapshot,state:'ringing',call_id:'incoming',generation:3,
+        dial_id:7, direction:'incoming',caller:'Original', incoming_display_name:'Library · Alex',
+        caller_number:'+12025550199',ringtone_source:'media-source://library'};
+      card._render();
+    }""")
+    assert page.evaluate("card._els.statusText.textContent").endswith("Library · Alex")
+    assert page.evaluate("card._els.statusReason.textContent").startswith("+12025550199")
+    assert page.evaluate("ringing") == [True, True, "media-source://library", '["desk","incoming",3,7]']
+    page.evaluate("""() => {
+      card._accountSnapshot={...card._accountSnapshot,call_id:'replacement',generation:4,
+        caller:'Sam',incoming_display_name:'',caller_number:'',ringtone_source:''};
+      card._render();
+    }""")
+    assert page.evaluate("ringing") == [True, True, "media-source://settings", None]
+    assert page.evaluate("card._els.statusText.textContent").endswith("Sam")
+    assert "+12025550199" not in page.evaluate("card._els.statusReason.textContent")
+
+
+def test_dashboard_displays_offer_identity_without_replacing_the_phone(dashboard_page):
+    page = dashboard_page
+    page.evaluate("""() => {
+      const desk=fixture.phones.find(p=>p.endpoint_id==='studio');
+      const call={...desk.calls[0],incoming_display_name:'Library · Alex',caller_number:'+12025550199'};
+      host.push({kind:'delta',revision:1,phones:[{...desk,calls:[call]}]});
+    }""")
+    assert page.locator(".call-peer").inner_text() == "Library · Alex"
+    assert page.locator(".call-number").inner_text() == "+12025550199"
+    page.locator(".owner-call .answer").click()
+    assert page.evaluate("host.actions") == [["answer","studio-device","mario-call"]]
+
+
+def test_small_screen_picker_restores_the_original_destination_on_cancel(card_page):
+    page = card_page
+    sip_directory(page)
+    page.evaluate("""() => {
+      card._hass.language='it';
+      publish([...contacts,{id:'office',name:'Ufficio',extension:'302'}]);
+      card._setAccountTarget('302');
+    }""")
+    picker = page.locator(".destination-select")
+    assert picker.locator("option").all_text_contents() == ["Rubrica…", "Ufficio"]
+    picker.select_option(index=0)
+    search = page.get_by_role("searchbox", name="Cerca contatti")
+    assert search.get_attribute("placeholder") == "Cerca contatti"
+    assert page.get_by_role("dialog", name="Rubrica").evaluate(
+        "dialog=>dialog.scrollWidth<=dialog.clientWidth && dialog.getBoundingClientRect().right<=innerWidth")
+    page.keyboard.press("Escape")
+    assert picker.input_value() == "302"
+    assert page.evaluate("calls") == []
