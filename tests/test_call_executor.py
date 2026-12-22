@@ -194,6 +194,17 @@ def test_two_call_commit_rolls_back_both_calls_on_failure():
     assert a.current and b.current
 
 
+def test_original_caller_survives_metadata_snapshot_and_is_owned_by_origin():
+    _, session = call()
+    session.set_routing(origin=routing.CallOrigin(
+        ingress="extension", origin="extension", original_caller_account_username="entrance"))
+    snapshot = dict(session.metadata)
+    assert snapshot["original_caller_account_username"] == "entrance"
+    with pytest.raises(TypeError, match="original_caller_account_username"):
+        session.update_metadata(original_caller_account_username="desk")
+    assert session.routing_origin.original_caller_account_username == "entrance"
+
+
 def test_call_metadata_is_read_only_and_cannot_change_routing_authority():
     registry, session = call()
     session.set_routing(origin=routing.CallOrigin(origin="extension"),

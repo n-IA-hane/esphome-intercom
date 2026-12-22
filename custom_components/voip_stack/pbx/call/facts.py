@@ -17,6 +17,8 @@ from types import MappingProxyType
 from typing import Any, TYPE_CHECKING
 import math
 
+from .origin import CallOrigin
+
 
 if TYPE_CHECKING:
     from .session import CallLeg, CallSession
@@ -227,7 +229,7 @@ class CallPolicyState:
 
 PARTICIPANT_KEYS = frozenset(CallParticipants.__dataclass_fields__)
 RELATION_KEYS = frozenset(CallRelations.__dataclass_fields__)
-ORIGIN_KEYS = frozenset({"ingress", "origin", "inbound_trunk_id"})
+ORIGIN_KEYS = frozenset(CallOrigin.__dataclass_fields__)
 PERMISSION_KEYS = frozenset({"policy_endpoint_ids", "registration_only_caller"})
 CONTROLLER_KEYS = frozenset({"controller_user_id", "controller_user_ids", "ha_context", "local_bridge"})
 MEDIA_OWNER_KEYS = frozenset({"media_client_id", "source_media_client_id"})
