@@ -22,10 +22,12 @@ class CallOrigin:
     ingress: str = ""
     origin: str = ""
     inbound_trunk_id: str = ""
+    original_caller_account_username: str = ""
 
     def __post_init__(self) -> None:
         for key, value in (("ingress", self.ingress), ("origin", self.origin),
-                           ("inbound_trunk_id", self.inbound_trunk_id)):
+                           ("inbound_trunk_id", self.inbound_trunk_id),
+                           ("original_caller_account_username", self.original_caller_account_username)):
             if not isinstance(value, str):
                 raise TypeError("Routing origin fields must be strings")
 
@@ -33,7 +35,8 @@ class CallOrigin:
         """Project immutable ingress facts for a boundary payload."""
         return {key: value for key, value in (
             ("ingress", self.ingress), ("origin", self.origin),
-            ("inbound_trunk_id", self.inbound_trunk_id)) if value}
+            ("inbound_trunk_id", self.inbound_trunk_id),
+            ("original_caller_account_username", self.original_caller_account_username)) if value}
 
 
 @dataclass(frozen=True, slots=True)

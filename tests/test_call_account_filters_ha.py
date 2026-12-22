@@ -116,3 +116,35 @@ async def test_native_account_trigger_fires_once_and_keeps_automatic_call_contex
         assert subject._options["caller_account"] == device.id
     finally:
         detach()
+
+
+async def test_original_account_filter_uses_ingress_not_the_current_transfer_participant(phone_lab):
+    from custom_components.voip_stack.ha.automation.automation_routing import matches_call
+    from custom_components.voip_stack.ha.presentation.call_occurrence import identity_fields
+    from custom_components.voip_stack.pbx.call.origin import CallOrigin
+    from custom_components.voip_stack.trigger import VoipCallTrigger
+    from .terminal_test_inputs import legacy_intent_for
+
+    lab = phone_lab
+    _, device = add_account(lab, "Door", extension="101")
+    add_account(lab, "Reception", extension="102")
+    options = {"original_caller_account": device.id}
+    await VoipCallTrigger.async_validate_config(lab.hass, {"options": options})
+    calls = lab.runtime.sip
+    original = calls.upsert("entrance", state="in_call", owner="bridge", source_endpoint_id="Door")
+    original.set_routing(origin=CallOrigin("extension", "extension", original_caller_account_username="Door"))
+    successor = calls.upsert("handoff", state="in_call", owner="bridge", source_endpoint_id="Reception")
+    try:
+        successor.inherit_routing(original)
+        received = identity_fields(successor)
+        assert received["source_endpoint_id"] == "Reception"
+        assert matches_call(received, options, hass=lab.hass)
+        assert not matches_call(received, {"caller_account": device.id}, hass=lab.hass)
+        for ingress in ("extension", "trunk"):
+            asserted = {"ingress": ingress, "caller_number": "101", "caller": "Door",
+                        "source_account_username": "Door"}
+            assert not matches_call(asserted, options, hass=lab.hass)
+        assert not matches_call({**received, "ingress": "trunk"}, options, hass=lab.hass)
+    finally:
+        for session in (original, successor):
+            await calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(calls.terminate_call_wait, "done"))

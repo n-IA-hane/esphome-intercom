@@ -16,6 +16,7 @@ from ...drivers.sip.admission import (
 )
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from functools import wraps
 from typing import TYPE_CHECKING, ParamSpec, Protocol
 
@@ -96,6 +97,12 @@ async def execute_sip_route(
     origin = (preliminary.routing_origin if preliminary is not None
         and preliminary.routing_origin.origin else CallOrigin(
             "trunk" if trunk else "extension", "trunk" if trunk else "extension", invite.trunk_id))
+    # Only the registrar's admitted principal may identify the original local
+    # caller. A trunk's presented From user can equal an internal extension.
+    principal = getattr(invite, "authenticated_username", "")
+    if (not trunk and origin.ingress == "extension" and not origin.original_caller_account_username
+            and source_endpoint is not None and principal and source_endpoint.username.casefold() == principal.casefold()):
+        origin = replace(origin, original_caller_account_username=source_endpoint.username)
     previous_permissions = preliminary.routing_permissions if preliminary is not None else CallPermissions()
     permissions = CallPermissions((*previous_permissions.endpoint_ids, source_id),
         previous_permissions.registration_only_caller or (

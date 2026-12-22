@@ -137,6 +137,8 @@ def receiving_offer_namespace(payload: dict, options: dict) -> str:
 
 def matches_call(payload: dict, options: dict, *, hass=None) -> bool:
     """Match the event snapshot rather than mutable Event Entity attributes."""
+    if options.get("original_caller_account") and payload.get("ingress") != "extension":
+        return False
     event_kind = automation_event_type(payload)
     if (hass is not None
             and (payload.get("route_kind") == "automation" or event_kind == "automation_requested")
@@ -171,6 +173,7 @@ def matches_call(payload: dict, options: dict, *, hass=None) -> bool:
         "destination_number": ("called_number",),
         "destination_extension": ("dest_extension", "called_extension"),
         "caller_account": ("source_account_username", "caller_account_username", "source_endpoint_id"),
+        "original_caller_account": ("original_caller_account_username",),
         "destination_account": ("dest_account_username", "destination_account_username", "target_account_username", "dest_endpoint_id", "target_endpoint_id"),
     }
     if payload.get("event_type") == "account_offered":
@@ -178,12 +181,12 @@ def matches_call(payload: dict, options: dict, *, hass=None) -> bool:
         # after forwarding. Match this invitation against its recipient.
         aliases["destination"] = ("destination", "dest_account_username", "dest_extension", "offered_group", "offered_group_extension")
     if hass is not None and any(options.get(field) for field in (
-            "caller_account", "destination_account", "caller_extension", "destination_extension")):
+            "caller_account", "original_caller_account", "destination_account", "caller_extension", "destination_extension")):
         from ..presentation.account_fields import automation_account_fields
         from ..configuration.account_references import ha_account_username
         payload = automation_account_fields(hass, payload)
         options = dict(options)
-        for field in ("caller_account", "destination_account"):
+        for field in ("caller_account", "original_caller_account", "destination_account"):
             if options.get(field):
                 username = ha_account_username(hass, options[field])
                 if not username:
