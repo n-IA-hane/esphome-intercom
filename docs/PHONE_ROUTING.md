@@ -44,7 +44,8 @@ ends with `no_answer`. Existing positive values remain unchanged. See the
 
 In [Contacts](CONTACT_SOURCES.md#link-sip-accounts-to-one-contact), link the
 person's SIP account and give one of their numbers the **Mobile** label.
-Choose **Save and configure** beside the account and open **Incoming calls**.
+Choose **Save and configure SIP account** beside the account, or **Configure
+SIP account** if nothing changed. Open **Incoming calls**.
 Under **If unavailable**, choose **Mobile** followed by the number. To forward
 missed calls too, select the same mobile under **If unanswered**. Use **Always**
 only to bypass ringing.

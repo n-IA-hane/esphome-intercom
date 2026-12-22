@@ -2,6 +2,18 @@
 
 ## 2027.1.0-dev
 
+### Find a number during a call
+
+Keep frequently used numbers on [quick dial](docs/DIALING_CONTACTS.md).
+Open **Phonebook** to search the rest, or select a number for a transfer.
+Reopening Contacts after a full refresh now loads the directory.
+
+### Hear who is calling and see which team they need
+
+Set a [caller label and a ringtone](docs/DISTINCTIVE_RINGING.md) on a ring
+group or a queue. Only the current team label appears. A personal ringtone
+takes priority, followed by the team, incoming line and phone.
+
 ### One contact for a person with several extensions
 
 In [Contacts](docs/CONTACT_SOURCES.md), link a person's existing accounts or

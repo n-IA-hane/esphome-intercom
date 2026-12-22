@@ -4,7 +4,7 @@ You can keep 900 numbers in the shared phonebook and give just a few people
 their own buttons. Open **Phonebook** to find anyone else. VoIP Stack shows up
 to 50 contacts at a time.
 
-## Call from VoIP Dashboard
+## Call from the dashboard
 
 1. Set **Calling phone** to the phone you want to use.
 2. Open **Phonebook** under **Contacts** while that phone is idle. Search by

@@ -40,12 +40,46 @@ In the Contacts panel, **Add contact** opens the address book editor.
 a contact, an automation or a media player destination. The panel lists those
 destinations as read-only and links back to their editor.
 
-A manual contact keeps its name, extension and number as routes. You can use it
+A contact added by hand keeps its name, extension and number as routes. You can use it
 in ring groups, forwarding and phone keys, and it follows the usual name rules.
 A synced contact does not. It is never a routing alias, so its name and number
 cannot shadow a phone, an extension or a short number, and it is not offered in
 the destination pickers. A rename or delete on the server therefore cannot break
 saved routing.
+
+## Keep quick dial short
+
+You have 900 customers. You want to see their names when they call, look up
+any of them from a desk phone, and keep only the courier on speed dial.
+
+1. In **Contacts > Import**, choose your file and check the preview. Keep
+   **Visible in cards and phone directories** on. Leave **Show in quick dial**
+   off. Complete the import.
+2. In **Contacts**, find the courier and choose **Edit**. Turn on **Show in
+   quick dial** and save. To change several manual contacts together, select
+   their rows and choose **Add to quick dial** or **Remove from quick dial**.
+3. On [VoIP Dashboard or the phone card](DIALING_CONTACTS.md), the courier is
+   immediately available. Open **Phonebook** to find any other customer.
+
+<img src="images/contact-import-visibility.png" width="390" alt="The import keeps new contacts searchable without adding individual shortcuts">
+
+**Visibility** decides who can look up the numbers. Turn it off when only
+administrators should be able to browse them. An enabled contact can still
+identify an incoming call. A number marked **Private number** stays off
+devices even when another number for the same person is shared.
+
+**Quick dial** is a shortcut for everyone who can see that contact. It
+does not create a SIP account, register a phone or change the preferred
+number. Only shared contacts appear in quick dial. Existing contacts retain
+their shortcuts on upgrade. For a CardDAV contact, edit its name or number
+on the source server. Quick dial and [ringtone](DISTINCTIVE_RINGING.md)
+choices stay local and survive a sync of the same contact.
+
+New entries imported through the panel without an extension are dialed by
+number or SIP address. The import does not reserve their names as PBX
+destinations. An explicit extension still goes through route validation.
+When merging, existing contacts retain their local visibility, shortcuts
+and account links. Hidden records in a VoIP Stack export stay hidden.
 
 ## Link SIP accounts to one contact
 
@@ -88,13 +122,14 @@ extra dialable name or extension.
    desk phones, ESP directories and downloaded files. New mobile numbers on
    linked contacts start private. Linking an existing contact keeps the
    visibility of its saved numbers. Caller identification can still use them.
-3. Select **Save and configure** beside Office. In its
+3. Select **Save and configure SIP account** beside Office. If nothing
+   changed, the button reads **Configure SIP account**. In the account's
    [incoming call settings](PHONE_ROUTING.md), choose the mobile number for
    the desired rule. Configure the ringing time, physical phones, groups
    and queues there too. Home has its own settings.
 
-Office now forwards busy calls to Alex's mobile. Home uses the same
-number for unanswered calls. The count below **Private number** shows
+Office can now forward unavailable and unanswered calls to Alex's mobile.
+Home keeps its own rules. The count below **Private number** shows
 that changing this number will affect both rules.
 
 <img src="images/contacts-linked-accounts.png" width="390" alt="Alex's contact links Office 201 and Home 302, with a private mobile number used by two forwarding rules">
@@ -305,11 +340,20 @@ The panel is in the sidebar for administrators. It has three tabs.
 
 ### Export contacts
 
-Set the filters you want, choose **Export**, pick a format and select
-**Download**. This includes every matching page, even if you have only loaded
+Set the filters you want and choose **Export**. Pick a format and choose
+**Entries to include**. You can export the matching list, address book
+contacts, SIP accounts or the remaining call destinations. Choose **Download**. This includes every matching page, even if you have only loaded
 the first one. Clear the filters to export the shared phonebook. To include
 private or disabled contacts, explicitly select **Include contacts that are
 not shared** for that download.
+
+In a CSV, **Extension** is the short number to dial. For a PBX entry,
+**SIP URI 1** is an address on the SIP service. For example, a desk with
+extension `201` may appear as `sip:office@192.0.2.10:5060`. The host
+comes from the advertised SIP address, detected automatically unless
+overridden. The hostname you open in a browser may point to a web proxy
+that does not handle phone calls. Keep the SIP address unless the phones
+can reach your PBX at the replacement host and SIP port.
 
 **Private number** applies to an individual number even when the contact
 is shared. This number and the local links to SIP accounts stay in Home
@@ -317,7 +361,7 @@ Assistant, including when you export unshared contacts. A profile containing
 only private numbers and account links has no separate address book row to
 download. The managed SIP accounts still appear as references.
 
-<img src="images/contacts-export.png" width="390" alt="Export dialog with VoIP Stack JSON selected and private contacts excluded">
+<img src="images/contacts-export.png" width="390" alt="JSON export with extension suggestions, all matching rows and unshared contacts excluded">
 
 | Format | When to use it |
 | --- | --- |
@@ -328,6 +372,20 @@ download. The managed SIP accounts still appear as references.
 For destinations without an extension, the phone needs to support dialing
 SIP addresses. VoIP Stack uses the PBX address when available. For a live,
 automatically updated directory, use [LDAP](LDAP_PHONES.md).
+
+To transfer a directory to another Home Assistant, choose **VoIP Stack JSON
+with extension suggestions** and **All matching entries**. Include both the
+person and the SIP account in the export. For example, Alex's previous
+extension was 201. In the import results, choose **Review account** to
+open Alex's contact. If 201 is free, the editor suggests creating it. If
+201 already exists, check the current owner and choose an account explicitly.
+You can cancel and keep just the person. A suggestion never attaches an
+account or enables a forwarding rule on its own.
+
+When a contact has only a private number and an account, explicitly including
+unshared contacts lets the migration file suggest the name and extension.
+Re-enter the private number yourself. An ordinary export omits the suggestion.
+A synced contact remains a reference to its address book.
 
 The files omit credentials, photo links, photos and physical device bindings.
 Keep files containing private contacts in a private location. Other apps can

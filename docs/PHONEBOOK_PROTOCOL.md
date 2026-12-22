@@ -322,6 +322,22 @@ caller that dialed an extension show the canonical destination name. Peers that
 do not support the in-dialog UPDATE keep the original dialed identity without
 affecting the call.
 
+## Search the shared directory
+
+Phone cards call `voip_stack/phonebook/search` over the authenticated HA
+WebSocket. Reading this directory requires read access to the phonebook
+sensor. The command accepts `query`, `offset` and `limit` (up to 50). It
+returns matching shared address book rows in `items` and the matching
+`total`. Internal extensions and services keep their existing controls.
+The admin commands under `voip_stack/contacts/` remain administrator-only.
+
+The shared sensor retains its version 2 roster. An address book record
+with `metadata.quick_dial` set to false is available through the phonebook
+without a standalone tile. Older records keep their original placement.
+The `imported` contact source denotes a locally stored lookup-only record
+from a file. Like a synced record, it supplies the public dial string to
+clients without reserving the contact name as a routing alias.
+
 ## Contact store and sharing
 
 Native contacts keep their subentries. A private Home Assistant store holds
@@ -335,7 +351,8 @@ Each kind of entry has a different role:
 | Contacts | Routing | Caller ID | Published |
 | --- | --- | --- | --- |
 | Accounts, ESP phones, groups, services, SIP device and Automation contacts | Yes | Yes | Always |
-| Manual contacts | Yes, by name, extension and number | Yes | By default (`all`) |
+| Manual contacts with routes | Yes, by name, extension and number | Yes | By default (`all`) |
+| Contacts imported without an extension from the panel | No | Yes | As chosen during import |
 | Synced contacts | No | Yes | Only when shared (`caller_id_only` by default) |
 
 A synced contact is a lookup and callable record only. `resolve()` and the

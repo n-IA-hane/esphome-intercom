@@ -22,7 +22,7 @@ Name it **Amber**, fill in either or both fields and press **Submit**.
 
 Create **Blue** for Support. In VoIP Stack settings, edit the **Sales**
 ring group and open **Caller display and ringtone**. Choose **Amber**,
-enter `Sales` under **Caller label** and choose **Before the caller’s name**.
+enter `Sales` under **Caller label** and choose **Before the caller's name**.
 
 <img src="images/distinctive-ringing/sales.png" width="380" alt="Sales selects Amber and puts the team label before the caller's name">
 

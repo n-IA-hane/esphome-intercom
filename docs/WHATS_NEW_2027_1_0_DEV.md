@@ -1,14 +1,20 @@
 # VoIP Stack 2027.1.0-dev
 
-## Two extensions and one mobile
+## Find a customer without filling the screen
 
-Alex answers **Office (201)** by day and **Home (302)** in the evening.
-The mobile number changes. I want to edit it once and know exactly which
-calls will follow it.
+Import your address book in **Contacts**. Leave **Visible in cards and phone
+directories** on to look people up on your phones. Turn it off for a list
+that only administrators can browse. Both settings support caller ID.
 
-Open **Contacts** as an administrator. Add Alex or edit an existing manual
-contact. Choose **Link an existing account** for Office and Home. Each
-account keeps its own phones, password, voicemail and incoming call rules.
+<img src="images/contact-import-visibility.png" width="390" alt="Shared contacts are searchable and quick dial starts off for new imports">
+
+Enable **Show in quick dial** for the people you call most. Find the others
+under [Phonebook](DIALING_CONTACTS.md), including during a transfer.
+
+## Send missed calls to a mobile
+
+Alex has one desk phone on **201**. In **Contacts**, add Alex or edit the
+existing contact. Select **Link an existing account** and choose **Office (201)**.
 
 Starting from scratch? Choose **Create a SIP account**, enter an unused
 extension and select **Continue**. The account editor suggests a username
@@ -22,7 +28,8 @@ who only needs an address book entry, choose **Contact only**.
 1. Under **Numbers**, enter the number and choose **Mobile**. Keep
    **Private number** checked to leave it out of directories and exports.
    VoIP Stack can still recognize Alex on incoming calls.
-2. Select **Save and configure** beside Office. Open **Incoming calls**.
+2. Choose **Save and configure SIP account** beside Office, or **Configure
+   SIP account** if nothing changed. Open **Incoming calls**.
    Choose Alex's **Mobile** under **If unavailable**. When the desk phone is
    offline, the caller goes straight to the mobile.
 3. To try the desk first when it is online, set **If unanswered** to the
@@ -32,8 +39,8 @@ who only needs an address book entry, choose **Contact only**.
 <img src="images/phone-mobile-routing.png" width="390" alt="Office sends unavailable and unanswered calls to the mobile with a 20 second ringing time">
 
 Back in Contacts, the count beneath **Private number** tells you that two
-rules use this number. Edit the existing number to keep those rules. Home
-can have a different schedule or send missed calls to its own voicemail.
+rules use this number. Edit the existing number to keep those rules. If Alex also
+has a Home extension, it can send missed calls to its own voicemail.
 
 <img src="images/contacts-linked-accounts.png" width="390" alt="One private mobile number with two forwarding rules and two linked accounts">
 
@@ -42,12 +49,16 @@ If the carrier's voicemail answers, the call stays there. Personal
 forwarding applies to direct calls. Groups and queues choose their own
 destinations when nobody answers.
 
-When a provider repeats an incoming number as the caller name, it can
-format one with the country code and the other without it. VoIP Stack now
-checks the contact using the configured home region. You can see Alex's
-name and still call the original number back. Anonymous calls stay anonymous.
+A unique contact match takes priority over the name supplied by the
+provider. The number remains available for redial. Anonymous calls stay
+anonymous.
 
-[Manage contacts](CONTACT_SOURCES.md) · [Set forwarding rules](PHONE_ROUTING.md)
+## Know which team the caller needs
+
+If Alex selects Sales in a voice menu, a phone can show **Sales - Alex**.
+If the call goes to Support, it can show **Support - Alex** instead. Choose
+a sound for each team or a special ringtone for one caller. Follow the
+[illustrated ringtone guide](DISTINCTIVE_RINGING.md) to set this up.
 
 ## One rule for a hundred incoming numbers
 
