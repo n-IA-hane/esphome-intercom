@@ -92,7 +92,7 @@ def _endpoint_entry(endpoint):
                   "capabilities": sorted(endpoint.capabilities), "registered": False,
                   "availability": endpoint.availability.value,
                   "ring_group": endpoint.ring_group, "conference_group": endpoint.conference_group,
-                  "conference_ring": endpoint.conference_ring, "call_policy": endpoint.policy.as_data()})
+                  "conference_ring": endpoint.conference_ring, "call_policy": endpoint.policy.public_data()})
 
 
 def compose_directory_entries(hass, peers, registered):

@@ -19,6 +19,7 @@ import math
 
 class DestinationKind(StrEnum):
     CONTACT = "contact"
+    MOBILE = "mobile"
     VOICEMAIL = "voicemail"
     HANGUP = "hangup"
 
@@ -40,6 +41,10 @@ class PhoneDestination:
                 raise ValueError("hangup cannot have a destination")
         elif not self.target:
             raise ValueError("a destination is required")
+        elif self.kind is DestinationKind.MOBILE and (
+            len(self.target) != 32 or any(c not in "0123456789abcdef" for c in self.target)
+        ):
+            raise ValueError("Select an existing mobile number")
 
     @classmethod
     def from_data(cls, data: object) -> PhoneDestination:
@@ -107,7 +112,7 @@ class PhonePolicy:
 
     def rekey_destinations(self, mapping: Mapping[str, str]) -> PhonePolicy:
         def moved(value: PhoneDestination | None) -> PhoneDestination | None:
-            if value is None or value.target not in mapping:
+            if value is None or value.kind is DestinationKind.MOBILE or value.target not in mapping:
                 return value
             return replace(value, target=mapping[value.target])
 
@@ -125,6 +130,14 @@ class PhonePolicy:
             values["outbound_caller_id"] = self.outbound_caller_id
         if self.outbound_caller_name:
             values["outbound_caller_name"] = self.outbound_caller_name
+        return values
+
+    def public_data(self) -> dict[str, object]:
+        """Expose mobile routing without publishing the contact's private key or digits."""
+        values = self.as_data()
+        for field, rule in self.destinations():
+            if rule is not None and rule.kind is DestinationKind.MOBILE:
+                values[field] = {"kind": "mobile"}
         return values
 
     @property

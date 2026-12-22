@@ -405,7 +405,7 @@ class ForwardGroup:
             return
         endpoint = self.endpoints.get(operation.plan.policy_endpoint_id)
         failure = phone_failure_for_cause(endpoint, TerminalReason.NO_ANSWER)
-        if failure is None or not failure.target:
+        if failure is None or not failure.target or failure.kind == "mobile":
             return
         target = phone_failure_target(operation.runtime.hass, failure)
         plan = operation.runtime.plan or active_plan(operation.runtime.hass)

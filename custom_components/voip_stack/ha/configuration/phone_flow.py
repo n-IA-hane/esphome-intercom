@@ -5,7 +5,8 @@
 
 """HA form and account validation for a native phone subentry."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 import voluptuous as vol
 from homeassistant.config_entries import ConfigSubentryFlow
@@ -65,8 +66,19 @@ ACCOUNT_FORM_SECTIONS = {
                    CONF_PHONE_CONFERENCE_RING},
     "identity": {"outbound_caller_id", "outbound_caller_name", "allow_external_calls", EXTERNAL_CALL_ALLOWED_NUMBERS},
     "settings": {CONF_PHONE_ENABLED, CONF_PHONE_DND, CONF_PHONE_VIDEO_ENABLED,
-                 CONF_PHONE_AUTO_ANSWER, "voicemail_enabled", CONF_VOICEMAIL_TRANSCRIPTION_ENABLED},
+                 CONF_PHONE_AUTO_ANSWER, "voicemail_enabled", CONF_VOICEMAIL_TRANSCRIPTION_ENABLED,
+                 "voicemail_email_recipient"},
 }
+
+
+@dataclass(frozen=True, slots=True)
+class PendingAccountContact:
+    """An in-process request to attach a contact to the phone HA actually creates."""
+
+    name: str
+    extension: str
+    valid: Callable[[str, str], bool]
+    attach: Callable[[str], None]
 
 
 class PhoneSubentryFlowHandler(ConfigSubentryFlow):
@@ -76,6 +88,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     _reconfigure = False
     _suggested_password = ""
     _account_draft = None
+    _pending_contact: PendingAccountContact | None = None
     _physical_binding_options = None
     _binding_labels: dict[str, str] | None = None
     _esp_binding_choices: dict[str, tuple[str, str]] | None = None
@@ -97,6 +110,9 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
 
     def _current_data(self) -> Mapping[str, Any]:
         if not self._reconfigure:
+            if draft := self._pending_contact:
+                return {CONF_PHONE_NAME: draft.name, CONF_PHONE_EXTENSION: draft.extension,
+                        CONF_PHONE_USERNAME: draft.extension}
             return {}
         from .group_records import project_phone_memberships
         row = self._get_reconfigure_subentry()
@@ -132,7 +148,13 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         translated = await async_get_translations(self.hass, language, "selector", [DOMAIN])
         route_labels = {key: translated.get(f"component.{DOMAIN}.selector.phone_route.options.{key}", fallback)
                         for key, fallback in (("none", "No rule"), ("voicemail", "Voicemail"),
-                            ("hangup", "End the call"), ("mailbox_for", "Voicemail for {name}"))}
+                            ("hangup", "End the call"), ("mailbox_for", "Voicemail for {name}"),
+                            ("mobile", "Mobile"), ("missing_mobile", "Mobile (update in Contacts)"))}
+        from .mobile import mobile_route_choices
+        from .mailbox_config import mailbox_destinations
+        account_ref = self.context.get("subentry_id", "") if self._reconfigure else ""
+        mobiles = mobile_route_choices(entry, runtime, account_ref, route_labels["mobile"])
+        mailboxes = mailbox_destinations(entry, route_labels["mailbox_for"])
         own_targets = (str(current.get(CONF_PHONE_ENDPOINT_ID) or ""),
                        str(current.get(CONF_PHONE_USERNAME) or ""))
         from ...pbx.plan.trunk_policy import external_call_denied
@@ -187,7 +209,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             selected_endpoint = runtime.endpoints.get(destination.target) if runtime is not None and destination is not None else None
             choices = self._route_choices[field + "_route"] = {}
             selector = phone_route_selector(destinations, destination, own_targets, route_labels,
-                selected_label=selected_endpoint.name if selected_endpoint is not None else None, choices=choices)
+                selected_label=selected_endpoint.name if selected_endpoint is not None else None,
+                choices=choices, mobiles=mobiles if account_ref else None, mailboxes=mailboxes)
             fields[vol.Optional(field + "_route",
                 default=phone_route_value(destination, own_targets, choices=choices))] = selector
         fields[vol.Optional('inherit_ringing_timeout', default=policy.ringing_timeout is None)] = BooleanSelector()
@@ -276,6 +299,19 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         fields[vol.Optional(CONF_VOICEMAIL_TRANSCRIPTION_ENABLED, default=bool(
             voicemail.get("transcription_enabled")
         ))] = BooleanSelector()
+        from ..services.mailbox_email import smtp_recipients
+
+        selected_mail = voicemail.get("email_recipient", "")
+        recipients = smtp_recipients(self.hass)
+        if recipients or selected_mail:
+            disabled = translated.get(f"component.{DOMAIN}.selector.phone_route.options.mail_off", "No email")
+            options = [{"value": "off", "label": disabled}]
+            for identity, recipient in recipients.items():
+                options.append({"value": identity, "label": recipient.name or recipient.original_name or recipient.entity_id})
+            if selected_mail and selected_mail not in recipients:
+                options.append({"value": selected_mail, "label": "SMTP (unavailable)"})
+            fields[vol.Optional("voicemail_email_recipient", default=selected_mail or "off")] = SelectSelector({
+                "options": options, "mode": "dropdown"})
         return SectionedSchema(vol.Schema(fields), ACCOUNT_FORM_SECTIONS,
             errors=errors, error_key="phone_policy_invalid")
 
@@ -345,6 +381,18 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                     mailbox["transcription_enabled"] = True
         elif not requested and was_transcribing:
             mailbox["transcription_enabled"] = False
+        if "voicemail_email_recipient" in user_input:
+            from ..services.mailbox_email import smtp_recipients
+
+            recipient = user_input["voicemail_email_recipient"]
+            if recipient == "off":
+                mailbox.pop("email_recipient", None)
+            elif recipient != mailbox.get("email_recipient"):
+                if (not mailbox.get("enabled") or not isinstance(recipient, str)
+                        or recipient not in smtp_recipients(self.hass)):
+                    errors["voicemail_email_recipient"] = "phone_mail_recipient"
+                else:
+                    mailbox["email_recipient"] = recipient
         return initial_mailbox_settings(mailbox) if mailbox else {}
 
     def _normalized_common(
@@ -402,7 +450,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         if kind is EndpointKind.SIP_ACCOUNT:
             username = str(values.get(CONF_PHONE_USERNAME) or "").strip()
             if not username:
-                username = name
+                username = extension if self._pending_contact and extension else name
             try:
                 username = normalize_username(username)
             except ValueError:
@@ -519,6 +567,9 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                     choices = getattr(self, "_route_choices", {}).get(key)
                     if choices is not None:
                         value = choices.get(value, phone_route_value(PhoneDestination("contact", value)))
+                    if value == "voip_stack:route:add_mobile":
+                        errors[key] = "phone_mobile_missing"
+                        continue
                     if value == phone_route_value(getattr(saved_policy, slot), (endpoint_id, username)):
                         continue
                     selected = phone_route_destination(value, endpoint_id or username)
@@ -544,6 +595,15 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                     return None
                 if selected_action == 'hangup':
                     return {'kind': 'hangup'}
+                if selected_action == "mobile":
+                    from .mobile import mobile_route_choices
+                    number_id = user_input.get(field + "_to", "")
+                    account_ref = self.context.get("subentry_id", "") if self._reconfigure else ""
+                    if (not isinstance(number_id, str)
+                            or "mobile:" + number_id not in mobile_route_choices(self._get_entry(), runtime, account_ref)):
+                        errors[field + "_route"] = "phone_mobile_missing"
+                        return None
+                    return {"kind": "mobile", "target": number_id}
                 selected = selected_target(user_input.get(field + '_to', ''), field + '_to')
                 if not selected:
                     errors.setdefault(field + '_to', 'phone_forward_target_required')
@@ -688,12 +748,12 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                     if account_changed():
                         return self.async_abort(reason="account_changed")
             except (ValueError, ServiceValidationError) as error:
-                return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
+                return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                     errors={"base": str(error)})
         try:
             validate_phone_subentry_data(self._get_entry(), data)
         except ValueError as error:
-            return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
+            return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                         errors={"base": "phone_forward_loop" if str(error) == 'phone_forward_loop' else "phone_alias_conflict"})
         current = None
         if self._reconfigure:
@@ -706,7 +766,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                         raise ServiceValidationError("Mailbox removal is unavailable")
                     await remove(data[CONF_PHONE_ENDPOINT_ID])
                 except ServiceValidationError:
-                    return self.async_show_form(
+                    return self._account_form(
                         step_id="sip_account",
                         data_schema=await self._common_schema(),
                         errors={"base": "mailbox_removal_failed"},
@@ -719,14 +779,14 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             try:
                 validate_phone_subentry_data(self._get_entry(), data)
             except ValueError as error:
-                return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
+                return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                             errors={"base": "phone_forward_loop" if str(error) == 'phone_forward_loop' else "phone_alias_conflict"})
             current = self._get_reconfigure_subentry()
             # An entity rename or another editor may have changed the assignment during I/O.
             assigned = current.data.get("person")
             if assigned != self._initial_person and assigned != data.get("person"):
                 if data.get("person") != self._initial_person:
-                    return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
+                    return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                                 errors={"person": "invalid_account_person"})
                 if assigned:
                     data["person"] = assigned
@@ -735,18 +795,18 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             # A second editor can attach or detach an ESP during catalog or mailbox I/O.
             if (current.data.get("device_id") != data.get("device_id")
                     or current.data.get(EXTRA_LINE) != data.get(EXTRA_LINE)):
-                return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
+                return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                             errors={"base": "esphome_binding_invalid"})
         # A desk proposal contains the other accounts' lines as well.
         if any(self._get_entry().subentries.get(row.subentry_id) is not row
                or row.data["lines"] != line_snapshot.get(row.subentry_id) for row, _ in prepared):
-            return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
+            return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                         errors={"base": "invalid_phone_configuration"})
         if (person := data.get("person")) and (current is None or person != current.data.get("person")):
             try:
                 self._validate_person(person)
             except ValueError:
-                return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
+                return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                             errors={"person": "invalid_account_person"})
         if self._reconfigure:
             if data.get(CONF_PHONE_USERNAME) and data[CONF_PHONE_USERNAME] != phone_endpoint_id(current):
@@ -756,7 +816,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                     await async_migrate_account_identities(self.hass, self._get_entry(),
                         account_updates={current.subentry_id: data}, physical_bindings=prepared)
                 except ValueError:
-                    return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
+                    return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                                 errors={"base": "phone_alias_conflict"})
                 self._permission_record_id = current.subentry_id
                 self.hass.config_entries.async_schedule_reload(self._get_entry().entry_id)
@@ -769,11 +829,15 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 esp_change = prepare_esp_binding(self.hass, self._get_entry(), current, selected_esp, data,
                     hardware_identity=self._esp_binding_choices[selected_esp] if selected_esp else None)
             except ValueError:
-                return self.async_show_form(step_id="sip_account", data_schema=await self._common_schema(),
+                return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                             errors={"base": "esphome_binding_invalid"})
         elif current is not None and current.data.get("managed_esphome") and current.data.get("username_source"):
             # An unrelated edit must not pin a login that follows the ESPHome name.
             data["username_source"] = current.data["username_source"]
+        if self._pending_contact and not self._pending_contact.valid(
+            data[CONF_PHONE_USERNAME], data.get(CONF_PHONE_EXTENSION, ""),
+        ):
+            return self.async_abort(reason="account_changed")
         apply_memberships(data[CONF_PHONE_ENDPOINT_ID])
         if self._reconfigure:
             result = self.async_update_and_abort(
@@ -803,7 +867,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         """Apply permission only after HA has admitted the native account record."""
         allowed, self._allow_external_calls = self._allow_external_calls, None
         try:
-            if allowed is None:
+            if allowed is None and self._pending_contact is None:
                 return
             entry = self.hass.config_entries.async_get_entry(self.handler[0])
             if entry is None:
@@ -817,15 +881,32 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             else:
                 return
             if row is not None and row.subentry_type == "phone":
+                if self._pending_contact:
+                    self._pending_contact.attach(row.subentry_id)
+                    self._pending_contact = None
+                if allowed is None:
+                    return
                 from .account_policy import async_update_external_call_access
 
                 async_update_external_call_access(self.hass, entry, phone_endpoint_id(row), allowed)
         finally:
             super().async_remove()
 
+    def _account_form(self, **kwargs):
+        from urllib.parse import urlencode
+
+        query = {"entry_id": self._get_entry().entry_id}
+        if self._reconfigure and self.context.get("subentry_id"):
+            query.update(account=self.context["subentry_id"], mobile="1")
+        return self.async_show_form(**kwargs, description_placeholders={
+            "contacts_url": "/voip-stack-contacts?" + urlencode(query)})
+
     async def async_step_user(self, user_input=None):
         """Every managed phone is one ordinary SIP account."""
         self._kind = EndpointKind.SIP_ACCOUNT
+        if user_input and isinstance(user_input.get("contact_draft"), PendingAccountContact):
+            self._pending_contact = user_input["contact_draft"]
+            user_input = None
         return await self.async_step_sip_account(user_input)
 
     async def async_step_sip_account(self, user_input=None):
@@ -847,12 +928,12 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             if not errors:
                 return await self._finish(data, remove_mailbox=data.get("voicemail", {}).get("enabled") is False,
                     physical_bindings=user_input.get("physical_bindings"))
-            return self.async_show_form(
+            return self._account_form(
                 step_id="sip_account",
                 data_schema=await self._common_schema(errors),
                 errors=errors,
             )
-        return self.async_show_form(
+        return self._account_form(
             step_id="sip_account",
             data_schema=await self._common_schema(),
         )

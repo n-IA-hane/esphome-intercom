@@ -83,6 +83,7 @@ class ForwardRequest[Membership = object]:
     resume_plan: ForwardPlan | None = None
     pickup_claim: PickupAdmission | None = None
     source_authority: ForwardSourceAuthority | None = None
+    configured_number: bool = False
 
     @property
     def destination(self) -> str:
@@ -132,16 +133,20 @@ class ForwardAdmission[Membership = object]:
                       initial_selection: bool = False, trunk_id: str = "",
                       precondition: CallPrecondition | None = None, control_endpoint_id: str = "",
                       ringing_timeout: float | None = None,
-                      selection: DestinationSelection | None = None) -> asyncio.Task[TransferResult]:
+                      selection: DestinationSelection | None = None,
+                      configured_number: bool = False) -> asyncio.Task[TransferResult]:
         """Translate an ordinary forward command and return the accepted Call-owned task."""
         destination = destination.strip()
+        if configured_number and (selection != DestinationSelection.configured(destination)
+                or not destination.removeprefix("+").isascii() or not destination.removeprefix("+").isdigit()):
+            raise ValueError("A configured external number must be a literal number")
         request: ForwardRequest[Membership] = ForwardRequest(
             call_id=call_id.strip(),
             selection=selection.require_destination(destination) if selection is not None else DestinationSelection(destination),
             on_failure=(on_failure or "resume").strip().lower(), expected_state=expected_state.strip().lower(),
             expected_sequence=expected_sequence, initial_selection=initial_selection, trunk_id=trunk_id,
             precondition=precondition, control_endpoint_id=control_endpoint_id, resolved_decision=None,
-            ring_timeout=ringing_timeout, queue_offer=None,
+            ring_timeout=ringing_timeout, queue_offer=None, configured_number=configured_number,
         )
         receipt = await self.admit(request)
         return receipt.task

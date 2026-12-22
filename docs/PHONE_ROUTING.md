@@ -40,6 +40,29 @@ ends with `no_answer`. Existing positive values remain unchanged. See the
 
 ![Optional ringing timeout and its three outcomes](images/phone-no-answer-policy.svg)
 
+## Forward direct calls to a linked mobile
+
+Open [Contacts](CONTACT_SOURCES.md), link the person's SIP account and give
+one of their numbers the **Mobile** label. Edit the account and open
+**Incoming calls**. Under **If unavailable**, choose **Mobile** followed by
+the number. Your extension will ring as usual while you can take calls.
+To reach your mobile when you miss a call too, set a ringing time and choose
+that mobile under **If unanswered**. Use **Always** only to bypass ringing.
+
+All four menus accept a mobile. Each selection follows that specific number
+through edits. A work number marked as preferred has no effect on it. If the
+contact is disabled, unlinked or a number is deleted, select a new number
+explicitly. A missing choice never silently forwards to a different person.
+The [outgoing line and external call permissions](SIP_TRUNK.md) still apply.
+The mobile network handles any unanswered forwarded call, including carrier
+voicemail. A forwarded call can incur the provider's normal charges.
+
+You can keep the number private. The public phonebook and cards only need to
+know that the destination is a mobile. Edit the number from the account's
+Contacts link. Each account keeps its own policy, even when two accounts
+belong to one person. Individual forwarding rules apply to direct calls.
+Queues and ring groups have their own exits.
+
 ## Choose a simple default first
 
 For a kitchen phone, enable a 20-second ringing timeout and choose **voicemail**.
