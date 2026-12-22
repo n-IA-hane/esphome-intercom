@@ -25,7 +25,7 @@ def parking_settings(hass):
     except (TypeError, ValueError):
         return {"enabled": False, "unavailable_reason": "invalid_configuration"}
     from .config_validation import entry_route_mappings
-    mappings = entry_route_mappings(entry, entry.data, include_features=False)
+    mappings = entry_route_mappings(entry, entry.data)
     conflict = parking_namespace_conflicts(settings, mappings)
     return {**settings, "enabled": not conflict,
             "unavailable_reason": "route_conflict" if conflict else ""}
@@ -57,11 +57,14 @@ def normalize_parking_config(value):
     return result
 
 
-def parking_namespace_conflicts(settings, mappings):
-    from .config_validation import ROUTE_ALIAS_FIELDS, mapping_group_values
-    from ...pbx.plan.mailbox_address import parse_mailbox_address
+def parking_namespace_conflicts(settings, mappings, codes=None):
+    from .config_validation import (
+        ROUTE_ALIAS_FIELDS, mailbox_codes_for_routes, mailbox_namespace_conflicts, mapping_group_values,
+    )
 
-    if any(parse_mailbox_address(value) is not None for value in (settings["access"], *settings["slots"])):
+    mappings = tuple(mappings)
+    codes = codes or mailbox_codes_for_routes(mappings)
+    if mailbox_namespace_conflicts(({"parking_feature_routes": settings},), codes):
         return True
     return any(parse_parking_address(settings, value) is not None
                for item in mappings

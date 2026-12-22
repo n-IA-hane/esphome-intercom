@@ -10,7 +10,7 @@ from typing import Any
 
 from .const import CONF_PHONEBOOK_CONTACTS
 from ...pbx.account.identity import normalize_roster_key
-from ...pbx.plan.mailbox_address import parse_mailbox_address
+from ...pbx.plan.mailbox_address import MailboxCodes, parse_mailbox_address
 from ...pbx.plan.parking_address import parse_parking_address
 
 
@@ -27,23 +27,44 @@ def normalized_aliases(values: Iterable[object]) -> set[str]:
     }
 
 
-def mailbox_route_aliases(item: Mapping[str, Any]) -> tuple[str, ...]:
+def mailbox_route_aliases(item: Mapping[str, Any], codes: MailboxCodes = MailboxCodes()) -> tuple[str, ...]:
     """Named mailbox routes share the phone/contact namespace when enabled."""
     settings = item.get("voicemail")
     if not isinstance(settings, Mapping) or not settings.get("enabled", False):
         return ()
-    aliases = tuple(f"{prefix}.{value}" for prefix in ("voicemail", "mailbox")
+    aliases = tuple(f"{prefix}{value}" for prefix in ("voicemail.", "mailbox.", "voicemail+", "mailbox+")
                  for field in ("endpoint_id", "id", "name", "extension", "username")
                  if (value := str(item.get(field) or "").strip()))
     extension = str(item.get("extension") or "")
-    return (*aliases, f"*60{extension}") if extension.isdigit() else aliases
+    return (*aliases, f"{codes.deposit}{extension}") if extension.isascii() and extension.isdigit() else aliases
 
 
-def mailbox_namespace_conflicts(mappings):
+def mailbox_codes_for_routes(mappings: Iterable[Mapping[str, Any]]) -> MailboxCodes:
+    """Resolve the selected codes, including the original boolean feature marker."""
+    for item in mappings:
+        if isinstance(item, Mapping) and isinstance(codes := item.get("mailbox_feature_routes"), MailboxCodes):
+            return codes
+    return MailboxCodes()
+
+
+def mailbox_conflicting_route(mappings, codes: MailboxCodes | None = None) -> str | None:
+    """Identify the exact address a new mailbox configuration would shadow."""
+    mappings = tuple(mappings)
+    codes = codes or mailbox_codes_for_routes(mappings)
+    for item in mappings:
+        if parking := item.get("parking_feature_routes"):
+            values = (parking["access"], *parking["slots"]) if parking.get("enabled", True) else ()
+        else:
+            values = (*(item.get(field) for field in ROUTE_ALIAS_FIELDS), *mapping_group_values(item))
+        for value in values:
+            if parse_mailbox_address(value, codes) is not None:
+                return str(value).strip()
+    return None
+
+
+def mailbox_namespace_conflicts(mappings, codes: MailboxCodes | None = None) -> bool:
     """Reject existing user routes that enabling mailbox codes would shadow."""
-    return any(parse_mailbox_address(value) is not None
-               for item in mappings
-               for value in (*(item.get(field) for field in ROUTE_ALIAS_FIELDS), *mapping_group_values(item)))
+    return mailbox_conflicting_route(mappings, codes) is not None
 
 
 def mapping_route_aliases(item: Mapping[str, Any]) -> set[str]:
@@ -84,6 +105,8 @@ class RouteOccupancy:
         self.explicit: set[str] = set()
         self.owners: dict[str, str] = {}
         self._features: list[tuple[str, Any, str]] = []
+        existing = tuple(existing)
+        self._mailbox_codes = mailbox_codes_for_routes(existing)
         for item in existing:
             self.add(item)
 
@@ -93,8 +116,10 @@ class RouteOccupancy:
         label = str(item.get("name") or item.get("id") or "").strip()
         if parking := item.get("parking_feature_routes"):
             self._features.append(("parking", parking, "parking"))
-        if item.get("mailbox_feature_routes"):
-            self._features.append(("mailbox", None, "voicemail"))
+        if mailbox := item.get("mailbox_feature_routes"):
+            if isinstance(mailbox, MailboxCodes):
+                self._mailbox_codes = mailbox
+            self._features.append(("mailbox", self._mailbox_codes, "voicemail"))
         route_keys = mapping_route_aliases(item)
         if item.get("group_id") and item.get("kind") in {"ring", "conference"}:
             # A materialised group is the same route declared by its
@@ -104,7 +129,7 @@ class RouteOccupancy:
             route_keys -= group_name
         self.routes.update(route_keys)
         self.groups.update(mapping_group_aliases(item))
-        mailboxes = {value.casefold() for value in mailbox_route_aliases(item)}
+        mailboxes = {value.casefold() for value in mailbox_route_aliases(item, self._mailbox_codes)}
         self.mailboxes.update(mailboxes)
         self.exact.update(str(value or "").strip().casefold()
                           for value in (*(item.get(field) for field in ROUTE_ALIAS_FIELDS), *mapping_group_values(item)))
@@ -119,22 +144,22 @@ class RouteOccupancy:
         for key in (*route_keys, *mapping_group_aliases(item), *mailboxes):
             self.owners.setdefault(key, label)
 
+    def _feature_owner(self, value: str) -> str | None:
+        for kind, settings, label in self._features:
+            if kind == "parking" and parse_parking_address(settings, value) is not None:
+                return label
+            if kind == "mailbox" and parse_mailbox_address(value, settings) is not None:
+                return label
+        return None
+
     def feature_conflict(self, values: Iterable[str]) -> str | None:
         """The first value a parking or mailbox feature code already claims."""
-        values = tuple(values)
-        for kind, parking, _label in self._features:
-            for value in values:
-                if kind == "parking" and parse_parking_address(parking, value) is not None:
-                    return value
-                if kind == "mailbox" and parse_mailbox_address(value) is not None:
-                    return value
-        return None
+        return next((value for value in values if self._feature_owner(value) is not None), None)
 
     def route_conflict(self, value: str) -> str | None:
         """Who owns ``value`` as a phone/contact route, or None when it is free."""
-        for kind, parking, label in self._features:
-            if (parse_parking_address(parking, value) if kind == "parking" else parse_mailbox_address(value)) is not None:
-                return label
+        if owner := self._feature_owner(value):
+            return owner
         key = normalize_roster_key(value.casefold())
         if key in self.routes or key in self.groups:
             return self.owners.get(key, "")
@@ -171,7 +196,7 @@ def conflicting_route(
         if value.casefold() in mailbox_keys:
             return value
     occupied = RouteOccupancy(existing)
-    if (feature := occupied.feature_conflict((*routes, *groups))) is not None:
+    if (feature := occupied.feature_conflict((*routes, *groups, username))) is not None:
         return feature
     existing_routes, existing_groups = occupied.routes, occupied.groups
     existing_mailboxes, existing_exact = occupied.mailboxes, occupied.exact
@@ -240,7 +265,7 @@ def entry_route_mappings(
     if exclude_contact_id is not None:
         mappings = [item for item in mappings if item.get("id") != exclude_contact_id]
     if include_features:
-        mappings.append({"mailbox_feature_routes": True})
+        mappings.append({"mailbox_feature_routes": MailboxCodes.from_data(data)})
         mappings.append({"parking_feature_routes": parking_addresses(data.get("parking", {}))})
     mappings.extend(
         item
