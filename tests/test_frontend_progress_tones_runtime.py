@@ -14,9 +14,10 @@ pytestmark = [pytest.mark.js_runtime, pytest.mark.skipif(not shutil.which("node"
 def _run(script):
     preamble = """
 import assert from "node:assert/strict";
-const sources = [];
+const sources = [], contexts = [];
 class AudioContext {
-  constructor() {this.state = 'running'; this.currentTime = 0; this.destination = {};}
+  constructor() {this.state = 'running'; this.currentTime = 0; this.destination = {}; contexts.push(this);}
+  async close() {this.state = "closed";}
   createBuffer(channels, count, rate) {
     assert.equal(channels, 1);
     const data = new Float32Array(count);
@@ -154,7 +155,10 @@ assert.equal(active().length, 0);
 await turn();
 window.dispatchEvent(new Event('pageshow'));
 let resume;
-const blocked = engine._ringtoneContext;
+assert.ok(contexts.length && contexts.every(c => c.state === 'closed'));
+assert.equal(engine._ringtoneContext, null, 'Calling must not reserve an incoming ringtone context');
+const blocked = new AudioContext();
+engine._audioSession.prepared = {audioContext:blocked};
 blocked.state = 'suspended';
 blocked.resume = () => new Promise(resolve=>{resume=resolve;});
 const count = sources.length;
@@ -165,4 +169,14 @@ blocked.state = 'running';
 resume();
 await turn();
 assert.equal(sources.length, count, 'Late autoplay permission cannot ring an answered call');
+assert.equal(blocked.state, 'running', 'Only the call owner can close its media context');
+next();
+assert.equal(contexts.at(-1), blocked);
+update({state:'busy',sip_status_code:486,terminal_reason:'busy',can_attach_media:false});
+const terminal = contexts.at(-1);
+assert.notEqual(terminal, blocked);
+sources.at(-1).stop();
+await turn();
+assert.equal(terminal.state, 'closed');
+assert.equal(blocked.state, 'running');
 """)

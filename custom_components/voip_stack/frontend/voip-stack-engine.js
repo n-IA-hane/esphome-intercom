@@ -1933,14 +1933,23 @@ class VoipStackEngine extends EventTarget {
     this._stopProgressTone();
     if (!kind || this._pageHiding || this._ringtoneRequests.size) return;
     const run = this._progressTone = {kind};
+    let temporary;
     try {
-      const context = this._ensureRingtoneContext();
-      if (!context) return;
+      // Ringback can use the outgoing call's own output. Terminal signals
+      // outlive media teardown and must release their own temporary clock.
+      const callOutput = kind === "ringback" && (this._audioSession?.prepared?.audioContext ||
+        (this._endpointId === this._progressCall?.endpoint && this._audioSession?.audioContext));
+      let context = callOutput;
+      if (!context || context.state === "closed") {
+        const Ctor = window.AudioContext || window.webkitAudioContext;
+        if (!Ctor) return;
+        context = temporary = new Ctor();
+      }
       // A late autoplay grant must never replay a cancelled or answered call.
       if (context.state === "suspended") await settleWithin(context.resume(), 500);
       if (this._progressTone !== run || context.state !== "running") return;
       const output = this._mediaDevices.preference("audiooutput") || "";
-      if (context.setSinkId && context.sinkId !== output) await context.setSinkId(output);
+      if (temporary && context.setSinkId && context.sinkId !== output) await context.setSinkId(output);
       if (this._progressTone !== run) return;
       run.playback = playVoipProgress(context, this._hass?.config?.country, kind);
       await run.playback?.drained;
@@ -1949,6 +1958,13 @@ class VoipStackEngine extends EventTarget {
       console.warn("voip-stack-engine: call progress audio unavailable", error);
     } finally {
       if (this._progressTone === run) this._progressTone = null;
+      if (temporary && temporary.state !== "closed") {
+        try {
+          await temporary.close();
+        } catch (error) {
+          console.warn("voip-stack-engine: progress audio cleanup failed", error);
+        }
+      }
     }
   }
 
