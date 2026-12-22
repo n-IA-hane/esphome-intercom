@@ -51,10 +51,15 @@ def compose_call_runtime(hass, runtime):
     if publisher is not None and publisher.registry is not calls:
         raise RuntimeError("The services belong to a different Call runtime")
 
-    from ..assist.receptionist import validate_pipeline
     from ..assist.transfer_policy import destination_choices
 
-    runtime.assist_editor = AssistEditor(partial(validate_pipeline, hass), partial(destination_choices, runtime))
+    def check_assist_pipeline(pipeline_id: str, receptionist: bool) -> None:
+        # A PBX runtime can serve calls without loading HA's conversation agent.
+        from ..assist.receptionist import validate_pipeline
+
+        validate_pipeline(hass, pipeline_id, receptionist)
+
+    runtime.assist_editor = AssistEditor(check_assist_pipeline, partial(destination_choices, runtime))
 
     if services.get("call_digits") is None:
         from ..sip.in_dialog import CallDigits
