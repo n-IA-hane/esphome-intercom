@@ -25,6 +25,12 @@ def counterpart_display(value="", *, fallback="", name="", display_name="", endp
         return value
 
     if direction == "incoming" and label(caller):
+        # A numeric provider label can repeat the very same caller in a
+        # different national format. Never replace an already resolved name.
+        if (directory is not None and display_name and not updated
+                and all(c in "0123456789+().- " for c in display_name)
+                and directory.caller_display_name(display_name) == caller):
+            return caller
         # Forwarded/answered-by identity belongs to the local destination.
         # Keep a cached caller label only when it is not that other party.
         cached_name = label(name) or label(value)

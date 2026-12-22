@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from ...core.sip import SipMessage, make_tag
+from ...core.sip import SipMessage, SipUri, make_tag
 from ...core.sip_auth import parse_digest_challenge
 from ...pbx.account.identity import normalize_roster_key
 from ...pbx.call.phases import LegPhase
@@ -20,6 +20,8 @@ from .inbound_identity import apply_inbound_identity
 from .sip_listener_request import SipRequestResult
 from .sip_registrar import REALM
 from .trunk_identity import authenticated_inbound_trunk, identify_inbound_trunk, trunk_inbound_source_available
+
+_WITHHELD = {"anonymous", "restricted", "unavailable", "unknown", "withheld", "private"}
 
 if TYPE_CHECKING:
     from ...pbx.account.endpoint_registry import EndpointRegistry
@@ -172,6 +174,7 @@ def authorize_initial_invite(
 def apply_caller_identity(
     request: SipMessage, classified: SipInitialInvite, *,
     trunk_config: Callable[[str], dict[str, Any]], display_name: Callable[[str, str], str],
+    same_number: Callable[[str, str], bool],
 ) -> SipInitialInvite:
     """Resolve an admitted identity while honoring the peer's SIP privacy headers."""
     if classified.received_via_trunk:
@@ -182,12 +185,21 @@ def apply_caller_identity(
 
     user = classified.caller_number
     display = classified.caller_name
-    number_key = normalize_roster_key(user)
-    if not number_key or (display and not (number_key.isdecimal() and normalize_roster_key(display) == number_key)):
-        return classified
-    if (user.casefold() in {"anonymous", "restricted", "unavailable", "unknown", "withheld", "private"}
+    if (user.casefold() in _WITHHELD
             or (classified.caller_uri and classified.caller_uri.host.casefold() == "anonymous.invalid")
             or any(value.strip().casefold() not in {"", "none"} for value in request.header_values("Privacy"))):
+        if classified.received_via_trunk:
+            # Retain the source fields on the admitted request for the transaction.
+            # All subsequent presentations and forwarded legs use the private identity.
+            label = classified.caller if classified.caller.casefold() in _WITHHELD else "Anonymous"
+            return replace(classified, caller=label, caller_uri=SipUri("anonymous", "anonymous.invalid"),
+                           caller_route="anonymous")
+        return classified
+    number_key = normalize_roster_key(user)
+    if not number_key or (display and not (
+        number_key.isdecimal() and (normalize_roster_key(display) == number_key
+                                    or classified.received_via_trunk and same_number(user, display))
+    )):
         return classified
     name = display_name(classified.identified_source_endpoint_id, user)
     return replace(classified, caller=name) if name else classified

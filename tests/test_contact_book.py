@@ -27,6 +27,17 @@ pytestmark = pytest.mark.unit
 REGION = "LB"
 
 
+@pytest.mark.parametrize(("display", "same"), [
+    ("3331234567", True), ("00393331234567", True), ("+39 333 123 4567", True),
+    ("+393331234568", False), ("Support 3331234567", False), ("3331234567 ext 2", False),
+    ("anonymous", False), ("*3331234567", False), ("", False),
+])
+def test_international_caller_display_is_a_number_echo_only(display, same):
+    from custom_components.voip_stack.pbx.contacts.numbers import caller_number_echo
+
+    assert caller_number_echo("+393331234567", display, "IT") is same
+
+
 def mk(cid, source, name, *raws, **kw):
     numbers = with_e164([ContactNumber(raw=r) for r in raws], REGION)
     return Contact(id=cid, source_id=source, name=name, numbers=numbers, **kw)

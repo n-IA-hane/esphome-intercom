@@ -129,7 +129,11 @@ def apply_inbound_identity(invite, config: Mapping, request: sip.SipMessage):
 
 def identity_fields(invite) -> dict[str, str]:
     """Copy the small immutable ingress snapshot, never request headers."""
-    return {key: str(getattr(invite, key, "") or "") for key in INBOUND_IDENTITY_KEYS}
+    fields = {key: str(getattr(invite, key, "") or "") for key in INBOUND_IDENTITY_KEYS}
+    if (getattr(invite, "received_via_trunk", False)
+            and getattr(getattr(invite, "caller_uri", None), "host", "").casefold() == "anonymous.invalid"):
+        fields.update(caller_number="anonymous", caller_name=invite.caller)
+    return fields
 
 
 def inbound_from_uri(invite) -> str:

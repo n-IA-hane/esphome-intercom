@@ -392,7 +392,7 @@ def projection_details(runtime, session, endpoint_id=""):
         source_peer = (pending_peer.role in {"caller", "source", "trunk"}
                        or _source_endpoint(session, peer_id))
         peer_name = (peer.name if peer is not None else
-                     (details.get("caller_name") or session.caller) if source_peer else session.callee)
+                     (session.caller or details.get("caller_name")) if source_peer else session.callee)
         details.update(peer_name=peer_name, caller_name=peer_name,
             source_endpoint_id=peer_id)
     if destination_view and answered and details.get("peer_name"):

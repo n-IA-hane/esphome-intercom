@@ -18,8 +18,61 @@ from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
 from .test_automation_originate_ha import assert_call_resources_released, lab as lab
 from .test_native_route_precedence_ha import attach
 from .test_peer_trunk_ingress_ha import bind_peer, peer_client
+from .test_contact_book_directory_ha import book_lab as book_lab
 
 pytestmark = pytest.mark.ha
+
+
+@pytest.mark.parametrize(("number", "display", "expected"), [
+    ("+393331234567", "3331234567", "Pat"),
+    ("+393331234567", "00393331234567", "Pat"),
+    ("3331234567", "+393331234567", "Pat"),
+    ("+393331234567", "PBX name", "PBX name"),
+    ("+393331234567", "3331234568", "3331234568"),
+])
+async def test_forwarded_trunk_keeps_original_number_and_resolves_secondary_mobile(
+    book_lab, number, display, expected,
+):
+    from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE, Contact, ContactNumber
+    from custom_components.voip_stack.ha.runtime.counterpart_display import counterpart_display
+
+    lab = book_lab
+    lab.store.update_settings(home_region="IT")
+    lab.store.upsert_manual([Contact("test-client", MANUAL_SOURCE, "Pat", numbers=(
+        ContactNumber("0212345678", label="work", preferred=True),
+        ContactNumber("3331234567", label="cell"),
+    ))])
+    bind_peer(lab)
+    peer = peer_client("UDP", caller=number)
+    peer.local_name = display
+    run = await attach(lab, {"ingress": "trunk", "trunk": "remote"}, [
+        {"action": "voip_stack.forward", "data": {"destination": "bedroom0"}},
+    ])
+    try:
+        state = await peer.invite(target="0550000007", remote_host="127.0.0.1",
+            remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
+        if state == "ringing":
+            state = await peer.wait_for_final(timeout=3)
+        assert state == "in_call"
+        await asyncio.wait_for(lab.phones[0].answered.wait(), 3)
+        await asyncio.gather(*run.tasks)
+        snapshot, = run.snapshots
+        assert (snapshot["caller_number"], snapshot["caller_name"]) == (number, display)
+        received, = lab.phones[0].invites
+        assert sip.parse_sip_uri(sip.name_addr_uri(received.header("From"))).user == number
+        assert sip.name_addr_display_name(received.header("From")) == expected
+        session = lab.calls.get_session(peer.dialog_ids.call_id)
+        assert counterpart_display(direction="incoming", caller=session.caller, display_name=display,
+                                    directory=lab.runtime.directory) == expected
+        await peer.terminate()
+        await asyncio.wait_for(session.terminated.wait(), 3)
+        assert_call_resources_released(lab)
+    finally:
+        run.detach()
+        if peer.dialog_ids and lab.calls.get_session(peer.dialog_ids.call_id):
+            await peer.terminate()
+        await peer.close()
+        await asyncio.gather(*run.tasks, return_exceptions=True)
 
 
 @pytest.mark.parametrize("second_forward", [False, True], ids=["direct", "forward-again"])

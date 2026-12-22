@@ -45,6 +45,16 @@ def caller_keys(raw: str, region: str) -> tuple[str, ...]:
     return tuple(keys)
 
 
+def caller_number_echo(number: str, display: str, region: str) -> bool:
+    """Compare numeric From labels with the same keys used by the address book."""
+    for raw in (number, display):
+        if not raw or len(raw) > 64 or any(c not in "0123456789+().- " for c in raw):
+            return False
+        if "+" in raw.strip().removeprefix("+"):
+            return False
+    return bool(set(caller_keys(number, region)).intersection(caller_keys(display, region)))
+
+
 def dialable(raw: str) -> str:
     """Keep digits, ``*``, ``#`` and a ``+`` that opens the number.
 

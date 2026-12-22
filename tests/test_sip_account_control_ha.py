@@ -216,6 +216,10 @@ async def test_trunk_incoming_display_uses_the_published_directory(trunks, numbe
     invite = listener._parse_initial_invite(request, ("127.0.0.1", 5060), authorize=True)
     assert invite.received_via_trunk and not invite.identified_source_endpoint_id
     assert (invite.caller, invite.caller_number, invite.caller_name) == (expected, number, display)
+    if privacy:
+        from custom_components.voip_stack.drivers.sip.inbound_identity import identity_fields, inbound_from_uri
+        assert identity_fields(invite)["caller_number"] == "anonymous"
+        assert inbound_from_uri(invite) == "sip:anonymous@anonymous.invalid"
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)

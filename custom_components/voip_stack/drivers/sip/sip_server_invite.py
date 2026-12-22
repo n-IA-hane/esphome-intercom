@@ -1008,6 +1008,7 @@ class SipIncomingInvites:
                 original = delayed.initial_invite if delayed is not None else None
             if original is not None:
                 initial = replace(initial, **identity_fields(original), caller=original.caller,
+                                  caller_uri=original.caller_uri, caller_route=original.caller_route,
                                   received_via_trunk=original.received_via_trunk,
                                   trunk_id=original.trunk_id,
                                   outbound_trunk_id=original.outbound_trunk_id,
