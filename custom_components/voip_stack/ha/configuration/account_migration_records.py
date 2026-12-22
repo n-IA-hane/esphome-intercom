@@ -37,8 +37,12 @@ def rewrite_account_record(data, kind, mapping):
         if isinstance(policy, dict) and isinstance(policy.get('agent_order'), (list, tuple)):
             policy['agent_order'] = [account_reference(value, mapping) for value in policy['agent_order']]
         if isinstance(policy, dict):
+            if isinstance(policy.get("agent_levels"), (list, tuple)):
+                for row in policy["agent_levels"]:
+                    if isinstance(row, dict) and "phone" in row:
+                        row["phone"] = account_reference(row["phone"], mapping)
             for field in ('fallback', 'fallback_full', 'fallback_timeout', 'fallback_no_agents',
-                          'fallback_disabled', 'fallback_removed'):
+                          'fallback_disabled', 'fallback_removed', 'fallback_key', 'fallback_join_empty'):
                 if field in policy:
                     policy[field] = account_reference(policy[field], mapping)
     if kind == 'physical_phone':

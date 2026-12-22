@@ -656,3 +656,20 @@ async def test_legacy_singleton_state_registry_entry_moves_in_the_same_identity_
     assert after.unique_id == 'phone_endpoint_Casa_call_state'
     assert after.name == 'My existing call state'
     assert entry.data['legacy_phone_references']['default'] == 'Casa'
+
+
+def test_queue_rekeys_level_and_exit_references_without_changing_speech_or_keys():
+    from custom_components.voip_stack.ha.configuration.account_migration_records import rewrite_account_record
+
+    queue = {"kind": "queue", "members": ["Desk"], "policy": {
+        "agent_levels": [{"phone": "Desk", "level": 2}],
+        "fallback_key": "Desk", "fallback_join_empty": "Desk", "exit_key": "2",
+        "announcements": [{"event": "welcome", "message": "Desk"}],
+    }}
+    renamed = rewrite_account_record(queue, "group", {"Desk": "Office", "2": "Other"})
+    assert renamed["members"] == ["Office"]
+    policy = renamed["policy"]
+    assert policy["agent_levels"] == [{"phone": "Office", "level": 2}]
+    assert policy["fallback_key"] == policy["fallback_join_empty"] == "Office"
+    assert policy["exit_key"] == "2" and policy["announcements"][0]["message"] == "Desk"
+    assert queue["policy"]["agent_levels"][0]["phone"] == "Desk"
