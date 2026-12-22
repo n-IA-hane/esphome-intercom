@@ -12,9 +12,9 @@ const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIC
 const { publicDisplayName, publicDisplayAddress } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { installWheelScrollHandoff } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
-const { localPhonebookPage, contactNumbers, telephoneAddress, dialableExtension, phonebookControls, phonebookStyles, openPhonebook, stillListed, inPhonebook } =
+const { AccountDirectory, localPhonebookPage, contactNumbers, telephoneAddress, dialableExtension, phonebookControls, phonebookStyles, openPhonebook, stillListed, inPhonebook } =
   await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
-export { openPhonebook, stillListed, dialableExtension, inPhonebook };
+export { AccountDirectory, openPhonebook, stillListed, dialableExtension, inPhonebook };
 
 class VoipPhonebookView extends HTMLElement {
   constructor() {

@@ -514,3 +514,262 @@ def test_internal_search_keeps_the_shortcut_uri_and_dismisses_obsolete_routes(da
     }""")
     page.get_by_text("No matching contacts.", exact=True).wait_for()
     assert page.evaluate("calls.length") == 1
+
+
+def account_directory(page, dashboard):
+    """Serve the common sensor and the two public account directory requests separately."""
+    page.set_default_timeout(3500)
+    page.evaluate("""dashboard => {
+      const row = (name,extension,quick=true) => ({id:'entry'+extension, name, extension,
+        metadata:{directory_destination:true, quick_dial:quick}});
+      window.common=[row('Welcome','708')];
+      window.privateRows={
+        studio:[row('Annunci ufficio','7998')], bedroom:[row('Coda','7999')],
+        desk:[row('Annunci ufficio','7998')], chiara:[row('Coda','7999')],
+      };
+      window.books=[];
+      window.lookups=[];
+      window.pending=[];
+      const hostHass=dashboard ? hass : card._hass;
+      const call=hostHass.callWS;
+      hostHass.callWS=async request=>{
+        if (request.type === 'voip_stack/phonebook/for_account') {
+          books.push(request.endpoint_id);
+          const result={contacts:privateRows[request.endpoint_id] || [], account_directory:window.currentVersion};
+          if (window.delay) return new Promise(resolve=>pending.push(()=>resolve(result)));
+          if (window.fail) throw new Error('Access denied');
+          if (window.mismatch) result.account_directory='obsolete';
+          return result;
+        }
+        if (request.type === 'voip_stack/phonebook/search') {
+          lookups.push(request.endpoint_id);
+          const items=[...common,...(privateRows[request.endpoint_id]||[])].map(item=>({
+            ...item,metadata:{...item.metadata,contact_source:'internal'}}));
+          if (window.delaySearch) return new Promise(resolve=>pending.push(()=>resolve({items,total:items.length})));
+          return {items,total:items.length};
+        }
+        return call(request);
+      };
+      window.installBook=(version='one',rows=common)=>{
+        window.currentVersion=version;
+        const roster_json=JSON.stringify({contacts:rows,...(version && {account_directory:version})});
+        const sensor={attributes:{roster_json}};
+        if (dashboard) {
+          hass={...hass,states:{'sensor.renamed_phonebook':sensor}};
+          card.hass=hass;
+        } else {
+          card._hass.states['sensor.contacts']=sensor;
+          card._loadSharedRoster();
+          card._render();
+        }
+      };
+    }""", dashboard)
+
+
+def test_dashboard_switches_account_directories_and_ignores_outdated_responses(dashboard_page):
+    page = dashboard_page
+    directory_dashboard(page)
+    account_directory(page, True)
+    page.evaluate("installBook(null)")
+    assert page.evaluate("books") == []
+    page.evaluate("installBook()")
+    announcements = page.locator('[data-key="contact:entry7998"]')
+    queue = page.locator('[data-key="contact:entry7999"]')
+    welcome = page.locator('[data-key="contact:entry708"]')
+    announcements.wait_for()
+    assert welcome.count() and not queue.count()
+    assert page.evaluate("books") == ["studio"]
+    page.locator(".directory-tile button").click()
+    page.locator(".directory-person").filter(has_text="Annunci ufficio").click()
+    assert page.evaluate("lookups") == ["studio"]
+    assert page.evaluate("calls") == [["studio","7998"]]
+    page.evaluate("""() => {
+      window.delay=true;
+      installBook('two');
+      window.delay=false;
+      window.ownerState={...ownerState,endpoint_id:'bedroom',device_id:'bedroom-device',revision:4,sequence:4};
+      card.setConfig({...card._config, device_id:'bedroom-device'});
+    }""")
+    queue.wait_for()
+    page.evaluate("pending.shift()()")
+    assert not announcements.count() and welcome.count()
+    assert page.evaluate("books") == ["studio", "studio", "bedroom"]
+    page.locator(".directory-tile button").click()
+    page.locator(".directory-person").filter(has_text="Coda").click()
+    assert page.evaluate("calls.at(-1)") == ["bedroom", "7999"]
+    assert page.evaluate("lookups.at(-1)") == "bedroom"
+    page.evaluate("host.pushOwner({...ownerState, can_control:false, revision:5, sequence:5})")
+    assert not queue.count() and welcome.count()
+    page.evaluate("host.pushOwner({...ownerState, can_control:true, revision:6, sequence:6})")
+    queue.wait_for()
+    page.evaluate("window.fail=true; installBook('three')")
+    assert not queue.count() and welcome.count()
+    page.evaluate("window.fail=false; window.mismatch=true; installBook('four')")
+    assert not queue.count()
+    page.evaluate("window.mismatch=false; installBook(null)")
+    assert not queue.count()
+
+
+def test_sip_card_private_only_directory_and_transfer_revoke_choices_on_owner_or_permission_change(card_page):
+    page = card_page
+    sip_directory(page)
+    account_directory(page, False)
+    page.evaluate("window.common=[]; installBook()")
+    menu = page.locator(".destination-select")
+    assert menu.locator("option").all_text_contents() == ["Phonebook…", "Annunci ufficio"]
+    menu.select_option("7998")
+    assert page.evaluate("localStorage.getItem('voip_softphone_destination_desk-device')") is None
+    menu.select_option(index=0)
+    page.locator(".directory-person").click()
+    assert page.evaluate("lookups") == ["desk"]
+    page.evaluate("""() => {
+      card._accountSnapshot={...card._accountSnapshot,endpoint_id:'chiara'};
+      card._render();
+    }""")
+    assert "Annunci ufficio" not in menu.inner_text()
+    assert "Coda" in menu.inner_text()
+    assert page.evaluate("card._els.callBtn.disabled")
+    page.evaluate("startTransfer()")
+    menu.select_option(index=0)
+    page.locator(".directory-person").filter(has_text="Coda").click()
+    assert menu.input_value() == "7999"
+    page.evaluate("card._accountSnapshot.can_control=false; card._render()")
+    assert not menu.locator("option[value='7999']").count()
+    assert page.evaluate("card._getAccountTargetDevice()") is None
+    page.evaluate("card._accountSnapshot.can_control=true; card._render()")
+    menu.select_option(index=0)
+    page.locator(".directory-person").filter(has_text="Coda").click()
+    page.evaluate("card._els.callBtn.click()")
+    assert page.evaluate("transfers[0].destination") == "7999"
+    assert page.evaluate("lookups") == ["desk","chiara","chiara"]
+
+
+def test_sip_card_discards_pending_search_on_connection_change_and_refuses_wrong_versions(card_page):
+    page = card_page
+    sip_directory(page)
+    account_directory(page, False)
+    page.evaluate("""() => {
+      card._hass.connection=new EventTarget();
+      window.privateRows.desk[0].metadata.quick_dial=false;
+      window.common=[];
+      installBook('v1');
+      window.delaySearch=true;
+    }""")
+    menu = page.locator(".destination-select")
+    assert menu.locator("option").all_text_contents() == ["Phonebook…","Destination"]
+    menu.select_option(index=0)
+    page.wait_for_function("pending.length===1")
+    page.evaluate("""() => {
+      window.delay=true;
+      card._hass.connection = new EventTarget();
+      card._render();
+      pending.shift()();
+    }""")
+    assert not page.locator("dialog.phonebook-picker[open]").count()
+    assert not menu.locator("option[data-phonebook]").count()
+    page.evaluate("window.delay=false; window.mismatch=true; installBook('v2'); pending.shift()()")
+    assert not menu.locator("option[data-phonebook]").count()
+    page.evaluate("window.mismatch=false; installBook('v3')")
+    assert menu.locator("option[data-phonebook]").count() == 1
+    page.evaluate("card._hass.connection.dispatchEvent(new Event('disconnected'))")
+    assert not menu.locator("option[data-phonebook]").count()
+    page.evaluate("window.fail=true; card._hass.connection.dispatchEvent(new Event('ready'))")
+    assert not menu.locator("option[data-phonebook]").count()
+    assert page.evaluate("books.length") == 5
+    assert page.evaluate("calls") == []
+
+
+def test_dashboard_and_embedded_transfer_share_one_account_directory(popup_page):
+    page = popup_page
+    page.set_default_timeout(3700)
+    page.evaluate("""async () => {
+      phone={...phone,kind:'sip_account',state:'in_call',availability:'available',
+        calls:[{id:'desk-call',generation:7,state:'confirmed',direction:'outgoing',peer_name:'Guest'}]};
+      current={...current,state:'in_call',call_id:'desk-call',generation:7,
+        can_control:true,can_attach_media:false,peer_name:'Guest'};
+      const extra={id:'announce',name:'Annunci ufficio',extension:'7998',metadata:{directory_destination:true}};
+      hass.states['sensor.voip_phonebook']={attributes:{roster_json:JSON.stringify({account_directory:'A',contacts:[]})}};
+      const send=hass.connection.sendMessagePromise;
+      window.queries=[]; window.transfers=[];
+      hass.connection.sendMessagePromise=async request=>{
+        if(request.type==='voip_stack/list_devices')return {devices:[phone],entity_ids:{phonebook:'sensor.voip_phonebook'}};
+        if(request.type==='voip_stack/resolve_device')return phone;
+        if(request.type.startsWith('voip_stack/phonebook/')){
+          queries.push(request);
+          if(request.type==='voip_stack/phonebook/for_account')return {account_directory:'A',contacts:[extra]};
+          return {items:[{...extra,metadata:{contact_source:'internal'}}],total:1};
+        }
+        if(request.service==='transfer') {transfers.push(request.service_data);return {response:{success:true}};}
+        return send(request);
+      };
+      const subscribe=hass.connection.subscribeMessage;
+      hass.connection.subscribeMessage=async(callback,request)=>{
+        if(request.type!=='voip_stack/subscribe_phone_states')return subscribe(callback,request);
+        const record={callback,request,active:true};streams.push(record);
+        queueMicrotask(()=>callback({kind:'snapshot',revision:1,phones:[phone]}));
+        return()=>{record.active=false;};
+      };
+      await import('/voip-stack-card.js');
+      await import('/voip-stack-dashboard-card.js');
+      window.host=document.createElement('voip-stack-dashboard-card');
+      host.setConfig({device_id:phone.device_id});document.body.append(host);root.provideHass(host);
+    }""")
+    page.wait_for_function("host._phoneView?._accountSnapshot?.call_id==='desk-call'")
+    dashboard = page.locator("voip-stack-dashboard-card")
+    dashboard.get_by_role("button", name="Keypad", exact=True).first.click()
+    card = page.locator("voip-stack-card")
+    card.get_by_role("button", name="Transfer call", exact=True).click()
+    menu = card.get_by_role("combobox", name="Destination", exact=True)
+    assert menu.locator("option").all_text_contents() == ["Phonebook…", "Annunci ufficio"]
+    menu.select_option(index=0)
+    card.locator(".directory-person").click()
+    card.get_by_role("button", name="Transfer", exact=True).click()
+    assert page.evaluate("transfers") == [
+        {"device_id":"desk-device","destination":"7998","call_id":"desk-call","expected_generation":7}]
+    assert page.evaluate("queries") == [
+        {"type":"voip_stack/phonebook/for_account","endpoint_id":"browser:desk"},
+        {"type":"voip_stack/phonebook/search","endpoint_id":"browser:desk","query":"","offset":0,"limit":50},
+    ]
+    page.evaluate("push({can_control:false})")
+    page.wait_for_function("host._directory.length===0 && host._phoneView._directory.length===0")
+
+
+def test_scoped_search_error_removes_account_shortcuts_but_keeps_common_contacts(card_page):
+    page = card_page
+    sip_directory(page)
+    account_directory(page, False)
+    page.evaluate("""() => {
+      const send=card._hass.callWS;
+      card._hass.callWS=request=>{
+        if (request.type === 'voip_stack/phonebook/search') {
+          window.failedSearch=request; throw {code:'unauthorized'};
+        }
+        return send(request);
+      };
+      installBook();
+    }""")
+    menu = page.locator(".destination-select")
+    menu.select_option("7998")
+    menu.select_option(index=0)
+    page.wait_for_function("window.failedSearch && !card._picker")
+    assert page.evaluate("failedSearch.endpoint_id") == "desk"
+    assert "Annunci ufficio" not in menu.inner_text()
+    assert "Welcome" in menu.inner_text()
+    assert page.evaluate("card._els.callBtn.disabled")
+    assert page.evaluate("books") == ["desk"]
+
+
+def test_dashboard_uses_monitored_esp_owner_for_account_directory(dashboard_page):
+    page = dashboard_page
+    directory_dashboard(page)
+    account_directory(page, True)
+    page.evaluate("""() => {
+      privateRows.reception=privateRows.studio;
+      card.setConfig({...card._config,device_id:'reception-device'});
+      installBook('office',[]);
+    }""")
+    page.locator(".directory-tile button").click()
+    page.locator(".directory-person").filter(has_text="Annunci ufficio").click()
+    assert page.evaluate("books") == ["reception"]
+    assert page.evaluate("lookups") == ["reception"]
+    assert page.evaluate("calls") == [["reception","7998"]]

@@ -10,15 +10,74 @@ const { publicDialTarget, publicDisplayName, publicDisplayAddress } =
 
 const PAGE = 50;
 
-// The sensor supplies a source for address book records. Internal destinations
-// enter the picker only when their own shortcut has been turned off.
+// Both the sensor and account projection distinguish address book records
+// and configured destinations from system entries and monitored phones.
 export function inPhonebook(row) {
-  return row?.enabled !== false && !!(row?.metadata?.contact_source || row?.metadata?.quick_dial === false);
+  return row?.enabled !== false && !!(row?.metadata?.contact_source ||
+    row?.metadata?.directory_destination || row?.metadata?.quick_dial === false);
 }
 
 function isInternal(row) {
   const source = row.metadata?.contact_source;
-  return source === "internal" || (!source && row.metadata?.quick_dial === false);
+  return source === "internal" || (!source && inPhonebook(row));
+}
+
+// Each mounted phone owns one request at a time. A Dashboard also supplies
+// its embedded phone, so transfer and direct calls see one account snapshot.
+export class AccountDirectory {
+  constructor(changed) {
+    this.changed = changed;
+    this.disconnected = () => { this.offline = true; this.scope = null; changed(); };
+    this.ready = () => { this.offline = false; this.scope = null; changed(); };
+  }
+
+  reset() {
+    this.connection?.removeEventListener?.("disconnected", this.disconnected);
+    this.connection?.removeEventListener?.("ready", this.ready);
+    this.connection = this.scope = null;
+    this.offline = false;
+  }
+
+  static forTarget(scope, target) {
+    return target?.id && scope?.contacts.some(row => row.id === target.id) ? scope : null;
+  }
+
+  sync(hass, version, endpoint) {
+    if (version == null || !endpoint || !hass?.callWS) { this.reset(); return null; }
+    if (this.connection !== hass.connection) {
+      this.reset();
+      this.connection = hass.connection;
+      this.connection?.addEventListener?.("disconnected", this.disconnected);
+      this.connection?.addEventListener?.("ready", this.ready);
+    }
+    if (this.offline || this.connection?.connected === false) {
+      this.scope = null;
+      return null;
+    }
+    const user = hass.user?.id;
+    if (this.scope?.version !== version || this.scope.endpoint !== endpoint || this.scope.user !== user) {
+      this.scope = {version, endpoint, user, connection:hass.connection, contacts:[]};
+      void this.load(hass, this.scope);
+    }
+    return this.scope;
+  }
+
+  async load(hass, request) {
+    let response;
+    try {
+      response = await hass.callWS({type:"voip_stack/phonebook/for_account", endpoint_id:request.endpoint});
+    } catch { /* Leave only the common sensor rows available. */ }
+    if (request !== this.scope) return;
+    const ready = response?.account_directory === request.version && Array.isArray(response?.contacts);
+    const scope = {...request, ready, contacts:ready ? response.contacts.filter(row => row && row.enabled !== false) : []};
+    scope.revoke = () => {
+      if (this.scope !== scope) return;
+      this.scope = {...request, ready:false};
+      this.changed();
+    };
+    this.scope = scope;
+    this.changed();
+  }
 }
 
 function element(tag, className, text) {
@@ -167,7 +226,7 @@ const pickerStyles = `
   .directory-status { padding:8px; }
 `;
 
-export function openPhonebook({root, hass, t, rows, current, choose, direct = false, release}) {
+export function openPhonebook({root, hass, t, rows, current, choose, direct = false, release, account}) {
   const dialog = element("dialog", "phonebook-picker");
   dialog.setAttribute("aria-label", t("Phonebook"));
   const style = element("style", "", phonebookStyles + pickerStyles);
@@ -181,7 +240,10 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
   let published = rows();
   let pageOffset = 0;
   let timer;
-  let local = !hass.callWS;
+  // Only legacy sensors omit the account scope. A pending or revoked scope
+  // permits local search of common entries, never an unscoped request.
+  const endpoint = account?.endpoint;
+  let local = !hass.callWS || (account !== undefined && !account?.ready);
   const active = () => dialog.open && dialog.isConnected && current();
   const select = (row, address, request) => {
     if (!active() || generation !== request) return;
@@ -238,9 +300,11 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
     let page;
     if (!local) {
       try {
-        page = await hass.callWS({type:"voip_stack/phonebook/search", query, offset, limit:PAGE});
+        page = await hass.callWS({type:"voip_stack/phonebook/search", query, offset, limit:PAGE,
+          ...(endpoint ? {endpoint_id:endpoint} : {})});
       } catch (error) {
         if (!active() || request !== generation) return;
+        if (account?.ready) { account.revoke(); return; }
         if (error?.code === "unknown_command") local = true;
         else {
           const retry = element("button", "", t("Try again"));

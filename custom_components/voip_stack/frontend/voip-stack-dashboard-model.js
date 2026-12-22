@@ -6,8 +6,8 @@
 /** Pure projections for the operator dashboard. Call state stays in HA. */
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 const { phoneCallPresentation, publicDialTarget, publicDisplayName, publicDisplayAddress } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
-const { dialableExtension, inPhonebook } = await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(VERSION)}`);
-export { inPhonebook };
+const { AccountDirectory, dialableExtension, inPhonebook } = await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(VERSION)}`);
+export { AccountDirectory, inPhonebook };
 
 const ACTIVE_STATES = new Set(["ringing", "calling", "connecting", "answering", "in_call", "held", "terminating"]);
 const INTERNAL_KINDS = new Set(["browser", "sip_account", "esphome", "sip_account"]);
@@ -24,13 +24,16 @@ export function normaliseDashboardConfig(value = {}) {
   return { ...value, device_id: String(value.device_id || "").trim() };
 }
 
-export function parseDashboardRoster(value) {
+export function dashboardRoster(value) {
   try {
     const data = typeof value === "string" ? JSON.parse(value) : value;
     const entries = Array.isArray(data) ? data : data?.contacts || data?.entries || [];
-    return entries.filter((entry) => entry && entry.enabled !== false);
-  } catch (_) { return []; }
+    return {rows:entries.filter(entry => entry && entry.enabled !== false),
+      version:typeof data?.account_directory === "string" ? data.account_directory : null};
+  } catch (_) { return {rows:[], version:null}; }
 }
+
+export function parseDashboardRoster(value) { return dashboardRoster(value).rows; }
 
 function phoneForDevice(phones, deviceId) {
   if (!deviceId) return null;

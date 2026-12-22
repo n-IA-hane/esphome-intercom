@@ -58,7 +58,7 @@ const [
     terminalPeerLabel,
   },
   { buildMainCardSkeleton, buildUnconfiguredCardSkeleton, buildMailboxList, buildMailboxReader, renderMailboxIndicator },
-  { openPhonebook, stillListed, dialableExtension, inPhonebook },
+  { AccountDirectory, openPhonebook, stillListed, dialableExtension, inPhonebook },
 ] = await Promise.all([
   import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
   import(`./voip-stack-i18n.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`),
@@ -134,6 +134,7 @@ class VoipStackCard extends HTMLElement {
     this._availableDevicesLoading = false;
     this._availableDevicesRetryTimer = null;
     this._rosterEntries = [];
+    this._accountDirectory = new AccountDirectory(() => this._render());
     this._rosterSourceKey = null;
     this._accountTargetOptionsKey = null;
 
@@ -277,6 +278,9 @@ class VoipStackCard extends HTMLElement {
 
   disconnectedCallback() {
     this._closePhonebook();
+    this._accountDirectory.reset();
+    this._dashboardDirectory = null;
+    if (this._directoryScope) this._render();
     this._lifecycleGeneration++;
     this._forgetMailboxContent();
     this._ringtoneBrowse = null;
@@ -701,6 +705,12 @@ class VoipStackCard extends HTMLElement {
     this._render();
   }
 
+  setDashboardDirectory(scope) {
+    if (!this._dashboardEmbedded || this._dashboardDirectory === scope) return;
+    this._dashboardDirectory = scope;
+    if (this._directoryVersion != null) this._render();
+  }
+
   setIncomingPopupMode(enabled) {
     this._incomingPopupMode = !!enabled;
     this.toggleAttribute("data-receive-popup", this._incomingPopupMode);
@@ -769,6 +779,7 @@ class VoipStackCard extends HTMLElement {
     }
     if (oldSelector !== newSelector || oldMode !== newMode || accountChanged) {
       this._closePhonebook();
+      this._accountDirectory.reset();
       // Retire only this view's old intentions. The document runtime owns
       // accepted commands and media independently of the mounted selector.
       this._provisionalPreferences.clear();
@@ -884,7 +895,8 @@ class VoipStackCard extends HTMLElement {
 
     // Re-render when ESP state or destination changes
     if (hass) {
-      let needsRender = languageChanged;
+      let needsRender = languageChanged || oldHass?.connection !== hass.connection ||
+        oldHass?.user?.id !== hass.user?.id;
       let newEspState = null;
       let espStateChanged = false;
       let lastReasonChanged = false;
@@ -1196,6 +1208,7 @@ class VoipStackCard extends HTMLElement {
   _saveAccountTargetPreference(destination) {
     this._accountDestination = destination;
     this._legacyAccountTargetId = "";
+    if (this._directoryScope?.contacts.some(entry => publicDialTarget(entry) === destination)) return;
     try {
       if (destination) localStorage.setItem(this._accountTargetStorageKey(), destination);
       else localStorage.removeItem(this._accountTargetStorageKey());
@@ -1502,14 +1515,57 @@ class VoipStackCard extends HTMLElement {
     if (this._rosterSourceKey === sourceKey) return false;
     this._rosterSourceKey = sourceKey;
     let contacts = [];
+    this._directoryVersion = null;
     if (raw) {
       try {
         const parsed = JSON.parse(raw);
+        if (typeof parsed?.account_directory === "string") this._directoryVersion = parsed.account_directory;
         contacts = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.contacts) ? parsed.contacts : []);
       } catch (err) {
         console.error("Invalid voip roster_json:", err);
       }
     }
+    this._commonContacts = contacts;
+    this._syncDirectory(true);
+    return true;
+  }
+
+  _syncDirectory(refresh = false) {
+    if (!this._commonContacts || (!refresh && this._directoryVersion == null && !this._directoryScope)) return;
+    const snapshot = this._accountSnapshot;
+    const controlled = this.isConnected && this._isSipAccountMode() && snapshot?.can_control === true &&
+      snapshot.kind !== "closed" && snapshot.enabled !== false &&
+      (!snapshot.device_id || snapshot.device_id === this._getConfigDeviceId());
+    const endpoint = controlled ? snapshot.endpoint_id : "";
+    let scope = null;
+    if (this._dashboardEmbedded) {
+      const owner = this._dashboardDirectory;
+      if (this.isConnected && owner && owner.version === this._directoryVersion &&
+          owner.connection === this._hass?.connection && owner.user === this._hass?.user?.id &&
+          owner.endpoint === (this._isSipAccountMode() ? endpoint : this._mirroredPhoneState()?.endpoint_id)) {
+        scope = owner;
+      }
+    } else {
+      scope = this._accountDirectory.sync(this._hass, this._directoryVersion, endpoint);
+    }
+    const previous = this._directoryScope;
+    if (!refresh && previous === scope) return;
+    if (previous !== scope) {
+      this._picker?.close();
+      if (this._directoryChoice) this._directoryChoice = null;
+      const wasPrivate = address => address && previous?.contacts.some(row => publicDialTarget(row) === address);
+      if (wasPrivate(this._accountDestination)) {
+        this._accountDestination = "";
+        this._directoryChoice = null;
+      }
+      const draft = this._transferDraft;
+      if (draft && (draft.directoryChoice || wasPrivate(draft.destination))) {
+        draft.directoryChoice = null;
+        draft.destination = "";
+      }
+      this._directoryScope = scope;
+    }
+    const contacts = scope?.contacts.length ? [...this._commonContacts, ...scope.contacts] : this._commonContacts;
     const rosterEntries = [];
     this._directory = contacts.filter(inPhonebook);
     for (const owner of [this, this._transferDraft]) {
@@ -1536,10 +1592,10 @@ class VoipStackCard extends HTMLElement {
     }
     this._rosterEntries = rosterEntries;
     this._migrateAccountTargetPreference();
-    if (this._isSipAccountMode() && !this._accountDestination && !this._legacyAccountTargetId) {
+    if (this._isSipAccountMode() && !this._accountDestination && !this._legacyAccountTargetId &&
+        this._directoryChoice === undefined) {
       this._accountDestination = publicDialTarget(this._accountTargets()[0]);
     }
-    return true;
   }
 
   _formatListFromMetadata(value) {
@@ -1780,6 +1836,7 @@ class VoipStackCard extends HTMLElement {
   }
 
   _render() {
+    this._syncDirectory();
     if (this._isPhonebookMode()) {
       this._renderPhonebook();
       return;
@@ -2648,6 +2705,7 @@ class VoipStackCard extends HTMLElement {
     if (!current()) return;
     this._picker?.close();
     this._picker = openPhonebook({root:this.shadowRoot, hass:this._hass, t:text => this._t(text),
+      account:this._directoryVersion != null ? this._directoryScope : undefined,
       release:picker => { if (this._picker === picker) this._picker = null; },
       rows:() => this._directory, current, choose:target => {
         if (draft) draft.directoryChoice = target;
@@ -2743,6 +2801,8 @@ class VoipStackCard extends HTMLElement {
     if (this._isSipAccountMode() && this._accountSnapshot?.can_control === false) return;
     if (this._starting || this._stopping) return;
     const accountAction = this._isSipAccountMode();
+    const directory = accountAction && !destination && !this._accountKeypadOpen && this._directoryScope
+      ? AccountDirectory.forTarget(this._directoryScope, this._getAccountTargetDevice()) : null;
     const lifecycle = this._lifecycleGeneration;
     const operationId = ++this._callOperationId;
     const current = () => lifecycle === this._lifecycleGeneration &&
@@ -2754,6 +2814,7 @@ class VoipStackCard extends HTMLElement {
     try {
       const deviceInfo = await this._getDeviceInfo();
       if (!current()) return;
+      if (directory && this._directoryScope !== directory) return;
       if (accountAction) {
         return await this._startAccountCall(deviceInfo, operationId, destination, options);
       }
@@ -2807,8 +2868,10 @@ class VoipStackCard extends HTMLElement {
       name: this._getHaName(), browser_client: true,
       microphone_anti_alias: this._microphoneAntiAliasEnabled() };
     this._activeDeviceInfo = owner;
+    const directory = AccountDirectory.forTarget(this._directoryScope, target);
     const reply = await voipStackEngine.originatePhone(owner, target, {
-      ...options, shouldAbort: () => operationId !== this._callOperationId,
+      ...options, shouldAbort: () => operationId !== this._callOperationId ||
+        (directory !== null && this._directoryScope !== directory),
     });
     if (target === this._directoryChoice && !reply?.superseded) delete this._directoryChoice;
     if (reply && !reply.superseded && operationId === this._callOperationId) {

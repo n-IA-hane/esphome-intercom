@@ -12,7 +12,7 @@ const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIC
 const { phoneCallPresentation, publicDialTarget } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
 const { renderMailboxIndicator } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VERSION)}`);
 const {
-  normaliseDashboardConfig, parseDashboardRoster, ownerDeviceInfo, inPhonebook,
+  normaliseDashboardConfig, dashboardRoster, ownerDeviceInfo, AccountDirectory, inPhonebook,
   dashboardSections, phonePresentation, dashboardCanCall,
   dashboardPickupCandidate, dashboardColumnCount, dashboardTranslate, dashboardIconFor, dashboardTypeFor,
 } = await import(`./voip-stack-dashboard-model.js?v=${encodeURIComponent(VERSION)}`);
@@ -29,6 +29,7 @@ class VoipStackDashboardCard extends HTMLElement {
     this._devicesRevision = 0;
     this._roster = [];
     this._rosterRaw = null;
+    this._accountDirectory = new AccountDirectory(() => this._render());
     this._tiles = new Map();
     this._tileData = new Map();
     this._commandKeys = new WeakMap();
@@ -154,6 +155,7 @@ class VoipStackDashboardCard extends HTMLElement {
 
   disconnectedCallback() {
     this._picker?.close();
+    this._accountDirectory.reset();
     this._epoch++;
     this._pending = "";
     this._connection?.removeEventListener?.("ready", this._connectionReady);
@@ -162,6 +164,7 @@ class VoipStackDashboardCard extends HTMLElement {
     this._releaseOwner();
     voipStackEngine.removeEventListener("state", this._engineListener);
     this._els?.dialog.close();
+    if (this._directoryScope) this._render();
     // The document runtime retains its resources independently of this view.
   }
 
@@ -204,7 +207,32 @@ class VoipStackDashboardCard extends HTMLElement {
     const raw = this._hass?.states?.[this._entityIds.phonebook]?.attributes?.roster_json;
     if (raw === this._rosterRaw) return;
     this._rosterRaw = raw;
-    const rows = parseDashboardRoster(raw);
+    this._common = dashboardRoster(raw);
+    this._syncDirectory(true);
+  }
+
+  _syncDirectory(refresh = false) {
+    if (!this._common || (!refresh && this._common.version == null && !this._directoryScope)) return;
+    const owner = this._owner();
+    const snapshot = this._ownerSnapshot;
+    const control = owner && (owner.browser_client
+      ? snapshot?.endpoint_id === owner.endpoint_id && snapshot?.can_control === true &&
+        snapshot.enabled !== false && snapshot.kind !== "closed"
+      : this._store.phones.has(owner.endpoint_id) && owner.can_control !== false);
+    const endpoint = this.isConnected && this._store.ready && control ? owner.endpoint_id : "";
+    const scope = this._accountDirectory.sync(this._hass, this._common.version, endpoint);
+    if (!refresh && this._directoryScope === scope) return;
+    if (this._directoryScope !== scope) {
+      this._picker?.close();
+      if (this._tileData.get(this._detailKey)?.kind === "contact") {
+        this._els.dialog.close();
+        this._detailKey = "";
+        this._els.detailsTitle.textContent = this._els.detailsSummary.textContent = "";
+        this._els.detailsRows.replaceChildren();
+      }
+      this._directoryScope = scope;
+    }
+    const rows = scope?.contacts.length ? [...this._common.rows, ...scope.contacts] : this._common.rows;
     this._directory = rows.filter(inPhonebook);
     this._roster = rows.filter(row => row.metadata?.quick_dial !== false);
     this._renderKey = "";
@@ -260,6 +288,7 @@ class VoipStackDashboardCard extends HTMLElement {
 
   _render() {
     if (!this.shadowRoot) return;
+    this._syncDirectory();
     if (!this._els) {
       this._els = buildDashboardSkeleton(this.shadowRoot, (text) => this._t(text), {
         command: (action) => this._ownerCommand(action, this._headerCall), options: () => this._openOptions(), keypad: () => this._toggleKeypad(), voicemail: () => this._phoneView?.togglePhoneVoicemail?.(), ownerDetails: () => this._openDetails(this._ownerTileKey()),
@@ -338,6 +367,7 @@ class VoipStackDashboardCard extends HTMLElement {
     // once the shared account stream confirms the replacement identity.
     const key = JSON.stringify([config, this._ownerSnapshot?.endpoint_id]);
     if (key !== this._phoneConfigKey) { this._phoneConfigKey = key; this._phoneView.setConfig(config); }
+    this._phoneView.setDashboardDirectory?.(this._directoryScope);
     if (this._hass) this._phoneView.hass = this._hass;
   }
 
@@ -487,6 +517,7 @@ class VoipStackDashboardCard extends HTMLElement {
     };
     this._picker?.close();
     this._picker = openPhonebook({root:this.shadowRoot, hass:this._hass, t:text => this._t(text),
+      account:this._common?.version != null ? this._directoryScope : undefined,
       release:picker => { if (this._picker === picker) this._picker = null; },
       direct:true, rows:() => this._directory, current, choose:target => this._runAction("call", target, null,
         () => this._epoch !== epoch || this._owner()?.endpoint_id !== owner.endpoint_id ||
@@ -533,6 +564,7 @@ class VoipStackDashboardCard extends HTMLElement {
     if (action === "call" && !dashboardCanCall(owner, target, this._store.ready)) return;
     if (action === "pickup" && (!this._store.ready || owner.state !== "idle" || !call?.pickup_available)) return;
     const epoch = this._epoch;
+    const directory = AccountDirectory.forTarget(this._directoryScope, target);
     const selected = call && action !== "pickup" ? this._callSnapshot(owner, call) : null;
     const operation = {action};
     if (interrupted) interrupted.cancelled = true;
@@ -540,7 +572,8 @@ class VoipStackDashboardCard extends HTMLElement {
     try {
       this._phoneView?.focusPhoneView?.();
       if (action === "call") await voipStackEngine.dashboardStartCall(owner, target, {
-        shouldAbort: () => operation.cancelled === true || cancelled?.() === true,
+        shouldAbort: () => operation.cancelled === true || cancelled?.() === true ||
+          (directory !== null && this._directoryScope !== directory),
       });
       else if (action === "pickup") await voipStackEngine.dashboardPickup(owner, target, call);
       else if (action === "answer" || action === "answer_video") {
