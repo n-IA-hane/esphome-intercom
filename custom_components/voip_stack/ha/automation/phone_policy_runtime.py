@@ -115,14 +115,11 @@ def apply_phone_policy_state(hass, token: CallToken, *, forwarding: bool = False
             )
             return
         try:
-            target_name, resolved = _failure_route(hass, session, endpoint, destination)
             route = runtime.forwarding
             if route is None:
                 raise RuntimeError("SIP forwarding is unavailable")
-            await route.forward(
-                call_id=token.call_id, destination=target_name, on_failure="terminate",
-                precondition=precondition, **resolved,
-            )
+            await _forward_phone_failure(hass, route, session, endpoint, destination,
+                                         on_failure="terminate", precondition=precondition)
         except Exception:
             _LOGGER.exception("Phone no-answer route failed call_id=%s", token.call_id)
             context = registry.event_context(token.call_id)
@@ -174,17 +171,25 @@ def phone_failure_target(hass, destination):
         else target_endpoint.username if target_endpoint is not None else destination.target)
 
 
-def _failure_route(hass, session, endpoint, destination):
-    """Keep the live number and line together through admission of the next leg."""
-    if destination.kind is not DestinationKind.MOBILE:
-        return phone_failure_target(hass, destination), {}
-    from ..sip.mobile import mobile_resolver
-    from ...pbx.plan.routing import RouteAction
-    selected = mobile_resolver(hass, session.policy.outbound_trunk_id)(endpoint, destination.target)
-    if selected.action is not RouteAction.TRUNK:
-        raise ValueError("The selected mobile or outgoing line is unavailable")
-    return selected.target, {"trunk_id": selected.trunk_id, "selection": selected.selection,
-                             "configured_number": True}
+async def _forward_phone_failure(hass, route, session, endpoint, destination, *, on_failure,
+                                 precondition=None, expected_state="", expected_sequence=0):
+    """Keep the configured number, line and selection on the same routing operation."""
+    mobile = None
+    if destination.kind is DestinationKind.MOBILE:
+        from ..sip.mobile import mobile_resolver
+        from ...pbx.plan.routing import RouteAction
+
+        mobile = mobile_resolver(hass, session.policy.outbound_trunk_id)(endpoint, destination.target)
+        if mobile.action is not RouteAction.TRUNK:
+            raise ValueError("The selected mobile or outgoing line is unavailable")
+    return await route.forward(
+        call_id=session.call_id,
+        destination=mobile.target if mobile else phone_failure_target(hass, destination),
+        on_failure="terminate" if mobile else on_failure,
+        precondition=precondition, expected_state=expected_state, expected_sequence=expected_sequence,
+        trunk_id=mobile.trunk_id if mobile else "",
+        selection=mobile.selection if mobile else None, configured_number=mobile is not None,
+    )
 
 
 def dispatch_phone_failure(hass, session, endpoint, destination, *, on_failure="terminate",
@@ -244,13 +249,13 @@ def dispatch_phone_failure(hass, session, endpoint, destination, *, on_failure="
                 operation = session.executor.admit("phone-failure", scope="phone-failure", replace=True)
                 current_phase = session.phase
                 route_token = session.artifacts.route_token
-            target, resolved = _failure_route(hass, session, endpoint, destination)
             context = registry.event_context(token.call_id)
             precondition = CallPrecondition.capture(session)
-            task = await route.forward(call_id=token.call_id, destination=target,
-                                        expected_state=context.state if context else '',
-                                        expected_sequence=context.sequence if context else 0,
-                                        on_failure="terminate" if resolved else on_failure, **resolved)
+            task = await _forward_phone_failure(
+                hass, route, session, endpoint, destination, on_failure=on_failure,
+                expected_state=context.state if context else '',
+                expected_sequence=context.sequence if context else 0,
+            )
             if task is not None:
                 # The admitted route now owns the next Dial. Its own failure
                 # may start another policy step while this task awaits the
