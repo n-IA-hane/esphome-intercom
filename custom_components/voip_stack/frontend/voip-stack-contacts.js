@@ -13,6 +13,11 @@ const COMMAND = "voip_stack/contacts/";
 const MANUAL = "manual";
 const SUBENTRY = "subentry";
 const DIRECTORY = "directory";
+const DESTINATION_VISIBILITY = [
+  ["quick", "Phonebook and quick dial", "Search the phonebook or use the Dashboard tile or call menu."],
+  ["book", "Phonebook only", "Find the destination by searching the phonebook."],
+  ["hidden", "Direct dialing only", "Dial the number or enter the name directly."],
+];
 const CONTACT_TYPES = {
   address_book: "Address book contact",
   sip_account: "SIP account",
@@ -250,6 +255,7 @@ class ContactsPanel extends HTMLElement {
     this.sourcesData = null;
     this.sourcesError = "";
     this.syncing = new Set();
+    this.pendingVisibility = new Map();
     this.busyOrder = false;
     this.settingsDirty = false;
     this.settingsMessage = "";
@@ -304,6 +310,7 @@ class ContactsPanel extends HTMLElement {
     if (!this.isConnected || !this._hass) return;
     const connection = this._hass.connection;
     if (connection === this.connection) return;
+    this.pendingVisibility.clear();
     if (this.connection) {
       this.accountDialog?.close();
       this.editDialog.close();
@@ -535,7 +542,9 @@ class ContactsPanel extends HTMLElement {
           h("a", { class: "button", href: INTEGRATION_URL, onclick: navigate,
             textContent: t("Set up a phone or service"), title: t("Open VoIP Stack settings") }))),
       h("details", { class: "guide" }, h("summary", {textContent: t("Where do contacts appear?")}),
-        h("p", {textContent: t("Phonebook lets everyone search the numbers you make visible. Quick dial also adds a Dashboard tile and a shortcut in the call menu.")}),
+        h("p", {id: "destination-visibility-help", textContent: t("Visibility changes apply to everyone. Hiding a destination keeps it active.")}),
+        DESTINATION_VISIBILITY.map(([value, label, help]) =>
+          h("p", {id: "visibility-" + value}, h("strong", {textContent: t(label)}), " · ", t(help))),
         h("p", {textContent: t("Hidden contacts still identify callers. Only administrators can browse them here.")}),
         h("strong", {textContent: t("ESP phone storage")}), this.espLine,
         h("p", {textContent: t("The estimate uses 64 slots per ESP phone. This limit only affects the phone's directory. The PBX keeps all contacts.")})),
@@ -642,6 +651,7 @@ class ContactsPanel extends HTMLElement {
     const t = (text) => this.translate(text);
     const manual = item.source_id === MANUAL;
     const managed = item.source_id === SUBENTRY || item.source_id === DIRECTORY;
+    const configurable = item.subentry_id && DESTINATION_VISIBILITY.some(([value]) => value === item.directory_visibility);
     const hasEditor = item.source_id === SUBENTRY || (managed && (item.subentry_id || item.kind === "assist"));
     const badges = [];
     if (managed) {
@@ -651,7 +661,8 @@ class ContactsPanel extends HTMLElement {
       badges.push(h("span", { class: "badge", textContent: this.sourceLabel(item) }));
       if (!manual) badges.push(h("span", { class: "badge", textContent: t("Synced") }));
     }
-    if (!manual && item.enabled) badges.push(h("span", { class: item.shared ? "badge ok" : "badge",
+    if (!manual && !configurable && item.enabled) badges.push(h("span", { class: item.shared ? "badge ok" : "badge",
+      title: managed ? t("Visibility is fixed for this destination.") : null,
       textContent: t(item.shared ? "Visible in the phonebook" : "Hidden from the phonebook") }));
     if (!item.enabled) badges.push(h("span", { class: "badge", textContent: t("Disabled") }));
     if (item.duplicate_of) badges.push(h("span", { class: "badge warn", textContent: t("Duplicate") }));
@@ -661,6 +672,7 @@ class ContactsPanel extends HTMLElement {
     }
     const name = item.display_name || item.name || item.id;
     const actions = [];
+    if (configurable) actions.push(this.destinationVisibility(item, name));
     if (manual) {
       actions.push(h("button", {
         type: "button", textContent: t("Edit"), "aria-label": this.fmt("Edit {name}", { name }),
@@ -711,6 +723,42 @@ class ContactsPanel extends HTMLElement {
         h("div", { class: "badges" }, badges),
         !manual && !managed ? h("small", {class: "muted", textContent: this.fmt("Edit names and numbers in {source}.", {source: this.sourceLabel(item)})}) : null),
       actions.length ? h("div", { class: "actions" }, actions) : null);
+  }
+
+  destinationVisibility(item, name) {
+    const id = item.subentry_id;
+    const label = this.fmt("Phonebook visibility for {name}", { name });
+    const select = h("select", {
+      "aria-label": label,
+      "aria-describedby": "destination-visibility-help visibility-" + item.directory_visibility,
+      title: this.translate("Visibility changes apply to everyone. Hiding a destination keeps it active."),
+      disabled: this.pendingVisibility.has(id),
+    }, DESTINATION_VISIBILITY.map(([value, title]) =>
+      h("option", { value, textContent: this.translate(title) })));
+    select.value = this.pendingVisibility.get(id) ?? item.directory_visibility;
+    select.onchange = async () => {
+      const connection = this.connection;
+      this.pendingVisibility.set(id, select.value);
+      select.disabled = true;
+      this.say("");
+      try {
+        await this.call("set_destination_visibility", {
+          subentry_id: id, visibility: select.value, previous: item.directory_visibility,
+        });
+      } catch (error) {
+        if (connection === this.connection) this.say(this.errorText(error));
+      } finally {
+        if (this.isConnected && connection === this.connection) {
+          this.loadSources();
+          await this.loadList({ keep: true });
+          if (connection === this.connection) {
+            this.pendingVisibility.delete(id);
+            this.renderList();
+          }
+        }
+      }
+    };
+    return select;
   }
 
   soundPicker(value, change) {

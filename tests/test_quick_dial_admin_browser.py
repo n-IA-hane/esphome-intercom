@@ -16,6 +16,91 @@ from .test_contacts_panel_browser import (
 pytestmark = [pytest.mark.browser_real, pytest.mark.js_runtime]
 
 
+def destination_panel(page):
+    page.set_viewport_size({"width": 320, "height": 720})
+    page.evaluate("""() => {
+        window.mode = "quick";
+        handlers.list = async () => ({total: 2, items: [
+            {...fixtures.desk, id: "office", subentry_id: "office-id", kind: "native",
+             display_name: "Annunci ufficio", extension: "7998", directory_visibility: mode,
+             shared: mode !== "hidden"},
+            {...fixtures.desk, source_id: "directory", subentry_id: "", kind: "service"}
+        ]});
+        handlers.set_destination_visibility = async req => { window.mode = req.visibility; return {}; };
+    }""")
+    mount(page, "it")
+    page.wait_for_function("panel.sourcesData && panel.items.length === 2")
+    return page.locator('li[data-id="office"]')
+
+
+def test_internal_destination_visibility_follows_the_server_in_all_languages():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        row = destination_panel(page)
+        chooser = row.get_by_role("combobox")
+        for language, direct in (
+            ("en", "Direct dialing only"), ("fr-FR", "Composition directe uniquement"),
+            ("ar", "الاتصال المباشر فقط"), ("de-DE", "Nur Direktwahl"),
+            ("cs-CZ", "Jen přímá volba"), ("pt-BR", "Somente discagem direta"),
+            ("it-IT", "Solo composizione diretta"),
+        ):
+            page.evaluate("language => panel.hass = {...panel.hass, language}", language)
+            expect(chooser).to_have_value("quick")
+            expect(chooser.locator('option[value="hidden"]')).to_have_text(direct)
+            page.locator(".guide summary").click()
+            expect(page.locator(".guide")).to_contain_text(direct)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        expect(row).to_contain_text("Numero del centralino")
+        expect(row).to_contain_text("7998")
+        expect(row.get_by_text("Visibile in rubrica", exact=True)).to_have_count(0)
+        other = page.locator('li[data-id="desk"]')
+        expect(other.get_by_role("combobox")).to_have_count(0)
+        expect(other).to_contain_text("Visibile in rubrica")
+        expect(page.locator(".guide")).to_contain_text("La visibilità cambia per tutti")
+        assert chooser.locator("option").all_text_contents() == [
+            "Rubrica e destinazioni rapide", "Solo in rubrica", "Solo composizione diretta",
+        ]
+        previous = "quick"
+        for value in ("book", "hidden", "quick"):
+            chooser.select_option(value)
+            page.wait_for_function("v => panel.items[0].directory_visibility === v", arg=value)
+            expect(chooser).to_have_value(value)
+            assert calls(page, "set_destination_visibility")[-1] == {
+                "type": "voip_stack/contacts/set_destination_visibility", "subentry_id": "office-id",
+                "visibility": value, "previous": previous,
+            }
+            previous = value
+        assert not calls(page, "set_share") and not calls(page, "set_presentation")
+        browser.close()
+
+
+def test_concurrent_visibility_change_reloads_the_actual_destination():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        row = destination_panel(page)
+        page.evaluate("""() => {
+            handlers.set_destination_visibility = async () => {
+                await new Promise(resolve => { window.finishChange = resolve; });
+                window.mode = "book";
+                throw new Error("Destination changed");
+            };
+        }""")
+        chooser = row.get_by_role("combobox")
+        chooser.select_option("hidden")
+        page.evaluate("panel.renderList()")
+        expect(chooser).to_be_disabled()
+        expect(chooser).to_have_value("hidden")
+        page.evaluate("finishChange()")
+        expect(chooser).to_have_value("book")
+        expect(chooser).to_be_enabled()
+        expect(page.locator(".toast")).to_have_text("Destination changed")
+        browser.close()
+
+
 @pytest.mark.parametrize(
     "visibility,quick", [(False, False), (True, False), (True, True)]
 )
