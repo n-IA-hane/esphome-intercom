@@ -194,6 +194,11 @@ async def test_unique_private_number_names_peer_without_rewriting_original_from(
     assert (forwarded.name, forwarded.user) == ("Provider Name", MOM)
     private = admitted(f'"Provider Name" <sip:{MOM}@peer.example>', privacy=True)
     assert (private.caller, private.routing_caller) == ("Anonymous", "anonymous")
+    from custom_components.voip_stack.ha.composition.routing.incoming_offer import incoming_presentation
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteDecision
+    destination = RouteDecision(RouteAction.FORWARD, target="bedroom1")
+    assert incoming_presentation(hass, named, "", destination, None).caller_number == MOM
+    assert incoming_presentation(hass, private, "", destination, None).caller_number == "anonymous"
     forwarded = outbound_identity(hass, {"trunk_caller_id_policy": "caller"}, invite=private)
     assert (forwarded.name, forwarded.user) == ("Anonymous", "anonymous")
     anonymous = replace(invite, caller=MOM)

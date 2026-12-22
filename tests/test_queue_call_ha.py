@@ -1503,6 +1503,8 @@ async def test_browser_queue_winner_finishes_its_real_offer_only_after_media_com
         data=normalize_group_data({"kind": "queue", "name": "Reception", "extension": "401",
             "members": list(lab.manager.definitions[lab.identity].members),
             "caller_label": "Desk", "ringtone_id": add_ringtone(lab, "desk")}, identity=lab.identity)))
+    extension = "0101" if shared_transport else ""
+    lab.runtime.endpoints.update("source", extension=extension)
     document_id = queue_document(lab, endpoint, "queue-agent-client")
     client, audio = await dial_queue(lab)
     session = lab.calls.get_session(client.dialog_ids.call_id)
@@ -1510,14 +1512,14 @@ async def test_browser_queue_winner_finishes_its_real_offer_only_after_media_com
     try:
         await asyncio.wait_for(lab.phones[0].invited.wait(), 2)
         await wait_until(lambda: lab.runtime.browser_phone_states.get(endpoint.endpoint_id, {}).get("state") == "ringing")
-        expected = {"incoming_display_name": "Desk - Source", "caller_number": "source",
+        expected = {"incoming_display_name": "Desk - Source", "caller_number": extension or "source",
                     "ringtone_source": "media-source://media_source/local/desk.wav"}
         state = _account_state(lab.hass, endpoint.endpoint_id)
         assert expected.items() <= state.items()
         monitor = phone_state_dto(phone_state(lab.hass, endpoint.endpoint_id), peer_readable=lambda _: True)
         assert expected.items() <= monitor["calls"][0].items()
         assert "incoming_display_name" not in _account_state(lab.hass, "source")
-        assert session.caller == "Source"
+        assert session.caller == "Source" and session.metadata["caller_number"] == "source"
         offer = lab.phones[0].invites[0]
         # These two fixture phones also serve as the configured SIP trunks.
         # Local hints must stay off a known provider socket.

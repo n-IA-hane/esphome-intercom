@@ -48,10 +48,16 @@ def incoming_presentation(hass, invite, source_endpoint_id, decision, queue_offe
         # A retained outbound trunk dialog has no incoming provider policy.
         if getattr(invite, "caller_uri", None) is not None:
             trunk = runtime.trunk_configs.get(invite.trunk_id, {}) if invite.trunk_id else runtime.trunk_config
-    elif entry is not None and source_endpoint_id and runtime.contacts is not None:
-        phone = phone_subentry_by_endpoint_id(entry, source_endpoint_id)
-        if phone is not None:
-            contact = runtime.contacts.contact_for_account(entry.entry_id, phone.subentry_id)
+    elif source_endpoint_id:
+        # Only the retained local account can supply the number shown in HA.
+        # SIP keeps the admitted URI user even when the extension differs.
+        source = runtime.endpoints.get(source_endpoint_id)
+        if source is not None and source.extension:
+            number = source.extension
+        if entry is not None and runtime.contacts is not None:
+            phone = phone_subentry_by_endpoint_id(entry, source_endpoint_id)
+            if phone is not None:
+                contact = runtime.contacts.contact_for_account(entry.entry_id, phone.subentry_id)
 
     for identity in (contact.ringtone_id if contact and contact.enabled else "",
                      group.get("ringtone_id"), trunk.get("ringtone_id")):

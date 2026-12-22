@@ -318,6 +318,7 @@ async def _assert_incoming_caller_identity_through_forward(
                 await asyncio.sleep(.01)
         ringing = _account_state(lab.hass, "casa")
         assert ringing["caller"] == ringing["peer_name"] == remote_name
+        assert ringing["caller_number"] == caller_number
         await lab.hass.services.async_call("voip_stack", "forward", {
             "device_id": browser.device_id, "call_id": call_id,
             "destination": target_username if receiving_phone is not None else "Waveshare P4 Touch",
