@@ -87,6 +87,8 @@ async def async_rotate_provisioning_token(call):
             manager.hass.config_entries.async_update_subentry(manager.entry, subentry,
                 data={**subentry.data, "provisioning_token": secrets.token_urlsafe(32)})
             manager.files.pop(phone["phone_id"], None)
+            manager.sync.forget(phone["phone_id"])
+            manager.states.get(phone["phone_id"], {}).pop("sync_binding", None)
             manager.schedule({phone["phone_id"]})
             break
     return {"phone_id": phone["phone_id"], "status": "credential_rotated"}

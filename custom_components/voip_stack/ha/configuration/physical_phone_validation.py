@@ -14,7 +14,8 @@ from ...pbx.account.phone_endpoint import EndpointKind
 from ...pbx.plan.directory import DirectoryService
 from .profile_keys import resolve_phone_keys
 from .physical_phone import (PHYSICAL_LINE_TRANSPORTS, account_physical_bindings, normalize_physical_phone,
-    physical_phone_data, physical_phone_records, physical_phone_subentries, provisioning_enabled)
+    physical_phone_data, physical_phone_records, physical_phone_subentries, provisioning_enabled, sync_capability,
+    validate_sync_capability)
 
 
 def physical_slot(value):
@@ -22,6 +23,17 @@ def physical_slot(value):
     if not text.isascii() or not text.isdigit() or int(text) < 1:
         raise ValueError("invalid_phone_bindings")
     return str(int(text))
+
+
+def physical_binding_snapshot(row):
+    """Include the keys that can be retired by a managed line change."""
+    return row.data["lines"], row.data.get("keys") if row.data.get("catalog_origin") else None
+
+
+def managed_keys_lose_owner(phone, profile, lines):
+    """Only a managed single-account desk retires keys with its account."""
+    return bool(phone.get("keys") and phone.get("lines") and sync_capability(phone, profile)
+                and all(line["endpoint_id"] != phone["lines"][0]["endpoint_id"] for line in lines))
 
 
 def physical_validation_runtime(hass, entry, account_drafts=None):
@@ -71,6 +83,7 @@ def validate_physical_inventory(hass, entry, draft, profile, *, previous=None,
            for item in physical_phone_subentries(entry)):
         raise ValueError("phone_mac_exists")
     caps = profile["capabilities"]
+    validate_sync_capability(data, profile)
     runtime = physical_validation_runtime(hass, entry, account_drafts)
     for line in data["lines"]:
         if int(line["slot"]) > int(caps["max_lines"]):
@@ -101,6 +114,12 @@ def validate_physical_inventory(hass, entry, draft, profile, *, previous=None,
                     destination = runtime.directory.resolve(target)
                     if destination is not None and destination.enabled:
                         key["target"] = destination.reference.endpoint_id or destination.id
+    if data["keys"] and managed_keys_lose_owner(previous, profile, data["lines"]):
+        # A change in the line picker also submits the old key defaults.
+        # Moving or relabelling a key does not reassign its destination.
+        previous_targets = {(key["function"], key.get("target", "")) for key in previous["keys"]}
+        if any((key["function"], key["target"]) in previous_targets for key in data["keys"]):
+            raise ValueError("phone_line_has_keys")
     resolve_phone_keys(runtime, data, profile)
     from .physical_phone import validate_slot_removal
     owner = getattr(getattr(entry, "runtime_data", None), "physical_phones", None)
@@ -147,15 +166,17 @@ async def async_prepare_account_bindings(hass, entry, endpoint_id, rows, account
         if {line["slot"] for line in retained} & {line["slot"] for line in additions}:
             raise ValueError("phone_line_occupied")
         lines = sorted([*retained, *additions], key=lambda line: int(line["slot"]))
-        if any(key["line"] not in {line["slot"] for line in lines} for key in phone["keys"]):
-            raise ValueError("phone_line_has_keys")
         try:
             profile, _templates = await catalog.async_profile(phone["profile_id"], **profile_selector(phone))
         except ValueError:
             if phone.get("catalog_origin") and lines == sorted(phone["lines"], key=lambda line: int(line["slot"])):
                 continue
             raise
-        proposed = validate_physical_inventory(hass, entry, {**phone, "lines": lines}, profile,
+        keys = [] if not lines and managed_keys_lose_owner(phone, profile, lines) else phone["keys"]
+        slots = {line["slot"] for line in lines}
+        if any(key["line"] not in slots for key in keys):
+            raise ValueError("phone_line_has_keys")
+        proposed = validate_physical_inventory(hass, entry, {**phone, "lines": lines, "keys": keys}, profile,
             previous=phone, current_subentry_id=subentry.subentry_id,
             account_drafts={endpoint_id: dict(account_data)} if account_data is not None else {})
         prepared.append((subentry, proposed))

@@ -701,7 +701,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 data.pop("ring_group", None)
                 data.pop("queues", None)
 
-        from .physical_phone_validation import async_prepare_account_bindings
+        from .physical_phone_validation import async_prepare_account_bindings, physical_binding_snapshot
         from .physical_phone import (
             account_physical_bindings, account_physical_bindings_from_form, apply_account_bindings,
             physical_phone_subentries,
@@ -742,7 +742,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 elif self._reconfigure and desks != self._initial_desk_bindings and desk_rows != desks:
                     raise ValueError("invalid_phone_configuration")
                 if desk_rows != desks:
-                    line_snapshot = {row.subentry_id: row.data["lines"]
+                    line_snapshot = {row.subentry_id: physical_binding_snapshot(row)
                                      for row in physical_phone_subentries(self._get_entry())}
                 prepared = await async_prepare_account_bindings(self.hass, self._get_entry(),
                     data[CONF_PHONE_ENDPOINT_ID], desk_rows, account_data=data)
@@ -805,9 +805,9 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                     or current.data.get(EXTRA_LINE) != data.get(EXTRA_LINE)):
                 return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                             errors={"base": "esphome_binding_invalid"})
-        # A desk proposal contains the other accounts' lines as well.
+        # A desk proposal contains keys and the other accounts' lines as well.
         if any(self._get_entry().subentries.get(row.subentry_id) is not row
-               or row.data["lines"] != line_snapshot.get(row.subentry_id) for row, _ in prepared):
+               or physical_binding_snapshot(row) != line_snapshot.get(row.subentry_id) for row, _ in prepared):
             return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                         errors={"base": "invalid_phone_configuration"})
         if (person := data.get("person")) and (current is None or person != current.data.get("person")):

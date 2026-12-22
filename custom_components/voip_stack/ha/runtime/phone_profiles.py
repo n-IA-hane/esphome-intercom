@@ -14,6 +14,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
+# Public capability negotiation for optional local profile providers.
+DEVICE_DELIVERY_CAPABILITIES = frozenset({"compact_url", "sip_check_sync", "standby_registration"})
+
 
 def async_register_phone_profiles(
     hass: HomeAssistant,

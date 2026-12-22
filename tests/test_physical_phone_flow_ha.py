@@ -50,7 +50,7 @@ class AssetCatalog:
             self.commit = NEW_PIN
         return deepcopy(self.manifest)
 
-    async def async_profile(self, identity, *, commit=""):
+    async def async_profile(self, identity, *, commit="", origin="", revision=""):
         self.calls.append(("profile", identity, commit))
         if identity not in self.profiles:
             raise ValueError("phone_profile_not_ready")
@@ -177,6 +177,142 @@ def bindings(**values):
     return {"lines": [{"slot": "1", "endpoint_id": "481", "transport": "udp"}],
             "keys": [{"slot": "1", "function": "blf", "line": "1", "target": "482", "label": ""}],
             **values}
+
+
+@pytest.fixture
+def managed_desk(physical_flow):
+    from custom_components.voip_stack.ha.configuration.physical_phone import (
+        draft_physical_subentry, normalize_physical_phone,
+    )
+
+    state = physical_flow
+    profile = deepcopy(state.catalog.profiles[PROFILE][0])
+    profile.update(id="demo/desk", vendor="demo")
+    profile["capabilities"].update(max_lines=1, disable_lines=True, clear_keys=True,
+        resync=dict(method="sip_check_sync", standby_registration=True, user_agent="Sample", models=["Demo"]))
+    state.catalog.profiles[profile["id"]] = profile, {}
+    state.catalog.manifest["profiles"].append({**profile, "catalog_origin": "desk_profiles", "catalog_revision": "a" * 64})
+    state.catalog.current_source = lambda phone: phone["catalog_revision"] == "a" * 64
+    data = normalize_physical_phone({**identity(profile_id=profile["id"]), **bindings(),
+        "catalog_origin": "desk_profiles", "catalog_revision": "a" * 64})
+    record = draft_physical_subentry(data)
+    state.lab.hass.config_entries.async_add_subentry(state.lab.entry, record)
+    return state
+
+
+@pytest.mark.parametrize("release", ["account", "desk", "delete"])
+async def test_managed_desk_returns_to_free_choice_without_inheriting_keys(managed_desk, release, monkeypatch):
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_by_endpoint_id
+    from custom_components.voip_stack.ha.configuration.physical_phone import async_account_physical_binding_options
+    from .test_account_settings_transactions_ha import capture_applied_signatures, isolate_listener_integrations
+    from .test_esphome_binding_form_ha import editor, submit as submit_account
+
+    lab = managed_desk.lab
+    record = physical_record(managed_desk)
+    first = phone_subentry_by_endpoint_id(lab.entry, "481")
+    second = phone_subentry_by_endpoint_id(lab.entry, "482")
+    assert not await async_account_physical_binding_options(lab.hass, lab.entry, "482")
+    if release == "account":
+        saved = await submit_account(lab, await editor(lab, first), physical_bindings=[])
+        assert saved["type"] == "abort" and saved["reason"] == "reconfigure_successful"
+    elif release == "desk":
+        form = await reconfigure(managed_desk, "bindings")
+        # HA sends the old keys back even when only the line was removed.
+        saved = await submit(managed_desk, form, {**form["data_schema"]({}), "lines": []})
+        assert saved["type"] == "abort" and saved["reason"] == "reconfigure_successful"
+    else:
+        isolate_listener_integrations(monkeypatch)
+        monkeypatch.setattr("custom_components.voip_stack.ha.media.mailbox.async_remove_mailbox", AsyncMock())
+        capture_applied_signatures(lab)
+        lab.hass.config_entries.async_remove_subentry(lab.entry, first.subentry_id)
+        await async_config_entry_updated(lab.hass, lab.entry)
+        assert lab.runtime.endpoints.get("481") is None
+    assert record.data["lines"] == record.data["keys"] == []
+    assert "detached_keys" not in record.data
+    choices = await async_account_physical_binding_options(lab.hass, lab.entry, "482")
+    assert [row["label"] for row in choices] == ["Desk phone (1)"]
+    saved = await submit_account(lab, await editor(lab, second), physical_bindings=[{"binding": "Desk phone (1)"}])
+    assert saved["type"] == "abort" and saved["reason"] == "reconfigure_successful"
+    assert record.data["lines"] == [{"slot": "1", "endpoint_id": "482", "transport": "udp"}]
+    assert record.data["keys"] == [] and "detached_keys" not in record.data
+
+
+async def test_managed_desk_owner_change_requires_reassigning_the_old_keys(managed_desk):
+    record = physical_record(managed_desk)
+    before = deepcopy(dict(record.data))
+    form = await reconfigure(managed_desk, "bindings")
+    values = form["data_schema"]({})
+    values["lines"][0]["account_device"] = managed_desk.lab.runtime.endpoints.get("482").device_id
+    result = await submit(managed_desk, form, values)
+    assert result["errors"] == {"base": "phone_line_has_keys"}
+    assert record.data == before
+    values["keys"][0]["target_device"] = managed_desk.lab.runtime.endpoints.get("481").device_id
+    result = await submit(managed_desk, result, values)
+    assert result["reason"] == "reconfigure_successful"
+    assert record.data["lines"][0]["endpoint_id"] == "482"
+    assert record.data["keys"][0]["target"] == "481"
+
+
+@pytest.mark.parametrize("page", ["bindings", "user"])
+async def test_managed_desk_stale_editor_does_not_restore_released_keys(managed_desk, page):
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_by_endpoint_id
+    from .test_esphome_binding_form_ha import editor, submit as submit_account
+
+    lab = managed_desk.lab
+    record = physical_record(managed_desk)
+    form = await reconfigure(managed_desk, page)
+    first = phone_subentry_by_endpoint_id(lab.entry, "481")
+    saved = await submit_account(lab, await editor(lab, first), physical_bindings=[])
+    assert saved["reason"] == "reconfigure_successful"
+    if page == "bindings":
+        values = form["data_schema"]({})
+        values["lines"][0]["account_device"] = lab.runtime.endpoints.get("482").device_id
+        retry = await submit(managed_desk, form, values)
+        assert retry["errors"] == {"base": "invalid_phone_configuration"}
+        assert retry["data_schema"]({}) == {"lines": [], "keys": []}
+        saved = await submit(managed_desk, retry, {"lines": values["lines"], "keys": []})
+        assert record.data["lines"][0]["endpoint_id"] == "482"
+    else:
+        saved = await submit(managed_desk, form, identity(profile_id="demo/desk", name="Lobby"))
+        assert record.data["name"] == "Lobby" and record.data["lines"] == []
+    assert saved["reason"] == "reconfigure_successful"
+    assert record.data["keys"] == []
+
+
+async def test_managed_desk_release_cannot_erase_concurrent_key_edits(managed_desk, monkeypatch):
+    from custom_components.voip_stack.ha.configuration import physical_phone_validation
+    from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_by_endpoint_id
+    from .test_esphome_binding_form_ha import editor, submit as submit_account
+
+    lab = managed_desk.lab
+    record = physical_record(managed_desk)
+    form = await editor(lab, phone_subentry_by_endpoint_id(lab.entry, "481"))
+    prepare = physical_phone_validation.async_prepare_account_bindings
+
+    async def concurrent_edit(*args, **kwargs):
+        prepared = await prepare(*args, **kwargs)
+        keys = [{**record.data["keys"][0], "label": "Updated"}]
+        lab.hass.config_entries.async_update_subentry(lab.entry, record, data={**record.data, "keys": keys})
+        return prepared
+
+    monkeypatch.setattr(physical_phone_validation, "async_prepare_account_bindings", concurrent_edit)
+    retry = await submit_account(lab, form, physical_bindings=[])
+    assert retry["errors"] == {"base": "invalid_phone_configuration"}
+    assert record.data["lines"] == bindings()["lines"]
+    assert record.data["keys"][0]["label"] == "Updated"
+
+
+@pytest.mark.parametrize("missing", ["resync", "disable_lines", "clear_keys"])
+async def test_managed_desk_release_respects_profile_capabilities(managed_desk, missing):
+    from custom_components.voip_stack.ha.configuration.physical_phone_validation import async_prepare_account_bindings
+
+    state = managed_desk
+    state.catalog.profiles["demo/desk"][0]["capabilities"].pop(missing)
+    error = "phone_line_has_keys" if missing == "resync" else f"phone_{missing}_unsupported"
+    with pytest.raises(ValueError, match=error):
+        await async_prepare_account_bindings(state.lab.hass, state.lab.entry, "481", [])
+    assert physical_record(state).data["keys"] == bindings()["keys"]
 
 
 async def test_manual_editor_has_native_multiple_objects_and_creates_only_inventory(physical_flow):

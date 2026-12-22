@@ -124,6 +124,7 @@ class PhysicalPhoneProvisioningSensor(PhysicalPhoneEntity, SensorEntity):
             result["error"] = value
         if isinstance(value := state.get("apply_status"), str) and value in {
             "pending", "waiting_idle", "not_qualified", "manual", "requesting", "requested", "uncertain", "error",
+            "waiting_registration", "registered", "offline",
         }:
             result["apply_status"] = value
         if (value := state.get("apply_error")) is not None and is_safe_phone_error(value):

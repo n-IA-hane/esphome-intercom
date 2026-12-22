@@ -18,9 +18,9 @@ def _model_matches(profile_id, vendor, model):
     return matches_announced_model(brand, name, vendor, model)
 
 
-def dhcp_identity(info):
-    """Identify an inventory candidate from a vendor OUI and a known model hostname."""
-    if not all(isinstance(getattr(info, key, None), str) for key in ("macaddress", "ip", "hostname")):
+def _dhcp_address(info):
+    """Validate the unique physical address independently of vendor discovery."""
+    if not all(isinstance(getattr(info, key, None), str) for key in ("macaddress", "ip")):
         raise ValueError("invalid_phone_discovery")
     raw_mac = info.macaddress.lower()
     if not re.fullmatch(r"[0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}|(?:[0-9a-f]{2}-){5}[0-9a-f]{2}", raw_mac):
@@ -30,27 +30,39 @@ def dhcp_identity(info):
     if (host.version != 4 or not host.is_private or host.is_loopback
             or host.is_link_local or host.is_unspecified or host.is_multicast):
         raise ValueError("invalid_phone_discovery")
+    return mac, host.compressed
+
+
+def dhcp_identity(info):
+    """Identify an inventory candidate from a vendor OUI and a known model hostname."""
+    mac, address = _dhcp_address(info)
+    if not isinstance(getattr(info, "hostname", None), str):
+        raise ValueError("invalid_phone_discovery")
     hostname = info.hostname.lower()
     if mac.startswith("000413") and re.fullmatch(r"snom360(?:-[a-z0-9][a-z0-9._-]*)?", hostname):
-        return mac, host.compressed, "snom", "snom360"
+        return mac, address, "snom", "snom360"
     # DHCP option 12 factory values and IEEE assignments are cited in the capability matrix.
     # Backfilled HA cache records pass through this same check as native manifest matches.
     if mac[:6] in {"001565", "249ad8", "3497d7", "44dbd2", "644f56", "805e0c",
                    "805ec0", "b061a9", "c4fc22", "ec1da9", "f01653"}:
         if hostname == "w70b":
-            return mac, host.compressed, "yealink", "W70B"
+            return mac, address, "yealink", "W70B"
         prefix, _, model = hostname.partition("-")
         if prefix == "sip" and model in {
             "t23g", "t23p", "t27g", "t27p", "t29g", "t31g", "t33g", "t40g", "t40p",
             "t41p", "t41s", "t42g", "t42s", "t42u", "t43u", "t46g", "t46s", "t46u",
             "t48g", "t48s", "t52s", "t53", "t53w", "t54s", "t57w",
         }:
-            return mac, host.compressed, "yealink", model.upper()
+            return mac, address, "yealink", model.upper()
     raise ValueError("invalid_phone_discovery")
 
 
-def phone_dhcp_host(hass, phone):
-    """Return a unique, current HA address for the selected handset and model."""
+def phone_dhcp_host(hass, phone, *, require_model=True):
+    """Match both directions. Discovery and PnP always require a recognized model.
+
+    An already enrolled managed handset may instead confirm its model in
+    the authenticated SIP registration after a direct private download.
+    """
     if "dhcp" not in getattr(getattr(hass, "config", None), "components", ()):
         return ""
     from homeassistant.components.dhcp import async_discovered_service_info
@@ -65,10 +77,15 @@ def phone_dhcp_host(hass, phone):
         if mac_of(info) != phone.get("mac"):
             continue
         try:
-            _, address, vendor, model = dhcp_identity(info)
+            if require_model:
+                _, address, vendor, model = dhcp_identity(info)
+                if not _model_matches(phone.get("profile_id", ""), vendor, model):
+                    return ""
+            else:
+                _, address = _dhcp_address(info)
         except ValueError:
             return ""
-        if (host and host != address) or not _model_matches(phone.get("profile_id", ""), vendor, model):
+        if host and host != address:
             return ""
         host = address
     if host and any(getattr(other, "ip", None) == host and mac_of(other) != phone["mac"] for other in records):

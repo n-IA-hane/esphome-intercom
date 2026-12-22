@@ -124,13 +124,29 @@ class HAEventServices:
 
         return phone_state_observer(self.hass).subscribe(observed)
 
+    def own_mailbox_alias(self, target: str) -> bool:
+        """Only the current personal dial code can stand for the subscriber."""
+        from ..configuration.voicemail_config import mailbox_codes, mailbox_routes_available
+
+        codes = mailbox_codes(self.hass)
+        if target != codes.own:
+            return False
+        directory = self.endpoints
+        try:
+            codes.validate()
+            return directory is not None and directory.resolve(target) is None and mailbox_routes_available(self.hass)
+        except ValueError:
+            # Invalid saved codes and ambiguous runtime routes fail closed.
+            return False
+
     async def mailbox(self, endpoint_id: str) -> MailboxCounts | None:
         from ..media.mailbox import get_archive
         from ..configuration.mailbox_config import mailbox_settings
 
-        if mailbox_settings(self.hass, endpoint_id).get("enabled"):
-            return await get_archive(self.hass)
-        return None
+        if not mailbox_settings(self.hass, endpoint_id).get("enabled"):
+            return None
+        archive = await get_archive(self.hass)
+        return archive if mailbox_settings(self.hass, endpoint_id).get("enabled") else None
 
     def observe_mailbox(self, changed: Callable[[str, bool], None]) -> Unsubscribe:
         from ..configuration.const import EVENT_VOICEMAIL_CHANGED

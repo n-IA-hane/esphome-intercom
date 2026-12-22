@@ -25,15 +25,16 @@ from homeassistant.exceptions import HomeAssistantError
 from ..configuration.physical_phone import (
     _declared_slots, provisioning_base_url, validate_slot_removal,
     PHYSICAL_LINE_TRANSPORTS,
-    PHONE_PROVISIONING_CHANGED,
+    PHONE_PROVISIONING_CHANGED, PHONE_PROVISIONING_PATH,
     physical_phone_records,
     provisioning_enabled,
-    sync_physical_phone_devices,
+    sync_capability, sync_physical_phone_devices, validate_sync_capability,
 )
 from .phone_profile import render_phone_bundle
 from ..configuration.profile_keys import resolve_phone_keys, resolve_phone_language
 from ...core.utilities.profile_path import safe_profile_path
 from .physical_phone_apply import is_safe_phone_error, safe_phone_error
+from .phone_sync import PhoneSync, desk_name, desk_password, matches_handset
 from ..configuration.phone_enrollment import phone_enrollment_identity
 from ..runtime.entry import runtime_data
 from ..runtime.phone_profile_catalog import profile_selector
@@ -46,7 +47,7 @@ _LEGACY_SNOM_SETTINGS = frozenset({
 
 def phone_provisioning_url(hass, entry, phone):
     """The credential-scoped directory used by directory-based provisioning."""
-    return (provisioning_base_url(hass, entry) + "/api/voip_stack/phone_provisioning/"
+    return (provisioning_base_url(hass, entry) + PHONE_PROVISIONING_PATH
             + phone["phone_id"] + "/" + phone["provisioning_token"] + "/")
 
 
@@ -61,7 +62,12 @@ def _legacy_grandstream_xml(profile):
 
 
 def _delivery_url(hass, entry, phone, profile, method):
+    limit = profile.get("capabilities", {}).get("max_provisioning_url_bytes")
+    if limit is not None and (type(limit) is not int or not 1 <= limit <= 4096):
+        raise ValueError("phone_profile_not_ready")
     directory = phone_provisioning_url(hass, entry, phone)
+    if limit and len(directory.encode()) > limit:
+        raise ValueError("phone_provisioning_url_too_long")
     delivery = profile.get("capabilities", {}).get("delivery")
     outputs = profile.get("outputs", ())
     if delivery is not None:
@@ -85,7 +91,10 @@ def _delivery_url(hass, entry, phone, profile, method):
     path = safe_profile_path(target.replace("{mac}", phone["mac"]))
     if "{" in path or "}" in path:
         raise ValueError("phone_profile_not_ready")
-    return directory + quote(path)
+    url = directory + quote(path)
+    if limit and len(url.encode()) > limit:
+        raise ValueError("phone_provisioning_url_too_long")
+    return url
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -147,6 +156,7 @@ class PhysicalPhoneProvisioner:
         self._idle_retry_cancel = None
         self._active_apply = None
         self._prepare_lock = asyncio.Lock()
+        self.sync = PhoneSync(self)
 
     async def _async_delivery_profile(self, phone):
         prepared = self.files.get(phone["phone_id"])
@@ -194,6 +204,7 @@ class PhysicalPhoneProvisioner:
                     if phone.get("catalog_origin") == origin}
         for identity in selected:
             self.files.pop(identity, None)
+            self.sync.forget(identity)
         if selected:
             self.schedule(selected)
 
@@ -206,18 +217,26 @@ class PhysicalPhoneProvisioner:
         if endpoint is None or registrar is None:
             return frozenset()
         candidates = [phone for phone in physical_phone_records(self.entry).values()
-                      if phone.get("enabled", True) and phone.get("host") == address[0]
+                      if phone.get("enabled", True) and self.sync.host(phone) == address[0]
                       and any(line["endpoint_id"] == endpoint.endpoint_id for line in phone["lines"])]
         if len(candidates) != 1:
             return frozenset()
         phone = candidates[0]
+        prepared = self.files.get(phone["phone_id"])
+        if prepared is None or prepared.dependencies.phone != _freeze(_render_inventory(phone)):
+            return frozenset()
         source = self.catalog.current_source(phone)
-        if source is None or phone["phone_id"] not in self.files:
+        if source is None:
+            return frozenset()
+        options = source.presentation.get(phone["profile_id"], frozenset())
+        if not options:
             return frozenset()
         matches = [item for item in registrar.registered_contacts(subscriber)
                    if item.source_host == address[0] and item.source_port == address[1]
                    and item.transport.upper() == transport]
-        return source.presentation.get(phone["profile_id"], frozenset()) if len(matches) == 1 else frozenset()
+        if sync_capability(phone, prepared.profile):
+            matches = self._device_contacts(phone, matches)
+        return options if len(matches) == 1 else frozenset()
 
     async def async_start(self):
         from homeassistant.helpers.storage import Store
@@ -249,7 +268,7 @@ class PhysicalPhoneProvisioner:
     def _account_changed(self, usernames):
         affected = {str(name).casefold() for name in usernames}
         phones = {identity for identity, phone in physical_phone_records(self.entry).items()
-                       if any(endpoint is not None and endpoint.username.casefold() in affected
+                  if self.sync.changed(phone, affected) or any(endpoint is not None and endpoint.username.casefold() in affected
                               for line in phone["lines"]
                               if (endpoint := self.runtime.endpoints.get(line["endpoint_id"])) is not None)}
         for identity in phones:
@@ -274,7 +293,8 @@ class PhysicalPhoneProvisioner:
         return {identity for identity, state in self.states.items()
                 if (phone := records.get(identity)) is not None and phone.get("enabled", True)
                 and ((phone.get("admin_username") and phone.get("admin_password"))
-                     or (phone["profile_id"] == "snom/360" and state.get("device_download_revision")))
+                     or (phone["profile_id"] == "snom/360" and state.get("device_download_revision"))
+                     or self.sync.effective(phone))
                 and not state.get("error")
                 and state.get("apply_status") not in {"requesting", "uncertain", "error", "manual", "not_qualified"}
                 # Preparation can be pending behind an older requested revision.
@@ -379,7 +399,6 @@ class PhysicalPhoneProvisioner:
     async def _async_apply_if_needed(self, phone):
         """Apply only the latest qualified revision through the existing worker."""
         from aiohttp import ClientError, ClientTimeout, CookieJar
-        from homeassistant.helpers.aiohttp_client import async_create_clientsession
         from .physical_phone_apply import PhoneApplyDeferred, PhoneApplyError, async_apply_fanvil
 
         identity = phone["phone_id"]
@@ -407,20 +426,40 @@ class PhysicalPhoneProvisioner:
                 and isinstance(resync, dict) and resync.get("method") == "snom_check_sync"
                 and resync.get("qualification") == "documented_request"
                 and isinstance(resync.get("firmwares"), list) and snom_firmware in resync["firmwares"])
-        if not snom and (not isinstance(capability, dict) or capability.get("qualified") is not True
+        managed = sync_capability(phone, prepared.profile)
+        if managed:
+            if self.busy(phone) or state.get("state") == "waiting_idle":
+                status("waiting_idle")
+                return
+            if prepared.dependencies.phone != _freeze(_render_inventory(phone)):
+                return
+            self.sync.reconcile(phone, prepared.profile)
+            self.sync.verify(phone, managed, state)
+            if not self.sync.effective(phone):
+                status("manual")
+                return
+        notify = bool(snom or managed)
+        if not notify and (not isinstance(capability, dict) or capability.get("qualified") is not True
                          or capability.get("method") != "fanvil_native_http"):
             status("not_qualified")
             return
         if ((snom and (not state.get("device_download_revision")
                        or state.get("device_download_identity") != phone_enrollment_identity(phone)))
-                or (not snom and (not phone.get("admin_username") or not phone.get("admin_password")))):
+                or (not notify and (not phone.get("admin_username") or not phone.get("admin_password")))):
             status("manual")
             return
         revision = state.get("desired_revision", "")
-        if snom and state.get("state") == "waiting_idle" and self.busy(phone):
+        if notify and state.get("state") == "waiting_idle" and self.busy(phone):
             # A save can be waiting for preparation behind an older downloaded revision.
             if state.get("apply_attempted_revision") != revision:
                 status("waiting_idle")
+            return
+        if managed and self.sync.effective(phone).get("revision") == revision:
+            binding = self.sync.effective(phone)
+            if binding.get("pending"):
+                status("waiting_registration")
+            elif binding.get("registered_revision") == revision:
+                status("registered" if self.sync.sender_target(phone, managed) else "offline")
             return
         if snom and state.get("device_download_revision") == revision:
             if state.get("apply_status") in {"waiting_idle", "manual", "pending"}:
@@ -469,8 +508,12 @@ class PhysicalPhoneProvisioner:
         attempt = (identity, asyncio.current_task())
         self._active_apply = attempt
         try:
-            if snom:
-                contact = self._snom_resync_contact(phone, snom_firmware)
+            if notify:
+                def target():
+                    if managed:
+                        return self.sync.sender_target(phone, managed)
+                    return self._snom_resync_contact(phone, snom_firmware)
+                contact = target()
                 sender = self.runtime.services.get("udp_listener") if self.runtime.sip else None
                 if contact is None or sender is None:
                     status("pending")
@@ -483,9 +526,9 @@ class PhysicalPhoneProvisioner:
             state.update(apply_status="requesting", apply_error="")
             self._changed(identity)
             self.store.async_delay_save(lambda: self.states, 1)
-            if snom:
+            if notify:
                 def contact_current():
-                    candidate = self._snom_resync_contact(phone, snom_firmware)
+                    candidate = target()
                     return (same_candidate() and not self.busy(phone) and candidate is not None
                             and candidate.capability_generation == generation and candidate.flow_key == flow
                             and self.runtime.services.get("udp_listener") is sender)
@@ -494,10 +537,14 @@ class PhysicalPhoneProvisioner:
                 # unacknowledged command. A fresh registration can retry a pre-send deferral.
                 state["apply_attempted_revision"] = revision
                 await self.store.async_save(deepcopy(self.states))
-                if not await current() or not contact_current() or state.get("device_download_revision") == revision:
+                still_current = await current() and contact_current()
+                downloaded = (self.sync.effective(phone).get("revision") if managed
+                              else state.get("device_download_revision"))
+                if not still_current or downloaded == revision:
                     raise PhoneApplyDeferred("phone_apply_waiting_idle" if self.busy(phone) else "phone_configuration_changed")
                 try:
-                    response = await sender.async_snom_check_sync(contact.contact_uri,
+                    send = sender.async_check_sync if managed else sender.async_snom_check_sync
+                    response = await send(contact.contact_uri,
                         (contact.source_host, contact.source_port), contact.transport,
                         active=contact_current, on_sent=dispatch)
                 except OSError:
@@ -515,8 +562,9 @@ class PhysicalPhoneProvisioner:
                         state.update(apply_status="error", apply_error="phone_apply_authentication_failed"
                             if response.status_code in {401, 407} else "phone_apply_sip_rejected")
                     return
-                result, instance = {"method": "snom_check_sync"}, ""
+                result, instance = {"method": "sip_check_sync" if managed else "snom_check_sync"}, ""
             else:
+                from homeassistant.helpers.aiohttp_client import async_create_clientsession
                 session = async_create_clientsession(self.hass, auto_cleanup=False,
                     cookie_jar=CookieJar(unsafe=True), timeout=ClientTimeout(total=15), trust_env=False)
                 try:
@@ -534,7 +582,7 @@ class PhysicalPhoneProvisioner:
             if dispatched:
                 uncertain(closing=True)
             elif same_candidate(closing=True):
-                if snom and state.get("apply_attempted_revision") == revision:
+                if notify and state.get("apply_attempted_revision") == revision:
                     state.pop("apply_attempted_revision", None)
                 state.update(apply_status="pending", apply_error="")
             raise
@@ -566,12 +614,19 @@ class PhysicalPhoneProvisioner:
         records = physical_phone_records(self.entry)
         sync_physical_phone_devices(self.hass, self.entry)
         for identity in self.states.keys() - records.keys():
+            self.sync.forget(identity)
             self.states.pop(identity, None)
             self.files.pop(identity, None)
         changed = {identity for identity, phone in records.items() if self._records.get(identity) != phone}
         changed.update(identity for identity in records if self.states.get(identity, {}).get("error"))
         for identity, phone in records.items():
             before = self._records.get(identity)
+            state = self.states.get(identity, {})
+            if not phone.get("enabled", True) or (before is not None and (
+                    phone_enrollment_identity(before) != phone_enrollment_identity(phone)
+                    or before.get("host") != phone.get("host") or before.get("catalog_origin") != phone.get("catalog_origin"))):
+                self.sync.forget(identity)
+                state.pop("sync_binding", None)
             if (before is not None and self.states.get(identity, {}).get("apply_status") == "error"
                     and any(before.get(key) != phone.get(key) for key in ("admin_username", "admin_password"))):
                 self.states.setdefault(identity, {}).pop("apply_attempted_revision", None)
@@ -596,7 +651,7 @@ class PhysicalPhoneProvisioner:
         for footprint in (self._footprint(phone), previous or {}):
             for references in footprint.get("lines", {}).values():
                 identities.update(references)
-        return any(endpoint is not None and endpoint.active_call_id for identity in identities
+        return self.sync.busy(phone) or any(endpoint is not None and endpoint.active_call_id for identity in identities
                    if (endpoint := self.runtime.endpoints.get(identity)) is not None)
 
     def _footprint(self, phone):
@@ -682,8 +737,8 @@ class PhysicalPhoneProvisioner:
             raise
 
     def authentication_owner(self, phone):
-        # An unassigned physical inventory owns only credential-free hardware
-        # settings and its recorded retirement slots, through the same secret URL.
+        # A standby registration belongs to the physical phone and never
+        # participates in the user account authentication generation.
         if not phone["lines"]:
             return ()
         registrar = self.runtime.services.get("registrar") if self.runtime.sip is not None else None
@@ -705,10 +760,12 @@ class PhysicalPhoneProvisioner:
         from ldap3.utils.dn import escape_rdn
 
         cfg = self.runtime.transport_config
+        managed = validate_sync_capability(phone, profile)
+        standby = managed and not phone["lines"]
         host = cfg.get("advertise_host") or (await network.async_get_source_ip(
-            self.hass, target_ip=phone.get("host") or "224.0.1.75") if phone["lines"] else "")
+            self.hass, target_ip=phone.get("host") or "224.0.1.75") if phone["lines"] or standby else "")
         registrar = self.runtime.services.get("registrar") if self.runtime.sip is not None else None
-        if registrar is None and phone["lines"]:
+        if (registrar is None and phone["lines"]) or (managed and (not registrar or not registrar.enabled)):
             raise ValueError("phone_registrar_unavailable")
         lines = []
         caps = profile["capabilities"]
@@ -762,12 +819,18 @@ class PhysicalPhoneProvisioner:
                 "name_filter": "(|(cn=%)(givenName=%)(sn=%))",
                 "number_filter": "(|(telephonenumber=%)(mobile=%))",
                 "name_attributes": "cn", "number_attributes": "telephonenumber mobile"}
+        provisioning = {"url": _delivery_url(self.hass, self.entry, phone, profile, "manual")
+                        if "provision" in caps.get("functions", ()) else ""}
+        if standby:
+            if not host or (phone.get("host") and not self.sync.unique(phone, phone["host"])):
+                raise ValueError("phone_apply_target_unverified")
+            provisioning["standby"] = dict(username=desk_name(phone), password=desk_password(phone),
+                                            server=host, port=int(cfg["sip_port"]))
         return {"physical": {"name": phone["name"], "mac": phone["mac"],
                              "language": language, "language_code": language_code,
                              "time_zone": time_zone},
                 "lines": lines, "keys": resolve_phone_keys(self.runtime, phone, profile, sip_lines=lines),
-                "directory": directory, "provisioning": {"url": _delivery_url(self.hass, self.entry, phone, profile, "manual")
-                    if "provision" in caps.get("functions", ()) else ""}}
+                "directory": directory, "provisioning": provisioning}
 
     async def async_prepare(self, phone):
         # SUBSCRIBE and the reconciliation worker share one rendering and storage owner.
@@ -779,6 +842,8 @@ class PhysicalPhoneProvisioner:
         identity = phone["phone_id"]
         state = self.states.setdefault(identity, {})
         if not phone.get("enabled", True):
+            state.pop("sync_binding", None)
+            self.sync.forget(identity)
             state.update(state="disabled")
             self.files.pop(identity, None)
             self._changed(identity)
@@ -839,10 +904,25 @@ class PhysicalPhoneProvisioner:
                 self._changed(identity)
                 return
             formats = {output["path"].replace("{mac}", phone["mac"]): output["format"] for output in profile["outputs"]}
+            if profile["capabilities"].get("accept_uppercase_mac") is True:
+                # Some phones rewrite only the MAC in the final path component.
+                # Never case-fold the opaque credential or accept arbitrary paths.
+                for output in profile["outputs"]:
+                    path = output["path"]
+                    if "{mac}" not in path:
+                        continue
+                    canonical = path.replace("{mac}", phone["mac"])
+                    alternate = path.replace("{mac}", phone["mac"].upper())
+                    if alternate != canonical:
+                        if alternate in files:
+                            raise ValueError("invalid_phone_profile_output")
+                        files[alternate] = files[canonical]
+                        formats[alternate] = formats[canonical]
             if _legacy_grandstream_xml(profile):
                 filename = phone["mac"] + ".xml"
                 files["cfg" + filename] = files[filename]
                 formats["cfg" + filename] = formats[filename]
+            self.sync.reconcile(phone, profile)
             self.files[identity] = PreparedPhoneFiles(dependencies, deepcopy(profile), files)
             state.update(state="unassigned" if not phone["lines"] else "downloaded" if state.get("downloaded_revision") == revision else "ready",
                          desired_revision=revision, error="", profile_id=phone["profile_id"],
@@ -876,12 +956,17 @@ class PhysicalPhoneProvisioner:
         from ..configuration.phone_enrollment import phone_dhcp_host
 
         device_download = False
-        if peer_host and peer_host == phone_dhcp_host(self.hass, phone):
+        managed = sync_capability(phone, prepared.profile)
+        if managed and not self.sync.authorized_host(phone, peer_host):
+            return None
+        if peer_host and (managed or peer_host == phone_dhcp_host(self.hass, phone)):
             try:
                 device_download = await async_same_phone_lan(self.hass, peer_host, peer_host)
             except (HomeAssistantError, OSError, ValueError):
-                # Attribution is optional; an authenticated file download still works.
+                # Attribution is optional only for non-managed devices.
                 pass
+        if managed and not device_download:
+            return None
         try:
             current, _context = await self._capture(phone, prepared.profile,
                                                    profile_digest=prepared.dependencies.profile)
@@ -896,6 +981,13 @@ class PhysicalPhoneProvisioner:
         data = prepared.files.get(filename)
         if data is None:
             return None
+        state = self.states.setdefault(identity, {})
+        if managed:
+            # Recheck DHCP and inventory after all awaits, before consuming
+            # the one-time PnP grant or publishing a downloaded revision.
+            if not self.sync.downloaded(phone, state, peer_host):
+                return None
+            self.sync.reconcile(phone, prepared.profile)
         if phone.get("pnp_enrollment"):
             from ..configuration.physical_phone import physical_phone_id, physical_phone_subentries
 
@@ -903,7 +995,6 @@ class PhysicalPhoneProvisioner:
             # An empty marker also prevents falling back to the old volatile PnP binding.
             self.hass.config_entries.async_update_subentry(self.entry, record,
                 data={**record.data, "pnp_enrollment": {}})
-        state = self.states.setdefault(identity, {})
         if device_download:
             state.update(device_download_host=peer_host, device_download_revision=state.get("desired_revision"),
                          device_download_identity=phone_enrollment_identity(phone))
@@ -918,6 +1009,19 @@ class PhysicalPhoneProvisioner:
         from ..configuration.phone_enrollment import phone_dhcp_host
 
         state = self.states.get(phone["phone_id"], {})
+        prepared = self.files.get(phone["phone_id"])
+        spec = sync_capability(phone, prepared.profile) if prepared else None
+        if spec:
+            host = self.sync.host(phone)
+            if not self.sync.authorized_host(phone, host):
+                return []
+            confirmed = self.sync.effective(phone)
+            if (not confirmed or confirmed.get("pending")
+                    or confirmed.get("registered_revision") != state.get("desired_revision")):
+                return []
+            matches = [c for c in contacts if matches_handset(phone, spec, c, host)
+                       and c.username == confirmed.get("current")]
+            return matches if len(matches) == 1 else []
         paired = state.get("apply_target_instance")
         if paired:
             matches = [contact for contact in contacts if contact.instance_id == paired]
@@ -932,6 +1036,7 @@ class PhysicalPhoneProvisioner:
     def public_state(self, identity):
         phone = physical_phone_records(self.entry).get(identity)
         value = dict(self.states.get(identity, {}))
+        value.pop("sync_binding", None)
         value.pop("managed_slots", None)
         value.pop("device_download_host", None)
         value.pop("device_download_identity", None)
@@ -960,6 +1065,7 @@ class PhysicalPhoneProvisioner:
                 await self.catalog.async_clear()
             return
         self._closed = True
+        self.sync.close()
         self._sync_idle_retry()
         for unsubscribe in self._unsubscribers:
             unsubscribe()

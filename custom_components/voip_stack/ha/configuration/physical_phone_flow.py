@@ -36,7 +36,9 @@ from .physical_phone import (
     provisioning_enabled, discovery_enabled, draft_physical_subentry, physical_phone_data, physical_phone_id, physical_phone_model,
     matches_announced_model, phone_candidate_name, canonical_physical_keys, reorder_physical_keys,
 )
-from .physical_phone_validation import physical_slot, physical_validation_runtime, validate_physical_inventory
+from .physical_phone_validation import (
+    managed_keys_lose_owner, physical_binding_snapshot, physical_slot, physical_validation_runtime, validate_physical_inventory,
+)
 
 CREATE_ACCOUNT = "__create_account__"
 _IDENTITY_FIELDS = frozenset({
@@ -182,6 +184,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
     async def async_step_reconfigure(self, user_input=None):
         self._current = self._get_reconfigure_subentry()
         self._draft = deepcopy(physical_phone_data(self._current))
+        self._initial_bindings = physical_binding_snapshot(self._current)
         if not provisioning_enabled(self._get_entry()):
             return self.async_abort(reason="phone_provisioning_disabled")
         return self.async_show_menu(step_id="reconfigure", menu_options=["user", "bindings"])
@@ -225,6 +228,9 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 raise ValueError("phone_sip_account_required")
             self._draft["lines"] = [{"slot": "1", "endpoint_id": identity, "transport": "udp"}] if identity else []
             self._draft["keys"] = []
+        elif self._current.data.get("catalog_origin"):
+            # The identity page does not edit bindings. Keep concurrent account changes.
+            self._draft.update(lines=self._current.data["lines"], keys=self._current.data["keys"])
         return self._store_inventory(self._validate_phone())
 
     async def async_step_user(self, user_input=None):
@@ -450,6 +456,8 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         max_lines = int(self._profile["capabilities"]["max_lines"])
         if len(bound_lines) != len(lines) or any(int(slot) > max_lines for slot in bound_lines):
             raise ValueError("phone_line_unsupported")
+        if not lines and managed_keys_lose_owner(self._previous(), self._profile, lines):
+            return lines, []
         for raw in raw_keys:
             key = {name: raw[name] for name in ("function", "target", "label") if name in raw}
             origin = raw.get(_KEY_ORIGIN)
@@ -689,6 +697,12 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         errors = {}
         if user_input is not None:
             try:
+                if self._current is not None and self._draft.get("catalog_origin"):
+                    current = physical_binding_snapshot(self._current)
+                    if current != self._initial_bindings:
+                        self._initial_bindings = current
+                        self._draft = deepcopy(physical_phone_data(self._current))
+                        raise ValueError("invalid_phone_configuration")
                 lines, keys = self._canonical_bindings(user_input)
                 self._draft.update(lines=lines, keys=keys)
                 if any(line.get("endpoint_id") == CREATE_ACCOUNT for line in lines):

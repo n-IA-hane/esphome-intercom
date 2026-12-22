@@ -67,8 +67,9 @@ An integration may supply non-secret `options` for its templates as
 `profile_options` and per-model `presentation` flags for SIP dialog indicators.
 `explicit_idle` sends a terminated dialog with an empty remote party on idle.
 `login_available` lights the login key only while a queue member is available.
-Both require the phone's configured Host IP and a matching registration
-address, port and transport. They leave the PBX call state, queue membership,
+Both require a matching registration address, port and transport. Use the
+configured **Host** IP or, for the managed profiles described below, a verified
+DHCP address. These flags leave the PBX call state, queue membership,
 pause keys and other clients unchanged.
 
 Configure an HTTPS origin reachable by the phones. A local network deployment
@@ -109,12 +110,17 @@ and choose the phone and line under **Physical phones**, for example
 **Desk phone (1)**. The list shows positions supported by the phone's profile
 and excludes lines assigned to another account.
 
-Reassign or remove keys that use a line before removing that association.
-Removing the last line keeps the physical inventory and private URL, invalidates
-old account-bearing output and prepares only hardware settings and owned line
-disables, without SIP or LDAP account passwords. It does not delete or disable
-the shared account. A profile without the required disable capability refuses
-that removal before saving.
+Removing the last line keeps the phone and its private URL. VoIP Stack
+withdraws the previous configuration, removes the user's SIP and LDAP
+credentials from the new file and disables the released line. The account
+remains available to other phones. Profiles must support clearing the affected
+settings before you can save the change.
+
+For a regular profile, reassign or remove the keys that use the line first.
+A managed single-line phone with standby registration clears those keys when
+you detach the account. This also applies if you later assign the same user.
+When switching users directly, remove or reassign the previous user's keys
+before saving.
 
 To edit assignments from the handset's configuration, choose **Lines and key
 properties**. In the **Lines and programmable keys** form, edit **SIP lines**
@@ -319,6 +325,12 @@ Switch-to-switch uplinks need their normal Spanning Tree behavior.
 
 ### DHCP and manual provisioning
 
+**Upgrading an existing phone?** Copy the new URL once. All models now use
+`/api/voip/` and the old `/api/voip_stack/phone_provisioning/` path is retired.
+Replace any URL saved on the handset or in its DHCP settings. A phone that
+still has the previous URL cannot download updates. Keep the entire private
+address, including any filename shown by Home Assistant.
+
 If multicast does not reach HA, use the handset's supported provisioning
 option on the existing DHCP server. Limit a device-specific URL to the
 corresponding phone. HA does not change the router. For manual setup, open the
@@ -340,13 +352,33 @@ outputs, never templates, original sources or bundle archives.
 revision pinned to existing phones. `voip_stack.rotate_phone_provisioning_token`
 invalidates an old private URL; obtain and configure its replacement afterward.
 
+### Shared desks with standby registration
+
+A compatible single-line profile from an installed integration can keep a
+phone reachable while no user is assigned. The phone registers with a private
+device identity. This identity can receive an instruction to fetch its settings.
+It has no extension, call privileges, directory access or voicemail.
+
+Leave **Host** empty if Home Assistant can see one unique DHCP match for the
+phone's MAC and IPv4 address. If you enter a LAN IP, that address takes
+precedence. The phone must download its own configuration directly on the
+local network, without a proxy. The next authenticated SIP registration must
+match the expected line, address, model and MAC. After an address change, the
+phone must download again and register from the new address.
+
+When you assign the phone to another user, VoIP Stack sends a SIP `check-sync`
+request to the verified handset while it is idle. Only the previous registration
+of that handset is retired after the new line registers. Other clients on the
+same extension keep their registrations. Check the physical keys and lights
+on the phone separately.
+
 ### Automatic application
 
 Saving managed settings schedules the existing provisioning worker. A new
 revision can request application automatically when the profile declares a
-qualified method, administrative credentials have been explicitly configured,
-the target identity is verified and the phone is idle. There is no additional
-browser runtime in HA. Administrative credentials stay private and never enter
+qualified method, the target identity is verified and the phone is idle.
+SIP refresh uses the registered phone. The Fanvil HTTP method also requires
+the phone's administrator credentials. Administrative credentials stay private and never enter
 the rendered phone file, public entity attributes or diagnostics.
 The password field is never prefilled. Leave it blank to retain the stored
 password, or clear the administrator username to remove both credentials.
@@ -395,6 +427,10 @@ finishes after its dependencies change cannot replace the current files.
 `ready` means generated files are available. `downloaded` means a file was served.
 `waiting_idle` means an associated line is in use. A successful download does not
 prove every setting was applied.
+
+For standby-capable profiles, `waiting_registration` means the phone has
+downloaded the file. `registered` confirms the expected SIP line registered
+afterwards. `offline` means there is no longer a unique matching registration.
 
 Application metadata is separate: `apply_status: requested` means the native request was
 accepted, not that the phone applied the revision. `apply_status: uncertain` means

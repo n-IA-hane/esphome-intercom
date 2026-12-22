@@ -137,26 +137,31 @@ class SipApplicationMethods:
                 if request.body:
                     return SipRequestResult(415, "Unsupported Media Type")
             if event == "message-summary":
-
                 try:
                     target = sip.parse_sip_uri(request.uri).user
                 except (ValueError, sip.SipError):
                     return SipRequestResult(400, "Bad Request")
-                if target.casefold() != account.username.casefold():
+                if not self._own_mailbox_target(target, account.username):
                     return SipRequestResult(403, "Forbidden")
                 directory = self.host.endpoints
                 endpoint = directory.by_username(account.username) if directory is not None else None
                 if endpoint is None:
                     return SipRequestResult(404, "Not Found")
+                generation = self.registrar.authentication_generation(account.username)
                 archive = await self.host.mailbox(endpoint.endpoint_id)
                 if self.stopping:
                     return SipRequestResult(503, "Service Unavailable")
-                if archive is None:
+                # The first archive load can outlive a credential, route or mailbox change.
+                if (self.registrar.authentication_generation(account.username) != generation
+                        or self.registrar.account_for_source(addr, transport, username=subscriber) is None
+                        or not self._own_mailbox_target(target, account.username)):
+                    return SipRequestResult(403, "Forbidden")
+                directory = self.host.endpoints
+                owner = directory.by_username(account.username) if directory is not None else None
+                if archive is None or owner is None or owner.endpoint_id != endpoint.endpoint_id:
                     return SipRequestResult(404, "Not Found")
                 self.mailbox_archive = archive
                 mailbox_id = endpoint.endpoint_id
-                if self.mailbox_unsubscribe is None:
-                    self.mailbox_unsubscribe = self.host.observe_mailbox(self._mailbox_changed)
             result = self._subscribe(
                 request,
                 addr,
@@ -166,6 +171,9 @@ class SipApplicationMethods:
                 dialog_endpoint_id=dialog_endpoint_id,
                 transport=transport,
             )
+            if (event == "message-summary" and result.status == 200 and self.mailbox_unsubscribe is None
+                    and _subscription_key(request) in self.subscriptions):
+                self.mailbox_unsubscribe = self.host.observe_mailbox(self._mailbox_changed)
             if (event == "dialog" and result.status == 200 and self.dialog_unsubscribe is None
                     and any(item.event == "dialog" for item in self.subscriptions.values())):
                 self.dialog_unsubscribe = self.host.observe_dialogs(
@@ -177,6 +185,11 @@ class SipApplicationMethods:
                 self.presence_unsubscribe = self.host.observe_presence(self._presence_changed)
             return result
         return SipRequestResult(405, "Method Not Allowed")
+
+    def _own_mailbox_target(self, target: str, username: str) -> bool:
+        identity = target.casefold()
+        return (identity == username.casefold()
+                or (identity not in self.registrar.accounts and self.host.own_mailbox_alias(target)))
 
     async def _feature_subscribe(self, request, addr, transport, account, sender):
         from .sip_feature_sync import CONTENT_TYPE, requested_dnd
@@ -477,6 +490,9 @@ class SipApplicationMethods:
         except ValueError:
             return SipRequestResult(404, "Not Found")
         publisher = presence_endpoint.username if presence_endpoint is not None and presence_endpoint.username else target
+        if event == "message-summary":
+            # Keep the original request target for refresh and unsubscribe checks.
+            publisher = subscriber
         target_account = self.registrar.accounts.get(publisher.casefold())
         if event not in {"dialog", "as-feature-event"} and ((target_account is None and presence_endpoint is None)
                                   or (target_account is not None and not target_account.enabled)):
@@ -503,7 +519,7 @@ class SipApplicationMethods:
         to_tag = current.to_tag if current is not None else secrets.token_hex(8)
         try:
             if current is not None:
-                if current.target != target or current.subscriber != subscriber:
+                if current.target != target or current.subscriber != subscriber or current.mailbox_id != mailbox_id:
                     return SipRequestResult(403, "Forbidden")
                 current.dialog.refresh(request)
                 dialog_state = current.dialog
@@ -597,7 +613,7 @@ class SipApplicationMethods:
             from dataclasses import replace
 
             new, old = self.mailbox_archive.counts(subscription.mailbox_id)
-            account_uri = replace(sip.parse_sip_uri(subscription.request.uri), user=f"mailbox.{subscription.target}")
+            account_uri = replace(sip.parse_sip_uri(subscription.request.uri), user=f"mailbox.{subscription.subscriber}")
             body = (f"Messages-Waiting: {'yes' if new else 'no'}\r\n"
                     f"Message-Account: {account_uri}\r\n"
                     f"Voice-Message: {min(new, 4294967295)}/{min(old, 4294967295)} (0/0)\r\n").encode()
@@ -764,6 +780,9 @@ class SipApplicationMethods:
         self._release_dialog_observers_if_unused()
 
     def _release_dialog_observers_if_unused(self):
+        if self.mailbox_unsubscribe is not None and not any(item.mailbox_id for item in self.subscriptions.values()):
+            self.mailbox_unsubscribe()
+            self.mailbox_unsubscribe = None
         if self.feature_unsubscribe is not None and not any(item.event == "as-feature-event" for item in self.subscriptions.values()):
             self.feature_unsubscribe()
             self.feature_unsubscribe = None
@@ -818,18 +837,12 @@ class SipApplicationMethods:
     def _mailbox_changed(self, endpoint_id: str, removed: bool) -> None:
         if self.mailbox_archive is None:
             return
+        if not removed:
+            self._notify_subscribers(endpoint_id, event="message-summary")
+            return
         for subscription in tuple((self.subscriptions or {}).values()):
             if subscription.event == "message-summary" and subscription.mailbox_id == endpoint_id:
-                if removed:
-                    self.subscriptions.pop(subscription.key, None)
-                    self._cancel_timer(self.subscription_timers, subscription.key)
-                    result = self._notification_result(
-                        subscription, expires=0, terminated=True, termination_reason="noresource",
-                    )
-                    self._schedule_notification(subscription, result)
-                    continue
-                self._notify_subscribers(subscription.target, event="message-summary")
-                break
+                self._end_subscription(subscription, reason="noresource")
 
     def _notify_subscribers(self, target: str, *, event="presence") -> None:
         subscriptions = self.subscriptions
@@ -847,6 +860,8 @@ class SipApplicationMethods:
             # which of its public SIP aliases addressed the subscription.
             if event == "as-feature-event":
                 matches = subscription.feature_endpoint_id == target
+            elif event == "message-summary":
+                matches = subscription.mailbox_id == target
             else:
                 watched = self._presence_publisher(subscription) if event == "presence" else subscription.target
                 matches = watched.casefold() == target.casefold()

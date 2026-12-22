@@ -59,7 +59,7 @@ async def test_manual_snom_url_fetches_declared_xml_and_embeds_same_next_boot_ur
         response = await lab.hass.services.async_call("voip_stack", "get_phone_provisioning_state",
             {"phone_id": data["phone_id"], "include_url": True}, blocking=True, return_response=True)
         url = response["provisioning_url"]
-        prefix = "/api/voip_stack/phone_provisioning/" + data["phone_id"] + "/" + data["provisioning_token"] + "/"
+        prefix = "/api/voip/" + data["phone_id"] + "/" + data["provisioning_token"] + "/"
         assert urlsplit(url).path == prefix + filename.replace("{mac}", data["mac"])
         relative = urlsplit(url).path.removeprefix(prefix)
         request = SimpleNamespace(app={KEY_HASS: lab.hass})
@@ -248,3 +248,32 @@ async def test_local_provider_serves_only_its_pinned_phone_and_withdraws_on_unlo
         remove()
         await manager.async_close()
         lab.runtime.physical_phones = None
+
+
+async def test_short_path_is_shared_and_checks_full_encoded_filename_at_byte_limit(phone_lab):
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import _delivery_url
+
+    lab = phone_lab
+    base = "https://phones.example.org"
+    lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
+        "phone_provisioning": {"enabled": True, "base_url": base}})
+    data = phone()
+    root = base + "/api/voip/" + data["phone_id"] + "/" + data["provisioning_token"] + "/"
+    assert len(root.encode()) == 107
+    path = "cfg-{mac}.xml"
+    profile, _ = snom_profile(path)
+    caps = profile["capabilities"]
+    caps["max_provisioning_url_bytes"] = 127
+    caps["delivery"] = {"manual": path, "pnp": path}
+    for method in ("manual", "pnp"):
+        url = _delivery_url(lab.hass, lab.entry, data, profile, method)
+        assert url == root + "cfg-" + data["mac"] + ".xml"
+        assert len(url.encode()) == 127
+    assert _delivery_url(lab.hass, lab.entry, data, profile, "dhcp") == root
+    for limit in (126, 106):
+        caps["max_provisioning_url_bytes"] = limit
+        with pytest.raises(ValueError, match="phone_provisioning_url_too_long"):
+            _delivery_url(lab.hass, lab.entry, data, profile, "manual")
+    caps["max_provisioning_url_bytes"] = True
+    with pytest.raises(ValueError, match="phone_profile_not_ready"):
+        _delivery_url(lab.hass, lab.entry, data, profile, "dhcp")

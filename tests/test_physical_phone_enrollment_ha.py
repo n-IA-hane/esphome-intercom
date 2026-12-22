@@ -86,7 +86,7 @@ async def test_admin_retry_survives_reload_and_first_valid_http_download_closes_
         await announce("fresh-boot")
         notice = await asyncio.wait_for(peer.notifies.get(), 3)
         url = notice.body.decode()
-        assert url.startswith(origin + "/api/voip_stack/phone_provisioning/") and url.endswith("/" + MAC + ".xml")
+        assert url.startswith(origin + "/api/voip/") and url.endswith("/" + MAC + ".xml")
         async with ClientSession() as client:
             async with client.get(url) as response:
                 assert response.status == 200

@@ -145,9 +145,10 @@ async def test_cancelled_profile_write_cannot_recreate_cleared_assets(tmp_path, 
     assert not owner.root.exists()
 
 
-def supplemental_bundle(identity="demo/desk", *, format="xml"):
+def supplemental_bundle(identity="demo/desk", *, format="xml", capabilities=None, template=None):
     """Build a private provider's independent, locally packaged profile."""
     caps = {"functions": ["sip_account"], "key_slots": [], "languages": {}, "max_lines": 1}
+    caps.update(capabilities or {})
     profile = {"id": identity, "vendor": "demo", "model": "Desk", "schema_version": 1,
                "status": "software_validated", "capabilities": caps, "outputs": [
                    {"path": "{mac}.cfg", "format": format, "template": "templates/main.jinja2"}]}
@@ -156,7 +157,7 @@ def supplemental_bundle(identity="demo/desk", *, format="xml"):
         archive.writestr("profile.json", json.dumps(profile))
         archive.writestr("LICENSE", "Original local data")
         archive.writestr("NOTICE", "Local provider")
-        archive.writestr("templates/main.jinja2", "<phone>{{ physical.name }}</phone>")
+        archive.writestr("templates/main.jinja2", template or "<phone>{{ physical.name }}</phone>")
     raw = stream.getvalue()
     metadata = {**profile, "bundle": {"path": "bundles/device.zip", "sha256": sha256(raw).hexdigest(),
                                       "size": len(raw)}}

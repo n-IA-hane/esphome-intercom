@@ -150,6 +150,200 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
             sip.build_request("REGISTER", request_uri, headers, b"")
         )
 
+    def _desk_registrar(self, **kwargs):
+        registrar = sip_registrar.SipRegistrar(
+            policy=configured_registrar_policy(), enabled=True, accounts=[],
+            local_ip="192.168.1.10", local_sip_port=5060, **kwargs,
+        )
+        registrar.provision_desk("desk-demo", "demo", "192.0.2.50")
+        return registrar
+
+    def _desk_register(self, registrar, cseq, **kwargs):
+        options = dict(username="desk-demo", password="demo", call_id="isolated",
+                       contacts=["<sip:desk-demo@192.0.2.50:5062>"])
+        return self._authorized_register(registrar, cseq=cseq, **(options | kwargs))
+
+    async def test_unassigned_desk_can_only_register_from_its_own_host(self):
+        from dataclasses import replace
+
+        registrar = self._desk_registrar()
+        address = ("192.0.2.50", 5062)
+        request = self._desk_register(registrar, 1)
+        wrong_host = await registrar.handle_register(request, ("192.0.2.51", 5062), "UDP")
+        self.assertEqual(wrong_host.status, 401)
+        self.assertEqual((await registrar.handle_register(
+            self._desk_register(registrar, 2, password="wrong"), address, "UDP")).status, 401)
+        self.assertFalse(registrar.desk_contacts("desk-demo"))
+        contact = ('<sip:desk-demo@192.0.2.99:5070>;reg-id=1;'
+                   '+sip.instance="<urn:uuid:12345678-1234-1234-1234-123456789abc>"')
+        response = await registrar.handle_register(self._desk_register(
+            registrar, 3, contacts=[contact], supported="outbound, gruu"), address, "UDP")
+        self.assertEqual(response.status, 200)
+        self.assertNotIn("gruu", dict(response.headers)["Contact"])
+        binding, = registrar.desk_contacts("DESK-DEMO")
+        self.assertEqual(binding.contact_uri, "sip:desk-demo@192.0.2.50:5062")
+        self.assertFalse(registrar.accounts)
+        self.assertFalse(registrar.registrations)
+        self.assertFalse(registrar.registered_contacts("desk-demo"))
+        self.assertFalse(registrar.roster_entries())
+        self.assertFalse(registrar.snapshot()["registrar_bindings"])
+        self.assertIsNone(registrar.authentication_generation("desk-demo"))
+        self.assertIsNone(registrar.account_for_source(address, "UDP"))
+        self.assertFalse(registrar.registration_matches_source("desk-demo", *address, "UDP"))
+        self.assertIsNone(registrar.incoming_contact("desk-demo", *address, "UDP"))
+        self.assertIsNone(registrar.select_outbound_flow("desk-demo", sip.parse_sip_uri(binding.contact_uri)))
+
+        invite = sip.SipMessage(method="INVITE", uri="sip:alice@192.168.1.10")
+        _, challenge, _ = registrar.authorize_invite(invite, address, "UDP")
+        authorization = sip_auth.build_digest_authorization(challenge_header=challenge,
+            username="desk-demo", password="demo", method="INVITE", uri=invite.uri)
+        signed = replace(invite, headers=(("Authorization", authorization),))
+        self.assertIsNone(registrar.authorize_invite(signed, address, "UDP")[0])
+        self.assertEqual((await registrar.handle_register(signed, address, "UDP")).status, 405)
+
+    async def test_desk_renewal_evidence_and_expiration(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        events, presence = [], []
+        registrar = self._desk_registrar(on_registration_change=lambda *event: presence.append(event))
+        registrar.subscribe_contact_changes(lambda users: events.append(set(users)))
+        address = ("192.0.2.50", 5062)
+        with patch.object(sip_registrar.time, "time", return_value=1000) as clock:
+            request = self._desk_register(registrar, 1)
+            self.assertEqual((await registrar.handle_register(request, address, "UDP")).status, 200)
+            binding, = registrar.desk_contacts("desk-demo")
+            self.assertEqual(binding.registered_at, 1000)
+            self.assertEqual(registrar.next_expiration_at(), 1120)
+            clock.return_value += 20
+            registrar.provision_desk("desk-demo", "demo", address[0])
+            self.assertEqual((await registrar.handle_register(request, address, "UDP")).status, 200)
+            query = await registrar.handle_register(self._desk_register(registrar, 2, contacts=[]), address, "UDP")
+            self.assertIn("expires=100", dict(query.headers)["Contact"])
+            self.assertEqual(replace(binding, capabilities={}).registered_at, 1000)
+            self.assertIs(registrar.desk_contacts("desk-demo")[0], binding)
+            extra = self._desk_register(registrar, 3, contacts=["<sip:extra@192.0.2.50>"])
+            self.assertEqual((await registrar.handle_register(extra, address, "UDP")).status, 403)
+            self.assertEqual(events, [{"desk-demo"}])
+            renewal = self._desk_register(registrar, 4)
+            self.assertEqual((await registrar.handle_register(renewal, address, "UDP")).status, 200)
+            self.assertEqual(registrar.desk_contacts("desk-demo")[0].registered_at, 1020)
+            self.assertEqual(registrar.next_expiration_at(), 1140)
+            clock.return_value = 1140
+            self.assertTrue(registrar.expire())
+            self.assertFalse(registrar.desk_contacts("desk-demo"))
+            self.assertIsNone(registrar.next_expiration_at())
+            await registrar.handle_register(renewal, address, "UDP")
+            self.assertFalse(registrar.desk_contacts("desk-demo"))
+        self.assertEqual(events, [{"desk-demo"}] * 3)
+        self.assertFalse(presence)
+
+    async def test_desk_move_rotation_removal_and_account_conflict(self):
+        events = []
+        registrar = self._desk_registrar()
+        registrar.subscribe_contact_changes(lambda users: events.append(set(users)))
+        source = ("192.0.2.50", 5062)
+        moved = ("192.0.2.51", 5062)
+
+        async def register(sequence, address=source, **kwargs):
+            request = self._desk_register(registrar, sequence, **kwargs)
+            return (await registrar.handle_register(request, address, "UDP")).status
+
+        self.assertEqual(await register(1), 200)
+        registrar.provision_desk("desk-demo", "demo", moved[0])
+        self.assertEqual(events, [{"desk-demo"}] * 2)
+        self.assertFalse(registrar.desk_contacts("desk-demo"))
+        self.assertEqual(await register(2), 401)
+        self.assertEqual(await register(3, moved), 200)
+        registrar.provision_desk("desk-demo", "rotated", moved[0])
+        self.assertFalse(registrar.desk_contacts("desk-demo"))
+        self.assertEqual(await register(4, moved), 401)
+        self.assertEqual(await register(5, moved, password="rotated"), 200)
+        self.assertFalse(registrar.remove_flow(*source, "UDP"))
+        self.assertTrue(registrar.remove_flow(*moved, "UDP"))
+        self.assertFalse(registrar.desk_contacts("desk-demo"))
+        self.assertEqual(await register(6, moved, password="rotated"), 200)
+        registrar.remove_desk("DESK-DEMO")
+        self.assertFalse(registrar.desk_contacts("desk-demo"))
+        self.assertEqual(await register(7, moved, password="rotated"), 401)
+        registrar.provision_desk("desk-demo", "demo", source[0])
+        self.assertEqual(await register(8), 200)
+        account = sip_registrar.SipAccount("Desk-Demo", "Phone", "user")
+        registrar.update_accounts([account])
+        self.assertFalse(registrar.desk_contacts("desk-demo"))
+        self.assertEqual(events, [{"desk-demo"}] * 10)
+        with self.assertRaises(ValueError):
+            registrar.provision_desk("desk-demo", "demo", source[0])
+        self.assertEqual(await register(9), 401)
+        self.assertEqual(await register(10, username=account.username, password=account.password), 200)
+        registrar.remove_desk("Desk-Demo")
+        self.assertIs(registrar.account_for_source(source, "UDP"), account)
+        registrar.update_accounts([])
+        self.assertEqual(await register(11), 401)
+
+    def test_desk_rejects_invalid_identities_and_disabled_account_collision(self):
+        registrar = self._desk_registrar()
+        registrar.update_accounts([sip_registrar.SipAccount("Disabled", "", "user", enabled=False)])
+        for user, password, host in (
+            ("disabled", "demo", "192.0.2.50"),
+            (" ", "demo", "192.0.2.50"),
+            ("desk-other", "", "192.0.2.50"),
+            ("desk-other", "demo", ""),
+            ("desk-other", "demo", "0.0.0.0"),
+            ("desk-other", "demo", "desk.example"),
+        ):
+            with self.subTest(user=user, host=host), self.assertRaisesRegex(ValueError, "invalid_desk_identity"):
+                registrar.provision_desk(user, password, host)
+
+    async def test_desk_and_user_overlap_never_grants_implicit_account_authority(self):
+        from dataclasses import asdict
+        from types import SimpleNamespace
+        from custom_components.voip_stack.drivers.sip.event_methods import SipApplicationMethods
+
+        registrar = self._desk_registrar()
+        account = sip_registrar.SipAccount("alice", "Alice", "user")
+        registrar.update_accounts([account])
+        address = ("192.0.2.50", 5062)
+        request = self._authorized_register(registrar, username="alice", password="user",
+            call_id="alice", cseq=1, contacts=["<sip:alice@192.0.2.50:5062>"])
+        self.assertEqual((await registrar.handle_register(request, address, "UDP")).status, 200)
+        user, = registrar.registered_contacts("alice")
+        self.assertEqual(user.registered_at, user.expires_at - 120)
+        old_lease = asdict(user)
+        old_lease.pop("registered_at")
+        self.assertEqual(sip_registrar.SipRegistration(**old_lease).registered_at, 0)
+        self.assertIs(registrar.account_for_source(address, "UDP"), account)
+
+        async def register(sequence, **kwargs):
+            message = self._desk_register(registrar, sequence, **kwargs)
+            return (await registrar.handle_register(message, address, "UDP")).status
+
+        self.assertEqual(await register(2), 200)
+        self.assertIsNone(registrar.account_for_source(address, "UDP"))
+        self.assertIs(registrar.account_for_source(address, "UDP", username="alice"), account)
+        self.assertIsNone(registrar.account_for_source(address, "UDP", username="desk-demo"))
+        self.assertEqual([entry.id for entry in registrar.roster_entries()], ["alice"])
+        methods = SipApplicationMethods(host=SimpleNamespace(), registrar=registrar)
+        self.addAsyncCleanup(methods.stop)
+        for method in ("MESSAGE", "PUBLISH", "SUBSCRIBE", "NOTIFY"):
+            request = sip.SipMessage(method=method, uri="sip:alice@192.168.1.10",
+                headers=(("From", "<sip:desk-demo@192.168.1.10>;tag=desk"),
+                         ("To", "<sip:alice@192.168.1.10>"), ("Event", "presence"),
+                         ("Call-ID", "events"), ("CSeq", "1 " + method)))
+            with self.subTest(method=method):
+                self.assertEqual((await methods.handle(request, address, "UDP")).status, 403)
+
+        self.assertEqual(await register(1, contacts=["*"], expires=0), 500)
+        self.assertTrue(registrar.desk_contacts("desk-demo"))
+        self.assertEqual(await register(3, contacts=["*"], expires=0), 200)
+        self.assertFalse(registrar.desk_contacts("desk-demo"))
+        self.assertIs(registrar.account_for_source(address, "UDP"), account)
+        self.assertEqual(await register(4), 200)
+        desk, = registrar.desk_contacts("desk-demo")
+        self.assertTrue(registrar.remove_contact(desk.flow_key))
+        self.assertFalse(registrar.desk_contacts("desk-demo"))
+        self.assertIs(registrar.registered_contacts("alice")[0], user)
+
     async def test_register_digest_tolerates_only_matching_default_port(self) -> None:
         cases = [
             ("sip:192.168.1.10", "sip:192.168.1.10:5060", 200),

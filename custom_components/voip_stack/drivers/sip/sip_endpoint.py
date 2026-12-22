@@ -613,6 +613,9 @@ class SipEndpointManager:
             self._messaging.discard(key)
 
     async def async_snom_check_sync(self, uri, addr, transport, *, active, on_sent, timeout=3.0):
+        return await self.async_check_sync(uri, addr, transport, active=active, on_sent=on_sent, timeout=timeout)
+
+    async def async_check_sync(self, uri, addr, transport, *, active, on_sent, timeout=3.0):
         """Ask one registered flow to re-read its settings, without requesting a reboot."""
         endpoint = self._contact_endpoint(transport)
         if endpoint is None:

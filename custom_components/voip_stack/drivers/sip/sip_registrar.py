@@ -11,6 +11,7 @@ from dataclasses import dataclass, asdict, field, replace
 from enum import StrEnum
 import hashlib
 import hmac
+from ipaddress import ip_address
 import logging
 import math
 from secrets import token_hex, token_urlsafe
@@ -120,6 +121,13 @@ class SipRegistration:
     capability_source_flow: tuple = ()
     capability_source_user_agent: str = ""
     capability_observation_id: str = ""
+    # Only an accepted REGISTER confirms a download. Older persisted leases
+    # without this timestamp and capability updates cannot confirm one.
+    registered_at: float = field(default=0.0, compare=False)
+
+    def matches_source(self, host: str, port: int, transport: str) -> bool:
+        return (self.source_host == str(host or "") and int(self.source_port) == int(port)
+                and self.transport.upper() == str(transport or "").upper())
 
     @property
     def capabilities_fresh(self) -> bool:
@@ -176,6 +184,19 @@ class SipRegistration:
         }
 
 
+@dataclass(slots=True, repr=False)
+class _Desk:
+    """A provisioning identity owns at most one private check-sync destination."""
+
+    account: SipAccount
+    host: str
+    binding: SipRegistration | None = None
+
+    @property
+    def contacts(self) -> tuple[SipRegistration, ...]:
+        return (self.binding,) if self.binding is not None else ()
+
+
 @dataclass(frozen=True, slots=True)
 class _PreparedContact:
     advertised_uri: str
@@ -196,6 +217,7 @@ class SipRegisterResult:
 
 class _AuthorizationStatus(StrEnum):
     VALID = "valid"
+    RETRANSMISSION = "retransmission"
     INVALID = "invalid"
     STALE = "stale"
 
@@ -425,6 +447,8 @@ class SipRegistrar:
         self._account_observers = set()
         self._contact_observers = set()
         self.registrations: dict[str, SipRegistration] = {}
+        # Private registrations never enter account lookup, routing or persisted leases.
+        self._desks: dict[str, _Desk] = {}
         self.nonces: dict[str, float] = {}
         self.nonce_uses: dict[
             tuple[str, str, str],
@@ -549,6 +573,8 @@ class SipRegistrar:
                 key = self._new_binding_key(registrations, account.username)
                 registrations[key] = registration
         self.registrations = registrations
+        for conflict in self.accounts.keys() & self._desks.keys():
+            self.remove_desk(conflict)
         for username in removed:
             self._notify_registration_change(username, False)
         if changed:
@@ -566,6 +592,43 @@ class SipRegistrar:
     def subscribe_account_changes(self, observer):
         self._account_observers.add(observer)
         return lambda: self._account_observers.discard(observer)
+
+    def provision_desk(self, username: str, password: str, host: str) -> None:
+        """Only REGISTER can authenticate these private per-device identities."""
+        try:
+            key = validate_managed_username(username).casefold()
+            address = ip_address(host)
+        except ValueError:
+            raise ValueError("invalid_desk_identity") from None
+        if (key in self.accounts or not isinstance(password, str) or not password.strip()
+                or str(address) != host or address.is_multicast or address.is_unspecified):
+            raise ValueError("invalid_desk_identity")
+        previous = self._desks.get(key)
+        if (previous and previous.host == host and previous.account.username == username
+                and hmac.compare_digest(previous.account.password.encode(), password.encode())):
+            return
+        self._desks[key] = _Desk(SipAccount(username, "", password), host)
+        if previous and previous.binding:
+            self._contacts_changed({previous.account.username})
+
+    def remove_desk(self, username: str) -> None:
+        desk = self._desks.pop(username.casefold(), None)
+        if desk and desk.binding:
+            self._contacts_changed({desk.account.username})
+
+    def desk_contacts(self, username: str) -> tuple[SipRegistration, ...]:
+        """Return the live provisioning flow, never a callable user Contact."""
+        self.expire()
+        desk = self._desks.get(username.casefold())
+        return desk.contacts if desk else ()
+
+    def _retire_desk_contacts(self, matches: Callable[[SipRegistration], bool]) -> set[str]:
+        retired = set()
+        for desk in self._desks.values():
+            if desk.binding is not None and matches(desk.binding):
+                desk.binding = None
+                retired.add(desk.account.username)
+        return retired
 
     def subscribe_contact_changes(self, observer):
         """Observe individual clients, including on an already registered account."""
@@ -682,32 +745,22 @@ class SipRegistrar:
                     self._notify_registration_change(registration.username, False)
                 self._contacts_changed({registration.username})
                 return True
-        return False
+        retired = self._retire_desk_contacts(lambda binding: binding.flow_key == flow_key)
+        if retired:
+            self._contacts_changed(retired)
+        return bool(retired)
 
     def remove_flow(self, host: str, port: int, transport: str) -> bool:
         """Remove Contact bindings whose authenticated signaling flow closed."""
 
-        wanted_host = str(host or "")
-        wanted_port = int(port)
-        wanted_transport = str(transport or "").upper()
-        affected = {
-            registration.username.casefold(): registration.username
-            for registration in self.registrations.values()
-            if registration.source_host == wanted_host
-            and registration.source_port == wanted_port
-            and registration.transport.upper() == wanted_transport
-        }
-        if not affected:
+        retired = self._retire_desk_contacts(lambda binding: binding.matches_source(host, port, transport))
+        affected = {}
+        for key, binding in tuple(self.registrations.items()):
+            if binding.matches_source(host, port, transport):
+                affected[binding.username.casefold()] = binding.username
+                self.registrations.pop(key)
+        if not affected and not retired:
             return False
-        self.registrations = {
-            key: registration
-            for key, registration in self.registrations.items()
-            if not (
-                registration.source_host == wanted_host
-                and registration.source_port == wanted_port
-                and registration.transport.upper() == wanted_transport
-            )
-        }
         remaining = {
             registration.username.casefold() for registration in self.registrations.values()
         }
@@ -715,11 +768,11 @@ class SipRegistrar:
             if username_key not in remaining:
                 _LOGGER.debug(
                     "SIP registrar removed final binding for closed %s flow user=%s",
-                    wanted_transport,
+                    transport,
                     username,
                 )
                 self._notify_registration_change(username, False)
-        self._contacts_changed(affected.values())
+        self._contacts_changed(set(affected.values()) | retired)
         return True
 
     def registration_matches_source(
@@ -735,12 +788,7 @@ class SipRegistrar:
         account = self.accounts.get(username.casefold())
         if account is None or not account.enabled:
             return False
-        return any(
-            registration.source_host == str(host or "")
-            and int(registration.source_port) == int(port)
-            and registration.transport.upper() == str(transport or "").upper()
-            for registration in self._registrations(username)
-        )
+        return any(binding.matches_source(host, port, transport) for binding in self._registrations(username))
 
     def _prune_nonces(self) -> None:
         now = time.time()
@@ -857,7 +905,7 @@ class SipRegistrar:
                 return _AuthorizationStatus.STALE
             if nonce_count == previous_count:
                 return (
-                    _AuthorizationStatus.VALID
+                    _AuthorizationStatus.RETRANSMISSION
                     if request.method == "REGISTER" and fingerprint == previous_fingerprint
                     else _AuthorizationStatus.STALE
                 )
@@ -908,6 +956,13 @@ class SipRegistrar:
         """Resolve an unambiguous enabled identity registered on this flow."""
 
         self.expire()
+        # A phone changing lines may still share its old account's flow.
+        # Only an explicit subscriber can select that account during overlap.
+        if username is None and any(
+            desk.binding and desk.binding.matches_source(addr[0], addr[1], transport)
+            for desk in self._desks.values()
+        ):
+            return None
         candidates = [
             account for account in self.accounts.values()
             if account.enabled
@@ -918,7 +973,7 @@ class SipRegistrar:
 
     async def handle_register(self, request: sip.SipMessage, addr: tuple[str, int], transport: str) -> SipRegisterResult:
         self.last_sip_event = "REGISTER"
-        if not self.enabled:
+        if not self.enabled or request.method != "REGISTER":
             return self._result(405, "Method Not Allowed")
         remaining = self.source_block_remaining(addr[0])
         if remaining:
@@ -929,6 +984,9 @@ class SipRegistrar:
         except Exception:
             return self._result(400, "Bad Request")
         account = self.accounts.get(username.casefold())
+        desk = self._desks.get(username.casefold()) if account is None else None
+        if desk is not None and addr[0] == desk.host:
+            account = desk.account
         source_key = f"{str(transport or '').upper()}:{addr[0]}"
         authorization_status = (
             (_AuthorizationStatus.STALE if (nonce := parse_digest_challenge(
@@ -940,7 +998,7 @@ class SipRegistrar:
         if (
             account is None
             or not account.enabled
-            or authorization_status is not _AuthorizationStatus.VALID
+            or authorization_status not in (_AuthorizationStatus.VALID, _AuthorizationStatus.RETRANSMISSION)
         ):
             remaining = self._failed_authentication(request, addr, transport, authorization_status)
             if remaining:
@@ -970,11 +1028,7 @@ class SipRegistrar:
             value.strip() for value in request.header_values("Contact") if value.strip()
         ]
         if not raw_contacts:
-            return self._result(
-                200,
-                "OK",
-                self._contact_response_headers(account.username),
-            )
+            return self._registration_success(account.username, desk)
 
         contacts = _register_contacts(request)
         # Contact parsing is atomic at the registrar boundary. The public
@@ -1036,16 +1090,12 @@ class SipRegistrar:
                 )
             )
 
-        current_bindings = self._registrations(account.username)
+        current_bindings = desk.contacts if desk else self._registrations(account.username)
         for contact in prepared:
-            if contact.advertised_uri == "*":
-                continue
-            current = next(
-                (
-                    registration
-                    for registration in current_bindings
-                    if _registration_matches_contact(registration, contact)
-                ),
+            # A desk has one binding. Its sequence also fences a delayed
+            # wildcard unregister after the handset has renewed.
+            current = desk.binding if desk else next(
+                (binding for binding in current_bindings if _registration_matches_contact(binding, contact)),
                 None,
             )
             if current is None or current.call_id != call_id:
@@ -1059,11 +1109,7 @@ class SipRegistrar:
             if cseq == current.cseq:
                 # An authenticated retransmission returns the current complete
                 # binding set without extending expiration or re-notifying HA.
-                return self._result(
-                    200,
-                    "OK",
-                    self._contact_response_headers(account.username),
-                )
+                return self._registration_success(account.username, desk)
 
         if not wildcard:
             added = removed = 0
@@ -1074,8 +1120,14 @@ class SipRegistrar:
             if added and len(current_bindings) + added - removed > self.policy.contact_limit:
                 return self._result(403, "Too Many Contacts")
 
+        # A delayed retransmission cannot resurrect a removed or expired flow,
+        # or count as evidence that the phone applied a later configuration.
+        if authorization_status is _AuthorizationStatus.RETRANSMISSION:
+            return self._registration_success(account.username, desk)
+
         was_registered = bool(current_bindings)
-        next_registrations = dict(self.registrations)
+        next_registrations = ({binding.username: binding for binding in current_bindings}
+                              if desk else dict(self.registrations))
         wanted = account.username.casefold()
         if wildcard:
             next_registrations = {
@@ -1084,7 +1136,7 @@ class SipRegistrar:
                 if registration.username.casefold() != wanted
             }
         else:
-            now = time.time()
+            registered_at = time.time()
             for contact in prepared:
                 key = next(
                     (
@@ -1105,7 +1157,7 @@ class SipRegistrar:
                         account.username,
                     )
                 epoch = public_gruu = temporary_gruu = ""
-                if contact.instance_id and "gruu" in sip.option_tags(request, "Supported"):
+                if not desk and contact.instance_id and "gruu" in sip.option_tags(request, "Supported"):
                     from ...core.sip_gruu import GruuTokens
                     if self._gruu_tokens is None:
                         self._gruu_tokens = GruuTokens()
@@ -1130,7 +1182,8 @@ class SipRegistrar:
                     source_host=addr[0],
                     source_port=int(addr[1]),
                     transport=transport,
-                    expires_at=now + contact.expires,
+                    registered_at=registered_at,
+                    expires_at=registered_at + contact.expires,
                     advertised_contact_uri=contact.advertised_uri,
                     user_agent=request.header("User-Agent"),
                     call_id=call_id,
@@ -1159,6 +1212,15 @@ class SipRegistrar:
                             updated_binding.schedule_capability_renewal(now, lease)
                 next_registrations[key] = updated_binding
 
+        if desk:
+            # Check the final set so a batch may remove and replace its one flow.
+            if len(next_registrations) > 1:
+                return self._result(403, "Too Many Contacts")
+            binding = next(iter(next_registrations.values()), None)
+            if binding is not desk.binding:
+                desk.binding = binding
+                self._contacts_changed({account.username})
+            return self._registration_success(account.username, desk)
         self.registrations = next_registrations
         self._contacts_changed({account.username})
         is_registered = bool(self._registrations(account.username))
@@ -1178,18 +1240,11 @@ class SipRegistrar:
                 account.username,
                 transport.upper(),
             )
-        return self._result(
-            200,
-            "OK",
-            self._contact_response_headers(account.username),
-        )
+        return self._registration_success(account.username, desk)
 
-    def _contact_response_headers(
-        self,
-        username: str,
-    ) -> tuple[tuple[str, str], ...]:
+    def _registration_success(self, username: str, desk: _Desk | None) -> SipRegisterResult:
         now = time.time()
-        registrations = self.registered_contacts(username)
+        registrations = self.desk_contacts(username) if desk else self.registered_contacts(username)
         headers = [
             (
                 "Contact",
@@ -1214,7 +1269,7 @@ class SipRegistrar:
             headers.extend(
                 (("Require", "outbound"), ("Supported", "outbound"), ("Flow-Timer", "25"))
             )
-        return tuple(headers)
+        return self._result(200, "OK", tuple(headers))
 
     def _result(self, status: int, reason: str, headers: tuple[tuple[str, str], ...] = ()) -> SipRegisterResult:
         self.last_sip_status_code = int(status)
@@ -1227,6 +1282,7 @@ class SipRegistrar:
 
     def expire(self) -> bool:
         now = time.time()
+        expired_desks = self._retire_desk_contacts(lambda binding: binding.expires_at <= now)
         monotonic = time.monotonic()
         previously_registered = {
             registration.username.casefold(): registration.username
@@ -1246,8 +1302,8 @@ class SipRegistrar:
             elif binding.capability_refresh_at and binding.capability_refresh_at <= monotonic:
                 binding.capability_refresh_at = 0
                 binding.capability_probe_due = True
-        if expired or stale:
-            self._contacts_changed({old[key].username for key in expired} | stale)
+        if expired or stale or expired_desks:
+            self._contacts_changed({old[key].username for key in expired} | stale | expired_desks)
         still_registered = {
             registration.username.casefold() for registration in self.registrations.values()
         }
@@ -1255,7 +1311,7 @@ class SipRegistrar:
             if wanted not in still_registered:
                 _LOGGER.debug("SIP registrar expired final binding user=%s", username)
                 self._notify_registration_change(username, False)
-        return bool(expired)
+        return bool(expired or expired_desks)
 
     def next_expiration_at(self) -> float | None:
         """Return the nearest live Contact expiry, if registrations exist."""
@@ -1263,6 +1319,7 @@ class SipRegistrar:
         self.expire()
         now, monotonic = time.time(), time.monotonic()
         deadlines = [registration.expires_at for registration in self.registrations.values()]
+        deadlines.extend(desk.binding.expires_at for desk in self._desks.values() if desk.binding)
         deadlines.extend(now + max(0, registration.capability_valid_until - monotonic)
                          for registration in self.registrations.values() if registration.capability_valid_until)
         deadlines.extend(now + max(0, registration.capability_refresh_at - monotonic)

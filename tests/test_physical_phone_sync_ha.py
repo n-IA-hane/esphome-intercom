@@ -1,0 +1,321 @@
+"""One physical phone changes lines while other clients keep their own bindings."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from xml.etree import ElementTree
+
+import pytest
+from homeassistant.components import dhcp, network
+from homeassistant.components.http import KEY_HASS
+
+from custom_components.voip_stack.core import sip, sip_auth
+from custom_components.voip_stack.ha.device.physical_phone_http import PhysicalPhoneView
+from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
+from custom_components.voip_stack.ha.runtime.entry import integration_services
+from custom_components.voip_stack.ha.runtime.phone_profiles import async_register_phone_profiles
+from .test_phone_profile_cache import supplemental_bundle
+from .test_physical_phone_runtime_ha import (
+    add,
+    custom_integration_path as custom_integration_path,
+    hass_config_dir as hass_config_dir,
+    hass_storage as hass_storage,
+    phone,
+    phone_lab as phone_lab,
+    register_cached_account,
+)
+
+pytestmark = pytest.mark.ha
+MAC = "00abcdef0011"
+HOST = "192.168.10.34"
+NEXT = "192.168.10.35"
+UA = f"Demo D1 {MAC.upper()}"
+LINE = [{"endpoint_id": "sip:first", "slot": "1"}]
+
+
+def bundle():
+    return supplemental_bundle(capabilities={
+        "functions": ["provision", "sip_account"], "disable_lines": True,
+        "max_provisioning_url_bytes": 127, "accept_uppercase_mac": True,
+        "resync": {"method": "sip_check_sync", "user_agent": "Demo",
+                   "models": ["D1"], "standby_registration": True}},
+        template=('<phone name="{{ physical.name }}">'
+                  '{% set account = lines[0] if lines else provisioning.standby %}'
+                  '<account>{{ account.username }}</account><secret>{{ account.password }}</secret>'
+                  '<url>{{ provisioning.url }}</url></phone>'))
+
+
+@pytest.fixture
+async def desk(phone_lab, monkeypatch):
+    lab = phone_lab
+    lab.registrar.enabled = True
+    register_cached_account(lab)
+    lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
+        "phone_provisioning": {"enabled": True, "base_url": "https://phones.example.org"}})
+    lab.hass.config.components.add("dhcp")
+    lab.leases = [SimpleNamespace(ip=HOST, macaddress=MAC, hostname=MAC)]
+    monkeypatch.setattr(dhcp, "async_discovered_service_info", lambda hass: lab.leases)
+    monkeypatch.setattr(network, "async_get_adapters", AsyncMock(return_value=[{"enabled": True,
+        "ipv4": [{"address": "192.168.10.1", "network_prefix": 24}]}]))
+    lab.notify = []
+
+    async def send(uri, addr, transport, *, active, on_sent):
+        assert active()
+        on_sent()
+        lab.notify.append((uri, addr, transport))
+        return SimpleNamespace(status_code=200)
+
+    integration_services(lab.hass).attach("udp_listener", SimpleNamespace(async_check_sync=send))
+    remove = async_register_phone_profiles(lab.hass, "test_phones", bundle,
+        presentation={"demo/desk": frozenset({"explicit_idle"})})
+    manager = lab.manager = lab.runtime.physical_phones = PhysicalPhoneProvisioner(lab.hass, lab.entry)
+    manager.catalog._fetch = AsyncMock(side_effect=OSError("offline"))
+    try:
+        index = await manager.catalog.async_manifest()
+        row, = index["profiles"]
+        data = phone(mac=MAC, lines=[], profile_id=row["id"], catalog_origin=row["catalog_origin"],
+                     catalog_revision=row["catalog_revision"])
+        lab.data, lab.record = data, add(lab, data)
+        lab.identity = data["phone_id"]
+        await manager.async_start()
+        await lab.hass.async_block_till_done()
+        lab.state = manager.states[lab.identity]
+        assert lab.state.get("state") == "unassigned", lab.state.get("error")
+        yield lab
+    finally:
+        await manager.async_close()
+        lab.runtime.physical_phones = None
+        remove()
+
+
+async def edit(lab, **changes):
+    lab.data = {**lab.data, **changes}
+    lab.hass.config_entries.async_update_subentry(lab.entry, lab.record, data=lab.data)
+    await lab.manager.async_reconcile()
+    await lab.hass.async_block_till_done()
+
+
+async def fetch(lab, address=HOST, *, headers=None, filename=None, status=200, token=None):
+    request = SimpleNamespace(app={KEY_HASS: lab.hass}, headers=headers or {},
+        transport=SimpleNamespace(get_extra_info=lambda key: (address, 8000)))
+    response = await PhysicalPhoneView().get(request, lab.identity,
+        token or lab.data["provisioning_token"], filename or MAC.upper() + ".cfg")
+    await lab.hass.async_block_till_done()
+    assert response.status == status
+    if status == 200:
+        body = ElementTree.fromstring(response.body)
+        assert body.findtext("url") == await lab.manager.async_provisioning_url(lab.data)
+        return body.findtext("account"), body.findtext("secret")
+
+
+async def register(lab, credentials, *, host=HOST, ua=UA, port=5062, seq=1, expected=200):
+    username, password = credentials
+    uri = "sip:192.168.10.1"
+    addr = (host, port)
+    headers = (("Via", f"SIP/2.0/UDP {host}:{port};branch=z9hG4bK{seq};rport"),
+        ("From", f"<sip:{username}@192.168.10.1>;tag=demo"),
+        ("To", f"<sip:{username}@192.168.10.1>"), ("User-Agent", ua),
+        ("Call-ID", f"{username}-{host}-{port}"), ("CSeq", f"{seq} REGISTER"),
+        ("Contact", f"<sip:{username}@{host}:{port}>"), ("Expires", "300"))
+    request = sip.SipMessage(method="REGISTER", uri=uri, headers=headers)
+    first = await lab.registrar.handle_register(request, addr, "UDP")
+    assert first.status == 401
+    auth = sip_auth.build_digest_authorization(challenge_header=dict(first.headers)["WWW-Authenticate"],
+        username=username, password=password, method="REGISTER", uri=uri)
+    request = sip.SipMessage(method="REGISTER", uri=uri, headers=(*headers, ("Authorization", auth)))
+    result = await lab.registrar.handle_register(request, addr, "UDP")
+    await lab.hass.async_block_till_done()
+    assert result.status == expected
+
+
+async def test_standby_account_standby_retires_only_the_previous_flow(desk):
+    lab = desk
+    idle = await fetch(lab)
+    assert idle[0] not in lab.registrar.accounts
+    assert lab.state["apply_status"] == "waiting_registration"
+    await register(lab, idle)
+    assert lab.state["apply_status"] == "registered"
+    assert not lab.registrar.registered_contacts(idle[0])
+    assert not lab.notify
+    await edit(lab, lines=LINE)
+    assert len(lab.notify) == 1 and lab.notify[0][1] == (HOST, 5062)
+    assert lab.notify[0][0].startswith(f"sip:{idle[0]}@")
+    user = await fetch(lab)
+    assert user[0] == "first"
+    await register(lab, user, host=NEXT, ua="Other")
+    assert lab.state["apply_status"] == "waiting_registration"
+    assert not lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
+    await register(lab, user)
+    assert not lab.registrar.desk_contacts(idle[0])
+    assert lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
+    assert lab.manager.dialog_presentation("first", (HOST, 5062), "UDP") == {"explicit_idle"}
+    await register(lab, idle, seq=4, expected=401)
+    await edit(lab, lines=[])
+    assert len(lab.notify) == 2 and lab.notify[1][0].startswith("sip:first@")
+    assert await fetch(lab) == idle
+    assert len(lab.registrar.registered_contacts("first")) == 2
+    await register(lab, idle, seq=6)
+    assert [c.source_host for c in lab.registrar.registered_contacts("first")] == [NEXT]
+    assert "sync_binding" not in lab.manager.public_state(lab.identity)
+    await edit(lab, enabled=False)
+    assert not lab.registrar.desk_contacts(idle[0])
+
+
+async def test_dhcp_requires_direct_download_and_rechecks_after_address_change(desk):
+    lab = desk
+    for name in ("Forwarded", "X-Forwarded-For", "X-Real-IP"):
+        await fetch(lab, headers={name: HOST}, status=404)
+    await fetch(lab, NEXT, status=404)
+    await fetch(lab, token="wrong", status=404)
+    await fetch(lab, filename=MAC.upper() + ".CFG", status=404)
+    lab.leases.append(SimpleNamespace(macaddress="000000000001", ip=HOST))
+    await fetch(lab, status=404)
+    assert "sync_binding" not in lab.state and "downloaded_revision" not in lab.state
+    lab.leases.pop()
+    idle = await fetch(lab)
+    lab.leases[0].ip = NEXT
+    await register(lab, idle)
+    assert not lab.manager.sync.sender_target(lab.data, {"models": ["D1"], "user_agent": "Demo"})
+    assert not lab.registrar.desk_contacts(idle[0])
+    await fetch(lab, status=404)
+    assert await fetch(lab, NEXT) == idle
+    await register(lab, idle, host=NEXT, ua="Demo D1 000000000002")
+    assert lab.state["apply_status"] == "waiting_registration"
+    await register(lab, idle, host=NEXT, ua=f"Demo Other {MAC}", seq=3)
+    assert lab.state["apply_status"] == "waiting_registration"
+    await register(lab, idle, host=NEXT, seq=5)
+    assert lab.state["apply_status"] == "registered"
+    await edit(lab, lines=LINE)
+    assert lab.notify[0][1] == (NEXT, 5062)
+
+
+async def test_configured_host_wins_but_still_requires_direct_lan_and_register_after_get(desk):
+    lab = desk
+    await edit(lab, lines=LINE, host=NEXT)
+    credentials = ("first", "fixture-only-password")
+    await register(lab, credentials, host=NEXT)
+    await fetch(lab, HOST, status=404)
+    await fetch(lab, NEXT)
+    assert lab.state["apply_status"] == "waiting_registration"
+    await register(lab, credentials, host=NEXT, seq=3)
+    assert lab.state["apply_status"] == "registered"
+    await edit(lab, name="New name")
+    assert len(lab.notify) == 1
+    await register(lab, credentials, host=NEXT, seq=5)
+    assert lab.state["apply_status"] == "requested"
+    assert lab.state["desired_revision"] != lab.state["downloaded_revision"]
+    await fetch(lab, NEXT)
+    await register(lab, credentials, host=NEXT, seq=7)
+    assert lab.state["apply_status"] == "registered"
+    assert len(lab.notify) == 1
+
+
+async def test_two_phones_can_exchange_dhcp_leases_without_reusing_old_binding(desk):
+    lab = desk
+    other_mac = "00abcdef0022"
+    other = phone(mac=other_mac, lines=[], profile_id="demo/desk", catalog_origin=lab.data["catalog_origin"],
+                  catalog_revision=lab.data["catalog_revision"])
+    add(lab, other)
+    lab.leases.append(SimpleNamespace(macaddress=other_mac, ip=NEXT))
+    await lab.manager.async_reconcile()
+    await lab.hass.async_block_till_done()
+    idle = await fetch(lab)
+    await register(lab, idle)
+    assert await lab.manager.async_file(other["phone_id"], other["provisioning_token"],
+        other_mac + ".cfg", peer_host=NEXT)
+    lab.leases[0].ip, lab.leases[1].ip = NEXT, HOST
+    await fetch(lab, HOST, status=404)
+    await fetch(lab, NEXT)
+    await register(lab, idle, host=NEXT, seq=3)
+    assert lab.state["apply_status"] == "registered"
+    assert await lab.manager.async_file(other["phone_id"], other["provisioning_token"],
+        other_mac + ".cfg", peer_host=HOST)
+
+
+async def test_retire_only_the_current_confirmed_flow_after_phone_reconnects(desk):
+    lab = desk
+    await edit(lab, lines=LINE)
+    user = await fetch(lab)
+    await register(lab, user)
+    await register(lab, user, host=NEXT, ua="Other")
+    old, = [c for c in lab.registrar.registered_contacts("first") if c.source_host == HOST]
+    lab.registrar.remove_contact(old.flow_key)
+    await register(lab, user, port=5063)
+    await edit(lab, lines=[])
+    assert lab.notify[-1][1] == (HOST, 5063)
+    idle = await fetch(lab)
+    await register(lab, idle, port=5063)
+    assert [c.source_host for c in lab.registrar.registered_contacts("first")] == [NEXT]
+
+
+async def test_no_candidate_survives_dhcp_change_during_download(desk, monkeypatch):
+    lab = desk
+
+    async def adapters(hass):
+        lab.leases[0].ip = NEXT
+        return [{"enabled": True, "ipv4": [{"address": "192.168.10.1", "network_prefix": 24}]}]
+
+    monkeypatch.setattr(network, "async_get_adapters", adapters)
+    await fetch(lab, status=404)
+    assert "sync_binding" not in lab.state and "downloaded_revision" not in lab.state
+
+
+async def test_no_repeated_apply_when_waiting_for_new_dhcp_confirmation(desk, monkeypatch):
+    lab = desk
+    await edit(lab, lines=LINE)
+    user = await fetch(lab)
+    await register(lab, user)
+    await fetch(lab)
+    lab.leases.clear()
+    await lab.manager._async_apply_if_needed(lab.data)
+    lab.leases.append(SimpleNamespace(ip=HOST, macaddress=MAC))
+    scheduled = []
+    monkeypatch.setattr(lab.manager, "schedule", scheduled.append)
+    await lab.manager._async_apply_if_needed(lab.data)
+    assert not scheduled and not lab.notify
+
+
+async def test_rotation_revokes_standby_before_the_next_render(desk):
+    from custom_components.voip_stack.ha.services.physical_phone_services import async_rotate_provisioning_token
+    from custom_components.voip_stack.ha.configuration.physical_phone import physical_phone_records
+
+    lab = desk
+    previous = await fetch(lab)
+    await register(lab, previous)
+    assert lab.registrar.desk_contacts(previous[0])
+    call = SimpleNamespace(hass=lab.hass, data={"phone_id": lab.identity}, context=None)
+    await async_rotate_provisioning_token(call)
+    assert not lab.registrar.desk_contacts(previous[0])
+    assert not lab.manager.sync.effective(lab.data)
+    await lab.hass.async_block_till_done()
+    await fetch(lab, status=404)
+    lab.data = physical_phone_records(lab.entry)[lab.identity]
+    current = await fetch(lab)
+    assert current != previous
+    await register(lab, previous, seq=4, expected=401)
+    await register(lab, current, seq=5)
+    assert lab.state["apply_status"] == "registered"
+
+
+async def test_invalid_managed_profile_cannot_fall_back_to_unrestricted_delivery(desk):
+    lab = desk
+    profile = lab.manager.files[lab.identity].profile
+    profile["capabilities"]["resync"]["models"] = []
+    with pytest.raises(ValueError, match="phone_profile_not_ready"):
+        await lab.manager.async_context(lab.data, profile)
+
+
+async def test_user_can_request_a_new_lease_without_retiring_their_other_phone(desk):
+    lab = desk
+    await edit(lab, lines=LINE)
+    user = await fetch(lab)
+    await register(lab, user)
+    await register(lab, user, host="192.168.10.50", ua="Other")
+    lab.leases[0].ip = NEXT
+    await fetch(lab, HOST, status=404)
+    await fetch(lab, NEXT)
+    assert not lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
+    assert not lab.manager.dialog_presentation("first", (HOST, 5062), "UDP")
+    await register(lab, user, host=NEXT)
+    assert {c.source_host for c in lab.registrar.registered_contacts("first")} == {"192.168.10.50", NEXT}
+    assert lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
+    assert lab.manager.dialog_presentation("first", (NEXT, 5062), "UDP") == {"explicit_idle"}

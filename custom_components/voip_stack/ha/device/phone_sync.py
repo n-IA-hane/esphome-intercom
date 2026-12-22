@@ -1,0 +1,225 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+"""Bind a handset's provisioning lifecycle to a single authenticated LAN contact."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+from ipaddress import ip_address
+import re
+import time
+
+from ..configuration.phone_enrollment import phone_dhcp_host, phone_enrollment_identity
+from ..configuration.physical_phone import physical_phone_records, sync_capability
+
+
+def desk_name(phone):
+    return "desk-" + hashlib.sha256(phone["phone_id"].encode()).hexdigest()[:16]
+
+
+def desk_password(phone):
+    # Domain-separated credential tied to the existing random per-device secret.
+    # Rotation invalidates the registration; no second secret store is needed.
+    return hmac.digest(phone["provisioning_token"].encode(),
+                       ("phone-standby-v1:" + desk_name(phone)).encode(), "sha256").hex()[:32]
+
+
+def private_address(host):
+    try:
+        addr = ip_address(host)
+    except ValueError:
+        return False
+    return (addr.version == 4 and addr.is_private and not addr.is_loopback and not addr.is_link_local
+            and not addr.is_multicast and not addr.is_unspecified)
+
+
+def matches_handset(phone, spec, contact, host):
+    if not host or contact.source_host != host or contact.transport.upper() not in ("UDP", "TCP", "TLS"):
+        return False
+    ua = contact.user_agent.casefold()
+    if not ua.startswith(spec["user_agent"].casefold() + " "):
+        return False
+    if not any(model.casefold() in ua.split() for model in spec["models"]):
+        return False
+    macs = re.findall(r"(?<![a-f0-9])(?:[a-f0-9]{2}[:-]?){5}[a-f0-9]{2}(?![a-f0-9])", ua)
+    return {re.sub("[:-]", "", mac) for mac in macs} == {phone["mac"]}
+
+
+def _flow_id(contact):
+    """Keep enough evidence for exact retirement without persisting SIP URIs."""
+    return hashlib.sha256(json.dumps(contact.flow_key).encode()).hexdigest()
+
+
+class PhoneSync:
+    """Track effective vs desired ownership. Never assume a NOTIFY changes a line."""
+
+    def __init__(self, owner):
+        self.owner = owner
+        self.desks = {}
+
+    def forget(self, identity):
+        old = self.desks.pop(identity, None)
+        if old:
+            old[0].remove_desk(old[1])
+
+    def close(self):
+        for identity in tuple(self.desks):
+            self.forget(identity)
+
+    def effective(self, phone):
+        saved = self.owner.states.get(phone["phone_id"], {}).get("sync_binding") or {}
+        if (saved.get("identity") == phone_enrollment_identity(phone)
+                and (not phone.get("host") or saved.get("host") == phone["host"])):
+            return saved
+        return {}
+
+    def host(self, phone):
+        return phone.get("host") or self.effective(phone).get("host", "")
+
+    def candidate(self, phone):
+        return self.effective(phone).get("pending_host") or self.host(phone)
+
+    def dhcp_matches(self, phone, host):
+        """Check the device and the address both ways, independent of vendor detection."""
+        return bool(host and phone_dhcp_host(self.owner.hass, phone, require_model=False) == host)
+
+    def authorized_host(self, phone, host):
+        return self.unique(phone, host) and (
+            host == phone["host"] if phone.get("host") else self.dhcp_matches(phone, host))
+
+    def unique(self, phone, host):
+        if not private_address(host):
+            return False
+        for other in physical_phone_records(self.owner.entry).values():
+            if other["phone_id"] == phone["phone_id"] or not other.get("enabled", True):
+                continue
+            if other.get("host") == host or other.get("mac") == phone.get("mac"):
+                return False
+            # A remembered address is not a reservation. Two DHCP leases
+            # can exchange addresses while both handsets are offline.
+            if (not other.get("host") and host in (self.host(other), self.candidate(other))
+                    and self.dhcp_matches(other, host)):
+                return False
+        return True
+
+    def destination(self, phone):
+        if not phone["lines"]:
+            return desk_name(phone)
+        endpoint = self.owner.runtime.endpoints.get(phone["lines"][0]["endpoint_id"])
+        return endpoint.username if endpoint is not None else ""
+
+    def changed(self, phone, usernames):
+        if not phone.get("catalog_origin"):
+            return False
+        saved = self.effective(phone)
+        return any(user and user.casefold() in usernames
+                   for user in (saved.get("current"), saved.get("pending"), desk_name(phone)))
+
+    def busy(self, phone):
+        old = self.effective(phone).get("endpoint") if phone.get("catalog_origin") else None
+        endpoint = self.owner.runtime.endpoints.get(old) if old else None
+        return bool(endpoint and endpoint.active_call_id)
+
+    def reconcile(self, phone, profile):
+        identity = phone["phone_id"]
+        registrar = self.owner.runtime.services.get("registrar")
+        host = self.candidate(phone)
+        if not sync_capability(phone, profile) or not registrar or not registrar.enabled:
+            self.forget(identity)
+            return
+        saved = self.effective(phone)
+        if not self.authorized_host(phone, host):
+            # A lease can change after the GET. Never promote that candidate
+            # from a later registration, even if its old IP reappears.
+            if saved.get("pending"):
+                for key in ("pending", "pending_endpoint", "pending_host", "downloaded_at"):
+                    saved.pop(key, None)
+                saved["revision"] = saved.get("registered_revision")
+                self.owner.store.async_delay_save(lambda: self.owner.states, 1)
+            self.forget(identity)
+            return
+        name = desk_name(phone)
+        if not phone["lines"] or name in (saved.get("current"), saved.get("pending")):
+            if identity in self.desks and self.desks[identity][0] is not registrar:
+                self.forget(identity)
+            registrar.provision_desk(name, desk_password(phone), host)
+            self.desks[identity] = registrar, name
+        else:
+            self.forget(identity)
+
+    def contacts(self, phone, spec, user, *, candidate=False):
+        registrar = self.owner.runtime.services.get("registrar")
+        host = self.candidate(phone) if candidate else self.host(phone)
+        if not user or not registrar or not registrar.enabled or not self.authorized_host(phone, host):
+            return ()
+        if user == desk_name(phone):
+            rows = registrar.desk_contacts(user)
+        else:
+            rows = registrar.registered_contacts(user)
+        return tuple(v for v in rows if matches_handset(phone, spec, v, host))
+
+    def sender_target(self, phone, spec):
+        saved = self.effective(phone)
+        if saved.get("pending_host") and saved["pending_host"] != saved.get("host"):
+            return None
+        rows = self.contacts(phone, spec, saved.get("current"))
+        return rows[0] if len(rows) == 1 else None
+
+    def downloaded(self, phone, state, host):
+        if not self.authorized_host(phone, host):
+            return False
+        saved = dict(self.effective(phone))
+        saved.update(identity=phone_enrollment_identity(phone), pending_host=host,
+                     host=saved.get("host") or phone.get("host", ""), downloaded_at=time.time(),
+                     pending=self.destination(phone),
+                     pending_endpoint=phone["lines"][0]["endpoint_id"] if phone["lines"] else "",
+                     revision=state.get("desired_revision"))
+        state["sync_binding"] = saved
+        # The next change can return to an earlier revision (A -> B -> A).
+        if state.get("apply_attempted_revision") != saved["revision"]:
+            state.pop("apply_attempted_revision", None)
+        self.owner.schedule({phone["phone_id"]})
+        return True
+
+    def verify(self, phone, spec, state):
+        """Confirm the last served revision, even if a newer one is queued."""
+        saved = self.effective(phone)
+        user = saved.get("pending")
+        if not user:
+            # The same handset can renew with a different Call-ID or port.
+            # Only refresh an already verified binding, never infer a first one.
+            current = self.sender_target(phone, spec) if saved.get("current") else None
+            if current is not None and saved.get("flow") != _flow_id(current):
+                saved["flow"] = _flow_id(current)
+                self.owner.store.async_delay_save(lambda: self.owner.states, 1)
+            return
+        contacts = self.contacts(phone, spec, user, candidate=True)
+        if len(contacts) != 1 or contacts[0].registered_at <= saved.get("downloaded_at", float("inf")):
+            return
+        previous = saved.get("current")
+        moved = saved.get("host") != saved.get("pending_host")
+        previous_flow = saved.get("flow")
+        contact = contacts[0]
+        saved.update(current=user, endpoint=saved.pop("pending_endpoint", ""), host=saved.pop("pending_host"),
+                     flow=_flow_id(contact), registered_revision=saved.get("revision"))
+        saved.pop("pending", None)
+        if previous == desk_name(phone) and previous != user:
+            self.forget(phone["phone_id"])
+        elif previous_flow and previous and (previous != user or moved):
+            # An old DHCP address may already have another owner. Retire only
+            # the exact previously confirmed flow, never a sibling registration.
+            registrar = self.owner.runtime.services.get("registrar")
+            for prior in registrar.registered_contacts(previous):
+                if _flow_id(prior) == previous_flow and prior.flow_key != contact.flow_key:
+                    registrar.remove_contact(prior.flow_key)
+                    break
+        # A REGISTER confirms the line. It cannot prove a key or LED changed.
+        if saved["registered_revision"] == state.get("desired_revision"):
+            state.update(apply_status="registered", apply_error="")
+        self.owner.store.async_delay_save(lambda: self.owner.states, 1)
+        self.owner._changed(phone["phone_id"])

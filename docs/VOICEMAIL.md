@@ -141,8 +141,13 @@ choose another code or move the conflicting destination first.
 
 The phone cards use the configured access code. Update any manually
 programmed handset keys or automations that use the old digits. The named
-addresses stay the same when you change the codes. A SIP message light uses
-the phone's own SIP username for `message-summary` subscriptions.
+addresses stay the same when you change the codes.
+
+For the message light, use the line's SIP username. Phones that subscribe
+to the personal access code instead can use `*97` or the current configured
+code. The light reports only messages in the authenticated line's enabled
+mailbox. If the phone uses one field for the key and the light, update that
+field whenever you change the personal code.
 
 ### Listen and manage messages
 

@@ -8,11 +8,12 @@
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView, KEY_HASS
 
+from ..configuration.physical_phone import PHONE_PROVISIONING_PATH
 from ..runtime.entry import runtime_data, registration_data
 
 
 class PhysicalPhoneView(HomeAssistantView):
-    url = "/api/voip_stack/phone_provisioning/{phone_id}/{token}/{filename:.*}"
+    url = PHONE_PROVISIONING_PATH + "{phone_id}/{token}/{filename:.*}"
     name = "api:voip_stack:phone_provisioning"
     requires_auth = False
 
@@ -29,6 +30,8 @@ class PhysicalPhoneView(HomeAssistantView):
         # Only a direct connection can tie a download to a handset on its LAN.
         transport = getattr(request, "transport", None)
         peer = transport.get_extra_info("peername") if transport else None
+        if any(header in getattr(request, "headers", {}) for header in ("Forwarded", "X-Forwarded-For", "X-Real-IP")):
+            peer = None
         value = await manager.async_file(phone_id, token, filename, peer_host=peer[0] if peer else "")
         if value is None:
             return web.Response(status=404, headers={"Cache-Control": "no-store"})

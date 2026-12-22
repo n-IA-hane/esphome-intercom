@@ -486,7 +486,7 @@ async def test_provisioning_opt_in_after_real_http_start_serves_only_current_own
         "http": {"server_host": ["127.0.0.1"], "server_port": unused_tcp_port}})
     # HA's server lifecycle permits late views; raw TestServer freezes its router.
     await lab.hass.http.start()
-    url = f"http://127.0.0.1:{unused_tcp_port}/api/voip_stack/phone_provisioning/{data['phone_id']}/{data['provisioning_token']}/001122334455.cfg"
+    url = f"http://127.0.0.1:{unused_tcp_port}/api/voip/{data['phone_id']}/{data['provisioning_token']}/001122334455.cfg"
     try:
         async with ClientSession() as client:
             async with client.get(url) as response:
@@ -497,6 +497,9 @@ async def test_provisioning_opt_in_after_real_http_start_serves_only_current_own
             await async_reconcile_physical_phones(lab.hass, lab.entry)
             await lab.hass.async_block_till_done()
             manager = lab.runtime.physical_phones
+            old_url = url.replace("/api/voip/", "/api/voip_stack/phone_provisioning/")
+            async with client.get(old_url) as response:
+                assert response.status == 404
             async with client.get(url) as response:
                 assert response.status == 200 and await response.read() == b"sip.username=first\nsip.password=fixture-only-password\n"
             lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
@@ -638,7 +641,7 @@ async def test_automatic_provisioning_url_error_reaches_sensor_and_recovers_with
     await hass.async_block_till_done()
     assert sensor.native_value == "ready" and "error" not in sensor.extra_state_attributes
     output = await manager.async_file(state.data["phone_id"], state.data["provisioning_token"], state.filename)
-    assert b"https://corrected.example.test/api/voip_stack/phone_provisioning/" in output
+    assert b"https://corrected.example.test/api/voip/" in output
 
 
 async def test_implicit_tls_directory_is_not_rendered_as_plain_ldap(dependency_config):

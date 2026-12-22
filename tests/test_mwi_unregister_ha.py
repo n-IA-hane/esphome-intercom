@@ -16,6 +16,7 @@ from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
+from custom_components.voip_stack.ha.configuration.entry import config_entry
 from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpEndpoint, SipTcpServer, _read_sip_stream_message
 from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount, SipRegistrar
 
@@ -194,6 +195,150 @@ async def register_shared_flow_user(session, username):
     accepted = await session.peer.exchange(shared_flow_request(session, username, "REGISTER", cseq=2,
         authorization=authorization), session.target)
     assert accepted.status_code == 200
+
+
+@pytest.fixture
+async def registered_mwi(mailbox_lab, request):
+    session = MwiSession(mailbox_lab, getattr(request, "param", "UDP"))
+    await session.start()
+    try:
+        await session.register()
+        yield session
+    finally:
+        await session.close()
+        assert not session.methods.subscriptions and not session.methods.tasks and not session.methods.notifiers
+
+
+async def receive_notify(session):
+    notification, source = await session.peer.receive()
+    assert notification.method == "NOTIFY"
+    owner = next(item for item in session.methods.notifiers.values()
+                 if item.dialog.key.call_id == notification.header("Call-ID"))
+    session.peer.acknowledge(notification, source)
+    await asyncio.wait_for(owner.notify_task, 2)
+    return notification
+
+
+@pytest.mark.parametrize("registered_mwi", ["UDP", "TCP"], indirect=True)
+async def test_personal_mwi_code_on_shared_flow_updates_only_its_mailbox(registered_mwi):
+    from custom_components.voip_stack.ha.configuration.const import EVENT_VOICEMAIL_CHANGED
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+    from custom_components.voip_stack.ha.media.mailbox import async_remove_mailbox, get_archive
+
+    session = registered_mwi
+    hass = session.lab.hass
+    update_phone_subentry(hass, config_entry(hass), "bedroom0", {"voicemail": {"enabled": True, "max_seconds": 2}})
+    session.registrar.update_accounts([session.registrar.accounts["kitchen"], SipAccount("bedroom0", "Bedroom", "test-only")])
+    await register_shared_flow_user(session, "bedroom0")
+    for index, (username, target) in enumerate((("kitchen", "*97"), ("bedroom0", "*97"), ("kitchen", "kitchen"))):
+        response = await session.peer.exchange(shared_flow_request(session, username, "SUBSCRIBE",
+            event="message-summary", target=target, call_id=f"watch-{index}", cseq=index + 1), session.target)
+        assert response.status_code == 200
+        initial = await receive_notify(session)
+        assert initial.header("Content-Type") == "application/simple-message-summary"
+        assert sip.parse_sip_uri(initial.header("From")).user == target
+        assert sip.parse_sip_uri(initial.uri).user == username
+        assert f"Message-Account: sip:mailbox.{username}@127.0.0.1\r\n".encode() in initial.body
+        assert b"Voice-Message: 0/0" in initial.body
+
+    archive = await get_archive(hass)
+    writer = await archive.begin("kitchen", caller="Door")
+    assert writer.offer(bytes(640), AudioFormat(16000, frame_ms=20))
+    await writer.finish()
+    hass.bus.async_fire(EVENT_VOICEMAIL_CHANGED, {"endpoint_id": "kitchen"})
+    changed = [await receive_notify(session) for _ in range(2)]
+    assert {item.header("Call-ID") for item in changed} == {"watch-0", "watch-2"}
+    assert all(b"Messages-Waiting: yes" in item.body and b"Voice-Message: 1/0" in item.body for item in changed)
+    await async_remove_mailbox(hass, "kitchen")
+    ended = [await receive_notify(session) for _ in range(2)]
+    assert {item.header("Call-ID") for item in ended} == {"watch-0", "watch-2"}
+    assert all(item.header("Subscription-State") == "terminated;reason=noresource" for item in ended)
+    assert [item.subscriber for item in session.methods.subscriptions.values()] == ["bedroom0"]
+    for target in ("*97", "kitchen"):
+        denied = await session.peer.exchange(session.request("SUBSCRIBE", target=target), session.target)
+        assert denied.status_code == 404
+    session.registrar.update_accounts([session.registrar.accounts["kitchen"]])
+    assert not session.methods.subscriptions and not session.methods.subscription_timers
+    assert session.methods.mailbox_unsubscribe is None and session.peer.messages.empty()
+
+
+async def test_custom_personal_mwi_code_refresh_and_owned_unsubscribe(registered_mwi):
+    session = registered_mwi
+    hass = session.lab.hass
+    entry = config_entry(hass)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail_own_code": "*71"})
+    for target in ("*97", "*98", "*60101", "bedroom0", "mailbox.bedroom0", "voicemail+kitchen", "mailbox"):
+        denied = await session.peer.exchange(session.request("SUBSCRIBE", target=target), session.target)
+        assert denied.status_code == 403
+    assert session.methods.mailbox_unsubscribe is None and not session.methods.subscriptions
+    tag = ""
+    for _ in range(2):
+        response = await session.peer.exchange(session.request("SUBSCRIBE", target="*71", tag=tag), session.target)
+        assert response.status_code == 200
+        tag = sip.extract_tag(response.header("To"))
+        active = await receive_notify(session)
+        assert active.header("Subscription-State").startswith("active")
+        assert b"Message-Account: sip:mailbox.kitchen@" in active.body
+    await session.register(expires=0)
+    for target in ("bedroom0", "kitchen", "*71"):
+        response = await session.peer.exchange(session.request("SUBSCRIBE", expires=0, target=target, tag=tag), session.target)
+        assert response.status_code == (200 if target == "*71" else 403)
+    assert (await receive_notify(session)).header("Subscription-State").startswith("terminated")
+    assert not session.methods.subscriptions and not session.methods.subscription_timers
+    assert session.methods.mailbox_unsubscribe is None
+
+
+@pytest.mark.parametrize("conflict", ["login", "parking", "ambiguous", "blf"])
+async def test_conflicting_mwi_code_preserves_account_and_blf(registered_mwi, conflict):
+    session = registered_mwi
+    hass = session.lab.hass
+    entry = config_entry(hass)
+    if conflict == "login":
+        hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail_login_code": "*97"})
+    elif conflict == "parking":
+        hass.config_entries.async_update_entry(entry, data={**entry.data, "parking": {"access": "700", "slots": ["*97"]}})
+    else:
+        session.lab.runtime.endpoints.update("bedroom0", extension="*97")
+        if conflict == "ambiguous":
+            session.lab.runtime.endpoints.update("bedroom1", extension="*97")
+    denied = await session.peer.exchange(session.request("SUBSCRIBE", target="*97"), session.target)
+    assert denied.status_code == 403 and not session.methods.subscriptions
+    await session.subscribe()
+    if conflict == "blf":
+        response = await session.peer.exchange(session.request("SUBSCRIBE", event="dialog", target="*97",
+            call_id="blf"), session.target)
+        assert response.status_code == 200
+        assert (await receive_notify(session)).header("Content-Type") == "application/dialog-info+xml"
+        dialog = next(item for item in session.methods.subscriptions.values() if item.event == "dialog")
+        assert dialog.dialog_endpoint_id == "bedroom0"
+
+
+@pytest.mark.parametrize("change,status", [("credentials", 403), ("code", 403), ("mailbox", 404)])
+async def test_mwi_request_cannot_survive_revocation_during_archive_open(registered_mwi, change, status):
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+
+    session = registered_mwi
+    hass = session.lab.hass
+    entry = config_entry(hass)
+    request = sip.parse_message(session.request("SUBSCRIBE", target="*97"))
+    async with session.lab.runtime.archive_lock:
+        pending = asyncio.create_task(session.methods.handle(request, session.addr, session.transport,
+            session.endpoint._send_application_follow_up))
+        await asyncio.sleep(0)
+        assert not pending.done()
+        if change == "credentials":
+            owner = session.registrar.accounts["kitchen"]
+            session.registrar.update_accounts([])
+            session.registrar.update_accounts([owner])
+            await session.register()
+        elif change == "code":
+            hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail_own_code": "*71"})
+        else:
+            update_phone_subentry(hass, entry, "kitchen", {"voicemail": {"enabled": False}})
+    response = await asyncio.wait_for(pending, 2)
+    assert response.status == status and response.follow_up is None
+    assert not session.methods.subscriptions and not session.methods.subscription_timers
+    assert session.methods.mailbox_unsubscribe is None and session.peer.messages.empty()
 
 
 @pytest.mark.parametrize("transport", ["UDP", "TCP"])

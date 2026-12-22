@@ -22,6 +22,7 @@ from homeassistant.config_entries import ConfigSubentry
 PHYSICAL_PHONE_SUBENTRY_TYPE = "physical_phone"
 PHYSICAL_LINE_TRANSPORTS = ("udp", "tcp")
 CONF_PHONE_PROVISIONING = "phone_provisioning"
+PHONE_PROVISIONING_PATH = "/api/voip/"
 PHONE_PROVISIONING_CHANGED = "voip_stack.physical_phone_changed"
 KEY_FUNCTIONS = frozenset({"line", "speed_dial", "blf", "queue_login", "queue_pause", "park", "park_call", "directory"})
 # Exact model label from the X3U Pro manual and its verified native UI.
@@ -59,6 +60,32 @@ def matches_announced_model(declared_vendor, declared_model, vendor, model):
 def discovery_enabled(entry) -> bool:
     """Listen for phone announcements independently of file provisioning."""
     return bool(entry and entry.data.get(CONF_PHONE_PROVISIONING, {}).get("discovery_enabled", True))
+
+
+def sync_capability(phone, profile):
+    # Only an installed integration can opt into device registration. A remote
+    # catalog can limit URL length, but cannot open a registration namespace.
+    spec = profile.get("capabilities", {}).get("resync")
+    if (phone.get("catalog_origin") and phone["profile_id"] == profile.get("id")
+            and isinstance(spec, dict) and spec.get("method") == "sip_check_sync"
+            and len(phone["lines"]) <= 1 and spec.get("standby_registration") is True
+            and isinstance(spec.get("user_agent"), str) and spec["user_agent"]
+            and isinstance(spec.get("models"), list) and spec["models"]
+            and all(isinstance(model, str) and model for model in spec["models"])):
+        return spec
+    return None
+
+
+def validate_sync_capability(phone, profile):
+    """Do not downgrade a malformed managed profile to ordinary file delivery."""
+    spec = profile.get("capabilities", {}).get("resync")
+    managed = sync_capability(phone, profile)
+    if (phone.get("catalog_origin") and isinstance(spec, dict)
+            and spec.get("method") == "sip_check_sync" and not managed):
+        if len(phone["lines"]) > 1:
+            raise ValueError("phone_line_unsupported")
+        raise ValueError("phone_profile_not_ready")
+    return managed
 
 
 def provisioning_enabled(entry) -> bool:
