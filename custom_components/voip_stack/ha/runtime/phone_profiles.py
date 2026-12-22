@@ -28,8 +28,8 @@ def async_register_phone_profiles(
     The integration supplies only data. The provisioning owner runs the loader
     in the executor on first use and retains ownership of SIP, secrets and HTTP.
     """
-    from .ha.runtime.entry import registration_data, runtime_data
-    from .ha.runtime.phone_profile_catalog import LocalProfileSource
+    from .entry import registration_data, runtime_data
+    from .phone_profile_catalog import LocalProfileSource
 
     registration = registration_data(hass)
     sources = registration.phone_profile_sources

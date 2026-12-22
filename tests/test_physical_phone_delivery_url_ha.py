@@ -196,7 +196,7 @@ async def test_local_provider_serves_only_its_pinned_phone_and_withdraws_on_unlo
     from custom_components.voip_stack.ha.device.physical_phone_http import PhysicalPhoneView
     from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
     from custom_components.voip_stack.ha.runtime.entry import registration_data
-    from custom_components.voip_stack.phone_profiles import async_register_phone_profiles
+    from custom_components.voip_stack.ha.runtime.phone_profiles import async_register_phone_profiles
     from .test_phone_profile_cache import supplemental_bundle
 
     lab = phone_lab

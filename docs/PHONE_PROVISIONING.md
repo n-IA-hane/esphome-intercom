@@ -48,7 +48,7 @@ For integration authors, register a local data loader from `async_setup_entry`
 and pass the returned callback to `entry.async_on_unload`:
 
 ```python
-from custom_components.voip_stack.phone_profiles import async_register_phone_profiles
+from custom_components.voip_stack.ha.runtime.phone_profiles import async_register_phone_profiles
 
 entry.async_on_unload(async_register_phone_profiles(hass, DOMAIN, load_profiles))
 ```
