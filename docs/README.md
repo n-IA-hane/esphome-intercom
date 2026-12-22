@@ -130,10 +130,11 @@ protocol and hardware evidence has the scope stated in each document.
 
 ## Release notes
 
-Read the [2026.12.1 release notes](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.1) for the latest changes. The table below keeps the earlier versions and their test results.
+Read the [2026.12.2 release notes](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.2) for the latest changes. The table below keeps the earlier versions and their test results.
 
 | Release | Notes |
 | --- | --- |
+| 2026.12.1 | [Voicemail transcription, two-way paging and CardDAV](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.1) |
 | 2026.12.0 | [December release](https://github.com/n-IA-hane/esphome-intercom/releases/tag/v2026.12.0) and [development history](WHATS_NEW_2026_12_0_DEV.md) |
 | 2026.11 development | [November preview](WHATS_NEW_2026_11_0_DEV.md) |
 | 2026.10 development | [October preview](WHATS_NEW_2026_10_0_DEV.md) |

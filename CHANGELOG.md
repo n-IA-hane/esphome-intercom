@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026.12.2-dev
+## 2026.12.2
 
 ### ☎️ Your ESP is a SIP phone
 

@@ -28,12 +28,12 @@
 substitutions:
   # Outgoing calls and REFER attempts: 0s leaves ringing unlimited.
   voip_calling_timeout: 120s
-  ext_components_source: "github://n-IA-hane/esphome-intercom@dev"
-  voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@dev"
-  audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@dev"
-  runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@dev"
-  esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@dev"
-  esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@dev"
+  ext_components_source: "github://n-IA-hane/esphome-intercom@v2026.12.2"
+  voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@v2026.12.2"
+  audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@v2026.12.2"
+  runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@v2026.12.1"
+  esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@v2026.12.2"
+  esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@v2026.12.1"
   gmf_ai_audio_source: ""
   name: waveshare-s3-touch-lcd-185c-v2
   friendly_name: Waveshare S3 Touch LCD 1.85C V2
@@ -48,7 +48,7 @@ substitutions:
   # Optional overrides: mic_id, component source refs, pins and buffers.
 
 packages:
-  device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-s3-box-v2.yaml@dev
+  device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-s3-box-v2.yaml@v2026.12.2
 
 # Optional SIP account on another PBX
 # Keep the Home Assistant line and register a second line named pbx.

@@ -65,9 +65,9 @@ substitutions:
   # Outgoing calls and REFER attempts: 0s leaves ringing unlimited.
   voip_calling_timeout: 120s
   audio_mic_channel: right  # Match the microphone L/R wiring: GND=left, 3V3=right.
-  esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@dev"
-  esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@dev"
-  runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@dev"
+  esp_video_renderer_components_source: "github://n-IA-hane/esphome-video-renderer@v2026.12.2"
+  esp_screenshot_components_source: "github://n-IA-hane/esphome-screenshot@v2026.12.1"
+  runtime_controller_components_source: "github://n-IA-hane/esphome-runtime-controller@v2026.12.1"
   gmf_ai_audio_source: ""
   firmware_features: [voip, directory, mwi, status_led, diagnostics]
   # audio_adaptive_volume: true     # Experimental. Add the Adaptive volume switch to Home Assistant.
@@ -76,9 +76,9 @@ substitutions:
   name: generic-s3-dual-bus
   friendly_name: Generic S3 Dual Bus
 
-  ext_components_source: "github://n-IA-hane/esphome-intercom@dev"
-  voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@dev"
-  audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@dev"
+  ext_components_source: "github://n-IA-hane/esphome-intercom@v2026.12.2"
+  voip_stack_components_source: "github://n-IA-hane/esphome-voip-stack@v2026.12.2"
+  audio_stack_components_source: "github://n-IA-hane/esphome-audio-stack@v2026.12.2"
 
   # ---------------------------------------------------------------------------
   # Pinout: microphone I2S bus
@@ -103,7 +103,7 @@ substitutions:
   status_led_rgb_order: GRB
 
 packages:
-  device: github://n-IA-hane/esphome-intercom/packages/devices/generic-s3-phone-dual.yaml@dev
+  device: github://n-IA-hane/esphome-intercom/packages/devices/generic-s3-phone-dual.yaml@v2026.12.2
 
 # Optional SIP account on another PBX
 # Keep the Home Assistant line and register a second line named pbx.
