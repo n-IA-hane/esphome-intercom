@@ -9,6 +9,9 @@ from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.voip_stack.ha.services import service_handlers as voip_stack
 from custom_components.voip_stack.ha.runtime import phonebook
+# Import the entry listener before the service fixture replaces the runtime
+# helper. Otherwise its module-level binding survives the fixture teardown.
+from custom_components.voip_stack.ha.composition import config_entry_runtime
 from custom_components.voip_stack.ha.configuration import phone_config
 from custom_components.voip_stack.ha.services import services
 from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
@@ -146,7 +149,6 @@ async def test_settings_after_native_form_preserve_unprojected_policy(
     hass, phones, saved_timeout, timeout_update, expected_timeout,
 ):
     from homeassistant.config_entries import SOURCE_RECONFIGURE
-    from custom_components.voip_stack.ha.composition import config_entry_runtime
     from .support.ha_frontend import prepare_frontend_dependency
 
     hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network", "web_rtc"})
