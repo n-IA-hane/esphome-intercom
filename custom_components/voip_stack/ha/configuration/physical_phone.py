@@ -109,6 +109,11 @@ def physical_phone_data(subentry):
     return {**subentry.data, "phone_id": physical_phone_id(subentry)}
 
 
+def provisioning_panel_route(subentry: ConfigSubentry) -> str:
+    """Link to the admin panel using only the public inventory identity."""
+    return "voip-stack-provisioning/" + quote(physical_phone_id(subentry), safe="")
+
+
 def draft_physical_subentry(data=None, *, previous=None, title=""):
     """Allocate one native ID and retain it throughout an inventory draft."""
     data = dict(data or {})
@@ -235,7 +240,7 @@ def sync_physical_phone_devices(hass, entry):
         devices.async_get_or_create(
             config_entry_id=entry.entry_id, config_subentry_id=subentry.subentry_id,
             identifiers={(DOMAIN, "physical_phone:" + data["phone_id"])},
-            configuration_url="homeassistant://voip-stack-provisioning/" + quote(data["phone_id"], safe=""),
+            configuration_url="homeassistant://" + provisioning_panel_route(subentry),
             connections={(dr.CONNECTION_NETWORK_MAC, mac)}, name=data["name"],
             manufacturer=vendor.title(), model=data.get("catalog_model") or physical_phone_model(data["profile_id"]),
             suggested_area=area.name if (area := areas.async_get_area(data.get("area_id"))) else None,

@@ -26,12 +26,12 @@ class SipDatagramQueueProtocol(asyncio.DatagramProtocol):
         self.dropped_packets = 0
 
     async def bind(
-        self, family: socket.AddressFamily, *, allow_fragmentation: bool,
+        self, family: socket.AddressFamily, *, allow_fragmentation: bool, local_port: int = 0,
     ) -> asyncio.DatagramTransport:
         """Bind the signaling socket and apply its IP policy before first use."""
         ipv6 = family == socket.AF_INET6
         transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
-            lambda: self, local_addr=("::" if ipv6 else "0.0.0.0", 0), family=family,
+            lambda: self, local_addr=("::" if ipv6 else "0.0.0.0", local_port), family=family,
         )
         if not allow_fragmentation:
             return transport
@@ -58,5 +58,8 @@ class SipDatagramQueueProtocol(asyncio.DatagramProtocol):
 
     def datagram_received(self, data: bytes, addr) -> None:
         capture_io(data, self.transport, addr)
-        if put_drop_oldest(self.queue, (data, addr)):
+        if put_drop_oldest(self.destination_queue(data), (data, addr)):
             self.dropped_packets += 1
+
+    def destination_queue(self, data: bytes):
+        return self.queue

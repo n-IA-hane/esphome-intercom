@@ -10,7 +10,8 @@ from homeassistant.helpers import issue_registry as ir
 from .. import DOMAIN
 
 from .config import normalized_trunk_config
-from ...drivers.sip.trunk_identity import validate_static_trunk_sources
+from .const import VOIP_STACK_SIP_PORT
+from ...drivers.sip.trunk_identity import validate_static_trunk_sources, validate_trunk_local_ports
 
 TRUNK_SUBENTRY_TYPE = "trunk"
 CONF_DEFAULT_TRUNK = "default_trunk_id"
@@ -27,12 +28,14 @@ def trunk_identity(record) -> str:
     return str(record.data.get("trunk_id") or record.subentry_id)
 
 
-def entry_trunk_configs(entry) -> dict[str, dict]:
+def entry_trunk_configs(entry, *, sip_port: int | None = None) -> dict[str, dict]:
     records = trunk_subentries(entry)
     configs = {trunk_identity(item): normalized_trunk_config(item.data) for item in records}
     if len(configs) != len(records):
         raise ValueError("Trunk identities must be unique")
     validate_static_trunk_sources(configs)
+    validate_trunk_local_ports(configs, entry.data.get("sip_port", VOIP_STACK_SIP_PORT)
+                               if sip_port is None else sip_port)
     return configs
 
 

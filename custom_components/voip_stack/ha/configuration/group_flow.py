@@ -29,7 +29,7 @@ GROUP_FORM_SECTIONS = {
     "capacity": {"max_waiting", "max_wait", "join_when", "stay_when", "join_wait", "join_exclude", "stay_exclude"},
     "fallbacks": {"fallback", "fallback_full", "fallback_timeout", "fallback_no_agents",
                   "fallback_disabled", "fallback_removed", "fallback_join_empty", "exit_key", "fallback_key"},
-    "hold_audio": {"hold_media", "clear_hold_media", "announcement_tts", "announcement_language",
+    "hold_audio": {"hold_media", "clear_hold_media", "waiting_tone", "announcement_tts", "announcement_language",
                    "announcements", "announcement_interval"},
 }
 
@@ -163,7 +163,7 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
                     "fallback", "strategy", "auto_pause_after", "fallback_full", "fallback_timeout", "fallback_no_agents",
                     "fallback_disabled", "fallback_removed", "join_when", "stay_when", "join_wait", "join_exclude",
                     "stay_exclude", "fallback_join_empty", "fallback_key", "exit_key", "escalate_after", "skip_empty_levels",
-                    "announcement_tts", "announcement_language", "announcement_interval") if self._kind == "queue" else
+                    "waiting_tone", "announcement_tts", "announcement_language", "announcement_interval") if self._kind == "queue" else
                     ("strategy", "overall_timeout", "step_timeout") if self._kind == "ring" else ())
                 policy = {**previous.get("policy", {}), **{key: values[key] for key in policy_fields if key in values}}
                 timeout_key = "ring_timeout" if self._kind == "queue" else "overall_timeout"
@@ -262,6 +262,7 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
                 {"media_content_id": values["hold_media"], "media_content_type": "music"} if values.get("hold_media") else vol.UNDEFINED)
             fields[vol.Optional("hold_media", default=media_default)] = MediaSelector({"accept": ["audio/*"]})
             fields[vol.Optional("clear_hold_media", default=False)] = BooleanSelector()
+            fields[vol.Optional("waiting_tone", default=values.get("waiting_tone", False))] = BooleanSelector()
             fields[vol.Optional("announcement_tts", default=values.get("announcement_tts") or vol.UNDEFINED)] = EntitySelector(
                 {"domain": "tts"})
             fields[vol.Optional("announcement_language", default=values.get("announcement_language", ""))] = TextSelector()

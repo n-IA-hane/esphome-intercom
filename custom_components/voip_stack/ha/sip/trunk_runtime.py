@@ -28,6 +28,8 @@ async def async_start_sip_trunk(hass: HomeAssistant, *, local_ip: str) -> bool:
     runtime = runtime_data(hass)
     from ..configuration.entry import config_entry
     from ..configuration.trunk_config import clear_removed_trunk_default
+    from ...drivers.sip.trunk_identity import validate_trunk_local_ports
+    from ..configuration.config import transport_config
     from ..diagnostics.configuration_issues import async_sync_trunk_default_issue
     entry = config_entry(hass)
     if runtime is not None and entry is not None:
@@ -37,6 +39,7 @@ async def async_start_sip_trunk(hass: HomeAssistant, *, local_ip: str) -> bool:
             runtime.trunk_config = normalized_trunk_config({})
         async_sync_trunk_default_issue(hass, runtime.trunk_configs, runtime.default_trunk_id)
     configs = runtime.trunk_configs if runtime is not None and runtime.trunk_configs else {"": trunk_config(hass)}
+    validate_trunk_local_ports(configs, transport_config(hass)["sip_port"])
     enabled = {identity: cfg for identity, cfg in configs.items() if trunk_enabled(cfg)}
     if not enabled:
         return True
@@ -47,13 +50,14 @@ async def async_start_sip_trunk(hass: HomeAssistant, *, local_ip: str) -> bool:
     pbx_runtime = sip_endpoint_runtime(hass)
     if pbx_runtime is None:
         return False
-    for identity, cfg in enabled.items():
+    # Reserve explicit ports before an automatic socket can be assigned one.
+    for identity, cfg in sorted(enabled.items(), key=lambda item: not item[1].get("trunk_local_port")):
         trunk = create_trunk_client(hass, cfg, local_ip=local_ip, trunk_id=identity)
         if endpoint is not None:
             trunk.attach_endpoint_manager(endpoint)
         _integration_services(hass).adopt(f"trunk:{identity}" if identity else "trunk", trunk, closer=trunk.stop)
         try:
-            await trunk.start()
+            await trunk.start(retry_busy_port=True)
         except Exception as err:
             _LOGGER.warning("SIP trunk startup failed id=%s: %s", identity, err)
     return True
@@ -86,7 +90,7 @@ async def async_reconcile_trunks(hass: HomeAssistant, entry) -> None:
     if runtime is None or runtime.sip is None:
         return
     async with runtime.trunk_update_lock:
-        configs = entry_trunk_configs(entry)
+        configs = entry_trunk_configs(entry, sip_port=runtime.transport_config["sip_port"])
         clear_removed_trunk_default(hass, entry, configs)
         default = entry_default_trunk(entry, configs)
         from ..diagnostics.configuration_issues import async_sync_trunk_default_issue
@@ -149,6 +153,7 @@ async def async_reconcile_trunks(hass: HomeAssistant, entry) -> None:
                 retired.append((retired_name, old))
             if candidate is not None:
                 runtime.services.release(pending_name, candidate)
+                candidate.activate_registration_socket()
                 runtime.services.adopt(name, candidate, closer=candidate.stop)
         runtime.trunk_configs = configs
         runtime.default_trunk_id = default

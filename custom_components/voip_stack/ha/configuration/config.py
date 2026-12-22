@@ -29,6 +29,7 @@ from .const import (
     CONF_TRUNK_ENABLED,
     CONF_TRUNK_EXPIRES,
     CONF_TRUNK_INBOUND_DEFAULT_TARGET,
+    CONF_TRUNK_LOCAL_PORT,
     CONF_TRUNK_OUTBOUND_PROXY,
     CONF_TRUNK_PASSWORD,
     CONF_TRUNK_PORT,
@@ -101,9 +102,13 @@ def normalized_trunk_config(data) -> dict:
               for key, supported in (("trunk_audio_codecs", AUDIO_CODECS), ("trunk_video_codecs", VIDEO_CODECS))
               if data.get(key) is not None}
     from ...drivers.sip.sip_registration_policy import TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD
+    from ...drivers.sip.trunk_identity import normalized_trunk_local_port
     from ...core.sip_invite_size import normalized_invite_size_config
     options = ({TRUNK_OPTIONS_INTERVAL: TRUNK_OPTIONS_FIELD.validate(data[TRUNK_OPTIONS_INTERVAL])}
                if TRUNK_OPTIONS_INTERVAL in data else {})
+    register = bool(data.get(CONF_TRUNK_REGISTER, True))
+    transport = str(data.get(CONF_TRUNK_TRANSPORT) or "udp").strip().lower()
+    inbound_account = identity_text(data.get("trunk_inbound_account", ""), "inbound account")
     return {
         **options,
         **normalized_invite_size_config(data),
@@ -111,7 +116,7 @@ def normalized_trunk_config(data) -> dict:
         **number_plan(data),
         **normalized_outbound_identity_config(data),
         **({"ringtone_id": str(data["ringtone_id"])} if data.get("ringtone_id") else {}),
-        "trunk_inbound_account": identity_text(data.get("trunk_inbound_account", ""), "inbound account"),
+        "trunk_inbound_account": inbound_account,
         CONF_TRUNK_ENABLED: bool(data.get(CONF_TRUNK_ENABLED, False)),
         **codecs,
         "trunk_registration_id": int(data.get("trunk_registration_id") or 1),
@@ -119,11 +124,12 @@ def normalized_trunk_config(data) -> dict:
         "trunk_media_nat": str(data.get("trunk_media_nat") or (
             "manual" if data.get("trunk_outbound_media_address") else "auto"
         )),
-        CONF_TRUNK_REGISTER: bool(data.get(CONF_TRUNK_REGISTER, True)),
+        CONF_TRUNK_REGISTER: register,
         CONF_TRUNK_ALLOWED_IPS: data.get(CONF_TRUNK_ALLOWED_IPS, []),
-        CONF_TRUNK_TRANSPORT: str(data.get(CONF_TRUNK_TRANSPORT) or "udp")
-        .strip()
-        .lower(),
+        CONF_TRUNK_TRANSPORT: transport,
+        CONF_TRUNK_LOCAL_PORT: normalized_trunk_local_port(
+            data.get(CONF_TRUNK_LOCAL_PORT), register=register,
+            transport=transport, inbound_account=inbound_account),
         CONF_TRUNK_SERVER: str(data.get(CONF_TRUNK_SERVER) or "").strip(),
         CONF_TRUNK_PORT: int(data.get(CONF_TRUNK_PORT) or VOIP_STACK_SIP_PORT),
         CONF_TRUNK_DOMAIN: str(data.get(CONF_TRUNK_DOMAIN) or "").strip(),

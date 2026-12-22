@@ -12,13 +12,13 @@ from homeassistant.config_entries import ConfigSubentryFlow
 from homeassistant.core import callback
 from homeassistant.helpers.selector import BooleanSelector, TextSelector
 
-from .config import normalized_trunk_config
+from .config import async_advertise_host, normalized_trunk_config, transport_config
+from .const import VOIP_STACK_SIP_PORT
 from .codec_settings import RETIRED_CODEC_PREFERENCE_KEYS, RETIRED_TRUNK_CODEC_INHERIT_KEYS
 from .trunk_form import TrunkFormMixin, _disabled_trunk_data
-from .config import async_advertise_host
 from ..runtime.entry import runtime_data, sip_trunk
 from .trunk_config import CONF_DEFAULT_TRUNK, entry_default_trunk, entry_trunk_configs, trunk_identity, trunk_subentries
-from ...drivers.sip.trunk_identity import validate_static_trunk_sources
+from ...drivers.sip.trunk_identity import LocalSipPortError, validate_static_trunk_sources, validate_trunk_local_ports
 from .trunk_client import create_trunk_client, trunk_client_config
 from ..runtime.entry import trunk_has_calls
 
@@ -67,7 +67,9 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
                 self._trunk_register = bool(user_input["trunk_register"])
                 self._make_default = bool(user_input.get("make_default", suggested_default))
                 if not user_input.get("trunk_enabled", True):
-                    return self._store_entry(_disabled_trunk_data({}, previous))
+                    # Disabling must not commit an unvalidated port or credentials from a failed draft.
+                    saved = entry.subentries[self._current.subentry_id].data if self._current else {}
+                    return self._store_entry(_disabled_trunk_data({}, saved))
                 return await self.async_step_trunk()
         return self.async_show_form(step_id="user", errors=errors, last_step=False, data_schema=vol.Schema({
             vol.Required("name", default=previous.get("name", "")): TextSelector(),
@@ -107,11 +109,14 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
 
     async def _async_store_trunk(self, data):
         self._draft = dict(data)
-        cfg = normalized_trunk_config(data)
         try:
-            configs = entry_trunk_configs(self._get_entry())
+            cfg = normalized_trunk_config(data)
+            entry = self._get_entry()
+            configs = entry_trunk_configs(entry)
             configs[self._identity] = cfg
             validate_static_trunk_sources(configs)
+            sip_port = transport_config(self.hass).get("sip_port", VOIP_STACK_SIP_PORT)
+            validate_trunk_local_ports(configs, entry.data.get("sip_port", sip_port))
             old = sip_trunk(self.hass, self._identity)
             if old is not None and old.config == trunk_client_config(cfg):
                 # Saving unchanged signaling settings keeps the current client.
@@ -136,6 +141,8 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
             if self._candidate is not None:
                 await self._candidate.stop()
                 self._candidate = None
+            if isinstance(err, LocalSipPortError):
+                return await self.async_step_trunk(local_port_error=err.code)
             result = await self.async_step_trunk()
             reason = str(err)
             result["errors"] = {"base": reason if reason in {"trunk_in_use", "advertise_ip_unknown", "trunk_registration_failed"}

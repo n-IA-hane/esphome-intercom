@@ -52,8 +52,13 @@ address here, or add it from Contacts later.
 
 VoIP Stack reuses the recipient on the selected SMTP account or asks Home
 Assistant to create it. Saving an address alone never creates a recipient.
-**Email voicemail to** in the SIP account's **Account options** controls the
-same setting. Each linked account keeps its own choice.
+
+You can also select an existing SMTP recipient directly in the SIP account.
+Open **SalesMail > Account options** and choose **Sales inbox** under
+**Email voicemail to**. Both editors update the same mailbox. If the contact
+also has a personal account, its delivery settings stay separate.
+
+<img src="images/voicemail-email.png" width="390" alt="Account options with Voicemail and Transcribe new messages enabled and Sales inbox selected for delivery">
 
 **Changing the address?** Check **Current recipient**. Choose **Send to**
 with the new address to move delivery. Otherwise the previous inbox keeps

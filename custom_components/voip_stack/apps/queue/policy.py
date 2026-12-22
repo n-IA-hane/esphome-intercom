@@ -128,6 +128,15 @@ class QueuePolicy:
     announcement_language: str = ""
     announcement_interval: float = 30
     announcements: tuple[QueuePrompt, ...] = ()
+    waiting_tone: bool = False
+
+    @property
+    def has_waiting_prompts(self) -> bool:
+        return any(item.event in {"position", "periodic"} for item in self.announcements)
+
+    @property
+    def use_waiting_tone(self) -> bool:
+        return self.waiting_tone and not self.hold_media
 
     def prompt(self, event: str, position: int = 0) -> QueuePrompt | None:
         match = None
@@ -196,6 +205,9 @@ class QueuePolicy:
         music = values.get("hold_media", defaults.hold_media)
         if not isinstance(music, str) or len(music) > 2048:
             raise ValueError("hold_media must be an audio URI of at most 2048 characters")
+        waiting_tone = values.get("waiting_tone", defaults.waiting_tone)
+        if not isinstance(waiting_tone, bool):
+            raise ValueError("waiting_tone must be a boolean")
         def exclusions(field: str) -> tuple[str, ...]:
             items = values.get(field, getattr(defaults, field))
             if (not isinstance(items, (list, tuple)) or len(items) > len(QUEUE_EXCLUSIONS)
@@ -227,7 +239,7 @@ class QueuePolicy:
             announcement_tts=tts, announcement_language=_text(values.get("announcement_language", ""), 64),
             announcements=_prompts(values.get("announcements", ()), tts),
             ring_timeout=duration("ring_timeout") if values.get("ring_timeout") is not None else None,
-            auto_pause_after=misses, hold_media=music, agent_order=tuple(agents),
+            auto_pause_after=misses, hold_media=music, waiting_tone=waiting_tone, agent_order=tuple(agents),
             fallback=destination("fallback", defaults.fallback),
             fallback_full=destination("fallback_full", defaults.fallback_full),
             fallback_timeout=destination("fallback_timeout", defaults.fallback_timeout),

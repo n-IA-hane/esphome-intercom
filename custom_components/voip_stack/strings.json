@@ -159,7 +159,8 @@
             "name": "Connection",
             "data": {
               "trunk_transport": "Connection type",
-              "trunk_port": "Server port",
+              "trunk_port": "Remote SIP port",
+              "trunk_local_port": "Local SIP port",
               "trunk_domain": "SIP domain",
               "trunk_auth_username": "Authentication username",
               "trunk_register_expires": "Registration duration",
@@ -167,7 +168,8 @@
             },
             "data_description": {
               "trunk_transport": "Keep UDP unless the provider specifies TCP or TLS. Large call-setup messages have a separate permission in Advanced.",
-              "trunk_port": "Use the port supplied by the provider. The default is 5060.",
+              "trunk_port": "Use the server port specified by your provider, usually 5060.",
+              "trunk_local_port": "Use 0 for automatic assignment. For UDP registration, each trunk can use a separate port on Home Assistant, such as 5070 or 5072.",
               "trunk_domain": "Leave empty to use the server address; fill it only if the provider specifies a different domain.",
               "trunk_auth_username": "Leave empty to use the SIP username above; fill it only if the provider gives a separate login name.",
               "trunk_register_expires": "Requested registration lifetime in seconds. Use the provider value or keep the current default.",
@@ -606,6 +608,9 @@
       "trunk_destination_invalid": "Select a current VoIP Stack destination.",
       "advanced_policy_invalid": "Correct the advanced policy values.",
       "trunk_section_invalid": "Check the fields in this section.",
+      "trunk_local_port_invalid": "Enter a whole number from 1 to 65535 or use 0 for automatic assignment.",
+      "trunk_local_port_unsupported": "A fixed local port requires UDP registration without an incoming SIP account. Set the port to 0 for other connections.",
+      "trunk_local_port_in_use": "This SIP port is already in use. Choose a free port, different from those used by phones and other trunks.",
       "invalid_external_number": "Enter one number per row, using digits and an optional leading +.",
       "voicemail_stt_pair": "Choose both a provider and a language, or clear both fields.",
       "voicemail_stt_unsupported": "Select an available provider that supports the chosen language and 16 kHz mono PCM audio.",
@@ -629,7 +634,7 @@
       "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
       "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
       "single_instance_allowed": "Only one VoIP Stack PBX can be configured.",
-      "phone_configured": "Physical phone configured."
+      "phone_configured": "Physical phone configured.\n\n[Open provisioning]({provisioning_panel_url}) to copy the URL for this phone."
     }
   },
   "config_subentries": {
@@ -991,7 +996,8 @@
               "name": "Connection",
               "data": {
                 "trunk_transport": "Connection type",
-                "trunk_port": "Server port",
+                "trunk_port": "Remote SIP port",
+                "trunk_local_port": "Local SIP port",
                 "trunk_domain": "SIP domain",
                 "trunk_auth_username": "Authentication username",
                 "trunk_register_expires": "Registration duration",
@@ -999,7 +1005,8 @@
               },
               "data_description": {
                 "trunk_transport": "Keep UDP unless the provider specifies TCP or TLS. Large call-setup messages have a separate permission in Advanced.",
-                "trunk_port": "Use the port supplied by the provider. The default is 5060.",
+                "trunk_port": "Use the server port specified by your provider, usually 5060.",
+                "trunk_local_port": "Use 0 for automatic assignment. For UDP registration, each trunk can use a separate port on Home Assistant, such as 5070 or 5072.",
                 "trunk_domain": "Leave empty to use the server address; fill it only if the provider specifies a different domain.",
                 "trunk_auth_username": "Leave empty to use the SIP username above; fill it only if the provider gives a separate login name.",
                 "trunk_register_expires": "Requested registration lifetime in seconds. Use the provider value or keep the current default.",
@@ -1104,6 +1111,9 @@
         "advanced_policy_invalid": "Correct the advanced policy values.",
         "trunk_destination_invalid": "Select a current VoIP Stack destination.",
         "trunk_section_invalid": "Check the fields in this section.",
+        "trunk_local_port_invalid": "Enter a whole number from 1 to 65535 or use 0 for automatic assignment.",
+        "trunk_local_port_unsupported": "A fixed local port requires UDP registration without an incoming SIP account. Set the port to 0 for other connections.",
+        "trunk_local_port_in_use": "This SIP port is already in use. Choose a free port, different from those used by phones and other trunks.",
         "trunk_number_plan_invalid": "Check the numbers, variable digit count and local destinations. Remove duplicates."
       },
       "abort": {
@@ -1233,6 +1243,7 @@
               "data": {
                 "hold_media": "Hold audio",
                 "clear_hold_media": "Remove saved hold audio",
+                "waiting_tone": "Play a waiting tone when no music is selected",
                 "announcement_tts": "Text-to-speech provider",
                 "announcement_language": "Speech language",
                 "announcement_interval": "Announcement interval",
@@ -1241,6 +1252,7 @@
               "data_description": {
                 "hold_media": "Choose the audio played to callers waiting in this queue.",
                 "clear_hold_media": "Clear this queue's audio selection. The media file is not deleted.",
+                "waiting_tone": "A short, quiet tone repeats every 10 seconds between announcements. Off by default.",
                 "announcement_language": "Leave empty to use the provider language.",
                 "announcement_interval": "Repeat the position and periodic messages at this interval.",
                 "announcements": "Choose a recording or a spoken message for each event. An optional position limits the message to that place in the queue."
@@ -1550,6 +1562,7 @@
         },
         "reconfigure": {
           "title": "Physical SIP phone",
+          "description": "[Open provisioning]({provisioning_panel_url}) to copy the URL for this phone.",
           "menu_options": {
             "user": "Phone settings and model",
             "bindings": "Lines and key properties"
@@ -1608,8 +1621,8 @@
         "phone_provisioning_disabled": "Physical phone provisioning is disabled.",
         "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
         "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
-        "reconfigure_successful": "Physical phone updated.",
-        "phone_configured": "Physical phone configured."
+        "reconfigure_successful": "Physical phone updated.\n\n[Open provisioning]({provisioning_panel_url}) to copy the URL for this phone.",
+        "phone_configured": "Physical phone configured.\n\n[Open provisioning]({provisioning_panel_url}) to copy the URL for this phone."
       }
     },
     "assist_phone": {
@@ -3581,6 +3594,10 @@
         "hold_media": {
           "name": "Hold audio",
           "description": "Audio played while callers wait. Omit to keep the current selection."
+        },
+        "waiting_tone": {
+          "name": "Play a waiting tone when no music is selected",
+          "description": "A short, quiet tone repeats every 10 seconds between announcements. Off by default."
         },
         "strategy": {
           "name": "Distribution strategy"

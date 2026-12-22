@@ -213,6 +213,91 @@ async def test_queue_opens_next_level_while_first_rings_without_an_offer_timeout
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_queue_waiting_tone_on_caller_rtp_stops_when_agent_answers(queue_lab, enabled):
+    lab = queue_lab
+    phone = lab.phones[0]
+    phone.auto_answer = False
+    lab.manager.agent_states[lab.identity]["bedroom1"] = "logged_out"
+    policy = lab.manager.policy(lab.identity)
+    assert policy.waiting_tone is False
+    lab.manager.policies[lab.identity] = replace(policy, ring_timeout=0, waiting_tone=enabled)
+    caller, audio = await dial_queue(lab)
+    session = lab.calls.get_session(caller.dialog_ids.call_id)
+    try:
+        await asyncio.wait_for(phone.invited.wait(), 2)
+        playback = session.control.application.media.output_playback
+        lease = playback.active
+        assert (lease is not None) is enabled
+        frames = []
+        async with asyncio.timeout(2):
+            while len(frames) < 11:
+                packet = rtp.parse_packet(await lab.hass.loop.sock_recv(audio, 4096))
+                if enabled and not frames and not any(packet.payload):
+                    continue
+                frames.append(struct.unpack(">320h", packet.payload))
+        if enabled:
+            samples = [sample for frame in frames[:7] for sample in frame]
+            assert 1800 <= max(map(abs, samples)) <= 2100
+            assert samples[0] == samples[-1] == 0
+            assert 91 <= sum(a <= 0 < b for a, b in zip(samples, samples[1:])) <= 94
+        else:
+            assert not any(any(frame) for frame in frames[:7])
+        assert not any(any(frame) for frame in frames[7:])
+        phone.answer()
+        await wait_for_bridge(lab, session.call_id)
+        assert playback.active is None
+        if lease is not None:
+            assert lease.task.done()
+    finally:
+        await caller.terminate()
+        await wait_until(lambda: not lab.calls.sessions)
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
+
+
+async def test_queue_waiting_tone_yields_to_music_and_due_prompts(monkeypatch):
+    from custom_components.voip_stack.apps.queue.policy import QueuePolicy, QueuePrompt
+    from custom_components.voip_stack.ha.composition.queue import prompts
+    from tests.support.virtual_clock import VirtualClock
+
+    clock = VirtualClock()
+    policy = QueuePolicy(max_wait=60, no_agent_wait=10, retry_delay=1, wrap_up=0,
+                         waiting_tone=True, announcement_interval=10,
+                         announcements=(QueuePrompt("position", media="position.wav", position=1),))
+    async def recording(_self, name):
+        yield name.encode()
+
+    monkeypatch.setattr(prompts.AutomationServices, "audio", recording)
+    music = prompts.waiting_audio(None, replace(policy, hold_media="music.wav"), "Sales", lambda: 1, clock, 0)
+    try:
+        assert await anext(music) == b"music.wav"
+        assert await anext(music) == b"music.wav"
+    finally:
+        await music.aclose()
+
+    position = 1
+    stream = prompts.waiting_audio(None, policy, "Sales", lambda: position, clock, 0)
+    try:
+        tone = await anext(stream)
+        assert len(tone) == 7 * 640
+        for expected in (b"position.wav", tone):
+            pending = asyncio.create_task(anext(stream))
+            await asyncio.sleep(0)
+            assert [timer.when for timer in clock.pending] == [clock.time() + 10]
+            clock.advance(10)
+            assert await asyncio.wait_for(pending, 1) == expected
+            position = 2
+        pending = asyncio.create_task(anext(stream))
+        await asyncio.sleep(0)
+        assert len(clock.pending) == 1
+        pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+        assert not clock.pending
+    finally:
+        await stream.aclose()
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_queue_welcome_position_and_periodic_prompt_share_the_rtp_attachment(queue_lab, monkeypatch, media_file):
     from homeassistant.components import tts
     from custom_components.voip_stack.apps.queue.policy import QueuePrompt

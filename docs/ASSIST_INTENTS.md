@@ -85,6 +85,13 @@ agent to avoid home controls cannot enforce this separation.
    would replace an existing conversation without a fresh destination
    check. A normal transfer to an approved destination remains available.
 
+For a first test, give **Reception** extension `404` and select your
+dedicated pipeline. Here, **Front desk (English)** handles one call at a
+time. The receptionist can check the call, transfer it to **Sales desk**
+on `205` or end it. **Allow external calls** stays off during the test.
+
+<img src="images/telephone-assistant.png" width="390" alt="Reception on extension 404 uses the telephone-only receptionist mode and allows transfers only to Sales desk on 205">
+
 The receptionist checks the loaded agent and its selected APIs before
 answering, before each turn and on tool use. Speech recognition feeds the
 verified conversation agent directly. The generic Assist intent stage,

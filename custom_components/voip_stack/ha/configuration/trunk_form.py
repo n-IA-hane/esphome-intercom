@@ -27,7 +27,7 @@ from ...core.sip_invite_size import (
     TRUNK_PATH_MTU,
     normalized_invite_size_config,
 )
-from ...drivers.sip.trunk_identity import trusted_networks
+from ...drivers.sip.trunk_identity import LocalSipPortError, normalized_trunk_local_port, trusted_networks
 from .const import (
     CONF_AUTOMATION_ROUTING_ENABLED,
     CONF_PHONEBOOK_CONTACTS,
@@ -38,6 +38,7 @@ from .const import (
     CONF_TRUNK_ENABLED,
     CONF_TRUNK_EXPIRES,
     CONF_TRUNK_INBOUND_DEFAULT_TARGET,
+    CONF_TRUNK_LOCAL_PORT,
     CONF_TRUNK_OUTBOUND_PROXY,
     CONF_TRUNK_PASSWORD,
     CONF_TRUNK_PORT,
@@ -51,7 +52,7 @@ from .form_fields import SectionedSchema, _group_route_values, _port_selector, f
 from ...pbx.plan.inbound_numbers import BLOCKS, EXACT, UNASSIGNED
 
 TRUNK_FORM_SECTIONS = {
-    "connection": {CONF_TRUNK_TRANSPORT, CONF_TRUNK_PORT, CONF_TRUNK_DOMAIN,
+    "connection": {CONF_TRUNK_TRANSPORT, CONF_TRUNK_PORT, CONF_TRUNK_LOCAL_PORT, CONF_TRUNK_DOMAIN,
                    CONF_TRUNK_AUTH_USERNAME, CONF_TRUNK_EXPIRES, CONF_TRUNK_OUTBOUND_PROXY},
     "incoming": {"ringtone_id", BLOCKS, EXACT, UNASSIGNED, "preview_dids", "trunk_did_source", "trunk_did_header", "trunk_did_fixed",
                  "trunk_did_fallbacks", "trunk_did_prefix_rules", "trunk_inbound_account",
@@ -60,6 +61,15 @@ TRUNK_FORM_SECTIONS = {
     "media": {"trunk_media_nat", "trunk_outbound_media_address", "trunk_audio_codecs", "trunk_video_codecs"},
     "advanced": {"trunk_options_interval", TRUNK_ALLOW_LARGE_INVITE_TCP, TRUNK_PATH_MTU},
 }
+
+
+class _LocalSipPortSelector(NumberSelector):
+    """Reject booleans before HA converts them to port 1 or automatic mode."""
+
+    def __call__(self, data):
+        if isinstance(data, bool):
+            raise vol.Invalid("trunk_local_port_invalid")
+        return super().__call__(data)
 
 
 def _trunk_codec_values(existing):
@@ -133,6 +143,7 @@ def _disabled_trunk_data(data: dict, existing: Mapping[str, Any]) -> dict:
             CONF_TRUNK_TRANSPORT: legacy_value(CONF_TRUNK_TRANSPORT, "udp"),
             CONF_TRUNK_SERVER: legacy_value(CONF_TRUNK_SERVER, ""),
             CONF_TRUNK_PORT: int(legacy_value(CONF_TRUNK_PORT, VOIP_STACK_SIP_PORT)),
+            CONF_TRUNK_LOCAL_PORT: legacy_value(CONF_TRUNK_LOCAL_PORT, 0),
             CONF_TRUNK_DOMAIN: legacy_value(CONF_TRUNK_DOMAIN, ""),
             CONF_TRUNK_USERNAME: legacy_value(CONF_TRUNK_USERNAME, ""),
             CONF_TRUNK_AUTH_USERNAME: legacy_value(CONF_TRUNK_AUTH_USERNAME, ""),
@@ -180,7 +191,7 @@ class TrunkFormMixin:
             ),
         )
 
-    async def async_step_trunk(self, user_input=None):
+    async def async_step_trunk(self, user_input=None, *, local_port_error=None):
         from ...pbx.plan.inbound_numbers import number_plan
         from .inbound_identity_form import did_form_fields, validate_did_form
         from .trunk_identity_form import trunk_identity_fields, validate_trunk_identity_form
@@ -209,6 +220,7 @@ class TrunkFormMixin:
             CONF_TRUNK_TRANSPORT: existing.get(CONF_TRUNK_TRANSPORT, "udp"),
             CONF_TRUNK_SERVER: existing.get(CONF_TRUNK_SERVER, ""),
             CONF_TRUNK_PORT: existing.get(CONF_TRUNK_PORT, VOIP_STACK_SIP_PORT),
+            CONF_TRUNK_LOCAL_PORT: existing.get(CONF_TRUNK_LOCAL_PORT, 0) if register else 0,
             CONF_TRUNK_DOMAIN: existing.get(CONF_TRUNK_DOMAIN, ""),
             CONF_TRUNK_USERNAME: existing.get(CONF_TRUNK_USERNAME, ""),
             CONF_TRUNK_AUTH_USERNAME: existing.get(CONF_TRUNK_AUTH_USERNAME, ""),
@@ -258,6 +270,9 @@ class TrunkFormMixin:
                     CONF_TRUNK_PORT, default=defaults[CONF_TRUNK_PORT]
                 ): _port_selector(),
                 vol.Optional(
+                    CONF_TRUNK_LOCAL_PORT, default=defaults[CONF_TRUNK_LOCAL_PORT]
+                ): _LocalSipPortSelector(NumberSelectorConfig(min=0, max=65535, step=1, mode="box")),
+                vol.Optional(
                     CONF_TRUNK_DOMAIN, default=defaults[CONF_TRUNK_DOMAIN]
                 ): TextSelector(),
                 vol.Required(
@@ -295,7 +310,7 @@ class TrunkFormMixin:
                 key: value
                 for key, value in schema.schema.items()
                 if key.schema not in {
-                    CONF_TRUNK_USERNAME, CONF_TRUNK_PASSWORD, CONF_TRUNK_EXPIRES
+                    CONF_TRUNK_USERNAME, CONF_TRUNK_PASSWORD, CONF_TRUNK_EXPIRES, CONF_TRUNK_LOCAL_PORT
                 }
             }
             fields[vol.Optional(CONF_TRUNK_USERNAME, default=defaults[CONF_TRUNK_USERNAME])] = TextSelector()
@@ -310,6 +325,8 @@ class TrunkFormMixin:
         schema = schema.extend(await ringtone_fields(self.hass, _current_entry, existing.get("ringtone_id", ""), self.context.get("language")))
         schema = schema.extend(trunk_identity_fields(_current_entry, existing))
         errors: dict[str, str] = {}
+        if local_port_error:
+            errors[CONF_TRUNK_LOCAL_PORT] = f"trunk_local_port_{local_port_error}"
         if user_input is not None:
             user_input = dict(user_input)
             if any(name in user_input for name in TRUNK_FORM_SECTIONS):
@@ -349,6 +366,13 @@ class TrunkFormMixin:
                 user_input, existing, _current_entry, trunk_id=getattr(self, "_identity", ""),
             ))
             user_input[CONF_TRUNK_REGISTER] = register
+            try:
+                user_input[CONF_TRUNK_LOCAL_PORT] = normalized_trunk_local_port(
+                    user_input[CONF_TRUNK_LOCAL_PORT], register=register,
+                    transport=user_input[CONF_TRUNK_TRANSPORT], inbound_account=user_input["trunk_inbound_account"],
+                )
+            except LocalSipPortError as error:
+                errors[CONF_TRUNK_LOCAL_PORT] = f"trunk_local_port_{error.code}"
             user_input.setdefault(CONF_TRUNK_EXPIRES, defaults[CONF_TRUNK_EXPIRES])
             if not register and not user_input.get("trunk_inbound_account"):
                 try:

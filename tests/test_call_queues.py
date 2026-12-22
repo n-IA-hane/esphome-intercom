@@ -566,6 +566,7 @@ def test_skip_empty_levels_never_claims_an_unavailable_first_agent(manager):
     {"announcements": [{"event": "welcome", "message": "No provider"}]},
     {"announcements": [{"event": "welcome", "media": "start"}, {"event": "welcome", "media": "other"}]},
     {"join_wait": -1}, {"announcement_interval": 0}, {"escalate_after": -1},
+    {"waiting_tone": 1}, {"waiting_tone": "false"},
 ])
 def test_invalid_queue_options_preserve_existing_policy(manager, changes):
     previous = manager.policy("1002")

@@ -2,6 +2,22 @@
 
 ## 2027.1.0-dev
 
+### Hear the difference between ringing and waiting
+
+The [card and Dashboard](docs/USER_GUIDE.md#what-you-hear-when-you-call)
+play local progress tones. A provider announcement takes priority. Updated
+ESP firmware also distinguishes a ringing phone from a forwarded or queued call.
+Compatible calls now use the packet duration requested by each receiver,
+including 60 ms G.723.1 packets, without adding codecs to the SIP offer.
+
+### Separate two lines from the same provider
+
+Choose a [local SIP port](docs/SIP_TRUNK.md#register-two-udp-lines-with-the-same-server)
+for each registered UDP trunk when both lines share a server. The incoming
+number preview distinguishes offline extensions from unassigned numbers.
+**Open provisioning** on a physical phone now takes you directly to its
+[private setup URL](docs/PHONE_PROVISIONING.md#dhcp-and-manual-provisioning).
+
 ### Find a number during a call
 
 Keep frequently used numbers on [quick dial](docs/DIALING_CONTACTS.md).
@@ -25,9 +41,10 @@ same number in a different national format.
 ### Give each department its own inbox
 
 Choose a [voicemail destination](docs/VOICEMAIL.md) to take a message without
-ringing a handset. Send new audio and the saved transcript through an existing
-Home Assistant SMTP recipient. A failed transcription still leaves the audio
-available. New messages retain caller details separately.
+ringing a handset. Set the [delivery address in Contacts](docs/VOICEMAIL.md#receive-voicemail-by-email)
+to send the recording and transcript using Home Assistant SMTP. A failed
+transcription still sends the recording. New messages retain caller details
+separately. An account with voicemail off can be edited while a phone connects.
 
 ### Route calls by number, team and availability
 

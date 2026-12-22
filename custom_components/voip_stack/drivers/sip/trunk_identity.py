@@ -20,6 +20,48 @@ type TrunkConfig = Mapping[str, Any]
 type Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 
+class LocalSipPortError(ValueError):
+    """A local registration socket cannot be assigned to this line."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(f"Local SIP port: {code}")
+
+
+def normalized_trunk_local_port(value: Any, *, register: bool, transport: str,
+                                inbound_account: str = "") -> int:
+    """Zero keeps the automatic registration flow and the listener Contact."""
+    from .sip_registration_policy import IntegerPolicyField
+
+    if value is None or value == "":
+        return 0
+    if isinstance(value, str) and not (value.strip().isascii() and value.strip().isdigit()):
+        raise LocalSipPortError("invalid")
+    try:
+        port = IntegerPolicyField(0, 0, 65535).validate(value)
+    except ValueError as err:
+        raise LocalSipPortError("invalid") from err
+    if port and (not register or transport.strip().lower() != "udp" or inbound_account):
+        raise LocalSipPortError("unsupported")
+    return port
+
+
+def validate_trunk_local_ports(configs: Mapping[str, TrunkConfig], sip_port: int) -> None:
+    """Check all active lines against the phone listener and each other."""
+    occupied = {int(sip_port)}
+    for config in configs.values():
+        port = normalized_trunk_local_port(
+            config.get("trunk_local_port"), register=config.get("trunk_register", True),
+            transport=config.get("trunk_transport") or "udp",
+            inbound_account=config.get("trunk_inbound_account") or "",
+        )
+        if not port or not config.get("trunk_enabled", False):
+            continue
+        if port in occupied:
+            raise LocalSipPortError("in_use")
+        occupied.add(port)
+
+
 def authenticated_inbound_trunk(configs: Mapping[str, TrunkConfig], username: str) -> str:
     """Resolve an existing account's explicit peer binding after Digest succeeds."""
     principal = str(username or "").casefold()
@@ -58,7 +100,17 @@ def identify_inbound_trunk(
     """Bind an owned flow, or require one unambiguous trusted source match."""
     if flow_trunk_id:
         client = clients.get(flow_trunk_id)
-        return flow_trunk_id if client is not None and trunk_inbound_source_available(client) else ""
+        if client is None or not trunk_inbound_source_available(client):
+            return ""
+        if getattr(client, "transport_name", transport).upper() != transport.upper():
+            raise ValueError("Incoming SIP transport conflicts with its registration flow")
+        if contact_line and getattr(client, "contact_line", "") != contact_line:
+            raise ValueError("Incoming SIP Contact conflicts with its registration flow")
+        # A UDP socket is not itself proof of the sender. A TCP/TLS flow
+        # already identifies its connected peer.
+        if transport.upper() == "UDP" and not client.accepts_inbound_source(host, port, transport):
+            raise ValueError("Incoming SIP request is outside the registered UDP source policy")
+        return flow_trunk_id
     matches = [identity for identity, client in clients.items()
                if trunk_inbound_source_available(client) and client.accepts_inbound_source(host, port, transport)]
     if contact_line and matches:
@@ -67,6 +119,10 @@ def identify_inbound_trunk(
             raise ValueError("Incoming SIP Contact identifies an inactive trunk registration")
     if len(matches) > 1:
         raise ValueError("Incoming SIP source matches multiple trunks")
+    if matches and not contact_line and getattr(getattr(clients[matches[0]], "config", None), "fixed_sip_port", 0):
+        # Never route a provider's bare IP on the phone listener to a fixed
+        # line, even while the other registration at that site is unavailable.
+        raise ValueError("Incoming SIP request lacks a registration flow or Contact line")
     return matches[0] if matches else ""
 
 

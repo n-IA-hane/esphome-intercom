@@ -146,6 +146,7 @@ async def test_queue_missing_device_remains_editable_and_uses_one_ordered_list(p
     assert form["type"] == "form"
     defaults = form["data_schema"]({})
     assert defaults["members"] == [{"destination": "Missing account"}, {"device": device.id}]
+    assert defaults["waiting_tone"] is False
     assert "queue_members" not in defaults and "agent_order" not in defaults
     result = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], {
         **defaults, "members": [{"device": device.id}], "retry_delay": 0.1,
@@ -584,7 +585,7 @@ async def test_queue_presence_levels_and_prompts_survive_native_editor_and_servi
                      "join_wait": 4},
         "ringing": {"no_agent_wait": 2, "escalate_after": 15, "skip_empty_levels": True},
         "fallbacks": {"fallback_join_empty": "After hours", "exit_key": "9", "fallback_key": "Callback"},
-        "hold_audio": {"announcement_tts": "tts.test", "announcement_interval": 20,
+        "hold_audio": {"waiting_tone": True, "announcement_tts": "tts.test", "announcement_interval": 20,
                        "announcements": [{"event": "welcome", "media": recording},
                                          {"event": "position", "message": "Position {position}"}]},
     })
@@ -600,6 +601,7 @@ async def test_queue_presence_levels_and_prompts_survive_native_editor_and_servi
     assert policy.join_when == "logged_in" and policy.join_wait == 4
     assert policy.stay_when == "custom" and policy.stay_exclude == ("dnd", "offline")
     assert policy.skip_empty_levels and policy.escalate_after == 15
+    assert policy.waiting_tone
     assert policy.exit_key == "9" and policy.fallback_key == "Callback"
     await async_register_services(lab.hass, {"configure_queue": async_configure_queue})
     await lab.hass.services.async_call("voip_stack", "configure_queue", {
@@ -617,8 +619,15 @@ async def test_queue_presence_levels_and_prompts_survive_native_editor_and_servi
     assert defaults["members"] == [{"device": office.id, "level": 3}, {"device": backup.id}]
     assert defaults["announcements"][0]["media"]["media_content_id"] == recording["media_content_id"]
     assert defaults["stay_when"] == "ready" and defaults["join_wait"] == 4
+    assert defaults["waiting_tone"] is True
     result = await flows.async_configure(form["flow_id"], defaults)
     assert result["type"] == "abort" and result["reason"] == "reconfigure_successful"
     manager.refresh()
     assert manager.policy("Reception") == updated
+    await lab.hass.services.async_call("voip_stack", "configure_queue", {
+        "queue": "Reception", "waiting_tone": False,
+    }, blocking=True)
+    manager.refresh()
+    assert not manager.policy("Reception").waiting_tone
+    assert manager.policy("Reception").announcements == updated.announcements
     await manager.close()

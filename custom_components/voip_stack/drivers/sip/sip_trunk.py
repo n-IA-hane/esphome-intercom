@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from dataclasses import dataclass, replace
+import errno
 import ipaddress
 import logging
 import socket
@@ -25,7 +26,7 @@ import time
 import uuid
 from typing import Any, Awaitable, Callable
 
-from .trunk_identity import trusted_networks
+from .trunk_identity import LocalSipPortError, normalized_trunk_local_port, trusted_networks
 from .sip_registration_policy import TRUNK_OPTIONS_FIELD
 from .sip_capture import send_sip_datagram
 
@@ -111,9 +112,11 @@ class SipTrunkConfig:
     media_nat_mode: str = ""
     allow_large_invite_tcp: bool = False
     path_mtu: int = 0
+    fixed_sip_port: int = 0
 
     def __post_init__(self):
-
+        object.__setattr__(self, "fixed_sip_port", normalized_trunk_local_port(
+            self.fixed_sip_port, register=self.register, transport=self.transport, inbound_account=self.inbound_account))
         TRUNK_OPTIONS_FIELD.validate(self.options_interval)
         InviteSizePolicy(allow_large_tcp=self.allow_large_invite_tcp, path_mtu=self.path_mtu)
 
@@ -125,6 +128,42 @@ class _UdpDialogFlow:
     transport: asyncio.DatagramTransport
     responses: asyncio.Queue[tuple[bytes, tuple[str, int]]]
     next_hops: set[tuple[str, int]]
+
+
+class _RegistrationSocket(SipDatagramQueueProtocol):
+    """Keep one UDP reader during validation of the same line on its fixed port."""
+
+    def __init__(self, owner: SipTrunkClient) -> None:
+        super().__init__(owner.queue)
+        self.registrations = {owner.queue: (owner.call_id, owner._keepalive_call_id)}
+
+    def stage(self, candidate: SipTrunkClient) -> None:
+        if len(self.registrations) != 1:
+            raise LocalSipPortError("in_use")
+        self.registrations[candidate.queue] = (candidate.call_id, candidate._keepalive_call_id)
+
+    def release(self, owner: SipTrunkClient) -> None:
+        self.registrations.pop(owner.queue, None)
+        if not self.registrations:
+            if self.transport is not None:
+                self.transport.close()
+        elif self.queue is owner.queue:
+            self.queue = next(iter(self.registrations))
+
+    def destination_queue(self, data: bytes):
+        # Only the candidate's own transactions cross the validation boundary.
+        # The installed client continues to admit every new request until commit.
+        if len(self.registrations) > 1:
+            try:
+                message = sip.parse_message(data)
+            except sip.SipError:
+                return self.queue
+            if message.is_response:
+                call_id = message.header("Call-ID")
+                for queue, identities in self.registrations.items():
+                    if call_id in identities:
+                        return queue
+        return self.queue
 
 
 class SipTrunkClient:
@@ -151,11 +190,14 @@ class SipTrunkClient:
             trusted_networks(config.allowed_ips) if not config.register and not config.inbound_account else ()
         )
         self.local_ip = local_ip
-        self.local_sip_port = int(local_sip_port)
+        if config.fixed_sip_port and config.fixed_sip_port == int(local_sip_port):
+            raise LocalSipPortError("in_use")
+        self.local_sip_port = config.fixed_sip_port or int(local_sip_port)
         self.transport_name = (config.transport or "udp").upper()
         self.queue: asyncio.Queue[tuple[bytes, tuple[str, int]]] = asyncio.Queue(maxsize=128)
         self.responses: asyncio.Queue[sip.SipMessage] = asyncio.Queue(maxsize=32)
         self.protocol: SipDatagramQueueProtocol | None = None
+        self._previous_udp: _RegistrationSocket | None = None
         self.transport: asyncio.DatagramTransport | None = None
         self._udp_local_port: int | None = None
         self.reader: asyncio.StreamReader | None = None
@@ -202,6 +244,19 @@ class SipTrunkClient:
         self._keepalive_cseq = 0
         self._keepalive_responses: asyncio.Queue[sip.SipMessage] = asyncio.Queue(maxsize=4)
         self._outbound_dialogs: dict[str, _UdpDialogFlow] = {}
+
+    def stage_registration_socket(self, current: SipTrunkClient) -> None:
+        """A reconfiguration may share only its own previous registration socket."""
+        if (self.config.fixed_sip_port and self.config.fixed_sip_port == current.config.fixed_sip_port
+                and self.trunk_id and self.trunk_id == current.trunk_id
+                and isinstance(current.protocol, _RegistrationSocket)):
+            self._previous_udp = current.protocol
+
+    def activate_registration_socket(self) -> None:
+        """Move inbound requests to the newly committed registration."""
+        if isinstance(self.protocol, _RegistrationSocket):
+            self.protocol.queue = self.queue
+        self._previous_udp = None
 
     def open_outbound_dialog(self, call_id: str) -> tuple[Callable[[bytes], bool], asyncio.Queue[tuple[bytes, tuple[str, int]]]] | None:
         """Attach an outbound dialog to the registered UDP flow."""
@@ -322,13 +377,13 @@ class SipTrunkClient:
 
         return str(sip.SipUri("", self.domain))
 
-    async def start(self) -> None:
+    async def start(self, *, retry_busy_port: bool = False) -> None:
         async with self._lifecycle_lock:
             if self._stopped:
                 raise RuntimeError("SIP trunk has already been stopped")
             if self._start_task is None:
                 self._start_task = create_deferred_task(
-                    self._start(),
+                    self._start(retry_busy_port=retry_busy_port),
                     name=f"voip-sip-trunk-start-{self.call_id}",
                 )
             task = self._start_task
@@ -371,7 +426,7 @@ class SipTrunkClient:
             except Exception:
                 _LOGGER.debug("SIP trunk state observer failed", exc_info=True)
 
-    async def _start(self) -> None:
+    async def _start(self, *, retry_busy_port: bool) -> None:
         if not self.config.register:
             self.last_sip_event = "STATIC"
             self.status_reason = (
@@ -391,6 +446,17 @@ class SipTrunkClient:
             if self._stopped:
                 return
             self._ensure_receive_task()
+        except LocalSipPortError as err:
+            if not retry_busy_port:
+                raise
+            # A saved port can be temporarily held by another service at boot.
+            # Keep the existing retry owner, without borrowing another port.
+            self.status_reason = str(err)
+            self._registration_attempted.set()
+            self.notify_state_change()
+            self._ensure_refresh_task()
+            _LOGGER.warning("SIP trunk UDP port %s unavailable, retrying on the same port", self.config.fixed_sip_port)
+            return
         except Exception as err:
             if self._stopped:
                 return
@@ -692,11 +758,25 @@ class SipTrunkClient:
             await self._refresh_udp_trusted_hosts()
         if self.transport is not None:
             return
-        protocol = SipDatagramQueueProtocol(self.queue)
         candidate = self._registrar_candidate
         assert candidate is not None
         family = socket.AF_INET6 if ":" in candidate.addresses[0] else socket.AF_INET
-        transport = await protocol.bind(family, allow_fragmentation=True)
+        previous = self._previous_udp
+        if previous is not None and previous.transport is not None and not previous.transport.is_closing():
+            if previous.transport.get_extra_info("socket").family != family:
+                raise LocalSipPortError("in_use")
+            previous.stage(self)
+            self.protocol = previous
+            self.transport = previous.transport
+            self._udp_local_port = self.config.fixed_sip_port
+            return
+        protocol = _RegistrationSocket(self) if self.config.fixed_sip_port else SipDatagramQueueProtocol(self.queue)
+        try:
+            transport = await protocol.bind(family, allow_fragmentation=True, local_port=self.config.fixed_sip_port)
+        except OSError as err:
+            if self.config.fixed_sip_port and err.errno in {errno.EADDRINUSE, errno.EACCES}:
+                raise LocalSipPortError("in_use") from err
+            raise
         if self._stopped:
             transport.close()
             raise RuntimeError("SIP trunk stopped while opening UDP transport")
@@ -717,10 +797,13 @@ class SipTrunkClient:
 
     def _close_udp_transport(self) -> None:
         transport = self.transport
+        protocol = self.protocol
         self.transport = None
         self.protocol = None
         self._udp_local_port = None
-        if transport is not None:
+        if isinstance(protocol, _RegistrationSocket):
+            protocol.release(self)
+        elif transport is not None:
             transport.close()
 
     def _reset_udp_transport_after_timeout(self) -> None:
@@ -929,7 +1012,7 @@ class SipTrunkClient:
         from ...core.codec_policy import CodecPolicy
         endpoint = SipUdpEndpoint(
             local_ip=manager.local_ip,
-            local_sip_port=manager.port,
+            local_sip_port=self.config.fixed_sip_port or manager.port,
             local_rtp_port=manager.local_rtp_port,
             supported_formats=manager.supported_formats,
             supported_send_formats=manager.supported_send_formats,
@@ -940,7 +1023,7 @@ class SipTrunkClient:
             codec_policy_resolver=lambda _initial: CodecPolicy(self.config.audio_codecs, self.config.video_codecs),
             on_offerless_invite=getattr(manager, "on_offerless_invite", None),
             on_terminated=manager.on_terminated,
-            on_register=getattr(manager, "on_register", None),
+            on_register=None if self.config.fixed_sip_port else getattr(manager, "on_register", None),
             on_info=getattr(manager, "on_info", None),
             on_refer=getattr(manager, "on_refer", None),
             on_request=getattr(manager, "on_request", None),
@@ -1065,6 +1148,9 @@ class SipTrunkClient:
 
     async def _handle_request(self, raw: bytes, addr: tuple[str, int], method: str) -> None:
         try:
+            if self.config.fixed_sip_port and (self._stopped or self.protocol is None
+                                          or self.protocol.queue is not self.queue):
+                return
             handler = self.request_handler
             if handler is None:
                 return

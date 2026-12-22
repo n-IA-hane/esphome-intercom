@@ -67,4 +67,7 @@ def reuse_registered_trunk_flow(
     udp_port = getattr(trunk, "_udp_local_port", None)
     if udp_port:
         client.local_sip_port = int(udp_port)
+        if getattr(getattr(trunk, "config", None), "fixed_sip_port", 0) and not trunk.public_gruu:
+            # A local phone GRUU would send dialog traffic back to the main listener.
+            client.local_contact_uri = trunk.contact_uri
     return True

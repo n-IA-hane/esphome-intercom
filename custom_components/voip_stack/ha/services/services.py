@@ -154,6 +154,7 @@ def _register_queue_and_announcement_services(hass: HomeAssistant, handler_for: 
             vol.Optional("wrap_up"): vol.All(_finite_duration, vol.Range(min=0, max=3600)),
             vol.Optional("fallback"): SHORT_TEXT,
             vol.Optional("hold_media"): vol.Any(URI_TEXT, MediaSelector({"accept": ["audio/*"]})),
+            vol.Optional("waiting_tone"): cv.boolean,
             vol.Optional("strategy"): vol.In(["ring_all", "round_robin", "longest_idle", "ordered"]),
             vol.Optional("agent_order"): vol.All([IDENTIFIER_TEXT], vol.Length(max=128)),
             vol.Optional("auto_pause_after"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),

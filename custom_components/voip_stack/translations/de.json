@@ -159,7 +159,8 @@
             "name": "Verbindung",
             "data": {
               "trunk_transport": "Verbindungstyp",
-              "trunk_port": "Serverport",
+              "trunk_port": "SIP-Port des Servers",
+              "trunk_local_port": "Lokaler SIP-Port",
               "trunk_domain": "SIP-Domain",
               "trunk_auth_username": "Benutzername zur Anmeldung",
               "trunk_register_expires": "Registrierungsdauer",
@@ -167,7 +168,8 @@
             },
             "data_description": {
               "trunk_transport": "UDP beibehalten, sofern der Anbieter nicht TCP oder TLS vorgibt. Die Erlaubnis für große Rufaufbaunachrichten steht unter Erweitert.",
-              "trunk_port": "Den vom Anbieter angegebenen Port verwenden. Standard ist 5060.",
+              "trunk_port": "Den vom Anbieter angegebenen Serverport verwenden, normalerweise 5060.",
+              "trunk_local_port": "Bei 0 wird der Port automatisch gewählt. Für die UDP-Registrierung kann jeder Trunk einen eigenen Port auf Home Assistant verwenden, zum Beispiel 5070 oder 5072.",
               "trunk_domain": "Leer lassen, um die Serveradresse zu verwenden; nur bei abweichender Vorgabe des Anbieters ausfüllen.",
               "trunk_auth_username": "Leer lassen, um den SIP-Benutzernamen oben zu verwenden; nur bei einem separaten Anmeldenamen ausfüllen.",
               "trunk_register_expires": "Angeforderte Gültigkeitsdauer in Sekunden. Den Anbieterwert verwenden oder den bisherigen Standard beibehalten.",
@@ -606,6 +608,9 @@
       "trunk_destination_invalid": "Select a current VoIP Stack destination.",
       "advanced_policy_invalid": "Correct the advanced policy values.",
       "trunk_section_invalid": "Die Felder in diesem Abschnitt prüfen.",
+      "trunk_local_port_invalid": "Eine ganze Zahl von 1 bis 65535 oder 0 für die automatische Auswahl eingeben.",
+      "trunk_local_port_unsupported": "Ein fester lokaler Port erfordert eine UDP-Registrierung ohne zugeordnetes SIP-Konto für eingehende Anrufe. Für andere Verbindungen 0 eingeben.",
+      "trunk_local_port_in_use": "Dieser SIP-Port wird bereits verwendet. Einen freien Port wählen, der weder von Telefonen noch von anderen Trunks verwendet wird.",
       "invalid_external_number": "Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang eingeben.",
       "voicemail_stt_pair": "Wähle Dienst und Sprache oder leere beide Felder.",
       "voicemail_stt_unsupported": "Wähle einen verfügbaren Dienst, der die gewählte Sprache und Mono-PCM mit 16 kHz unterstützt.",
@@ -629,7 +634,7 @@
       "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
       "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
       "single_instance_allowed": "Only one VoIP Stack PBX can be configured.",
-      "phone_configured": "Physical phone configured."
+      "phone_configured": "Physisches Telefon eingerichtet.\n\n[Provisionierung öffnen]({provisioning_panel_url}), um die URL für dieses Telefon zu kopieren."
     }
   },
   "config_subentries": {
@@ -991,7 +996,8 @@
               "name": "Verbindung",
               "data": {
                 "trunk_transport": "Verbindungstyp",
-                "trunk_port": "Serverport",
+                "trunk_port": "SIP-Port des Servers",
+                "trunk_local_port": "Lokaler SIP-Port",
                 "trunk_domain": "SIP-Domain",
                 "trunk_auth_username": "Benutzername zur Anmeldung",
                 "trunk_register_expires": "Registrierungsdauer",
@@ -999,7 +1005,8 @@
               },
               "data_description": {
                 "trunk_transport": "UDP beibehalten, sofern der Anbieter nicht TCP oder TLS vorgibt. Die Erlaubnis für große Rufaufbaunachrichten steht unter Erweitert.",
-                "trunk_port": "Den vom Anbieter angegebenen Port verwenden. Standard ist 5060.",
+                "trunk_port": "Den vom Anbieter angegebenen Serverport verwenden, normalerweise 5060.",
+                "trunk_local_port": "Bei 0 wird der Port automatisch gewählt. Für die UDP-Registrierung kann jeder Trunk einen eigenen Port auf Home Assistant verwenden, zum Beispiel 5070 oder 5072.",
                 "trunk_domain": "Leer lassen, um die Serveradresse zu verwenden; nur bei abweichender Vorgabe des Anbieters ausfüllen.",
                 "trunk_auth_username": "Leer lassen, um den SIP-Benutzernamen oben zu verwenden; nur bei einem separaten Anmeldenamen ausfüllen.",
                 "trunk_register_expires": "Angeforderte Gültigkeitsdauer in Sekunden. Den Anbieterwert verwenden oder den bisherigen Standard beibehalten.",
@@ -1104,6 +1111,9 @@
         "advanced_policy_invalid": "Correct the advanced policy values.",
         "trunk_destination_invalid": "Select a current VoIP Stack destination.",
         "trunk_section_invalid": "Die Felder in diesem Abschnitt prüfen.",
+        "trunk_local_port_invalid": "Eine ganze Zahl von 1 bis 65535 oder 0 für die automatische Auswahl eingeben.",
+        "trunk_local_port_unsupported": "Ein fester lokaler Port erfordert eine UDP-Registrierung ohne zugeordnetes SIP-Konto für eingehende Anrufe. Für andere Verbindungen 0 eingeben.",
+        "trunk_local_port_in_use": "Dieser SIP-Port wird bereits verwendet. Einen freien Port wählen, der weder von Telefonen noch von anderen Trunks verwendet wird.",
         "trunk_number_plan_invalid": "Prüfe Nummern, Stellen und interne Ziele. Entferne Duplikate."
       },
       "abort": {
@@ -1233,6 +1243,7 @@
               "data": {
                 "hold_media": "Wartemusik",
                 "clear_hold_media": "Gespeicherte Wartemusik entfernen",
+                "waiting_tone": "Warteton abspielen, wenn keine Musik ausgewählt ist",
                 "announcement_tts": "Sprachausgabeanbieter",
                 "announcement_language": "Sprache der Ansage",
                 "announcement_interval": "Ansageintervall",
@@ -1241,6 +1252,7 @@
               "data_description": {
                 "hold_media": "Audio auswählen, das wartende Anrufer in dieser Warteschlange hören.",
                 "clear_hold_media": "Die Audioauswahl dieser Warteschlange löschen. Die Mediendatei wird nicht gelöscht.",
+                "waiting_tone": "Zwischen den Ansagen ertönt alle 10 Sekunden ein kurzer, leiser Ton. Standardmäßig deaktiviert.",
                 "announcement_language": "Leer lassen, um die Sprache des Anbieters zu verwenden.",
                 "announcement_interval": "Position und Erinnerung in diesem Abstand wiederholen.",
                 "announcements": "Pro Ereignis eine Aufnahme oder einen Text wählen. Die optionale Position beschränkt die Ansage auf diesen Platz."
@@ -1550,6 +1562,7 @@
         },
         "reconfigure": {
           "title": "Physisches SIP-Telefon",
+          "description": "[Provisionierung öffnen]({provisioning_panel_url}), um die URL für dieses Telefon zu kopieren.",
           "menu_options": {
             "user": "Telefoneinstellungen und Modell",
             "bindings": "Lines and key properties"
@@ -1608,8 +1621,8 @@
         "phone_provisioning_disabled": "Physical phone provisioning is disabled.",
         "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
         "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
-        "reconfigure_successful": "Physical phone updated.",
-        "phone_configured": "Physical phone configured."
+        "reconfigure_successful": "Physisches Telefon aktualisiert.\n\n[Provisionierung öffnen]({provisioning_panel_url}), um die URL für dieses Telefon zu kopieren.",
+        "phone_configured": "Physisches Telefon eingerichtet.\n\n[Provisionierung öffnen]({provisioning_panel_url}), um die URL für dieses Telefon zu kopieren."
       }
     },
     "assist_phone": {
@@ -3581,6 +3594,10 @@
         "hold_media": {
           "name": "Wartemusik",
           "description": "Audio für wartende Anrufer. Für die aktuelle Auswahl leer lassen."
+        },
+        "waiting_tone": {
+          "name": "Warteton abspielen, wenn keine Musik ausgewählt ist",
+          "description": "Zwischen den Ansagen ertönt alle 10 Sekunden ein kurzer, leiser Ton. Standardmäßig deaktiviert."
         },
         "strategy": {
           "name": "Verteilstrategie"

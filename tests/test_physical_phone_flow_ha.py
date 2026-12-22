@@ -722,6 +722,74 @@ async def discover(state, candidate):
         context={"source": SOURCE_INTEGRATION_DISCOVERY}, data={"discovery_candidate": candidate.public()})
 
 
+@pytest.mark.parametrize("discovered", [False, True])
+async def test_provisioning_link_uses_public_inventory_id_in_every_language(physical_flow, discovered):
+    from homeassistant.helpers.translation import async_get_translations
+
+    state = physical_flow
+    hass = state.lab.hass
+    if discovered:
+        preview = await discover(state, cache_candidate(state))
+        form = await hass.config_entries.flow.async_configure(preview["flow_id"], {})
+        saved = await hass.config_entries.flow.async_configure(form["flow_id"], form["data_schema"]({}))
+    else:
+        form = await start(state)
+        saved = await submit(state, form, identity(advanced={
+            "admin_username": "fixture-user", "admin_password": "fixture-password",
+        }))
+    assert saved["reason"] == "phone_configured"
+    item = physical_record(state)
+    phone = physical_phone_data(item)
+    path = "/voip-stack-provisioning/" + phone["phone_id"]
+    menu = await hass.config_entries.subentries.async_init(
+        (state.lab.entry.entry_id, "physical_phone"),
+        context={"source": "reconfigure", "subentry_id": item.subentry_id})
+    assert menu["menu_options"] == ["user", "bindings"]
+    editor = await submit(state, menu, {"next_step_id": "bindings"})
+    updated = await submit(state, editor, editor["data_schema"]({}))
+    assert updated["reason"] == "reconfigure_successful"
+    for result in (saved, menu, updated):
+        assert result["description_placeholders"] == {"provisioning_panel_url": path}
+        assert phone["provisioning_token"] not in repr(result)
+        assert "fixture-password" not in repr(result) and "/api/voip/" not in repr(result)
+    for language in ("ar", "cs", "de", "en", "fr", "it", "pt-BR"):
+        subentries = await async_get_translations(hass, language, "config_subentries", {"voip_stack"})
+        prefix = "component.voip_stack.config_subentries.physical_phone."
+        configured = subentries[prefix + "abort.phone_configured"]
+        if discovered:
+            config = await async_get_translations(hass, language, "config", {"voip_stack"})
+            configured = config["component.voip_stack.config.abort.phone_configured"]
+        for result, template in (
+            (saved, configured),
+            (menu, subentries[prefix + "step.reconfigure.description"]),
+            (updated, subentries[prefix + "abort.reconfigure_successful"]),
+        ):
+            text = template.format_map(result["description_placeholders"])
+            assert text.count(f"]({path})") == 1
+
+
+async def test_provisioning_menu_and_device_share_the_escaped_inventory_route(physical_flow):
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.voip_stack.ha.configuration.physical_phone import (
+        normalize_physical_phone, sync_physical_phone_devices,
+    )
+
+    hass, entry = physical_flow.lab.hass, physical_flow.lab.entry
+    data = normalize_physical_phone({**identity(), "catalog_commit": PIN})
+    record = ConfigSubentry(subentry_type="physical_phone", title=data["name"], data=data,
+                            unique_id="physical_phone:desk /1)?#")
+    hass.config_entries.async_add_subentry(entry, record)
+    sync_physical_phone_devices(hass, entry)
+    device = dr.async_get(hass).async_get_device_by_identifier(("voip_stack", record.unique_id), entry.entry_id)
+    menu = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, "physical_phone"),
+        context={"source": "reconfigure", "subentry_id": record.subentry_id})
+    route = "voip-stack-provisioning/desk%20%2F1%29%3F%23"
+    assert menu["description_placeholders"] == {"provisioning_panel_url": "/" + route}
+    assert device.configuration_url == "homeassistant://" + route
+    hass.config_entries.subentries.async_abort(menu["flow_id"])
+
+
 async def test_main_native_discovery_reuses_editor_without_child_flow_or_second_pbx(physical_flow):
     state = physical_flow
     candidate = cache_candidate(state)

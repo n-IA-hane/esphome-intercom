@@ -34,7 +34,7 @@ from ..runtime.phone_profile_catalog import profile_selector
 from .physical_phone import (
     KEY_FUNCTIONS, PHYSICAL_LINE_TRANSPORTS, PHYSICAL_PHONE_SUBENTRY_TYPE, physical_phone_records,
     provisioning_enabled, discovery_enabled, draft_physical_subentry, physical_phone_data, physical_phone_id, physical_phone_model,
-    matches_announced_model, phone_candidate_name, canonical_physical_keys, reorder_physical_keys,
+    matches_announced_model, phone_candidate_name, canonical_physical_keys, reorder_physical_keys, provisioning_panel_route,
 )
 from .physical_phone_validation import (
     managed_keys_lose_owner, physical_binding_snapshot, physical_slot, physical_validation_runtime, validate_physical_inventory,
@@ -48,6 +48,10 @@ _IDENTITY_FIELDS = frozenset({
 
 
 _KEY_ORIGIN = "_original_slot"
+
+
+def _provisioning_link(record: ConfigSubentry) -> dict[str, str]:
+    return {"provisioning_panel_url": "/" + provisioning_panel_route(record)}
 
 
 class _PhysicalKeyRowsSelector(ObjectSelector):
@@ -187,7 +191,8 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         self._initial_bindings = physical_binding_snapshot(self._current)
         if not provisioning_enabled(self._get_entry()):
             return self.async_abort(reason="phone_provisioning_disabled")
-        return self.async_show_menu(step_id="reconfigure", menu_options=["user", "bindings"])
+        return self.async_show_menu(step_id="reconfigure", menu_options=["user", "bindings"],
+                                    description_placeholders=_provisioning_link(self._current))
 
     def _new_inventory_draft(self):
         if self._current is not None:
@@ -217,9 +222,9 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         if self._current is not None:
             self.hass.config_entries.async_update_subentry(self._get_entry(), self._current,
                 data=record.data, title=record.title, unique_id=record.unique_id)
-            return self.async_abort(reason="reconfigure_successful")
+            return self.async_abort(reason="reconfigure_successful", description_placeholders=_provisioning_link(record))
         self.hass.config_entries.async_add_subentry(self._get_entry(), record)
-        return self.async_abort(reason="phone_configured")
+        return self.async_abort(reason="phone_configured", description_placeholders=_provisioning_link(record))
 
     def _finish_identity(self):
         if self._current is None:
@@ -838,6 +843,6 @@ class DiscoveredPhoneEditor(PhysicalPhoneSubentryFlowHandler):
         return self._parent.async_abort(**kwargs)
 
     def async_create_entry(self, *, title, data, unique_id=None, **kwargs):
-        self.hass.config_entries.async_add_subentry(self._entry, ConfigSubentry(
-            subentry_type=PHYSICAL_PHONE_SUBENTRY_TYPE, title=title, data=data, unique_id=unique_id))
-        return self._parent.async_abort(reason="phone_configured")
+        record = ConfigSubentry(subentry_type=PHYSICAL_PHONE_SUBENTRY_TYPE, title=title, data=data, unique_id=unique_id)
+        self.hass.config_entries.async_add_subentry(self._entry, record)
+        return self.async_abort(reason="phone_configured", description_placeholders=_provisioning_link(record))

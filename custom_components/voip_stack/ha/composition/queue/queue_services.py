@@ -104,7 +104,7 @@ class QueueServices(QueueTicketLifecycle):
     def audio(self, state: QueueSnapshot) -> AudioStream:
         from ...media.announcement_media import async_audio_stream
         from .prompts import waiting_audio
-        if any(item.event in {"periodic", "position"} for item in state.policy.announcements):
+        if state.policy.use_waiting_tone or state.policy.has_waiting_prompts:
             return waiting_audio(self._hass, state.policy, state.name,
                 lambda: self.snapshot().position, self._session.state_runtime.clock, self.ticket.enqueued)
         return async_audio_stream(self._hass, state.policy.hold_media)

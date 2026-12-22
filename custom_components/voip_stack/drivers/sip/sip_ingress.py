@@ -75,10 +75,13 @@ def classify_trunk_invite[Invite: (SipInitialInvite, SipInvite)](
     """Apply the authoritative trunk source classification."""
 
     if trunks is not None:
+        lines = [value for key, value in invite.request_uri.params if key.casefold() == "line"]
+        if len(lines) > 1 or lines and not lines[0]:
+            raise ValueError("Invalid Contact line on incoming SIP request")
         identity = identify_inbound_trunk(
             trunks, invite.source_host, invite.source_port, invite.signaling_transport,
             flow_trunk_id=invite.trunk_id if invite.received_via_trunk else "",
-            contact_line=str(dict(invite.request_uri.params).get("line") or ""),
+            contact_line=str(lines[0]) if lines else "",
         ) if enabled else ""
         return replace(invite, received_via_trunk=bool(identity), trunk_id=identity)
     trusted = False
@@ -113,7 +116,13 @@ def authorize_initial_invite(
     try:
         classified = classify(invite)
     except ValueError:
+        if invite.received_via_trunk:
+            return SipRequestResult(403, "Invalid trunk source", to_tag=make_tag())
         classified = None
+    if (invite.received_via_trunk and configs.get(invite.trunk_id, {}).get("trunk_local_port")
+            and (local_digest or classified is None or not classified.received_via_trunk)):
+        # A dedicated provider socket cannot become another phone listener.
+        return SipRequestResult(403, "Invalid trunk source", to_tag=make_tag())
     # A bound peer proves its account before source-address or owned-flow
     # trust can admit its presented caller. A shared NAT address is not the
     # peer account, and an explicit local Digest attempt cannot be ignored.

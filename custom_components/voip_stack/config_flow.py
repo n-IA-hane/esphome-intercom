@@ -484,6 +484,14 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                 user_input[k] = (user_input.get(k) or "").strip()
             if user_input["sip_port"] == user_input["rtp_port"]:
                 errors["base"] = "sip_rtp_port_conflict"
+            elif _current_entry is not None and user_input["sip_port"] != defaults["sip_port"]:
+                from .drivers.sip.trunk_identity import LocalSipPortError
+                from .ha.configuration.trunk_config import entry_trunk_configs
+
+                try:
+                    entry_trunk_configs(_current_entry, sip_port=user_input["sip_port"])
+                except LocalSipPortError:
+                    errors["sip_port"] = "trunk_local_port_in_use"
 
             if not errors:
                 self._base_input = dict(user_input)

@@ -14,6 +14,7 @@ from .const import (
     CONF_TRUNK_AUTH_USERNAME,
     CONF_TRUNK_DOMAIN,
     CONF_TRUNK_EXPIRES,
+    CONF_TRUNK_LOCAL_PORT,
     CONF_TRUNK_OUTBOUND_PROXY,
     CONF_TRUNK_PASSWORD,
     CONF_TRUNK_PORT,
@@ -38,6 +39,7 @@ def trunk_client_config(cfg: dict):
         transport=str(cfg[CONF_TRUNK_TRANSPORT]),
         server=str(cfg[CONF_TRUNK_SERVER]),
         port=int(cfg[CONF_TRUNK_PORT]),
+        fixed_sip_port=cfg.get(CONF_TRUNK_LOCAL_PORT, 0),
         domain=str(cfg[CONF_TRUNK_DOMAIN]),
         username=str(cfg[CONF_TRUNK_USERNAME]),
         auth_username=str(cfg[CONF_TRUNK_AUTH_USERNAME]),
@@ -68,6 +70,10 @@ def create_trunk_client(hass: HomeAssistant, cfg: dict, *, local_ip: str, trunk_
         config=trunk_client_config(cfg), local_ip=local_ip,
         local_sip_port=int(transport_config(hass)["sip_port"]), trunk_id=trunk_id,
     )
+    if client.config.fixed_sip_port and trunk_id:
+        current = sip_trunk(hass, trunk_id)
+        if isinstance(current, SipTrunkClient):
+            client.stage_registration_socket(current)
 
     registered = False
 

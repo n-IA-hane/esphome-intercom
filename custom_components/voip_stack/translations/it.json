@@ -159,7 +159,8 @@
             "name": "Connessione",
             "data": {
               "trunk_transport": "Tipo di connessione",
-              "trunk_port": "Porta del server",
+              "trunk_port": "Porta SIP remota",
+              "trunk_local_port": "Porta SIP locale",
               "trunk_domain": "Dominio SIP",
               "trunk_auth_username": "Utente di autenticazione",
               "trunk_register_expires": "Durata registrazione",
@@ -167,7 +168,8 @@
             },
             "data_description": {
               "trunk_transport": "Mantieni UDP salvo diversa indicazione del provider per TCP o TLS. Il permesso per messaggi di avvio chiamata grandi è nelle impostazioni avanzate.",
-              "trunk_port": "Usa la porta fornita dal provider. Il valore predefinito è 5060.",
+              "trunk_port": "Usa la porta del server indicata dal provider, di solito 5060.",
+              "trunk_local_port": "Lascia 0 per la scelta automatica. Con la registrazione UDP puoi assegnare a ogni trunk una porta diversa su Home Assistant, ad esempio 5070 o 5072.",
               "trunk_domain": "Lascia vuoto per usare l'indirizzo del server; compilalo solo se il provider indica un dominio diverso.",
               "trunk_auth_username": "Lascia vuoto per usare l'utente SIP sopra; compilalo solo se il provider fornisce un nome di accesso distinto.",
               "trunk_register_expires": "Durata richiesta della registrazione in secondi. Usa il valore del provider o mantieni quello predefinito.",
@@ -606,6 +608,9 @@
       "trunk_destination_invalid": "Seleziona una destinazione VoIP Stack esistente.",
       "advanced_policy_invalid": "Correggi i valori delle impostazioni avanzate.",
       "trunk_section_invalid": "Controlla i campi di questa sezione.",
+      "trunk_local_port_invalid": "Inserisci un numero intero da 1 a 65535 oppure 0 per la scelta automatica.",
+      "trunk_local_port_unsupported": "Una porta locale fissa richiede la registrazione UDP senza un account SIP associato alle chiamate in ingresso. Per le altre connessioni imposta 0.",
+      "trunk_local_port_in_use": "Questa porta SIP è già in uso. Scegli una porta libera, diversa da quelle dei telefoni e degli altri trunk.",
       "invalid_external_number": "Inserisci un numero per riga con sole cifre e un eventuale + iniziale.",
       "voicemail_stt_pair": "Scegli sia il motore sia la lingua oppure svuota entrambi i campi.",
       "voicemail_stt_unsupported": "Scegli un motore disponibile che supporti la lingua selezionata e l'audio PCM mono a 16 kHz.",
@@ -629,7 +634,7 @@
       "phone_catalog_unavailable": "Il catalogo verificato dei profili non è disponibile. Riprova più tardi.",
       "phone_language_unsupported": "La lingua richiesta non è supportata. Scegli una lingua alternativa supportata.",
       "single_instance_allowed": "È possibile configurare un solo PBX VoIP Stack.",
-      "phone_configured": "Telefono fisico configurato."
+      "phone_configured": "Telefono fisico configurato.\n\n[Apri il provisioning]({provisioning_panel_url}) per copiare l'URL di questo telefono."
     }
   },
   "config_subentries": {
@@ -991,7 +996,8 @@
               "name": "Connessione",
               "data": {
                 "trunk_transport": "Tipo di connessione",
-                "trunk_port": "Porta del server",
+                "trunk_port": "Porta SIP remota",
+                "trunk_local_port": "Porta SIP locale",
                 "trunk_domain": "Dominio SIP",
                 "trunk_auth_username": "Utente di autenticazione",
                 "trunk_register_expires": "Durata registrazione",
@@ -999,7 +1005,8 @@
               },
               "data_description": {
                 "trunk_transport": "Mantieni UDP salvo diversa indicazione del provider per TCP o TLS. Il permesso per messaggi di avvio chiamata grandi è nelle impostazioni avanzate.",
-                "trunk_port": "Usa la porta fornita dal provider. Il valore predefinito è 5060.",
+                "trunk_port": "Usa la porta del server indicata dal provider, di solito 5060.",
+                "trunk_local_port": "Lascia 0 per la scelta automatica. Con la registrazione UDP puoi assegnare a ogni trunk una porta diversa su Home Assistant, ad esempio 5070 o 5072.",
                 "trunk_domain": "Lascia vuoto per usare l'indirizzo del server; compilalo solo se il provider indica un dominio diverso.",
                 "trunk_auth_username": "Lascia vuoto per usare l'utente SIP sopra; compilalo solo se il provider fornisce un nome di accesso distinto.",
                 "trunk_register_expires": "Durata richiesta della registrazione in secondi. Usa il valore del provider o mantieni quello predefinito.",
@@ -1104,6 +1111,9 @@
         "advanced_policy_invalid": "Correggi i valori delle impostazioni avanzate.",
         "trunk_destination_invalid": "Seleziona una destinazione VoIP Stack esistente.",
         "trunk_section_invalid": "Controlla i campi di questa sezione.",
+        "trunk_local_port_invalid": "Inserisci un numero intero da 1 a 65535 oppure 0 per la scelta automatica.",
+        "trunk_local_port_unsupported": "Una porta locale fissa richiede la registrazione UDP senza un account SIP associato alle chiamate in ingresso. Per le altre connessioni imposta 0.",
+        "trunk_local_port_in_use": "Questa porta SIP è già in uso. Scegli una porta libera, diversa da quelle dei telefoni e degli altri trunk.",
         "trunk_number_plan_invalid": "Controlla numeri, quantità di cifre e destinazioni locali. Rimuovi i duplicati."
       },
       "abort": {
@@ -1233,6 +1243,7 @@
               "data": {
                 "hold_media": "Audio di attesa",
                 "clear_hold_media": "Rimuovi l'audio di attesa",
+                "waiting_tone": "Riproduci un tono di attesa se non è stata scelta la musica",
                 "announcement_tts": "Fornitore di sintesi vocale",
                 "announcement_language": "Lingua della voce",
                 "announcement_interval": "Intervallo fra gli annunci",
@@ -1241,6 +1252,7 @@
               "data_description": {
                 "hold_media": "Scegli da Media di Home Assistant l'audio da riprodurre a chi è in attesa.",
                 "clear_hold_media": "Rimuovi la selezione audio della coda. Il file multimediale rimane disponibile.",
+                "waiting_tone": "Tra un annuncio e l'altro, chi è in coda sente un breve tono a basso volume ogni 10 secondi. Disattivato per impostazione predefinita.",
                 "announcement_language": "Lascia vuoto per usare la lingua del fornitore.",
                 "announcement_interval": "Ripeti la posizione e il promemoria a questo intervallo.",
                 "announcements": "Scegli un file o un testo da leggere per ogni evento. La posizione facoltativa riserva il messaggio a quel posto in coda."
@@ -1550,6 +1562,7 @@
         },
         "reconfigure": {
           "title": "Telefono SIP fisico",
+          "description": "[Apri il provisioning]({provisioning_panel_url}) per copiare l'URL di questo telefono.",
           "menu_options": {
             "user": "Impostazioni e modello del telefono",
             "bindings": "Linee e proprietà dei tasti"
@@ -1608,8 +1621,8 @@
         "phone_provisioning_disabled": "Il provisioning dei telefoni fisici è disabilitato.",
         "phone_catalog_unavailable": "Il catalogo verificato dei profili non è disponibile. Riprova più tardi.",
         "phone_language_unsupported": "La lingua richiesta non è supportata. Scegli una lingua alternativa supportata.",
-        "reconfigure_successful": "Telefono fisico aggiornato.",
-        "phone_configured": "Telefono fisico configurato."
+        "reconfigure_successful": "Telefono fisico aggiornato.\n\n[Apri il provisioning]({provisioning_panel_url}) per copiare l'URL di questo telefono.",
+        "phone_configured": "Telefono fisico configurato.\n\n[Apri il provisioning]({provisioning_panel_url}) per copiare l'URL di questo telefono."
       }
     },
     "assist_phone": {
@@ -3581,6 +3594,10 @@
         "hold_media": {
           "name": "Audio di attesa",
           "description": "Audio riprodotto durante l'attesa. Ometti per mantenere la selezione attuale."
+        },
+        "waiting_tone": {
+          "name": "Riproduci un tono di attesa se non è stata scelta la musica",
+          "description": "Tra un annuncio e l'altro, chi è in coda sente un breve tono a basso volume ogni 10 secondi. Disattivato per impostazione predefinita."
         },
         "strategy": {
           "name": "Strategia di distribuzione"

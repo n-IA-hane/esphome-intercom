@@ -159,7 +159,8 @@
             "name": "Připojení",
             "data": {
               "trunk_transport": "Typ připojení",
-              "trunk_port": "Port serveru",
+              "trunk_port": "Vzdálený port SIP",
+              "trunk_local_port": "Místní port SIP",
               "trunk_domain": "Doména SIP",
               "trunk_auth_username": "Přihlašovací jméno",
               "trunk_register_expires": "Doba platnosti registrace (REGISTER)",
@@ -167,7 +168,8 @@
             },
             "data_description": {
               "trunk_transport": "Ponechte UDP, pokud poskytovatel neurčí TCP nebo TLS. Povolení velkých zpráv pro zahájení hovoru je v pokročilém nastavení.",
-              "trunk_port": "Použijte port od poskytovatele. Výchozí hodnota je 5060.",
+              "trunk_port": "Použijte port serveru uvedený poskytovatelem, obvykle 5060.",
+              "trunk_local_port": "Ponechte 0 pro automatickou volbu. Při registraci přes UDP může každý trunk používat v Home Assistantu vlastní port, například 5070 nebo 5072.",
               "trunk_domain": "Prázdné pole použije adresu serveru; vyplňte pouze jinou doménu určenou poskytovatelem.",
               "trunk_auth_username": "Prázdné pole použije jméno SIP výše; vyplňte pouze samostatné přihlašovací jméno od poskytovatele.",
               "trunk_register_expires": "Požadovaná platnost registrace v sekundách. Použijte hodnotu poskytovatele nebo ponechte výchozí.",
@@ -606,6 +608,9 @@
       "trunk_destination_invalid": "Select a current VoIP Stack destination.",
       "advanced_policy_invalid": "Correct the advanced policy values.",
       "trunk_section_invalid": "Zkontrolujte pole v této části.",
+      "trunk_local_port_invalid": "Zadejte celé číslo od 1 do 65535 nebo 0 pro automatickou volbu.",
+      "trunk_local_port_unsupported": "Pevný místní port vyžaduje registraci přes UDP bez přiřazeného účtu SIP pro příchozí hovory. Pro ostatní připojení zadejte 0.",
+      "trunk_local_port_in_use": "Tento port SIP se již používá. Zvolte volný port, který nepoužívají telefony ani jiné trunky.",
       "invalid_external_number": "Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku.",
       "voicemail_stt_pair": "Vyberte službu i jazyk nebo obě pole vymažte.",
       "voicemail_stt_unsupported": "Vyberte dostupnou službu, která podporuje vybraný jazyk a monofonní zvuk PCM 16 kHz.",
@@ -629,7 +634,7 @@
       "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
       "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
       "single_instance_allowed": "Only one VoIP Stack PBX can be configured.",
-      "phone_configured": "Physical phone configured."
+      "phone_configured": "Fyzický telefon byl nastaven.\n\n[Otevřete nastavení telefonu]({provisioning_panel_url}) a zkopírujte adresu URL pro tento telefon."
     }
   },
   "config_subentries": {
@@ -991,7 +996,8 @@
               "name": "Připojení",
               "data": {
                 "trunk_transport": "Typ připojení",
-                "trunk_port": "Port serveru",
+                "trunk_port": "Vzdálený port SIP",
+                "trunk_local_port": "Místní port SIP",
                 "trunk_domain": "Doména SIP",
                 "trunk_auth_username": "Přihlašovací jméno",
                 "trunk_register_expires": "Doba platnosti registrace (REGISTER)",
@@ -999,7 +1005,8 @@
               },
               "data_description": {
                 "trunk_transport": "Ponechte UDP, pokud poskytovatel neurčí TCP nebo TLS. Povolení velkých zpráv pro zahájení hovoru je v pokročilém nastavení.",
-                "trunk_port": "Použijte port od poskytovatele. Výchozí hodnota je 5060.",
+                "trunk_port": "Použijte port serveru uvedený poskytovatelem, obvykle 5060.",
+                "trunk_local_port": "Ponechte 0 pro automatickou volbu. Při registraci přes UDP může každý trunk používat v Home Assistantu vlastní port, například 5070 nebo 5072.",
                 "trunk_domain": "Prázdné pole použije adresu serveru; vyplňte pouze jinou doménu určenou poskytovatelem.",
                 "trunk_auth_username": "Prázdné pole použije jméno SIP výše; vyplňte pouze samostatné přihlašovací jméno od poskytovatele.",
                 "trunk_register_expires": "Požadovaná platnost registrace v sekundách. Použijte hodnotu poskytovatele nebo ponechte výchozí.",
@@ -1104,6 +1111,9 @@
         "advanced_policy_invalid": "Correct the advanced policy values.",
         "trunk_destination_invalid": "Select a current VoIP Stack destination.",
         "trunk_section_invalid": "Zkontrolujte pole v této části.",
+        "trunk_local_port_invalid": "Zadejte celé číslo od 1 do 65535 nebo 0 pro automatickou volbu.",
+        "trunk_local_port_unsupported": "Pevný místní port vyžaduje registraci přes UDP bez přiřazeného účtu SIP pro příchozí hovory. Pro ostatní připojení zadejte 0.",
+        "trunk_local_port_in_use": "Tento port SIP se již používá. Zvolte volný port, který nepoužívají telefony ani jiné trunky.",
         "trunk_number_plan_invalid": "Zkontrolujte čísla, délku a místní cíle. Odstraňte duplicity."
       },
       "abort": {
@@ -1233,6 +1243,7 @@
               "data": {
                 "hold_media": "Zvuk při čekání",
                 "clear_hold_media": "Odebrat zvuk při čekání",
+                "waiting_tone": "Přehrát čekací tón, pokud není vybrána hudba",
                 "announcement_tts": "Poskytovatel syntézy řeči",
                 "announcement_language": "Jazyk řeči",
                 "announcement_interval": "Interval hlášení",
@@ -1241,6 +1252,7 @@
               "data_description": {
                 "hold_media": "Vyberte v médiích Home Assistant zvuk přehrávaný čekajícím volajícím.",
                 "clear_hold_media": "Zruší výběr zvuku fronty. Soubor média zůstane dostupný.",
+                "waiting_tone": "Mezi hlášeními zazní každých 10 sekund krátký tichý tón. Ve výchozím nastavení je vypnutý.",
                 "announcement_language": "Prázdná hodnota použije jazyk poskytovatele.",
                 "announcement_interval": "V tomto intervalu opakovat pozici a připomenutí.",
                 "announcements": "Pro každou událost zvolte nahrávku nebo text. Volitelná pozice omezí zprávu na dané místo ve frontě."
@@ -1550,6 +1562,7 @@
         },
         "reconfigure": {
           "title": "Fyzický SIP telefon",
+          "description": "[Otevřete nastavení telefonu]({provisioning_panel_url}) a zkopírujte adresu URL pro tento telefon.",
           "menu_options": {
             "user": "Nastavení a model telefonu",
             "bindings": "Lines and key properties"
@@ -1608,8 +1621,8 @@
         "phone_provisioning_disabled": "Physical phone provisioning is disabled.",
         "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
         "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
-        "reconfigure_successful": "Physical phone updated.",
-        "phone_configured": "Physical phone configured."
+        "reconfigure_successful": "Nastavení fyzického telefonu bylo aktualizováno.\n\n[Otevřete nastavení telefonu]({provisioning_panel_url}) a zkopírujte adresu URL pro tento telefon.",
+        "phone_configured": "Fyzický telefon byl nastaven.\n\n[Otevřete nastavení telefonu]({provisioning_panel_url}) a zkopírujte adresu URL pro tento telefon."
       }
     },
     "assist_phone": {
@@ -3581,6 +3594,10 @@
         "hold_media": {
           "name": "Zvuk při čekání",
           "description": "Zvuk přehrávaný čekajícím volajícím. Vynechte pro zachování aktuálního výběru."
+        },
+        "waiting_tone": {
+          "name": "Přehrát čekací tón, pokud není vybrána hudba",
+          "description": "Mezi hlášeními zazní každých 10 sekund krátký tichý tón. Ve výchozím nastavení je vypnutý."
         },
         "strategy": {
           "name": "Způsob rozdělování hovorů"

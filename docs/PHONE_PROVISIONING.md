@@ -333,8 +333,11 @@ address, including any filename shown by Home Assistant.
 
 If multicast does not reach HA, use the handset's supported provisioning
 option on the existing DHCP server. Limit a device-specific URL to the
-corresponding phone. HA does not change the router. For manual setup, open the
-physical device in HA, select **Visit** (the configuration link), then
+corresponding phone. HA does not change the router.
+
+After adding a phone, choose **Open provisioning** in the confirmation.
+For an existing phone, reopen its configuration and choose the same link,
+or select **Visit** on its HA device page. On the admin page, select
 **Copy provisioning URL**. Paste it directly into the phone's provisioning
 server field. For Snom 360 the link already includes the XML filename.
 When the model needs a different URL for DHCP, the same page also shows that

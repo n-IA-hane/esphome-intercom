@@ -1,5 +1,16 @@
 # VoIP Stack 2027.1.0-dev
 
+## Hear what is happening before someone answers
+
+When your call reaches a ringing phone, you hear ringback. If the provider
+plays a message, the local tone stops so you can hear it. Busy and service
+unavailable have separate short signals. A call being forwarded or queued
+no longer makes the destination appear to ring.
+
+The card and Dashboard use the country configured in Home Assistant.
+[Choose a tone plan](USER_GUIDE.md#what-you-hear-when-you-call) for ESP phones
+when rebuilding the firmware. Your incoming ringtone stays the same.
+
 ## Find a customer without filling the screen
 
 Import your address book in **Contacts**. Leave **List the new contacts in everyone's phonebook** on to look people up on your phones. Turn it off for a list
@@ -84,6 +95,18 @@ If the call goes to Support, it can show **Support - Alex** instead. Choose
 a sound for each team or a special ringtone for one caller. Follow the
 [illustrated ringtone guide](DISTINCTIVE_RINGING.md) to set this up.
 
+## Two lines from the same provider
+
+When both lines use the same server and port, the provider may send
+calls without a line identifier. For two registered UDP trunks, open
+**Connection** on each. Keep the provider's **Remote SIP port**. Enter a
+different **Local SIP port** on each line, for example 5070 and 5072.
+
+<img src="images/trunk-local-sip-port.png" width="410" alt="The provider uses 5060. The Sales line receives calls on local port 5072.">
+
+Leave the local port at **0** for automatic setup. [Test both lines](SIP_TRUNK.md#register-two-udp-lines-with-the-same-server)
+to check that the provider and router deliver each call to the right port.
+
 ## One rule for a hundred incoming numbers
 
 Suppose your provider sends numbers from `00990000` to `00990099`.
@@ -132,15 +155,22 @@ after the configured **Wait without operators** interval.
 
 - To leave a message immediately, dial `*603000`. To listen from another
   extension, dial `*98` and enter the mailbox extension and PIN.
-- To receive the recording by email, configure an SMTP recipient in Home
-  Assistant and select it under **Email voicemail to** on the account.
-  Enable **Transcribe new messages** to include the saved text. If speech
-  recognition fails, the email can still carry the audio.
 - Add a backup team after a delay, announce the caller's position, or
   offer a key to leave the queue. Operators can hear a confirmation when
   they sign in, sign out, pause or resume.
 
 [Configure queues](GROUPS_AND_QUEUES.md) · [Set up a department mailbox](VOICEMAIL.md)
+
+## Send the message to a team inbox
+
+Configure SMTP in Home Assistant once. In **Contacts**, open **Contact details**
+for **SalesMail**, enter the team's email address and check **Send to** for
+that address. Turn on **Transcribe new messages** to include text. Save.
+The email still carries the recording if speech recognition fails.
+
+<img src="images/contacts-voicemail-email.png" width="390" alt="SalesMail sends a recording and transcript to the Sales inbox">
+
+[How to change or remove a recipient](VOICEMAIL.md#receive-voicemail-by-email)
 
 ## A receptionist and a second assistant for you
 
@@ -159,7 +189,12 @@ The internal assistant can keep the tools you assigned to it in Home
 Assistant. Follow the [two-assistant setup](ASSIST_INTENTS.md) to test
 both roles and their permissions.
 
-## Additional desk phone profiles
+## Set up a desk phone
+
+Open the physical phone's settings and select **Open provisioning**,
+then **Copy provisioning URL**. When upgrading from an older path,
+replace the saved URL on the handset or DHCP server once. If it already
+uses `/api/voip/`, keep it.
 
 A separate integration can now add models to the existing provisioning
 editor. The built-in catalog remains available. A profile describes what
@@ -167,3 +202,14 @@ to send to a phone. Check that the exact model and firmware apply it before
 setting up the rest of the desks.
 
 [Phone provisioning](PHONE_PROVISIONING.md)
+
+
+## Fixes
+
+- The incoming number preview distinguishes an offline phone from an
+  extension that nobody has created.
+- Editing a SIP account with voicemail off no longer reports a conflict
+  when another phone connects. Changes to the recipient are still protected.
+- Compatible audio formats can cross the PBX in different packet sizes
+  without decoding and encoding the speech again. For example, two 30 ms
+  G.723.1 frames now reach a phone that requested 60 ms in a single packet.

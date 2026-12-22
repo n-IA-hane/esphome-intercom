@@ -110,13 +110,13 @@ destination**. These common fields remain visible. Other settings start closed:
 
 | Section | Settings |
 | --- | --- |
-| Connection | UDP/TCP, or TLS for registered trunks; server port, domain, authentication username, registration duration and outbound proxy. |
+| Connection | UDP/TCP, or TLS for registered trunks, remote SIP port, local SIP port for UDP registration, domain, authentication username, registration duration and outbound proxy. |
 | Incoming calls | Called-number rules, trusted incoming addresses, an incoming SIP account binding and the automation routing override. |
 | Caller identity | Keep the caller's identity or use the trunk's outgoing number and name. |
 | Media | Network address handling and permitted audio/video formats. |
 | Advanced | Connection checks and known path-size constraints. |
 
-UDP and port 5060 are the starting defaults. Leave domain and authentication
+UDP and remote port 5060 are the starting defaults. Leave domain and authentication
 username empty to use the provider server and SIP username. Change them only
 when the provider requires it. When editing a saved trunk, the password field
 starts blank: leave it blank to keep the existing password, including any
@@ -151,6 +151,39 @@ by NAT, the trunk sends periodic SIP OPTIONS on the registered socket. This
 maintains the signaling mapping between REGISTER refreshes without changing
 the registration status or creating phone calls. Home Assistant shutdown also
 closes the owned registrations before releasing their transports.
+
+### Register two UDP lines with the same server
+
+If a provider removes the `line` parameter from its incoming requests, give
+each registration a separate UDP port on Home Assistant. Open **Connection**
+on each trunk. Keep **Remote SIP port** at the value supplied by the provider
+and change **Local SIP port** on each line. For example, both lines can use
+the same registrar while phones keep calling Home Assistant on port 5060.
+
+| Line | Provider server | Remote SIP port | Local SIP port |
+| --- | --- | --- | --- |
+| Accounts | 192.0.2.10 | 5060 | 5070 |
+| Sales | 192.0.2.10 | 5060 | 5072 |
+
+<img src="images/trunk-local-sip-port.png" alt="Sales trunk using remote SIP port 5060 and local SIP port 5072" width="410">
+
+Home Assistant registers from each selected port and advertises it in the
+SIP Contact. An incoming call on that socket must come from the expected
+peer. The socket identifies the line even when the provider omits `line`.
+The PBX then applies that line's [called-number rules](INBOUND_NUMBERS.md).
+The `To` header cannot select a trunk. An ambiguous call to the shared phone
+port is rejected.
+
+Leave **Local SIP port** at **0** for automatic assignment and the existing
+shared listener Contact. A fixed port must be free, between 1 and 65535,
+and distinct from the phone listener and other enabled trunks. A disabled
+line retains its setting and releases the port. Use automatic assignment
+for TCP, TLS or a trunk bound to an incoming SIP account. Static trunks
+continue to use the shared listener.
+
+Behind NAT, verify that each provider request reaches the corresponding
+local port. A router may rewrite the public port or expire an idle mapping.
+Setting a local port does not configure your router or change RTP ports.
 
 ### Choose codecs for each trunk
 

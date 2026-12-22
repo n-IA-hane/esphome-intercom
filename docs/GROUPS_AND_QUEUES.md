@@ -110,10 +110,13 @@ inherited values use the PBX setting. See [ringing policy](RINGING_POLICY.md).
 
 ## Decide when callers can enter and stay
 
-Open the queue editor. Under **Queue limits**, choose **Allow callers to join**
-and **Keep callers waiting** independently. A receptionist can finish a
-conversation while the next caller waits, yet callers can go straight to
-voicemail when the last receptionist signs out.
+Open the queue editor and expand **Queue limits**. For a sales desk, set
+**Allow callers to join** to **Always** and **Keep callers waiting** to
+**At least one online, unpaused operator**. If the last operator is on
+another call, callers keep their place. If that operator signs out, the
+**Wait without operators** timer starts.
+
+<img src="images/queue-join-stay.png" width="390" alt="Queue limits with Always selected for entry and at least one online, unpaused operator required for callers to keep waiting">
 
 | Condition | Who counts |
 | --- | --- |
@@ -137,6 +140,13 @@ only the waiting condition applies. **Wait without operators** (`no_agent_wait`)
 starts when that condition fails and resets when it recovers. It also applies
 while an offer is ringing. Zero makes the corresponding decision immediate.
 
+To let callers leave a message when that timer expires, enable the
+[SalesMail mailbox](VOICEMAIL.md) and choose `voicemail.SalesMail` under
+**Fallback destinations > Fallback without operators**. Leave this field
+empty to use the **Common fallback** instead.
+
+<img src="images/queue-fallback.png" width="390" alt="Fallback without operators sends the caller directly to the SalesMail mailbox">
+
 ### Add a backup team
 
 Choose **Level** beside an operator in **Members in order**. The first level is 1.
@@ -149,6 +159,11 @@ at zero and skipping disabled, the existing strategy uses all members.
 The FIFO and reservations across queues still apply.
 
 ### Let callers hear their position or leave a message
+
+Under **Hold audio**, enable **Play a waiting tone when no music is selected**
+for a short, quiet cue every 10 seconds. It pauses for announcements and
+stops when someone answers. A selected recording takes priority. The option
+defaults to off and is also available as `waiting_tone` in `voip_stack.configure_queue`.
 
 Under **Hold audio**, add a row in **Caller messages and operator confirmations**.
 Choose an audio file or enter a message and select the text-to-speech provider.

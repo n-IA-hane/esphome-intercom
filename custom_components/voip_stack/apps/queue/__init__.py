@@ -92,8 +92,7 @@ class Queue:
     def start_music(self) -> None:
         """Start at most one owned hold-content producer."""
         state = self.services.snapshot()
-        if not state.policy.hold_media and not any(
-                item.event in {"position", "periodic"} for item in state.policy.announcements):
+        if not (state.policy.hold_media or state.policy.use_waiting_tone or state.policy.has_waiting_prompts):
             return
         self.call.start_hold_music(state.queue_id, lambda _queue: self.services.audio(state),
             on_error=self.services.audio_unavailable, name="queue-hold-media")

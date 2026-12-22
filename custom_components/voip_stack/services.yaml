@@ -492,6 +492,11 @@ configure_queue:
               accept:
               - audio/*
           description: Audio played while callers wait. Omit to keep the current selection.
+        waiting_tone:
+          name: Play a waiting tone when no music is selected
+          description: A short, quiet tone repeats every 10 seconds between announcements. Off by default.
+          selector:
+            boolean:
 announce:
   name: Announce
   description: Deliver one TTS message or audio file to phones or paging groups. Busy phones are skipped.
