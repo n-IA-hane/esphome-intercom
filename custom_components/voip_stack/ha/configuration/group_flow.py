@@ -22,6 +22,7 @@ from .queue_config import prompt_rows, stored_prompts
 from ...apps.queue.policy import QUEUE_CRITERIA, QUEUE_DURATION_LIMITS, QUEUE_EXCLUSIONS, QUEUE_PROMPTS
 
 GROUP_FORM_SECTIONS = {
+    "presentation": {"caller_label", "caller_label_position", "ringtone_id"},
     "settings": {"extension", "keep_empty"},
     "ringing": {"strategy", "inherit_ringing_timeout", "overall_timeout", "ring_timeout", "step_timeout",
                 "retry_delay", "no_agent_wait", "wrap_up", "auto_pause_after", "escalate_after", "skip_empty_levels"},
@@ -42,7 +43,7 @@ def destination_options(hass, entry):
         if endpoint.username:
             options.setdefault(endpoint.username, endpoint.name)
     for row in directory.snapshot() if directory is not None else ():
-        if not row.enabled:
+        if not row.enabled or not row.metadata.get("quick_dial", True) or not row.metadata.get("directory_shared", True):
             continue
         endpoint = runtime.endpoints.get(row.reference.endpoint_id)
         if endpoint is not None:
@@ -51,6 +52,9 @@ def destination_options(hass, entry):
             value = row.extension or row.number or row.sip_uri or row.name
         if value:
             options.setdefault(value, row.display_name)
+    from ..contacts.projection import pinned_file_numbers
+    for value, label in pinned_file_numbers(directory):
+        options.setdefault(value, label)
     return [{"value": value, "label": label} for value, label in options.items()]
 
 
@@ -206,6 +210,11 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
         }
         timeout_key = "ring_timeout" if self._kind == "queue" else "overall_timeout"
         if self._kind != "conference":
+            from .ringtones import ringtone_fields
+            fields.update(await ringtone_fields(self.hass, entry, values.get("ringtone_id", ""), self.context.get("language")))
+            fields[vol.Optional("caller_label", default=values.get("caller_label", ""))] = TextSelector()
+            fields[vol.Optional("caller_label_position", default=values.get("caller_label_position", "before"))] = SelectSelector({
+                "options": ["before", "after"], "translation_key": "caller_label_position", "mode": "dropdown"})
             fields[vol.Required("inherit_ringing_timeout", default=values.get("inherit_ringing_timeout", values.get(timeout_key) is None))] = BooleanSelector()
             fields[visible_required(timeout_key,
                     default=values.get(timeout_key) if values.get(timeout_key) is not None else entry.data.get("default_ringing_timeout", 0),

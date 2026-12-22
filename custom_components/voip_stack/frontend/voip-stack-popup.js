@@ -366,7 +366,8 @@ export class VoipStackPopup extends HTMLElement {
     try { prefs = phonePreferences(localStorage, state.device_id, state.endpoint_id); } catch (_) {}
     // Popup opt-in rings by default unless the account has an explicit preference.
     engine.setRingtoneRequest("voip-stack-global-popup", incoming && state.answer_mode !== "auto",
-      prefs?.ringtone ?? true, prefs?.source || "");
+      prefs?.ringtone ?? true, state.ringtone_source || prefs?.source || "",
+      state.ringtone_source ? JSON.stringify([state.endpoint_id, state.call_id, state.generation, state.dial_id]) : undefined);
     return incoming;
   }
   onState(state) {
@@ -415,7 +416,7 @@ export class VoipStackPopup extends HTMLElement {
     const visible = this.minimized && activeCall(this.state);
     this._mini.hidden = !visible;
     const update = () => {
-      this._caller.textContent = terminalPeerLabel(this.state);
+      this._caller.textContent = this.state.incoming_display_name || terminalPeerLabel(this.state);
       const start = Number(this.state?.connected_at || 0);
       this._duration.textContent = start ? formatCallDuration(start) : translate(this._hass, "Incoming call");
     };

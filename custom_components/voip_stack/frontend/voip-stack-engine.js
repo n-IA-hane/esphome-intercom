@@ -1897,10 +1897,10 @@ class VoipStackEngine extends EventTarget {
     return this._phoneCommands.pickup(owner, target, candidate);
   }
 
-  setRingtoneRequest(key, active, enabled, source = "") {
+  setRingtoneRequest(key, active, enabled, source = "", offer) {
     if (!key) return;
     const shouldRing = !!active && !!enabled;
-    if (shouldRing) this._ringtoneRequests.set(key, source);
+    if (shouldRing) this._ringtoneRequests.set(key, {source, offer});
     else this._ringtoneRequests.delete(key);
     this._syncRingtone();
   }
@@ -1921,9 +1921,9 @@ class VoipStackEngine extends EventTarget {
     const first = this._ringtoneRequests.values().next();
     if (first.done) {
       this._stopRingtone();
-    } else if (this._ringtoneRun?.source !== first.value) {
+    } else if (this._ringtoneRun?.source !== first.value.source || this._ringtoneRun?.offer !== first.value.offer) {
       this._stopRingtone();
-      this._startRingtone(first.value);
+      this._startRingtone(first.value.source, first.value.offer);
     }
   }
 
@@ -1935,12 +1935,12 @@ class VoipStackEngine extends EventTarget {
     return this._ringtoneContext;
   }
 
-  _startRingtone(source = "") {
+  _startRingtone(source = "", offer) {
     if (this._ringtoneRun) return;
     const ctx = this._ensureRingtoneContext();
     if (!ctx) return;
     ctx.resume().catch((err) => console.warn("voip-stack-engine: ringtone resume failed", err));
-    const run = this._ringtoneRun = {source};
+    const run = this._ringtoneRun = {source, offer};
     const tick = (audio = null) => {
       if (this._ringtoneRun !== run || !this._ringtoneRequests.size) return;
       const playback = playVoipRingtone(ctx, audio);

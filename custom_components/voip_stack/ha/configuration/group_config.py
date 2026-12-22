@@ -83,7 +83,18 @@ def normalize_group_data(data, *, identity="", legacy_policy=False):
     fallback = str(data.get("fallback") or "").strip()
     if len(fallback.encode()) > 2048 or any(ord(char) < 32 or ord(char) == 127 for char in fallback):
         raise ValueError("Group fallback exceeds the supported limits")
-    return {"group_id": identity or str(data.get("group_id") or uuid4().hex),
+    presentation = {}
+    if kind in {"queue", "ring"}:
+        label = data.get("caller_label", "")
+        position = data.get("caller_label_position", "before")
+        if (not isinstance(label, str) or not label.isprintable() or len(label.encode()) > 64
+                or position not in ("before", "after")):
+            raise ValueError("Invalid group caller label")
+        if label.strip():
+            presentation.update(caller_label=label.strip(), caller_label_position=position)
+        if data.get("ringtone_id"):
+            presentation["ringtone_id"] = str(data["ringtone_id"])
+    return {**presentation, "group_id": identity or str(data.get("group_id") or uuid4().hex),
             "kind": kind, "name": name, "extension": extension,
             "origin": "auto" if data.get("origin") == "auto" else "manual",
             "enabled": enabled, "policy": policy, "members": members,

@@ -53,7 +53,7 @@ from ...pbx.plan.inbound_numbers import BLOCKS, EXACT, UNASSIGNED
 TRUNK_FORM_SECTIONS = {
     "connection": {CONF_TRUNK_TRANSPORT, CONF_TRUNK_PORT, CONF_TRUNK_DOMAIN,
                    CONF_TRUNK_AUTH_USERNAME, CONF_TRUNK_EXPIRES, CONF_TRUNK_OUTBOUND_PROXY},
-    "incoming": {BLOCKS, EXACT, UNASSIGNED, "preview_dids", "trunk_did_source", "trunk_did_header", "trunk_did_fixed",
+    "incoming": {"ringtone_id", BLOCKS, EXACT, UNASSIGNED, "preview_dids", "trunk_did_source", "trunk_did_header", "trunk_did_fixed",
                  "trunk_did_fallbacks", "trunk_did_prefix_rules", "trunk_inbound_account",
                  CONF_TRUNK_ALLOWED_IPS, CONF_AUTOMATION_ROUTING_ENABLED},
     "identity": {"trunk_caller_id_policy", "trunk_caller_id", "trunk_caller_name"},
@@ -80,6 +80,9 @@ def _trunk_target_choices(hass, entry, existing):
     if runtime is not None:
         names.update(endpoint.name for endpoint in runtime.endpoints.endpoints)
     for item in _entry_route_mappings(entry, entry.data if entry is not None else existing):
+        flags = item.get("metadata") or {}
+        if not flags.get("quick_dial", True) or not flags.get("directory_shared", True):
+            continue
         name = str(item.get("name") or item.get("id") or "").strip()
         if name:
             names.add(name)
@@ -118,6 +121,7 @@ def _disabled_trunk_data(data: dict, existing: Mapping[str, Any]) -> dict:
             **normalized_did_config(existing),
             **number_plan(existing),
             **normalized_outbound_identity_config(existing),
+            **({"ringtone_id": existing["ringtone_id"]} if existing.get("ringtone_id") else {}),
             "trunk_inbound_account": existing.get("trunk_inbound_account", ""),
             "trunk_outbound_media_address": existing.get("trunk_outbound_media_address", ""),
             "trunk_media_nat": existing.get("trunk_media_nat") or (
@@ -302,6 +306,8 @@ class TrunkFormMixin:
                 TextSelectorConfig(multiple=True)
             )
             schema = vol.Schema(fields)
+        from .ringtones import ringtone_fields
+        schema = schema.extend(await ringtone_fields(self.hass, _current_entry, existing.get("ringtone_id", ""), self.context.get("language")))
         schema = schema.extend(trunk_identity_fields(_current_entry, existing))
         errors: dict[str, str] = {}
         if user_input is not None:

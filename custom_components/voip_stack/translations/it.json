@@ -878,7 +878,7 @@
       "step": {
         "user": {
           "title": "Aggiungi destinazione di chiamata",
-          "description": "Scegli un numero o un indirizzo SIP, un’automazione che gestisce le chiamate o un lettore multimediale per gli annunci in diretta.",
+          "description": "Scegli un numero o un indirizzo SIP, un'automazione che gestisce le chiamate o un lettore multimediale per gli annunci in diretta.",
           "data": {
             "type": "Tipo di destinazione"
           }
@@ -1243,7 +1243,7 @@
               "name": "Nome del chiamante e suoneria",
               "data": {
                 "caller_label": "Etichetta del chiamante",
-                "caller_label_position": "Posizione dell’etichetta",
+                "caller_label_position": "Posizione dell'etichetta",
                 "ringtone_id": "Suoneria"
               },
               "data_description": {

@@ -110,6 +110,7 @@ def normalized_trunk_config(data) -> dict:
         **normalized_did_config(data),
         **number_plan(data),
         **normalized_outbound_identity_config(data),
+        **({"ringtone_id": str(data["ringtone_id"])} if data.get("ringtone_id") else {}),
         "trunk_inbound_account": identity_text(data.get("trunk_inbound_account", ""), "inbound account"),
         CONF_TRUNK_ENABLED: bool(data.get(CONF_TRUNK_ENABLED, False)),
         **codecs,
