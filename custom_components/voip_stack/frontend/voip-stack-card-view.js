@@ -84,6 +84,11 @@ function mailboxToolbar(translate, onBack) {
   return { toolbar, back };
 }
 
+function mailboxCaller(message, translate) {
+  const name = message.caller_name || message.caller || message.caller_number || translate("Unknown");
+  return message.caller_number && message.caller_number !== name ? name + " · " + message.caller_number : name;
+}
+
 export function buildMailboxList(messages, language, translate, { busy, onBack, onOpen, onPlay }) {
   const page = document.createElement("section");
   page.className = "mailbox-reader mailbox-list";
@@ -98,7 +103,7 @@ export function buildMailboxList(messages, language, translate, { busy, onBack, 
   for (const message of messages) {
     const row = document.createElement("div");
     row.className = "mailbox-item";
-    const caller = message.caller || translate("Unknown");
+    const caller = mailboxCaller(message, translate);
     const date = new Date(message.created_at * 1000);
     const valid = Number.isFinite(date.getTime());
     const label = valid ? `${caller}, ${date.toLocaleString(language)}` : caller;
@@ -154,7 +159,7 @@ export function buildMailboxReader(message, language, translate, onBack, onDelet
   const sender = document.createElement("h3");
   sender.id = "voip-message-caller";
   sender.dir = "auto";
-  sender.textContent = message.caller || translate("Unknown");
+  sender.textContent = mailboxCaller(message, translate);
   const time = document.createElement("time");
   const date = new Date(message.created_at * 1000);
   if (Number.isFinite(date.getTime())) {

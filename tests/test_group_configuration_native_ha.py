@@ -33,6 +33,27 @@ def prepare_flows(lab):
     prepare_frontend_dependency(lab.hass)
 
 
+async def test_queue_editor_offers_department_mailbox_separately_from_its_phone(phone_lab):
+    lab = phone_lab
+    prepare_flows(lab)
+    add_account(lab, "receipts", extension="3000", voicemail={"enabled": True, "max_seconds": 180})
+    add_account(lab, "sales", extension="3001")
+    flows = lab.hass.config_entries.subentries
+    form = await flows.async_init((lab.entry.entry_id, "group"), context={"source": "user", "language": "it"})
+    form = await flows.async_configure(form["flow_id"], {"kind": "queue"})
+    section = next(field for key, field in form["data_schema"].schema.items() if key.schema == "fallbacks")
+    options = next(field.config["options"] for key, field in section.schema.schema.items()
+                   if key.schema == "fallback_no_agents")
+    choices = {item["value"]: item["label"] for item in options}
+    assert "voicemail.sales" not in choices
+    assert choices["voicemail.receipts"] != choices["receipts"]
+    assert "3000" in choices["voicemail.receipts"]
+    from custom_components.voip_stack.ha.configuration.account_migration_records import rewrite_account_record
+    renamed = rewrite_account_record(
+        {"policy": {"fallback_no_agents": "voicemail.receipts"}}, "group", {"receipts": "billing"})
+    assert renamed["policy"]["fallback_no_agents"] == "voicemail.billing"
+
+
 async def test_group_refresh_reads_native_groups_once_for_all_accounts(phone_lab, monkeypatch):
     from custom_components.voip_stack.ha.configuration import group_records
     from custom_components.voip_stack.ha.configuration.group_config import reconcile_group_records

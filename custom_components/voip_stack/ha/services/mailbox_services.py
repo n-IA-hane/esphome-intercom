@@ -64,6 +64,10 @@ class MailboxServices:
         return accepted
 
     async def received(self, identity: str, entry: ArchiveEntry) -> None:
+        # A repeated completion must not start a second paid recognition or delivery.
+        saved = self.archive.message(entry["id"], identity)
+        if saved.get("email_claimed") or saved.get("transcription"):
+            return
         duration = max(segment["start"] + segment["frames"] / segment["sample_rate"]
             for segment in entry["segments"])
         from ..diagnostics.keypad import keypad_progress
@@ -75,6 +79,7 @@ class MailboxServices:
             **message_audio_reference(self.__hass, self.archive, entry)})
         self.changed(identity)
         settings = mailbox_settings(self.__hass, identity)
+        job = None
         if settings.get("transcription_enabled") and (selection := effective_transcription(self.__hass, settings)):
             entity_id, language = selection
             timeout = resolve_service_timeout(self.__hass, "transcription_timeout", None)
@@ -89,11 +94,14 @@ class MailboxServices:
                     self.__hass.bus.async_fire(EVENT_VOICEMAIL_TRANSCRIBED,
                         {"mailbox_id": identity, "message_id": entry["id"]})
 
-            await self.archive.schedule_transcription(
+            job = await self.archive.schedule_transcription(
                 entry["id"], identity, language=language, timeout=timeout,
                 transcribe=lambda: transcribe_message(
                     self.__hass, self.archive, entry, entity_id, language, timeout),
                 on_committed=completed)
+        if settings.get("email_recipient"):
+            from .mailbox_email import schedule_email
+            schedule_email(self.__hass, self.archive, identity, entry["id"], settings, job)
 
     def changed(self, identity: str) -> None:
         self.__hass.bus.async_fire(EVENT_VOICEMAIL_CHANGED, {"endpoint_id": identity})

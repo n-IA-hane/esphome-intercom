@@ -44,6 +44,29 @@ def settings(form):
     return next(value for key, value in form["data_schema"].schema.items() if key.schema == "settings")
 
 
+async def test_mailbox_email_recipient_is_opt_in_and_survives_entity_rename(mailbox_lab, custom_integrations):
+    from homeassistant.helpers import entity_registry as er
+
+    hass = mailbox_lab.hass
+    registry = er.async_get(hass)
+    recipient = registry.async_get_or_create("notify", "smtp", "sales-inbox", suggested_object_id="sales_mail")
+    other = registry.async_get_or_create("notify", "other", "other-inbox", suggested_object_id="other_mail")
+    form = await account_form(hass)
+    field = next(value for key, value in settings(form).schema.schema.items()
+                 if key.schema == "voicemail_email_recipient")
+    choices = {item["value"] for item in field.config["options"]}
+    assert choices == {"off", recipient.id} and other.id not in choices
+    assert form["data_schema"]({})["voicemail_email_recipient"] == "off"
+    result = await submit(hass, form, settings={"voicemail_enabled": True, "voicemail_email_recipient": recipient.id})
+    assert result["type"] == "abort" and result["reason"] == "reconfigure_successful"
+    registry.async_update_entity(recipient.entity_id, new_entity_id="notify.renamed_sales")
+    assert mailbox_settings(hass, "kitchen")["email_recipient"] == recipient.id
+    form = await account_form(hass)
+    assert form["data_schema"]({})["voicemail_email_recipient"] == recipient.id
+    await submit(hass, form, settings={"voicemail_enabled": True, "voicemail_email_recipient": "off"})
+    assert "email_recipient" not in mailbox_settings(hass, "kitchen")
+
+
 async def submit(hass, form, **changes):
     return await hass.config_entries.subentries.async_configure(form["flow_id"], form["data_schema"](changes))
 

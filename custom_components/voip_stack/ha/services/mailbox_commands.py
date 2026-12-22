@@ -130,5 +130,17 @@ async def async_transcribe_voicemail(call):
 async def async_get_voicemail(call):
     """Return the saved message's existing file without making a copy."""
     archive, message = await selected_message(call)
-    return {**message_audio_reference(call.hass, archive, message),
-            "mailbox_id": message["mailbox_id"], "message_id": message["id"], "caller": message["caller"]}
+    result = {**message_audio_reference(call.hass, archive, message),
+              "mailbox_id": message["mailbox_id"], "message_id": message["id"], "caller": message["caller"]}
+    if call.data.get("include_details"):
+        result.update(caller_name=message.get("caller_name", ""), caller_number=message.get("caller_number", ""),
+                      caller_origin=message.get("caller_origin", ""), created_at=message["created_at"],
+                      duration=max(part["start"] + part["frames"] / part["sample_rate"]
+                                   for part in message["segments"]))
+    if call.data.get("include_transcription"):
+        transcript = message.get("transcription") or {}
+        status = transcript.get("status", "unavailable")
+        result.update(transcription_status=status,
+                      text=transcript.get("text", "") if status == "complete" else "",
+                      language=transcript.get("language", ""))
+    return result

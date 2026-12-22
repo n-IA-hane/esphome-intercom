@@ -154,6 +154,97 @@ async def test_received_voicemail_automatically_transcribed_only_when_enabled(ma
     assert archive.counts("kitchen") == (1, 0)
 
 
+@pytest.mark.parametrize("speech", ["disabled", "success", "failure"])
+async def test_one_smtp_delivery_uses_existing_audio_and_saved_transcript(mailbox_lab, speech_entity, speech):
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.ha.services.mailbox_services import MailboxServices
+    from custom_components.voip_stack.ha.configuration.account_records import phone_subentry_by_endpoint_id
+
+    lab = mailbox_lab
+    hass = lab.hass
+    smtp = er.async_get(hass).async_get_or_create("notify", "smtp", "test-inbox", suggested_object_id="test_inbox")
+    entry = config_entry(hass)
+    phone = phone_subentry_by_endpoint_id(entry, "kitchen")
+    speech_entity.fail = speech == "failure"
+    settings = {**phone.data["voicemail"], "email_recipient": smtp.id,
+                "transcription_enabled": speech != "disabled",
+                "stt_entity_id": speech_entity.entity_id, "stt_language": "en"}
+    hass.config_entries.async_update_subentry(entry, phone, data={**phone.data, "voicemail": settings})
+    delivered = []
+
+    async def accept(call):
+        delivered.append(call.data)
+
+    hass.services.async_register("smtp", "send_message", accept)
+    archive = await get_archive(hass)
+    writer = await archive.begin("kitchen", caller="Pat", caller_name="Pat",
+                                 caller_number="+393331234567", caller_origin="trunk")
+    assert writer.offer(bytes(640), AudioFormat(16000, frame_ms=20))
+    message = await writer.finish()
+    provider = MailboxServices(hass, archive, {})
+    await provider.received("kitchen", message)
+    await asyncio.wait_for(archive._deliveries[message["id"]], 5)
+    await provider.received("kitchen", message)
+    selection = {"mailbox": "mailbox-device", "message_id": message["id"]}
+    basic = await hass.services.async_call("voip_stack", "get_voicemail", selection, blocking=True, return_response=True)
+    assert "text" not in basic and "caller_number" not in basic
+    rich = await hass.services.async_call("voip_stack", "get_voicemail", {
+        **selection, "include_transcription": True, "include_details": True,
+    }, blocking=True, return_response=True)
+    assert rich["caller_name"] == "Pat" and rich["caller_number"] == "+393331234567"
+    assert rich["caller_origin"] == "trunk" and rich["duration"] > 0
+    assert rich["transcription_status"] == {"disabled": "unavailable", "success": "complete", "failure": "failed"}[speech]
+    assert rich["text"] == ("A package arrived" if speech == "success" else "")
+    assert len(speech_entity.received) == (0 if speech == "disabled" else 1)
+    mail, = delivered
+    assert mail["entity_id"] == smtp.entity_id and "Pat" in mail["title"]
+    assert "+393331234567" in mail["message"]
+    assert ("A package arrived" in mail["message"]) == (speech == "success")
+    assert mail["attachments"][0]["media_source"]["media_content_id"] == basic["media_source_id"]
+    assert archive.counts("kitchen") == (1, 0)
+    if job := archive._transcriptions.get(message["id"]):
+        await asyncio.wait_for(job, 5)
+    assert len(speech_entity.received) == (0 if speech == "disabled" else 1)
+
+
+async def test_two_department_mailboxes_without_registered_phones_remain_independent(mailbox_lab):
+    from homeassistant.exceptions import ServiceValidationError
+    from custom_components.voip_stack.ha.media.mailbox import resolve_mailbox_route
+    from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction
+    from custom_components.voip_stack.pbx.plan.directory import MailboxMode
+
+    lab = mailbox_lab
+    hass = lab.hass
+    archive = await get_archive(hass)
+    for extension, name in (("3000", "office"), ("3001", "sales")):
+        hass.config_entries.async_add_subentry(config_entry(hass), ConfigSubentry(
+            subentry_type="phone", title=name, unique_id="phone:" + name,
+            data={"name": name, "kind": "sip_account", "username": name,
+                  "extension": extension, "voicemail": {"enabled": True, "max_seconds": 30}},
+        ))
+        lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=name, name=name, username=name,
+            kind=EndpointKind.SIP_ACCOUNT, device_id="device-" + name, extension=extension, availability="offline"))
+        assert not _integration_services(hass).get("registrar").registered_contacts(name)
+        for direct in ("voicemail." + name, "*60" + extension):
+            decision = resolve_mailbox_route(hass, direct, [])
+            assert decision.action == RouteAction.VOICEMAIL
+            assert decision.entry.mailbox.mode == MailboxMode.DEPOSIT
+            assert decision.entry.mailbox.endpoint_id == name
+        assert not lab.runtime.endpoints.get(name).policy.requires_ha_routing
+        writer = await archive.begin(name, caller="Pat", caller_name="Pat", caller_number="+393331234567")
+        assert writer.offer(bytes(640), AudioFormat(16000, frame_ms=20))
+        await writer.finish()
+        assert archive.counts(name) == (1, 0)
+    office, = archive.list("office")
+    assert office["id"] != archive.list("sales")[0]["id"]
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call("voip_stack", "get_voicemail", {
+            "mailbox": "device-sales", "message_id": office["id"], "include_transcription": True,
+        }, blocking=True, return_response=True)
+
+
 async def test_transcription_defaults_only_apply_to_opted_in_mailboxes(mailbox_lab, speech_entity):
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.ha.configuration.mailbox_config import effective_transcription, mailbox_settings

@@ -46,6 +46,8 @@ def _metadata(entry, *, preview=False):
         transcription = {"status": transcription["status"],
                          "text": transcription.get("text", "")[:120]}
     return {"id": entry["id"], "caller": entry["caller"], "created_at": entry["created_at"],
+            **({key: entry[key] for key in ("caller_name", "caller_number", "caller_origin") if entry.get(key)}
+               if preview else {}),
             "read": entry["read"], "partial": entry["status"] == "partial",
             **({"transcription": transcription} if transcription else {}),
             "duration": max((part["start"] + part["frames"] / part["sample_rate"]

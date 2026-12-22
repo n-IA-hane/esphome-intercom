@@ -69,6 +69,10 @@ class ArchiveEntry(TypedDict):
     mailbox_id: str
     kind: str
     caller: NotRequired[str]
+    caller_number: NotRequired[str]
+    caller_name: NotRequired[str]
+    caller_origin: NotRequired[str]
+    email_claimed: NotRequired[bool]
     created_at: NotRequired[float]
     read: bool
     recovered: NotRequired[bool]
@@ -132,6 +136,8 @@ def _validate_entry(data: object, identity: str) -> TypeGuard[ArchiveEntry]:
             or len(data["segments"]) > _MAX_SEGMENTS):
         raise ArchiveError("Invalid recording metadata")
     if (not isinstance(data.get("read"), bool) or not isinstance(data.get("caller", ""), str)
+            or any(not isinstance(data.get(key, ""), str)
+                   for key in ("caller_number", "caller_name", "caller_origin"))
             or not isinstance(data.get("status", ""), str) or not isinstance(data.get("recovered", False), bool)
             or not isinstance(data.get("error", ""), str)):
         raise ArchiveError("Invalid recording state")
@@ -600,6 +606,7 @@ class MediaArchive:
         self._operations: set[asyncio.Task[object]] = set()
         self._close_task: asyncio.Task[None] | None = None
         self._transcriptions: dict[str, asyncio.Task[None]] = {}
+        self._deliveries: dict[str, asyncio.Task[None]] = {}
         self._transcription_slots = asyncio.Semaphore(2)
 
     def _start_operation(self, operation: Callable[[], Awaitable[_T]], *, name: str) -> asyncio.Task[_T]:
@@ -679,6 +686,7 @@ class MediaArchive:
         return True
 
     async def begin(self, mailbox_id: str, *, kind: str = "voicemail", caller: str = "",
+                    caller_number: str = "", caller_name: str = "", caller_origin: str = "",
                     account_name: str = "", audio_format: str = "wav") -> ArchiveWriter:
         if audio_format not in {"wav", "opus"}:
             raise ArchiveError("Unknown voicemail audio format")
@@ -698,6 +706,9 @@ class MediaArchive:
             entry: ArchiveEntry = {"id": identity, "mailbox_id": mailbox_id, "kind": kind,
                      "caller": str(caller)[:255], "created_at": time.time(), "read": False,
                      "recovered": False, "status": "recording", "error": "", "segments": []}
+            if kind == "voicemail" and (caller_number or caller_name or caller_origin):
+                entry.update({"caller_number": caller_number[:255], "caller_name": caller_name[:255],
+                              "caller_origin": caller_origin[:32]})
             if kind == "voicemail" and account_name:
                 entry.update({"account_name": account_name, "audio_format": audio_format})
             try:
@@ -902,6 +913,50 @@ class MediaArchive:
         task.add_done_callback(finished)
         return task
 
+    def schedule_delivery(self, identity: str, mailbox_id: str, *,
+                          after: asyncio.Task[None] | None,
+                          deliver: Callable[[ArchiveEntry], Awaitable[None]]) -> None:
+        """One outbound notification per committed message, independent of call teardown."""
+        if self._close_task or identity in self._deliveries:
+            return
+        entry = self._require(identity, mailbox_id)
+        if entry["kind"] != "voicemail" or entry.get("email_claimed"):
+            return
+        if len(self._deliveries) >= 64:
+            _LOGGER.warning("Voicemail email queue full, recording retained")
+            return
+
+        async def send() -> None:
+            if after is not None:
+                await asyncio.shield(after)
+            async with self._lock:
+                if self._close_task or identity not in self._entries:
+                    return
+                current = deepcopy(self._require(identity, mailbox_id))
+                if current.get("email_claimed"):
+                    return
+                # Persist the claim before handoff. A failed or interrupted SMTP
+                # operation may already have reached the server, so never retry it.
+                current["email_claimed"] = True
+                path = self.root / f"{identity}.json"
+                async def commit() -> None:
+                    await self.run_io(_atomic_json, path, current)
+                    self._entries[identity] = current
+                    self._usage_dirty = True
+                await async_wait_for_cleanup(self._start_operation(commit, name="voip-message-claim"))
+            async with asyncio.timeout(60):
+                await deliver(deepcopy(current))
+
+        task = create_deferred_task(send(), name=f"voip-message-delivery-{identity}")
+        self._deliveries[identity] = task
+
+        def finish(completed: asyncio.Task[None]) -> None:
+            self._deliveries.pop(identity, None)
+            if not completed.cancelled() and completed.exception() is not None:
+                _LOGGER.warning("Voicemail email failed for message %s, recording retained", identity)
+
+        task.add_done_callback(finish)
+
     async def mark_read(self, identity: str, mailbox_id: str, *,
                         on_committed: Callable[[], None] | None = None) -> None:
         """Notify the mailbox after both disk and the in-memory message reflect the read."""
@@ -964,6 +1019,7 @@ class MediaArchive:
         async with self._lock:
             entry = self._require(identity, mailbox_id)
             job = self._transcriptions.get(identity)
+            delivery = self._deliveries.get(identity)
             def remove() -> None:
                 for segment in entry["segments"]:
                     if "/" in segment["file"] and entry.get("transcription", {}).get("status") == "complete":
@@ -977,6 +1033,8 @@ class MediaArchive:
             async def commit() -> None:
                 await self.run_io(remove)
                 self._entries.pop(identity)
+                if delivery is not None:
+                    delivery.cancel()
                 if job is not None:
                     job.cancel()
                 try:
@@ -1005,7 +1063,7 @@ class MediaArchive:
         await async_wait_for_cleanup(self._close_task)
 
     async def _close(self) -> None:
-        jobs = tuple(self._transcriptions.values())
+        jobs = (*self._deliveries.values(), *self._transcriptions.values())
         for job in jobs:
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)

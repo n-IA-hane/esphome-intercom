@@ -72,6 +72,9 @@ class VoicemailDeposit:
     settings: DepositSettings
     recorded_caller: str = ""
     skip_greeting: bool = False
+    caller_number: str = ""
+    caller_name: str = ""
+    caller_origin: str = ""
     writer: ArchiveWriter | None = None
     detach_capture: Callable[[], None] | None = None
     removed: bool = False
@@ -82,6 +85,7 @@ class VoicemailDeposit:
             self.call.require_current()
             writer = await self.services.archive.begin(self.mailbox_id,
                 caller=self.recorded_caller or self.call.facts.caller,
+                caller_number=self.caller_number, caller_name=self.caller_name, caller_origin=self.caller_origin,
                 account_name=self.settings.account_name, audio_format=self.settings.audio_format)
             self.writer = writer
             self.call.require_current()

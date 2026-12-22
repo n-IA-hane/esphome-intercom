@@ -211,6 +211,8 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
                     default=values.get(timeout_key) if values.get(timeout_key) is not None else entry.data.get("default_ringing_timeout", 0),
                     visible={"field": "inherit_ringing_timeout", "value": False})] = NumberSelector({
                         "min": 0, "max": 3600, "step": 0.1, "unit_of_measurement": "s", "mode": "box"})
+        from .mailbox_config import mailbox_options
+        fallbacks = options + await mailbox_options(self.hass, entry, self.context.get("language"))
         if self._kind == "ring":
             fields[vol.Required("strategy", default=values.get("strategy", "parallel"))] = SelectSelector({
                 "options": ["parallel", "sequential"], "translation_key": "ring_strategy"})
@@ -218,7 +220,7 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
                 fields[vol.Required(key, default=values.get(key, default))] = NumberSelector({
                     "min": 0.1, "max": maximum, "step": 0.1, "unit_of_measurement": "s", "mode": "box"})
             fields[vol.Optional("fallback", default=values.get("fallback", ""))] = SelectSelector({
-                "options": options, "custom_value": True, "mode": "dropdown"})
+                "options": fallbacks, "custom_value": True, "mode": "dropdown"})
         elif self._kind == "queue":
             for key, initial in (("join_when", "always"), ("stay_when", "online")):
                 fields[vol.Optional(key, default=values.get(key, initial))] = SelectSelector({
@@ -246,7 +248,7 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
             for key in ("fallback", "fallback_full", "fallback_timeout", "fallback_join_empty", "fallback_no_agents",
                         "fallback_disabled", "fallback_removed", "fallback_key"):
                 fields[vol.Optional(key, default=values.get(key, ""))] = SelectSelector({
-                    "options": options, "custom_value": True, "mode": "dropdown"})
+                    "options": fallbacks, "custom_value": True, "mode": "dropdown"})
             media_default = values["hold_media"] if isinstance(values.get("hold_media"), dict) else (
                 {"media_content_id": values["hold_media"], "media_content_type": "music"} if values.get("hold_media") else vol.UNDEFINED)
             fields[vol.Optional("hold_media", default=media_default)] = MediaSelector({"accept": ["audio/*"]})

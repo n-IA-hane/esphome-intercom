@@ -4,6 +4,54 @@ A mailbox belongs to a phone, not to a dashboard card. SIP phones and browser cl
 call the same voicemail application. The card displays message
 metadata; listening and deleting use the ordinary call and keypad commands.
 
+## Give each department its own inbox
+
+The front desk can send callers to Sales without ringing a phone. Create a
+dedicated **SIP account** named `SalesMail` with extension `3000`. Keep the
+account enabled and leave its phones unassigned. Under **Account options**,
+enable **Voicemail**. Use **Configure voicemail** to select a recorded greeting
+and optionally set a PIN. Repeat for `OfficeMail` on `3001`. Each has its own
+messages, greeting, unread count and delivery settings.
+
+| What the caller needs | Destination |
+| --- | --- |
+| Leave a Sales message immediately | `voicemail.SalesMail` or `*603000` |
+| Leave an Office message immediately | `voicemail.OfficeMail` or `*603001` |
+| Reach the mailbox by dialing just `3000` | On SalesMail set **Incoming calls > Always** to **Voicemail** |
+| Listen from a different registered extension | Dial `*98`, enter the mailbox extension and its PIN |
+
+Use the direct deposit address under **No agents** on a queue. Only callers
+leaving for that reason go there. The queue's members keep their personal
+settings. For a live menu, select **Send call to voicemail** and choose the
+account under **Destination mailbox**. This passes the existing call to the
+recorder. If the menu has already played the greeting, select **Skip the
+mailbox greeting**. The caller still hears the recording tone.
+
+An ordinary address book entry with a short number does not create a SIP
+account. In [Contacts](CONTACT_SOURCES.md), use a linked account when you
+need a mailbox. A department account can also exist without a personal contact.
+
+## Receive voicemail by email
+
+Set up the [Home Assistant SMTP integration](https://www.home-assistant.io/integrations/smtp/)
+with a notification recipient for each team. Reopen the SIP account and select
+**Email voicemail to** under **Account options**. This selector appears once
+an SMTP recipient is configured. Select **No email** to stop delivery without
+deleting messages. Keep the mailbox enabled.
+
+For each new recording, VoIP Stack uses `smtp.send_message` to attach the
+original audio. If **Transcribe new messages** is enabled, it waits for that
+job and includes the saved text. A speech recognition failure still sends the
+audio. The message includes the caller label, original number when available,
+local date, time and duration. Test with your own mailbox before enabling
+delivery of private messages to a shared address.
+
+The recording stays in Home Assistant and remains unread. Delivery is attempted
+once per saved message. If the recipient disappears, the server rejects the
+message or HA restarts during delivery, check the mailbox and the SMTP logs.
+VoIP Stack never sends a second copy automatically. No earlier messages are
+mailed when you enable delivery.
+
 ## Configure the mailbox and menu voice
 
 Voicemail is available without a global enable switch. Create only the phone
@@ -156,6 +204,15 @@ action that uses the saved message. The earlier voicemail-received event still
 marks audio availability, which may precede the transcript. Reading from the
 card requires permission to control the selected phone. A metadata-only reader
 cannot request the transcript through the mailbox API.
+
+Use **Get voicemail message** (`voip_stack.get_voicemail`) with
+`include_transcription: true` to read `transcription_status`, `text` and
+`language`. Only a completed transcript returns text. This performs no STT
+request. Select `include_details: true` for `caller_name`, `caller_number`,
+`caller_origin`, `created_at` and `duration` in seconds. Earlier recordings
+keep their original `caller` label and have empty fields for information that
+was never saved. Both options are off by default and use the same permission
+check as reading the recording.
 
 See [Send a SIP text message](SERVICES.md#send-a-sip-text-message) to
 deliver a transcript automatically after it has been saved.

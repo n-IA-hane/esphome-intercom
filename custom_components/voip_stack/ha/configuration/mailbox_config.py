@@ -23,6 +23,33 @@ INITIAL_MAILBOX_MAX_SECONDS = 180
 MAILBOX_MAX_SECONDS_LIMITS = (0, 3600)
 
 
+def mailbox_destinations(entry, label: str):
+    """Offer live mailbox references even if the account has no registered handset."""
+    from .account_records import phone_subentries, phone_endpoint_id
+    result = {}
+    if entry is not None:
+        for row in phone_subentries(entry):
+            if not row.data.get("enabled", True) or not (row.data.get("voicemail") or {}).get("enabled"):
+                continue
+            identity = phone_endpoint_id(row)
+            name = row.data.get("name") or row.title or identity
+            if extension := row.data.get("extension"):
+                name = f"{name} ({extension})"
+            result[identity] = label.format(name=name)
+    return result
+
+
+async def mailbox_options(hass, entry, language):
+    """Menu entries for callers that must leave a message without ringing the owner."""
+    from homeassistant.helpers.translation import async_get_translations
+    from .const import DOMAIN
+
+    translated = await async_get_translations(hass, language or hass.config.language, "selector", [DOMAIN])
+    label = translated.get(f"component.{DOMAIN}.selector.phone_route.options.mailbox_for", "Voicemail for {name}")
+    return [{"value": "voicemail." + identity, "label": item}
+            for identity, item in mailbox_destinations(entry, label).items()]
+
+
 def mailbox_settings(hass: HomeAssistant, endpoint_id: str) -> dict[str, object]:
     entry = config_entry(hass)
     if entry is None:

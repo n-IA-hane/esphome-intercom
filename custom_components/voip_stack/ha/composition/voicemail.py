@@ -127,12 +127,23 @@ async def start_voicemail_application(hass, session, invite, endpoint, local_ip,
         raise ServiceValidationError("The call changed before voicemail could take control")
     services = MailboxServices(hass, archive, voice, generation=generation, party=recorded_caller)
     if mode == "deposit":
+        from ..runtime.entry import endpoint_directory
+
+        outgoing = previous is not None and previous.outgoing
+        source = endpoint_directory(hass).get(session.participants.source_endpoint_id)
+        caller_number = (str(session.metadata.get("called_number") or "") if outgoing else
+                         str(session.metadata.get("caller_number") or
+                             (source.extension if source else "") or ""))
+        caller_name = recorded_caller if recorded_caller != caller_number else ""
+        if caller_number.casefold() in {"anonymous", "restricted", "withheld", "private"}:
+            caller_name = caller_number = ""
         policy_settings = DepositSettings(settings["max_seconds"],
             resolve_service_timeout(hass, "voicemail_greeting_timeout"),
             str(settings.get("greeting_media") or ""), account_name=label,
             audio_format=str(settings.get("audio_format", "wav")))
         def factory(call):
             return VoicemailDeposit(call, services, identity, policy_settings,
+                caller_number=caller_number, caller_name=caller_name, caller_origin=session.routing_origin.ingress,
                 recorded_caller=recorded_caller, skip_greeting=skip_greeting)
     else:
         policy_settings = MenuSettings(voice["language"], *(

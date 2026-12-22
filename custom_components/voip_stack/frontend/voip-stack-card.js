@@ -2886,6 +2886,7 @@ class VoipStackCard extends HTMLElement {
       if (!current()) return;
       if (action === "read" && result.text && this._mailboxOpen) {
         this._mailboxDetail = {id: message.id, caller: message.caller, created_at: message.created_at,
+          caller_name: message.caller_name, caller_number: message.caller_number,
           transcription: {text: result.text}};
       } else if (action === "delete") {
         // A confirmed deletion must not briefly reappear while the list reloads.
@@ -3784,7 +3785,8 @@ class VoipStackCard extends HTMLElement {
       if (this.shadowRoot?.activeElement === controls.input) continue;
       const target = policy[slot]?.target || "";
       const destination = entries.find((entry) => entry.metadata?.endpoint_id === target);
-      this._populateGroupSuggestions(controls.input, controls.options, names, destination?.name || target);
+      this._populateGroupSuggestions(controls.input, controls.options, names,
+        policy[slot]?.kind === "mobile" ? this._t("Mobile") : destination?.name || target);
     }
     this._renderRingingControls(deviceId, policy, entries);
     this._renderTrunkPreference(self?.metadata?.call_policy ?? null);
@@ -3843,7 +3845,7 @@ class VoipStackCard extends HTMLElement {
     if (saved && this._ringingDraft === saved) {
       const self = entries.find((entry) => entry.metadata?.device_id === deviceId);
       const requested = String(saved.destination || "").trim();
-      const sameTarget = ["none", "hangup"].includes(saved.action) ||
+      const sameTarget = ["none", "hangup", "mobile"].includes(saved.action) ||
         (saved.action === "voicemail" && !requested
           ? target === self?.metadata?.endpoint_id
           : requested === target || [destination?.name, destination?.id, destination?.extension,
@@ -3866,6 +3868,15 @@ class VoipStackCard extends HTMLElement {
     };
     controls.enabled.checked = draft.enabled;
     controls.seconds.value = draft.seconds;
+    const mobileOption = Array.from(controls.action.options || []).find((item) => item.value === "mobile");
+    if (policy.no_answer?.kind === "mobile" && !mobileOption) {
+      const option = document.createElement("option");
+      option.value = "mobile";
+      option.textContent = this._t("Mobile");
+      controls.action.appendChild(option);
+    } else if (policy.no_answer?.kind !== "mobile" && mobileOption) {
+      mobileOption.remove();
+    }
     controls.action.value = draft.action;
     const mailboxOption = Array.from(controls.action.options || []).find((option) => option.value === "voicemail");
     if (mailboxOption) mailboxOption.disabled = !this._phoneMailbox().available;
@@ -3911,11 +3922,12 @@ class VoipStackCard extends HTMLElement {
       }
       data.ringing_timeout = seconds;
     }
-    if (!["none", "hangup", "forward", "voicemail"].includes(draft.action)) {
+    if (!["none", "hangup", "forward", "voicemail", "mobile"].includes(draft.action)) {
       this._showError("Choose a no-answer action.");
       return;
     }
-    data.no_answer_action = draft.action;
+    // Keep an admin-selected mobile reference private while editing the timeout.
+    if (draft.action !== "mobile") data.no_answer_action = draft.action;
     if (["forward", "voicemail"].includes(draft.action)) {
       data.no_answer_to = String(draft.destination || "").trim();
       if (!data.no_answer_to && draft.action === "forward") {
