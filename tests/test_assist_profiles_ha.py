@@ -680,3 +680,76 @@ async def test_simultaneous_dials_share_one_remaining_slot_and_release_it(conver
     assert result == "in_call"
     await next_call.terminate()
     await wait_until(lambda: not lab.calls.sessions)
+
+
+async def test_native_entry_failure_retry_reload_and_late_release_own_exactly_one_api(hass, monkeypatch, tmp_path):
+    """Use Core's entry manager and callbacks with an offline SIP transport."""
+    from unittest.mock import MagicMock
+
+    from custom_components.voip_stack.config_flow import VoipStackConfigFlow
+    from custom_components.voip_stack.ha.composition import integration, physical_phone_runtime
+    from custom_components.voip_stack.ha.device import phone_services
+    from custom_components.voip_stack.ha.runtime.entry import call_runtime_artifacts
+
+    hass.config.config_dir = str(tmp_path)
+    hass.http = MagicMock()
+    hass.config.components.add("voip_stack")
+    hass.data.setdefault("voip_stack", {})
+    entry = MockConfigEntry(domain="voip_stack", data={}, version=VoipStackConfigFlow.VERSION,
+                            minor_version=VoipStackConfigFlow.MINOR_VERSION)
+    entry.add_to_hass(hass)
+    for name in ("_async_setup_shared", "_async_start_sip_trunk", "_initialize_directory"):
+        monkeypatch.setattr(integration, name, AsyncMock())
+    monkeypatch.setattr(phone_services, "async_setup_phone_services", AsyncMock())
+    monkeypatch.setattr(physical_phone_runtime, "async_reconcile_physical_phone_runtime", AsyncMock())
+    monkeypatch.setattr(hass.config_entries, "async_forward_entry_setups", AsyncMock())
+    monkeypatch.setattr(hass.config_entries, "async_unload_platforms", AsyncMock(return_value=True))
+    acquired = []
+
+    def registered():
+        return [api for api in llm.async_get_apis(hass) if api.id == receptionist.API_ID]
+
+    async def start_transport(hass):
+        (api,) = registered()
+        acquired.append((api, entry.runtime_data.assist_api_unsub))
+        if len(acquired) == 1:
+            return False
+        call_runtime_artifacts(hass).activate()
+        return True
+
+    monkeypatch.setattr(integration, "_async_start_sip_endpoint", start_transport)
+    assert not registered()
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.SETUP_ERROR and len(acquired) == 1
+    assert not registered()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    try:
+        for index in (1, 2):
+            assert await hass.config_entries.async_reload(entry.entry_id)
+            await hass.async_block_till_done(wait_background_tasks=True)
+            assert entry.state is ConfigEntryState.LOADED and len(acquired) == index + 1
+            previous, old_release = acquired[index - 1]
+            current, _ = acquired[index]
+            assert current is not previous and isinstance(current, receptionist.TelephoneAPI)
+            old_release()
+            (active,) = registered()
+            assert active is current
+    finally:
+        if entry.state is ConfigEntryState.LOADED:
+            assert await hass.config_entries.async_unload(entry.entry_id)
+            await hass.async_block_till_done(wait_background_tasks=True)
+    assert not registered()
+
+
+async def test_telephone_api_registration_cannot_take_over_an_existing_owner(phone_lab):
+    hass = phone_lab.hass
+    existing = receptionist.TelephoneAPI(hass)
+    release = llm.async_register_api(hass, existing)
+    try:
+        with pytest.raises(HomeAssistantError):
+            receptionist.register_telephone_api(hass, phone_lab.entry)
+        assert phone_lab.runtime.assist_api_unsub is None
+        (active,) = [api for api in llm.async_get_apis(hass) if api.id == receptionist.API_ID]
+        assert active is existing
+    finally:
+        release()

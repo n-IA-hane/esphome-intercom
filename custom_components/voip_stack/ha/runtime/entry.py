@@ -91,6 +91,7 @@ class VoipStackRuntime:
     entry_contacts_signature: tuple[dict[str, Any], ...] | None = None
     entry_assist_signature: tuple = ()
     assist_editor: AssistEditor | None = None
+    assist_api_unsub: Callable[[], None] | None = field(default=None, repr=False)
     entry_group_records: dict[str, dict[str, Any]] = field(default_factory=dict)
     entry_paging_records: dict[str, dict[str, Any]] = field(default_factory=dict)
     entry_membership_signature: tuple | None = None

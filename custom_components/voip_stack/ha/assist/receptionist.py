@@ -12,6 +12,7 @@ import json
 from homeassistant.components import conversation
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_LLM_HASS_API, CONF_PROMPT, MATCH_ALL
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
 
@@ -147,4 +148,17 @@ class TelephoneAPI(llm.API):
 
 
 def register_telephone_api(hass, entry):
-    entry.async_on_unload(llm.async_register_api(hass, TelephoneAPI(hass)))
+    """Release the exact registration on failed setup, runtime stop or entry unload."""
+    runtime = entry.runtime_data
+    unregister = llm.async_register_api(hass, TelephoneAPI(hass))
+
+    @callback
+    def release():
+        # HA unregisters by API ID. A late unload callback from an older
+        # runtime must never remove its successor's registration.
+        if runtime.assist_api_unsub is release:
+            runtime.assist_api_unsub = None
+            unregister()
+
+    runtime.assist_api_unsub = release
+    entry.async_on_unload(release)

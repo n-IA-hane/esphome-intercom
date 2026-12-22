@@ -230,7 +230,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
             previous_runtime.browser_phone_states if previous_runtime is not None else {}
         ),
     )
-    register_telephone_api(hass, entry)
     # Load the contact store before anything reads manual contacts: the
     # directory, validation and the phonebook coordinator all consume it.
     from ..contacts.store import ContactStore
@@ -251,6 +250,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     # HA invokes these callbacks when setup fails too. Capture this instance
     # before any listener, task or socket can be acquired by later setup.
     _register_runtime_shutdown(hass, entry)
+    register_telephone_api(hass, entry)
     from .runtime_composition import compose_call_runtime
     compose_call_runtime(hass, entry.runtime_data)
     from ..configuration.contact_devices import async_sync_automation_contact_devices
@@ -427,6 +427,8 @@ async def _async_close_runtime(hass: HomeAssistant, runtime) -> None:
         except Exception:
             _LOGGER.exception("VoIP entry resource cleanup failed: %s", type(owner).__name__)
 
+    if release_api := runtime.assist_api_unsub:
+        release_api()
     # Leases live with this entry, including while its SIP endpoint is stopped.
     runtime.browser_documents.close()
     if runtime is not None and runtime.phonebook is not None:
