@@ -21,7 +21,7 @@ from ..configuration.const import DOMAIN
 from ...pbx.plan.durations import validate_duration
 from ...pbx.call.dtmf import DEFAULT_MENU_INPUT
 from ..configuration.mailbox_config import MAILBOX_MAX_SECONDS_LIMITS
-from ...apps.queue.policy import QUEUE_DURATION_LIMITS
+from ...apps.queue.policy import QUEUE_CRITERIA, QUEUE_DURATION_LIMITS, QUEUE_EXCLUSIONS, QUEUE_PROMPTS
 
 
 SIP_FAILURE_STATUS = vol.All(vol.Coerce(int), vol.Range(min=300, max=699))
@@ -130,6 +130,26 @@ def _register_queue_and_announcement_services(hass: HomeAssistant, handler_for: 
                 min=QUEUE_DURATION_LIMITS["max_wait"][0], max=QUEUE_DURATION_LIMITS["max_wait"][1])),
             vol.Optional("ring_timeout"): vol.Any(None, vol.All(_finite_duration, vol.Range(min=0, max=3600))),
             vol.Optional("no_agent_wait"): vol.All(_finite_duration, vol.Range(min=0, max=120)),
+            vol.Optional("join_wait"): vol.All(_finite_duration, vol.Range(min=0, max=120)),
+            vol.Optional("join_when"): vol.In(QUEUE_CRITERIA),
+            vol.Optional("stay_when"): vol.In(QUEUE_CRITERIA),
+            vol.Optional("join_exclude"): [vol.In(QUEUE_EXCLUSIONS)],
+            vol.Optional("stay_exclude"): [vol.In(QUEUE_EXCLUSIONS)],
+            vol.Optional("exit_key"): vol.In(["", *"0123456789*#"]),
+            vol.Optional("agent_levels"): vol.All([{
+                vol.Required("phone"): IDENTIFIER_TEXT, vol.Required("level"): vol.All(_finite_duration, vol.Range(min=1, max=16))
+            }], vol.Length(max=128)),
+            vol.Optional("escalate_after"): vol.All(_finite_duration, vol.Range(min=0, max=3600)),
+            vol.Optional("skip_empty_levels"): cv.boolean,
+            vol.Optional("announcement_interval"): vol.All(_finite_duration, vol.Range(min=1, max=3600)),
+            vol.Optional("announcement_tts"): vol.Any("", cv.entity_id),
+            vol.Optional("announcement_language"): SHORT_TEXT,
+            vol.Optional("announcements"): vol.All([{
+                vol.Required("event"): vol.In(QUEUE_PROMPTS),
+                vol.Optional("message"): vol.All(cv.string, vol.Length(max=1024)),
+                vol.Optional("media"): vol.Any(URI_TEXT, MediaSelector({"accept": ["audio/*"]})),
+                vol.Optional("position"): vol.All(_finite_duration, vol.Range(min=0, max=64)),
+            }], vol.Length(max=len(QUEUE_PROMPTS) + 64)),
             vol.Optional("retry_delay"): vol.All(_finite_duration, vol.Range(min=0.1, max=120)),
             vol.Optional("wrap_up"): vol.All(_finite_duration, vol.Range(min=0, max=3600)),
             vol.Optional("fallback"): SHORT_TEXT,
@@ -138,7 +158,7 @@ def _register_queue_and_announcement_services(hass: HomeAssistant, handler_for: 
             vol.Optional("agent_order"): vol.All([IDENTIFIER_TEXT], vol.Length(max=128)),
             vol.Optional("auto_pause_after"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
             **{vol.Optional(f"fallback_{reason}"): SHORT_TEXT for reason in
-               ("full", "timeout", "no_agents", "disabled", "removed")}}, extra=vol.PREVENT_EXTRA))
+               ("full", "timeout", "no_agents", "disabled", "removed", "join_empty", "key")}}, extra=vol.PREVENT_EXTRA))
     hass.services.async_register(DOMAIN, "announce", handler_for("announce"),
         schema=vol.Schema({vol.Required("targets"): vol.All([IDENTIFIER_TEXT], vol.Length(min=1, max=16)),
             vol.Optional("tts_entity_id"): cv.entity_id, vol.Optional("message"): vol.All(cv.string, vol.Length(min=1, max=4096)),
@@ -211,6 +231,8 @@ def _register_phone_policy_and_mailbox_services(hass: HomeAssistant, handler_for
         schema=vol.Schema({
             vol.Optional("mailbox"): IDENTIFIER_TEXT,
             vol.Optional("message_id"): IDENTIFIER_TEXT,
+            vol.Optional("include_transcription"): cv.boolean,
+            vol.Optional("include_details"): cv.boolean,
         }, extra=vol.PREVENT_EXTRA),
         supports_response=SupportsResponse.ONLY,
     )

@@ -25,7 +25,8 @@
           "trunk_enabled": "Ativar tronco SIP opcional",
           "default_ringing_timeout": "Tempo padrão de toque",
           "max_dialog_subscription_expires": "Duração máxima da assinatura BLF",
-          "show_sensitive_data": "Mostrar dados sensíveis (DTMF, PINs, etc.)"
+          "show_sensitive_data": "Mostrar dados sensíveis (DTMF, PINs, etc.)",
+          "assist_max_calls": "Máximo de chamadas simultâneas do Assist"
         },
         "data_description": {
           "sip_port": "Porta de escuta do endpoint SIP do Home Assistant. O Home Assistant aceita sinalização SIP por UDP e TCP nessa porta.",
@@ -40,7 +41,8 @@
           "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
           "max_dialog_subscription_expires": "Maximum dialog/BLF lease, from 60 to 3600 seconds. The initial value remains 60. Longer leases reduce periodic renewals; state changes still notify immediately. A shorter phone request is honored. SIP registration expiry is separate.",
           "trunk_enabled": "Show provider/PBX trunk settings. When disabled, no trunk registration or external route starts.",
-          "show_sensitive_data": "Os dígitos e PINs inseridos serão legíveis nos registros salvos. Na Atividade, permanecerão ocultos."
+          "show_sensitive_data": "Os dígitos e PINs inseridos serão legíveis nos registros salvos. Na Atividade, permanecerão ocultos.",
+          "assist_max_calls": "Total para todos os assistentes telefônicos, incluindo o ramal original. Escolha de 1 a 16."
         },
         "sections": {
           "advanced": {
@@ -177,7 +179,11 @@
               "trunk_did_prefix_rules": "Regras de prefixos dos números",
               "trunk_inbound_account": "Conta SIP da central de origem",
               "trunk_allowed_ips": "Endereços de entrada confiáveis",
-              "automation_routing_enabled": "Permitir que automações encaminhem chamadas recebidas"
+              "automation_routing_enabled": "Permitir que automações encaminhem chamadas recebidas",
+              "trunk_did_blocks": "Blocos de discagem direta",
+              "trunk_did_exceptions": "Números de entrada exatos",
+              "trunk_did_unassigned": "Ramal não atribuído",
+              "preview_dids": "Revisar regras"
             },
             "data_description": {
               "trunk_did_source": "Onde o número chamado é lido. Mantenha o padrão, a menos que o provedor indique outra origem.",
@@ -187,7 +193,11 @@
               "trunk_did_prefix_rules": "Pares opcionais e ordenados prefix e replacement; somente a primeira regra correspondente é aplicada.",
               "trunk_inbound_account": "Somente para uma central autenticada como uma conta SIP existente; deixe sem seleção para chamadas normais do provedor.",
               "trunk_allowed_ips": "Endereços IP ou redes de origem para conexões sem registro nem autenticação por conta SIP. Faixas sem restrições são rejeitadas.",
-              "automation_routing_enabled": "Ative apenas se as automações do Home Assistant devem escolher o destino das chamadas."
+              "automation_routing_enabled": "Ative apenas se as automações do Home Assistant devem escolher o destino das chamadas.",
+              "trunk_did_blocks": "Os últimos dígitos completam o prefixo do ramal. Só tocam ramais atribuídos.",
+              "trunk_did_exceptions": "Esses números têm prioridade. Selecione um destino local.",
+              "trunk_did_unassigned": "Destino quando não houver um único ramal. Deixe vazio para rejeitar.",
+              "preview_dids": "Mostra as regras sem realizar uma chamada."
             },
             "description": "Números chamados e conexões de entrada confiáveis."
           },
@@ -481,7 +491,8 @@
               "video_enabled": "Permitir videochamadas",
               "auto_answer": "Atender automaticamente no navegador",
               "voicemail_enabled": "Correio de voz",
-              "voicemail_transcription_enabled": "Transcrever novas mensagens"
+              "voicemail_transcription_enabled": "Transcrever novas mensagens",
+              "voicemail_email_recipient": "Enviar mensagens de voz para"
             },
             "data_description": {
               "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
@@ -489,7 +500,8 @@
               "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
               "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
               "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
-              "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
+              "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos.",
+              "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para receber o áudio em anexo e a transcrição disponível."
             }
           }
         }
@@ -499,6 +511,14 @@
         "description": "Choose the ESPHome device whose managed SIP account was removed. VoIP Stack creates a new account from its native name and associates it with the existing hardware device.",
         "data": {
           "device_id": "ESPHome phone"
+        }
+      },
+      "did_preview": {
+        "title": "Prévia dos números de entrada",
+        "description": "Exemplos após as regras de prefixo. Válidos apenas nesta linha.\n\n{preview}",
+        "data": {
+          "number": "Número de teste",
+          "choice": "Próximo passo"
         }
       }
     },
@@ -582,7 +602,11 @@
       "voicemail_stt_in_use": "Algumas caixas usam essas opções. Antes de limpar os campos, desative a transcrição nessas caixas ou atribua um serviço e um idioma a cada uma.",
       "phone_transcription_requires_voicemail": "Ative o correio de voz antes de ativar a transcrição.",
       "phone_transcription_unavailable": "Escolha um serviço e idioma compatíveis em Reconfigurar > Transcrição do correio de voz ou verifique as configurações desta caixa.",
-      "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo."
+      "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo.",
+      "phone_mobile_missing": "Escolha um celular associado a esta conta em Contatos.",
+      "phone_mail_recipient": "Ative o correio de voz e escolha um destinatário SMTP.",
+      "trunk_number_plan_invalid": "Confira números, dígitos e destinos locais. Remova duplicatas.",
+      "invalid_assist_limit": "Insira um número inteiro de 1 a 16."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack reconfigurado com sucesso.",
@@ -616,7 +640,7 @@
         },
         "sip_account": {
           "title": "Conta SIP",
-          "description": "Configure as credenciais SIP e escolha os telefones e aplicativos que compartilham esta conta.",
+          "description": "Configure as credenciais SIP e escolha os telefones e aplicativos que compartilham esta conta. [Definir celular em Contatos]({contacts_url})",
           "data": {
             "name": "Nome da conta",
             "extension": "Ramal",
@@ -697,7 +721,8 @@
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
                 "voicemail_enabled": "Correio de voz",
-                "voicemail_transcription_enabled": "Transcrever novas mensagens"
+                "voicemail_transcription_enabled": "Transcrever novas mensagens",
+                "voicemail_email_recipient": "Enviar mensagens de voz para"
               },
               "data_description": {
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
@@ -705,7 +730,8 @@
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
-                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
+                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos.",
+                "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para receber o áudio em anexo e a transcrição disponível."
               }
             }
           }
@@ -792,7 +818,8 @@
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
                 "voicemail_enabled": "Correio de voz",
-                "voicemail_transcription_enabled": "Transcrever novas mensagens"
+                "voicemail_transcription_enabled": "Transcrever novas mensagens",
+                "voicemail_email_recipient": "Enviar mensagens de voz para"
               },
               "data_description": {
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
@@ -800,7 +827,8 @@
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
-                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
+                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos.",
+                "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para receber o áudio em anexo e a transcrição disponível."
               }
             }
           }
@@ -820,14 +848,16 @@
         "phone_groups_invalid": "Selecione grupos existentes. Para criar um grupo, use Adicionar grupo nas configurações do VoIP Stack.",
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
-        "phone_mailbox_required": "Choose an account with voicemail enabled.",
+        "phone_mailbox_required": "Escolha uma conta com correio de voz ativado.",
         "invalid_external_number": "Insira um número por linha com dígitos e um + inicial opcional.",
         "phone_transcription_requires_voicemail": "Ative o correio de voz antes de ativar a transcrição.",
         "phone_transcription_unavailable": "Escolha um serviço e idioma compatíveis em Reconfigurar > Transcrição do correio de voz ou verifique as configurações desta caixa.",
         "esphome_binding_invalid": "Este telefone ESPHome está indisponível ou o vínculo mudou. Reabra a conta e verifique o telefone selecionado.",
         "esphome_binding_rename": "Salve a alteração do nome de usuário SIP separadamente da vinculação do telefone ESPHome.",
         "esphome_binding_multiple": "Selecione apenas um telefone ESPHome por conta SIP. Você também pode adicionar telefones de mesa.",
-        "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo."
+        "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo.",
+        "phone_mobile_missing": "Escolha um celular associado a esta conta em Contatos.",
+        "phone_mail_recipient": "Ative o correio de voz e escolha um destinatário SMTP."
       },
       "abort": {
         "reconfigure_successful": "Telefone reconfigurado com sucesso.",
@@ -977,7 +1007,11 @@
                 "trunk_did_prefix_rules": "Regras de prefixos dos números",
                 "trunk_inbound_account": "Conta SIP da central de origem",
                 "trunk_allowed_ips": "Endereços de entrada confiáveis",
-                "automation_routing_enabled": "Permitir que automações encaminhem chamadas recebidas"
+                "automation_routing_enabled": "Permitir que automações encaminhem chamadas recebidas",
+                "trunk_did_blocks": "Blocos de discagem direta",
+                "trunk_did_exceptions": "Números de entrada exatos",
+                "trunk_did_unassigned": "Ramal não atribuído",
+                "preview_dids": "Revisar regras"
               },
               "data_description": {
                 "trunk_did_source": "Onde o número chamado é lido. Mantenha o padrão, a menos que o provedor indique outra origem.",
@@ -987,7 +1021,11 @@
                 "trunk_did_prefix_rules": "Pares opcionais e ordenados prefix e replacement; somente a primeira regra correspondente é aplicada.",
                 "trunk_inbound_account": "Somente para uma central autenticada como uma conta SIP existente; deixe sem seleção para chamadas normais do provedor.",
                 "trunk_allowed_ips": "Endereços IP ou redes de origem para conexões sem registro nem autenticação por conta SIP. Faixas sem restrições são rejeitadas.",
-                "automation_routing_enabled": "Ative apenas se as automações do Home Assistant devem escolher o destino das chamadas."
+                "automation_routing_enabled": "Ative apenas se as automações do Home Assistant devem escolher o destino das chamadas.",
+                "trunk_did_blocks": "Os últimos dígitos completam o prefixo do ramal. Só tocam ramais atribuídos.",
+                "trunk_did_exceptions": "Esses números têm prioridade. Selecione um destino local.",
+                "trunk_did_unassigned": "Destino quando não houver um único ramal. Deixe vazio para rejeitar.",
+                "preview_dids": "Mostra as regras sem realizar uma chamada."
               },
               "description": "Números chamados e conexões de entrada confiáveis."
             },
@@ -1022,6 +1060,14 @@
               "description": "Formatos e endereços de rede para áudio e vídeo."
             }
           }
+        },
+        "did_preview": {
+          "title": "Prévia dos números de entrada",
+          "description": "Exemplos após as regras de prefixo. Válidos apenas nesta linha.\n\n{preview}",
+          "data": {
+            "number": "Número de teste",
+            "choice": "Próximo passo"
+          }
         }
       },
       "error": {
@@ -1045,7 +1091,8 @@
         "trunk_inbound_account_in_use": "Esta conta já está vinculada a outro tronco habilitado.",
         "advanced_policy_invalid": "Correct the advanced policy values.",
         "trunk_destination_invalid": "Select a current VoIP Stack destination.",
-        "trunk_section_invalid": "Verifique os campos desta seção."
+        "trunk_section_invalid": "Verifique os campos desta seção.",
+        "trunk_number_plan_invalid": "Confira números, dígitos e destinos locais. Remova duplicatas."
       },
       "abort": {
         "reconfigure_successful": "Configuração do tronco atualizada."
@@ -1102,7 +1149,9 @@
                 "retry_delay": "Intervalo antes de tentar novamente",
                 "no_agent_wait": "Espera sem operadores",
                 "wrap_up": "Pausa após uma chamada",
-                "auto_pause_after": "Toques sem resposta antes da pausa"
+                "auto_pause_after": "Toques sem resposta antes da pausa",
+                "escalate_after": "Tempo para adicionar o próximo nível",
+                "skip_empty_levels": "Pular níveis sem operadores livres"
               },
               "data_description": {
                 "strategy": "Escolha quem toca ao mesmo tempo ou quem recebe a próxima tentativa.",
@@ -1113,7 +1162,9 @@
                 "retry_delay": "Pausa antes de tentar novamente uma chamada em espera. Uma mudança na disponibilidade pode antecipar a verificação.",
                 "no_agent_wait": "Aguardar um operador disponível antes de usar o destino sem operadores. 0 age imediatamente se ninguém estiver disponível.",
                 "wrap_up": "Pausa após uma chamada antes que o operador possa receber outra da fila. 0 o torna disponível imediatamente.",
-                "auto_pause_after": "Pausar o operador após este número de tentativas sem resposta. 0 desativa a pausa automática; ocupado, indisponível e chamadas canceladas não contam."
+                "auto_pause_after": "Pausar o operador após este número de tentativas sem resposta. 0 desativa a pausa automática; ocupado, indisponível e chamadas canceladas não contam.",
+                "escalate_after": "Cada intervalo adiciona o próximo nível. Zero desativa o avanço por tempo.",
+                "skip_empty_levels": "Incluir imediatamente o primeiro nível com um operador livre."
               },
               "description": "Escolha como os membros tocam, quanto esperar e os intervalos entre tentativas."
             },
@@ -1121,11 +1172,21 @@
               "name": "Limites da fila",
               "data": {
                 "max_waiting": "Máximo de chamadas em espera",
-                "max_wait": "Espera máxima na fila"
+                "max_wait": "Espera máxima na fila",
+                "join_when": "Permitir entrada",
+                "join_exclude": "Excluir na entrada",
+                "join_wait": "Espera antes de recusar a entrada",
+                "stay_when": "Manter a ligação na fila",
+                "stay_exclude": "Excluir durante a espera"
               },
               "data_description": {
                 "max_waiting": "Quantas chamadas podem aguardar nesta fila.",
-                "max_wait": "Tempo total máximo na fila, incluindo toque e pausas. 0 remove o limite."
+                "max_wait": "Tempo total máximo na fila, incluindo toque e pausas. 0 remove o limite.",
+                "join_when": "Verificação apenas na entrada. Por padrão, todos entram até a fila ficar cheia.",
+                "join_exclude": "Somente para entrada personalizada. Operadores desconectados da fila ficam sempre excluídos.",
+                "join_wait": "Zero verifica imediatamente. Um tempo positivo reserva uma vaga durante a verificação.",
+                "stay_when": "Quando a condição falhar, começa a espera sem operadores.",
+                "stay_exclude": "Somente para espera personalizada. Operadores desconectados da fila ficam sempre excluídos."
               },
               "description": "Defina o número máximo de chamadas em espera e o tempo máximo de espera."
             },
@@ -1137,7 +1198,10 @@
                 "fallback_timeout": "Destino após a espera máxima",
                 "fallback_no_agents": "Destino sem operadores",
                 "fallback_disabled": "Destino quando a fila estiver desativada",
-                "fallback_removed": "Destino quando a fila for removida"
+                "fallback_removed": "Destino quando a fila for removida",
+                "fallback_join_empty": "Destino se a entrada for recusada",
+                "exit_key": "Tecla para sair da fila",
+                "fallback_key": "Destino ao sair pela tecla"
               },
               "data_description": {
                 "fallback": "Destino quando o grupo não consegue conectar a chamada e não há alternativa específica. Vazio encerra a chamada.",
@@ -1145,7 +1209,10 @@
                 "fallback_timeout": "Destino quando o tempo máximo de espera termina. Vazio usa o destino alternativo comum.",
                 "fallback_no_agents": "Destino se não houver operador disponível após a espera sem operadores. Vazio usa o destino alternativo comum.",
                 "fallback_disabled": "Destino quando a fila é desativada. Vazio usa o destino alternativo comum.",
-                "fallback_removed": "Destino das chamadas em espera se a fila for removida. Vazio usa o destino alternativo comum."
+                "fallback_removed": "Destino das chamadas em espera se a fila for removida. Vazio usa o destino alternativo comum.",
+                "fallback_join_empty": "Em branco usa o destino sem operadores e depois o destino comum.",
+                "exit_key": "Deixe em branco para desativar a saída por tecla.",
+                "fallback_key": "Em branco usa o destino comum. Sem nenhum destino a chamada termina."
               },
               "description": "Escolha para onde encaminhar chamadas quando o grupo não puder atender."
             },
@@ -1153,11 +1220,18 @@
               "name": "Áudio de espera",
               "data": {
                 "hold_media": "Áudio de espera",
-                "clear_hold_media": "Remover áudio de espera"
+                "clear_hold_media": "Remover áudio de espera",
+                "announcement_tts": "Provedor de síntese de voz",
+                "announcement_language": "Idioma da voz",
+                "announcement_interval": "Intervalo entre anúncios",
+                "announcements": "Mensagens ao chamador e confirmações para operadores"
               },
               "data_description": {
                 "hold_media": "Escolha na Mídia do Home Assistant o áudio reproduzido para quem está aguardando.",
-                "clear_hold_media": "Limpe a seleção de áudio da fila. O arquivo de mídia continua disponível."
+                "clear_hold_media": "Limpe a seleção de áudio da fila. O arquivo de mídia continua disponível.",
+                "announcement_language": "Deixe em branco para usar o idioma do provedor.",
+                "announcement_interval": "Repetir posição e lembrete neste intervalo.",
+                "announcements": "Escolha uma gravação ou um texto para cada evento. A posição opcional limita a mensagem a esse lugar na fila."
               },
               "description": "Escolha ou remova o áudio reproduzido para quem aguarda."
             }
@@ -1435,7 +1509,8 @@
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
                 "voicemail_enabled": "Correio de voz",
-                "voicemail_transcription_enabled": "Transcrever novas mensagens"
+                "voicemail_transcription_enabled": "Transcrever novas mensagens",
+                "voicemail_email_recipient": "Enviar mensagens de voz para"
               },
               "data_description": {
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
@@ -1443,7 +1518,8 @@
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
-                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
+                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos.",
+                "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para receber o áudio em anexo e a transcrição disponível."
               }
             }
           }
@@ -1510,6 +1586,50 @@
         "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
         "reconfigure_successful": "Physical phone updated.",
         "phone_configured": "Physical phone configured."
+      }
+    },
+    "assist_phone": {
+      "entry_type": "Assistente telefônico",
+      "initiate_flow": {
+        "user": "Adicionar assistente telefônico",
+        "reconfigure": "Editar assistente telefônico"
+      },
+      "title": "Assistente telefônico",
+      "step": {
+        "user": {
+          "title": "Assistente telefônico",
+          "description": "Escolha a voz, o idioma e as instruções de cada ramal por meio de um pipeline do Home Assistant. Teste primeiro de um telefone interno.",
+          "data": {
+            "name": "Nome",
+            "extension": "Ramal",
+            "pipeline": "Pipeline do Assist",
+            "mode": "Modo de acesso",
+            "allow_external": "Permitir chamadas externas",
+            "advanced_call_context": "Fornecer detalhes avançados da chamada",
+            "tools": "Controles de chamada",
+            "destinations": "Destinos de transferência permitidos",
+            "max_calls": "Chamadas simultâneas para este ramal"
+          },
+          "data_description": {
+            "extension": "Extensão numérica de 1 a 255 dígitos, exclusiva entre contas, contatos e grupos.",
+            "pipeline": "Pipeline do Assist usada para reconhecimento de fala, conversação e conversão de texto em fala nas chamadas telefônicas.",
+            "mode": "O assistente interno mantém as permissões do agente no Home Assistant. A recepção requer um pipeline específico sem intenções locais e apenas com a API VoIP Stack telephone only.",
+            "allow_external": "Somente uma recepção verificada pode atender chamadas de um tronco. O roteamento de entrada permanece inalterado.",
+            "advanced_call_context": "Quando desativado, o Assist começa a ouvir sem uma mensagem de texto inicial. Quando ativado, envia uma vez o nome e identificador do chamador, correspondência na agenda, origem e extensão chamada. Esses metadados não são confiáveis; uma correspondência na agenda não é autenticação.",
+            "destinations": "Escolha contas locais, grupos de toque ou filas. Autorize também os desvios e os destinos alternativos. Menus e números externos ficam excluídos."
+          }
+        }
+      },
+      "error": {
+        "invalid_assist_phone": "Verifique o nome, o número do ramal e a disponibilidade do pipeline do Assist.",
+        "assist_external_requires_receptionist": "Para atender chamadas externas, use o modo de recepção apenas com funções telefônicas.",
+        "assist_receptionist_pipeline": "Escolha um pipeline dedicado do OpenAI ou Ollama com reconhecimento e síntese de voz. Use apenas VoIP Stack telephone only. Desative intenções locais, busca na web, interpretador de código e modelos dinâmicos.",
+        "invalid_assist_limit": "Insira um número inteiro de 1 a 16.",
+        "assist_phone_conflict": "O nome ou ramal já pertence a outro destino.",
+        "assist_transfer_targets": "Escolha pelo menos um destino existente antes de permitir transferências."
+      },
+      "abort": {
+        "reconfigure_successful": "Assistente telefônico atualizado"
       }
     }
   },
@@ -1698,6 +1818,9 @@
         },
         "destination": {
           "name": "Directory or manual destination"
+        },
+        "level": {
+          "name": "Nível"
         }
       }
     },
@@ -1740,7 +1863,10 @@
         "none": "Nenhuma regra",
         "voicemail": "Correio de voz",
         "hangup": "Encerrar a chamada",
-        "mailbox_for": "Correio de voz de {name}"
+        "mailbox_for": "Correio de voz de {name}",
+        "mobile": "Celular",
+        "missing_mobile": "Celular (definir em Contatos)",
+        "mail_off": "Sem e-mail"
       }
     },
     "address_book_share_mode": {
@@ -1748,6 +1874,127 @@
         "caller_id_only": "Caller ID only",
         "all": "All contacts",
         "categories": "Selected categories"
+      }
+    },
+    "queue_criteria": {
+      "options": {
+        "always": "Sempre",
+        "logged_in": "Pelo menos um operador conectado à fila",
+        "online": "Pelo menos um operador online e sem pausa",
+        "ready": "Pelo menos um operador pronto para atender",
+        "custom": "Exclusões personalizadas"
+      }
+    },
+    "queue_exclusions": {
+      "options": {
+        "paused": "Em pausa",
+        "offline": "Offline",
+        "busy": "Ocupado",
+        "dnd": "Não perturbe",
+        "ringing": "Tocando",
+        "reserved": "Reservado para outra chamada",
+        "wrap_up": "Pausa após chamada"
+      }
+    },
+    "queue_prompt_event": {
+      "options": {
+        "welcome": "Boas-vindas",
+        "periodic": "Lembrete periódico",
+        "position": "Posição na fila",
+        "join_empty": "Entrada recusada",
+        "no_agents": "Sem operadores durante a espera",
+        "timeout": "Espera máxima atingida",
+        "key": "Saída por tecla",
+        "full": "Fila cheia",
+        "disabled": "Fila desativada",
+        "removed": "Fila removida",
+        "login": "Conectado",
+        "logout": "Desconectado",
+        "pause": "Pausa",
+        "resume": "Retorno"
+      }
+    },
+    "queue_exit_reason": {
+      "options": {
+        "queue_join_empty": "Entrada recusada",
+        "queue_no_agents": "Sem operadores durante a espera",
+        "queue_timeout": "Espera máxima atingida",
+        "queue_key": "Saída por tecla",
+        "queue_full": "Fila cheia",
+        "queue_disabled": "Fila desativada",
+        "queue_removed": "Fila removida"
+      }
+    },
+    "queue_prompts": {
+      "fields": {
+        "event": {
+          "name": "Quando reproduzir"
+        },
+        "message": {
+          "name": "Texto a falar"
+        },
+        "media": {
+          "name": "Arquivo de áudio"
+        },
+        "position": {
+          "name": "Somente para a posição"
+        }
+      }
+    },
+    "queue_levels": {
+      "fields": {
+        "phone": {
+          "name": "Conta do operador"
+        },
+        "level": {
+          "name": "Nível"
+        }
+      }
+    },
+    "did_preview": {
+      "options": {
+        "save": "Salvar",
+        "test": "Testar novamente",
+        "edit": "Editar",
+        "unavailable": "Não atribuído",
+        "unchanged": "Roteamento normal"
+      }
+    },
+    "did_blocks": {
+      "fields": {
+        "prefix": {
+          "name": "Prefixo público"
+        },
+        "digits": {
+          "name": "Dígitos variáveis"
+        },
+        "extension_prefix": {
+          "name": "Prefixo do ramal"
+        }
+      }
+    },
+    "did_exceptions": {
+      "fields": {
+        "number": {
+          "name": "Número chamado"
+        },
+        "destination": {
+          "name": "Destino"
+        }
+      }
+    },
+    "assist_phone_mode": {
+      "options": {
+        "internal": "Assistente interno",
+        "receptionist": "Recepção apenas com funções telefônicas"
+      }
+    },
+    "assist_phone_tools": {
+      "options": {
+        "status": "Verificar esta chamada",
+        "transfer": "Transferir esta chamada",
+        "resume": "Cancelar transferência e retomar",
+        "hangup": "Encerrar esta chamada"
       }
     }
   },
@@ -2340,10 +2587,10 @@
         "name": "Registered SIP contacts"
       },
       "queue_waiting": {
-        "name": "Waiting callers"
+        "name": "Chamadores em espera"
       },
       "queue_available_agents": {
-        "name": "Available agents"
+        "name": "Agentes disponíveis"
       },
       "phone_endpoint_media_processing": {
         "name": "Processamento de mídia",
@@ -2552,6 +2799,14 @@
         "destination_entity": {
           "name": "Automation contact call event",
           "description": "Select the Automation contact call event entity instead of a destination device or name."
+        },
+        "original_caller_account": {
+          "name": "Conta SIP autenticada na origem",
+          "description": "Somente a conta SIP autenticada na entrada. Um número apresentado por um tronco não pode selecionar uma conta local."
+        },
+        "queue_exit_reason": {
+          "name": "Motivo da saída da fila",
+          "description": "Selecione o motivo que encaminhou a chamada da fila para este contato de automação."
         }
       }
     },
@@ -3282,6 +3537,65 @@
         "fallback_removed": {
           "name": "Alternativa para fila removida",
           "description": "Substitui o destino alternativo comum nesta condição. Um valor vazio herda o destino comum."
+        },
+        "agent_levels": {
+          "name": "Níveis de operadores",
+          "description": "Escolha membros desta fila. Os demais começam no nível 1."
+        },
+        "escalate_after": {
+          "name": "Tempo para adicionar o próximo nível",
+          "description": "Cada intervalo adiciona o próximo nível. Zero desativa o avanço por tempo."
+        },
+        "skip_empty_levels": {
+          "name": "Pular níveis sem operadores livres",
+          "description": "Incluir imediatamente o primeiro nível com um operador livre."
+        },
+        "join_when": {
+          "name": "Permitir entrada",
+          "description": "Verificação apenas na entrada. Por padrão, todos entram até a fila ficar cheia."
+        },
+        "join_exclude": {
+          "name": "Excluir na entrada",
+          "description": "Somente para entrada personalizada. Operadores desconectados da fila ficam sempre excluídos."
+        },
+        "join_wait": {
+          "name": "Espera antes de recusar a entrada",
+          "description": "Zero verifica imediatamente. Um tempo positivo reserva uma vaga durante a verificação."
+        },
+        "stay_when": {
+          "name": "Manter a ligação na fila",
+          "description": "Quando a condição falhar, começa a espera sem operadores."
+        },
+        "stay_exclude": {
+          "name": "Excluir durante a espera",
+          "description": "Somente para espera personalizada. Operadores desconectados da fila ficam sempre excluídos."
+        },
+        "fallback_join_empty": {
+          "name": "Destino se a entrada for recusada",
+          "description": "Em branco usa o destino sem operadores e depois o destino comum."
+        },
+        "exit_key": {
+          "name": "Tecla para sair da fila",
+          "description": "Deixe em branco para desativar a saída por tecla."
+        },
+        "fallback_key": {
+          "name": "Destino ao sair pela tecla",
+          "description": "Em branco usa o destino comum. Sem nenhum destino a chamada termina."
+        },
+        "announcement_tts": {
+          "name": "Provedor de síntese de voz"
+        },
+        "announcement_language": {
+          "name": "Idioma da voz",
+          "description": "Deixe em branco para usar o idioma do provedor."
+        },
+        "announcement_interval": {
+          "name": "Intervalo entre anúncios",
+          "description": "Repetir posição e lembrete neste intervalo."
+        },
+        "announcements": {
+          "name": "Mensagens ao chamador e confirmações para operadores",
+          "description": "Escolha uma gravação ou um texto para cada evento. A posição opcional limita a mensagem a esse lugar na fila."
         }
       },
       "sections": {
@@ -4349,6 +4663,14 @@
         "message_id": {
           "name": "ID da mensagem",
           "description": "Opcional com o gatilho Mensagem de voz recebida."
+        },
+        "include_details": {
+          "name": "Incluir chamador e detalhes da gravação",
+          "description": "Retorna nome, número, origem, data e duração."
+        },
+        "include_transcription": {
+          "name": "Incluir transcrição salva",
+          "description": "Retorna estado, idioma e texto disponível sem novo reconhecimento de fala."
         }
       }
     },

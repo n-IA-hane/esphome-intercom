@@ -55,6 +55,19 @@ call_started:
 call_received:
   fields:
     caller_account: *id002
+    original_caller_account: *id002
+    queue_exit_reason:
+      selector:
+        select:
+          options:
+          - queue_join_empty
+          - queue_no_agents
+          - queue_timeout
+          - queue_key
+          - queue_disabled
+          - queue_full
+          - queue_removed
+          translation_key: queue_exit_reason
     caller_number: *id001
     caller_extension: *id001
     caller_match: *id003

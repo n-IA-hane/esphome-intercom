@@ -262,11 +262,86 @@ configure_queue:
               min: 0
               max: 100
               mode: box
+        agent_levels:
+          name: Operator levels
+          description: Choose members of this queue. Unlisted members start at level 1.
+          selector:
+            object:
+              multiple: true
+              translation_key: queue_levels
+              fields:
+                phone:
+                  required: true
+                  selector:
+                    device:
+                      filter:
+                      - integration: voip_stack
+                        model: SIP account
+                level:
+                  required: true
+                  selector:
+                    number:
+                      min: 1
+                      max: 16
+                      mode: box
+        escalate_after:
+          name: Time before adding the next level
+          description: Each interval opens the next level as well. Zero disables timed escalation.
+          selector:
+            number:
+              min: 0
+              max: 3600
+              unit_of_measurement: s
+              mode: box
+        skip_empty_levels:
+          name: Skip levels with no free operators
+          description: Include the first level with a free operator immediately.
+          selector:
+            boolean: null
     capacity:
       name: Capacity
       description: Limit the number of waiting callers and their total wait.
       collapsed: true
       fields:
+        join_when:
+          name: Allow callers to join
+          description: Check at entry only. By default everyone may join until the queue is full.
+          selector:
+            select:
+              options: [always, logged_in, online, ready, custom]
+              translation_key: queue_criteria
+        join_exclude:
+          name: Exclude at entry
+          description: Used only for custom entry. Logged-out operators always stay excluded.
+          selector:
+            select:
+              options: [paused, offline, busy, dnd, ringing, reserved, wrap_up]
+              translation_key: queue_exclusions
+              multiple: true
+        join_wait:
+          name: Entry grace period
+          description: Zero checks immediately. A positive value holds a place during the check.
+          selector:
+            number:
+              min: 0
+              max: 120
+              unit_of_measurement: s
+              mode: box
+        stay_when:
+          name: Keep callers waiting
+          description: When this condition fails the wait without operators starts.
+          selector:
+            select:
+              options: [always, logged_in, online, ready, custom]
+              translation_key: queue_criteria
+        stay_exclude:
+          name: Exclude while waiting
+          description: Used only for custom waiting. Logged-out operators always stay excluded.
+          selector:
+            select:
+              options: [paused, offline, busy, dnd, ringing, reserved, wrap_up]
+              translation_key: queue_exclusions
+              multiple: true
         max_waiting:
           name: Maximum waiting callers
           selector:
@@ -319,6 +394,28 @@ configure_queue:
               options: []
               custom_value: true
               mode: dropdown
+        fallback_join_empty:
+          name: Destination when entry fails
+          description: Empty uses the destination for no operators, then the common destination.
+          selector:
+            select:
+              options: []
+              custom_value: true
+              mode: dropdown
+        exit_key:
+          name: Key to leave the queue
+          description: Leave empty to disable keypad exit.
+          selector:
+            select:
+              options: ['', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '#']
+        fallback_key:
+          name: Destination for keypad exit
+          description: Empty uses the common destination. With neither destination the call ends.
+          selector:
+            select:
+              options: []
+              custom_value: true
+              mode: dropdown
         fallback_disabled:
           name: Fallback for disabled
           description: Overrides the common fallback for this condition. Empty inherits the common destination.
@@ -340,6 +437,54 @@ configure_queue:
       description: Audio played while callers wait. Omit to keep the current selection.
       collapsed: true
       fields:
+        announcement_tts:
+          name: Text-to-speech provider
+          selector:
+            entity:
+              domain: tts
+        announcement_language:
+          name: Speech language
+          description: Leave empty to use the provider language.
+          selector:
+            text: null
+        announcement_interval:
+          name: Announcement interval
+          description: Repeat the position and periodic messages at this interval.
+          selector:
+            number:
+              min: 1
+              max: 3600
+              unit_of_measurement: s
+              mode: box
+        announcements:
+          name: Caller messages and operator confirmations
+          description: Choose a recording or a spoken message for each event. An optional position limits the message to that place in the queue.
+          selector:
+            object:
+              multiple: true
+              translation_key: queue_prompts
+              fields:
+                event:
+                  required: true
+                  selector:
+                    select:
+                      options: [welcome, periodic, position, join_empty, no_agents, timeout, key, full, disabled, removed, login, logout, pause, resume]
+                      translation_key: queue_prompt_event
+                message:
+                  selector:
+                    text:
+                      multiline: true
+                media:
+                  selector:
+                    media:
+                      accept:
+                      - audio/*
+                position:
+                  selector:
+                    number:
+                      min: 1
+                      max: 64
+                      mode: box
         hold_media:
           name: Hold audio
           selector:
@@ -2084,6 +2229,16 @@ get_voicemail:
           filter:
           - integration: voip_stack
             model: SIP account
+    include_details:
+      name: Include caller and recording details
+      description: Return the saved caller name, number, origin, timestamp and duration.
+      selector:
+        boolean: null
+    include_transcription:
+      name: Include saved transcript
+      description: Return the status, language and text when available without starting speech recognition.
+      selector:
+        boolean: null
     message_id:
       name: Message ID
       description: Optional when triggered by Voicemail received.

@@ -127,6 +127,8 @@ class LocalAccountRedirect:
             return RedirectRefusal.INVALID.outcome()
         if not contacts:
             return None
+        if self.session.routing_permissions.allowed_routes is not None:
+            return RedirectRefusal.FORBIDDEN.outcome(detail="destination_not_allowed", cause=TerminalReason.FORBIDDEN)
         limit = LOCAL_REDIRECT_HOPS_FIELD.validate(self.config[LOCAL_REDIRECT_MAX_HOPS])
         path = outbound.redirect_path or (outbound.endpoint_id,)
         if len(path) > limit:
@@ -159,7 +161,9 @@ class LocalAccountRedirect:
                 except PlanAdmissionError as error:
                     failures.append(RedirectRefusal.FORBIDDEN.outcome(detail=error.code, cause=error.cause))
                     continue
+            from ...sip.mobile import mobile_resolver
             resolution = resolve_phone_target(decision=decision,
+                mobile_resolver=mobile_resolver(self.hass, self.session.policy.outbound_trunk_id),
                 endpoint_registry=self.endpoint_registry, roster_entries=self.entries,
                 route_resolver=resolver.route, call_id=self.session.call_id)
             decision, target = resolution.decision, resolution.endpoint

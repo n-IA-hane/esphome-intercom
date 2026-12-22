@@ -62,6 +62,9 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Optional("destination_device"): cv.string,
         vol.Optional("destination_entity"): cv.string,
         vol.Optional("caller_account"): cv.string,
+        vol.Optional("original_caller_account"): cv.string,
+        vol.Optional("queue_exit_reason"): vol.In(["queue_join_empty", "queue_no_agents", "queue_timeout",
+                                                  "queue_key", "queue_disabled", "queue_full", "queue_removed"]),
         vol.Optional("destination_account"): cv.string,
         vol.Optional("caller_number"): cv.string,
         vol.Optional("caller_extension"): cv.string,
@@ -101,7 +104,7 @@ class VoipCallTrigger(Trigger):
         if result["options"].get("trunk"):
             result["options"]["trunk"] = _trunk_selector_id(hass, result["options"]["trunk"])
         from .ha.configuration.account_references import ha_account_username
-        for field in ("caller_account", "destination_account"):
+        for field in ("caller_account", "original_caller_account", "destination_account"):
             if result["options"].get(field) and not ha_account_username(hass, result["options"][field]):
                 raise vol.Invalid("Select a configured SIP account device")
         for side in ("caller", "destination"):

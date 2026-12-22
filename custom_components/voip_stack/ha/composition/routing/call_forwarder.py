@@ -508,7 +508,13 @@ class _ForwardAdmission:
             peers,
             _registered_roster_entries(hass),
         )
-        selected_destination = self.request.resolved_decision or route_resolver.route(destination, roster_entries)
+        if self.request.configured_number:
+            from ....pbx.plan.router import explicit_trunk_route
+            from ...sip.trunk_selection import select_call_trunk
+            trunk = select_call_trunk(hass, inherited=route_resolver.trunk_id)
+            selected_destination = explicit_trunk_route(destination, [], trunk.identity, trunk_ready=trunk.available)
+        else:
+            selected_destination = self.request.resolved_decision or route_resolver.route(destination, roster_entries)
         selected_destination = admit_selection(hass, self.request.selection, selected_destination)
 
         from ...runtime.entry import active_plan
@@ -529,11 +535,13 @@ class _ForwardAdmission:
             application.route_resolved(destination)
 
         def resolve_destination(target, selected=None):
+            from ...sip.mobile import mobile_resolver
             from ....pbx.plan.targets import resolve_phone_target, phone_refusal
             from ....pbx.account.phone_endpoint import ha_client_endpoint
 
             selected = selected or self.request.resolved_decision or route_resolver.route(target, roster_entries)
             resolution = resolve_phone_target(
+                mobile_resolver=mobile_resolver(hass, route_resolver.trunk_id),
                 decision=selected, endpoint_registry=endpoint_directory(hass),
                 roster_entries=roster_entries, route_resolver=route_resolver.route,
                 call_id=call_id, apply_policy=self.request.resolved_decision is None,
@@ -553,6 +561,10 @@ class _ForwardAdmission:
 
         resolution = resolve_destination(destination, selected_destination)
         decision = resolution.decision
+        if source.session.routing_permissions.allowed_routes is not None:
+            from ...assist.transfer_policy import require_allowed_route
+            from ...runtime.entry import require_runtime_data
+            require_allowed_route(require_runtime_data(hass), decision, source.session.routing_permissions)
         if self.pickup_claim is not None:
             self.validate_pickup()
         self.check_external_route(decision, *resolution.forwarded_endpoint_ids)

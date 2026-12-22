@@ -109,7 +109,8 @@ async def async_update_phone_service_selectors(hass: HomeAssistant, directory: P
                 populate(field["fields"])
             if key not in {"destination", "fallback_destination", "return_destination", "forward_to",
                            "busy_to", "unavailable_to", "no_answer_to", "fallback", "fallback_full",
-                           "fallback_timeout", "fallback_no_agents", "fallback_disabled", "fallback_removed", "targets"}:
+                           "fallback_timeout", "fallback_no_agents", "fallback_disabled", "fallback_removed",
+                           "fallback_join_empty", "fallback_key", "targets"}:
                 continue
             field["selector"] = {"select": {"options": destination_options, "custom_value": True,
                                              "mode": "dropdown", "multiple": key == "targets"}}

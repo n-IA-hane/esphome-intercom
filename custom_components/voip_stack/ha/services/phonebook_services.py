@@ -94,6 +94,8 @@ def _runtime_route_mappings(hass: Any) -> list[Mapping[str, Any]]:
     from ..configuration.paging_config import paging_group_configs
     entry = config_entry(hass)
     if entry is not None:
+        from ..configuration.assist_profiles import profiles
+        mappings.extend({"name": profile.name, "extension": profile.extension} for profile in profiles(entry))
         mappings.extend(group_records(entry).values())
         mappings.extend(paging_group_configs(entry).values())
     return mappings
@@ -103,7 +105,7 @@ def _validate_contact_namespace(hass, entries, *, existing_manual=()):
     validate_contact_namespace(entries, existing=_runtime_route_mappings(hass), existing_manual=existing_manual)
 
 
-def _store_administrator_contacts(hass, entries, *, group_commands=()):
+def _store_administrator_contacts(hass, entries, *, group_commands=(), preserve_profiles=False, removed_name=""):
     """Consume import membership commands into native groups before storing contacts."""
     from ..configuration.entry import config_entry
     from ..configuration.group_config import contact_group_destination, prepare_contact_group_commands
@@ -123,7 +125,7 @@ def _store_administrator_contacts(hass, entries, *, group_commands=()):
             commands.append(("conference", contact.id, contact.metadata['conference_group']))
         cleaned.append(replace(contact, metadata={key: value for key, value in contact.metadata.items() if key != 'ring_group'}))
     commit = prepare_contact_group_commands(hass, entry, commands, contacts=[asdict(contact) for contact in cleaned])
-    store_manual_roster_entries(hass, cleaned)
+    store_manual_roster_entries(hass, cleaned, preserve_profiles=preserve_profiles, removed_name=removed_name)
     commit()
 
 
@@ -193,7 +195,7 @@ def build_phonebook_service_handlers(
             from ..configuration.group_config import contact_group_destination
             commands = ((contact_group_destination(asdict(entry)), call.data['ring_group']),)
             entries[-1] = replace(entry, metadata={key: value for key, value in entry.metadata.items() if key != 'ring_group'})
-        _store_administrator_contacts(hass, entries, group_commands=commands)
+        _store_administrator_contacts(hass, entries, group_commands=commands, preserve_profiles=True)
         await refresh_and_push_phonebook(hass)
         _LOGGER.info("Phonebook contact added: %s", entry.id)
 
@@ -211,7 +213,8 @@ def build_phonebook_service_handlers(
             and getattr(item, "extension", "").lower() != wanted
             and getattr(item, "number", "").lower() != wanted
         ]
-        _store_administrator_contacts(hass, entries)
+        _store_administrator_contacts(hass, entries, preserve_profiles=True,
+                                      removed_name=wanted if before == len(entries) else "")
         await refresh_and_push_phonebook(hass)
         _LOGGER.info("Phonebook contact removed: %s (%d removed)", name, before - len(entries))
 

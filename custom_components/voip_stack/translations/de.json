@@ -25,7 +25,8 @@
           "trunk_enabled": "Optionalen SIP-Trunk aktivieren",
           "default_ringing_timeout": "Standard-Klingeldauer",
           "max_dialog_subscription_expires": "Maximale BLF-Abonnementdauer",
-          "show_sensitive_data": "Vertrauliche Daten anzeigen (DTMF, PINs usw.)"
+          "show_sensitive_data": "Vertrauliche Daten anzeigen (DTMF, PINs usw.)",
+          "assist_max_calls": "Maximale gleichzeitige Assist-Anrufe"
         },
         "data_description": {
           "sip_port": "Abhörport für den HA-SIP-Endpunkt. HA akzeptiert SIP-Signalisierung über UDP und TCP an diesem Port.",
@@ -40,7 +41,8 @@
           "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
           "max_dialog_subscription_expires": "Maximum dialog/BLF lease, from 60 to 3600 seconds. The initial value remains 60. Longer leases reduce periodic renewals; state changes still notify immediately. A shorter phone request is honored. SIP registration expiry is separate.",
           "trunk_enabled": "Show provider/PBX trunk settings. When disabled, no trunk registration or external route starts.",
-          "show_sensitive_data": "Eingegebene Ziffern und PINs sind im gespeicherten Protokoll im Klartext sichtbar. In der Aktivität bleiben sie verborgen."
+          "show_sensitive_data": "Eingegebene Ziffern und PINs sind im gespeicherten Protokoll im Klartext sichtbar. In der Aktivität bleiben sie verborgen.",
+          "assist_max_calls": "Gesamtzahl für alle Telefonassistenten einschließlich der ursprünglichen Nebenstelle. Wähle 1 bis 16."
         },
         "sections": {
           "advanced": {
@@ -177,7 +179,11 @@
               "trunk_did_prefix_rules": "Regeln für Nummernpräfixe",
               "trunk_inbound_account": "SIP-Konto der anrufenden Anlage",
               "trunk_allowed_ips": "Vertrauenswürdige eingehende Adressen",
-              "automation_routing_enabled": "Eingehende Anrufe durch Automationen weiterleiten"
+              "automation_routing_enabled": "Eingehende Anrufe durch Automationen weiterleiten",
+              "trunk_did_blocks": "Durchwahlblöcke",
+              "trunk_did_exceptions": "Exakte Rufnummern",
+              "trunk_did_unassigned": "Nicht vergebene Durchwahl",
+              "preview_dids": "Nummern prüfen"
             },
             "data_description": {
               "trunk_did_source": "Wo die angerufene Nummer gelesen wird. Standard beibehalten, sofern der Anbieter keine andere Quelle vorgibt.",
@@ -187,7 +193,11 @@
               "trunk_did_prefix_rules": "Optionale geordnete Paare aus prefix und replacement; nur die erste passende Regel wird angewendet.",
               "trunk_inbound_account": "Nur für eine Gegenstelle, die sich als vorhandenes SIP-Konto anmeldet; für normale Anbieteranrufe nicht setzen.",
               "trunk_allowed_ips": "Quell-IP-Adressen oder Netze für Verbindungen ohne Registrierung oder SIP-Konto-Anmeldung. Uneingeschränkte Bereiche werden abgelehnt.",
-              "automation_routing_enabled": "Nur aktivieren, wenn Home-Assistant-Automationen das Ziel eingehender Anrufe wählen sollen."
+              "automation_routing_enabled": "Nur aktivieren, wenn Home-Assistant-Automationen das Ziel eingehender Anrufe wählen sollen.",
+              "trunk_did_blocks": "Die letzten Ziffern ergänzen die interne Vorwahl. Nur belegte Durchwahlen klingeln.",
+              "trunk_did_exceptions": "Diese Nummern haben Vorrang. Wähle ein internes Ziel.",
+              "trunk_did_unassigned": "Ziel bei fehlender eindeutiger Durchwahl. Leer lassen, um abzulehnen.",
+              "preview_dids": "Zeigt die Regeln ohne Anruf."
             },
             "description": "Angerufene Nummern und vertrauenswürdige Verbindungen."
           },
@@ -481,7 +491,8 @@
               "video_enabled": "Videoanrufe erlauben",
               "auto_answer": "Im Browser automatisch annehmen",
               "voicemail_enabled": "Anrufbeantworter",
-              "voicemail_transcription_enabled": "Neue Nachrichten transkribieren"
+              "voicemail_transcription_enabled": "Neue Nachrichten transkribieren",
+              "voicemail_email_recipient": "Sprachnachrichten senden an"
             },
             "data_description": {
               "enabled": "Mit diesem Konto Anrufe tätigen und empfangen. Beim Ausschalten bleiben das Konto und seine Einstellungen erhalten.",
@@ -489,7 +500,8 @@
               "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
               "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
               "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
-              "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten."
+              "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten.",
+              "voicemail_email_recipient": "Wähle einen SMTP-Empfänger in Home Assistant für Audioanhänge und verfügbare Transkripte."
             }
           }
         }
@@ -499,6 +511,14 @@
         "description": "Choose the ESPHome device whose managed SIP account was removed. VoIP Stack creates a new account from its native name and associates it with the existing hardware device.",
         "data": {
           "device_id": "ESPHome phone"
+        }
+      },
+      "did_preview": {
+        "title": "Vorschau der Durchwahlen",
+        "description": "Beispiele nach der Präfixanpassung. Diese Regeln gelten nur für diese Leitung.\n\n{preview}",
+        "data": {
+          "number": "Nummer prüfen",
+          "choice": "Nächster Schritt"
         }
       }
     },
@@ -582,7 +602,11 @@
       "voicemail_stt_in_use": "Einige Mailboxen nutzen diese Standardwerte. Deaktiviere dort die Transkription oder weise jeder Mailbox einen Dienst und eine Sprache zu, bevor du beide Felder leerst.",
       "phone_transcription_requires_voicemail": "Aktiviere zuerst den Anrufbeantworter.",
       "phone_transcription_unavailable": "Wähle unter Neu konfigurieren > Transkription von Sprachnachrichten einen passenden Dienst und eine Sprache oder prüfe die Mailbox-Einstellungen.",
-      "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld."
+      "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld.",
+      "phone_mobile_missing": "Wähle eine verknüpfte Mobilnummer in Kontakte.",
+      "phone_mail_recipient": "Aktiviere die Mailbox und wähle einen SMTP-Empfänger.",
+      "trunk_number_plan_invalid": "Prüfe Nummern, Stellen und interne Ziele. Entferne Duplikate.",
+      "invalid_assist_limit": "Gib eine ganze Zahl von 1 bis 16 ein."
     },
     "abort": {
       "reconfigure_successful": "VoIP-Stack erfolgreich neu konfiguriert.",
@@ -616,7 +640,7 @@
         },
         "sip_account": {
           "title": "SIP-Konto",
-          "description": "Legen Sie die SIP-Zugangsdaten fest und wählen Sie die Telefone und Apps aus, die dieses Konto gemeinsam nutzen.",
+          "description": "Legen Sie die SIP-Zugangsdaten fest und wählen Sie die Telefone und Apps aus, die dieses Konto gemeinsam nutzen. [Mobilnummer in Kontakte einrichten]({contacts_url})",
           "data": {
             "name": "Kontoname",
             "extension": "Nebenstelle",
@@ -697,7 +721,8 @@
                 "video_enabled": "Videoanrufe erlauben",
                 "auto_answer": "Im Browser automatisch annehmen",
                 "voicemail_enabled": "Anrufbeantworter",
-                "voicemail_transcription_enabled": "Neue Nachrichten transkribieren"
+                "voicemail_transcription_enabled": "Neue Nachrichten transkribieren",
+                "voicemail_email_recipient": "Sprachnachrichten senden an"
               },
               "data_description": {
                 "enabled": "Mit diesem Konto Anrufe tätigen und empfangen. Beim Ausschalten bleiben das Konto und seine Einstellungen erhalten.",
@@ -705,7 +730,8 @@
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
                 "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
-                "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten."
+                "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten.",
+                "voicemail_email_recipient": "Wähle einen SMTP-Empfänger in Home Assistant für Audioanhänge und verfügbare Transkripte."
               }
             }
           }
@@ -792,7 +818,8 @@
                 "video_enabled": "Videoanrufe erlauben",
                 "auto_answer": "Im Browser automatisch annehmen",
                 "voicemail_enabled": "Anrufbeantworter",
-                "voicemail_transcription_enabled": "Neue Nachrichten transkribieren"
+                "voicemail_transcription_enabled": "Neue Nachrichten transkribieren",
+                "voicemail_email_recipient": "Sprachnachrichten senden an"
               },
               "data_description": {
                 "enabled": "Mit diesem Konto Anrufe tätigen und empfangen. Beim Ausschalten bleiben das Konto und seine Einstellungen erhalten.",
@@ -800,7 +827,8 @@
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
                 "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
-                "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten."
+                "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten.",
+                "voicemail_email_recipient": "Wähle einen SMTP-Empfänger in Home Assistant für Audioanhänge und verfügbare Transkripte."
               }
             }
           }
@@ -820,14 +848,16 @@
         "phone_groups_invalid": "Vorhandene Gruppen auswählen. Neue Gruppen über Gruppe hinzufügen in den VoIP-Stack-Einstellungen erstellen.",
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
-        "phone_mailbox_required": "Choose an account with voicemail enabled.",
+        "phone_mailbox_required": "Wähle ein Konto mit aktivierter Mailbox.",
         "invalid_external_number": "Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang eingeben.",
         "phone_transcription_requires_voicemail": "Aktiviere zuerst den Anrufbeantworter.",
         "phone_transcription_unavailable": "Wähle unter Neu konfigurieren > Transkription von Sprachnachrichten einen passenden Dienst und eine Sprache oder prüfe die Mailbox-Einstellungen.",
         "esphome_binding_invalid": "Dieses ESPHome-Telefon ist nicht verfügbar oder seine Zuordnung hat sich geändert. Öffnen Sie das Konto erneut und prüfen Sie das ausgewählte Telefon.",
         "esphome_binding_rename": "Speichern Sie die Änderung des SIP-Benutzernamens getrennt von der Zuordnung des ESPHome-Telefons.",
         "esphome_binding_multiple": "Wählen Sie nur ein ESPHome-Telefon pro SIP-Konto aus. Sie können zusätzlich Tischtelefone hinzufügen.",
-        "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld."
+        "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld.",
+        "phone_mobile_missing": "Wähle eine verknüpfte Mobilnummer in Kontakte.",
+        "phone_mail_recipient": "Aktiviere die Mailbox und wähle einen SMTP-Empfänger."
       },
       "abort": {
         "reconfigure_successful": "Telefon erfolgreich neu konfiguriert.",
@@ -977,7 +1007,11 @@
                 "trunk_did_prefix_rules": "Regeln für Nummernpräfixe",
                 "trunk_inbound_account": "SIP-Konto der anrufenden Anlage",
                 "trunk_allowed_ips": "Vertrauenswürdige eingehende Adressen",
-                "automation_routing_enabled": "Eingehende Anrufe durch Automationen weiterleiten"
+                "automation_routing_enabled": "Eingehende Anrufe durch Automationen weiterleiten",
+                "trunk_did_blocks": "Durchwahlblöcke",
+                "trunk_did_exceptions": "Exakte Rufnummern",
+                "trunk_did_unassigned": "Nicht vergebene Durchwahl",
+                "preview_dids": "Nummern prüfen"
               },
               "data_description": {
                 "trunk_did_source": "Wo die angerufene Nummer gelesen wird. Standard beibehalten, sofern der Anbieter keine andere Quelle vorgibt.",
@@ -987,7 +1021,11 @@
                 "trunk_did_prefix_rules": "Optionale geordnete Paare aus prefix und replacement; nur die erste passende Regel wird angewendet.",
                 "trunk_inbound_account": "Nur für eine Gegenstelle, die sich als vorhandenes SIP-Konto anmeldet; für normale Anbieteranrufe nicht setzen.",
                 "trunk_allowed_ips": "Quell-IP-Adressen oder Netze für Verbindungen ohne Registrierung oder SIP-Konto-Anmeldung. Uneingeschränkte Bereiche werden abgelehnt.",
-                "automation_routing_enabled": "Nur aktivieren, wenn Home-Assistant-Automationen das Ziel eingehender Anrufe wählen sollen."
+                "automation_routing_enabled": "Nur aktivieren, wenn Home-Assistant-Automationen das Ziel eingehender Anrufe wählen sollen.",
+                "trunk_did_blocks": "Die letzten Ziffern ergänzen die interne Vorwahl. Nur belegte Durchwahlen klingeln.",
+                "trunk_did_exceptions": "Diese Nummern haben Vorrang. Wähle ein internes Ziel.",
+                "trunk_did_unassigned": "Ziel bei fehlender eindeutiger Durchwahl. Leer lassen, um abzulehnen.",
+                "preview_dids": "Zeigt die Regeln ohne Anruf."
               },
               "description": "Angerufene Nummern und vertrauenswürdige Verbindungen."
             },
@@ -1022,6 +1060,14 @@
               "description": "Audio-/Videoformate und Netzwerkadressen."
             }
           }
+        },
+        "did_preview": {
+          "title": "Vorschau der Durchwahlen",
+          "description": "Beispiele nach der Präfixanpassung. Diese Regeln gelten nur für diese Leitung.\n\n{preview}",
+          "data": {
+            "number": "Nummer prüfen",
+            "choice": "Nächster Schritt"
+          }
         }
       },
       "error": {
@@ -1045,7 +1091,8 @@
         "trunk_inbound_account_in_use": "Dieses Konto ist bereits einem anderen aktivierten Trunk zugeordnet.",
         "advanced_policy_invalid": "Correct the advanced policy values.",
         "trunk_destination_invalid": "Select a current VoIP Stack destination.",
-        "trunk_section_invalid": "Die Felder in diesem Abschnitt prüfen."
+        "trunk_section_invalid": "Die Felder in diesem Abschnitt prüfen.",
+        "trunk_number_plan_invalid": "Prüfe Nummern, Stellen und interne Ziele. Entferne Duplikate."
       },
       "abort": {
         "reconfigure_successful": "Trunk-Konfiguration aktualisiert."
@@ -1102,7 +1149,9 @@
                 "retry_delay": "Pause vor erneutem Versuch",
                 "no_agent_wait": "Wartezeit ohne Mitarbeiter",
                 "wrap_up": "Pause nach einem Gespräch",
-                "auto_pause_after": "Unbeantwortete Versuche vor Pause"
+                "auto_pause_after": "Unbeantwortete Versuche vor Pause",
+                "escalate_after": "Zeit bis zur nächsten Stufe",
+                "skip_empty_levels": "Stufen ohne freie Agenten überspringen"
               },
               "data_description": {
                 "strategy": "Festlegen, welche Mitglieder gemeinsam klingeln oder wer den nächsten Anrufversuch erhält.",
@@ -1113,7 +1162,9 @@
                 "retry_delay": "Pause vor einem weiteren Versuch für den wartenden Anruf. Eine geänderte Verfügbarkeit kann eine frühere Prüfung auslösen.",
                 "no_agent_wait": "Auf einen verfügbaren Mitarbeiter warten, bevor das Ausweichziel ohne Mitarbeiter verwendet wird. 0 reagiert sofort, wenn keiner verfügbar ist.",
                 "wrap_up": "Pause nach einem Gespräch, bevor ein Mitarbeiter den nächsten Anruf aus der Warteschlange erhält. 0 macht ihn sofort verfügbar.",
-                "auto_pause_after": "Mitarbeiter nach dieser Zahl unbeantworteter Klingelversuche pausieren. 0 deaktiviert dies; besetzte, nicht erreichbare und abgebrochene Anrufe zählen nicht."
+                "auto_pause_after": "Mitarbeiter nach dieser Zahl unbeantworteter Klingelversuche pausieren. 0 deaktiviert dies; besetzte, nicht erreichbare und abgebrochene Anrufe zählen nicht.",
+                "escalate_after": "Mit jedem Intervall kommt eine Stufe hinzu. Null deaktiviert den zeitgesteuerten Aufstieg.",
+                "skip_empty_levels": "Die erste Stufe mit einem freien Agenten sofort einbeziehen."
               },
               "description": "Festlegen, wie Mitglieder klingeln, wie lange gewartet wird und welche Pausen zwischen Versuchen gelten."
             },
@@ -1121,11 +1172,21 @@
               "name": "Warteschlangenbegrenzungen",
               "data": {
                 "max_waiting": "Maximal wartende Anrufe",
-                "max_wait": "Maximale Wartezeit"
+                "max_wait": "Maximale Wartezeit",
+                "join_when": "Eintritt erlauben",
+                "join_exclude": "Beim Eintritt ausschließen",
+                "join_wait": "Wartezeit vor Ablehnung",
+                "stay_when": "In der Warteschlange bleiben",
+                "stay_exclude": "Beim Warten ausschließen"
               },
               "data_description": {
                 "max_waiting": "Wie viele Anrufe in dieser Warteschlange warten können.",
-                "max_wait": "Maximale gesamte Wartezeit einschließlich Klingeln und Pausen. 0 hebt die Grenze auf."
+                "max_wait": "Maximale gesamte Wartezeit einschließlich Klingeln und Pausen. 0 hebt die Grenze auf.",
+                "join_when": "Prüfung nur beim Eintritt. Standardmäßig ist der Eintritt erlaubt, solange Platz ist.",
+                "join_exclude": "Nur für den benutzerdefinierten Eintritt. Abgemeldete Agenten sind immer ausgeschlossen.",
+                "join_wait": "Null prüft sofort. Eine positive Dauer reserviert einen Platz für die Prüfung.",
+                "stay_when": "Wenn die Bedingung nicht mehr erfüllt ist, beginnt die Wartezeit ohne Agenten.",
+                "stay_exclude": "Nur für benutzerdefiniertes Warten. Abgemeldete Agenten sind immer ausgeschlossen."
               },
               "description": "Die maximale Zahl wartender Anrufe und die maximale Wartezeit festlegen."
             },
@@ -1137,7 +1198,10 @@
                 "fallback_timeout": "Ausweichziel nach maximaler Wartezeit",
                 "fallback_no_agents": "Ausweichziel ohne Mitarbeiter",
                 "fallback_disabled": "Ausweichziel bei deaktivierter Warteschlange",
-                "fallback_removed": "Ausweichziel bei entfernter Warteschlange"
+                "fallback_removed": "Ausweichziel bei entfernter Warteschlange",
+                "fallback_join_empty": "Ziel bei abgelehntem Eintritt",
+                "exit_key": "Taste zum Verlassen der Warteschlange",
+                "fallback_key": "Ziel bei Tastendruck"
               },
               "data_description": {
                 "fallback": "Ziel, wenn die Gruppe den Anruf nicht verbinden kann und kein spezielles Ausweichziel gilt. Leer beendet den Anruf.",
@@ -1145,7 +1209,10 @@
                 "fallback_timeout": "Ziel nach Ablauf der maximalen Wartezeit. Leer verwendet das gemeinsame Ausweichziel.",
                 "fallback_no_agents": "Ziel, wenn nach der Wartezeit ohne Mitarbeiter weiterhin niemand verfügbar ist. Leer verwendet das gemeinsame Ausweichziel.",
                 "fallback_disabled": "Ziel, wenn die Warteschlange deaktiviert wird. Leer verwendet das gemeinsame Ausweichziel.",
-                "fallback_removed": "Ziel für wartende Anrufer, wenn die Warteschlange entfernt wird. Leer verwendet das gemeinsame Ausweichziel."
+                "fallback_removed": "Ziel für wartende Anrufer, wenn die Warteschlange entfernt wird. Leer verwendet das gemeinsame Ausweichziel.",
+                "fallback_join_empty": "Leer nutzt das Ziel ohne Agenten, danach das gemeinsame Ziel.",
+                "exit_key": "Leer lassen, um den Ausstieg per Taste zu deaktivieren.",
+                "fallback_key": "Leer nutzt das gemeinsame Ziel. Ohne Ziel endet der Anruf."
               },
               "description": "Festlegen, wohin Anrufe weitergeleitet werden, wenn die Gruppe nicht antworten kann."
             },
@@ -1153,11 +1220,18 @@
               "name": "Wartemusik",
               "data": {
                 "hold_media": "Wartemusik",
-                "clear_hold_media": "Gespeicherte Wartemusik entfernen"
+                "clear_hold_media": "Gespeicherte Wartemusik entfernen",
+                "announcement_tts": "Sprachausgabeanbieter",
+                "announcement_language": "Sprache der Ansage",
+                "announcement_interval": "Ansageintervall",
+                "announcements": "Ansagen und Bestätigungen für Agenten"
               },
               "data_description": {
                 "hold_media": "Audio auswählen, das wartende Anrufer in dieser Warteschlange hören.",
-                "clear_hold_media": "Die Audioauswahl dieser Warteschlange löschen. Die Mediendatei wird nicht gelöscht."
+                "clear_hold_media": "Die Audioauswahl dieser Warteschlange löschen. Die Mediendatei wird nicht gelöscht.",
+                "announcement_language": "Leer lassen, um die Sprache des Anbieters zu verwenden.",
+                "announcement_interval": "Position und Erinnerung in diesem Abstand wiederholen.",
+                "announcements": "Pro Ereignis eine Aufnahme oder einen Text wählen. Die optionale Position beschränkt die Ansage auf diesen Platz."
               },
               "description": "Audio für wartende Anrufer auswählen oder entfernen."
             }
@@ -1435,7 +1509,8 @@
                 "video_enabled": "Videoanrufe erlauben",
                 "auto_answer": "Im Browser automatisch annehmen",
                 "voicemail_enabled": "Anrufbeantworter",
-                "voicemail_transcription_enabled": "Neue Nachrichten transkribieren"
+                "voicemail_transcription_enabled": "Neue Nachrichten transkribieren",
+                "voicemail_email_recipient": "Sprachnachrichten senden an"
               },
               "data_description": {
                 "enabled": "Mit diesem Konto Anrufe tätigen und empfangen. Beim Ausschalten bleiben das Konto und seine Einstellungen erhalten.",
@@ -1443,7 +1518,8 @@
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
                 "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
-                "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten."
+                "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten.",
+                "voicemail_email_recipient": "Wähle einen SMTP-Empfänger in Home Assistant für Audioanhänge und verfügbare Transkripte."
               }
             }
           }
@@ -1510,6 +1586,50 @@
         "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
         "reconfigure_successful": "Physical phone updated.",
         "phone_configured": "Physical phone configured."
+      }
+    },
+    "assist_phone": {
+      "entry_type": "Telefonassistent",
+      "initiate_flow": {
+        "user": "Telefonassistent hinzufügen",
+        "reconfigure": "Telefonassistent bearbeiten"
+      },
+      "title": "Telefonassistent",
+      "step": {
+        "user": {
+          "title": "Telefonassistent",
+          "description": "Wähle für jede Nebenstelle über eine Home Assistant-Pipeline eine eigene Stimme, Sprache und Anweisungen. Teste zuerst mit einem internen Telefon.",
+          "data": {
+            "name": "Name",
+            "extension": "Nebenstelle",
+            "pipeline": "Assist-Pipeline",
+            "mode": "Zugriffsmodus",
+            "allow_external": "Externe Anrufe zulassen",
+            "advanced_call_context": "Erweiterte Anrufdetails bereitstellen",
+            "tools": "Anrufsteuerung",
+            "destinations": "Erlaubte Vermittlungsziele",
+            "max_calls": "Gleichzeitige Anrufe an diese Nebenstelle"
+          },
+          "data_description": {
+            "extension": "Numerische Nebenstelle mit 1 bis 255 Ziffern, eindeutig für Konten, Kontakte und Gruppen.",
+            "pipeline": "Assist-Pipeline für Spracherkennung, Konversation und Text-to-Speech bei Telefonanrufen.",
+            "mode": "Ein interner Assistent behält die Rechte seines Agenten in Home Assistant. Für den Empfang ist eine feste Pipeline ohne lokale Intents und nur mit der API VoIP Stack telephone only erforderlich.",
+            "allow_external": "Nur ein überprüfter Empfang kann Anrufe von einem Trunk annehmen. Die eingehende Anrufzuordnung bleibt unverändert.",
+            "advanced_call_context": "Wenn deaktiviert, beginnt Assist direkt zuzuhören, ohne eine einleitende Textnachricht. Wenn aktiviert, werden Anrufername und ID, Telefonbuchzuordnung, Herkunft und angerufene Nebenstelle einmal zu Beginn übermittelt. Diese Anrufdaten sind nicht vertrauenswürdig; eine Telefonbuchzuordnung ist keine Authentifizierung.",
+            "destinations": "Wähle lokale Konten, Rufgruppen oder Warteschlangen. Auch Weiterleitungen und Ausweichziele müssen erlaubt sein. Menüs und externe Nummern sind ausgeschlossen."
+          }
+        }
+      },
+      "error": {
+        "invalid_assist_phone": "Prüfe den Namen, die numerische Nebenstelle und die Verfügbarkeit der Assist-Pipeline.",
+        "assist_external_requires_receptionist": "Wähle für externe Anrufe den Empfang mit reinen Telefonfunktionen.",
+        "assist_receptionist_pipeline": "Wähle eine eigene OpenAI- oder Ollama-Pipeline mit Spracherkennung und Sprachausgabe. Verwende nur VoIP Stack telephone only. Deaktiviere lokale Intents, Websuche, Code-Interpreter und dynamische Vorlagen.",
+        "invalid_assist_limit": "Gib eine ganze Zahl von 1 bis 16 ein.",
+        "assist_phone_conflict": "Name oder Nebenstelle ist bereits einem anderen Ziel zugeordnet.",
+        "assist_transfer_targets": "Wähle mindestens ein vorhandenes Ziel, bevor du Vermittlungen erlaubst."
+      },
+      "abort": {
+        "reconfigure_successful": "Telefonassistent aktualisiert"
       }
     }
   },
@@ -1698,6 +1818,9 @@
         },
         "destination": {
           "name": "Telefonbuch- oder manuelles Ziel"
+        },
+        "level": {
+          "name": "Stufe"
         }
       }
     },
@@ -1740,7 +1863,10 @@
         "none": "Keine Regel",
         "voicemail": "Anrufbeantworter",
         "hangup": "Anruf beenden",
-        "mailbox_for": "Anrufbeantworter von {name}"
+        "mailbox_for": "Anrufbeantworter von {name}",
+        "mobile": "Mobiltelefon",
+        "missing_mobile": "Mobiltelefon (in Kontakte einrichten)",
+        "mail_off": "Keine E-Mail"
       }
     },
     "address_book_share_mode": {
@@ -1748,6 +1874,127 @@
         "caller_id_only": "Caller ID only",
         "all": "All contacts",
         "categories": "Selected categories"
+      }
+    },
+    "queue_criteria": {
+      "options": {
+        "always": "Immer",
+        "logged_in": "Mindestens ein angemeldeter Agent",
+        "online": "Mindestens ein Agent online und nicht in Pause",
+        "ready": "Mindestens ein freier Agent",
+        "custom": "Eigene Ausschlüsse"
+      }
+    },
+    "queue_exclusions": {
+      "options": {
+        "paused": "Pausiert",
+        "offline": "Offline",
+        "busy": "Besetzt",
+        "dnd": "Nicht stören",
+        "ringing": "Klingelt",
+        "reserved": "Für einen anderen Anruf reserviert",
+        "wrap_up": "Nachbearbeitungszeit"
+      }
+    },
+    "queue_prompt_event": {
+      "options": {
+        "welcome": "Begrüßung",
+        "periodic": "Regelmäßige Erinnerung",
+        "position": "Position in der Warteschlange",
+        "join_empty": "Eintritt abgelehnt",
+        "no_agents": "Keine Agenten beim Warten",
+        "timeout": "Maximale Wartezeit erreicht",
+        "key": "Ausstieg per Taste",
+        "full": "Warteschlange voll",
+        "disabled": "Warteschlange deaktiviert",
+        "removed": "Warteschlange entfernt",
+        "login": "Angemeldet",
+        "logout": "Abgemeldet",
+        "pause": "Pausiert",
+        "resume": "Fortgesetzt"
+      }
+    },
+    "queue_exit_reason": {
+      "options": {
+        "queue_join_empty": "Eintritt abgelehnt",
+        "queue_no_agents": "Keine Agenten beim Warten",
+        "queue_timeout": "Maximale Wartezeit erreicht",
+        "queue_key": "Ausstieg per Taste",
+        "queue_full": "Warteschlange voll",
+        "queue_disabled": "Warteschlange deaktiviert",
+        "queue_removed": "Warteschlange entfernt"
+      }
+    },
+    "queue_prompts": {
+      "fields": {
+        "event": {
+          "name": "Zeitpunkt"
+        },
+        "message": {
+          "name": "Ansagetext"
+        },
+        "media": {
+          "name": "Audiodatei"
+        },
+        "position": {
+          "name": "Nur für Position"
+        }
+      }
+    },
+    "queue_levels": {
+      "fields": {
+        "phone": {
+          "name": "Agentenkonto"
+        },
+        "level": {
+          "name": "Stufe"
+        }
+      }
+    },
+    "did_preview": {
+      "options": {
+        "save": "Speichern",
+        "test": "Erneut prüfen",
+        "edit": "Bearbeiten",
+        "unavailable": "Nicht vergeben",
+        "unchanged": "Normale Weiterleitung"
+      }
+    },
+    "did_blocks": {
+      "fields": {
+        "prefix": {
+          "name": "Öffentliche Vorwahl"
+        },
+        "digits": {
+          "name": "Variable Stellen"
+        },
+        "extension_prefix": {
+          "name": "Interne Vorwahl"
+        }
+      }
+    },
+    "did_exceptions": {
+      "fields": {
+        "number": {
+          "name": "Angerufene Nummer"
+        },
+        "destination": {
+          "name": "Ziel"
+        }
+      }
+    },
+    "assist_phone_mode": {
+      "options": {
+        "internal": "Interner Assistent",
+        "receptionist": "Empfang nur mit Telefonfunktionen"
+      }
+    },
+    "assist_phone_tools": {
+      "options": {
+        "status": "Anrufstatus prüfen",
+        "transfer": "Anruf vermitteln",
+        "resume": "Vermittlung abbrechen und fortsetzen",
+        "hangup": "Anruf beenden"
       }
     }
   },
@@ -2552,6 +2799,14 @@
         "destination_entity": {
           "name": "Automation contact call event",
           "description": "Select the Automation contact call event entity instead of a destination device or name."
+        },
+        "original_caller_account": {
+          "name": "Ursprünglich authentifiziertes SIP-Konto",
+          "description": "Nur das beim Eingang authentifizierte SIP-Konto. Die Nummer eines Trunks kann kein lokales Konto auswählen."
+        },
+        "queue_exit_reason": {
+          "name": "Grund für das Verlassen der Warteschlange",
+          "description": "Den Grund auswählen, aus dem die Warteschlange den Anruf an diesen Automatisierungskontakt übergeben hat."
         }
       }
     },
@@ -3282,6 +3537,65 @@
         "fallback_removed": {
           "name": "Ausweichziel bei entfernter Warteschlange",
           "description": "Ersetzt für diesen Fall das allgemeine Ausweichziel. Ein leeres Feld übernimmt das allgemeine Ziel."
+        },
+        "agent_levels": {
+          "name": "Agentenstufen",
+          "description": "Wählen Sie Mitglieder dieser Warteschlange. Die übrigen beginnen auf Stufe 1."
+        },
+        "escalate_after": {
+          "name": "Zeit bis zur nächsten Stufe",
+          "description": "Mit jedem Intervall kommt eine Stufe hinzu. Null deaktiviert den zeitgesteuerten Aufstieg."
+        },
+        "skip_empty_levels": {
+          "name": "Stufen ohne freie Agenten überspringen",
+          "description": "Die erste Stufe mit einem freien Agenten sofort einbeziehen."
+        },
+        "join_when": {
+          "name": "Eintritt erlauben",
+          "description": "Prüfung nur beim Eintritt. Standardmäßig ist der Eintritt erlaubt, solange Platz ist."
+        },
+        "join_exclude": {
+          "name": "Beim Eintritt ausschließen",
+          "description": "Nur für den benutzerdefinierten Eintritt. Abgemeldete Agenten sind immer ausgeschlossen."
+        },
+        "join_wait": {
+          "name": "Wartezeit vor Ablehnung",
+          "description": "Null prüft sofort. Eine positive Dauer reserviert einen Platz für die Prüfung."
+        },
+        "stay_when": {
+          "name": "In der Warteschlange bleiben",
+          "description": "Wenn die Bedingung nicht mehr erfüllt ist, beginnt die Wartezeit ohne Agenten."
+        },
+        "stay_exclude": {
+          "name": "Beim Warten ausschließen",
+          "description": "Nur für benutzerdefiniertes Warten. Abgemeldete Agenten sind immer ausgeschlossen."
+        },
+        "fallback_join_empty": {
+          "name": "Ziel bei abgelehntem Eintritt",
+          "description": "Leer nutzt das Ziel ohne Agenten, danach das gemeinsame Ziel."
+        },
+        "exit_key": {
+          "name": "Taste zum Verlassen der Warteschlange",
+          "description": "Leer lassen, um den Ausstieg per Taste zu deaktivieren."
+        },
+        "fallback_key": {
+          "name": "Ziel bei Tastendruck",
+          "description": "Leer nutzt das gemeinsame Ziel. Ohne Ziel endet der Anruf."
+        },
+        "announcement_tts": {
+          "name": "Sprachausgabeanbieter"
+        },
+        "announcement_language": {
+          "name": "Sprache der Ansage",
+          "description": "Leer lassen, um die Sprache des Anbieters zu verwenden."
+        },
+        "announcement_interval": {
+          "name": "Ansageintervall",
+          "description": "Position und Erinnerung in diesem Abstand wiederholen."
+        },
+        "announcements": {
+          "name": "Ansagen und Bestätigungen für Agenten",
+          "description": "Pro Ereignis eine Aufnahme oder einen Text wählen. Die optionale Position beschränkt die Ansage auf diesen Platz."
         }
       },
       "sections": {
@@ -4349,6 +4663,14 @@
         "message_id": {
           "name": "Nachrichten-ID",
           "description": "Beim Auslöser \"Voicemail empfangen\" optional."
+        },
+        "include_details": {
+          "name": "Anrufer und Aufnahmedaten einschließen",
+          "description": "Liefert Name, Nummer, Herkunft, Zeit und Dauer."
+        },
+        "include_transcription": {
+          "name": "Gespeichertes Transkript einschließen",
+          "description": "Liefert Status, Sprache und Text ohne erneute Spracherkennung."
         }
       }
     },

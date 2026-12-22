@@ -62,6 +62,8 @@ def merge_registered_entries(entries, registered_entries, endpoint_registry):
 
 
 def assemble_directory_entries(hass: HomeAssistant, peers: list[Peer], registered_entries) -> list:
+    from ..configuration.assist_profiles import profiles
+    from ..configuration.entry import config_entry
     from ..configuration.const import CONF_ASSIST_ENDPOINT_ENABLED, CONF_ASSIST_EXTENSION
     from ...pbx.plan.groups import collect_groups
     from ...pbx.plan.roster import RosterEntry, merge_roster_overrides
@@ -122,6 +124,7 @@ def assemble_directory_entries(hass: HomeAssistant, peers: list[Peer], registere
                 service=ServiceDestination(DirectoryService.ASSIST, name),
             )
         )
+    entries.extend(profile.roster_entry() for profile in profiles(config_entry(hass)))
     groups = collect_groups(peers, manual_entries, registered_entries, existing_entries=entries)
     for group in groups.values():
         entries.append(
@@ -143,6 +146,6 @@ def assemble_directory_entries(hass: HomeAssistant, peers: list[Peer], registere
             entries[index] = replace(
                 entry,
                 ha_bridge=entry.ha_bridge or endpoint.policy.requires_ha_routing,
-                metadata={**entry.metadata, "call_policy": endpoint.policy.as_data()},
+                metadata={**entry.metadata, "call_policy": endpoint.policy.public_data()},
             )
     return entries
