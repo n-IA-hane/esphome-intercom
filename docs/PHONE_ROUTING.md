@@ -42,12 +42,19 @@ ends with `no_answer`. Existing positive values remain unchanged. See the
 
 ## Forward direct calls to a linked mobile
 
-Open [Contacts](CONTACT_SOURCES.md), link the person's SIP account and give
-one of their numbers the **Mobile** label. Edit the account and open
-**Incoming calls**. Under **If unavailable**, choose **Mobile** followed by
-the number. Your extension will ring as usual while you can take calls.
-To reach your mobile when you miss a call too, set a ringing time and choose
-that mobile under **If unanswered**. Use **Always** only to bypass ringing.
+In [Contacts](CONTACT_SOURCES.md#link-sip-accounts-to-one-contact), link the
+person's SIP account and give one of their numbers the **Mobile** label.
+Choose **Save and configure** beside the account and open **Incoming calls**.
+Under **If unavailable**, choose **Mobile** followed by the number. To forward
+missed calls too, select the same mobile under **If unanswered**. Use **Always**
+only to bypass ringing.
+
+Here Alex wants calls to go straight to the mobile when the extension is
+unavailable. Otherwise, the extension can ring for **20 seconds** before
+forwarding an unanswered call. Turn off **Use system ringing time** to set
+that time for this account.
+
+<img src="images/phone-mobile-routing.png" width="430" alt="Incoming calls with Alex's mobile selected for If unavailable and If unanswered and a ringing time of 20 seconds">
 
 All four menus accept a mobile. Each selection follows that specific number
 through edits. A work number marked as preferred has no effect on it. If the

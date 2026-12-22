@@ -64,32 +64,56 @@ history in [RFC 7044](https://www.rfc-editor.org/rfc/rfc7044.html).
 ## Set up direct dial numbers in the editor
 
 Open **Incoming calls** on the receiving SIP trunk. Under **Direct dial number
-blocks**, add the prefix delivered by the line, the number of variable digits
-and your internal prefix. These fields use the number after any configured
-prefix replacement. For example, enter `009900`, **2** and `4`.
+blocks**, choose **Add** or the pencil beside an existing block. Use the
+number after any configured prefix replacement.
+
+To send calls for `009900XX` to extensions `4XX`, set **Public prefix** to
+`009900`, **Variable digits** to `2` and **Extension prefix** to `4`. Select
+**Save** to return to the trunk settings.
+
+<img src="images/incoming-number-block.png" width="430" alt="Direct dial block editor with public prefix 009900, two variable digits and extension prefix 4">
+
+To make an exception, choose **Add** under **Exact incoming numbers**.
+Enter `00990088` in **Called number** and choose **Welcome** as the
+**Destination**. This exact match takes priority over extension `488`.
+
+<img src="images/incoming-number-exact.png" width="430" alt="Exact incoming number editor sending 00990088 to Welcome">
 
 | Number on this line | Result |
 | --- | --- |
-| `00990003` | Extension `403` |
-| `00990018` | Extension `418` |
-| `00990088` | The exact destination you configured for this number |
+| `00990003` | Extension `403` (Sales) |
+| `00990018` | Extension `418` (Support) |
+| `00990088` | Welcome |
 | `009900` | Its own exact destination or the normal incoming route |
 
-Under **Exact incoming numbers** add the complete number and choose its local
-destination. Exact numbers take priority. For overlapping blocks, the longest
-matching prefix with the correct number of remaining digits wins. An empty
-internal prefix keeps just the variable digits, including any leading zero.
+For overlapping blocks, the longest matching prefix with the correct number
+of remaining digits wins. An empty extension prefix keeps just the variable
+digits, including any leading zero.
 
-Set **Unassigned extension** to a local destination, such as a reception
-queue. Leaving it empty rejects calls to missing or ambiguous extensions. A
-generated number cannot dial a provider line. An existing account can still
-apply its own authorized forwarding settings.
+Set **Unassigned extension** to a local destination such as **Reception**.
+Leaving it empty rejects calls to missing or ambiguous extensions. A generated
+number cannot dial a provider line. An existing account can still apply its
+own authorized forwarding settings.
 
-When you change mappings, review the examples before saving. Choose **Review
-number rules** to check existing rules too. Test an individual number with
-**Preview again**. This does not register a line or place a call. A native
-routing automation can still override the initial decision, and its original
-called number and incoming trunk remain available.
+### Check the numbers before saving
+
+The trunk now shows both rules. Turn on **Review number rules** and select
+**Submit** to check existing rules. Changing a mapping opens the preview
+automatically when you submit the form.
+
+<img src="images/incoming-number-rules.png" width="430" alt="Incoming calls on the trunk showing the exact number, the direct dial block, Reception for unassigned extensions and Review number rules turned on">
+
+Enter `00990088` in **Test a number**, select **Preview again** and choose
+**Submit**. The first result confirms that **Welcome** receives this call.
+In this example, extensions `400` and `499` are unassigned, so calls to
+`00990000` and `00990099` go to **Reception**.
+
+<img src="images/incoming-number-preview.png" width="430" alt="Incoming number preview confirming that 00990088 reaches Welcome, with sample results for Reception, Sales and Support">
+
+The preview runs without registering a line or placing a call. Choose
+**Save rules** to apply the settings or **Edit rules** to go back, then
+select **Submit**. A native routing automation can still override the initial
+decision. The original called number and incoming trunk remain available.
 
 ## Route a block with one ordinary HA automation
 
