@@ -2014,7 +2014,9 @@
         "save": "حفظ",
         "test": "اختبار آخر",
         "edit": "تعديل",
-        "unavailable": "غير مخصص",
+        "unassigned": "غير مخصص",
+        "offline": "غير متصل",
+        "unavailable": "غير متاح",
         "unchanged": "التوجيه العادي"
       }
     },

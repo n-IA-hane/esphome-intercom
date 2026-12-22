@@ -2014,7 +2014,9 @@
         "save": "Uložit",
         "test": "Znovu ověřit",
         "edit": "Upravit",
-        "unavailable": "Nepřiděleno",
+        "unassigned": "Nepřiděleno",
+        "offline": "Offline",
+        "unavailable": "Nedostupné",
         "unchanged": "Běžné směrování"
       }
     },

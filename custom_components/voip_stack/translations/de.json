@@ -2014,7 +2014,9 @@
         "save": "Speichern",
         "test": "Erneut prüfen",
         "edit": "Bearbeiten",
-        "unavailable": "Nicht vergeben",
+        "unassigned": "Nicht vergeben",
+        "offline": "Offline",
+        "unavailable": "Nicht verfügbar",
         "unchanged": "Normale Weiterleitung"
       }
     },

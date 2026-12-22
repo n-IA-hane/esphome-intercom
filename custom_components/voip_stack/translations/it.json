@@ -2014,7 +2014,9 @@
         "save": "Salva regole",
         "test": "Prova un altro numero",
         "edit": "Modifica regole",
-        "unavailable": "Non assegnato",
+        "unassigned": "Non assegnato",
+        "offline": "Offline",
+        "unavailable": "Non disponibile",
         "unchanged": "Instradamento normale"
       }
     },

@@ -65,6 +65,63 @@ async def test_number_plan_review_does_not_store_or_register_until_confirmed(has
     assert _disabled_trunk_data({}, saved)["trunk_did_exceptions"] == saved["trunk_did_exceptions"]
 
 
+@pytest.mark.parametrize("fallback,missing", [
+    ("", "Non assegnato"),
+    ("427", "427 (Reception)"),
+    ("426", "426 (Sales, Offline)"),
+    ("428", "428 (Desk, Non disponibile)"),
+])
+async def test_did_preview_distinguishes_unassigned_and_offline_accounts(
+    hass, enable_custom_integrations, fallback, missing,
+):
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+    flow = editor(hass)
+    flow.context = {"language": "it"}
+    entry, _ = flow._current_entry_data()
+    endpoints = EndpointRegistry()
+    directory = PhoneDirectory([
+        RosterEntry("sales", name="Sales", extension="426",
+                    metadata={"endpoint_kind": "sip_account", "sip_contacts": []}),
+        RosterEntry("reception", name="Reception", extension="427", metadata={
+            "endpoint_kind": "sip_account", "sip_contacts": [{"uri": "sip:reception@192.0.2.1"}]}),
+        RosterEntry("desk", name="Desk", extension="428", enabled=False,
+                    metadata={"endpoint_kind": "sip_account", "sip_contacts": []}),
+    ])
+    entry.runtime_data = VoipStackRuntime(
+        transport_config={}, assist_config={}, trunk_config={}, endpoints=endpoints,
+        phones=PhoneAdapterRegistry(hass, endpoints), directory=directory,
+    )
+    form = await flow.async_step_trunk()
+    values = credentials(incoming={
+        "trunk_did_blocks": [{"prefix": "009900", "extension_prefix": "4", "digits": 2}],
+        "trunk_did_exceptions": [
+            {"number": "00990022", "destination": "423"},
+            {"number": "00990024", "destination": "426"},
+            {"number": "00990025", "destination": "428"},
+        ],
+        "trunk_did_unassigned": fallback,
+    })
+    review = await flow.async_step_trunk(form["data_schema"](values))
+    lines = review["description_placeholders"]["preview"].splitlines()
+    assert "`00990026` → 426 (Sales, Offline)" in lines
+    assert "`00990027` → 427 (Reception)" in lines
+    assert "`00990022` → 423 (Non assegnato)" in lines
+    assert "`00990024` → 426 (Sales, Offline)" in lines
+    assert "`00990025` → 428 (Desk, Non disponibile)" in lines
+    sample = await flow.async_step_did_preview({"number": "00990023", "choice": "test"})
+    assert sample["description_placeholders"]["preview"].splitlines()[0] == f"`00990023` → {missing}"
+    directory.upsert(RosterEntry("sales", name="Sales", extension="426", metadata={
+        "endpoint_kind": "sip_account", "sip_contacts": [{"uri": "sip:sales@192.0.2.2"}]}))
+    refreshed = await flow.async_step_did_preview({"number": "00990026", "choice": "test"})
+    assert refreshed["description_placeholders"]["preview"].splitlines()[0] == "`00990026` → 426 (Sales)"
+    flow._store_entry.assert_not_called()
+
+
 @pytest.mark.parametrize("change", [
     {"trunk_did_blocks": [{"prefix": "000", "digits": 0}]},
     {"trunk_did_blocks": [{"prefix": "000", "digits": 1.5}]},

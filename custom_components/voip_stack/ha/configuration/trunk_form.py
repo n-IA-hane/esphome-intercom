@@ -480,7 +480,9 @@ class TrunkFormMixin:
         sample = str(values.get("number") or "").strip()
         try:
             summary = did_preview(data, entries, sample,
-                unavailable=labels.get(prefix + "unavailable", "Unassigned"),
+                unassigned=labels.get(prefix + "unassigned", "Unassigned"),
+                offline=labels.get(prefix + "offline", "Offline"),
+                unavailable=labels.get(prefix + "unavailable", "Unavailable"),
                 unchanged=labels.get(prefix + "unchanged", "Normal routing"))
         except ValueError:
             errors["number"] = "trunk_number_plan_invalid"

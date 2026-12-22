@@ -2014,7 +2014,9 @@
         "save": "Enregistrer",
         "test": "Tester à nouveau",
         "edit": "Modifier",
-        "unavailable": "Non attribué",
+        "unassigned": "Non attribué",
+        "offline": "Hors ligne",
+        "unavailable": "Indisponible",
         "unchanged": "Routage normal"
       }
     },

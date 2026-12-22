@@ -110,6 +110,10 @@ In this example, extensions `400` and `499` are unassigned, so calls to
 
 <img src="images/incoming-number-preview.png" width="430" alt="Incoming number preview confirming that 00990088 reaches Welcome, with sample results for Reception, Sales and Support">
 
+If the preview shows `403 (Sales, Offline)`, extension `403` still belongs to
+Sales. Going offline does not redirect calls to the **Unassigned extension**
+destination.
+
 The preview runs without registering a line or placing a call. Choose
 **Save rules** to apply the settings or **Edit rules** to go back, then
 select **Submit**. A native routing automation can still override the initial

@@ -2014,7 +2014,9 @@
         "save": "Save rules",
         "test": "Preview again",
         "edit": "Edit rules",
-        "unavailable": "Unassigned",
+        "unassigned": "Unassigned",
+        "offline": "Offline",
+        "unavailable": "Unavailable",
         "unchanged": "Normal routing"
       }
     },

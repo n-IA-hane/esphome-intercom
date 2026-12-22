@@ -57,11 +57,11 @@ def validate_did_form(user_input, existing):
     return {}
 
 
-def did_preview(data, entries, sample, *, unavailable, unchanged):
+def did_preview(data, entries, sample, *, unassigned, offline, unavailable, unchanged):
     """Render a small bounded preview using the same scoped matching rules as admission."""
     from ...pbx.plan.inbound_numbers import match_number
     from ...pbx.plan.router import route_inbound_trunk
-    from ...pbx.plan.routing import CallContext, RouteAction
+    from ...pbx.plan.routing import CallContext, RouteAction, RouteReason
     import re
 
     def label(value):
@@ -85,15 +85,22 @@ def did_preview(data, entries, sample, *, unavailable, unchanged):
         if match is None:
             target = unchanged
         elif not match.destination:
-            target = unavailable
+            target = unassigned
         else:
             decision = route_inbound_trunk(CallContext("", "inbound", "trunk",
                 route_hint=match.destination), entries)
             target = label(match.destination)
-            if decision.action is RouteAction.REJECT or not decision.entry:
-                target += " (" + unavailable + ")"
-            elif decision.entry.display_name != match.destination:
-                target += " (" + label(decision.entry.display_name) + ")"
+            details = []
+            if decision.entry is None:
+                details.append(unassigned)
+            else:
+                name = label(decision.entry.display_name).strip()
+                if name and name.casefold() != target.casefold():
+                    details.append(name)
+                if decision.action is RouteAction.REJECT:
+                    details.append(offline if decision.reason is RouteReason.TARGET_UNREACHABLE else unavailable)
+            if details:
+                target += f" ({', '.join(details)})"
         lines.append(f"`{number}` → {target}")
         if len(lines) == 24:
             break
