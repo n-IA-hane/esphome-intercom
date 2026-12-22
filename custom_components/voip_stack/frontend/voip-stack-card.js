@@ -2081,6 +2081,11 @@ class VoipStackCard extends HTMLElement {
     });
     els.destRow.hidden = !(showCall || transferring) || keypadOpen;
     els.destValue.textContent = this._contactCyclerDestination(destination);
+    const caption = this._t(transferring ? "Destination" : "Quick contacts");
+    if (els.destLabel && els.destLabel.textContent !== caption) {
+      els.destLabel.textContent = caption;
+      els.destSelect.setAttribute("aria-label", caption);
+    }
     if (els.destSelect) {
       els.destSelect.hidden = !(accountMode || transferring) || keypadOpen;
       els.destValueWrap.classList.toggle("selecting", (accountMode || transferring) && !keypadOpen);
@@ -2621,7 +2626,7 @@ class VoipStackCard extends HTMLElement {
     const directory = !!this._directory?.length;
     const temporary = this._transferDraft ? this._transferDraft.directoryChoice : this._directoryChoice;
     const optionsKey = JSON.stringify({
-      directory, temporary, language: this._hass?.language,
+      directory, temporary, transfer: !!this._transferDraft, language: this._hass?.language,
       selected: publicDialTarget(current),
       targets: targets.map(target => [publicDialTarget(target), target.name]),
     });
@@ -2655,7 +2660,7 @@ class VoipStackCard extends HTMLElement {
       if (!current) {
         const prompt = document.createElement("option");
         prompt.value = "";
-        prompt.textContent = this._t("Destination");
+        prompt.textContent = this._t(this._transferDraft ? "Destination" : "Choose a contact");
         prompt.disabled = true;
         prompt.selected = true;
         options.push(prompt);
@@ -3092,7 +3097,8 @@ class VoipStackCard extends HTMLElement {
       if (!callId) {
         // Mailbox playback and DTMF are an audio application. Override this
         // call's intent before camera permission/preparation, never the phone preference.
-        const reply = await this._startCall("*97", { sendVideo: false });
+        const access = this._accountSnapshot?.voicemail?.access_code || "*97";
+        const reply = await this._startCall(access, { sendVideo: false });
         if (!sameView() || this._mailboxOperation !== operation) return;
         callId = reply?.call_id || "";
         if (!callId || reply?.superseded || !Number.isSafeInteger(reply.generation) || reply.generation <= 0) {

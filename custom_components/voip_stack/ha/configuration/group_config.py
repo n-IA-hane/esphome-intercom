@@ -8,7 +8,7 @@
 from uuid import uuid4
 import logging
 
-from ...pbx.plan.directory import GroupDestination, GroupKind
+from ...pbx.plan.directory import GroupDestination, GroupKind, QueueAgentDestination
 from ...pbx.plan.roster import RosterEntry
 from ...pbx.account.identity import normalize_roster_key
 
@@ -183,12 +183,13 @@ def prepare_contact_group_commands(hass, entry, commands, *, contacts):
 def validate_group_namespace(hass, entry, data, *, exclude=""):
     from .config_validation import entry_route_mappings, mapping_route_aliases, normalized_aliases
     wanted = normalized_aliases((data["name"], data.get("extension")))
-    from ...pbx.plan.mailbox_address import parse_mailbox_address
+    from ...pbx.plan.mailbox_address import MailboxCodes, parse_mailbox_address
     from ...pbx.plan.parking_address import parking_addresses, parse_parking_address
     parking = parking_addresses(entry.data.get("parking", {}))
+    codes = MailboxCodes.from_data(entry.data)
     for alias in (data["name"], data.get("extension", "")):
-        if alias and (parse_mailbox_address(alias) is not None or parse_parking_address(parking, alias) is not None
-                      or alias.startswith(("queue-login+", "queue-pause+"))):
+        if alias and (parse_mailbox_address(alias, codes) is not None or parse_parking_address(parking, alias) is not None
+                      or QueueAgentDestination.parse(alias) is not None):
             raise ValueError("The name or extension is reserved for a telephone service")
     for identity, other in group_records(entry).items():
         if identity != exclude and wanted & normalized_aliases((other["name"], other.get("extension"))):

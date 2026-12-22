@@ -102,11 +102,11 @@ def resolve_mailbox_route(hass, target: str, entries, *, source_endpoint_id=""):
     from ...pbx.plan.routing import RouteAction, RouteDecision, RouteReason
     from ...pbx.plan.roster import RosterEntry
     from ..runtime.entry import runtime_data
-    from ..configuration.voicemail_config import mailbox_routes_available
+    from ..configuration.voicemail_config import mailbox_codes, mailbox_routes_available
     from ...pbx.plan.mailbox_address import parse_mailbox_address
 
     raw = str(target or "").strip()
-    address = parse_mailbox_address(raw)
+    address = parse_mailbox_address(raw, mailbox_codes(hass))
     if address is None or not mailbox_routes_available(hass):
         return None
     if any(str(value or "").strip().casefold() == raw.casefold()

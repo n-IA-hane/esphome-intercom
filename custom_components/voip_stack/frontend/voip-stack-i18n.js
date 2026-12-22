@@ -4,6 +4,10 @@
 // https://github.com/sponsors/n-IA-hane
 
 const CS = {
+  "Quick contacts": "Rychlé kontakty",
+  "Choose a contact": "Vyberte kontakt",
+  "Previous quick contact": "Předchozí rychlý kontakt",
+  "Next quick contact": "Další rychlý kontakt",
   "Linked SIP account": "Propojený účet SIP",
   "Unlink from this contact": "Odpojit od kontaktu",
   "The extension belongs to the SIP account. Phonebook visibility here only applies to additional numbers.": "Linka patří účtu SIP. Viditelnost v seznamu se zde týká jen dalších čísel.",
@@ -597,6 +601,10 @@ const CS = {
 };
 
 const PT_BR = {
+  "Quick contacts": "Contatos rápidos",
+  "Choose a contact": "Escolha um contato",
+  "Previous quick contact": "Contato rápido anterior",
+  "Next quick contact": "Próximo contato rápido",
   "Linked SIP account": "Conta SIP vinculada",
   "Unlink from this contact": "Desvincular deste contato",
   "The extension belongs to the SIP account. Phonebook visibility here only applies to additional numbers.": "O ramal pertence à conta SIP. Aqui a visibilidade na agenda só vale para números adicionais.",
@@ -1275,6 +1283,10 @@ const PT_BR = {
 };
 
 const DE = {
+  "Quick contacts": "Kurzwahlkontakte",
+  "Choose a contact": "Kontakt auswählen",
+  "Previous quick contact": "Vorheriger Kurzwahlkontakt",
+  "Next quick contact": "Nächster Kurzwahlkontakt",
   "Linked SIP account": "Verknüpftes SIP-Konto",
   "Unlink from this contact": "Vom Kontakt trennen",
   "The extension belongs to the SIP account. Phonebook visibility here only applies to additional numbers.": "Die Nebenstelle gehört zum SIP-Konto. Die Sichtbarkeit im Telefonbuch betrifft hier nur weitere Nummern.",
@@ -1868,6 +1880,10 @@ const DE = {
 };
 
 const FR = {
+  "Quick contacts": "Contacts rapides",
+  "Choose a contact": "Choisir un contact",
+  "Previous quick contact": "Contact rapide précédent",
+  "Next quick contact": "Contact rapide suivant",
   "Linked SIP account": "Compte SIP associé",
   "Unlink from this contact": "Dissocier de ce contact",
   "The extension belongs to the SIP account. Phonebook visibility here only applies to additional numbers.": "Le poste appartient au compte SIP. La visibilité dans cet annuaire ne concerne ici que les numéros supplémentaires.",
@@ -2461,6 +2477,10 @@ const FR = {
 };
 
 const IT = {
+  "Quick contacts": "Contatti rapidi",
+  "Choose a contact": "Scegli un contatto",
+  "Previous quick contact": "Contatto rapido precedente",
+  "Next quick contact": "Contatto rapido successivo",
   "Linked SIP account": "Account SIP collegato",
   "Unlink from this contact": "Scollega dalla scheda contatto",
   "The extension belongs to the SIP account. Phonebook visibility here only applies to additional numbers.": "L'interno appartiene all'account SIP. Qui scegli se mostrare in rubrica gli eventuali numeri aggiuntivi.",
@@ -2529,7 +2549,7 @@ const IT = {
   "Synced address books and SIP accounts stay unchanged.": "Le rubriche sincronizzate e gli account SIP restano invariati.",
   "Replacing contacts also removes their private numbers and links to SIP accounts. Check your forwarding rules first.": "Sostituendo i contatti elimini anche i loro numeri privati e i collegamenti agli account SIP. Prima controlla le deviazioni di chiamata.",
   "Preview": "Anteprima",
-  "Matches use the contact ID or the same name and phone number. Existing contacts keep their visibility, quick dial settings, private numbers and account links.": "VoIP Stack riconosce i contatti dall'identificativo oppure dal nome e dal numero di telefono. Conserva la visibilità, le destinazioni rapide, i numeri privati e i collegamenti agli account.",
+  "Matches use the contact ID or the same name and phone number. Existing contacts keep their visibility, quick dial settings, private numbers and account links.": "VoIP Stack riconosce i contatti dall'identificativo oppure dal nome e dal numero di telefono. Conserva la visibilità, i tasti rapidi, i numeri privati e i collegamenti agli account.",
   "Contacts from the file": "Contatti del file",
   "Leave this off to find contacts in Phonebook without adding a Dashboard tile for each one.": "Lascia disattivata questa opzione per cercare i contatti in Rubrica senza aggiungere un riquadro per ciascuno nella Dashboard.",
   "No changes to import.": "Nessuna modifica da importare.",
@@ -2550,10 +2570,10 @@ const IT = {
   "Try again": "Riprova",
   "No matching contacts.": "Nessun contatto corrispondente.",
   "Select a contact to call.": "Scegli un contatto da chiamare.",
-  "Add to quick dial": "Aggiungi alle destinazioni rapide",
-  "Remove from quick dial": "Rimuovi dalle destinazioni rapide",
+  "Add to quick dial": "Aggiungi ai contatti rapidi",
+  "Remove from quick dial": "Rimuovi dai contatti rapidi",
   "Open VoIP Stack settings": "Apri le impostazioni di VoIP Stack",
-  "Quick dial": "Destinazione rapida",
+  "Quick dial": "Contatto rapido",
   "Also add a quick dial button": "Aggiungi anche un tasto rapido",
   "Default ringtone": "Suoneria predefinita",
   "All matching entries": "Tutte le voci filtrate",
@@ -3054,6 +3074,10 @@ const IT = {
 };
 
 const AR = {
+  "Quick contacts": "جهات الاتصال السريعة",
+  "Choose a contact": "اختر جهة اتصال",
+  "Previous quick contact": "جهة الاتصال السريعة السابقة",
+  "Next quick contact": "جهة الاتصال السريعة التالية",
   "Linked SIP account": "حساب SIP مرتبط",
   "Unlink from this contact": "إلغاء الربط بجهة الاتصال",
   "The extension belongs to the SIP account. Phonebook visibility here only applies to additional numbers.": "الرقم الداخلي تابع لحساب SIP. إعدادات الظهور في الدليل هنا تخص الأرقام الإضافية فقط.",

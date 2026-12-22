@@ -110,14 +110,41 @@ automation takes precedence over the phone's configured fallback.
 
 ## Access from a telephone
 
-Configure a SIP handset's voicemail button to dial `*97`. This opens that
-identified phone's own mailbox without a PIN. The same number works from the
-SIP account keypad. `mailbox` is an equivalent named destination.
+What do you want the phone to do? Suppose Alex has extension **401**.
 
-To access another mailbox, dial `*98` and enter its extension, or call
-`mailbox.<phone>` directly. That mailbox must have a configured PIN. No PIN
-means access from other phones is disabled. These are PBX feature-code choices,
-not numbers mandated by SIP.
+| Action | Keypad defaults | Named destination |
+| --- | --- | --- |
+| Listen to your own messages | `*97` | `mailbox` |
+| Listen to Alex's messages from another extension | `*98`, enter `401#`, then Alex's PIN and `#` | `mailbox+401`, then Alex's PIN and `#` |
+| Leave Alex a message without ringing the phone | `*60401` | `voicemail+401` |
+
+An authenticated phone can open its own mailbox without entering a PIN.
+To listen from a different phone the mailbox must have a PIN. Without a PIN,
+access from other phones is disabled. The named destinations also accept
+the account name. Existing `mailbox.<phone>` and `voicemail.<phone>` addresses
+continue to work.
+
+### Change the keypad codes
+
+In **Settings > Devices & services > VoIP Stack**, open **Reconfigure** and
+expand **Advanced**. Change one or more of these values, then submit.
+
+- **Code to listen to your voicemail** opens your own messages.
+- **Code to check voicemail with a PIN** asks for the mailbox extension.
+- **Prefix to leave a message** goes before the extension. For example, with
+  `*73` as the prefix, dial `*73401` to leave Alex a message.
+
+Start each code with `*` followed by one to eight digits. Keep the codes
+distinct and avoid using one as the start of another. The `*8` range is
+reserved for call pickup. If Home Assistant reports an existing destination,
+choose another code or move the conflicting destination first.
+
+The phone cards use the configured access code. Update any manually
+programmed handset keys or automations that use the old digits. The named
+addresses stay the same when you change the codes. A SIP message light uses
+the phone's own SIP username for `message-summary` subscriptions.
+
+### Listen and manage messages
 
 | Key | Operation |
 | --- | --- |
@@ -154,7 +181,7 @@ MWI does not carry a message catalog, recordings or transcriptions.
 
 ## Send a call to voicemail
 
-Call `voicemail.<phone>` or `*60<extension>` to leave a message directly.
+Call `voicemail+401` or use the configured deposit prefix followed by the extension.
 Automation dialplans can use `voip_stack.send_to_voicemail`, selecting the
 destination phone with the **Mailbox** picker. It uses the current call from
 the native VoIP trigger or the preceding Automation `call` action.

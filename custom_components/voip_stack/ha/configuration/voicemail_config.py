@@ -7,6 +7,7 @@
 
 from homeassistant.exceptions import ServiceValidationError
 
+from ...pbx.plan.mailbox_address import MailboxCodes
 from .entry import config_entry
 
 IVR_LANGUAGES = frozenset({"en", "it", "de", "pt", "ar"})
@@ -38,12 +39,17 @@ def voicemail_config(hass):
     return config
 
 
+def mailbox_codes(hass) -> MailboxCodes:
+    entry = config_entry(hass)
+    return MailboxCodes.from_data(entry.data if entry is not None else None)
+
+
 def mailbox_routes_available(hass):
     """Keep preexisting user routes authoritative when feature codes collide."""
     from .config_validation import entry_route_mappings, mailbox_namespace_conflicts
     entry = config_entry(hass)
     return entry is not None and not mailbox_namespace_conflicts(
-        entry_route_mappings(entry, entry.data, include_features=False))
+        entry_route_mappings(entry, entry.data))
 
 
 def require_voicemail_config(hass):

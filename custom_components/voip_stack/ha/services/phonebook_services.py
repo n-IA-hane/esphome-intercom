@@ -65,7 +65,8 @@ def _runtime_route_mappings(hass: Any) -> list[Mapping[str, Any]]:
     parking = parking_settings(hass)
     if parking.get("enabled"):
         mappings.append({"parking_feature_routes": parking})
-    mappings.append({"mailbox_feature_routes": True})
+    from ..configuration.voicemail_config import mailbox_codes
+    mappings.append({"mailbox_feature_routes": mailbox_codes(hass)})
     registry = endpoint_directory(hass)
     mappings.extend(
         {

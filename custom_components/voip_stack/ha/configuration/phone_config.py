@@ -24,6 +24,7 @@ from homeassistant.core import HomeAssistant, callback
 
 from ..runtime.local_identity import home_phone_name
 from .registration_policy import async_enable_registrar_for_new_account
+from ...pbx.plan.mailbox_address import MailboxCodes
 from .config_validation import conflicting_route, mailbox_route_aliases
 from .const import (
     CONF_SIP_VIDEO,
@@ -775,7 +776,7 @@ def validate_sip_account_namespace(
                 data.get(CONF_PHONE_EXTENSION),
             ),
             candidate_username=data.get(CONF_PHONE_USERNAME),
-            candidate_mailbox_routes=mailbox_route_aliases(data),
+            candidate_mailbox_routes=mailbox_route_aliases(data, MailboxCodes.from_data(entry.data)),
             candidate_groups=groups,
             existing=(*existing, *accepted),
         )

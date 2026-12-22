@@ -228,7 +228,7 @@ async def test_two_department_mailboxes_without_registered_phones_remain_indepen
         lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=name, name=name, username=name,
             kind=EndpointKind.SIP_ACCOUNT, device_id="device-" + name, extension=extension, availability="offline"))
         assert not _integration_services(hass).get("registrar").registered_contacts(name)
-        for direct in ("voicemail." + name, "*60" + extension):
+        for direct in ("voicemail." + name, "voicemail+" + name, "voicemail+" + extension, "*60" + extension):
             decision = resolve_mailbox_route(hass, direct, [])
             assert decision.action == RouteAction.VOICEMAIL
             assert decision.entry.mailbox.mode == MailboxMode.DEPOSIT
@@ -247,7 +247,7 @@ async def test_two_department_mailboxes_without_registered_phones_remain_indepen
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("address", ["voicemail.kitchen", "*603000"])
+@pytest.mark.parametrize("address", ["voicemail.kitchen", "voicemail+3000", "*603000"])
 async def test_empty_queue_deposits_audio_without_a_registered_department_handset(queue_lab, mailbox_lab, address):
     from dataclasses import replace
     from custom_components.voip_stack.core import rtp
@@ -917,7 +917,8 @@ async def test_no_answer_routes_browser_into_mailbox_without_second_sip_call(bro
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_sip_phone_deposits_through_real_listener_without_browser(trunks, tmp_path):
+@pytest.mark.parametrize("address", ["voicemail.kitchen", "voicemail+401", "*73401"])
+async def test_sip_phone_deposits_through_real_listener_without_browser(trunks, tmp_path, address):
     import socket
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
@@ -927,15 +928,15 @@ async def test_sip_phone_deposits_through_real_listener_without_browser(trunks, 
     lab.hass.config.config_dir = str(tmp_path)
     lab.hass.config.media_dirs = {"local": str(tmp_path / "media")}
     entry = config_entry(lab.hass)
-    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail": {
+    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail_deposit_prefix": "*73", "voicemail": {
         "enabled": True, "tts_entity_id": "tts.test", "language": "en",
     }})
     lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(
         subentry_type="phone", title="Kitchen", unique_id="phone:kitchen",
-        data={"endpoint_id": "kitchen", "name": "Kitchen", "kind": "browser",
+        data={"endpoint_id": "kitchen", "name": "Kitchen", "extension": "401", "kind": "browser",
               "voicemail": {"enabled": True, "max_seconds": 10}},
     ))
-    lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="kitchen", name="Kitchen", kind=EndpointKind.BROWSER))
+    lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="kitchen", name="Kitchen", extension="401", kind=EndpointKind.BROWSER))
     audio = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     audio.bind(("127.0.0.2", 0))
     audio.setblocking(False)
@@ -957,7 +958,7 @@ async def test_sip_phone_deposits_through_real_listener_without_browser(trunks, 
 
     unsubscribe = lab.hass.bus.async_listen(CALL_EVENT, state)
     try:
-        result = await client.invite(target="voicemail.kitchen", remote_host="127.0.0.1",
+        result = await client.invite(target=address, remote_host="127.0.0.1",
                                      remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
         if result == "ringing":
             result = await client.wait_for_final(timeout=3)
@@ -1349,7 +1350,7 @@ async def test_feature_code_does_not_shadow_plain_numeric_extension(mailbox_lab)
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize(("digits_transport", "message_format"), [("info", "wav"), ("rtp", "wav"), ("info", "opus")])
-@pytest.mark.parametrize("other_mailbox", [False, True])
+@pytest.mark.parametrize("other_mailbox", [False, True, "extension", "login"])
 @pytest.mark.parametrize("mailbox_id", ["source", "esphome:fixture-device"])
 async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_path, monkeypatch, caplog, digits_transport, other_mailbox, mailbox_id, message_format):
     import math
@@ -1366,7 +1367,7 @@ async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_pat
     lab.hass.config.config_dir = str(tmp_path)
     lab.hass.config.media_dirs = {"local": str(tmp_path / "media")}
     entry = config_entry(lab.hass)
-    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail": {
+    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail_login_code": "*72", "voicemail": {
         "enabled": True, "tts_entity_id": "tts.test", "language": "en",
     }})
     lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(
@@ -1434,18 +1435,21 @@ async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_pat
                     sequence += 1
                     await lab.hass.loop.sock_sendto(audio, raw, (client.dialog.remote_rtp_host, client.dialog.remote_rtp_port))
     try:
-        result = await client.invite(target=f"mailbox.{mailbox_id}" if other_mailbox else "*97", remote_host="127.0.0.1",
+        target = {False: "*97", True: f"mailbox.{mailbox_id}", "extension": "mailbox+101", "login": "*72"}[other_mailbox]
+        result = await client.invite(target=target, remote_host="127.0.0.1",
                                      remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
         if result == "ringing":
             result = await client.wait_for_final(timeout=3)
         assert result == "in_call"
         session = lab.calls.get_session(client.dialog_ids.call_id)
-        assert session.callee == "Voicemail: Source"
+        assert session.callee == ("Voicemail" if other_mailbox == "login" else "Voicemail: Source")
         application = lab.calls.resource_for(session.call_id, "voicemail")
         request_uri = application.invite.request_uri
-        assert request_uri.user == (f"mailbox.{mailbox_id}" if other_mailbox else "*97")
-        if other_mailbox and ":" in mailbox_id:
+        assert request_uri.user == target
+        if other_mailbox is True and ":" in mailbox_id:
             assert "%3A" in str(request_uri)
+        if other_mailbox == "login":
+            await press("101#")
         if other_mailbox:
             await press("0000#" + pin + "#")
         async with asyncio.timeout(3):
@@ -2104,3 +2108,32 @@ async def test_media_transcripts_and_messages_follow_the_account_and_permission(
             await source.async_resolve_media(item(transcript.identifier))
     finally:
         websocket_api.current_connection.reset(token)
+
+
+async def test_custom_keypad_codes_follow_the_live_card_and_preserve_named_routes(mailbox_lab):
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import entry_runtime_signature
+    from custom_components.voip_stack.ha.directory.mailbox_snapshot import mailbox_snapshot
+    from custom_components.voip_stack.ha.media.mailbox import resolve_mailbox_route
+    from custom_components.voip_stack.pbx.plan.directory import MailboxMode
+    from custom_components.voip_stack.pbx.plan.mailbox_address import MailboxCodes
+
+    lab = mailbox_lab
+    hass = lab.hass
+    entry = config_entry(hass)
+    lab.runtime.endpoints.update("kitchen", extension="0401")
+    baseline = entry_runtime_signature(entry)
+    assert mailbox_snapshot(hass, "kitchen").get("access_code", "*97") == "*97"
+    custom = MailboxCodes("*71", "*72", "*73")
+    hass.config_entries.async_update_entry(entry, data={**entry.data, **custom.as_data()})
+    assert entry_runtime_signature(entry) == baseline
+    assert mailbox_snapshot(hass, "kitchen")["access_code"] == "*71"
+    for address, mode in (("*71", MailboxMode.OWN), ("mailbox", MailboxMode.OWN),
+                          ("*72", MailboxMode.LOGIN), ("mailbox+0401", MailboxMode.ACCESS),
+                          ("mailbox.0401", MailboxMode.ACCESS), ("*730401", MailboxMode.DEPOSIT),
+                          ("voicemail+0401", MailboxMode.DEPOSIT), ("voicemail.0401", MailboxMode.DEPOSIT)):
+        result = resolve_mailbox_route(hass, address, [], source_endpoint_id="kitchen")
+        assert result.entry.mailbox.mode is mode
+        if mode is not MailboxMode.LOGIN:
+            assert result.entry.mailbox.endpoint_id == "kitchen"
+    for old in ("*97", "*98", "*600401", "*73", "sip:mailbox+0401@example.org", "voicemail+0401@example.org"):
+        assert resolve_mailbox_route(hass, old, []) is None

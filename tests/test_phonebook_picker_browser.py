@@ -157,7 +157,9 @@ def test_card_requires_confirmation_and_preserves_the_saved_quick_target(card_pa
     page = card_page
     sip_directory(page)
     picker = page.locator(".destination-select")
-    assert picker.locator("option").all_text_contents() == ["Phonebook…", "Destination"]
+    assert picker.locator("option").all_text_contents() == ["Phonebook…", "Choose a contact"]
+    assert picker.get_attribute("aria-label") == "Quick contacts"
+    assert page.locator(".destination-label").inner_text() == "Quick contacts"
     assert page.evaluate("card._getAccountTargetDevice()") is None
     assert page.evaluate("card._els.callBtn.disabled")
     page.evaluate("""() => {
@@ -454,7 +456,10 @@ def test_internal_phonebook_selection_needs_confirmation_and_is_revoked_on_remov
     picker = page.locator(".destination-select")
     if transfer:
         page.evaluate("startTransfer()")
-    assert picker.locator("option").all_text_contents() == ["Phonebook…", "Destination"]
+    assert picker.locator("option").all_text_contents() == [
+        "Phonebook…", "Destination" if transfer else "Choose a contact"
+    ]
+    assert picker.get_attribute("aria-label") == ("Destination" if transfer else "Quick contacts")
     picker.select_option(index=0)
     page.get_by_text("Annunci ufficio", exact=True).click()
     assert picker.input_value() == "7998"
@@ -578,6 +583,7 @@ def test_dashboard_switches_account_directories_and_ignores_outdated_responses(d
     welcome = page.locator('[data-key="contact:entry708"]')
     announcements.wait_for()
     assert welcome.count() and not queue.count()
+    assert page.locator("#dashboard-contacts-heading").inner_text().startswith("Quick contacts")
     assert page.evaluate("books") == ["studio"]
     page.locator(".directory-tile button").click()
     page.locator(".directory-person").filter(has_text="Annunci ufficio").click()
@@ -656,7 +662,7 @@ def test_sip_card_discards_pending_search_on_connection_change_and_refuses_wrong
       window.delaySearch=true;
     }""")
     menu = page.locator(".destination-select")
-    assert menu.locator("option").all_text_contents() == ["Phonebook…","Destination"]
+    assert menu.locator("option").all_text_contents() == ["Phonebook…","Choose a contact"]
     menu.select_option(index=0)
     page.wait_for_function("pending.length===1")
     page.evaluate("""() => {
@@ -773,3 +779,21 @@ def test_dashboard_uses_monitored_esp_owner_for_account_directory(dashboard_page
     assert page.evaluate("books") == ["reception"]
     assert page.evaluate("lookups") == ["reception"]
     assert page.evaluate("calls") == [["reception","7998"]]
+
+
+def test_quick_contact_caption_follows_the_profile_and_keeps_transfer_separate(card_page):
+    page = card_page
+    sip_directory(page)
+    for locale, caption in (("it", "Contatti rapidi"), ("de", "Kurzwahlkontakte"),
+                            ("fr", "Contacts rapides"), ("cs", "Rychlé kontakty"),
+                            ("pt-BR", "Contatos rápidos"), ("ar", "جهات الاتصال السريعة"),
+                            ("en", "Quick contacts")):
+        page.evaluate("language => {card._hass.language=language; card._render()}", locale)
+        assert page.locator(".destination-label").inner_text() == caption
+        assert page.locator(".destination-select").get_attribute("aria-label") == caption
+    page.evaluate("card._hass.language='it'; card._render()")
+    menu = page.get_by_role("combobox", name="Contatti rapidi", exact=True)
+    assert menu.locator("option").all_text_contents() == ["Rubrica…", "Scegli un contatto"]
+    page.evaluate("startTransfer()")
+    assert page.locator(".destination-label").inner_text() == "Destinazione"
+    assert page.locator(".destination-select").get_attribute("aria-label") == "Destinazione"

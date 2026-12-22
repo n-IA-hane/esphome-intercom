@@ -6,18 +6,56 @@
 """Mailbox addresses shared by PBX routing and configuration validation."""
 
 
-def parse_mailbox_address(target: object) -> tuple[str, str] | None:
+from collections.abc import Mapping
+from dataclasses import dataclass
+import re
+
+
+@dataclass(frozen=True, slots=True)
+class MailboxCodes:
+    """Numeric keypad choices. Named SIP addresses are stable across changes."""
+
+    own: str = "*97"
+    login: str = "*98"
+    deposit: str = "*60"
+
+    @classmethod
+    def from_data(cls, data: Mapping[str, object] | None) -> "MailboxCodes":
+        values = data or {}
+        defaults = cls()
+        return cls(
+            own=str(values.get("voicemail_own_code", defaults.own)),
+            login=str(values.get("voicemail_login_code", defaults.login)),
+            deposit=str(values.get("voicemail_deposit_prefix", defaults.deposit)),
+        )
+
+    def as_data(self) -> dict[str, str]:
+        return {"voicemail_own_code": self.own, "voicemail_login_code": self.login,
+                "voicemail_deposit_prefix": self.deposit}
+
+    def validate(self) -> None:
+        codes = (self.own, self.login, self.deposit)
+        for i, value in enumerate(codes):
+            if (not re.fullmatch(r"\*[0-9]{1,8}", value) or value.startswith("*8")
+                    or any(value.startswith(other) for j, other in enumerate(codes) if i != j)):
+                raise ValueError("invalid_mailbox_codes")
+
+
+def parse_mailbox_address(target: object, codes: MailboxCodes = MailboxCodes()) -> tuple[str, str] | None:
     raw = str(target or "").strip()
     lower = raw.casefold()
     if "@" in raw or lower.startswith(("sip:", "sips:")):
         return None
-    if lower in {"*97", "mailbox"}:
+    if lower in {codes.own, "mailbox"}:
         return "own", ""
-    if lower == "*98":
+    if lower == codes.login:
         return "login", ""
-    for prefix, mode in (("mailbox.", "access"), ("voicemail.", "deposit")):
+    for prefix, mode in (("mailbox.", "access"), ("mailbox+", "access"),
+                         ("voicemail.", "deposit"), ("voicemail+", "deposit")):
         if lower.startswith(prefix):
             return mode, raw[len(prefix):]
-    if raw.startswith("*60") and raw[3:].isdigit():
-        return "deposit", raw[3:]
+    if codes.deposit and raw.startswith(codes.deposit):
+        extension = raw[len(codes.deposit):]
+        if extension.isascii() and extension.isdigit():
+            return "deposit", extension
     return None

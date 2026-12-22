@@ -2909,17 +2909,18 @@ def test_transcript_retires_on_new_call_or_lost_control(popup_page, event, pendi
     assert page.evaluate("services.some(s=>s.service==='hangup')") is False
 
 
-def test_transcript_audio_option_uses_existing_audio_only_mailbox_call(popup_page):
+@pytest.mark.parametrize("access", ["*97", "*71"])
+def test_transcript_audio_option_uses_existing_audio_only_mailbox_call(popup_page, access):
     page = popup_page
     setup_mailbox(page)
-    page.evaluate("""() => {
+    page.evaluate("""access => {
       savedMessages[0].transcription={status:"complete",text:"A message"};
-      push({voicemail:{...current.voicemail,revision:"ready"}});
-    }""")
+      push({voicemail:{...current.voicemail,revision:"ready",...(access==="*97"?{}:{access_code:access})}});
+    }""", access)
     assert page.locator(".mailbox-list summary").count() == 0
     page.get_by_role("button", name="Listen: Fixture,").click()
     page.wait_for_function("!mailboxCard._mailboxBusy&&digits.join('')==='01#'")
-    assert page.evaluate("originations.map(data=>data.destination)") == ["*97"]
+    assert page.evaluate("originations.map(data=>data.destination)") == [access]
     assert page.evaluate("cameraRequests") == 0
     assert page.evaluate("services.some(s=>s.service==='hangup')") is False
 

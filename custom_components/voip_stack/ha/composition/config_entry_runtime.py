@@ -57,6 +57,7 @@ def entry_runtime_signature(entry: ConfigEntry) -> dict:
             EXTERNAL_CALL_BLOCKED_ENDPOINTS, CONF_ESPHOME_PHONE_POLICIES,
             "default_trunk_id", "default_ringing_timeout", "max_dialog_subscription_expires", "service_timeouts",
             "esphome_mailboxes", "voicemail", "parking",
+            "voicemail_own_code", "voicemail_login_code", "voicemail_deposit_prefix",
             "managed_esphome_phones", "esphome_sip_enrollments",
             "esphome_phone_memberships",
             "phone_services",

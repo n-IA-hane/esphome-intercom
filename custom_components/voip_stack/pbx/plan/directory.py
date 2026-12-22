@@ -225,15 +225,19 @@ class QueueAgentDestination:
     queue: str
     control: QueueAgentControl
 
+    def dial_target(self) -> str:
+        """Provision the same user part for dialing and lamp subscriptions."""
+        return f"queue{self.control.value}+{self.queue}"
+
     @classmethod
     def parse(cls, address: str) -> QueueAgentDestination | None:
-        """Decode installed desk-phone dial keys and SUBSCRIBE resource addresses."""
+        """Keep installed keys working, including handsets that strip the first hyphen."""
         command, separator, queue = address.partition("+")
         if not separator:
             return None
-        if command == "queue-login":
+        if command in {"queuelogin", "queue-login"}:
             return cls(queue, QueueAgentControl.LOGIN)
-        if command == "queue-pause":
+        if command in {"queuepause", "queue-pause"}:
             return cls(queue, QueueAgentControl.PAUSE)
         return None
 

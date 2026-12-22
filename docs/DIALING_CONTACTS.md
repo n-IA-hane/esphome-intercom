@@ -7,7 +7,7 @@ to 50 contacts at a time.
 ## Call from the dashboard
 
 1. Set **Calling phone** to the phone you want to use.
-2. Open **Phonebook** under **Contacts** while that phone is idle. Search by
+2. Open **Phonebook** under **Quick contacts** while that phone is idle. Search by
    name, number, organization or category. The arrows below the list move
    between pages.
 3. Select a contact with a single number to call immediately. If the contact
@@ -22,7 +22,7 @@ Choose Amina to see her two numbers, then tap the one you need.
 
 ## Call or transfer from a phone card
 
-On a **SIP account** card, open the destination menu and select
+On a **SIP account** card, open **Quick contacts** and select
 **Phonebook…** at the top. Choose a contact and, if asked, a number.
 Check the destination on the card, then press **Call**. The choice is
 temporary. It leaves your saved quick dial selection unchanged.

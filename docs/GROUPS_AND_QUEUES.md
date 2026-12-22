@@ -270,11 +270,17 @@ data:
 ## SIP keys and BLF
 
 An authenticated SIP phone can dial or subscribe to these user parts at the HA
-SIP domain, replacing `<groupid>` with the queue's stable group ID:
+SIP domain. Use the queue extension, name or stable group ID after the plus
+sign. For example, for a queue on extension 1002, configure these two keys.
 
-- `queue-login+<groupid>` toggles its own state between logged out and available.
-- `queue-pause+<groupid>` switches a paused phone to available; otherwise it sets
-  the phone to paused. Using it while logged out therefore logs in as paused.
+- `queuelogin+1002` signs the agent in or out.
+- `queuepause+1002` starts or ends a pause. A signed-out agent joins paused.
+
+VoIP Stack provisions the same value for the button and its lamp. Existing
+`queue-login+1002` and `queue-pause+1002` keys still work, even if the
+phone drops the hyphen only when dialing. Keep any hyphens in the queue
+name itself. The older forms `queue-login+<groupid>` and
+`queue-pause+<groupid>` remain valid for installed phones.
 
 These controls resolve the authenticated calling/subscribing phone. They do
 not accept another agent's identity and require that phone to belong to the

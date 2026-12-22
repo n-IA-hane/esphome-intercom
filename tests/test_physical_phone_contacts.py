@@ -78,15 +78,20 @@ def test_legacy_contact_with_a_number_shadowed_by_a_group_uses_its_name():
     assert next(current.directory.dial_users(entry)) == entry.number
 
 
-def test_queue_key_uses_the_public_name_within_the_slot_budget():
+@pytest.mark.parametrize(("function", "command"), [("queue_login", "queuelogin"), ("queue_pause", "queuepause")])
+def test_queue_key_uses_the_public_name_within_the_slot_budget(function, command):
     current = runtime(contact())
     queue = SimpleNamespace(queue_id="q1", name="Support desk", extension="", members={"sip:line"})
     current.queues = SimpleNamespace(resolve=lambda ref: queue)
-    config = phone(function="queue_login")
+    config = phone(function=function)
     config["keys"][0]["target"] = queue.queue_id
-    profile = {"capabilities": {"key_slots": [{"slot": "1", "functions": ["queue_login"], "max_value_bytes": 31}]}}
+    profile = {"capabilities": {"key_slots": [{"slot": "1", "functions": [function], "max_value_bytes": 31}]}}
     key, = profile_module.resolve_phone_keys(current, config, profile)
-    assert key["dial_target"] == key["subscription_target"] == "queue-login+Support%20desk"
+    assert key["dial_target"] == key["subscription_target"] == f"{command}+Support%20desk"
+    queue.extension = "0102"
+    numeric, = profile_module.resolve_phone_keys(current, config, profile)
+    assert numeric["dial_target"] == numeric["subscription_target"] == f"{command}+0102"
+    queue.extension = ""
     queue.name = "Very long reception desk name"
     with pytest.raises(ValueError, match="phone_key_target_too_long"):
         profile_module.resolve_phone_keys(current, config, profile)
@@ -152,3 +157,14 @@ def test_unqualified_fanvil_blf_does_not_gain_a_pickup_mapping():
     profile = {**PROFILE, "vendor": "fanvil"}
     key, = profile_module.resolve_phone_keys(current, physical, profile)
     assert key["pickup_target"] == ""
+
+
+def test_queue_control_spelling_only_matches_exact_prefixes():
+    parse = _load_module("pbx.plan.directory").QueueAgentDestination.parse
+    for control in ("login", "pause"):
+        old = parse(f"queue-{control}+north-desk+02")
+        new = parse(f"queue{control}+north-desk+02")
+        assert old == new and new.queue == "north-desk+02"
+        assert old.dial_target() == f"queue{control}+north-desk+02"
+        for other in (f"queue--{control}+x", f"queue_{control}+x", f"queue{control}x", f"xqueue{control}+x"):
+            assert parse(other) is None

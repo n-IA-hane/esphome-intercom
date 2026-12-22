@@ -24,6 +24,17 @@ The [directory follows the account](CONTACT_SOURCES.md#give-two-extensions-a-sho
 on the Dashboard, on SIP cards and on managed ESP phones. Rebuild supported
 ESP display firmware to browse the full phonebook in pages.
 
+## Give your desk phone a voicemail key
+
+`mailbox+401` plays messages for extension 401 after you enter its PIN from
+another phone. `voicemail+401` lets you leave a new message without making
+Alex's desk ring. Keep using `*97`, `*98` and `*60` or [choose your own
+keypad codes](VOICEMAIL.md#change-the-keypad-codes) under **Advanced**.
+
+Phone keys for a queue on 1002 now use `queuelogin+1002` and
+`queuepause+1002`. Installed keys with a hyphen still work. See
+[queue buttons and indicators](GROUPS_AND_QUEUES.md#sip-keys-and-blf).
+
 ## Send missed calls to a mobile
 
 Alex has one desk phone on **201**. In **Contacts**, add Alex or edit the

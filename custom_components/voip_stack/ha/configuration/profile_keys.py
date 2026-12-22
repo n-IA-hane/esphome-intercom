@@ -9,6 +9,7 @@ import re
 from urllib.parse import quote
 
 from ...core.sip import format_host_port
+from ...pbx.plan.directory import QueueAgentControl, QueueAgentDestination
 
 
 DIALOG_KEY_FUNCTIONS = frozenset({"blf", "queue_login", "queue_pause", "park"})
@@ -76,8 +77,9 @@ def _key_target(runtime, key, endpoint_id, sip_authority):
         queue = runtime.queues.resolve(target) if runtime.queues else None
         if queue is None or endpoint_id not in queue.members:
             raise ValueError("phone_queue_membership_required")
-        prefix = "queue-login+" if function == "queue_login" else "queue-pause+"
-        return _sip_user_targets((prefix + part for part in (queue.extension, queue.name) if part), sip_authority)
+        control = QueueAgentControl.LOGIN if function == "queue_login" else QueueAgentControl.PAUSE
+        targets = (QueueAgentDestination(part, control).dial_target() for part in (queue.extension, queue.name) if part)
+        return _sip_user_targets(targets, sip_authority)
     if function in {"park", "park_call"}:
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", target):
             raise ValueError("invalid_parking_target")

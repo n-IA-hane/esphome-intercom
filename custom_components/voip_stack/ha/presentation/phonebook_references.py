@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from ...core.sip import SipError, parse_sip_uri
 from ...pbx.account.identity import normalize_roster_key
-from ...pbx.plan.mailbox_address import parse_mailbox_address
+from ...pbx.plan.mailbox_address import MailboxCodes, parse_mailbox_address
 
 
 def _reference_keys(rows, book, viewer):
@@ -36,7 +36,7 @@ def _reference_keys(rows, book, viewer):
     return hidden
 
 
-def visible_references(published, rows, book, viewer=""):
+def visible_references(published, rows, book, viewer="", *, codes=MailboxCodes()):
     """Detach group members and routing metadata only at the publication boundary."""
     hidden = _reference_keys(rows, book, viewer)
     if not hidden:
@@ -47,7 +47,7 @@ def visible_references(published, rows, book, viewer=""):
             return False
         if normalize_roster_key(value) in hidden:
             return True
-        if mailbox := parse_mailbox_address(value):
+        if mailbox := parse_mailbox_address(value, codes):
             return normalize_roster_key(mailbox[1]) in hidden
         if value.casefold().startswith(("sip:", "sips:")):
             try:

@@ -112,7 +112,8 @@ async def websocket_for_account(hass, connection, msg):
             except ValueError:
                 continue
     if rows:
-        rows = visible_references(rows, directory.snapshot(), directory.contact_book, viewer)
+        from ..configuration.voicemail_config import mailbox_codes
+        rows = visible_references(rows, directory.snapshot(), directory.contact_book, viewer, codes=mailbox_codes(hass))
     connection.send_result(msg["id"], {"contacts": json.loads(dump_roster_json(rows))["contacts"],
                                        "account_directory": runtime.phonebook.account_directory})
 

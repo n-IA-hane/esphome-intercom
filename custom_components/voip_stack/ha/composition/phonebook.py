@@ -227,7 +227,8 @@ class PhonebookCoordinator(PhonebookRuntimePort):
                     published.extend(parse_roster_json([remote_roster_entry(contact)]))
                 except ValueError:  # RosterError
                     _LOGGER.debug("Skipping a remote contact the roster cannot hold")
-        return visible_references(published, rows, book)
+        from ..configuration.voicemail_config import mailbox_codes
+        return visible_references(published, rows, book, codes=mailbox_codes(self.hass))
 
     @callback
     def _report_name_conflicts(self, entries) -> None:

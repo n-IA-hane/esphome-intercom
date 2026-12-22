@@ -220,7 +220,7 @@ export function buildDashboardSkeleton(shadow, t, callbacks) {
   const scroller = dashboardElement("div", "scroller"); scroller.tabIndex = 0;
   const sections = {};
   const messages = [];
-  for (const [key, heading, description] of [["internals", "Extensions", "Registered endpoints on your system"], ["contacts", "Contacts", "Saved numbers, groups and automations"]]) {
+  for (const [key, heading, description] of [["internals", "Extensions", "Registered endpoints on your system"], ["contacts", "Quick contacts", "Saved numbers, groups and automations"]]) {
     const section = dashboardElement("section", "section"); const sectionHeader = dashboardElement("div", "section-header");
     const headingNode = dashboardElement("h3"); headingNode.id = `dashboard-${key}-heading`; section.setAttribute("aria-labelledby", headingNode.id);
     const descriptionNode = dashboardElement("p", "section-description");
@@ -263,7 +263,7 @@ export function buildDashboardSkeleton(shadow, t, callbacks) {
       button.title = t(label);
       button.setAttribute("aria-label", button.title);
     }
-    scroller.setAttribute("aria-label", `${t("Extensions")}, ${t("Contacts")}`);
+    scroller.setAttribute("aria-label", `${t("Extensions")}, ${t("Quick contacts")}`);
     close.setAttribute("aria-label", t("Close"));
   };
   localize();

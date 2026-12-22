@@ -56,7 +56,7 @@ def ha_router_decision(hass: HomeAssistant, target: str, entries: list, *, sourc
     if parking is not None and find_entry(entries, target, literal_only=True) is None:
         return parking
 
-    if str(target or "").strip().casefold().startswith(("voicemail.", "mailbox", "*97", "*98", "*60")):
+    if str(target or "").strip().casefold().startswith(("voicemail.", "voicemail+", "mailbox", "*")):
         from ...media.mailbox import resolve_mailbox_route
 
         mailbox = resolve_mailbox_route(hass, target, entries, source_endpoint_id=source_endpoint_id)

@@ -1044,13 +1044,13 @@ export function buildMainCardSkeleton(cardVersion) {
     prevBtn.type = "button";
     prevBtn.className = "nav-btn";
     prevBtn.title = translate("Previous");
-    prevBtn.setAttribute("aria-label", translate("Previous destination"));
+    prevBtn.setAttribute("aria-label", translate("Previous quick contact"));
     prevBtn.textContent = "<";
     const destValueWrap = document.createElement("div");
     destValueWrap.className = "destination-value";
     const destLabel = document.createElement("span");
     destLabel.className = "destination-label";
-    destLabel.textContent = translate("Destination");
+    destLabel.textContent = translate("Quick contacts");
     destValueWrap.appendChild(destLabel);
     const destValue = document.createTextNode("");
     const destText = document.createElement("span");
@@ -1059,14 +1059,14 @@ export function buildMainCardSkeleton(cardVersion) {
     destValueWrap.appendChild(destText);
     const destSelect = document.createElement("select");
     destSelect.className = "destination-select";
-    destSelect.setAttribute("aria-label", translate("Destination"));
+    destSelect.setAttribute("aria-label", translate("Quick contacts"));
     destSelect.hidden = true;
     destValueWrap.appendChild(destSelect);
     const nextBtn = document.createElement("button");
     nextBtn.type = "button";
     nextBtn.className = "nav-btn";
     nextBtn.title = translate("Next");
-    nextBtn.setAttribute("aria-label", translate("Next destination"));
+    nextBtn.setAttribute("aria-label", translate("Next quick contact"));
     nextBtn.textContent = ">";
     destRow.appendChild(prevBtn);
     destRow.appendChild(destValueWrap);
@@ -1579,7 +1579,7 @@ export function buildMainCardSkeleton(cardVersion) {
     this._els = {
       card, videoCanvas, nativeCameraHost, videoShade,
       header, headerName,
-      destRow, destValueWrap, destValue, destSelect, prevBtn, nextBtn, offlinePanel,
+      destRow, destValueWrap, destLabel, destValue, destSelect, prevBtn, nextBtn, offlinePanel,
       keypadPanel, keypadInput, keypadKeys, keypadGrid,
       answerBtn, declineBtn, hangupBtn, hangupState, hangupPeer, hangupStats, hangupDuration, callBtn, placeholderBtn,
       statusIndicator, statusText, statusReason,

@@ -88,7 +88,7 @@ def test_internal_destination_visibility_follows_the_server_in_all_languages():
                 quick.set_checked(value == "quick")
             dialog.get_by_role("button", name="Salva").click()
             page.wait_for_function("v => panel.items[0].directory_visibility === v", arg=value)
-            expect(button).to_contain_text({"quick":"Destinazione rapida","book":"Solo in rubrica",
+            expect(button).to_contain_text({"quick":"Contatto rapido","book":"Solo in rubrica",
                                             "hidden":"Solo composizione diretta"}[value])
             assert calls(page, "set_destination_visibility")[-1] == {
                 "type": "voip_stack/contacts/set_destination_visibility", "subentry_id": "office-id",
@@ -283,7 +283,7 @@ def test_bulk_quick_dial_and_select_ringtone_on_an_existing_contact():
         page.get_by_role("listitem").filter(has_text="Pizza").get_by_role(
             "checkbox"
         ).check()
-        page.get_by_role("button", name="Rimuovi dalle destinazioni rapide").click()
+        page.get_by_role("button", name="Rimuovi dai contatti rapidi").click()
         page.wait_for_function("requests.some(r=>r.type.endsWith('/set_presentation'))")
         (bulk,) = calls(page, "set_presentation")
         assert (

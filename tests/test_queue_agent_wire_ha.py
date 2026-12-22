@@ -157,47 +157,51 @@ async def _dial_key(lab, peer, listener, target, call_id, *, from_user=None, ret
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_login_pause_keys_retransmit_once_and_notify_only_the_registered_operator(agents):
+@pytest.mark.parametrize(("subscribe_prefix", "dial_prefix"), [
+    ("queue-", "queue-"), ("queue", "queue"), ("queue-", "queue"), ("queue", "queue-"),
+], ids=["installed", "compact", "dial-removes-hyphen", "mixed-subscription"])
+async def test_login_pause_keys_retransmit_once_and_notify_only_the_registered_operator(agents, subscribe_prefix, dial_prefix):
     lab, manager, peers, listener = agents
     a, b = peers
     for control in ("login", "pause"):
         identity = f"watch-{control}"
-        a.transport.sendto(a.request("SUBSCRIBE", f"queue-{control}+support", identity,
+        a.transport.sendto(a.request("SUBSCRIBE", f"{subscribe_prefix}{control}+support", identity,
             extra=(("Event", "dialog"), ("Expires", "300"), ("Accept", "application/dialog-info+xml"))), listener)
         assert (await a.response(identity, method="SUBSCRIBE")).status_code == 200
         await asyncio.wait_for(a.notifies.get(), 3)
-    await _dial_key(lab, a, listener, "queue-login+support", "login-a", retransmit=True)
+    await _dial_key(lab, a, listener, f"{dial_prefix}login+support", "login-a", retransmit=True)
     assert manager.agent_states["support"] == {"sip:queue_agent_a": "available", "sip:queue_agent_b": "logged_out"}
     login = ElementTree.fromstring((await asyncio.wait_for(a.notifies.get(), 3)).body)
-    assert "queue-login" in login.attrib["entity"]
+    assert f"{subscribe_prefix}login" in login.attrib["entity"]
     assert not login.findall("d:dialog", NS)
-    await _dial_key(lab, a, listener, "queue-pause+support", "pause-a", retransmit=True)
+    await _dial_key(lab, a, listener, f"{dial_prefix}pause+support", "pause-a", retransmit=True)
     assert manager.agent_states["support"] == {"sip:queue_agent_a": "paused", "sip:queue_agent_b": "logged_out"}
     pause = ElementTree.fromstring((await asyncio.wait_for(a.notifies.get(), 3)).body)
-    assert "queue-pause" in pause.attrib["entity"]
+    assert f"{subscribe_prefix}pause" in pause.attrib["entity"]
     assert pause.find("d:dialog/d:state", NS).text == "confirmed"
-    await _dial_key(lab, b, listener, "queue-login+support", "login-b", retransmit=True)
+    await _dial_key(lab, b, listener, f"{dial_prefix}login+support", "login-b", retransmit=True)
     assert manager.agent_states["support"] == {"sip:queue_agent_a": "paused", "sip:queue_agent_b": "available"}
     assert a.notifies.empty()
     assert all(not endpoint.active_call_id for endpoint in lab.runtime.endpoints.endpoints)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_queue_control_rejects_spoofed_registered_identity_wrong_source_and_trunk(agents):
+@pytest.mark.parametrize("prefix", ["queue-", "queue"])
+async def test_queue_control_rejects_spoofed_registered_identity_wrong_source_and_trunk(agents, prefix):
     lab, manager, peers, listener = agents
     a, b = peers
     original = dict(manager.agent_states["support"])
-    await _dial_key(lab, a, listener, "queue-login+support", "cross-agent", from_user=b.username, expected=403)
+    await _dial_key(lab, a, listener, f"{prefix}login+support", "cross-agent", from_user=b.username, expected=403)
     transport, intruder = await lab.hass.loop.create_datagram_endpoint(lambda: Peer(a.username), local_addr=("127.0.0.5", 0))
     try:
-        await _dial_key(lab, intruder, listener, "queue-pause+support", "unregistered-spoof", credentials=False, expected=401)
+        await _dial_key(lab, intruder, listener, f"{prefix}pause+support", "unregistered-spoof", credentials=False, expected=401)
         cfg = normalized_trunk_config({"trunk_enabled": True, "trunk_register": False,
             "trunk_options_interval": TRUNK_OPTIONS_FIELD.default,
             "trunk_server": "127.0.0.5", "trunk_allowed_ips": ["127.0.0.5/32"]})
         trunk = SipTrunkClient(config=trunk_client_config(cfg), local_ip="127.0.0.1", local_sip_port=listener[1], trunk_id="spoof-test")
         lab.runtime.trunk_configs["spoof-test"] = cfg
         _integration_services(lab.hass).adopt("trunk:spoof-test", trunk, closer=trunk.stop)
-        await _dial_key(lab, intruder, listener, "queue-login+support", "trusted-trunk-spoof", credentials=False, expected=403)
+        await _dial_key(lab, intruder, listener, f"{prefix}login+support", "trusted-trunk-spoof", credentials=False, expected=403)
         assert manager.agent_states["support"] == original
         assert not any(phone.invites for phone in lab.phones)
     finally:

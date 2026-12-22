@@ -4,6 +4,7 @@ from custom_components.voip_stack.ha.runtime.entry import integration_services a
 
 
 import asyncio
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -25,9 +26,16 @@ pytestmark = [pytest.mark.ha, pytest.mark.skipif(shutil.which("baresip") is None
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_baresip_registers_gets_mwi_plays_and_deletes_message(trunks, tmp_path, monkeypatch):
+@pytest.mark.parametrize(("dial", "code"), [("*97", "*97"), ("mailbox", "*71"), ("*71", "*71")])
+async def test_baresip_registers_gets_mwi_plays_and_deletes_message(trunks, tmp_path, monkeypatch, dial, code):
     from homeassistant.components import tts
+    from tools import browser_phone_matrix
     from tools.browser_phone_matrix import BareSip
+
+    monkeypatch.setattr(browser_phone_matrix, "TEST_CAPTURE_DIR", tmp_path / "baresip-runtime")
+    root = Path(os.environ.get("VOIP_VOICEMAIL_BARESIP_EVIDENCE_DIR",
+                               Path(__file__).parents[1] / "test_captures/ha-pbx/baresip-voicemail"))
+    evidence = root if dial == "*97" else root / ("named" if dial == "mailbox" else "custom")
 
     lab = trunks
     from custom_components.voip_stack.ha.sip.trunk_runtime import async_stop_sip_trunk
@@ -38,7 +46,7 @@ async def test_baresip_registers_gets_mwi_plays_and_deletes_message(trunks, tmp_
     lab.hass.config.config_dir = str(tmp_path / "ha")
     lab.hass.config.media_dirs = {"local": str(tmp_path / "media")}
     entry = config_entry(lab.hass)
-    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail": {
+    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail_own_code": code, "voicemail": {
         "enabled": True, "tts_entity_id": "tts.test", "language": "en",
     }})
     lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(
@@ -112,7 +120,7 @@ module_app mwi.so
         await asyncio.to_thread(peer.wait_for, "registered successfully", 5)
         await asyncio.to_thread(peer.wait_for, "Voice-Message: 1/0", 5)
         assert peer.output.count("mwi: subscribing to messages") == 1
-        await asyncio.to_thread(peer.dial, "*97")
+        await asyncio.to_thread(peer.dial, dial)
         await asyncio.to_thread(peer.digits, "01#2", 0.3)
         await asyncio.wait_for(deleted.wait(), 5)
         await asyncio.to_thread(peer.wait_for, "Voice-Message: 0/0", 5)
@@ -131,14 +139,12 @@ module_app mwi.so
         with wave.open(str(wav), "rb") as audio:
             samples = struct.unpack(f"<{audio.getnframes() * audio.getnchannels()}h", audio.readframes(audio.getnframes()))
             assert any(2000 <= abs(sample) <= 2400 for sample in samples)
-        evidence = Path(__file__).parents[1] / "test_captures/ha-pbx/baresip-voicemail"
         evidence.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(wav, evidence / "received.wav")
         (evidence / "baresip.log").write_text(peer.output)
     finally:
         unsubscribe()
         if peer is not None:
-            evidence = Path(__file__).parents[1] / "test_captures/ha-pbx/baresip-voicemail"
             evidence.mkdir(parents=True, exist_ok=True)
             (evidence / "baresip.log").write_text(peer.output)
         if peer is not None and peer.proc.poll() is None:

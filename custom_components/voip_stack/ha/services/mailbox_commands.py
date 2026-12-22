@@ -73,6 +73,7 @@ async def async_set_voicemail_settings(call: ServiceCall) -> None:
             raise ServiceValidationError("Use a PIN of 4 to 10 digits, or leave it empty to disable other-mailbox access")
         settings["pin_hash"] = await call.hass.async_add_executor_job(_pin_hash, pin) if pin else ""
     if settings.get("enabled"):
+        from ...pbx.plan.mailbox_address import MailboxCodes
         from ..configuration.config_validation import mailbox_route_aliases, route_namespace_conflicts
         from ..configuration.store import manual_contact_dicts
         from .phonebook_services import _runtime_route_mappings
@@ -84,7 +85,8 @@ async def async_set_voicemail_settings(call: ServiceCall) -> None:
         candidate = {"endpoint_id": endpoint.endpoint_id, "name": endpoint.name,
                      "extension": endpoint.extension, "username": endpoint.username,
                      "voicemail": settings}
-        if route_namespace_conflicts(candidate_mailbox_routes=mailbox_route_aliases(candidate),
+        aliases = mailbox_route_aliases(candidate, MailboxCodes.from_data(entry.data))
+        if route_namespace_conflicts(candidate_mailbox_routes=aliases,
                                      existing=(*existing, *manual_contact_dicts(entry))):
             raise ServiceValidationError("A mailbox address conflicts with an existing phone, contact or group")
     if not update_phone_subentry(call.hass, entry, endpoint.endpoint_id, {"voicemail": settings}):
