@@ -1053,8 +1053,15 @@ class MediaArchive:
         for writer in tuple(self._active.values()):
             if writer.disk.entry["mailbox_id"] == mailbox_id and writer.disk.entry["kind"] == "voicemail":
                 await writer.finish()
+        published = set()
         for entry in tuple(self.list(mailbox_id)):
             await self.delete(entry["id"], mailbox_id)
+            published.update(segment["file"] for segment in entry["segments"] if "/" in segment["file"])
+        if published:
+            # Account labels can collide or change. Only remove empty folders
+            # proven by the deleted messages, leaving unrelated files intact.
+            async with self._lock:
+                await self.run_io(mailbox_media.remove_empty_folders, self.root, published)
 
     async def close(self) -> None:
         """Close writer admission before any outstanding disk transaction suspends."""

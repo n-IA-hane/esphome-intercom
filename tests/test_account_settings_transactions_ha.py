@@ -490,3 +490,197 @@ async def test_unconfigured_settings_have_a_service_error_and_create_no_hidden_c
         await async_set_account_settings(lab.hass, endpoint_id="retired", auto_answer=True)
     assert not lab.entry.subentries
     assert "retired" not in lab.runtime.browser_phone_states
+
+
+async def test_removing_one_account_retires_its_routes_popup_and_mailbox_after_reload(
+    phone_lab, monkeypatch, tmp_path, hass_storage,
+):
+    """Delete the native account, then reload the actual queue, binding and archive stores."""
+    from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.core.media_archive import MediaArchive
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import async_setup_queues
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+    from custom_components.voip_stack.ha.configuration.phone_config import async_setup_endpoint_registry
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+    from custom_components.voip_stack.ha.media.mailbox import get_archive
+    from custom_components.voip_stack.ha.web.ha_bindings import HaCardBindings
+    from custom_components.voip_stack.pbx.contacts.model import MANUAL_SOURCE, AccountLink, Contact
+
+    lab = phone_lab
+    hass, entry, runtime = lab.hass, lab.entry, lab.runtime
+    isolate_listener_integrations(monkeypatch)
+    hass.config.media_dirs = {"local": str(tmp_path)}
+    voicemail = {"enabled": True, "max_seconds": 180}
+    first = await account(lab, "first", "first", "201", voicemail=voicemail)
+    second = await account(lab, "second", "second", "202", voicemail=voicemail,
+        call_policy={"busy": {"kind": "voicemail", "target": "first"},
+                     "no_answer": {"kind": "voicemail", "target": "second"}})
+    hass.config_entries.async_update_entry(entry, data={**entry.data,
+        "external_call_blocked_endpoints": ["first", "second"],
+        "legacy_phone_references": {"old-first": "first", "old-second": "second"},
+        "parking": {"return_destination": "201"}})
+
+    def add(kind, identity, data):
+        child = ConfigSubentry(subentry_type=kind, title=identity, unique_id=f"{kind}:{identity}", data=data)
+        hass.config_entries.async_add_subentry(entry, child)
+        return child
+
+    members = ["first", "second"]
+    group = add("group", "sales", normalize_group_data({"kind": "ring", "name": "Sales",
+        "members": members, "fallback": "voicemail.first"}, identity="sales"))
+    queue = add("group", "billing", normalize_group_data({"kind": "queue", "name": "Billing",
+        "members": members, "policy": {"agent_levels": [{"phone": "first", "level": 2}],
+            "fallback_full": "201", "fallback_timeout": "voicemail.second"}}, identity="billing"))
+    paging = add("paging", "team", {"name": "Team", "members": members, "timeout": 30})
+    runtime.endpoints = async_setup_endpoint_registry(hass, entry)
+    contacts = runtime.contacts = ContactStore(hass, entry.entry_id)
+    await contacts.async_load()
+    links = tuple(AccountLink(entry.entry_id, child.subentry_id) for child in (first, second))
+    contacts.upsert_manual([Contact("shared", MANUAL_SOURCE, "Shared", account_links=links)])
+    contacts.set_destination_visibility(group.subentry_id, "book", (first.subentry_id, second.subentry_id))
+    queues = await async_setup_queues(hass, entry)
+    queues.set_agent_state("billing", "second", "paused")
+    queues.agent_stats["billing"] = {"first": {"consecutive_misses": 1}}
+    queues.round_robin["billing"] = "first"
+    queues.last_ended.update(first=100, second=200)
+    bindings = runtime.ha_bindings = HaCardBindings(hass, entry, runtime, lambda _: None)
+    await bindings.async_start()
+    for identity in members:
+        await bindings.async_set_popup_binding("user", "binding-for-" + identity, identity, True)
+    archive = await get_archive(hass)
+    files = {}
+    for identity in members:
+        writer = await archive.begin(identity, caller="Customer", account_name=identity.title())
+        assert writer.offer(bytes(640), AudioFormat(16000, frame_ms=20))
+        message = await writer.finish()
+        await archive.store_transcription(message["id"], identity, {"status": "complete", "text": "Test"})
+        files[identity] = archive.segment_path(message["id"], identity)
+        assert files[identity].is_file() and (files[identity].parent / "txt").is_dir()
+    capture_applied_signatures(lab)
+    try:
+        hass.config_entries.async_remove_subentry(entry, first.subentry_id)
+        await async_config_entry_updated(hass, entry)
+        assert runtime.endpoints.get("first") is None
+        assert "first" not in runtime.browser_phone_states
+        assert second.data["voicemail"] == voicemail
+        assert second.data["call_policy"] == {"no_answer": {"kind": "voicemail", "target": "second"}}
+        assert entry.data["external_call_blocked_endpoints"] == ["second"]
+        assert entry.data["legacy_phone_references"] == {"old-second": "second"}
+        assert not entry.data["parking"]["return_destination"]
+        assert group.data["members"] == queue.data["members"] == paging.data["members"] == ["second"]
+        assert not group.data.get("fallback") and not queue.data["policy"]["fallback_full"]
+        assert queue.data["policy"]["fallback_timeout"] == "voicemail.second"
+        assert not queue.data["policy"]["agent_levels"]
+        assert not files["first"].parent.exists()
+        assert files["second"].is_file()
+        await contacts.async_flush()
+    finally:
+        await bindings.async_close()
+        await queues.close()
+        await archive.close()
+    contacts = ContactStore(hass, entry.entry_id)
+    await contacts.async_load()
+    assert contacts.manual_contact("shared").account_links == links[1:]
+    assert contacts.destination_viewers(group.subentry_id) == (second.subentry_id,)
+    bindings = runtime.ha_bindings = HaCardBindings(hass, entry, runtime, lambda _: None)
+    await bindings.async_start()
+    queues = await async_setup_queues(hass, entry)
+    reopened = MediaArchive(archive.root, hass.async_add_executor_job)
+    await reopened.load()
+    try:
+        assert reopened.list("first") == []
+        assert reopened.counts("second") == (1, 0)
+        assert bindings.popup_binding("user", "binding-for-first") is None
+        assert bindings.has_popup_binding("second")
+        assert queues.agent_states["billing"] == {"second": "paused"}
+        assert "first" not in queues.agent_stats["billing"]
+        assert "billing" not in queues.round_robin
+        assert queues.last_ended == {"second": 200}
+    finally:
+        await reopened.close()
+        await bindings.async_close()
+        await queues.close()
+
+
+async def test_account_disable_rename_and_reload_never_remove_a_mailbox(phone_lab, monkeypatch):
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
+    from custom_components.voip_stack.ha.configuration.phone_config import async_setup_endpoint_registry
+    from custom_components.voip_stack.ha.configuration.sip_account_identity import async_migrate_account_identities
+    from custom_components.voip_stack.ha.media import mailbox
+
+    lab = phone_lab
+    isolate_listener_integrations(monkeypatch)
+    remove = AsyncMock()
+    monkeypatch.setattr(mailbox, "async_remove_mailbox", remove)
+    phone = await account(lab, "first", "first", "201", voicemail={"enabled": True, "max_seconds": 180})
+    lab.runtime.endpoints = async_setup_endpoint_registry(lab.hass, lab.entry)
+    capture_applied_signatures(lab)
+    lab.hass.config_entries.async_update_subentry(lab.entry, phone, data={**phone.data, "enabled": False})
+    await async_config_entry_updated(lab.hass, lab.entry)
+    await async_migrate_account_identities(lab.hass, lab.entry,
+        account_updates={phone.subentry_id: {**phone.data, "username": "renamed", "username_source": "user"}})
+    await async_config_entry_updated(lab.hass, lab.entry)
+    lab.runtime.entry_phone_signature = None
+    await async_config_entry_updated(lab.hass, lab.entry)
+    remove.assert_not_awaited()
+    assert phone.data["voicemail"]["enabled"]
+
+
+async def test_removal_keeps_other_line_keys_and_unrelated_dial_targets(phone_lab):
+    from custom_components.voip_stack.ha.configuration.account_removal import (
+        deleted_accounts, retire_account_references,
+    )
+    from custom_components.voip_stack.ha.composition.config_entry_runtime import entry_phone_signature
+
+    lab = phone_lab
+    first = await account(lab, "first", "first", "201")
+    await account(lab, "second", "second", "202")
+    before = entry_phone_signature(lab.entry)
+    surviving_key = {"line": "2", "slot": "3", "function": "speed_dial", "target": "sip:first@example.org"}
+    physical = ConfigSubentry(subentry_type="physical_phone", title="Desk", unique_id="physical_phone:desk",
+        data={"lines": [{"slot": "1", "endpoint_id": "first"}, {"slot": "2", "endpoint_id": "second"}],
+              "keys": [{"line": "1", "slot": "1", "function": "directory"},
+                       {"line": "2", "slot": "2", "function": "blf", "target": "first"}, surviving_key]})
+    trunk = ConfigSubentry(subentry_type="trunk", title="Peer", unique_id="trunk:peer",
+        data={"trunk_inbound_account": "first", "trunk_enabled": True, "trunk_inbound_default_target": "second",
+              "trunk_did_unassigned": "voicemail.first", "trunk_did_exceptions": [
+                {"number": "7788", "destination": "first"}, {"number": "7799", "destination": "second"}]})
+    for child in (physical, trunk):
+        lab.hass.config_entries.async_add_subentry(lab.entry, child)
+    lab.hass.config_entries.async_remove_subentry(lab.entry, first.subentry_id)
+    retire_account_references(lab.hass, lab.entry, deleted_accounts(lab.entry, before))
+    assert physical.data["lines"] == [{"slot": "2", "endpoint_id": "second"}]
+    assert physical.data["keys"] == [surviving_key]
+    assert not trunk.data["trunk_inbound_account"] and not trunk.data["trunk_enabled"]
+    assert trunk.data["trunk_inbound_default_target"] == "second" and not trunk.data["trunk_did_unassigned"]
+    assert trunk.data["trunk_did_exceptions"] == [{"number": "7799", "destination": "second"}]
+
+
+async def test_reused_login_cannot_lose_new_mailbox_while_archive_opens(phone_lab, monkeypatch, tmp_path):
+    from homeassistant.exceptions import ServiceValidationError
+    from custom_components.voip_stack.ha.media import mailbox
+
+    lab = phone_lab
+    lab.hass.config.media_dirs = {"local": str(tmp_path)}
+    entered, resume = asyncio.Event(), asyncio.Event()
+    archive = AsyncMock()
+
+    async def open_archive(hass):
+        entered.set()
+        await resume.wait()
+        return archive
+
+    monkeypatch.setattr(mailbox, "get_archive", open_archive)
+    removal = asyncio.create_task(mailbox.async_remove_mailbox(lab.hass, "first"))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        replacement = await account(lab, "first", "first", "301", voicemail={"enabled": True, "max_seconds": 60})
+        resume.set()
+        with pytest.raises(ServiceValidationError, match="another account"):
+            await removal
+        archive.remove_mailbox.assert_not_awaited()
+        assert replacement.data["voicemail"] == {"enabled": True, "max_seconds": 60}
+    finally:
+        resume.set()
+        await asyncio.gather(removal, return_exceptions=True)

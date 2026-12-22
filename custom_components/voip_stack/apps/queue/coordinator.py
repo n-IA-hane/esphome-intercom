@@ -223,6 +223,18 @@ class QueueCoordinator:
                     or previous_policies.get(key) != wanted_policies.get(key)}
         self._changed(queue_ids=affected, persist=True)
 
+    def forget_accounts(self, endpoint_ids: set[str]) -> None:
+        """Do not transfer an old agent's history or rotation to a reused login."""
+        for identity in endpoint_ids:
+            for rows in self.agent_stats.values():
+                rows.pop(identity, None)
+            self.last_ended.pop(identity, None)
+            self.wrap_until.pop(identity, None)
+        self.round_robin = {queue: agent for queue, agent in self.round_robin.items()
+                            if agent not in endpoint_ids}
+        self._schedule_wrap_expiry()
+        self._changed(persist=True)
+
     def prepare_policy(self, reference: str, policy: QueuePolicy) -> tuple[QueueDefinition, QueuePolicy]:
         """Validate one catalog policy and resolve its complete agent order."""
         queue = self.resolve(reference)

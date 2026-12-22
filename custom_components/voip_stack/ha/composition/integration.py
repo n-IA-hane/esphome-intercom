@@ -237,6 +237,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     contact_store = ContactStore(hass, entry.entry_id)
     await contact_store.async_load()
     entry.runtime_data.contacts = contact_store
+    from ..configuration.destination_visibility import prune_directory_accounts
+    prune_directory_accounts(entry)
     # A reload must not lose a pending debounced write.
     entry.async_on_unload(contact_store.async_flush)
     from ..contacts.photo_http import ContactPhotoView

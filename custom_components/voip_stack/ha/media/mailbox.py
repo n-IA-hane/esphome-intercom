@@ -137,7 +137,10 @@ async def async_remove_mailbox(hass, endpoint_id):
     if task is None:
         # A removal commits disk, settings and the notification together. The
         # entry drains the same operation on unload or concurrent removal.
-        task = create_deferred_task(_remove_mailbox(hass, runtime, endpoint_id),
+        entry = config_entry(hass)
+        owner = phone_subentry_by_endpoint_id(entry, endpoint_id) if entry is not None else None
+        task = create_deferred_task(_remove_mailbox(hass, runtime, endpoint_id,
+            owner.subentry_id if owner is not None else None),
             name=f"voip-mailbox-remove-{endpoint_id}")
         try:
             services.adopt(key, task, closer=lambda: async_wait_for_cleanup(task))
@@ -152,11 +155,21 @@ async def async_remove_mailbox(hass, endpoint_id):
         raise ServiceValidationError("The mailbox could not be deleted. Restore access to the media directory and try again.") from error
 
 
-async def _remove_mailbox(hass, runtime, endpoint_id):
+async def _remove_mailbox(hass, runtime, endpoint_id, expected_owner):
     from ...pbx.call.termination import TerminationIntent
     from ...apps.voicemail import VoicemailDeposit
 
     entry = config_entry(hass)
+
+    def verify_owner():
+        if require_runtime_data(hass) is not runtime:
+            raise ServiceValidationError("VoIP Stack restarted during mailbox removal")
+        current = phone_subentry_by_endpoint_id(entry, endpoint_id) if entry is not None else None
+        if current is not None and current.subentry_id != expected_owner:
+            raise ServiceValidationError("The mailbox now belongs to another account")
+        return current
+
+    verify_owner()
     owner = runtime.sip
     if owner is None:
         return
@@ -176,14 +189,12 @@ async def _remove_mailbox(hass, runtime, endpoint_id):
     archive = runtime.services.get("media_archive")
     path = archive_path(hass)
     if archive is None and path is not None:
-        if require_runtime_data(hass) is not runtime:
-            raise ServiceValidationError("VoIP Stack restarted during mailbox removal")
+        verify_owner()
         archive = await get_archive(hass)
     if archive is not None:
+        verify_owner()
         await archive.remove_mailbox(endpoint_id)
-    if require_runtime_data(hass) is not runtime:
-        raise ServiceValidationError("VoIP Stack restarted during mailbox removal")
-    if entry is not None and phone_subentry_by_endpoint_id(entry, endpoint_id) is not None:
+    if verify_owner() is not None:
         update_phone_subentry(hass, entry, endpoint_id, {"voicemail": {}})
     hass.bus.async_fire(EVENT_VOICEMAIL_CHANGED, {"endpoint_id": endpoint_id, "removed": True})
 

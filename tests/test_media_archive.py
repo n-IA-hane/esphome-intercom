@@ -700,3 +700,22 @@ async def test_unavailable_transcript_keeps_playable_audio_and_unread_count(arch
     assert path.read_bytes() == original and restored.counts("id") == (1, 0)
     assert not list(path.parent.glob("txt/*"))
     await restored.close()
+
+
+async def test_removing_mailbox_preserves_shared_media_folder_and_user_files(archive, module):
+    """Two distinct account labels may sanitize to the same HA Media folder."""
+    fmt = module.AudioFormat(16000, frame_ms=20)
+    audio = {}
+    for identity, label in (("deleted", "Reception"), ("other", "Reception.")):
+        writer = await archive.begin(identity, account_name=label, caller="Customer")
+        assert writer.offer(bytes(640), fmt)
+        message = await writer.finish()
+        audio[identity] = archive.segment_path(message["id"], identity)
+    folder = audio["deleted"].parent
+    assert folder == audio["other"].parent
+    unrelated = folder / "personal.txt"
+    unrelated.write_text("Personal note", encoding="utf-8")
+    await archive.remove_mailbox("deleted")
+    assert not audio["deleted"].exists() and audio["other"].is_file()
+    await archive.remove_mailbox("other")
+    assert unrelated.read_text(encoding="utf-8") == "Personal note"

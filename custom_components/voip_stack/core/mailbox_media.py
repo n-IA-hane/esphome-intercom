@@ -49,6 +49,23 @@ def media_path(root: Path, name: str, *, text: bool = False) -> Path:
     return path
 
 
+def remove_empty_folders(root: Path, names: set[str]) -> None:
+    """Retire empty media folders without following links or deleting other files."""
+    directories = set()
+    for name in names:
+        try:
+            directories.add(media_path(root, name).parent)
+        except ValueError:
+            continue
+    for directory in directories:
+        for folder in (directory / "txt", directory):
+            try:
+                folder.rmdir()
+            except OSError:
+                # Nonempty or user-managed folders do not belong to this operation.
+                pass
+
+
 def published_size(root: Path) -> int:
     """Quota includes published files, without traversing user symlinks."""
     base = media_root(root)

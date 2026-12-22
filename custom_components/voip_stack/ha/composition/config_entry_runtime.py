@@ -186,12 +186,17 @@ async def _async_apply_full_config_update(hass: HomeAssistant, entry: ConfigEntr
     runtime = runtime_data(hass)
     if runtime is None:
         return
-    if runtime.ha_bindings is not None:
-        runtime.ha_bindings.refresh_config()
+    from ..configuration.account_removal import deleted_accounts, retire_account_references
+    from ..configuration.destination_visibility import prune_directory_accounts
     from ..configuration.group_config import async_apply_group_updates, group_records, membership_signature
     from ..configuration.paging_config import paging_group_configs
+    from ..media.mailbox import async_remove_mailbox
+
     async with runtime.group_update_lock:
+        removed = deleted_accounts(entry, runtime.entry_phone_signature)
+        retire_account_references(hass, entry, removed)
         await async_apply_group_updates(hass, entry, runtime.entry_group_records)
+        prune_directory_accounts(entry)
         groups_now = group_records(entry)
         groups_changed = groups_now != runtime.entry_group_records
         runtime.entry_group_records = groups_now
@@ -204,6 +209,17 @@ async def _async_apply_full_config_update(hass: HomeAssistant, entry: ConfigEntr
         runtime.entry_membership_signature = memberships_now
         if runtime.queues is not None:
             runtime.queues.refresh()
+            if removed:
+                runtime.queues.forget_accounts(set(removed))
+    if runtime.ha_bindings is not None:
+        if removed:
+            await runtime.ha_bindings.async_forget_accounts(set(removed))
+        runtime.ha_bindings.refresh_config()
+    # Finish explicit removals before any transport reload can discard the
+    # previous ownership snapshot. A replacement must keep its own mailbox.
+    for endpoint_id in removed:
+        if endpoint_id in deleted_accounts(entry, runtime.entry_phone_signature):
+            await async_remove_mailbox(hass, endpoint_id)
     from ..configuration.account_policy import apply_external_call_policy
     apply_external_call_policy(runtime, entry)
     from ..configuration.config import entry_transport_config
@@ -249,13 +265,9 @@ async def _async_apply_full_config_update(hass: HomeAssistant, entry: ConfigEntr
         previous_contacts is not None and previous_contacts != contacts_signature
     )
     if phones_changed or phone_projection_required:
-        from ..media.mailbox import async_remove_mailbox
-
-        previous_ids = {str(data.get("endpoint_id") or "") for _identity, _title, data in (previous_phones or ())}
-        current_ids = {str(data.get("endpoint_id") or "") for _identity, _title, data in phone_signature}
-        for endpoint_id in previous_ids - current_ids:
-            if endpoint_id:
-                await async_remove_mailbox(hass, endpoint_id)
+        if deleted_accounts(entry, previous_phones).keys() - removed.keys():
+            # A newer listener must still see the owner deleted during an await.
+            return
         previous_browser_ids = {
             endpoint.endpoint_id
             for endpoint in tuple(getattr(runtime.endpoints, "endpoints", ()))
@@ -283,6 +295,9 @@ async def _async_apply_full_config_update(hass: HomeAssistant, entry: ConfigEntr
             runtime.browser_documents.remove_account(endpoint_id)
         for endpoint_id in sorted(previous_browser_ids | current_browser_ids):
             _publish_account_state(hass, endpoint_id=endpoint_id)
+            if endpoint_id in removed_browser_ids:
+                # The final invalidation reads the snapshot through setdefault.
+                runtime.browser_phone_states.pop(endpoint_id, None)
         registrar = sip_registrar(hass)
         if registrar is not None:
             registrar.update_accounts(sip_accounts(hass))

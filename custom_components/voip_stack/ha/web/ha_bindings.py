@@ -195,6 +195,18 @@ class HaCardBindings:
         value = self._popups.get(f"{user_id}:{binding_id}")
         return deepcopy(value) if value is not None else None
 
+    async def async_forget_accounts(self, endpoint_ids: set[str]) -> None:
+        """Revoke saved popup consent before another account can reuse a login."""
+        async with self._lock:
+            if not self._owned():
+                return
+            popups = {key: value for key, value in self._popups.items()
+                      if value.get("endpoint_id") not in endpoint_ids}
+            if popups != self._popups:
+                await self._save(self._dashboards, popups)
+                self._popups = popups
+                self._reindex()
+
     async def async_set_popup_binding(self, user_id, binding_id, endpoint_id, enabled):
         """Persist an explicitly authorized browser choice; WS owns authorization."""
         if (not isinstance(user_id, str) or not user_id or len(user_id) > 128
