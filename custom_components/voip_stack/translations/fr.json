@@ -46,7 +46,7 @@
         },
         "sections": {
           "advanced": {
-            "name": "Advanced settings",
+            "name": "Réglages avancés",
             "data": {
               "sip_invite_timeout": "Délai initial pour la requête SIP INVITE",
               "contact_step_timeout": "SIP Contact priority step",
@@ -62,6 +62,9 @@
               "ivr_prompt_timeout": "Voicemail spoken prompt",
               "voicemail_menu_setup_timeout": "Voicemail menu preparation",
               "voicemail_greeting_timeout": "Voicemail preparation and greeting",
+              "voicemail_own_code": "Code pour écouter votre messagerie",
+              "voicemail_login_code": "Accès à la messagerie avec un code PIN",
+              "voicemail_deposit_prefix": "Préfixe pour laisser un message",
               "conference_sip_ringing_timeout": "Conference SIP member ringing",
               "registrar_auth_failure_threshold": "Failed authentication attempts before blocking",
               "registrar_auth_failure_window": "Authentication observation window (seconds)",
@@ -87,6 +90,9 @@
               "ivr_prompt_timeout": "Maximum time for each spoken menu prompt, including speech generation and transmission.",
               "voicemail_menu_setup_timeout": "Maximum time to answer and prepare media before the mailbox menu starts.",
               "voicemail_greeting_timeout": "Maximum time to answer, prepare media and play the greeting before recording a voicemail message.",
+              "voicemail_own_code": "Depuis votre poste, composez ce code (par défaut `*97`) ou `mailbox` pour écouter vos messages sans code PIN.",
+              "voicemail_login_code": "Composez ce code (par défaut `*98`), puis saisissez le numéro de poste et son code PIN. Avec `mailbox+401`, vous passez directement à la saisie du code PIN du poste 401.",
+              "voicemail_deposit_prefix": "Ajoutez le numéro de poste après le préfixe. Avec le préfixe par défaut `*60`, composez `*60401` ou `voicemail+401` pour laisser un message sans faire sonner le poste 401.",
               "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
               "local_redirect_max_hops": "Limit redirects to verified local accounts. Remote trunk redirects remain rejected."
             }
@@ -534,7 +540,9 @@
       "trunk_allowed_ips_invalid": "Saisissez au moins une IP ou un réseau CIDR valide. Un réseau /0 non restreint n'est pas autorisé.",
       "voicemail_tts_unavailable": "Sélectionnez une entité TTS disponible.",
       "voicemail_language_unsupported": "Cette langue n'est prise en charge ni par les messages de la messagerie vocale, ni par le moteur TTS sélectionné.",
-      "voicemail_route_conflict": "Un téléphone, un contact ou un groupe existant utilise une adresse de messagerie vocale (*97, *98, mailbox, mailbox.*, voicemail.* ou *60 suivi d'une extension). Renommez cette route avant d'activer la messagerie vocale.",
+      "invalid_mailbox_codes": "Saisissez un astérisque suivi de 1 à 8 chiffres (0-9), sans espace. Choisissez trois valeurs différentes. Aucune ne doit commencer par une autre ou par *8, réservé à l'interception d'appels.",
+      "voicemail_code_in_use": "La destination {route} est déjà utilisée. Choisissez un autre code de messagerie vocale ou modifiez le téléphone, le contact, le groupe, le poste Assist ou le stationnement d'appel qui utilise cette adresse.",
+      "voicemail_route_conflict": "Une autre destination utilise déjà une adresse de messagerie vocale. Modifiez son nom ou son numéro de poste, ou choisissez un autre code dans Réglages généraux > Réglages avancés.",
       "voicemail_voice_unavailable": "Sélectionnez une voix prise en charge par le moteur TTS et la langue choisis.",
       "parking_configuration_invalid": "Choisissez des codes de parking distincts et des délais entre 0 et 3600 secondes ; 0 signifie illimité.",
       "parking_route_conflict": "Un code de parking entre en conflit avec un téléphone, un contact, une extension Assist ou un groupe existant.",
@@ -2188,7 +2196,7 @@
     },
     "mailbox_route_conflict": {
       "title": "Conflit de codes de messagerie vocale",
-      "description": "Les codes d'accès à la messagerie vocale sont inutilisables car un téléphone, un contact ou un groupe possède la même adresse d'appel. Ouvrez Paramètres > Appareils et services > VoIP Stack, trouvez la destination en conflit et attribuez-lui un nom ou une extension distincts. Les routes existantes sont conservées ; cet avertissement ne supprime pas les messages vocaux."
+      "description": "Une autre destination utilise une adresse de messagerie vocale. Dans VoIP Stack, ouvrez Réglages généraux > Réglages avancés pour changer le code, ou modifiez le nom ou le numéro de poste de cette destination. Les appels continuent de la joindre et vos messages sont conservés."
     },
     "phone_service_unavailable": {
       "title": "LDAP directory unavailable",

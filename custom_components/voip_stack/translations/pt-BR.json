@@ -62,6 +62,9 @@
               "ivr_prompt_timeout": "Mensagem falada do menu",
               "voicemail_menu_setup_timeout": "Preparação do menu da caixa postal",
               "voicemail_greeting_timeout": "Preparação e saudação da caixa postal",
+              "voicemail_own_code": "Código para ouvir seu correio de voz",
+              "voicemail_login_code": "Código para ouvir mensagens com PIN",
+              "voicemail_deposit_prefix": "Prefixo para deixar uma mensagem",
               "conference_sip_ringing_timeout": "Toque dos participantes SIP da conferência",
               "registrar_auth_failure_threshold": "Failed authentication attempts before blocking",
               "registrar_auth_failure_window": "Authentication observation window (seconds)",
@@ -73,6 +76,9 @@
               "local_redirect_max_hops": "Maximum local redirect hops"
             },
             "data_description": {
+              "voicemail_own_code": "No seu ramal, disque este código (por padrão `*97`) ou `mailbox` para ouvir suas mensagens sem PIN.",
+              "voicemail_login_code": "Disque este código (por padrão `*98`) e digite o ramal e o PIN correspondente. Com `mailbox+401`, você vai direto para a solicitação do PIN do ramal 401.",
+              "voicemail_deposit_prefix": "Acrescente o ramal após o prefixo. Com o prefixo padrão `*60`, disque `*60401` ou `voicemail+401` para deixar uma mensagem sem fazer o ramal 401 tocar.",
               "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
               "sip_invite_timeout": "Tempo em segundos até que o telefone sinalize o toque ou o andamento da chamada (1 a 32, padrão 8). Vale para contas e grupos. O limite mais curto tem prioridade. Quando o telefone começa a tocar, valem os limites da chamada e da etapa atual.",
               "contact_step_timeout": "Tempo para cada prioridade de registro SIP antes de tentar a próxima. O limite total de toque continua valendo.",
@@ -534,7 +540,9 @@
       "trunk_allowed_ips_invalid": "Insira pelo menos um IP ou uma rede CIDR válida. Redes /0 sem restrições não são permitidas.",
       "voicemail_tts_unavailable": "Selecione uma entidade TTS disponível.",
       "voicemail_language_unsupported": "Este idioma não é compatível com os avisos e o mecanismo TTS selecionado.",
-      "voicemail_route_conflict": "Um telefone, contato ou grupo usa um endereço de correio de voz (*97, *98, mailbox, mailbox.*, voicemail.* ou *60 seguido de um ramal). Renomeie esse destino antes de ativar o correio de voz.",
+      "invalid_mailbox_codes": "Digite um asterisco seguido de 1 a 8 dígitos (0-9), sem espaços. Escolha três valores diferentes. Nenhum deles pode começar com outro ou com *8, reservado para a captura de chamadas.",
+      "voicemail_code_in_use": "Outro destino já usa {route}. Escolha outro código de correio de voz ou altere o telefone, o contato, o grupo, o ramal do Assist ou o estacionamento de chamadas que usa esse endereço.",
+      "voicemail_route_conflict": "Outro destino já usa um endereço do correio de voz. Altere o nome ou o ramal desse destino ou escolha outro código em Configurações gerais > Configurações avançadas.",
       "voicemail_voice_unavailable": "Selecione uma voz compatível com o mecanismo TTS e o idioma escolhidos.",
       "parking_configuration_invalid": "Escolha códigos de estacionamento distintos e tempos entre 0 e 3600 segundos; 0 significa sem limite.",
       "parking_route_conflict": "Um código já está em uso por um telefone, contato, ramal Assist ou grupo.",
@@ -2188,7 +2196,7 @@
     },
     "mailbox_route_conflict": {
       "title": "Conflito nos códigos do correio de voz",
-      "description": "Os códigos de acesso ao correio de voz estão indisponíveis porque um telefone, contato ou grupo usa o mesmo endereço para chamadas. Abra Configurações > Dispositivos e serviços > VoIP Stack, encontre o destino em conflito e atribua outro nome ou ramal. As rotas existentes são preservadas; este aviso não exclui mensagens de voz."
+      "description": "Outro destino usa um endereço do correio de voz. No VoIP Stack, acesse Configurações gerais > Configurações avançadas para alterar o código ou mude o nome ou o ramal do outro destino. As chamadas continuam chegando ao destino original e suas mensagens ficam salvas."
     },
     "phone_service_unavailable": {
       "description": "O serviço de escuta {service} na porta {port} não pôde ser iniciado. Verifique o endereço, a porta e os caminhos dos certificados nas configurações do diretório LDAP e salve para tentar novamente. O SIP continua funcionando e os telefones mantêm o diretório anterior.",

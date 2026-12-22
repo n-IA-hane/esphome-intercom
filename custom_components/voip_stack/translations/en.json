@@ -62,6 +62,9 @@
               "ivr_prompt_timeout": "Voicemail spoken prompt",
               "voicemail_menu_setup_timeout": "Voicemail menu preparation",
               "voicemail_greeting_timeout": "Voicemail preparation and greeting",
+              "voicemail_own_code": "Code to listen to your voicemail",
+              "voicemail_login_code": "Code to check voicemail with a PIN",
+              "voicemail_deposit_prefix": "Prefix to leave a message",
               "conference_sip_ringing_timeout": "Conference SIP member ringing",
               "registrar_auth_failure_threshold": "Failed authentication attempts before blocking",
               "registrar_auth_failure_window": "Authentication observation window (seconds)",
@@ -87,6 +90,9 @@
               "ivr_prompt_timeout": "Maximum time for each spoken menu prompt, including speech generation and transmission.",
               "voicemail_menu_setup_timeout": "Maximum time to answer and prepare media before the mailbox menu starts.",
               "voicemail_greeting_timeout": "Maximum time to answer, prepare media and play the greeting before recording a voicemail message.",
+              "voicemail_own_code": "Dial this code (default `*97`) or `mailbox` from your own extension to listen without a PIN.",
+              "voicemail_login_code": "Dial this code (default `*98`), then enter the extension and its PIN. For extension 401, dial `mailbox+401` to go straight to the PIN prompt.",
+              "voicemail_deposit_prefix": "Add the extension after the prefix. With the default `*60`, dial `*60401` or `voicemail+401` to leave a message without ringing extension 401.",
               "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
               "local_redirect_max_hops": "Limit redirects to verified local accounts. Remote trunk redirects remain rejected."
             }
@@ -534,7 +540,9 @@
       "trunk_allowed_ips_invalid": "Enter at least one valid IP or CIDR network. An unrestricted /0 network is not allowed.",
       "voicemail_tts_unavailable": "Select an available TTS entity.",
       "voicemail_language_unsupported": "This language is not supported by both the voicemail prompts and the selected TTS engine.",
-      "voicemail_route_conflict": "An existing phone, contact or group uses a voicemail address (*97, *98, mailbox, mailbox.*, voicemail.* or *60 plus an extension). Rename that route before enabling voicemail.",
+      "invalid_mailbox_codes": "Enter an asterisk followed by 1 to 8 digits (0-9) without spaces. Use three different values. None may start with another value or with *8, which is reserved for call pickup.",
+      "voicemail_code_in_use": "Another destination already uses {route}. Choose another voicemail code or check the settings for phones, contacts, groups, Assist and call parking.",
+      "voicemail_route_conflict": "Another destination already uses a voicemail address. Change its name or extension, or choose another code in General settings > Advanced settings.",
       "voicemail_voice_unavailable": "Select a voice supported by the chosen TTS engine and language.",
       "parking_configuration_invalid": "Choose distinct parking codes and timeouts between 0 and 3600 seconds; 0 is unlimited.",
       "parking_route_conflict": "A parking code conflicts with an existing phone, contact, Assist extension or group.",
@@ -2188,7 +2196,7 @@
     },
     "mailbox_route_conflict": {
       "title": "Voicemail feature codes conflict",
-      "description": "Voicemail access codes cannot be used because a phone, contact or group has the same callable address. Open Settings > Devices & services > VoIP Stack, find the conflicting destination and give it a distinct name or extension. Existing routes are kept; this warning does not delete voicemail messages."
+      "description": "Another destination uses a voicemail address. In VoIP Stack, open General settings > Advanced settings to change the code, or change the name or extension of the other destination. Calls still reach the original destination and your messages are preserved."
     },
     "phone_service_unavailable": {
       "title": "LDAP directory unavailable",

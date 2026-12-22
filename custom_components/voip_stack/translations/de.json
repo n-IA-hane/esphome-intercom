@@ -62,6 +62,9 @@
               "ivr_prompt_timeout": "Gesprochene Mailbox-Ansage",
               "voicemail_menu_setup_timeout": "Vorbereitung des Mailbox-Menüs",
               "voicemail_greeting_timeout": "Mailbox-Vorbereitung und Begrüßung",
+              "voicemail_own_code": "Code für die eigene Mailbox",
+              "voicemail_login_code": "Code zum Abhören mit PIN",
+              "voicemail_deposit_prefix": "Vorwahl zum Hinterlassen einer Nachricht",
               "conference_sip_ringing_timeout": "Klingeldauer der SIP-Konferenzteilnehmer",
               "registrar_auth_failure_threshold": "Failed authentication attempts before blocking",
               "registrar_auth_failure_window": "Authentication observation window (seconds)",
@@ -73,6 +76,9 @@
               "local_redirect_max_hops": "Maximum local redirect hops"
             },
             "data_description": {
+              "voicemail_own_code": "Wähle an deiner Nebenstelle diesen Code (Standard `*97`) oder `mailbox`, um deine Nachrichten ohne PIN abzuhören.",
+              "voicemail_login_code": "Wähle diesen Code (Standard `*98`) und gib dann die Nebenstelle und die zugehörige PIN ein. Mit `mailbox+401` gelangst du direkt zur PIN-Abfrage für Nebenstelle 401.",
+              "voicemail_deposit_prefix": "Wähle nach der Vorwahl die Nebenstelle. Mit der Standardvorwahl `*60` kannst du über `*60401` oder `voicemail+401` eine Nachricht hinterlassen, ohne dass Nebenstelle 401 klingelt.",
               "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
               "sip_invite_timeout": "Wartezeit in Sekunden, bis ein Telefon Klingeln oder einen anderen Anruffortschritt meldet (1 bis 32, Standard 8). Gilt für Konten und Gruppen. Ein kürzeres Zeitlimit hat Vorrang. Sobald es klingelt, gelten die Zeiten für den Anruf und den aktuellen Schritt.",
               "contact_step_timeout": "Zeit für jede SIP-Registrierungspriorität, bevor die nächste versucht wird. Die gesamte Klingeldauer gilt weiterhin.",
@@ -534,7 +540,9 @@
       "trunk_allowed_ips_invalid": "Mindestens eine gültige IP oder ein CIDR-Netz eingeben. Uneingeschränkte /0-Netze sind nicht erlaubt.",
       "voicemail_tts_unavailable": "Verfügbare TTS-Entität auswählen.",
       "voicemail_language_unsupported": "Diese Sprache wird nicht von den Ansagen und dem gewählten TTS unterstützt.",
-      "voicemail_route_conflict": "Ein Telefon, Kontakt oder eine Gruppe verwendet eine Voicemail-Adresse (*97, *98, mailbox, mailbox.*, voicemail.* oder *60 mit Nebenstelle). Dieses Ziel vor dem Aktivieren umbenennen.",
+      "invalid_mailbox_codes": "Gib einen Stern und danach 1 bis 8 Ziffern (0-9) ohne Leerzeichen ein. Wähle drei unterschiedliche Werte. Keiner darf mit einem der anderen oder mit der für die Anrufübernahme reservierten Vorwahl *8 beginnen.",
+      "voicemail_code_in_use": "Ein anderes Ziel verwendet bereits {route}. Wähle einen anderen Mailbox-Code oder prüfe die Einstellungen für Telefone, Kontakte, Gruppen, Assist und das Parken von Anrufen.",
+      "voicemail_route_conflict": "Ein anderes Ziel verwendet bereits eine Mailbox-Adresse. Ändere seinen Namen oder seine Nebenstelle oder wähle unter Allgemeine Einstellungen > Erweiterte Einstellungen einen anderen Code.",
       "voicemail_voice_unavailable": "Eine Stimme auswählen, die von der gewählten TTS-Engine und Sprache unterstützt wird.",
       "parking_configuration_invalid": "Wähle unterschiedliche Parkcodes und Zeiten zwischen 0 und 3600 Sekunden; 0 bedeutet unbegrenzt.",
       "parking_route_conflict": "Ein Parkcode wird bereits von einem Telefon, Kontakt, Assist-Anschluss oder einer Gruppe verwendet.",
@@ -2188,7 +2196,7 @@
     },
     "mailbox_route_conflict": {
       "title": "Konflikt mit Mailbox-Codes",
-      "description": "Mailbox-Zugangscodes sind nicht nutzbar, weil ein Telefon, Kontakt oder eine Gruppe dieselbe anrufbare Adresse verwendet. Öffne Einstellungen > Geräte & Dienste > VoIP Stack, suche das betroffene Ziel und vergib einen eindeutigen Namen oder eine Nebenstelle. Vorhandene Routen bleiben erhalten; diese Warnung löscht keine Sprachnachrichten."
+      "description": "Ein anderes Ziel verwendet eine Mailbox-Adresse. Ändere in VoIP Stack unter Allgemeine Einstellungen > Erweiterte Einstellungen den Code oder passe den Namen oder die Nebenstelle des anderen Ziels an. Anrufe erreichen weiterhin das ursprüngliche Ziel. Deine Nachrichten bleiben erhalten."
     },
     "phone_service_unavailable": {
       "description": "Der Listener {service} auf Port {port} konnte nicht gestartet werden. Adresse, Port und Zertifikatspfade in den Einstellungen des LDAP-Verzeichnisses prüfen und speichern, um einen erneuten Start zu versuchen. SIP läuft weiter und die Telefone behalten ihr bisheriges Verzeichnis.",

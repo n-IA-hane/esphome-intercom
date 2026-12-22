@@ -62,6 +62,9 @@
               "ivr_prompt_timeout": "Messaggio vocale del menu",
               "voicemail_menu_setup_timeout": "Preparazione menu segreteria",
               "voicemail_greeting_timeout": "Preparazione e saluto segreteria",
+              "voicemail_own_code": "Codice per ascoltare la propria segreteria",
+              "voicemail_login_code": "Codice per ascoltare i messaggi con PIN",
+              "voicemail_deposit_prefix": "Prefisso per lasciare un messaggio",
               "conference_sip_ringing_timeout": "Squillo dei membri SIP della conferenza",
               "registrar_auth_failure_threshold": "Autenticazioni fallite prima del blocco",
               "registrar_auth_failure_window": "Finestra delle autenticazioni fallite (secondi)",
@@ -87,6 +90,9 @@
               "ivr_prompt_timeout": "Tempo massimo per ogni messaggio del menu, inclusi sintesi vocale e trasmissione.",
               "voicemail_menu_setup_timeout": "Tempo massimo per rispondere e preparare l'audio prima di avviare il menu.",
               "voicemail_greeting_timeout": "Tempo massimo per rispondere, preparare l'audio e riprodurre il saluto prima di registrare un messaggio.",
+              "voicemail_own_code": "Dal tuo interno componi questo codice (predefinito `*97`) oppure `mailbox` per ascoltare i messaggi senza PIN.",
+              "voicemail_login_code": "Componi questo codice (predefinito `*98`), poi digita l'interno e il relativo PIN. Con `mailbox+401` passi direttamente alla richiesta del PIN dell'interno 401.",
+              "voicemail_deposit_prefix": "Aggiungi il numero dell'interno dopo il prefisso. Con il prefisso predefinito `*60`, componi `*60401` oppure `voicemail+401` per lasciare un messaggio senza far squillare l'interno 401.",
               "conference_sip_ringing_timeout": "0 elimina il limite di risposta dei membri SIP; i timer del protocollo restano attivi.",
               "local_redirect_max_hops": "Limite degli inoltri verso account locali verificati. Gli inoltri remoti dei trunk restano rifiutati."
             }
@@ -534,7 +540,9 @@
       "trunk_allowed_ips_invalid": "Inserisci almeno un IP o una rete CIDR validi. Non sono ammesse reti /0 senza restrizioni.",
       "voicemail_tts_unavailable": "Seleziona un'entità TTS disponibile.",
       "voicemail_language_unsupported": "Questa lingua non è supportata sia dai messaggi della segreteria sia dal motore TTS scelto.",
-      "voicemail_route_conflict": "Un telefono, contatto o gruppo usa un indirizzo della segreteria (*97, *98, mailbox, mailbox.*, voicemail.* oppure *60 seguito da un interno). Rinomina quel percorso prima di abilitare la segreteria.",
+      "invalid_mailbox_codes": "Inserisci un asterisco seguito da 1 a 8 cifre (0-9), senza spazi. Scegli tre valori diversi. Nessuno può iniziare con un altro valore o con *8, riservato alla risposta per conto di un altro interno.",
+      "voicemail_code_in_use": "Un'altra destinazione usa già {route}. Scegli un altro codice per la segreteria o controlla le impostazioni di telefoni, contatti, gruppi, Assist e parcheggio chiamate.",
+      "voicemail_route_conflict": "Un'altra destinazione usa già un indirizzo della segreteria. Cambia il nome o l'interno di quella destinazione oppure scegli un altro codice in Impostazioni generali > Impostazioni avanzate.",
       "voicemail_voice_unavailable": "Seleziona una voce supportata dal motore TTS e dalla lingua scelti.",
       "parking_configuration_invalid": "Scegli codici di parcheggio distinti e durate tra 0 e 3600 secondi; 0 indica durata illimitata.",
       "parking_route_conflict": "Un codice del parcheggio è già usato da un telefono, contatto, interno Assist o gruppo.",
@@ -2188,7 +2196,7 @@
     },
     "mailbox_route_conflict": {
       "title": "Conflitto con i codici della segreteria",
-      "description": "I codici di accesso alla segreteria non sono utilizzabili perché un telefono, un contatto o un gruppo ha lo stesso indirizzo chiamabile. Apri Impostazioni > Dispositivi e servizi > VoIP Stack, trova la destinazione in conflitto e assegnale un nome o interno distinto. Le rotte esistenti vengono conservate; questo avviso non cancella i messaggi vocali."
+      "description": "Un'altra destinazione usa un indirizzo della segreteria. In VoIP Stack apri Impostazioni generali > Impostazioni avanzate per cambiare il codice, oppure modifica il nome o l'interno dell'altra destinazione. Le chiamate continuano a raggiungere la destinazione originale e i messaggi restano salvati."
     },
     "phone_service_unavailable": {
       "title": "Rubrica LDAP non disponibile",
