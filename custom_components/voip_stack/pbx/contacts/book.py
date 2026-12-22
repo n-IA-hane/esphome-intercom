@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import unicodedata
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .model import MANUAL_SOURCE, Contact, ShareMode
 from .numbers import caller_keys
@@ -83,9 +83,13 @@ class ContactBook:
             )
         )
         self._all: tuple[Contact, ...] = tuple(kept)
-        self._shared: tuple[Contact, ...] = tuple(c.public_copy() for c in kept if self.is_shared(c))
+        visible = [c for c in kept if self.is_shared(c)]
+        # A local file is editable by the administrator. To directory consumers
+        # it is a lookup source like CardDAV, never a set of PBX aliases.
+        self._shared: tuple[Contact, ...] = tuple(self._published(c) for c in visible)
+        self._alphabetical = tuple(sorted(self._shared, key=lambda c: (c.display_name().casefold(), c.id)))
         self._rank = {(c.source_id, c.id): i for i, c in enumerate(self._shared)}
-        self._shared_keys = frozenset(self._rank)
+        self._shared_keys = frozenset((c.source_id, c.id) for c in visible)
         self._rank_by_id: dict[str, int] = {}
         for i, c in enumerate(self._shared):
             self._rank_by_id.setdefault(c.id, i)
@@ -121,25 +125,41 @@ class ContactBook:
             return any(c.casefold() in folded for c in contact.categories)
         return False
 
+    @staticmethod
+    def _published(contact: Contact) -> Contact:
+        public = contact.public_copy()
+        if contact.source_id == MANUAL_SOURCE and contact.directory_only:
+            return replace(public, source_id="imported")
+        return public
+
     def shared(self) -> tuple[Contact, ...]:
         return self._shared
+
+    def alphabetical(self) -> tuple[Contact, ...]:
+        """Only published numbers, in one stable order across all sources."""
+        return self._alphabetical
 
     def share_rank(self, contact_id: str) -> int | None:
         return self._rank_by_id.get(contact_id)
 
     def caller_name(self, caller: str) -> str:
+        contact = self.caller_contact(caller)
+        return contact.display_name() if contact else ""
+
+    def caller_contact(self, caller: str) -> Contact | None:
+        """Use the same unambiguous match for the name and the ringtone."""
         keys = caller_keys(caller, self._region)
         if not keys:
-            return ""
+            return None
         for tier in range(self._tier_count):
             for key in keys:
                 hits = self._index.get(key, {}).get(tier)
                 if not hits:
                     continue
                 if len(hits) == 1:
-                    return next(iter(hits.values())).display_name()
-                return ""
-        return ""
+                    return next(iter(hits.values()))
+                return None
+        return None
 
     def search(
         self,
@@ -153,11 +173,13 @@ class ContactBook:
         text = (query or "").strip().casefold()
         digits = _digits(text)
         matched: list[Contact] = []
-        for c in self._shared if shared else self._all:
+        for c in self._all:
             if source_id is not None and c.source_id != source_id:
                 continue
             if shared is not None and ((c.source_id, c.id) in self._shared_keys) != shared:
                 continue
+            if shared:
+                c = self._published(c)
             if text and not self._matches(c, text, digits):
                 continue
             matched.append(c)

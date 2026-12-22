@@ -370,9 +370,17 @@ class ContactStore:
                     f"Contact {contact.id} belongs to {contact.source_id}, not {source_id}"
                 )
 
+    def _with_local_choices(self, source_id: str, rows: tuple[Contact, ...]) -> tuple[Contact, ...]:
+        """Sync may change a name or number, never a local presentation choice."""
+        current = self._partitions.get(source_id, {})
+        return tuple(replace(row, quick_dial=previous.quick_dial, ringtone_id=previous.ringtone_id)
+                     if (previous := current.get(row.id)) is not None else replace(row, quick_dial=False)
+                     for row in rows)
+
     def replace_partition(self, source_id: str, contacts: Iterable[Contact]) -> None:
         rows = tuple(contacts)
         self._check_source(source_id, rows)
+        rows = self._with_local_choices(source_id, rows)
         fresh = {c.id: c for c in rows}
         changed = self._partitions.get(source_id) != fresh
         self._partitions[source_id] = fresh
@@ -393,6 +401,7 @@ class ContactStore:
     ) -> None:
         rows = tuple(upserts)
         self._check_source(source_id, rows)
+        rows = self._with_local_choices(source_id, rows)
         removed = set(removed_uids)
         existing = self._partitions.get(source_id, {})
         gone = [c.id for c in existing.values() if c.remote_uid in removed]
@@ -521,6 +530,26 @@ class ContactStore:
         return removed
 
     # -- sharing ------------------------------------------------------------
+
+    def set_presentation(self, refs: list[tuple[str, str]], *, quick_dial: bool | None,
+                         ringtone_id: str | None) -> None:
+        """Check every reference before changing a selection and publish only once."""
+        self._require_loaded()
+        updated = []
+        for source, identity in dict.fromkeys(refs):
+            if source == MANUAL_SOURCE:
+                self._require_manual()
+                bucket = self._manual
+            else:
+                bucket = self._partitions.get(source, {})
+            old = bucket[identity]
+            updated.append((bucket, replace(old,
+                quick_dial=old.quick_dial if quick_dial is None else quick_dial,
+                ringtone_id=old.ringtone_id if ringtone_id is None else ringtone_id)))
+        for bucket, contact in updated:
+            bucket[contact.id] = contact
+        if updated:
+            self._changed()
 
     def set_share_override(self, contact_id: str, value: ShareOverride) -> None:
         self._require_loaded()

@@ -123,7 +123,6 @@ def current_book(entry) -> ContactBook | None:
 def export_contacts(entry, store) -> list[dict[str, Any]]:
     """Every stored contact, manual and synced, for the admin export. No credentials."""
     book = current_book(entry) or build_book(entry, store)
-    shared = {(c.source_id, c.id) for c in book.shared()}
     titles = {
         s.subentry_id: s.title
         for s in entry.subentries.values()
@@ -132,7 +131,7 @@ def export_contacts(entry, store) -> list[dict[str, Any]]:
     rows = []
     for contact in store.contacts():
         item = contact.public_copy().to_dict()
-        item["shared"] = (contact.source_id, contact.id) in shared
+        item["shared"] = contact.enabled and book.is_shared(contact)
         item["source_title"] = (
             "manual" if contact.source_id == MANUAL_SOURCE else titles.get(contact.source_id, "")
         )

@@ -48,7 +48,13 @@ def remote_dial_target(contact: Contact) -> tuple[str, str]:
 
 
 def is_publishable(contact: Contact) -> bool:
-    return bool(contact.display_name()) and remote_dial_target(contact) != ("", "")
+    from ...pbx.plan.roster import roster_field_allowed
+
+    name = contact.display_name()
+    if not name or not roster_field_allowed("name", name):
+        return False
+    number, uri = remote_dial_target(contact)
+    return bool(number or uri) and roster_field_allowed("number", number)
 
 
 def remote_numbers(contact: Contact) -> tuple[str, ...]:
@@ -78,8 +84,26 @@ def remote_roster_entry(contact: Contact) -> dict[str, Any]:
         "metadata": {
             "endpoint_kind": "contact",
             "contact_source": contact.source_id,
+            **({"contact_numbers": list(remote_numbers(contact))} if len(contact.numbers) > 1 else {}),
+            **({"categories": sorted(contact.categories)} if contact.categories else {}),
+            **({"quick_dial": False} if not contact.quick_dial else {}),
         },
     }
+
+
+def pinned_file_numbers(directory):
+    """Offer pinned numbers as literals. No contact name becomes a dial plan alias."""
+    from ...pbx.plan.router import looks_public_number
+
+    book = getattr(directory, "contact_book", None)
+    if book is None:
+        return
+    for contact in book.shared():
+        if not (contact.directory_only and contact.quick_dial and is_publishable(contact)):
+            continue
+        number, _ = remote_dial_target(contact)
+        if looks_public_number(number) and directory.resolve(number) is None:
+            yield number, contact.display_name()
 
 
 def shared_set_signature(book: ContactBook | None, esp_reserve: int) -> str:

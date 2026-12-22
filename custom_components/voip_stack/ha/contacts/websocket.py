@@ -49,7 +49,7 @@ from ...pbx.contacts.vcard import ParsedCard, cards_to_contacts, parse_contacts_
 from .panel_directory import DIRECTORY_SOURCE, PanelRow as _Row, internal_rows
 from .photo_http import photo_path
 from .projection import is_publishable, valid_sip_uri
-from .transfer import export_file, read_file, review_portable, review_references
+from .transfer import export_file, extension_suggestions, read_file, review_portable, review_references
 from .runtime import (
     ADDRESS_BOOK_SUBENTRY,
     build_book,
@@ -83,13 +83,13 @@ _OVERRIDES = ("inherit", "share", "hide")
 
 _CONTACT_KEYS = frozenset({
     "id", "name", "organization", "numbers", "sip_uris", "extension",
-    "categories", "share_override", "enabled", "person", "account_links",
+    "categories", "share_override", "enabled", "person", "account_links", "quick_dial", "ringtone_id",
 })
 # Fields the list returns. A client may send an edited list item straight back.
 # ``photo`` is echoed but never taken from a save: only ``set_photo`` attaches a photo.
 _ECHO_KEYS = frozenset({
     "source_id", "remote_uid", "remote_etag", "display_name", "shared", "kind", "duplicate_of",
-    "photo", "photo_url", "accounts", "revision",
+    "photo", "photo_url", "accounts", "revision", "directory_only",
 })
 
 
@@ -118,6 +118,7 @@ class ContactCommandPorts:
     prepare_destination: Callable[[HomeAssistant, Any, dict], Callable[[], None]]
     accounts: Callable[[Any], dict[str, dict[str, Any]]]
     start_account: Callable
+    ringtones: Callable
 
 
 def _ports(hass: HomeAssistant) -> ContactCommandPorts:
@@ -132,7 +133,7 @@ def async_register_contact_commands(hass: HomeAssistant, ports: ContactCommandPo
     hass.data[DATA_KEY] = ports
     for handler in (
         websocket_list, websocket_accounts, websocket_export, websocket_create_destination,
-        websocket_save, websocket_delete, websocket_set_share,
+        websocket_save, websocket_delete, websocket_set_share, websocket_set_presentation,
         websocket_import_preview, websocket_import_commit, websocket_sources,
         websocket_sync_now, websocket_reorder_sources, websocket_settings, websocket_set_photo,
     ):
@@ -172,7 +173,7 @@ def _command(schema: dict) -> Callable:
             if resolved is None:
                 return
             if (not resolved[1].contacts.manual_readable and
-                    (handler in (websocket_save, websocket_delete, websocket_set_share, websocket_set_photo,
+                    (handler in (websocket_save, websocket_delete, websocket_set_share, websocket_set_photo, websocket_set_presentation,
                                  websocket_export, websocket_create_destination)
                      or handler is websocket_import_commit and msg["mode"] == "merge")):
                 connection.send_error(msg["id"], "invalid_contact", "Some saved contacts cannot be read.")
@@ -196,7 +197,7 @@ def _release_from_groups(hass, entry, runtime, removed_ids: list[str], remaining
     """Prepare dropping deleted contacts from conference groups: it may raise before any write."""
     if not removed_ids:
         return lambda: None
-    records = [roster_record_from_contact(c) for c in remaining if c.has_directory_target()]
+    records = [roster_record_from_contact(c) for c in remaining if c.has_route()]
     return _ports(hass).prepare_group_release(hass, entry, removed_ids, records)
 
 
@@ -250,7 +251,6 @@ def _rows(hass, entry, runtime) -> list[_Row]:
     """Every contact the panel lists, in directory order, with its sharing state."""
     region = _region(runtime)
     book = _book(entry, runtime)
-    shared = {(c.source_id, c.id) for c in book.shared()}
     tiers = {MANUAL_SOURCE: (0, 0, "")}
     for source in _sorted_sources(entry):
         if source.data.get("enabled", True):
@@ -258,7 +258,7 @@ def _rows(hass, entry, runtime) -> list[_Row]:
     last = (2, 0, "")
     stored = [in_region(c, region) for c in runtime.contacts.contacts()]
     stored.sort(key=lambda c: (tiers.get(c.source_id, last), c.display_name().casefold(), c.id))
-    rows = [_Row(c, "address_book", (c.source_id, c.id) in shared) for c in stored]
+    rows = [_Row(c, "address_book", c.enabled and book.is_shared(c)) for c in stored]
     native = _subentry_contacts(hass, entry, region)
     directory = runtime.directory
     ports = _ports(hass)
@@ -493,6 +493,9 @@ def _incoming_contact(raw: dict[str, Any], region: str, previous: Contact | None
         organization=_text(raw.get("organization"), "organization"),
         numbers=numbers,
         account_links=links,
+        quick_dial=raw.get("quick_dial", previous.quick_dial if previous else True),
+        directory_only=bool(previous and previous.directory_only and not extension),
+        ringtone_id=raw.get("ringtone_id", previous.ringtone_id if previous else ""),
         sip_uris=sip_uris,
         extension=extension,
         categories=frozenset(_strings(raw.get("categories"), "categories", limit=_MAX_CATEGORIES)),
@@ -621,16 +624,23 @@ async def websocket_accounts(hass, connection, msg, entry, runtime):
     **_FILTERS,
     vol.Required("format"): vol.In(("csv", "vcf", "json")),
     vol.Optional("include_private", default=False): bool,
+    vol.Optional("scope", default="all"): vol.In(("all", "contacts", "accounts", "services")),
+    vol.Optional("migration", default=False): bool,
 })
 async def websocket_export(hass, connection, msg, entry, runtime):
     """Export a coherent admin-only snapshot, including matches beyond the current page."""
     filtered = _filtered_rows(hass, entry, runtime, msg)
-    rows = [row for row in filtered if (row.shared or msg["include_private"])
-            and (row.contact.source_id != MANUAL_SOURCE or row.contact.has_directory_target())]
+    def scope(row):
+        if row.kind == "address_book":
+            return "contacts"
+        return "accounts" if row.kind == "sip_account" else "services"
+    selected = [r for r in filtered if (r.shared or msg["include_private"]) and msg["scope"] in ("all", scope(r))]
+    suggestions = (extension_suggestions(selected) if msg["migration"] and msg["format"] == "json" else None)
+    rows = [row for row in selected if row.contact.source_id != MANUAL_SOURCE or row.contact.has_directory_target()]
     if len(rows) > MAX_BATCH:
         connection.send_error(msg["id"], "content_too_large", "This export is too large. Narrow the filters and try again.")
         return
-    content = await hass.async_add_executor_job(export_file, rows, msg["format"], dict(entry.subentries))
+    content = await hass.async_add_executor_job(export_file, rows, msg["format"], dict(entry.subentries), suggestions)
     if _too_large(content):
         connection.send_error(msg["id"], "content_too_large", "This export is too large. Narrow the filters and try again.")
         return
@@ -701,6 +711,10 @@ async def websocket_save(hass, connection, msg, entry, runtime):
         connection.send_error(msg["id"], "not_address_book", "That id belongs to a read-only contact")
         return
     try:
+        if "quick_dial" in raw and not isinstance(raw["quick_dial"], bool):
+            raise _Invalid("Invalid quick dial choice")
+        if "ringtone_id" in raw:
+            _require_ringtone(hass, entry, raw["ringtone_id"], previous)
         links = _links(entry, store, _ports(hass).accounts(entry), raw, previous)
         contact = _incoming_contact(raw, region, previous, links, creating_account=creating)
         if not wanted:
@@ -716,7 +730,7 @@ async def websocket_save(hass, connection, msg, entry, runtime):
         connection.send_error(msg["id"], "invalid_contact", str(err))
         return
     try:
-        if contact.has_directory_target():
+        if contact.has_route():
             _check_namespace(hass, [contact], replacing={contact.id})
     except ValueError as err:
         connection.send_error(msg["id"], "namespace_conflict", str(err))
@@ -755,6 +769,37 @@ async def websocket_delete(hass, connection, msg, entry, runtime):
     removed = store.remove_manual(msg["ids"]) if msg["ids"] else 0
     commit()
     connection.send_result(msg["id"], {"removed": removed})
+
+
+def _require_ringtone(hass, entry, value, previous=None):
+    if not isinstance(value, str) or (value and not (previous and previous.ringtone_id == value)
+            and not any(opt["value"] == value for opt in _ports(hass).ringtones(entry))):
+        raise _Invalid("Choose an existing ringtone")
+
+
+@_command({
+    vol.Required("targets"): vol.All([{
+        vol.Required("source_id"): str,
+        vol.Required("id"): str,
+    }], vol.Length(min=1, max=MAX_BATCH)),
+    vol.Optional("quick_dial"): bool,
+    vol.Optional("ringtone_id"): str,
+    vol.Optional("revision"): str,
+})
+async def websocket_set_presentation(hass, connection, msg, entry, runtime):
+    store = runtime.contacts
+    if "revision" in msg and msg["revision"] != store.revision:
+        connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
+        return
+    try:
+        if "ringtone_id" in msg:
+            _require_ringtone(hass, entry, msg["ringtone_id"])
+        refs = [(r["source_id"], r["id"]) for r in msg["targets"]]
+        store.set_presentation(refs, quick_dial=msg.get("quick_dial"), ringtone_id=msg.get("ringtone_id"))
+    except (KeyError, ValueError):
+        connection.send_error(msg["id"], "invalid_contact", "Check the selected contacts and ringtone")
+        return
+    connection.send_result(msg["id"], {"count": len(set(refs))})
 
 
 @_command({
@@ -867,11 +912,12 @@ async def websocket_import_preview(hass, connection, msg, entry, runtime):
         return
     region = _region(runtime)
     references = []
+    suggestions = []
     protected = []
     errors = []
     if msg["format"] == "json":
         try:
-            incoming, references = await hass.async_add_executor_job(read_file, msg["content"])
+            incoming, references, suggestions = await hass.async_add_executor_job(read_file, msg["content"])
             contacts = [_checked(in_region(c, region)) for c in incoming]
         except (vol.Invalid, ValueError, TypeError, RecursionError):
             connection.send_error(msg["id"], "invalid_format", "Choose a VoIP Stack JSON export from Contacts.")
@@ -910,7 +956,12 @@ async def websocket_import_preview(hass, connection, msg, entry, runtime):
         {"incoming": incoming.to_dict(), "existing_id": stored.id, "existing_name": stored.display_name()}
         for incoming, stored in plan.matches
     ]
+    skipped = {row["incoming"] for row in plan.conflicts}
+    hints = [{**hint, "contact": plan.target_ids.get(hint["contact"], "")}
+             for hint in suggestions if hint["contact"] not in skipped]
     connection.send_result(msg["id"], {
+        **({"suggestions": hints} if hints else {}),
+        "visibility_options": True,
         "contacts": [c.to_dict() for c in contacts],
         "duplicates": duplicates,
         "unchanged": plan.unchanged,
@@ -925,6 +976,8 @@ async def websocket_import_preview(hass, connection, msg, entry, runtime):
     vol.Required("contacts"): vol.All([dict], vol.Length(max=MAX_BATCH)),
     vol.Required("mode"): vol.In(("merge", "replace")),
     vol.Optional("skip_conflicts", default=False): bool,
+    vol.Optional("quick_dial"): bool,
+    vol.Optional("publish"): bool,
     vol.Optional("revision"): str,
 })
 async def websocket_import_commit(hass, connection, msg, entry, runtime):
@@ -933,7 +986,7 @@ async def websocket_import_commit(hass, connection, msg, entry, runtime):
     try:
         incoming = []
         for raw in msg["contacts"]:
-            if "account_links" in raw or (isinstance(raw.get("numbers"), list) and any(
+            if "ringtone_id" in raw or "account_links" in raw or (isinstance(raw.get("numbers"), list) and any(
                 isinstance(n, dict) and ("number_id" in n or "private" in n) for n in raw["numbers"]
             )):
                 raise _Invalid("Account links and local number settings cannot be imported.")
@@ -943,6 +996,10 @@ async def websocket_import_commit(hass, connection, msg, entry, runtime):
                 raise _Invalid("a contact is malformed") from err
             if contact.source_id != MANUAL_SOURCE:
                 raise _Invalid("only manual contacts can be imported")
+            if "quick_dial" in msg or "publish" in msg:
+                contact = replace(contact, directory_only=not contact.extension,
+                                  quick_dial=msg.get("quick_dial", False),
+                                  share_override=contact.share_override if msg.get("publish", True) else "hide")
             incoming.append(_checked(replace(contact, numbers=with_e164(contact.numbers, region))))
     except _Invalid as err:
         connection.send_error(msg["id"], "invalid_contact", str(err))
@@ -1086,6 +1143,7 @@ async def websocket_sources(hass, connection, msg, entry, runtime):
     connection.send_result(msg["id"], {
         "entry_id": entry.entry_id,
         "sources": [_source_dict(runtime, source) for source in _sorted_sources(entry)],
+        "ringtones": _ports(hass).ringtones(entry),
         "settings": _settings_dict(runtime),
         "shared_count": shared_count,
         "esp": esp,

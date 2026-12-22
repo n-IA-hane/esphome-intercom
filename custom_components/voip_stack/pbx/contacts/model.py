@@ -69,6 +69,10 @@ class Contact:
     # Content id of the contact's stored photo, or "" for none.
     photo: str = ""
     account_links: tuple[AccountLink, ...] = ()
+    # Existing manual contacts keep their routes and quick access on upgrade.
+    quick_dial: bool = True
+    directory_only: bool = False
+    ringtone_id: str = ""
 
     def number_by_id(self, number_id: str) -> ContactNumber | None:
         return next((n for n in self.numbers if number_id and n.number_id == number_id), None)
@@ -79,14 +83,17 @@ class Contact:
 
     def public_copy(self) -> Contact:
         """Directory and export data never carry local links, private numbers or rule IDs."""
-        if not self.account_links and not any(n.private or n.number_id for n in self.numbers):
+        if not self.ringtone_id and not self.account_links and not any(n.private or n.number_id for n in self.numbers):
             return self
-        return replace(self, account_links=(),
+        return replace(self, account_links=(), ringtone_id="",
                        numbers=tuple(replace(n, number_id="") for n in self.numbers if not n.private))
 
     def has_directory_target(self) -> bool:
         """An account-only card or a private mobile must not create another dial alias."""
         return bool(self.extension or self.sip_uris or any(not n.private for n in self.numbers))
+
+    def has_route(self) -> bool:
+        return not self.directory_only and self.has_directory_target()
 
     def retain_local_settings(self, previous: Contact) -> Contact:
         """Merge portable data without reassigning a rule to a different number."""
@@ -108,7 +115,9 @@ class Contact:
                 result.insert(index, old)
         if any(n.private and n.preferred for n in result):
             result = [n if n.private else replace(n, preferred=False) for n in result]
-        return replace(self, numbers=tuple(result), account_links=previous.account_links)
+        return replace(self, numbers=tuple(result), account_links=previous.account_links,
+                       quick_dial=previous.quick_dial, directory_only=previous.directory_only and not self.extension,
+                       ringtone_id=previous.ringtone_id)
 
     def display_name(self) -> str:
         if self.name:
@@ -151,6 +160,9 @@ class Contact:
             "remote_uid": self.remote_uid,
             "remote_etag": self.remote_etag,
             "photo": self.photo,
+            **({"quick_dial": False} if not self.quick_dial else {}),
+            **({"directory_only": True} if self.directory_only else {}),
+            **({"ringtone_id": self.ringtone_id} if self.ringtone_id else {}),
             **({"account_links": [link.to_dict() for link in self.account_links]} if self.account_links else {}),
         }
 
@@ -180,5 +192,8 @@ class Contact:
             remote_uid=str(raw.get("remote_uid", "")),
             remote_etag=str(raw.get("remote_etag", "")),
             photo=raw["photo"] if valid_photo_id(raw.get("photo")) else "",
+            quick_dial=raw.get("quick_dial", True) is True,
+            directory_only=raw.get("directory_only") is True,
+            ringtone_id=str(raw.get("ringtone_id") or ""),
             account_links=tuple(AccountLink(**link) for link in raw.get("account_links") or ()),
         )

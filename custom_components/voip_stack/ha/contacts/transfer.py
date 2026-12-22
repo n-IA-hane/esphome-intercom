@@ -111,7 +111,8 @@ def _manual_record(contact: Contact) -> dict[str, Any]:
     }
 
 
-def export_file(rows: list[PanelRow], fmt: str, subentries: Mapping) -> str:
+def export_file(rows: list[PanelRow], fmt: str, subentries: Mapping,
+                suggestions: list[dict] | None = None) -> str:
     """Serialize a single filtered snapshot outside the event loop."""
     if fmt != "json":
         return export_contacts(((row.contact, row.kind) for row in rows), fmt)
@@ -122,25 +123,52 @@ def export_file(rows: list[PanelRow], fmt: str, subentries: Mapping) -> str:
             contacts.append(_manual_record(row.contact))
         else:
             references.append(reference(row, subentries, selected))
-    return json.dumps({"format": FORMAT, "version": VERSION, "contacts": contacts, "references": references},
-                      ensure_ascii=False, allow_nan=False, indent=2)
+    document = {"format": FORMAT, "version": VERSION, "contacts": contacts, "references": references}
+    if suggestions is not None:
+        document.update(version=2, suggestions=suggestions)
+    return json.dumps(document, ensure_ascii=False, allow_nan=False, indent=2)
+
+
+def extension_suggestions(rows: list[PanelRow]) -> list[dict]:
+    """Only explicit migration files can suggest a number, never a local account ID."""
+    extensions = {r.subentry_id: r.contact.extension for r in rows
+                  if r.kind == "sip_account" and r.contact.extension and r.subentry_id}
+    return [
+        {"contact": c.id if c.has_directory_target() else "", "name": c.name,
+         "extension": extensions[link.subentry_id]}
+        for row in rows if (c := row.contact).source_id == MANUAL_SOURCE and c.name
+        for link in c.account_links if link.subentry_id in extensions
+    ]
 
 
 def _key(record: dict) -> tuple[str, str, str]:
     return record["source"], record["kind"], record["id"].casefold()
 
 
-def read_file(content: str) -> tuple[list[Contact], list[dict]]:
+def read_file(content: str) -> tuple[list[Contact], list[dict], list[dict]]:
     """Do not fall back to a general-purpose roster when the format is unknown."""
     raw = read_document(content)
     if not isinstance(raw, dict) or type(raw.get("version")) is not int:
         raise ValueError("Invalid contact version")
+    suggestions = []
+    if raw["version"] == 2:
+        suggestions = vol.Schema(vol.All([{
+            vol.Required("contact"): _TEXT,
+            vol.Required("name"): _ID,
+            vol.Required("extension"): vol.All(str, vol.Match(r"^[0-9]{1,64}\Z")),
+        }], vol.Length(max=5000)))(raw.pop("suggestions", None))
+        raw["version"] = VERSION
     document = _DOCUMENT(raw)
     contacts = [Contact.from_dict(record) for record in document["contacts"]]
     references = document["references"]
     if len({c.id.casefold() for c in contacts}) != len(contacts) or len({_key(r) for r in references}) != len(references):
         raise ValueError("Duplicate record")
-    return contacts, references
+    names = {c.id: c.name for c in contacts}
+    numbers = {r["extension"] for r in references if r["kind"] == "sip_account"}
+    for hint in suggestions:
+        if hint["extension"] not in numbers or (hint["contact"] and names.get(hint["contact"]) != hint["name"]):
+            raise ValueError("Invalid extension suggestion")
+    return contacts, references, suggestions
 
 
 def review_references(

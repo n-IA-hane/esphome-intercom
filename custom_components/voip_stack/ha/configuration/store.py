@@ -60,7 +60,7 @@ def manual_contact_dicts(entry) -> list[dict]:
             roster_record_from_contact(
                 with_contact_photo(store, contact), shared=True if book is None else book.is_shared(contact)
             )
-            for contact in store.contacts(MANUAL_SOURCE) if contact.has_directory_target()
+            for contact in store.contacts(MANUAL_SOURCE) if contact.has_route()
         )
     return rows
 
@@ -141,7 +141,7 @@ def store_manual_roster_entries(hass: HomeAssistant, entries, *, preserve_profil
     # Add/remove rewrite a list which does not contain private-only profiles.
     # Explicit set/clear operations still replace the complete manual list.
     if preserve_profiles:
-        private = {key: c for key, c in previous.items() if not c.has_directory_target()}
+        private = {key: c for key, c in previous.items() if not c.has_route()}
         if private.keys() & {row["id"] for row in payload}:
             raise ValueError("This contact is managed in Contacts")
         for contact in private.values():

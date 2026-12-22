@@ -90,6 +90,7 @@ def _merge(existing: Contact, incoming: Contact) -> Contact:
 @dataclass(slots=True)
 class ImportPlan:
     changes: dict[str, Contact] = field(default_factory=dict)
+    target_ids: dict[str, str] = field(default_factory=dict)
     matches: list[tuple[Contact, Contact]] = field(default_factory=list)
     unchanged: list[str] = field(default_factory=list)
     conflicts: list[dict[str, str]] = field(default_factory=list)
@@ -140,6 +141,7 @@ def plan_import(
                 target = replace(target, enabled=target.enabled and match.enabled,
                                  share_override="hide" if match.share_override == "hide" else target.share_override)
         origins[target.id] = item.id
+        plan.target_ids[item.id] = target.id
         if merge and match == target:
             plan.unchanged.append(item.id)
         else:

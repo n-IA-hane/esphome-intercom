@@ -23,7 +23,7 @@ ADDRESS_BOOK_FIELDS = frozenset(
     {"id", "name", "number", "extension", "sip_uri", "enabled", "type"}
 )
 _ADDRESS_BOOK_METADATA = frozenset(
-    {"contact_source", "directory_shared", "contact_numbers", "categories", "photo"}
+    {"contact_source", "directory_shared", "quick_dial", "contact_numbers", "categories", "photo"}
 )
 # Top-level values that mean "not set" for a field outside the address book set.
 _DEFAULTS: dict[str, Any] = {
@@ -143,6 +143,7 @@ def roster_record_from_contact(contact: Contact, *, shared: bool = True) -> dict
     metadata: dict[str, Any] = {
         "contact_source": MANUAL_SOURCE,
         "directory_shared": bool(shared),
+        **({"quick_dial": False} if not contact.quick_dial else {}),
         "contact_numbers": [n.raw for n in contact.numbers],
         "categories": sorted(contact.categories),
     }

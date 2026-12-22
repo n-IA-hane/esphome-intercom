@@ -140,11 +140,16 @@ class RosterEntry:
         return self.name or self.id
 
 
+def roster_field_allowed(key: str, value: str) -> bool:
+    """One text limit for dial choices and the published phonebook."""
+    budget = 2048 if key in {"address", "host", "sip_uri"} else 1024
+    return len(value.encode("utf-8")) <= budget and not any(ord(c) < 32 or ord(c) == 127 for c in value)
+
+
 def _entry_from_mapping(raw: dict[str, object]) -> RosterEntry:
     for key in ("id", "name", "extension", "number", "account_username", "address", "host", "sip_uri"):
         value = str(raw.get(key) or "")
-        budget = 2048 if key in {"address", "host", "sip_uri"} else 1024
-        if len(value.encode("utf-8")) > budget or any(ord(char) < 32 or ord(char) == 127 for char in value):
+        if not roster_field_allowed(key, value):
             raise RosterError(f"Invalid {key}: control characters or excessive UTF-8 length")
     entry_id = str(raw.get("id") or raw.get("name") or "").strip()
     if not entry_id:

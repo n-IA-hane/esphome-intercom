@@ -90,15 +90,16 @@ function nativeForm(hass, step, data) {
 }
 
 /** Present exactly one HA-owned flow and release it on cancellation or navigation. */
-export async function editAccount(panel, { entryId, subentryId, flowId, settingsUrl }) {
+export async function editAccount(panel, { entryId, subentryId, flowId, settingsUrl, accountLabel }) {
   const hass = panel.hass;
   const t = text => panel.translate(text);
   const headers = { "HA-Frontend-Base": location.origin };
   const dialog = document.createElement("dialog");
   dialog.className = "dialog account-dialog";
-  dialog.setAttribute("aria-label", t("SIP account"));
+  const title = [t("SIP account"), accountLabel].filter(Boolean).join(" · ");
+  dialog.setAttribute("aria-label", title);
   const heading = document.createElement("h2");
-  heading.textContent = t("SIP account");
+  heading.textContent = title;
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   status.textContent = t("Loading...");

@@ -518,6 +518,12 @@ class ContactsPanel extends HTMLElement {
       type: "button", class: "danger", textContent: t("Delete selected"), disabled: true,
       onclick: () => this.deleteSelected(),
     });
+    this.quickActions = h("div", { class: "toolbar", hidden: true },
+      ...[true, false].map(value => h("button", {
+        type: "button", textContent: t(value ? "Add to quick dial" : "Remove from quick dial"),
+        onclick: () => this.updateVisibility(this.items.filter(row => row.source_id === MANUAL &&
+          this.selected.has(row.id)), {quick_dial: value}),
+      })));
     this.espLine = h("p", { class: "muted esp-line" });
     this.listBox = h("div");
     this.sections.contacts.append(
@@ -525,9 +531,11 @@ class ContactsPanel extends HTMLElement {
         this.searchInput, this.kindSelect, this.sourceSelect, this.sharedSelect),
       h("div", { class: "toolbar contact-actions" },
         this.addButton,
-        h("a", { class: "button", href: INTEGRATION_URL, onclick: navigate, textContent: t("Add call destination") }),
+        h("a", { class: "button", href: INTEGRATION_URL, onclick: navigate, textContent: t("Add call destination"),
+          title: t("Open VoIP Stack settings") }),
         h("button", { type: "button", textContent: t("Export"), onclick: () => this.openExport() }),
         this.deleteButton),
+      this.quickActions,
       this.espLine,
       this.listBox,
     );
@@ -595,6 +603,7 @@ class ContactsPanel extends HTMLElement {
     if (this.listBusy && !rows.length) parts.push(h("p", { class: "muted", textContent: t("Loading...") }));
     this.listBox.replaceChildren(...parts);
     this.deleteButton.disabled = this.selected.size === 0;
+    this.quickActions.hidden = !this.selected.size || !this.sourcesData?.entry_id;
     const esp = this.sourcesData?.esp;
     this.espLine.textContent = esp ? this.espSummary(esp) : "";
   }
@@ -625,6 +634,9 @@ class ContactsPanel extends HTMLElement {
     if (!item.enabled) badges.push(h("span", { class: "badge", textContent: t("Disabled") }));
     if (item.duplicate_of) badges.push(h("span", { class: "badge warn", textContent: t("Duplicate") }));
     if (item.shared && !managed && leftOut.has(item.id)) badges.push(h("span", { class: "badge warn", textContent: t("Not on ESP handsets") }));
+    if (!managed && item.shared && item.quick_dial !== false && this.sourcesData?.entry_id) {
+      badges.push(h("span", {class: "badge", textContent: t("Quick dial")}));
+    }
     const name = item.display_name || item.name || item.id;
     const actions = [];
     if (manual) {
@@ -648,6 +660,14 @@ class ContactsPanel extends HTMLElement {
       }));
     } else if (!managed) {
       actions.push(this.shareSelect(item, name));
+      if (!manual && this.sourcesData?.entry_id) {
+        const quick = h("input", {type: "checkbox", checked: item.shared && item.quick_dial !== false,
+          disabled: !item.shared, "aria-label": `${t("Show in quick dial")} · ${name}`,
+          onchange: () => this.updateVisibility([item], {quick_dial: quick.checked})});
+        actions.push(h("label", {class: "choice"}, quick, t("Show in quick dial")));
+        const sound = this.soundPicker(item.ringtone_id, value => this.updateVisibility([item], {ringtone_id: value}));
+        if (sound) actions.push(sound);
+      }
     }
     const photo = item.photo_url ? h("img", { class: "avatar", src: item.photo_url, alt: "", loading: "lazy" }) : "";
     return h("li", { class: "row", "data-id": item.id },
@@ -657,6 +677,7 @@ class ContactsPanel extends HTMLElement {
           onchange: (event) => {
             if (event.target.checked) this.selected.add(item.id); else this.selected.delete(item.id);
             this.deleteButton.disabled = this.selected.size === 0;
+            this.quickActions.hidden = !this.selected.size || !this.sourcesData?.entry_id;
           },
         })
         : h("span", { class: "spacer" }),
@@ -666,6 +687,37 @@ class ContactsPanel extends HTMLElement {
         h("span", { class: "muted", textContent: this.summary(item) }),
         h("div", { class: "badges" }, badges)),
       actions.length ? h("div", { class: "actions" }, actions) : null);
+  }
+
+  soundPicker(value, change) {
+    const choices = this.sourcesData?.ringtones;
+    if (!choices?.length && !value) return null;
+    const t = text => this.translate(text);
+    const input = h("select", { "aria-label": t("Ringtone"), onchange: () => change(input.value) },
+      h("option", {value: "", textContent: t("Default ringtone")}),
+      ...(choices || []).map(opt => h("option", {value: opt.value, textContent: opt.label})));
+    input.value = choices?.some(c => c.value === value) ? value : "";
+    return input;
+  }
+
+  async updateVisibility(items, settings) {
+    if (!items.length || this.updatingPresentation) return;
+    const connection = this.connection;
+    this.updatingPresentation = true;
+    try {
+      const targets = items.map(({source_id, id}) => ({source_id, id}));
+      const revision = items[0].revision;
+      await this.call("set_presentation", {targets, ...settings, ...(revision ? {revision} : {})});
+      if (connection === this.connection) this.selected.clear();
+    } catch (error) {
+      if (connection === this.connection) this.say(this.errorText(error));
+    } finally {
+      this.updatingPresentation = false;
+      if (this.isConnected && connection === this.connection) {
+        this.loadList({ keep: true });
+        this.loadSources();
+      }
+    }
   }
 
   shareSelect(item, name) {
@@ -736,28 +788,37 @@ class ContactsPanel extends HTMLElement {
     const filters = this.filters();
     const format = h("select", {}, Object.entries(EXPORT_FORMATS).map(([value, entry]) =>
       h("option", { value, textContent: entry.name })));
+    const scope = h("select", {}, ...[["all", "All matching entries"], ["contacts", "Address book contacts"],
+      ["accounts", "SIP accounts"], ["services", "Other destinations"]].map(([value, name]) =>
+        h("option", {value, textContent: t(name)})));
+    const migration = h("option", {value: "migration", textContent: t("VoIP Stack JSON with extension suggestions")});
+    format.append(migration);
     // Consent is specific to this download. A private-only filter still needs it.
     const includePrivate = h("input", { type: "checkbox" });
     const download = h("button", { type: "button", class: "primary", textContent: t("Download") });
     const status = h("p", { "aria-live": "polite" });
     const setBusy = (busy) => {
-      format.disabled = busy;
+      format.disabled = scope.disabled = busy;
+      migration.disabled = scope.value !== "all";
+      if (migration.disabled && format.value === "migration") format.value = "json";
       includePrivate.disabled = busy || filters.shared === true;
       download.disabled = busy || (filters.shared === false && !includePrivate.checked);
     };
-    includePrivate.onchange = format.onchange = () => { status.replaceChildren(); setBusy(false); };
+    scope.onchange = includePrivate.onchange = format.onchange = () => { status.replaceChildren(); setBusy(false); };
     setBusy(false);
     download.onclick = async () => {
       const current = () => dialog.open && dialog.isConnected && this.live("export", token, connection);
       setBusy(true);
       status.textContent = t("Loading...");
       try {
+        const exportFormat = format.value === "migration" ? "json" : format.value;
         const result = await this.call("export", {
-          ...filters, format: format.value, include_private: includePrivate.checked,
+          ...filters, format: exportFormat, include_private: includePrivate.checked,
+          ...(scope.value !== "all" ? {scope: scope.value} : {}), ...(format.value === "migration" ? {migration: true} : {}),
         });
         if (!current()) return;
         if (result.count && result.content) {
-          downloadContacts(format.value, result.content);
+          downloadContacts(exportFormat, result.content);
           dialog.close();
           this.say(result.count === 1 ? t("Exported 1 contact.") : this.fmt("Exported {count} contacts.", result));
         } else {
@@ -775,6 +836,8 @@ class ContactsPanel extends HTMLElement {
       h("p", { textContent: t("Export all pages matching your filters. Only shared contacts are included by default.") }),
       h("p", { class: "muted", textContent: t("Private numbers and account links stay in Home Assistant.") }),
       h("label", { class: "field" }, h("span", { textContent: t("Export format") }), format),
+      h("label", { class: "field" }, h("span", { textContent: t("Entries to include") }), scope),
+      h("p", {class: "muted", textContent: t("Exports list extensions. Use a Home Assistant backup to restore the PBX.")}),
       h("label", { class: "field inline" }, includePrivate, h("span", { textContent: t("Include contacts that are not shared") })),
       status,
       h("div", { class: "buttons" },
@@ -852,10 +915,13 @@ class ContactsPanel extends HTMLElement {
       image: null, zoom: 1, x: 0, y: 0, remove: false, error: "" };
     const draft = this.draft;
     draft.options = options;
+    draft.quick = item?.quick_dial !== false;
+    draft.ringtone = item?.ringtone_id || "";
     draft.revision = item?.revision;
     draft.links = [...(item?.account_links || [])];
     draft.previousLinks = [...draft.links];
     draft.previousMobile = new Set(draft.numbers.filter(n => n.label === "cell" && n.number_id).map(n => n.number_id));
+    draft.original = this.contactSnapshot(draft);
     if (options?.selected && !draft.links.some(link => link.subentry_id === options.selected.subentry_id)) {
       draft.links.push({entry_id: options.entry_id, subentry_id: options.selected.subentry_id});
     }
@@ -983,12 +1049,10 @@ class ContactsPanel extends HTMLElement {
         h("strong", {textContent: name}),
         row && !row.enabled ? h("span", {class: "badge", textContent: t("Disabled")}) : null,
         missing ? h("p", {class: "warn", textContent: this.fmt("Forwarding rules with a missing mobile number: {count}", {count: missing})}) : null,
-        row ? h("p", {class: "muted", textContent: t("Forwarding, ringing time, phones, groups and queues")}) : null,
         h("div", {class: "toolbar"},
           row && draft.accountMode !== "create" ? h("button", {
-            type: "button", textContent: t("Save and configure"),
-            "aria-label": `${t("Save and configure")} · ${name}`,
-            onclick: () => this.saveDraft(link.subentry_id),
+            type: "button", "data-configure": name,
+            onclick: () => this.contactChanged(draft) ? this.saveDraft(link.subentry_id) : this.configureLinked(draft, row),
           }) : null,
           h("button", {type: "button", textContent: t("Unlink"), "aria-label": `${t("Unlink")} · ${name}`,
             onclick: () => {
@@ -1022,6 +1086,36 @@ class ContactsPanel extends HTMLElement {
         h("p", {class: "muted", textContent: t("Home Assistant will suggest the extension as the SIP username and generate a password. You can change both before saving.")}));
     }
     return h("fieldset", {class: "accounts"}, h("legend", {textContent: t("SIP accounts")}), body);
+  }
+
+  contactSnapshot(draft) {
+    return JSON.stringify([draft.name.trim(), draft.organization.trim(), draft.extension.trim(), draft.sip_uris,
+      draft.categories, draft.enabled, draft.share_override, draft.person, draft.links, draft.quick, draft.ringtone,
+      draft.numbers.filter(n => n.raw.trim()).map(n => [n.raw.trim(), n.label, n.preferred, n.number_id, n.private])]);
+  }
+
+  contactChanged(draft) {
+    return !draft.id || !!draft.photo.image || draft.photo.remove || draft.original !== this.contactSnapshot(draft);
+  }
+
+  updateConfigureLabels() {
+    const text = this.translate(this.contactChanged(this.draft) ? "Save and configure SIP account" : "Configure SIP account");
+    for (const button of this.editDialog.querySelectorAll("[data-configure]")) {
+      button.textContent = text;
+      button.setAttribute("aria-label", `${text} · ${button.dataset.configure}`);
+    }
+  }
+
+  async configureLinked(draft, row) {
+    if (this.editDialog.open) this.editDialog.close();
+    try {
+      await this.accountForm({entryId: draft.options.entry_id, subentryId: row.subentry_id,
+        accountLabel: this.accountLabel(row), settingsUrl: INTEGRATION_URL + "?search=" + encodeURIComponent(row.name)});
+    } catch {
+      this.say(this.translate("The account editor could not be opened."));
+    }
+    this.loadList({ keep: true });
+    this.loadSources();
   }
 
   renderEditor(error) {
@@ -1086,6 +1180,16 @@ class ContactsPanel extends HTMLElement {
         count ? h("span", {class: "usage", textContent: this.fmt("Forwarding rules using this number: {count}", {count})}) : null);
     });
 
+    const quick = h("input", {type: "checkbox", checked: draft.quick,
+      onchange: () => { draft.quick = quick.checked; }});
+    const sound = this.soundPicker(draft.ringtone, v => { draft.ringtone = v; });
+    const refreshQuick = () => {
+      quick.disabled = !draft.enabled || draft.share_override === "hide";
+      quick.checked = !quick.disabled && draft.quick;
+      this.updateConfigureLabels();
+    };
+    this.editDialog.onchange = refreshQuick;
+    this.editDialog.oninput = () => this.updateConfigureLabels();
     const errorBox = error ? h("p", { role: "alert", class: "error", textContent: error }) : "";
     this.editDialog.replaceChildren(
       h("h2", { id: "edit-title", textContent: t(draft.id ? "Edit contact" : "Add contact") }),
@@ -1098,18 +1202,23 @@ class ContactsPanel extends HTMLElement {
           type: "button", textContent: t("Add number"),
           onclick: () => { this.addNumber(); this.renderEditor(""); this.editDialog.querySelectorAll(".number-row input[type=text]").item(draft.numbers.length - 1)?.focus(); },
         })),
-      field(t("Extension"), extension),
-      field(t("SIP URI"), sip),
-      draft.accountMode !== "contact" ? h("p", {class: "muted", textContent: t("Leave these two fields empty unless the contact needs a separate route. Set each account's extension in its own settings.")}) : null,
+      draft.accountMode === "contact" ? [field(t("Extension"), extension), field(t("SIP URI"), sip)] :
+        h("details", {open: !!(extension.value || sip.value)}, h("summary", {textContent: t("Custom destination")}),
+          h("p", {class: "muted", textContent: t("Leave these two fields empty unless the contact needs a separate route. Set each account's extension in its own settings.")}),
+          field(t("Extension"), extension), field(t("SIP URI"), sip)),
       field(t("Categories (comma separated)"), categories),
       this.photoField(),
       h("label", { class: "field inline" }, enabled, h("span", { textContent: t("Enabled") })),
       field(t("Share override"), share),
+      draft.options ? h("label", { class: "choice" }, quick, t("Show in quick dial")) : null,
+      draft.options ? h("p", {class: "muted", textContent: t("Adds a tile on VoIP Dashboard and a shortcut in the phone menu for everyone.")}) : null,
+      sound ? field(t("Ringtone"), sound) : null,
       errorBox,
       h("div", { class: "buttons" },
         h("button", { type: "button", textContent: t("Cancel"), onclick: () => this.editDialog.close() }),
         h("button", { type: "button", class: "primary", textContent: t(draft.accountMode === "create" ? "Continue" : "Save"), onclick: () => this.saveDraft() })),
     );
+    refreshQuick();
     if (error) this.editDialog.querySelector('[role="alert"]')?.scrollIntoView({block: "nearest"});
   }
 
@@ -1160,7 +1269,7 @@ class ContactsPanel extends HTMLElement {
       categories: draft.categories,
       enabled: draft.enabled,
       share_override: draft.share_override,
-      ...(draft.options ? {account_links: draft.links} : {}),
+      ...(draft.options ? {account_links: draft.links, quick_dial: draft.quick, ringtone_id: draft.ringtone} : {}),
     };
     if (draft.id) contact.id = draft.id;
     let saved;
@@ -1216,13 +1325,8 @@ class ContactsPanel extends HTMLElement {
     this.editDialog.close();
     this.say(this.translate("Contact saved."));
     if (configureAccount) {
-      try {
-        const row = draft.options.accounts.find(account => account.subentry_id === configureAccount);
-        await this.accountForm({entryId: draft.options.entry_id, subentryId: configureAccount,
-          settingsUrl: INTEGRATION_URL + "?search=" + encodeURIComponent(row?.name || "")});
-      } catch {
-        this.say(this.translate("The account editor could not be opened."));
-      }
+      const row = draft.options.accounts.find(account => account.subentry_id === configureAccount);
+      if (row) return this.configureLinked(draft, row);
     }
     this.loadList({ keep: true });
     this.loadSources();
@@ -1235,7 +1339,7 @@ class ContactsPanel extends HTMLElement {
     this.begin("preview");
     this.imp = {
       mode: "merge", format: "", content: "", name: "", preview: null,
-      error: "", notice: "", busy: false, committing: false, result: null,
+      error: "", notice: "", busy: false, committing: false, result: null, publish: true, quick: false,
     };
     this.confirmDialog?.close();
     if (this.fileInput) this.fileInput.value = "";
@@ -1277,7 +1381,7 @@ class ContactsPanel extends HTMLElement {
     const token = this.begin("preview");
     const connection = this.connection;
     Object.assign(this.imp, {
-      preview: null, result: null, error: "", notice: "", format: "", content: "", name: "", busy: Boolean(file),
+      preview: null, result: null, error: "", notice: "", format: "", content: "", name: "", busy: Boolean(file), publish: true, quick: false,
     });
     this.renderImport();
     if (!file) return;
@@ -1357,6 +1461,21 @@ class ContactsPanel extends HTMLElement {
     if (error) parts.push(h("p", { role: "alert", class: "error", textContent: error }));
     if (notice && !error) parts.push(h("p", { role: "status", class: "notice", textContent: notice }));
     if (busy) parts.push(h("p", { class: "muted", textContent: t("Loading...") }));
+    if (preview?.visibility_options && preview.contacts?.length) {
+      const quick = h("input", {type: "checkbox", checked: this.imp.quick, disabled: busy || !this.imp.publish,
+        onchange: () => { this.imp.quick = quick.checked; }});
+      const visible = h("input", {type: "checkbox", checked: this.imp.publish, disabled: busy,
+        onchange: () => {
+          this.imp.publish = visible.checked;
+          quick.disabled = !visible.checked;
+          if (!visible.checked) this.imp.quick = quick.checked = false;
+        }});
+      parts.push(h("fieldset", {class: "import-visibility"}, h("legend", {textContent: t("New contacts")}),
+        h("label", {class: "choice"}, visible, t("Visible in cards and phone directories")),
+        h("p", {class: "muted", textContent: t("When off, only administrators can browse these contacts. Caller identification still works.")}),
+        h("label", {class: "choice"}, quick, t("Show in quick dial")),
+        h("p", {class: "muted", textContent: t("Adds a tile on VoIP Dashboard and a shortcut in the phone menu for everyone.")})));
+    }
     if (preview) parts.push(...this.renderPreview(preview));
     if (result) parts.push(this.renderResult(result));
     this.importBox.replaceChildren(...parts);
@@ -1404,6 +1523,10 @@ class ContactsPanel extends HTMLElement {
         h("p", { class: "muted", textContent: t("Import only changes manual contacts. VoIP Stack JSON can also restore missing media and automation destinations separately.") }),
         h("p", { textContent: this.fmt("Matched {matched} · Changed {changed} · Missing {missing}", totals) }),
         this.previewTable("Managed destinations", preview.references, (item) => this.renderReference(item, preview)));
+    }
+    if (preview.suggestions?.length) {
+      parts.push(h("p", {class: "notice", textContent: t("Review the suggested extensions separately. No account is created or linked automatically.")}));
+      if (!report.importable) parts.push(this.suggestions(preview.suggestions));
     }
     let label = t("Import");
     if (counts.conflicts === 1) label = t("Import without 1 conflicting contact");
@@ -1491,6 +1614,43 @@ class ContactsPanel extends HTMLElement {
       h("table", { "aria-label": t(label) }, h("thead", {}, h("tr", {}, columns)), body), footer);
   }
 
+  suggestions(entries) {
+    const t = text => this.translate(text);
+    return this.previewTable("Suggested extensions", entries, hint => h("tr", {},
+      h("td", {textContent: hint.name}), h("td", {textContent: hint.extension}),
+      h("td", {}, h("button", {type: "button", textContent: t("Review account"),
+        onclick: () => this.reviewAccount(hint)}))));
+  }
+
+  async reviewAccount(hint) {
+    const token = this.begin("accounts");
+    const connection = this.connection;
+    const imp = this.imp;
+    try {
+      const options = await this.call("accounts", hint.contact ? {contact_id: hint.contact} : {});
+      if (!this.live("accounts", token, connection) || imp !== this.imp) return;
+      if (hint.contact && options.contact?.id !== hint.contact) throw new Error("This contact has changed. Reopen it.");
+      const taken = options.accounts.find(a => a.extension === hint.extension);
+      this.openEditor(options.contact, options);
+      const draft = this.draft;
+      if (!options.contact) draft.name = hint.name;
+      if (!taken) {
+        draft.accountMode = "create";
+        draft.accountExtension = hint.extension;
+        for (const n of draft.numbers) if (!n.number_id && n.label === "cell") n.private = true;
+      } else if (!taken.contact_id && !draft.links.length) {
+        draft.accountMode = "link";
+      }
+      this.renderEditor("");
+      this.editDialog.querySelector("h2").after(h("p", {class: "notice", textContent: taken
+        ? this.fmt("Extension {number} is already assigned to {name}. Check the account before linking.", {
+          number: hint.extension, name: taken.name})
+        : this.fmt("Suggested extension {number}. You can create it or choose another account.", {number: hint.extension})}));
+    } catch (error) {
+      if (this.live("accounts", token, connection)) this.say(this.errorText(error));
+    }
+  }
+
   renderResult(result) {
     const parts = [h("p", { textContent: this.fmt("Added {added}, updated {updated}, removed {removed}.", result) })];
     if ((result.skipped || []).length) {
@@ -1499,6 +1659,7 @@ class ContactsPanel extends HTMLElement {
         : this.fmt("Skipped {count} conflicting contacts:", { count: result.skipped.length });
       parts.push(h("p", { textContent: `${label} ${result.skipped.join(", ")}` }));
     }
+    if (result.suggestions?.length) parts.push(this.suggestions(result.suggestions));
     return h("div", { role: "status" }, parts);
   }
 
@@ -1531,11 +1692,13 @@ class ContactsPanel extends HTMLElement {
       if (!ok) { release(); return; }
     }
     const payload = { contacts: preview.contacts, mode: imp.mode };
+    if (preview.visibility_options) Object.assign(payload, {publish: imp.publish, quick_dial: imp.publish && imp.quick});
     if (preview.revision != null) payload.revision = preview.revision;
     if (report.counts.conflicts) payload.skip_conflicts = true;
     try {
       const result = await this.call("import_commit", payload);
       if (imp !== this.imp) return;
+      if (preview.suggestions) result.suggestions = preview.suggestions;
       // An in-flight preview of the file just imported must not come back.
       this.begin("preview");
       Object.assign(imp, { preview: null, content: "", name: "", error: "", notice: "", result });
@@ -1769,6 +1932,9 @@ const STYLE = `
   .toast { margin:0 0 8px }
   .field { display:flex; flex-direction:column; gap:4px; margin:8px 0 }
   .field.inline { flex-direction:row; align-items:center; gap:8px }
+  .import-visibility { padding:8px 14px; border:1px solid var(--divider-color, #888); border-radius:8px }
+  .import-visibility .choice { font-weight:500; align-items:center; min-height:32px; margin:4px 0 }
+  .import-visibility p { margin:0 0 10px 28px; font-size:.94em }
   .choice { display:flex; gap:8px; align-items:flex-start; margin:6px 0 }
   fieldset { min-width:0; border:1px solid var(--divider-color, #888); border-radius:6px; margin:8px 0 }
   .number-row { display:flex; gap:6px 12px; align-items:center; flex-wrap:wrap; margin:6px 0 }

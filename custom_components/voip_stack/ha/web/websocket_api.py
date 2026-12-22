@@ -76,6 +76,8 @@ WS_TYPE_RENEW_BROWSER_TERMINAL = f"{DOMAIN}/renew_browser_terminal"
 
 
 def async_register_websocket_api(hass: HomeAssistant) -> None:
+    from .phonebook_search import websocket_search
+    websocket_api.async_register_command(hass, websocket_search)
     websocket_api.async_register_command(hass, websocket_browser_terminal)
     websocket_api.async_register_command(hass, websocket_renew_browser_terminal)
     websocket_api.async_register_command(hass, websocket_subscribe_phone_states)

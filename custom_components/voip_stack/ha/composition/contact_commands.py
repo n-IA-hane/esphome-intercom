@@ -83,7 +83,7 @@ async def _start_account(hass, entry, contact, person, extension):
 
     store = entry.runtime_data.contacts
     revision = store.revision
-    record = roster_record_from_contact(contact) if contact.has_directory_target() else None
+    record = roster_record_from_contact(contact) if contact.has_route() else None
     store.check_manual(contact, person=person)
 
     def valid(username: str, account_extension: str) -> bool:
@@ -157,12 +157,13 @@ def _prepare_group_release(hass: HomeAssistant, entry, removed_ids: list[str], r
 
 
 def async_register_contact_websocket(hass: HomeAssistant) -> None:
+    from ..configuration.ringtones import ringtone_options
     async_register_contact_commands(
         hass,
         ContactCommandPorts(domain=DOMAIN, subentry_contacts=_subentry_contacts, check_namespace=_check_namespace,
             bulk_check_namespace=_bulk_check_namespace, prepare_group_release=_prepare_group_release,
             directory_uri=directory_uri, directory_owners=_directory_owners,
             check_destination=check_destination, prepare_destination=prepare_destination,
-            accounts=_accounts, start_account=_start_account,
+            accounts=_accounts, start_account=_start_account, ringtones=ringtone_options,
         ),
     )
