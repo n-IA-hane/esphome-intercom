@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
 from time import monotonic
@@ -29,6 +30,15 @@ class DecodedPcmFrame:
 
     pcm: bytes
     format: object
+
+
+@dataclass(frozen=True, slots=True)
+class _OrderedAudio:
+    packet: rtp.RtpPacket
+    normalize: bool
+    deliver: bool
+    native: bool
+    consume: Callable[[], bool | None] | None
 
 
 class RtpAudioReceiver:
@@ -83,10 +93,10 @@ class RtpAudioReceiver:
         self._comfort_payload_type: int | None = None
         self._receive_state = receive_state if receive_state is not None else rtp.RtpReceiveState()
         self.source_clock_rate = 0
-        self._ordered: dict[int, tuple[rtp.RtpPacket, bool, bool, bool]] = {}
+        self._ordered: dict[int, _OrderedAudio | Callable[[], None]] = {}
         self._next_sequence: int | None = None
         self._next_timestamp: int | None = None
-        self._synthetic_ms = 0.0
+        self._rendered_gap_ms = 0.0
         self._timestamp_rate = 0
         self.last_gap_ms = 0.0
         self.last_packet_accepted = False
@@ -155,12 +165,22 @@ class RtpAudioReceiver:
         self._ordered.clear()
         self._next_sequence = self._next_timestamp = None
         self._timestamp_rate = 0
-        self._synthetic_ms = 0.0
+        self._rendered_gap_ms = 0.0
 
-    def observe_non_audio_sequence(self, sequence):
-        """An admitted shared-SSRC event consumes an RTP sequence number."""
+    def observe_non_audio_sequence(self, sequence, deliver=None) -> bool:
+        """Keep shared RFC 4733 reports behind earlier audio in the same window."""
         if self._next_sequence == sequence:
             self._next_sequence = rtp.next_sequence(sequence)
+        elif (deliver is not None and self._next_sequence is not None
+              and 0 < (sequence - self._next_sequence) % 65536 <= _REORDER_PACKETS):
+            self._ordered[sequence] = deliver
+            self._update_reorder_timer()
+            return True
+        return False
+
+    def account_rendered_event(self, milliseconds: float) -> None:
+        """The destination already advanced its clock for this telephone event."""
+        self._rendered_gap_ms += milliseconds
 
     @property
     def pending_reorder_deadline(self):
@@ -168,7 +188,7 @@ class RtpAudioReceiver:
 
     @property
     def has_pending_media(self):
-        return any(deliver for _packet, _normalize, deliver, _native in self._ordered.values())
+        return any(not isinstance(item, _OrderedAudio) or item.deliver for item in self._ordered.values())
 
     def set_reorder_callback(self, callback, on_error=None):
         """Deliver deferred PCM through the same existing media consumer."""
@@ -220,7 +240,8 @@ class RtpAudioReceiver:
         return self._drain_ordered(force=True)
 
     def decode_rtp(self, packet: rtp.RtpPacket, *, normalize_frames=False, admitted=False,
-                   deliver_frames=True, native_frames=False) -> list[bytes | DecodedPcmFrame]:
+                   deliver_frames=True, native_frames=False,
+                   consume_ordered: Callable[[], bool | None] | None = None) -> list[bytes | DecodedPcmFrame]:
         """Decode each RTP packet once with bounded reordering and one-shot expiry."""
         self.last_packet_accepted = self.last_source_changed = False
         fmt = self.format_for(packet.payload_type)
@@ -248,12 +269,12 @@ class RtpAudioReceiver:
             return []
         self.last_packet_accepted = True
         self.source_clock_rate = fmt.rtp_clock_rate
-        self._ordered[packet.sequence] = (packet, normalize_frames, deliver_frames, native_frames)
+        self._ordered[packet.sequence] = _OrderedAudio(packet, normalize_frames, deliver_frames, native_frames, consume_ordered)
         return self._drain_ordered(force=len(self._ordered) >= _REORDER_PACKETS)
 
-    def decode_native_rtp(self, packet, *, admitted=False):
-        """Decode ordered native PCM without an intermediate selected format."""
-        return self.decode_rtp(packet, admitted=admitted, native_frames=True)
+    def decode_native_rtp(self, packet, *, admitted=False, consume_ordered=None):
+        """Offer ordered packets to an encoded consumer before falling back to PCM."""
+        return self.decode_rtp(packet, admitted=admitted, native_frames=True, consume_ordered=consume_ordered)
 
     def _drain_ordered(self, *, force=False):
         self.last_gap_ms = 0.0
@@ -266,7 +287,20 @@ class RtpAudioReceiver:
                         break
                     self._next_sequence = min(self._ordered,
                         key=lambda seq: (seq - self._next_sequence) & 65535)
-                current, normalize_frames, deliver_frames, native_frames = self._ordered[self._next_sequence]
+                item = self._ordered[self._next_sequence]
+                if frames and (not isinstance(item, _OrderedAudio) or item.consume is not None):
+                    # Deliver preceding PCM before an encoded copy or event can overtake it.
+                    self._reorder_deadline = monotonic()
+                    self._cancel_reorder_timer()
+                    break
+                if not isinstance(item, _OrderedAudio):
+                    self._ordered.pop(self._next_sequence)
+                    self._next_sequence = rtp.next_sequence(self._next_sequence)
+                    item()
+                    processed = True
+                    continue
+                current = item.packet
+                normalize_frames, deliver_frames, native_frames = item.normalize, item.deliver, item.native
                 current_format = self.format_for(current.payload_type)
                 if current_format is None:
                     self._ordered.pop(self._next_sequence)
@@ -287,16 +321,32 @@ class RtpAudioReceiver:
                 if self._timestamp_rate != current_format.rtp_clock_rate:
                     self._next_timestamp = None
                     self._timestamp_rate = current_format.rtp_clock_rate
+                consumed = item.consume() if item.consume is not None else False
+                if consumed is None:
+                    # An earlier connection owned these bytes. A new recorder
+                    # must not see the previous participant's buffered audio.
+                    continue
+                if consumed:
+                    # Sequence admission and timing stay on this leg. Recording
+                    # taps still receive the original audio, exactly once.
+                    self.observe_payload(current.payload_type)
+                    if self.has_pcm_observers:
+                        self.decode_packet(current.payload_type, current.payload)
+                    self._rendered_gap_ms = 0.0
+                    duration = rtp.audio_payload_duration_ms(current.payload, current_format)
+                    self._next_timestamp = rtp.next_timestamp(current.timestamp,
+                        round(duration * current_format.rtp_clock_rate / 1000))
+                    continue
                 if self._next_timestamp is not None:
                     gap = (current.timestamp - self._next_timestamp + 0x80000000) % 0x100000000 - 0x80000000
                     if gap > 0:
                         gap_ms = gap * 1000 / current_format.rtp_clock_rate
                         if deliver_frames:
-                            self.last_gap_ms += max(0.0, gap_ms - self._synthetic_ms)
+                            self.last_gap_ms += max(0.0, gap_ms - self._rendered_gap_ms)
                         self._pending.clear()
                         self._converter = None
                         self._active_format = None
-                self._synthetic_ms = 0.0
+                self._rendered_gap_ms = 0.0
                 native, selected = current_format.audio_format, self.output_pcm
                 if not deliver_frames:
                     decoded = [self.decode_packet(current.payload_type, current.payload)]
@@ -366,16 +416,16 @@ class RtpAudioReceiver:
             self._timestamp_rate = fmt.rtp_clock_rate
             self._next_timestamp = rtp.next_timestamp(packet.timestamp,
                 round(rtp.audio_payload_duration_ms(packet.payload, fmt) * fmt.rtp_clock_rate / 1000))
-            self._synthetic_ms = 0.0
+            self._rendered_gap_ms = 0.0
         self.observe_payload(packet.payload_type)
 
     def unrendered_gap_ms(self, packet):
-        """Return only source time not already rendered by comfort-noise output."""
+        """Exclude source time already rendered by comfort noise or a shared event."""
         fmt = self.format_for(packet.payload_type)
         if fmt is None or self._next_timestamp is None or self._timestamp_rate != fmt.rtp_clock_rate:
             return 0.0
         gap = (packet.timestamp - self._next_timestamp + 0x80000000) % 0x100000000 - 0x80000000
-        return max(0.0, gap * 1000 / fmt.rtp_clock_rate - self._synthetic_ms)
+        return max(0.0, gap * 1000 / fmt.rtp_clock_rate - self._rendered_gap_ms)
 
     def resume_pcm(self):
         """Retire stale filter history after encoded copies, preserving owed PCM."""
@@ -441,7 +491,7 @@ class RtpAudioReceiver:
             self.end_comfort_noise()
             return []
         pcm = self._decoders[payload_type].generate_comfort_noise()
-        self._synthetic_ms += len(pcm) * 1000 / (
+        self._rendered_gap_ms += len(pcm) * 1000 / (
             fmt.audio_format.sample_rate * fmt.audio_format.channels * fmt.audio_format.container_bytes_per_sample)
         if native_frames:
             self._observe_decoded(fmt, pcm)

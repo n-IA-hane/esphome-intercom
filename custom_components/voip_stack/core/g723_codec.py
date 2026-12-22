@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 
 from .audio_codec_context import audio_codec_context
@@ -14,15 +16,24 @@ from .audio_format import AudioFormat, PcmFormat
 from .rtp_codecs import CODECS
 
 
-def g723_encoder_supports_fmtp(fmtp: str) -> bool:
-    """Honor RFC 4856 rates in kb/s; CC7 ignores malformed or unknown hints."""
+@lru_cache(maxsize=64)
+def g723_permitted_sizes(fmtp: str) -> frozenset[int]:
+    """Apply RFC 4856 restrictions to the frame tags defined by RFC 3551."""
+    high, low, sid = CODECS["G723"].frame_octets_by_tag
+    allowed = {high, low, sid}
     for parameter in fmtp.split(";"):
-        name, _, value = parameter.strip().partition("=")
-        if name.strip().casefold() == "bitrate":
-            bit_rate = {"5.3": 5300, "6.3": 6300}.get(value.strip())
-            if bit_rate is not None and bit_rate != CODECS["G723"].bit_rate:
-                return False
-    return True
+        name, _, value = parameter.partition("=")
+        name, value = name.strip().casefold(), value.strip().casefold()
+        if name == "bitrate" and value in {"5.3", "6.3"}:
+            allowed.discard(high if value == "5.3" else low)
+        elif name == "annexa" and value == "no":
+            allowed.discard(sid)
+    return frozenset(allowed)
+
+
+def g723_encoder_supports_fmtp(fmtp: str) -> bool:
+    """The local encoder produces high-rate speech frames only."""
+    return CODECS["G723"].frame_octets_by_tag[0] in g723_permitted_sizes(fmtp)
 
 
 def g723_frames(payload: bytes) -> tuple[bytes, ...]:

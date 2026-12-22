@@ -48,3 +48,28 @@ def test_registered_bitrate_restricts_transmit_without_narrowing_receive(fmtp, c
     assert [len(frame) for frame in frames] == [24, 24]
     assert all(frame[0] & 3 == 0 for frame in frames)
     assert len(decoder.decode(wire)) == fmt.audio_format.nominal_frame_bytes
+
+
+def test_duration_uses_frame_tags_even_when_packet_sizes_are_equal():
+    rtp = load("core.rtp")
+    fmt = RtpPcmFormat(4, "G723", 8000, 1, 60, max_frame_ms=60)
+    speech = bytes(24)
+    slow_speech = bytes([1]) + bytes(19)
+    sid = bytes([2]) + bytes(3)
+    assert len(speech) == len(slow_speech + sid)
+    for payload, ms in [(speech, 30), (slow_speech, 30), (sid, 30),
+                        (slow_speech + sid, 60), (speech + speech, 60)]:
+        rtp.validate_audio_payload_size(payload, fmt)
+        assert rtp.audio_payload_duration_ms(payload, fmt) == ms
+    with pytest.raises(rtp.RtpError, match="duration"):
+        rtp.validate_audio_payload_size(sid * 3, fmt)
+
+
+def test_absent_maxptime_still_limits_the_duration_of_comfort_noise():
+    rtp = load("core.rtp")
+    fmt = RtpPcmFormat(4, "G723", 8000, 1, 30)
+    sid = bytes([2]) + bytes(3)
+    limit = int(capabilities.max_receive_packet_ms(fmt) // 30)
+    rtp.validate_audio_payload_size(sid * limit, fmt)
+    with pytest.raises(rtp.RtpError, match="duration"):
+        rtp.validate_audio_payload_size(sid * (limit + 1), fmt)

@@ -90,6 +90,27 @@ coding compressed audio twice. Uncompressed audio is never lowered to the
 destination's transmit rate: the caller keeps the rate it negotiated to receive
 and the bridge resamples.
 
+## Keeping the original audio through the bridge
+
+For each direction the bridge checks the payload actually received. A phone
+can send 10 ms of G.711 and ask to receive 20 ms. If both endpoints use the
+same encoding, rate, channel layout and compatible parameters, the bridge
+can join two 10 ms payloads verbatim. It can also split a 48 kHz mono L16
+packet containing 20 ms into two 960-byte packets of 10 ms at the same rate.
+A longer packet that already fits both declared limits can pass through.
+
+The RTP sender keeps its own sequence numbers and clock. The receiver orders
+packets before joining them and keeps a gap or a new talkspurt separate.
+For G.722 the RTP clock is 8 kHz. G.726 uses complete octet-aligned groups
+of codewords. Each G.723.1 speech or silence descriptor frame represents
+30 ms, even though its size varies. Opus retains its own packet format and
+duration checks. A change of rate, channels or codec still uses the normal
+conversion path. Recording can decode the audio independently.
+
+See [RTP audio framing](https://www.rfc-editor.org/rfc/rfc3551.html#section-4.3),
+[G.723.1 restrictions](https://www.rfc-editor.org/rfc/rfc4856.html#section-2.1.3)
+and [receiver limits](https://www.rfc-editor.org/rfc/rfc8866.html#section-6.5).
+
 ## Verification
 
 `test_sip_negotiation_capabilities_runtime.py` covers generic formats, decimal

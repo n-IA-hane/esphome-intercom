@@ -55,11 +55,13 @@ async def test_real_short_packet_never_depends_on_decode_or_conversion(monkeypat
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('durations,decode_calls', [([10, 20, 10], 1), ([16, 10, 4, 10], 3), ([5, 10, 5, 10], 3)])
-async def test_real_packet_mix_preserves_pcm_order_clock_and_pending(durations, decode_calls, monkeypatch):
+@pytest.mark.parametrize('durations', [[10, 20, 10], [16, 10, 4, 10], [5, 10, 5, 10]])
+async def test_real_packet_mix_preserves_pcm_order_clock_and_pending(durations, monkeypatch):
     async with wire_relay() as (source, sink, relay):
         decode = Mock(wraps=relay.left_decoder.decode_packet)
         monkeypatch.setattr(relay.left_decoder, 'decode_packet', decode)
+        encode = Mock(wraps=relay.right_encoder.encode)
+        monkeypatch.setattr(relay.right_encoder, 'encode', encode)
         original = bytearray()
         timestamp = 0
         for index, duration in enumerate(durations):
@@ -72,7 +74,10 @@ async def test_real_packet_mix_preserves_pcm_order_clock_and_pending(durations, 
         assert all(len(packet.payload) == 320 and packet.payload_type == 97 for packet in packets)
         assert b''.join(packet.payload for packet in packets) == original
         assert all((b.sequence-a.sequence)&65535 == 1 and (b.timestamp-a.timestamp)&0xffffffff == 160 for a,b in zip(packets,packets[1:]))
-        assert decode.call_count == decode_calls and relay.dropped == 0
+        # Reframing identical L16 samples needs neither codec nor byte-order conversion.
+        decode.assert_not_called()
+        encode.assert_not_called()
+        assert relay.dropped == 0
 
 
 def test_pcm_converter_pending_short_nominal_short_keeps_sample_order():

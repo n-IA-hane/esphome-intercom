@@ -23,6 +23,7 @@ from ...core.media.connection import ConnectionMediaPlan, PortMedia
 from ...core.sip_stun import is_stun_message as is_stun_message
 from ...core.audio_pcm import PcmFrameConverter as PcmFrameConverter
 from ...core.media.bridge import AudioOperation, payload_relay_compatible, plan_audio_flow
+from ...core.media.repacketizer import EncodedPacketizer, packet_shape
 from ...core.utilities.debug_capture import (
     capture_temp_path,
     capture_session_name,
@@ -122,8 +123,12 @@ class _PayloadRelayClock:
     source_ssrc: int | None = None
     highest_sequence: int | None = None
     insertions: list = field(default_factory=list)
+    packetizer: EncodedPacketizer | None = None
+    binding: tuple | None = None
+    encoded_operation: str | None = None
 
     def reset(self):
+        self.packetizer = self.binding = self.encoded_operation = None
         self.source_base = self.source_sequence = None
         self.highest_sequence = None
         self.insertions.clear()
@@ -422,6 +427,8 @@ class SipRtpRelay:
         if self._stop_task is None:
             self._stop_requested = self._released = True
             self.video_upgrade.close()
+            self.left_to_right_clock.reset()
+            self.right_to_left_clock.reset()
             self._stop_signal.set()
             if self._connection is not None:
                 self._connection.detach()
@@ -516,6 +523,12 @@ class SipRtpRelay:
             target.sender.timestamp = rtp.next_timestamp(target.sender.timestamp,
                 round(source.receiver.last_gap_ms * target.encoder.fmt.rtp_clock_rate / 1000))
 
+    @staticmethod
+    def _pcm_pending(source, target):
+        consumer = source.attachment
+        return (source.receiver.has_pending_pcm or target.encoder.has_pending_pcm or target.has_pending_pcm
+                or consumer is not None and consumer.converter is not None and consumer.converter.has_pending_pcm)
+
     def _packet(self, side, source, packet, fmt, changed):
         if not self.connected or self._stop_requested:
             return True
@@ -524,36 +537,97 @@ class SipRtpRelay:
         target = self.right_media if side == "left" else self.left_media
         outgoing = target.encoder.fmt
         clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
-        previous_route, previous_formats = self.media_route, self._audio_diagnostic_formats()
         setattr(self, side + "_rx_packets", getattr(self, side + "_rx_packets") + 1)
         setattr(self, side + "_rx_bytes", getattr(self, side + "_rx_bytes") + len(packet.payload) + 12)
-        pending = source.receiver.has_pending_pcm or source.receiver.has_pending_media or target.encoder.has_pending_pcm
-        consumer = source.attachment
-        pending = pending or (consumer is not None and consumer.converter is not None
-            and consumer.converter.has_pending_pcm)
-        pending = pending or target.has_pending_pcm
-        passthrough = not pending and not self.debug_capture and payload_relay_compatible(fmt, outgoing, payload_size=len(packet.payload))
-        previous = self.left_to_right_passthrough if side == "left" else self.right_to_left_passthrough
-        if changed or rtp.use_audio_clock(target.sender, outgoing.rtp_clock_rate):
+        binding = (source.media_generation, target.media_generation, outgoing)
+        if changed or (clock.binding is not None and binding != clock.binding):
             clock.reset()
-        clock.observe_format(fmt)
-        if passthrough:
+        frames = ()
+        compatible = not self.debug_capture and not self._pcm_pending(source, target)
+        if compatible and fmt.encoding == outgoing.encoding == "G723":
+            from ...core.g723_codec import g723_frames, g723_permitted_sizes
+
+            frames = g723_frames(packet.payload)
+            allowed = g723_permitted_sizes(outgoing.fmtp)
+            compatible = all(len(frame) in allowed for frame in frames)
+        direct = compatible and payload_relay_compatible(fmt, outgoing,
+            payload_size=len(packet.payload), packet_ms=rtp.audio_payload_duration_ms(packet.payload, fmt) if frames else None)
+        ordered = clock.packetizer is not None or source.receiver.has_pending_media
+        if ordered or not direct and compatible and packet_shape(fmt, outgoing):
+            # A packet that joins or splits other packets must first pass the
+            # leg's existing bounded reorder window. Never queue a second copy.
+            def consume():
+                if (self._stop_requested or not self.connected or binding !=
+                        (source.media_generation, target.media_generation, target.encoder.fmt)):
+                    return None
+                shape = packet_shape(fmt, outgoing) if compatible and not self._pcm_pending(source, target) else None
+                return self._forward_packet(side, source, target, clock, packet, fmt, False,
+                    shape=shape, binding=binding, frames=frames, direct_match=direct)
+            return consume
+        return self._forward_packet(side, source, target, clock, packet, fmt, direct)
+
+    def _emit_encoded(self, side, target, output):
+        payload, stamp, marker = output
+        sent = target.send_payload(payload, target.encoder.fmt, timestamp=stamp, marker=marker)
+        self._sent("right" if side == "left" else "left", sent, len(payload))
+
+    def _flush_encoded(self, side, target, clock):
+        if clock.packetizer and (last := clock.packetizer.flush()):
+            self._emit_encoded(side, target, last)
+
+    def _forward_packet(self, side, source, target, clock, packet, fmt, direct, *,
+                        shape=None, binding=None, frames=(), direct_match=False):
+        outgoing = target.encoder.fmt
+        previous_route, previous_formats = self.media_route, self._audio_diagnostic_formats()
+        previous = self.left_to_right_passthrough if side == "left" else self.right_to_left_passthrough
+        if rtp.use_audio_clock(target.sender, outgoing.rtp_clock_rate):
+            clock.reset()
+        if direct or shape:
             if not previous:
                 target.sender.timestamp = rtp.next_timestamp(target.sender.timestamp,
                     round(source.receiver.unrendered_gap_ms(packet) * outgoing.rtp_clock_rate / 1000))
                 clock.reset()
-            sequence = clock.map_sequence(packet, target.sender.sequence)
-            stamp = clock.map(packet.timestamp, target.sender.timestamp)
-            sent = target.send_payload(packet.payload, outgoing, timestamp=stamp, sequence=sequence, marker=packet.marker)
-            self._sent("right" if side == "left" else "left", sent, len(packet.payload))
-        elif previous:
-            source.receiver.resume_pcm()
-        setattr(self, "left_to_right_passthrough" if side == "left" else "right_to_left_passthrough", passthrough)
+            clock.observe_format(fmt)
+            if direct:
+                # One-to-one copies preserve sequence holes and late packets.
+                sequence = clock.map_sequence(packet, target.sender.sequence)
+                stamp = clock.map(packet.timestamp, target.sender.timestamp)
+                sent = target.send_payload(packet.payload, outgoing, timestamp=stamp, sequence=sequence, marker=packet.marker)
+                self._sent("right" if side == "left" else "left", sent, len(packet.payload))
+                clock.encoded_operation = "forwarded"
+            else:
+                # The sender allocates a sequence per emitted packet. Keep the
+                # source timestamp offset, including gaps and telephone events.
+                if clock.packetizer is None:
+                    clock.packetizer = EncodedPacketizer(shape)
+                    clock.binding = binding
+                    clock.source_sequence = None
+                packer = clock.packetizer
+                stamp = clock.map(packet.timestamp, target.sender.timestamp)
+                ticks = round(rtp.audio_payload_duration_ms(packet.payload, fmt) * fmt.rtp_clock_rate / 1000)
+                if direct_match and not packer.tail:
+                    self._emit_encoded(side, target, (packet.payload, stamp, packet.marker))
+                    clock.encoded_operation = "forwarded"
+                else:
+                    clock.encoded_operation = ("forwarded" if not packer.tail and ticks == shape.ticks
+                                               else "repacketized")
+                    for output in packer.push(packet.payload, stamp, ticks, packet.marker, frames):
+                        self._emit_encoded(side, target, output)
+        else:
+            if clock.packetizer is not None:
+                self._flush_encoded(side, target, clock)
+                clock.reset()
+            clock.observe_format(fmt)
+            clock.encoded_operation = None
+            if previous:
+                source.receiver.resume_pcm()
+        encoded = direct or shape is not None
+        setattr(self, "left_to_right_passthrough" if side == "left" else "right_to_left_passthrough", encoded)
         if self.on_media_route_changed is not None and previous_route != self.media_route:
             self.on_media_route_changed(self.media_route)
         if self.on_media_processing_changed is not None and previous_formats != self._audio_diagnostic_formats():
             self.on_media_processing_changed()
-        return passthrough
+        return encoded
 
     def _sent(self, side, sent, size=0):
         if sent:
@@ -610,6 +684,12 @@ class SipRtpRelay:
     def _dtmf(self, side, report):
         if not self.connected or self._stop_requested:
             return
+        if report.first and report.shared_audio:
+            clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
+            target = self.right_media if side == "left" else self.left_media
+            source = self.left_media if side == "left" else self.right_media
+            if clock.binding == (source.media_generation, target.media_generation, target.encoder.fmt):
+                self._flush_encoded(side, target, clock)
         if report.first and self.on_dtmf is not None:
             self.on_dtmf(side, report.digit, "rtp_event")
         source, target = getattr(self, side), self.right if side == "left" else self.left
@@ -652,7 +732,11 @@ class SipRtpRelay:
             if highest is not None:
                 clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
                 clock.inserted_after(highest, sent - int(report.shared_audio))
-        if report.end and ((sender.timestamp - timestamp) & 0xFFFFFFFF) < duration:
+        elapsed = (sender.timestamp - timestamp) & 0xFFFFFFFF
+        if report.end and elapsed < duration:
+            if shared and report.shared_audio:
+                receiver = getattr(self, side + "_media").receiver
+                receiver.account_rendered_event((duration - elapsed) * 1000 / fmt.sample_rate)
             sender.timestamp = rtp.next_timestamp(timestamp, duration + (0 if shared else fmt.sample_rate // 20))
         if report.first:
             setattr(self, destination_side + "_dtmf_tx_events", getattr(self, destination_side + "_dtmf_tx_events") + 1)
@@ -698,6 +782,8 @@ class SipRtpRelay:
             self.right_encoder.fmt if self.right_encoder is not None else self.right.outbound_rtp_format,
             self.right_to_left_clock.source_format,
             self.left_encoder.fmt if self.left_encoder is not None else self.left.outbound_rtp_format,
+            self.left_to_right_clock.encoded_operation,
+            self.right_to_left_clock.encoded_operation,
         )
 
     @property
@@ -705,14 +791,16 @@ class SipRtpRelay:
         """Describe committed processing from left and right, independently."""
         formats = self._audio_diagnostic_formats()
         result = []
-        for source, target, incoming, outgoing in (
-            (self.left, self.right, formats[0], formats[1]),
-            (self.right, self.left, formats[2], formats[3]),
+        for source, target, incoming, outgoing, encoded_operation in (
+            (self.left, self.right, formats[0], formats[1], formats[4]),
+            (self.right, self.left, formats[2], formats[3], formats[5]),
         ):
             if not source.can_send or not target.can_receive or target.connection_held:
                 result.append("inactive")
             elif incoming is None:
                 result.append("unknown")
+            elif encoded_operation is not None:
+                result.append(encoded_operation)
             else:
                 operations = plan_audio_flow(incoming, outgoing).operations
                 resample = AudioOperation.RESAMPLE in operations

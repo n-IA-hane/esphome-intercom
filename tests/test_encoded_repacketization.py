@@ -1,0 +1,285 @@
+"""Encoded audio must retain its bytes, timeline and destination across cuts."""
+
+import asyncio
+from contextlib import asynccontextmanager
+from dataclasses import replace
+import struct
+from unittest.mock import patch
+
+import pytest
+
+from .voip_phase1_support import rtp, sdp, sip_rtp_bridge
+from .permanent_media_support import close_relay, make_memory_relay
+
+
+PCMU = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20, max_frame_ms=20)
+PCMA = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20, max_frame_ms=20)
+L16 = sdp.RtpPcmFormat(96, "L16", 8000, 2, 20, max_frame_ms=20)
+SOURCE = ("192.0.2.1", 40000)
+SINK = ("192.0.2.2", 41000)
+
+
+@asynccontextmanager
+async def _bridge(source=PCMU, target=PCMU, *, sequence=100, timestamp=10000, events=False, alternatives=()):
+    left = sip_rtp_bridge.RtpPeer(*SOURCE, source.payload_type, source.audio_format,
+        rtp_format=source, send_rtp_format=source, dtmf_payload_type=101 if events else None,
+        inbound_rtp_formats=(source, *alternatives))
+    right = sip_rtp_bridge.RtpPeer(*SINK, target.payload_type, target.audio_format,
+        rtp_format=target, send_rtp_format=target, sequence=sequence, timestamp=timestamp,
+        ssrc=900, send_dtmf_payload_type=110 if events else None)
+    relay = make_memory_relay(left, right)
+    try:
+        yield relay
+        assert relay.left_media.stream.consumer_errors == 0
+        assert relay.left_media.counters["decode_error"] == 0
+        assert relay.right_media.counters["tx_error"] == 0
+    finally:
+        await close_relay(relay)
+
+
+def _receive(relay, sequence, timestamp, payload, *, marker=False, ssrc=77, pt=None):
+    if pt is None:
+        pt = relay.left_media.receiver.selected_format.payload_type
+    packet = rtp.RtpPacket(pt, sequence, timestamp, ssrc, payload, marker=marker)
+    relay.left_media.stream.receive(rtp.build_packet(packet), SOURCE)
+
+
+def _sent(relay):
+    return [rtp.parse_packet(raw) for raw, _address in relay.right_transport.sent]
+
+
+@pytest.mark.parametrize("source,target", [
+    pytest.param(PCMU, PCMU, id="pcmu"),
+    pytest.param(L16, replace(L16, payload_type=110), id="stereo-l16"),
+])
+async def test_copy_join_and_copy_again_across_both_rtp_wraps(source, target):
+    # PCMU negative zero loses its sign on a decode/encode round trip.
+    # Opposite stereo ramps also expose sample or channel misalignment.
+    if source == PCMU:
+        audio = bytes([0xC0]) * 160 + bytes(range(160)) + bytes([0xDA]) * 160
+    else:
+        audio = b"".join(struct.pack("!hh", i, -i) for i in range(480))
+    stride = len(audio) // 480
+    async with _bridge(source, target, sequence=65535, timestamp=2**32 - 160) as relay:
+        with (
+            patch.object(relay.left_decoder, "decode_packet", wraps=relay.left_decoder.decode_packet) as decode,
+            patch.object(relay.right_encoder, "encode", wraps=relay.right_encoder.encode) as encode,
+        ):
+            _receive(relay, 65534, 2**32 - 240, audio[:160 * stride])
+            _receive(relay, 65535, 2**32 - 80, audio[160 * stride:240 * stride], marker=True)
+            assert len(_sent(relay)) == 1
+            _receive(relay, 0, 0, audio[240 * stride:320 * stride])
+            _receive(relay, 1, 80, audio[320 * stride:])
+
+        sent = _sent(relay)
+        assert [p.payload for p in sent] == [
+            audio[i * stride:(i + 160) * stride] for i in (0, 160, 320)]
+        assert [p.sequence for p in sent] == [65535, 0, 1]
+        assert [p.timestamp for p in sent] == [2**32 - 160, 0, 160]
+        assert [p.marker for p in sent] == [False, True, False]
+        assert {(p.payload_type, p.ssrc) for p in sent} == {(target.payload_type, 900)}
+        decode.assert_not_called()
+        encode.assert_not_called()
+
+
+async def test_reordered_halves_join_once_in_source_order():
+    async with _bridge() as relay:
+        chunks = [bytes([value]) * 80 for value in (0xC1, 0xC2, 0xC3, 0xC4)]
+        for index in (0, 2, 1, 2, 3):
+            _receive(relay, 10 + index, 2000 + index * 80, chunks[index])
+        sent = _sent(relay)
+        assert [p.payload for p in sent] == [chunks[0] + chunks[1], chunks[2] + chunks[3]]
+        assert [p.timestamp for p in sent] == [10000, 10160]
+
+
+def _shared_digit(relay, timestamp):
+    # 40 ms on the shared 8 kHz clock, including three identical end reports.
+    reports = [b"\x05\x0a\x00\x50"] + [b"\x05\x8a\x01\x40"] * 3
+    for sequence, payload in enumerate(reports, start=3):
+        _receive(relay, sequence, timestamp, payload, pt=101, marker=sequence == 3)
+    return reports
+
+
+@pytest.mark.parametrize("before,after", [
+    pytest.param(PCMU, PCMU, id="encoded"),
+    pytest.param(PCMA, PCMU, id="pcm-to-encoded"),
+    pytest.param(PCMU, PCMA, id="encoded-to-pcm"),
+])
+async def test_shared_telephone_event_advances_audio_time_only_once_between_joins(before, after):
+    async with _bridge(events=True, alternatives=(PCMA,)) as relay:
+        _receive(relay, 1, 0, b"\xC0" * 80, pt=before.payload_type)
+        _receive(relay, 2, 80, b"\xC1" * 80, pt=before.payload_type)
+        reports = _shared_digit(relay, 160)
+        _receive(relay, 7, 480, b"\xC2" * 80, pt=after.payload_type)
+        _receive(relay, 8, 560, b"\xC3" * 80, pt=after.payload_type)
+        _receive(relay, 9, 640, b"\xC4" * 160)
+
+        sent = _sent(relay)
+        assert [p.payload_type for p in sent] == [0, 110, 110, 110, 110, 0, 0]
+        assert [p.payload for p in sent[1:5]] == reports
+        assert {p.ssrc for p in sent} == {900}
+        assert [p.sequence for p in sent] == list(range(100, 107))
+        assert [p.timestamp for p in sent] == [10000, *([10160] * 4), 10480, 10640]
+
+
+async def test_shared_event_start_is_preserved_when_preceding_audio_arrives_late():
+    async with _bridge(events=True) as relay:
+        _receive(relay, 1, 5000, b"\xC0" * 80)
+        reports = _shared_digit(relay, 5160)
+        _receive(relay, 2, 5080, b"\xC1" * 80)
+        _receive(relay, 7, 5480, b"\xC2" * 80)
+        _receive(relay, 8, 5560, b"\xC3" * 80)
+        async with asyncio.timeout(1):
+            while not any(p.payload.startswith(b"\xC2") for p in _sent(relay)):
+                await asyncio.sleep(0.005)
+
+        sent = _sent(relay)
+        events = [p for p in sent if p.payload_type == 110]
+        assert [p.payload for p in events] == reports
+        # RFC 4733: the event timestamp names its onset on the audio timeline.
+        # The first missing 10 ms must not move that onset back by 80 ticks.
+        assert [p.timestamp for p in events] == [10160] * 4
+        assert [p.marker for p in events] == [True, False, False, False]
+        audio = sorted((p for p in sent if p.payload_type == 0), key=lambda p: p.timestamp)
+        assert b"".join(p.payload for p in audio[:-1]) == b"\xC0" * 80 + b"\xC1" * 80
+        assert audio[0].timestamp == 10000
+        assert audio[-2].timestamp + len(audio[-2].payload) == 10160
+        assert (audio[-1].timestamp, audio[-1].payload) == (10480, b"\xC2" * 80 + b"\xC3" * 80)
+
+
+@pytest.mark.parametrize("next_seq,offset,marked", [
+    pytest.param(2, 80, True, id="talkspurt"),
+    pytest.param(2, 240, False, id="timestamp-gap"),
+    pytest.param(3, 160, False, id="lost-packet"),
+])
+async def test_new_audio_never_fills_a_fragment_across_a_boundary(next_seq, offset, marked):
+    async with _bridge() as relay:
+        before, first, second = (bytes([value]) * 80 for value in (0xD1, 0xD2, 0xD3))
+        _receive(relay, 1, 3000, before)
+        _receive(relay, next_seq, 3000 + offset, first, marker=marked)
+        _receive(relay, next_seq + 1, 3080 + offset, second)
+        if next_seq == 3:
+            # Allow the receive owner's bounded reorder wait to expire.
+            async with asyncio.timeout(1):
+                while not any(first in p.payload for p in _sent(relay)):
+                    await asyncio.sleep(0.005)
+        sent = _sent(relay)
+        # A complete, shorter packet before the cut is also legal.
+        if len(sent) == 2:
+            assert (sent[0].payload, sent[0].timestamp) == (before, 10000)
+        assert len(sent) in (1, 2)
+        assert sent[-1].payload == first + second
+        assert sent[-1].timestamp == 10000 + offset
+        assert sent[-1].marker == marked
+
+
+async def test_g723_preserves_speech_rates_and_sid_across_a_split_and_join():
+    from custom_components.voip_stack.core.g723_codec import G723Encoder
+
+    source = sdp.RtpPcmFormat(4, "G723", 8000, 1, 90, max_frame_ms=90)
+    target = replace(source, frame_ms=60, max_frame_ms=60)
+    encoder = G723Encoder(30)
+    speech = encoder.encode(b"\x00\x04" * 240) + encoder.encode(b"\x00\x08" * 240)
+    slow_speech = b"\x01" + bytes(19)
+    sid = b"\x02\x00\x00\x00"
+    async with _bridge(source, target) as relay:
+        _receive(relay, 1, 5000, speech + slow_speech, marker=True)
+        assert [p.payload for p in _sent(relay)] == [speech]
+        _receive(relay, 2, 5720, sid)
+        sent = _sent(relay)
+        assert [p.payload for p in sent] == [speech, slow_speech + sid]
+        assert [p.timestamp for p in sent] == [10000, 10480]
+        assert [p.marker for p in sent] == [True, False]
+
+
+@pytest.mark.parametrize("ssrc", [77, 88], ids=["restart", "new-source"])
+async def test_admitted_source_reset_discards_old_fragment_and_rebases_input_time(ssrc):
+    async with _bridge() as relay:
+        _receive(relay, 1, 50000, b"\xC0" * 80)
+        # Both a large sequence restart and an SSRC switch require probation.
+        _receive(relay, 20000, 0, b"\xC1" * 80, ssrc=ssrc)
+        _receive(relay, 20001, 80, b"\xC2" * 80, ssrc=ssrc)
+        _receive(relay, 20002, 160, b"\xC3" * 80, ssrc=ssrc)
+        _receive(relay, 20003, 240, b"\xC4" * 160, ssrc=ssrc)
+        sent = _sent(relay)
+        assert [p.payload for p in sent] == [b"\xC2" * 80 + b"\xC3" * 80, b"\xC4" * 160]
+        assert [p.ssrc for p in sent] == [900, 900]
+        assert [p.sequence for p in sent] == [100, 101]
+        assert (sent[1].timestamp - sent[0].timestamp) & 0xFFFFFFFF == 160
+
+
+@pytest.mark.parametrize("hold", [False, True], ids=["new-port", "hold-resume"])
+async def test_destination_revision_cannot_replay_pending_audio(hold):
+    async with _bridge() as relay:
+        _receive(relay, 1, 0, b"\xC0" * 80)
+        sequence, stamp = 2, 80
+        if hold:
+            relay.reconfigure_peer("right", replace(relay.right, connection_held=True))
+            _receive(relay, sequence, stamp, b"\xC1" * 80)
+            assert not _sent(relay)
+            sequence, stamp = 3, 160
+            relay.reconfigure_peer("right", replace(relay.right, connection_held=False))
+            destination = SINK
+        else:
+            destination = (SINK[0], SINK[1] + 100)
+            relay.reconfigure_peer("right", replace(relay.right, port=destination[1]))
+        _receive(relay, sequence, stamp, b"\xC2" * 80)
+        _receive(relay, sequence + 1, stamp + 80, b"\xC3" * 80)
+        assert [addr for _raw, addr in relay.right_transport.sent] == [destination]
+        assert [p.payload for p in _sent(relay)] == [b"\xC2" * 80 + b"\xC3" * 80]
+
+
+async def test_stopping_former_relay_preserves_replacement_pcm_consumer():
+    async with _bridge() as relay:
+        _receive(relay, 1, 0, b"\xD0" * 80)
+        observed = []
+        replacement = relay.left_media.connect_pcm("mixer", lambda pcm, fmt: observed.append(pcm))
+        await relay.stop()
+        assert replacement.current
+        _receive(relay, 2, 80, b"\xFF" * 160)
+        assert observed == [bytes(320)]
+        assert not _sent(relay)
+
+
+@pytest.mark.parametrize("change", ["consumer", "port"])
+async def test_new_recording_excludes_audio_queued_before_route_change(change):
+    async with _bridge() as relay:
+        # Packet 3 belongs to the old route but is still waiting for packet 2.
+        _receive(relay, 1, 0, b"\xCE" * 80)
+        _receive(relay, 3, 160, b"\xD5" * 160)
+        assert not _sent(relay)
+        observed = []
+        fresh = asyncio.Event()
+
+        def record(pcm, fmt):
+            observed.append(pcm)
+            if pcm == bytes(320):
+                fresh.set()
+
+        if change == "consumer":
+            relay.left_media.connect_pcm("mixer", lambda pcm, fmt: None)
+            await relay.stop()
+            remove = relay.left_media.observe_pcm(record)
+        else:
+            relay.reconfigure_peer("right", replace(relay.right, port=SINK[1] + 100))
+            remove = relay.observe_audio(lambda side, pcm, fmt: record(pcm, fmt))
+        try:
+            _receive(relay, 4, 320, b"\xFF" * 160)
+            async with asyncio.timeout(1):
+                await fresh.wait()
+            assert observed == [bytes(320)]
+        finally:
+            remove()
+
+
+async def test_pcm_observer_gets_each_input_once_while_output_stays_encoded():
+    async with _bridge() as relay:
+        observed = []
+        remove = relay.observe_audio(lambda side, pcm, fmt: observed.append((side, pcm)))
+        try:
+            _receive(relay, 1, 0, b"\x7F" * 80)
+            _receive(relay, 2, 80, b"\xCE" * 80)
+            assert observed == [("left", bytes(160)), ("left", struct.pack("<h", 988) * 80)]
+            assert [p.payload for p in _sent(relay)] == [b"\x7F" * 80 + b"\xCE" * 80]
+        finally:
+            remove()

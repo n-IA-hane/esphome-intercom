@@ -169,12 +169,11 @@ def validate_audio_payload_size(payload: bytes, fmt: RtpPcmFormat) -> None:
         if not payload or len(payload) % quantum_bytes:
             raise RtpError("RTP audio payload ends inside a codeword/octet quantum")
     elif fmt.encoding == "G723":
-        from .g723_codec import g723_frames
-
-        try:
-            g723_frames(payload)
-        except ValueError as error:
-            raise RtpError(str(error)) from error
+        # The byte ceiling alone cannot bound the number of short speech or SID frames.
+        duration = audio_payload_duration_ms(payload, fmt)
+        maximum = fmt.max_frame_ms or HA_AUDIO_CAPABILITIES.max_receive_packet_ms(fmt)
+        if duration > maximum:
+            raise RtpError(f"G.723.1 packet duration {duration:g} ms exceeds receive limit {maximum:g} ms")
     elif fmt.encoding == "CN":
         if not payload or payload[0] & 0x80 or 255 in payload[1:]:
             raise RtpError("Invalid RFC 3389 comfort-noise payload")
@@ -258,6 +257,16 @@ def audio_payload_duration_ms(payload: bytes, fmt: _AudioRtpFormat) -> float:
     if fmt.encoding == "OPUS":
         return opus_packet_duration_ms(payload)
     spec = CODECS.get(fmt.encoding)
+    if fmt.encoding == "G723" and spec is not None and spec.frame_duration_ms:
+        from .g723_codec import g723_frames
+
+        # RFC 3551 section 4.5.3: each frame represents the same time,
+        # regardless of speech rate or silence descriptor length.
+        try:
+            frames = g723_frames(payload)
+        except ValueError as error:
+            raise RtpError(str(error)) from error
+        return len(frames) * spec.frame_duration_ms
     if spec is not None and spec.octets_per_sample:
         return len(payload) * 1000 / (spec.octets_per_sample * fmt.channels * fmt.sample_rate)
     return fmt.frame_ms

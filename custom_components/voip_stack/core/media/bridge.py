@@ -47,7 +47,8 @@ def _opus_limits(fmtp: str) -> dict[str, int]:
 
 
 def payload_relay_compatible(
-    source: RtpPcmFormat, target: RtpPcmFormat, *, payload_size=None
+    source: RtpPcmFormat, target: RtpPcmFormat, *, payload_size: int | None = None,
+    packet_ms: float | None = None,
 ) -> bool:
     """Decide encoded relay using directional receiver envelopes, not fmtp equality."""
     from .. import rtp
@@ -75,6 +76,21 @@ def payload_relay_compatible(
         )
     if fmtp_parameters(source.fmtp) != fmtp_parameters(target.fmtp):
         return False
+    # SDP preferences alone do not describe the actual packet. Keep long
+    # packets only when the original relay envelope admits them.
+    if payload_size is not None:
+        spec = CODECS[source.encoding]
+        if spec.octets_per_sample:
+            packet_ms = payload_size * 1000 / (spec.octets_per_sample * source.rtp_clock_rate * source.channels)
+        elif spec.frame_duration_ms and packet_ms is None:
+            return False  # Variable-size frames require an actual count.
+        if packet_ms is not None and (
+            packet_ms < target.frame_ms
+            or target.max_frame_ms and packet_ms > target.max_frame_ms
+            or source.max_frame_ms and packet_ms > source.max_frame_ms
+            or payload_size > HA_AUDIO_CAPABILITIES.transmit_payload_bytes
+        ):
+            return False
     if (
         source.frame_ms == target.frame_ms
         and max(source.frame_ms, source.max_frame_ms)

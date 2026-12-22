@@ -17,6 +17,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from functools import partial
 import logging
 from math import ceil
 from typing import TYPE_CHECKING, Protocol
@@ -65,7 +66,9 @@ class AudioAttachment:
     generation: int
     pcm_format: AudioFormat
     on_pcm: Callable[[bytes, AudioFormat], None] | None = None
-    on_packet: Callable[[AudioMediaLeg, rtp.RtpPacket, RtpPcmFormat, bool], bool] | None = None
+    # Direct copies return True, PCM consumers return False. Reframing
+    # returns a consumer that needs the receiver's existing reorder window.
+    on_packet: Callable[[AudioMediaLeg, rtp.RtpPacket, RtpPcmFormat, bool], bool | Callable[[], bool | None]] | None = None
     on_dtmf: Callable[[RtpDtmfReport], None] | None = None
     on_discontinuity: Callable[[], None] | None = None
     converter: PcmFrameConverter | None = None
@@ -804,11 +807,16 @@ class AudioMediaLeg:
                         self._clear_initial_receive()
                         self.receiver.reset_source()
                         self._discontinuity()
-                    self.receiver.observe_non_audio_sequence(packet.sequence)
                     self.remote_host, self.remote_port = str(addr[0]), int(addr[1])
                 if report.first:
                     self.counters["dtmf_rx"] += 1
                 attachment = self.attachment
+                if report.shared_audio:
+                    deliver = None
+                    if attachment is not None and attachment.on_packet and not attachment.awaiting_consumer:
+                        deliver = partial(attachment.deliver_dtmf, report)
+                    if self.receiver.observe_non_audio_sequence(packet.sequence, deliver):
+                        return
                 if attachment is not None and not attachment.awaiting_consumer:
                     attachment.deliver_dtmf(report)
                 elif (attachment is None or attachment.awaiting_consumer) and self._initial_receive:
@@ -853,6 +861,10 @@ class AudioMediaLeg:
             attachment = None
         copied = (attachment is not None and attachment.on_packet is not None
             and attachment.on_packet(self, packet, fmt, changed))
+        if callable(copied):
+            frames = self.receiver.decode_native_rtp(packet, admitted=True, consume_ordered=copied)
+            self._deferred_pcm(frames)
+            return
         if copied or attachment is None:
             if self.receiver.has_pcm_observers:
                 self.receiver.decode_rtp(packet, admitted=True, deliver_frames=False)
