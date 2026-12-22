@@ -30,6 +30,7 @@ from ...pbx.account.phone_endpoint import EndpointKind
 from ...pbx.plan.directory import DirectoryService
 from .profile_keys import programmable_dial_targets, resolve_phone_language
 from ..runtime.entry import phone_profile_catalog
+from ..runtime.phone_profile_catalog import profile_selector
 from .physical_phone import (
     KEY_FUNCTIONS, PHYSICAL_LINE_TRANSPORTS, PHYSICAL_PHONE_SUBENTRY_TYPE, physical_phone_records,
     provisioning_enabled, discovery_enabled, draft_physical_subentry, physical_phone_data, physical_phone_id, physical_phone_model,
@@ -57,7 +58,9 @@ class _PhysicalKeyRowsSelector(ObjectSelector):
     def serialize(self):
         serialized = deepcopy(super().serialize())
         fields = serialized["selector"]["object"]["fields"]
-        del fields[_KEY_ORIGIN], fields["slot"]
+        del fields[_KEY_ORIGIN]
+        if not fields["slot"].get("required"):
+            del fields["slot"]
         if len(self.line_options) > 1:
             fields["line"] = {"required": True, "selector": {"select": {
                 "options": self.line_options, "mode": "dropdown"}}}
@@ -163,13 +166,16 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
     def _option_label(self, category, value):
         return self._selector_labels.get(f"component.{DOMAIN}.selector.{category}.options.{value}", value)
 
-    async def _manifest_for_form(self):
+    def _profile_catalog(self):
         if self._catalog is None:
             owner = getattr(getattr(self._get_entry(), "runtime_data", None), "physical_phones", None)
             self._catalog = getattr(owner, "catalog", None) or phone_profile_catalog(self.hass)
+        return self._catalog
+
+    async def _manifest_for_form(self):
         if self._manifest is None:
             pin = self._previous().get("catalog_commit", "")
-            self._manifest = await self._catalog.async_manifest(commit=pin)
+            self._manifest = await self._profile_catalog().async_manifest(commit=pin)
             self._manifest_commit = pin or self._catalog.commit
         return self._manifest
 
@@ -245,9 +251,10 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             return self.async_abort(reason="phone_catalog_unavailable")
         profiles = [item for item in manifest["profiles"] if item.get("status") in {
             "software_validated", "protocol_verified", "hardware_qualified"}]
-        choices = [{"value": item["id"],
-                    "label": f"{item['vendor'][:1].upper()}{item['vendor'][1:]} {physical_phone_model(item['id'])}"}
-                   for item in profiles]
+        choices = []
+        for item in profiles:
+            model = item["model"] if item.get("catalog_origin") else physical_phone_model(item["id"])
+            choices.append({"value": item["id"], "label": f"{item['vendor'][:1].upper()}{item['vendor'][1:]} {model}"})
         if not choices:
             return self.async_abort(reason="phone_catalog_unavailable")
         if user_input is not None:
@@ -283,13 +290,27 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 self._new_inventory_draft()
                 identity = str(self._draft.get("profile_id") or "")
                 changed = bool(self._current is not None and identity != self._current.data.get("profile_id"))
-                if user_input.get("update_profile") or changed:
+                choice = next((item for item in profiles if item["id"] == identity), None)
+                if choice is None:
+                    raise ValueError("invalid_phone_profile")
+                origin = choice.get("catalog_origin", "")
+                update = user_input.get("update_profile") or changed
+                previous = self._previous()
+                if self._current and not changed and previous.get("catalog_origin", "") != origin:
+                    raise ValueError("phone_profile_not_ready")
+                if update and not origin:
                     self._manifest = await self._catalog.async_manifest(refresh=True)
                     self._manifest_commit = self._catalog.commit
-                if not re.fullmatch(r"[0-9a-f]{40}", self._manifest_commit):
+                if not origin and not re.fullmatch(r"[0-9a-f]{40}", self._manifest_commit):
                     raise ValueError("phone_catalog_unavailable")
-                self._profile, _templates = await self._catalog.async_profile(identity, commit=self._manifest_commit)
-                self._draft["catalog_commit"] = self._manifest_commit
+                if origin or previous.get("catalog_origin"):
+                    revision = choice.get("catalog_revision", "")
+                    if origin and self._current and not update:
+                        revision = previous.get("catalog_revision", "")
+                    self._draft.update(catalog_origin=origin, catalog_revision=revision,
+                                       catalog_model=choice["model"] if origin else "")
+                self._draft["catalog_commit"] = "" if origin else self._manifest_commit
+                self._profile, _templates = await self._catalog.async_profile(identity, **profile_selector(self._draft))
                 caps = self._profile["capabilities"]
                 if not 1 <= int(caps["max_lines"]) <= 64:
                     raise ValueError("invalid_phone_profile")
@@ -329,8 +350,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             if len(matches) == 1:
                 default_profile = matches[0]["id"]
                 if values.get("name") == self._discovery_initial_name:
-                    values["name"] = (f"{matches[0]['vendor'][:1].upper()}{matches[0]['vendor'][1:]} "
-                                      + physical_phone_model(default_profile))
+                    values["name"] = next(item["label"] for item in choices if item["value"] == default_profile)
         fields = {
             vol.Required("name", default=values.get("name", "")): TextSelector(),
             vol.Required("mac", default=values.get("mac", "")): TextSelector(),
@@ -458,16 +478,27 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 key["target"] = self._other_targets.get(other, other)
             if key["function"] in {"queue_login", "queue_pause"} and "target" in key:
                 key["target"] = self._queue_control_refs.get(key["target"], key["target"])
-            if slot is None or origin == key["slot"]:
+            if self._named_positions():
+                if slot is None:
+                    raise ValueError("invalid_phone_key")
+                anchored.append(key)
+            elif slot is None or origin == key["slot"]:
                 ordered.append(key)
             else:
                 anchored.append(key)
         return lines, _ordered_keys(ordered, anchored, self._profile["capabilities"])
 
+    def _named_positions(self):
+        """Only integrations declaring named physical keys require an explicit choice."""
+        slots = self._profile["capabilities"].get("key_slots", [])
+        return bool(self._draft.get("catalog_origin") and slots and all(item.get("label") for item in slots))
+
     def _validation_runtime(self):
         return physical_validation_runtime(self.hass, self._get_entry(), self._accounts)
 
     def _validate_phone(self):
+        if self._draft.get("catalog_origin") and not self._profile_catalog().current_source(self._draft):
+            raise ValueError("phone_profile_not_ready")
         return validate_physical_inventory(self.hass, self._get_entry(), self._draft, self._profile,
             previous=self._previous(), current_subentry_id=self._current.subentry_id if self._current else None,
             account_drafts=self._accounts)
@@ -559,6 +590,11 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         for key in keys:
             key[_KEY_ORIGIN] = key["slot"]
             key["function"] = self._option_label("physical_phone_key_function", key["function"])
+        slots = caps.get("key_slots", [])
+        options = [str(item["slot"]) for item in slots]
+        named = self._named_positions()
+        if named:
+            options = [{"value": str(item["slot"]), "label": item.get("label") or str(item["slot"])} for item in slots]
         return vol.Schema({
             vol.Required("lines", default=lines): ObjectSelector({
                 "multiple": True,
@@ -571,7 +607,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 "multiple": True,
                 "translation_key": "physical_phone_keys", "fields": {
                     _KEY_ORIGIN: {"selector": TextSelector()},
-                    "slot": {"selector": SelectSelector({"options": [str(item["slot"]) for item in caps.get("key_slots", [])]})},
+                    "slot": {"required": named, "selector": SelectSelector({"options": options})},
                     "function": {"required": True, "selector": SelectSelector({"options": list(self._functions)})},
                     "line": {"selector": SelectSelector({"options": line_slots})},
                     **target_fields,
@@ -643,8 +679,13 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         if not provisioning_enabled(self._get_entry()):
             return self.async_abort(reason="phone_provisioning_disabled")
         if self._profile is None:
-            await self._manifest_for_form()
-            self._profile, _templates = await self._catalog.async_profile(self._draft["profile_id"], commit=self._draft["catalog_commit"])
+            try:
+                if not self._draft.get("catalog_origin"):
+                    await self._manifest_for_form()
+                self._profile, _templates = await self._profile_catalog().async_profile(
+                    self._draft["profile_id"], **profile_selector(self._draft))
+            except (ValueError, KeyError, TypeError, OSError, TimeoutError, ClientError):
+                return self.async_abort(reason="phone_catalog_unavailable")
         errors = {}
         if user_input is not None:
             try:

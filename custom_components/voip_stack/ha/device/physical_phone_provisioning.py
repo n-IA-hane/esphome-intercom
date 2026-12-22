@@ -36,6 +36,7 @@ from ...core.utilities.profile_path import safe_profile_path
 from .physical_phone_apply import is_safe_phone_error, safe_phone_error
 from ..configuration.phone_enrollment import phone_enrollment_identity
 from ..runtime.entry import runtime_data
+from ..runtime.phone_profile_catalog import profile_selector
 
 # Existing v1 deskphone projections predate per-method delivery metadata.
 _LEGACY_SNOM_SETTINGS = frozenset({
@@ -154,7 +155,7 @@ class PhysicalPhoneProvisioner:
         if phone["profile_id"] == "fanvil/x3u-pro" and not phone.get("catalog_commit"):
             # Pre-pinning X3U Pro records already use the native directory.
             return {}
-        profile, _ = await self.catalog.async_profile(phone["profile_id"], commit=phone.get("catalog_commit", ""))
+        profile, _ = await self.catalog.async_profile(phone["profile_id"], **profile_selector(phone))
         return profile
 
     async def async_setup_urls(self, phone):
@@ -185,6 +186,38 @@ class PhysicalPhoneProvisioner:
     def owned(self):
         return (not self._closed and runtime_data(self.hass) is self.runtime
                 and self.runtime.physical_phones is self and provisioning_enabled(self.entry))
+
+    @callback
+    def source_changed(self, origin):
+        """Withdraw only the files supplied by this integration, then reconcile."""
+        selected = {identity for identity, phone in physical_phone_records(self.entry).items()
+                    if phone.get("catalog_origin") == origin}
+        for identity in selected:
+            self.files.pop(identity, None)
+        if selected:
+            self.schedule(selected)
+
+    def dialog_presentation(self, subscriber, address, transport):
+        """Select opt-in display settings for a single registered handset."""
+        if not self.owned() or not self.catalog.sources:
+            return frozenset()
+        endpoint = self.runtime.endpoints.by_username(subscriber)
+        registrar = self.runtime.services.get("registrar")
+        if endpoint is None or registrar is None:
+            return frozenset()
+        candidates = [phone for phone in physical_phone_records(self.entry).values()
+                      if phone.get("enabled", True) and phone.get("host") == address[0]
+                      and any(line["endpoint_id"] == endpoint.endpoint_id for line in phone["lines"])]
+        if len(candidates) != 1:
+            return frozenset()
+        phone = candidates[0]
+        source = self.catalog.current_source(phone)
+        if source is None or phone["phone_id"] not in self.files:
+            return frozenset()
+        matches = [item for item in registrar.registered_contacts(subscriber)
+                   if item.source_host == address[0] and item.source_port == address[1]
+                   and item.transport.upper() == transport]
+        return source.presentation.get(phone["profile_id"], frozenset()) if len(matches) == 1 else frozenset()
 
     async def async_start(self):
         from homeassistant.helpers.storage import Store
@@ -605,6 +638,10 @@ class PhysicalPhoneProvisioner:
             raise ValueError("phone_registrar_or_account_unavailable")
         footprint = self._proposed_footprint(phone)
         context = await self.async_context(phone, profile)
+        if phone.get("catalog_origin"):
+            source = self.catalog.current_source(phone)
+            if source is None or source.options != profile.get("profile_options"):
+                raise ValueError("phone_profile_not_ready")
         context["retired"] = validate_slot_removal(phone, phone, profile, footprint)
         requested, applied, epoch = self._directory_service()
         # Server certificate paths and account passwords are not snapshot data.
@@ -764,7 +801,7 @@ class PhysicalPhoneProvisioner:
                     state["state"] = available
                     self._changed(identity)
                 return
-        profile, templates = await self.catalog.async_profile(phone["profile_id"], commit=phone.get("catalog_commit", ""))
+        profile, templates = await self.catalog.async_profile(phone["profile_id"], **profile_selector(phone))
         profile_digest = hashlib.sha256(json.dumps({"profile": profile, "templates": templates},
             sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         dependencies, context = await self._capture(phone, profile, profile_digest=profile_digest)
@@ -851,7 +888,8 @@ class PhysicalPhoneProvisioner:
         except Exception:
             self.schedule({identity})
             return None
-        if (not self.owned() or physical_phone_records(self.entry).get(identity) != phone
+        if (not self.owned() or self.files.get(identity) is not prepared
+                or physical_phone_records(self.entry).get(identity) != phone
                 or current != prepared.dependencies or self.busy(phone)):
             self.schedule({identity})
             return None

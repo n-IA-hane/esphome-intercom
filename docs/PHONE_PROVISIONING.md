@@ -28,6 +28,49 @@ new phones appear in the Discovered list. It preserves phone inventory,
 line associations and ordinary SIP operation. The integration distribution
 contains no imported template archive.
 
+### Additional profiles from an installed integration
+
+An optional local integration can add models to the same **Phone settings and
+model** picker. Enable phone provisioning as usual. The public catalog keeps
+its default source and takes precedence when a model ID already exists.
+Local models keep their provider and exact catalog revision. To adopt a newer
+revision, select **Update setup instructions for this phone model**. Removing
+the provider withdraws its prepared files while keeping the SIP accounts,
+line assignments and other phones. Reinstall the provider before changing
+those assignments. Existing settings on a handset survive removal.
+
+Some phones have different kinds of programmable keys. If a local profile
+names every position, choose the actual button in the editor. A profile can
+refuse to clear a particular position if its reset command is unknown.
+Ordinary profiles retain their existing key order and controls.
+
+For integration authors, register a local data loader from `async_setup_entry`
+and pass the returned callback to `entry.async_on_unload`:
+
+```python
+from custom_components.voip_stack.phone_profiles import async_register_phone_profiles
+
+entry.async_on_unload(async_register_phone_profiles(hass, DOMAIN, load_profiles))
+```
+
+The synchronous loader runs in the executor on first use. It returns a
+version-1 catalog manifest and a mapping from each declared bundle path to
+its ZIP bytes. Include `NOTICE` and `LICENSE` in every local bundle, plus
+`profile.json` and the Jinja templates. Model ID, vendor, model, capabilities,
+outputs, SHA256 and size must match. Use original or appropriately licensed
+material. The public bundles keep their existing license checks. The loader
+receives no SIP account or handset credentials. Only the existing restricted
+renderer receives the configured line data. Install local integrations only
+from a trusted source.
+
+An integration may supply non-secret `options` for its templates as
+`profile_options` and per-model `presentation` flags for SIP dialog indicators.
+`explicit_idle` sends a terminated dialog with an empty remote party on idle.
+`login_available` lights the login key only while a queue member is available.
+Both require the phone's configured Host IP and a matching registration
+address, port and transport. They leave the PBX call state, queue membership,
+pause keys and other clients unchanged.
+
 Configure an HTTPS origin reachable by the phones. A local network deployment
 may explicitly allow HTTP for older models. Its private provisioning URL contains
 a dedicated device credential. It does not contain a Home Assistant access token.

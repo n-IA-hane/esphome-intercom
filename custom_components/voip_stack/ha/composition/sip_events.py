@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from homeassistant.core import HomeAssistant, callback
 
-from ...drivers.sip.dialog_info import DialogState
+from ...drivers.sip.dialog_info import DialogRecipient, DialogState, IndicatorState
 from ...drivers.sip.event_services import DialogIndex, MailboxCounts, Unsubscribe
 from ...drivers.sip.event_methods import SipApplicationMethods
 from ...drivers.sip.queue_blf import parse_queue_agent_resource, queue_agent_resource, queue_agent_snapshot
@@ -81,19 +81,29 @@ class HAEventServices:
         from ..presentation.dialog_info import snapshot_all
         return snapshot_all(require_runtime_data(self.hass))
 
-    def dialog_states(self, target: str, *, dialogs: DialogIndex | None = None) -> tuple[DialogState, ...] | None:
+    def dialog_states(self, target: str, *, dialogs: DialogIndex | None = None,
+                      recipient: DialogRecipient | None = None) -> tuple[DialogState, ...] | None:
         from ..presentation.dialog_info import snapshot
         from ..configuration.parking_config import parking_address
 
         runtime = require_runtime_data(self.hass)
+        options = frozenset()
+        if recipient is not None and runtime.physical_phones is not None:
+            options = runtime.physical_phones.dialog_presentation(
+                recipient.username, recipient.address, recipient.transport)
         if (address := parse_queue_agent_resource(target)) is not None:
-            return queue_agent_snapshot(runtime.queues, address)
+            return queue_agent_snapshot(runtime.queues, address, login_available="login_available" in options)
         if target.startswith("parking:"):
             if parking_address(self.hass, target.removeprefix("parking:")) is None:
                 return None
         elif runtime.endpoints.get(target) is None:
             return None
-        return dialogs.get(target, ()) if dialogs is not None else snapshot(runtime, target)
+        states = dialogs.get(target, ()) if dialogs is not None else snapshot(runtime, target)
+        if (recipient is not None and "explicit_idle" in options and not target.startswith("parking:")
+                and not any(state.state != "terminated" for state in states)):
+            identity = recipient.previous_id or (states[0].identity if states else target)
+            return (IndicatorState(identity, "terminated", "recipient"),)
+        return states
 
     def observe_dialogs(self, changed: Callable[[DialogIndex], None]) -> Unsubscribe:
         from ..presentation.phone_state import phone_state_observer

@@ -8,6 +8,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from copy import deepcopy
+from dataclasses import dataclass, field
 import hashlib
 from io import BytesIO
 import json
@@ -45,7 +48,8 @@ def validate_catalog(data):
     identities = set()
     for profile in profiles:
         identity = str(profile.get("id") or "")
-        if not re.fullmatch(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+", identity) or identity in identities:
+        if (not re.fullmatch(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+", identity) or identity in identities
+                or "catalog_origin" in profile or "catalog_revision" in profile):
             raise ValueError("invalid_phone_profile_id")
         identities.add(identity)
         if profile.get("status") not in {"imported", "software_validated", "protocol_verified", "hardware_qualified"}:
@@ -59,7 +63,7 @@ def validate_catalog(data):
     return data
 
 
-def decode_profile_bundle(raw, metadata):
+def decode_profile_bundle(raw, metadata, *, local=False):
     expected = metadata["bundle"]
     if len(raw) != expected["size"] or hashlib.sha256(raw).hexdigest() != expected["sha256"]:
         raise ValueError("phone_profile_digest_mismatch")
@@ -77,7 +81,8 @@ def decode_profile_bundle(raw, metadata):
             if b"PRIVATE KEY-----" in value:
                 raise ValueError("unsafe_phone_profile_asset")
             files[name] = value
-    if "profile.json" not in files or "LICENSES/MPL-1.1.txt" not in files or "NOTICE" not in files:
+    license_path = "LICENSE" if local else "LICENSES/MPL-1.1.txt"
+    if "profile.json" not in files or not files.get(license_path) or not files.get("NOTICE"):
         raise ValueError("phone_profile_notices_missing")
     profile = json.loads(files["profile.json"])
     if profile.get("schema_version") != CATALOG_SCHEMA or profile.get("id") != metadata["id"]:
@@ -94,6 +99,42 @@ def decode_profile_bundle(raw, metadata):
         if output.get("template") not in templates or output.get("format") not in {"xml", "cfg"}:
             raise ValueError("invalid_phone_profile_output")
     return profile, templates
+
+
+@dataclass(slots=True)
+class LocalProfileSource:
+    """Data from one installed integration. The loader never receives phone data."""
+
+    load: Callable[[], tuple[dict, dict[str, bytes]]]
+    options: dict = field(default_factory=dict)
+    presentation: dict[str, frozenset[str]] = field(default_factory=dict)
+    revision: str = field(default="", init=False)
+    profiles: dict = field(default_factory=dict, init=False)
+
+    def decode(self):
+        manifest, assets = self.load()
+        validate_catalog(manifest)
+        if sum(len(asset) for asset in assets.values()) > MAX_BUNDLE_BYTES:
+            raise ValueError("phone_profile_bundle_too_large")
+        profiles = {}
+        for item in manifest["profiles"]:
+            if item["status"] == "imported":
+                continue
+            raw = assets[item["bundle"]["path"]]
+            profile, templates = decode_profile_bundle(raw, item, local=True)
+            if (not item.get("model") or item.get("vendor") != item["id"].partition("/")[0]
+                    or any(profile.get(key) != item.get(key) for key in ("vendor", "model", "outputs"))
+                    or not profile.get("outputs")):
+                raise ValueError("phone_profile_identity_mismatch")
+            profiles[item["id"]] = (item, profile, templates)
+        return manifest["catalog_revision"], profiles
+
+
+def profile_selector(phone):
+    """Never look up a missing private revision in another catalog."""
+    if origin := phone.get("catalog_origin"):
+        return {"origin": origin, "revision": phone.get("catalog_revision", "")}
+    return {"commit": phone.get("catalog_commit", "")}
 
 
 def _private_write(path: Path, data: bytes):
@@ -118,6 +159,28 @@ class PhoneProfileCatalog:
         self.commit = ""
         self.manifest = None
         self._lock = asyncio.Lock()
+        self.sources: dict[str, LocalProfileSource] = {}
+
+    async def _local(self, origin):
+        source = self.sources.get(origin)
+        if source is None:
+            raise ValueError("phone_profile_not_ready")
+        if not source.revision:
+            try:
+                revision, profiles = await self.hass.async_add_executor_job(source.decode)
+            except Exception as err:
+                raise ValueError("phone_profile_not_ready") from err
+            if self.sources.get(origin) is not source:
+                raise ValueError("phone_profile_not_ready")
+            source.revision, source.profiles = revision, profiles
+        return source
+
+    def current_source(self, phone):
+        source = self.sources.get(phone.get("catalog_origin"))
+        if (source is not None and source.revision and source.revision == phone.get("catalog_revision")
+                and phone["profile_id"] in source.profiles):
+            return source
+        return None
 
     async def _write_asset(self, path: Path, raw: bytes) -> None:
         # A cancelled HA waiter cannot stop an executor thread's atomic rename.
@@ -141,7 +204,31 @@ class PhoneProfileCatalog:
 
     async def async_manifest(self, *, refresh=False, commit=""):
         async with self._lock:
-            return await self._read_manifest(refresh=refresh, commit=commit)
+            if not self.sources:
+                return await self._read_manifest(refresh=refresh, commit=commit)
+            # Keep the upstream manifest, its commit and cache byte-for-byte
+            # independent of installed catalogs. Only the picker sees the union.
+            from aiohttp import ClientError
+            try:
+                public = await self._read_manifest(refresh=refresh, commit=commit)
+            except (ClientError, OSError):
+                if commit or refresh:
+                    raise
+                public = {"profiles": []}
+            rows = list(public["profiles"])
+            taken = {item["id"] for item in rows}
+            for origin in tuple(self.sources):
+                try:
+                    source = await self._local(origin)
+                except ValueError:
+                    continue
+                for identity, (item, _, _) in source.profiles.items():
+                    if identity not in taken:
+                        rows.append({**item, "catalog_origin": origin, "catalog_revision": source.revision})
+                        taken.add(identity)
+            if not rows:
+                raise ValueError("phone_catalog_unavailable")
+            return {"profiles": rows}
 
     async def _read_manifest(self, *, refresh, commit):
         if commit and not re.fullmatch(r"[0-9a-f]{40}", commit):
@@ -185,8 +272,16 @@ class PhoneProfileCatalog:
             await self._write_asset(current_path, current)
         return manifest
 
-    async def async_profile(self, identity, *, commit=""):
+    async def async_profile(self, identity, *, commit="", origin="", revision=""):
         async with self._lock:
+            if origin:
+                source = await self._local(origin)
+                if commit or revision != source.revision or identity not in source.profiles:
+                    raise ValueError("phone_profile_not_ready")
+                _, profile, templates = source.profiles[identity]
+                return deepcopy({**profile, "profile_options": source.options}), dict(templates)
+            if revision:
+                raise ValueError("phone_profile_not_ready")
             manifest = await self._read_manifest(refresh=False, commit=commit)
             metadata = next((item for item in manifest["profiles"] if item["id"] == identity), None)
             if metadata is None or metadata.get("status") == "imported" or not metadata.get("bundle"):
@@ -216,6 +311,8 @@ class PhoneProfileCatalog:
         async def clear_cache() -> None:
             await self.hass.async_add_executor_job(clear)
             self.commit, self.manifest = "", None
+            for source in self.sources.values():
+                source.revision, source.profiles = "", {}
 
         async with self._lock:
             await run_cleanup(clear_cache, name="voip-profile-cache-clear")

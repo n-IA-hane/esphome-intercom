@@ -115,6 +115,7 @@ def validate_physical_inventory(hass, entry, draft, profile, *, previous=None,
 async def async_prepare_account_bindings(hass, entry, endpoint_id, rows, account_data=None):
     """Validate every affected inventory draft before the account editor writes."""
     from ..runtime.entry import phone_profile_catalog
+    from ..runtime.phone_profile_catalog import profile_selector
 
     if not isinstance(rows, list) or len(rows) > 512:
         raise ValueError("invalid_phone_bindings")
@@ -148,7 +149,12 @@ async def async_prepare_account_bindings(hass, entry, endpoint_id, rows, account
         lines = sorted([*retained, *additions], key=lambda line: int(line["slot"]))
         if any(key["line"] not in {line["slot"] for line in lines} for key in phone["keys"]):
             raise ValueError("phone_line_has_keys")
-        profile, _templates = await catalog.async_profile(phone["profile_id"], commit=phone.get("catalog_commit", ""))
+        try:
+            profile, _templates = await catalog.async_profile(phone["profile_id"], **profile_selector(phone))
+        except ValueError:
+            if phone.get("catalog_origin") and lines == sorted(phone["lines"], key=lambda line: int(line["slot"])):
+                continue
+            raise
         proposed = validate_physical_inventory(hass, entry, {**phone, "lines": lines}, profile,
             previous=phone, current_subentry_id=subentry.subentry_id,
             account_drafts={endpoint_id: dict(account_data)} if account_data is not None else {})

@@ -69,3 +69,44 @@ async def test_blf_cannot_watch_queue_membership_of_an_unrelated_operator(lab, b
     result = await methods.handle(subscribe(target="queue-login+support"), ("127.0.0.3", 5060), "UDP", send)
     assert result.status == 404
     assert not methods.subscriptions
+
+
+async def test_opt_in_login_indicator_tracks_availability_without_changing_pause(lab, blf):
+    from types import SimpleNamespace
+    from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+
+    lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="sip:watcher", name="Watcher", username="watcher",
+                                                 kind=EndpointKind.SIP_ACCOUNT))
+    manager, _group = declared_queue(lab, ["sip:watcher"])
+    methods, notifications, send = blf
+    lab.runtime.physical_phones = SimpleNamespace(dialog_presentation=lambda *_: {"login_available"})
+
+    async def receive():
+        notify = await asyncio.wait_for(notifications.get(), 1)
+        root = ElementTree.fromstring(notify.body)
+        control = "login" if "queue-login" in root.attrib["entity"] else "pause"
+        state = root.findtext("d:dialog/d:state", None, NS)
+        remote = root.find("d:dialog/d:remote", NS)
+        if control == "login":
+            assert remote is not None and not list(remote) and not remote.attrib and not remote.text
+        else:
+            assert remote is None
+        return control, state
+
+    try:
+        for control in ("login", "pause"):
+            reply = await methods.handle(subscribe(target=f"queue-{control}+support", call_id=f"watch-{control}"),
+                                         ("127.0.0.3", 5060), "UDP", send)
+            assert reply.status == 200
+            reply.follow_up_scheduler()
+            assert await receive() == (control, "confirmed" if control == "login" else None)
+        manager.set_agent_state("support", "sip:watcher", "paused")
+        assert dict([await receive(), await receive()]) == {"login": "terminated", "pause": "confirmed"}
+        manager.set_agent_state("support", "sip:watcher", "logged_out")
+        assert await receive() == ("pause", None)
+        assert notifications.empty()
+        manager.set_agent_state("support", "sip:watcher", "available")
+        assert await receive() == ("login", "confirmed")
+        assert manager.agent_states["support"]["sip:watcher"] == "available"
+    finally:
+        lab.runtime.physical_phones = None

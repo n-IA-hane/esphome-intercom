@@ -31,7 +31,7 @@ from .ports import AutomationCommands, NativeDeviceLookup, PagingCommands, Phone
 if TYPE_CHECKING:
     from homeassistant.core import ServiceCall
     from .phone_commands import OriginateRequest, PhoneActionResult, PhoneHandle
-    from .phone_profile_catalog import PhoneProfileCatalog
+    from .phone_profile_catalog import LocalProfileSource, PhoneProfileCatalog
     from ...pbx.plan.plan import Plan
     from ...pbx.dial.forward_plan import ForwardAdmission
     from ...pbx.runtime.registry import CallRegistry
@@ -143,6 +143,7 @@ class VoipStackRegistration:
     live_announcement_view: bool = False
     assist_intents: bool = False
     phone_profiles: PhoneProfileCatalog | None = None
+    phone_profile_sources: dict[str, LocalProfileSource] = field(default_factory=dict)
     route_trigger_filters: dict[object, dict] = field(default_factory=dict)
     unanswered_trigger_filters: dict[object, dict] = field(default_factory=dict)
 
@@ -165,6 +166,8 @@ def phone_profile_catalog(hass: HomeAssistant) -> PhoneProfileCatalog:
         from .phone_profile_catalog import PhoneProfileCatalog
 
         registration.phone_profiles = PhoneProfileCatalog(hass)
+        if registration.phone_profile_sources:
+            registration.phone_profiles.sources = registration.phone_profile_sources
     return registration.phone_profiles
 
 

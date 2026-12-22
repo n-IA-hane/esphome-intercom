@@ -553,3 +553,48 @@ def test_dialog_fallback_peer_aor_does_not_inherit_watched_gruu():
     assert dict(peer.params)["transport"] == "udp"
     assert root.find("d:dialog/d:local/d:target", NS).attrib["uri"] == local
     assert root.find("d:dialog/d:remote/d:target", NS).attrib["uri"] == remote
+
+
+async def test_explicit_idle_display_retires_the_same_dialog_and_leaves_other_clients_unchanged(lab, blf):
+    from types import SimpleNamespace
+    from custom_components.voip_stack.ha.presentation.dialog_info import snapshot
+
+    methods, notifications, send = blf
+    def preferences(username, address, transport):
+        assert (username, address, transport) == ("watcher", ("127.0.0.3", 5060), "UDP")
+        return {"explicit_idle"}
+    lab.runtime.physical_phones = SimpleNamespace(dialog_presentation=preferences)
+
+    async def current():
+        result = await asyncio.wait_for(notifications.get(), 1)
+        return ElementTree.fromstring(result.body)
+
+    try:
+        initial = await methods.handle(subscribe(), ("127.0.0.3", 5060), "UDP", send)
+        initial.follow_up_scheduler()
+        assert (await current()).findtext("d:dialog/d:state", None, NS) == "terminated"
+        assert not snapshot(lab.runtime, "bedroom0")
+        first = lab.calls.upsert("first", state="ringing", owner="router", route_kind="sip",
+                                 source_endpoint_id="other", dest_endpoint_id="bedroom0")
+        lab.calls.observe_leg(first.call_id, "first-wire", kind=LegKind.SIP, role="callee", state="ringing",
+                              endpoint_id="bedroom0")
+        lab.calls.claim_endpoint(first.call_id, "bedroom0", role="destination")
+        publish_bridge_projection(lab.hass, first)
+        ringing = await current()
+        assert ringing.findtext("d:dialog/d:state", None, NS) == "early"
+        await lab.calls.terminate_call_wait(first.call_id, intent=legacy_intent_for(
+            lab.calls.terminate_call_wait, "remote_hangup"))
+        publish_bridge_projection(lab.hass, first, intent=first.termination_intent)
+        idle = await current()
+        item = idle.find("d:dialog", NS)
+        assert item.attrib["id"] == ringing.find("d:dialog", NS).attrib["id"]
+        assert item.findtext("d:state", None, NS) == "terminated"
+        remote = item.find("d:remote", NS)
+        assert remote is not None and not list(remote) and not remote.attrib and not remote.text
+        assert not snapshot(lab.runtime, "bedroom0")
+        lab.runtime.physical_phones = None
+        refreshed = await methods.handle(subscribe(tag=initial.to_tag, cseq=2), ("127.0.0.3", 5060), "UDP", send)
+        refreshed.follow_up_scheduler()
+        assert (await current()).find("d:dialog", NS) is None
+    finally:
+        lab.runtime.physical_phones = None

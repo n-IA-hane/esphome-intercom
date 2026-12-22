@@ -73,6 +73,8 @@ def normalized_context(context: dict) -> dict:
 def validate_context(profile: dict, context: dict) -> dict:
     """Validate projection bounds before rendering; never trim a route or label."""
     c = normalized_context(context)
+    if "profile_options" in profile:
+        c["profile_options"] = deepcopy(profile["profile_options"])
     caps = profile["capabilities"]
     if not re.fullmatch(r"[0-9a-f]{12}", c["physical"]["mac"]):
         raise ValueError("physical.mac must be twelve lowercase hex digits")
@@ -161,6 +163,8 @@ def validate_context(profile: dict, context: dict) -> dict:
             raise ValueError(f"retired_{kind}_still_active")
         if retired and caps.get(feature, False) is not True:
             raise ValueError(f"profile_{feature}_unsupported")
+    if any(key_caps[slot].get("clearable") is False for slot in c["retired"]["keys"]):
+        raise ValueError("profile_clear_keys_unsupported")
     if c["physical"]["language"] not in ("", *caps["languages"].values()):
         raise ValueError("language has no declared vendor mapping")
     if c["directory"]["ldap"]["host"] and "ldap" not in caps["functions"]:

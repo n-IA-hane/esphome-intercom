@@ -35,6 +35,21 @@ class DialogState:
     rendering: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class DialogRecipient:
+    """Authenticated subscriber and transport used only for NOTIFY presentation."""
+
+    username: str
+    address: tuple[str, int]
+    transport: str
+    previous_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class IndicatorState(DialogState):
+    """A handset indicator with no remote party, never a PBX call leg."""
+
+
 def subscription_filter(event_header):
     """Interpret the RFC 4235 dialog identifiers, preserving their case."""
     _package, pairs = sip._split_semicolon_params(event_header)
@@ -86,6 +101,9 @@ def document(entity, version, states):
                 attributes[key] = value
         dialog = ElementTree.SubElement(root, "dialog", attributes)
         ElementTree.SubElement(dialog, "state").text = item.state
+        if isinstance(item, IndicatorState):
+            ElementTree.SubElement(dialog, "remote")
+            continue
         local = ElementTree.SubElement(dialog, "local")
         ElementTree.SubElement(local, "identity").text = item.local_uri or entity
         target_uri = item.local_target or (

@@ -136,6 +136,11 @@ def normalize_physical_phone(data, *, previous=None):
     profile = str(data.get("profile_id") or "").strip()
     if not name or len(name) > 100 or not re.fullmatch(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+", profile):
         raise ValueError("invalid_phone_profile")
+    origin = data.get("catalog_origin", old.get("catalog_origin", ""))
+    revision = data.get("catalog_revision", old.get("catalog_revision", ""))
+    if origin and (not re.fullmatch(r"[a-z][a-z0-9_]*", origin)
+                   or not re.fullmatch(r"[0-9a-f]{64}", revision)):
+        raise ValueError("invalid_phone_profile")
     lines = deepcopy(data.get("lines") or [])
     keys = deepcopy(data.get("keys") or [])
     if not isinstance(lines, list) or len(lines) > 64 or not isinstance(keys, list) or len(keys) > 256:
@@ -178,7 +183,10 @@ def normalize_physical_phone(data, *, previous=None):
         "lines": lines, "keys": canonical_physical_keys(keys),
         "follow_ha_language": bool(data.get("follow_ha_language", True)),
         "language": str(data.get("language") or old.get("language") or ""),
-        "catalog_commit": str(data.get("catalog_commit") or old.get("catalog_commit") or ""),
+        "catalog_commit": "" if origin else str(data.get("catalog_commit") or old.get("catalog_commit") or ""),
+        **({"catalog_origin": origin, "catalog_revision": revision,
+            "catalog_model": data.get("catalog_model", old.get("catalog_model", ""))}
+           if origin or old.get("catalog_origin") else {}),
         "provisioning_token": str(old.get("provisioning_token") or secrets.token_urlsafe(32)),
         "enabled": bool(data.get("enabled", True)),
         "admin_username": admin_username, "admin_password": admin_password,
@@ -202,7 +210,7 @@ def sync_physical_phone_devices(hass, entry):
             identifiers={(DOMAIN, "physical_phone:" + data["phone_id"])},
             configuration_url="homeassistant://voip-stack-provisioning/" + quote(data["phone_id"], safe=""),
             connections={(dr.CONNECTION_NETWORK_MAC, mac)}, name=data["name"],
-            manufacturer=vendor.title(), model=physical_phone_model(data["profile_id"]),
+            manufacturer=vendor.title(), model=data.get("catalog_model") or physical_phone_model(data["profile_id"]),
             suggested_area=area.name if (area := areas.async_get_area(data.get("area_id"))) else None,
         )
 
@@ -294,10 +302,22 @@ async def async_account_physical_binding_options(hass, entry, endpoint_id):
     if not records:
         return choices
     from ..runtime.entry import phone_profile_catalog
+    from ..runtime.phone_profile_catalog import profile_selector
     owner = getattr(getattr(entry, "runtime_data", None), "physical_phones", None)
     catalog = getattr(owner, "catalog", None) or phone_profile_catalog(hass)
     for phone in records.values():
-        profile, _templates = await catalog.async_profile(phone["profile_id"], commit=phone.get("catalog_commit", ""))
+        try:
+            profile, _templates = await catalog.async_profile(phone["profile_id"], **profile_selector(phone))
+        except ValueError:
+            if not phone.get("catalog_origin"):
+                raise
+            # An absent provider cannot offer new slots, but existing associations
+            # must remain visible while editing this or another SIP account.
+            records_for_phone = [row for row in account_physical_bindings(entry, endpoint_id)
+                                 if row["phone_id"] == phone["phone_id"]]
+            choices.extend({"value": row["binding"], "label": f"{phone['name']} ({raw['slot']})"}
+                           for raw, row in zip(records_for_phone, account_physical_bindings_form_rows(records_for_phone), strict=True))
+            continue
         occupied = {line["slot"] for line in phone["lines"] if line["endpoint_id"] != endpoint_id}
         for slot in range(1, int(profile["capabilities"]["max_lines"]) + 1):
             if str(slot) not in occupied:
@@ -413,4 +433,7 @@ def validate_slot_removal(previous, proposed, profile, footprint=None):
     for kind, capability in (("keys", "clear_keys"), ("lines", "disable_lines")):
         if retired[kind] and caps.get(capability) is not True:
             raise ValueError("phone_" + capability + "_unsupported")
+    if any(str(key["slot"]) in retired["keys"] and key.get("clearable") is False
+           for key in caps.get("key_slots", ())):
+        raise ValueError("phone_clear_keys_unsupported")
     return retired

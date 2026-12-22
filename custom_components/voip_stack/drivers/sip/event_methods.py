@@ -23,7 +23,7 @@ from ...core.sip_auth import SipDigestCredentials
 from ...core.task_runtime import create_deferred_task
 from ...core.task_cleanup import async_wait_for_cleanup
 from . import calls as sip_calls
-from .dialog_info import document, filter_dialogs, subscription_filter
+from .dialog_info import DialogRecipient, document, filter_dialogs, subscription_filter
 from .event_services import MailboxCounts, SipEventServices
 from .sip_listener_request import SipFollowUpRequest, SipRequestResult
 from .sip_registrar import AuthenticatedOutboundFlow, SipRegistrar
@@ -581,7 +581,8 @@ class SipApplicationMethods:
         dialog_states: tuple | None = None,
     ) -> SipRequestResult:
         if subscription.event == "dialog":
-            states = (filter_dialogs(self.host.dialog_states(subscription.dialog_endpoint_id) or (), subscription.dialog_filter)
+            states = (filter_dialogs(self.host.dialog_states(subscription.dialog_endpoint_id,
+                      recipient=subscription.dialog_recipient()) or (), subscription.dialog_filter)
                       if dialog_states is None else dialog_states)
             body = document(subscription.request.uri, subscription.dialog_version, states)
             subscription.dialog_snapshot = states
@@ -746,7 +747,8 @@ class SipApplicationMethods:
         for subscription in tuple((self.subscriptions or {}).values()):
             if subscription.event != "dialog" or (endpoint_id and endpoint_id != subscription.dialog_endpoint_id):
                 continue
-            current = self.host.dialog_states(subscription.dialog_endpoint_id, dialogs=dialogs)
+            current = self.host.dialog_states(subscription.dialog_endpoint_id, dialogs=dialogs,
+                                              recipient=subscription.dialog_recipient())
             removed = current is None
             states = filter_dialogs(current or (), subscription.dialog_filter)
             if not removed and states == subscription.dialog_snapshot:
@@ -1268,6 +1270,13 @@ class SipEventSubscription:
     pending_notification: SipRequestResult | None = None
     notify_terminated: bool = False
     refer_notifier: sip_transfer.ReferNotifier | None = None
+
+    def dialog_recipient(self) -> DialogRecipient | None:
+        # A specific dialog filter must never match a synthetic indicator.
+        if any(self.dialog_filter):
+            return None
+        previous_id = self.dialog_snapshot[0].identity if self.dialog_snapshot else ""
+        return DialogRecipient(self.subscriber, self.addr, self.transport, previous_id)
 
     @property
     def expires_at(self):

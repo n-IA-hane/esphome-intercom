@@ -189,3 +189,62 @@ async def test_method_declares_output_when_other_xml_and_cfg_outputs_are_availab
     finally:
         await manager.async_close()
         lab.runtime.physical_phones = None
+
+
+async def test_local_provider_serves_only_its_pinned_phone_and_withdraws_on_unload(phone_lab, monkeypatch):
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipRegistration
+    from custom_components.voip_stack.ha.device.physical_phone_http import PhysicalPhoneView
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from custom_components.voip_stack.ha.runtime.entry import registration_data
+    from custom_components.voip_stack.phone_profiles import async_register_phone_profiles
+    from .test_phone_profile_cache import supplemental_bundle
+
+    lab = phone_lab
+    remove = async_register_phone_profiles(lab.hass, "desk_profiles", supplemental_bundle,
+                                          presentation={"demo/desk": frozenset({"explicit_idle"})})
+    assert registration_data(lab.hass).phone_profiles is None
+    with pytest.raises(ValueError):
+        async_register_phone_profiles(lab.hass, "desk_profiles", supplemental_bundle)
+    lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
+        "phone_provisioning": {"enabled": True, "base_url": "https://ha.example.test"}})
+    manager = PhysicalPhoneProvisioner(lab.hass, lab.entry)
+    manager.store = Store(lab.hass, 1, f"voip_stack.physical_phones.{lab.entry.entry_id}", atomic_writes=True)
+    lab.runtime.physical_phones = manager
+    manager.catalog._fetch = AsyncMock(side_effect=OSError("offline"))
+    try:
+        index = await manager.catalog.async_manifest()
+        row, = index["profiles"]
+        data = phone(profile_id=row["id"], catalog_origin=row["catalog_origin"],
+                     catalog_revision=row["catalog_revision"], host="192.0.2.90")
+        assert data["catalog_commit"] == ""
+        add(lab, data)
+        register_cached_account(lab)
+        await manager.async_prepare(data)
+        request = SimpleNamespace(app={KEY_HASS: lab.hass})
+        identity, token, filename = data["phone_id"], data["provisioning_token"], data["mac"] + ".cfg"
+        assert await manager.async_file(identity, token, data["mac"] + ".xml") is None
+        response = await PhysicalPhoneView().get(request, identity, token, filename)
+        assert response.status == 200 and response.content_type == "application/xml"
+        assert ElementTree.fromstring(response.body).text == "Desk"
+        contacts = [SipRegistration("first", "sip:first@192.0.2.90", "192.0.2.90", 5060, "UDP", float("inf"))]
+        monkeypatch.setattr(lab.registrar, "registered_contacts", lambda username: contacts)
+        address = ("192.0.2.90", 5060)
+        assert manager.dialog_presentation("first", address, "UDP") == {"explicit_idle"}
+        assert not manager.dialog_presentation("first", ("192.0.2.91", 5060), "UDP")
+        assert not manager.dialog_presentation("first", ("192.0.2.90", 5061), "UDP")
+        assert not manager.dialog_presentation("first", address, "TCP")
+        assert not manager.dialog_presentation("other", address, "UDP")
+        contacts.append(contacts[0])
+        assert not manager.dialog_presentation("first", address, "UDP")
+        remove()
+        assert identity not in manager.files
+        assert await manager.async_file(identity, token, filename) is None
+        assert not manager.dialog_presentation("first", address, "UDP")
+        assert lab.registrar.accounts["first"].enabled
+        await lab.hass.async_block_till_done()
+        assert identity not in manager.files
+        assert manager.catalog._fetch.await_count == 1
+    finally:
+        remove()
+        await manager.async_close()
+        lab.runtime.physical_phones = None

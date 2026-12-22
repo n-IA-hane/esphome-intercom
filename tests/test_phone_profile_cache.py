@@ -143,3 +143,81 @@ async def test_cancelled_profile_write_cannot_recreate_cleared_assets(tmp_path, 
     await asyncio.wait_for(written.wait(), 2)
     assert isinstance(result, asyncio.CancelledError)
     assert not owner.root.exists()
+
+
+def supplemental_bundle(identity="demo/desk", *, format="xml"):
+    """Build a private provider's independent, locally packaged profile."""
+    caps = {"functions": ["sip_account"], "key_slots": [], "languages": {}, "max_lines": 1}
+    profile = {"id": identity, "vendor": "demo", "model": "Desk", "schema_version": 1,
+               "status": "software_validated", "capabilities": caps, "outputs": [
+                   {"path": "{mac}.cfg", "format": format, "template": "templates/main.jinja2"}]}
+    stream = BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        archive.writestr("profile.json", json.dumps(profile))
+        archive.writestr("LICENSE", "Original local data")
+        archive.writestr("NOTICE", "Local provider")
+        archive.writestr("templates/main.jinja2", "<phone>{{ physical.name }}</phone>")
+    raw = stream.getvalue()
+    metadata = {**profile, "bundle": {"path": "bundles/device.zip", "sha256": sha256(raw).hexdigest(),
+                                      "size": len(raw)}}
+    manifest = {"schema_version": 1, "profiles": [metadata]}
+    manifest["catalog_revision"] = sha256(json.dumps(manifest, sort_keys=True,
+        separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+    return manifest, {"bundles/device.zip": raw}
+
+
+async def test_local_profiles_preserve_public_pins_and_require_an_active_origin(tmp_path):
+    import pytest
+    from custom_components.voip_stack.ha.device.phone_profile import render_phone_bundle
+
+    hass = SimpleNamespace(config=SimpleNamespace(path=lambda *parts: str(tmp_path.joinpath(*parts))),
+                           async_add_executor_job=asyncio.to_thread)
+    owner = catalog.PhoneProfileCatalog(hass)
+    public, raw, digest, manifest = prepared_bundle()
+    pin = "a" * 40
+    owner.root.mkdir(parents=True)
+    (owner.root / "current.json").write_text(json.dumps({"commit": pin, "manifest": manifest}))
+    (owner.root / "bundles").mkdir()
+    (owner.root / "bundles" / (digest + ".zip")).write_bytes(raw)
+    owner._fetch = AsyncMock(side_effect=AssertionError("No network"))
+    loader = Mock(side_effect=supplemental_bundle)
+    source = catalog.LocalProfileSource(loader)
+    owner.sources["demo"] = source
+    merged = await owner.async_manifest()
+    assert owner.commit == pin and owner.manifest == manifest
+    assert [row["id"] for row in merged["profiles"]] == [public["id"], "demo/desk"]
+    choice = merged["profiles"][1]
+    revision = choice["catalog_revision"]
+    assert choice["catalog_origin"] == "demo" and len(revision) == 64
+    profile, assets = await owner.async_profile("demo/desk", origin="demo", revision=revision)
+    rendered, _ = render_phone_bundle(profile, assets, {"physical": {"mac": "001122334455", "name": "A & B"}})
+    assert rendered == {"001122334455.cfg": b"<phone>A &amp; B</phone>"}
+    assert (await owner.async_profile(public["id"]))[0] == public
+    loader.assert_called_once_with()
+    with pytest.raises(ValueError):
+        await owner.async_profile("demo/desk", origin="demo", revision="f" * 64)
+    owner.sources.clear()
+    with pytest.raises(ValueError):
+        await owner.async_profile("demo/desk", origin="demo", revision=revision)
+    assert await owner.async_manifest() == manifest
+    owner._fetch.assert_not_awaited()
+
+
+async def test_unavailable_or_colliding_local_assets_never_replace_public_models(tmp_path):
+    import pytest
+    hass = SimpleNamespace(config=SimpleNamespace(path=lambda *parts: str(tmp_path.joinpath(*parts))),
+                           async_add_executor_job=asyncio.to_thread)
+    owner = catalog.PhoneProfileCatalog(hass)
+    public, _raw, _digest, manifest = prepared_bundle()
+    owner.root.mkdir(parents=True)
+    (owner.root / "current.json").write_text(json.dumps({"commit": "c" * 40, "manifest": manifest}))
+    local, assets = supplemental_bundle()
+    owner.sources["broken"] = catalog.LocalProfileSource(lambda: (local, {key: b"bad" for key in assets}))
+    owner.sources["collision"] = catalog.LocalProfileSource(lambda: supplemental_bundle(public["id"]))
+    combined = await owner.async_manifest()
+    assert combined["profiles"] == manifest["profiles"]
+    with pytest.raises(ValueError):
+        await owner.async_profile("demo/desk", origin="broken", revision=local["catalog_revision"])
+    # The official catalog must still carry its original notices.
+    with pytest.raises(ValueError, match="notices_missing"):
+        catalog.decode_profile_bundle(next(iter(assets.values())), local["profiles"][0])
