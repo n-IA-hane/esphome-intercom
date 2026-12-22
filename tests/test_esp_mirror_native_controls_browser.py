@@ -11,6 +11,8 @@ pytestmark = [pytest.mark.js_runtime, pytest.mark.browser_real]
 @pytest.mark.parametrize("registered_host", [True, False])
 def test_shared_sip_account_mirror_calls_answers_and_hangs_up_on_its_esp(card_page, registered_host):
     page = card_page
+    # Allow the five-second answer animation to finish before pytest's deadline.
+    page.set_default_timeout(10000)
     page.evaluate("""async registered=>{
       window.nativeCalls=[];window.browserCommands=0;window.browserCaptures=0;
       Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>{
@@ -42,7 +44,8 @@ def test_shared_sip_account_mirror_calls_answers_and_hangs_up_on_its_esp(card_pa
       }
       await card._findEntityIds();card._render();
     }""", registered_host)
-    page.get_by_role("button", name="Destinazione successiva", exact=True).click()
+    assert page.get_by_role("button", name="Contatto rapido precedente", exact=True).is_visible()
+    page.get_by_role("button", name="Contatto rapido successivo", exact=True).click()
     assert page.evaluate("card._getDestination()") == "Casa"
     page.get_by_role("button", name="Chiama", exact=True).click()
     page.wait_for_function("!card._starting")
