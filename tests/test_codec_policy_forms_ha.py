@@ -218,7 +218,7 @@ async def test_account_sections_are_collapsed_and_open_on_specific_errors(hass):
     assert fields["settings"].options["collapsed"] is True
 
 
-def test_editing_account_with_blank_password_preserves_the_saved_opaque_secret(hass):
+async def test_editing_account_with_blank_password_preserves_the_saved_opaque_secret(hass):
     entry = MockConfigEntry(domain="voip_stack", data={})
     entry.add_to_hass(hass)
     flow = PhoneSubentryFlowHandler()
@@ -228,6 +228,9 @@ def test_editing_account_with_blank_password_preserves_the_saved_opaque_secret(h
     flow._reconfigure = True
     current = {"endpoint_id": "sip:desk", "name": "Desk", "username": "desk", "password": " fixture-only "}
     flow._current_data = lambda: current
+    schema = await flow._common_schema()
+    password = next(key for key in schema.schema if key.schema == "password")
+    assert password.default() == "" and not flow._suggested_password
     stored, errors = flow._normalized_common({"password": ""}, kind=EndpointKind.SIP_ACCOUNT)
     assert not errors and stored["password"] == current["password"]
     stored, errors = flow._normalized_common({"password": " replacement "}, kind=EndpointKind.SIP_ACCOUNT)

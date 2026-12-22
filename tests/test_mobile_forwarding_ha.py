@@ -8,7 +8,7 @@ from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.ha.configuration.account_records import phone_subentry_by_endpoint_id
 from custom_components.voip_stack.ha.configuration.mobile import mobile_route_choices, mobile_route_usage, selected_mobile
 from custom_components.voip_stack.ha.configuration.phone_flow import PhoneSubentryFlowHandler
-from custom_components.voip_stack.ha.composition.routing.mobile import mobile_resolver
+from custom_components.voip_stack.ha.sip.mobile import mobile_resolver
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind
 from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 from custom_components.voip_stack.pbx.contacts.model import AccountLink, Contact, ContactNumber
@@ -81,6 +81,28 @@ async def test_mobile_is_not_a_directory_alias_and_respects_the_account_permissi
     assert resolve(endpoint, number_id).action == RouteAction.REJECT
     lab.store.remove_manual(["person"])
     assert mobile_resolver(lab.hass)(endpoint, number_id).action == RouteAction.REJECT
+
+
+@pytest.mark.parametrize("field", ["forward_route", "busy_route", "unavailable_route", "no_answer_route"])
+async def test_stale_mobile_selection_never_becomes_a_public_alias_or_another_number(book_lab, field):
+    lab = book_lab
+    record, person = link(lab)
+    flow = PhoneSubentryFlowHandler()
+    flow.hass = lab.hass
+    flow.context = {"entry_id": lab.entry.entry_id, "subentry_id": record.subentry_id, "language": "en"}
+    flow._reconfigure = True
+    flow._get_entry = lambda: lab.entry
+    flow._get_reconfigure_subentry = lambda: record
+    await flow._common_schema()
+    choice = next(label for label in flow._route_choices[field] if "+393331234567" in label)
+    lab.store.upsert_manual([replace(person, numbers=(person.numbers[2],))])
+    for attempt in range(3):
+        data, errors = flow._normalized_common({field: choice}, kind=EndpointKind.SIP_ACCOUNT)
+        assert errors[field] == "phone_mobile_missing"
+        assert "3331234567" not in str(PhonePolicy.from_data(data["call_policy"]).public_data())
+        if attempt == 1:
+            lab.store.upsert_manual([replace(person, numbers=(replace(person.numbers[1], number_id=""),))])
+        await flow._common_schema(errors)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)

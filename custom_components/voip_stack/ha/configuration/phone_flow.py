@@ -203,6 +203,11 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             ): BooleanSelector(),
         }
         self._route_choices = {}
+        # A stale HA dialog can resubmit the previous option text after a
+        # failed save. Never reinterpret a displayed private cell as a literal
+        # public alias, including when a number is deleted and added again.
+        if not hasattr(self, "_mobile_labels"):
+            self._mobile_labels = {}
         for field, slot in (("forward", "always"), ("busy", "busy"),
                             ("unavailable", "unavailable"), ("no_answer", "no_answer")):
             destination = getattr(policy, slot)
@@ -210,7 +215,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             choices = self._route_choices[field + "_route"] = {}
             selector = phone_route_selector(destinations, destination, own_targets, route_labels,
                 selected_label=selected_endpoint.name if selected_endpoint is not None else None,
-                choices=choices, mobiles=mobiles if account_ref else None, mailboxes=mailboxes)
+                choices=choices, mobiles=mobiles if account_ref else None, mailboxes=mailboxes,
+                prior_mobile_labels=self._mobile_labels)
             fields[vol.Optional(field + "_route",
                 default=phone_route_value(destination, own_targets, choices=choices))] = selector
         fields[vol.Optional('inherit_ringing_timeout', default=policy.ringing_timeout is None)] = BooleanSelector()
@@ -218,10 +224,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 default=policy.ringing_timeout if policy.ringing_timeout is not None else entry.data.get('default_ringing_timeout', 0),
                 visible={'field': 'inherit_ringing_timeout', 'value': False})] = NumberSelector({
             'min': 0, 'max': 3600, 'step': 0.1, 'unit_of_measurement': 's', 'mode': 'box'})
-        if not self._suggested_password:
-            self._suggested_password = str(
-                current.get(CONF_PHONE_PASSWORD) or generate_password()
-            )
+        if not self._reconfigure and not self._suggested_password:
+            self._suggested_password = str(current.get(CONF_PHONE_PASSWORD) or generate_password())
         fields.update(
             {
                 vol.Optional(
@@ -230,7 +234,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 ): TextSelector(),
                 vol.Required(
                     CONF_PHONE_PASSWORD,
-                    default=self._suggested_password,
+                    default="" if self._reconfigure else self._suggested_password,
                 ): TextSelector(
                     TextSelectorConfig(type=TextSelectorType.PASSWORD)
                 ),
@@ -299,7 +303,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         fields[vol.Optional(CONF_VOICEMAIL_TRANSCRIPTION_ENABLED, default=bool(
             voicemail.get("transcription_enabled")
         ))] = BooleanSelector()
-        from ..services.mailbox_email import smtp_recipients
+        from .mailbox_config import smtp_recipients
 
         selected_mail = voicemail.get("email_recipient", "")
         recipients = smtp_recipients(self.hass)
@@ -382,7 +386,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         elif not requested and was_transcribing:
             mailbox["transcription_enabled"] = False
         if "voicemail_email_recipient" in user_input:
-            from ..services.mailbox_email import smtp_recipients
+            from .mailbox_config import smtp_recipients
 
             recipient = user_input["voicemail_email_recipient"]
             if recipient == "off":
@@ -566,6 +570,9 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                     value = user_input[key]
                     choices = getattr(self, "_route_choices", {}).get(key)
                     if choices is not None:
+                        if value not in choices and value in self._mobile_labels:
+                            errors[key] = "phone_mobile_missing"
+                            continue
                         value = choices.get(value, phone_route_value(PhoneDestination("contact", value)))
                     if value == "voip_stack:route:add_mobile":
                         errors[key] = "phone_mobile_missing"

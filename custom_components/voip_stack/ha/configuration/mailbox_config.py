@@ -23,6 +23,14 @@ INITIAL_MAILBOX_MAX_SECONDS = 180
 MAILBOX_MAX_SECONDS_LIMITS = (0, 3600)
 
 
+def smtp_recipients(hass):
+    """Keep immutable registry IDs so a reused entity name never acquires the mailbox."""
+    from homeassistant.helpers import entity_registry as er
+
+    return {row.id: row for row in er.async_get(hass).entities.values()
+            if row.domain == "notify" and row.platform == "smtp" and not row.disabled}
+
+
 def mailbox_destinations(entry, label: str):
     """Offer live mailbox references even if the account has no registered handset."""
     from .account_records import phone_subentries, phone_endpoint_id

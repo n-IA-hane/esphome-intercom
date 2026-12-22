@@ -2480,7 +2480,7 @@ class VoipStackCard extends HTMLElement {
     }
     if (els.ringingControls) {
       for (const field of ["enabled", "seconds", "action", "destination"]) {
-        els.ringingControls[field].oninput = () => this._editRingingPolicy();
+        els.ringingControls[field].oninput = () => this._editRingingPolicy(field);
       }
       els.ringingControls.save.onclick = () => this._saveRingingPolicy();
     }
@@ -3784,7 +3784,7 @@ class VoipStackCard extends HTMLElement {
       controls.input.disabled = !!this._routingSettingsBusy;
       if (this.shadowRoot?.activeElement === controls.input) continue;
       const target = policy[slot]?.target || "";
-      const destination = entries.find((entry) => entry.metadata?.endpoint_id === target);
+      const destination = target && entries.find((entry) => entry.metadata?.endpoint_id === target);
       this._populateGroupSuggestions(controls.input, controls.options, names,
         policy[slot]?.kind === "mobile" ? this._t("Mobile") : destination?.name || target);
     }
@@ -3840,7 +3840,12 @@ class VoipStackCard extends HTMLElement {
       this._savedRingingDraft = null;
     }
     const target = policy.no_answer?.target || "";
-    const destination = entries.find((entry) => entry.metadata?.endpoint_id === target);
+    const destination = target && entries.find((entry) => entry.metadata?.endpoint_id === target);
+    if (this._ringingDraft?.timingOnly) {
+      // Another editor may have replaced the mobile while the timer was being edited.
+      this._ringingDraft.action = policy.no_answer?.kind === "contact" ? "forward" : (policy.no_answer?.kind || "none");
+      this._ringingDraft.destination = destination?.name || target;
+    }
     const saved = this._savedRingingDraft;
     if (saved && this._ringingDraft === saved) {
       const self = entries.find((entry) => entry.metadata?.device_id === deviceId);
@@ -3854,7 +3859,7 @@ class VoipStackCard extends HTMLElement {
         policy.no_answer?.kind === (saved.action === "forward" ? "contact" : saved.action);
       const confirmed = (saved.enabled
         ? policy.ringing_timeout != null && Number(policy.ringing_timeout) === Number(saved.seconds)
-        : policy.ringing_timeout == null) && sameAction && sameTarget;
+        : policy.ringing_timeout == null) && (saved.timingOnly || (sameAction && sameTarget));
       if (confirmed) {
         this._ringingDraft = null;
         this._savedRingingDraft = null;
@@ -3897,10 +3902,13 @@ class VoipStackCard extends HTMLElement {
     controls.save.disabled = !!this._routingSettingsBusy || !this._ringingDraft;
   }
 
-  _editRingingPolicy() {
+  _editRingingPolicy(field) {
     const controls = this._els?.ringingControls;
     if (!controls) return;
+    const timingOnly = (field === "enabled" || field === "seconds") &&
+      (this._ringingDraft?.timingOnly || controls.action.value === "mobile");
     this._ringingDraft = {
+      timingOnly,
       deviceId: this._getConfigDeviceId() || this._accountSnapshot?.device_id,
       enabled: controls.enabled.checked,
       seconds: controls.seconds.value,
@@ -3927,8 +3935,8 @@ class VoipStackCard extends HTMLElement {
       return;
     }
     // Keep an admin-selected mobile reference private while editing the timeout.
-    if (draft.action !== "mobile") data.no_answer_action = draft.action;
-    if (["forward", "voicemail"].includes(draft.action)) {
+    if (!draft.timingOnly && draft.action !== "mobile") data.no_answer_action = draft.action;
+    if (!draft.timingOnly && ["forward", "voicemail"].includes(draft.action)) {
       data.no_answer_to = String(draft.destination || "").trim();
       if (!data.no_answer_to && draft.action === "forward") {
         this._showError("Select a no-answer destination.");

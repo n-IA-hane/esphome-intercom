@@ -90,7 +90,7 @@ def phone_route_destination(value, own_target):
 
 
 def phone_route_selector(destinations, current, own_targets, labels, *, selected_label=None, choices=None,
-                         mobiles=None, mailboxes=None):
+                         mobiles=None, mailboxes=None, prior_mobile_labels=None):
     """One native menu for no rule, mailbox, termination or ordinary routing."""
     options = [{"value": _ROUTE_PREFIX + action, "label": labels[action]}
                for action in ("none", "voicemail", "hangup")]
@@ -134,10 +134,13 @@ def phone_route_selector(destinations, current, own_targets, labels, *, selected
             if decoded.kind != "mobile":
                 label = f"{label} ({decoded.target})"
         base, suffix = label, 2
-        while label in choices:
+        while label in choices or (prior_mobile_labels is not None
+                and label in prior_mobile_labels and prior_mobile_labels[label] != row["value"]):
             label = f"{base} ({suffix})"
             suffix += 1
         choices[label] = row["value"]
+        if prior_mobile_labels is not None and row["value"].startswith(_ROUTE_PREFIX + '["mobile",'):
+            prior_mobile_labels[label] = row["value"]
     return SelectSelector({"options": [{"value": label, "label": label} for label in choices],
                            "custom_value": True, "mode": "dropdown"})
 

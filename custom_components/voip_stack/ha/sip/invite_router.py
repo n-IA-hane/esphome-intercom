@@ -272,7 +272,7 @@ async def route_invite(
             return refuse_invite(TerminalReason.FORBIDDEN, detail=error.translation_key or 'forbidden')
 
     if route_action != "answer_ha":
-        from ..composition.routing.mobile import mobile_resolver
+        from .mobile import mobile_resolver
 
         target_resolution = resolve_phone_target(
             mobile_resolver=mobile_resolver(hass, invite.outbound_trunk_id),

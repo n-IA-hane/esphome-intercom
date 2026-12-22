@@ -12,6 +12,38 @@ FRONTEND = ROOT / "custom_components/voip_stack/frontend"
 pytestmark = [pytest.mark.js_runtime, pytest.mark.browser_real]
 
 
+def test_mobile_timer_edit_cannot_rewrite_or_invent_the_saved_destination(card_page):
+    page = card_page
+    page.evaluate("""() => {
+      window.sent = [];
+      card._hass.services = {voip_stack:{set_phone_settings:{}}};
+      card._hass.callService = async (domain, name, data) => sent.push(data);
+      window.policy = {no_answer:{kind:'mobile'}, ringing_timeout:17};
+      card._rosterEntries = [
+        {id:'desk',name:'Desk',metadata:{endpoint_id:'desk',device_id:'desk-device',call_policy:policy}},
+        {id:'kitchen',name:'Kitchen',metadata:{endpoint_id:'kitchen'}},
+        {id:'alex',name:'Alex',number:'00441000',metadata:{endpoint_id:''}},
+      ];
+      card._settingsOpen = true;
+      card._render();
+      window.controls = card._els.ringingControls;
+      window.edit = (key, value) => {
+        controls[key].value = value;
+        controls[key].dispatchEvent(new Event('input',{bubbles:true}));
+      };
+    }""")
+    assert page.evaluate("controls.action.value") == "mobile"
+    assert page.evaluate("controls.destination.value") == ""
+    page.evaluate("() => edit('seconds', '42')")
+    page.evaluate("() => {policy.no_answer={kind:'contact',target:'kitchen'};card._render()}")
+    assert page.evaluate("controls.action.value") == "forward"
+    assert page.evaluate("controls.destination.value") == "Kitchen"
+    page.evaluate("() => card._saveRingingPolicy()")
+    assert page.evaluate("sent") == [{"device_id": "desk-device", "ringing_timeout": 42}]
+    page.evaluate("() => {policy.ringing_timeout=42;card._render()}")
+    assert page.evaluate("card._ringingDraft") is None
+
+
 @pytest.fixture
 def card_page():
     playwright = pytest.importorskip("playwright.sync_api")

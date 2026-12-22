@@ -5,18 +5,10 @@ from datetime import datetime
 import logging
 from zoneinfo import ZoneInfo
 
-from homeassistant.helpers import entity_registry as er
-
-from ..configuration.mailbox_config import mailbox_settings
+from ..configuration.mailbox_config import mailbox_settings, smtp_recipients
 from ..media.mailbox import message_audio_reference
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def smtp_recipients(hass):
-    """Keep immutable registry IDs so a reused entity name never acquires the mailbox."""
-    return {row.id: row for row in er.async_get(hass).entities.values()
-            if row.domain == "notify" and row.platform == "smtp" and not row.disabled}
 
 
 def _line(value):

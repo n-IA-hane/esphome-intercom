@@ -178,7 +178,7 @@ def _failure_route(hass, session, endpoint, destination):
     """Keep the live number and line together through admission of the next leg."""
     if destination.kind is not DestinationKind.MOBILE:
         return phone_failure_target(hass, destination), {}
-    from ..composition.routing.mobile import mobile_resolver
+    from ..sip.mobile import mobile_resolver
     from ...pbx.plan.routing import RouteAction
     selected = mobile_resolver(hass, session.policy.outbound_trunk_id)(endpoint, destination.target)
     if selected.action is not RouteAction.TRUNK:

@@ -1,15 +1,15 @@
 """Resolve the selected account's cell directly onto an authorized SIP line."""
 from __future__ import annotations
 
-from ....pbx.plan.router import explicit_trunk_route
-from ....pbx.plan.routing import RouteAction, RouteDecision
-from ....pbx.call.causes import TerminalReason
-from ....pbx.call.route_selection import DestinationSelection
-from ....pbx.plan.trunk_policy import external_call_denied
-from ...configuration.entry import config_entry
-from ...configuration.mobile import selected_mobile
-from ...runtime.entry import require_runtime_data
-from ...sip.trunk_selection import select_call_trunk
+from ...pbx.plan.router import explicit_trunk_route
+from ...pbx.plan.routing import RouteAction, RouteDecision
+from ...pbx.call.causes import TerminalReason
+from ...pbx.call.route_selection import DestinationSelection
+from ...pbx.plan.trunk_policy import external_call_denied
+from ..configuration.entry import config_entry
+from ..configuration.mobile import selected_mobile
+from ..runtime.entry import require_runtime_data
+from .trunk_selection import select_call_trunk
 
 
 def mobile_resolver(hass, inherited=""):

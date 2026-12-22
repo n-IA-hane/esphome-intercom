@@ -206,7 +206,7 @@ async def _async_originate_application_call(
         peers, entries = application_call_routes(hass, preparation)
         initial_route = admit_outgoing_route_choice(hass, resolve_route(destination, entries), override)
         routing_call_id = routing_session.call_id
-    from .routing.mobile import mobile_resolver
+    from ..sip.mobile import mobile_resolver
     resolved = resolve_phone_target(
         mobile_resolver=mobile_resolver(hass, trunk_selection.identity),
         decision=initial_route, endpoint_registry=runtime.endpoints,
