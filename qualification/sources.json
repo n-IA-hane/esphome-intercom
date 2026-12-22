@@ -3,35 +3,43 @@
   "repositories": {
     "esphome-intercom": {
       "path": ".",
-      "repository": "n-IA-hane/esphome-intercom"
+      "repository": "n-IA-hane/esphome-intercom",
+      "release_tag": "v2026.12.2"
     },
     "esphome-voip-stack": {
       "path": "../esphome-voip-stack",
-      "repository": "n-IA-hane/esphome-voip-stack"
+      "repository": "n-IA-hane/esphome-voip-stack",
+      "release_tag": "v2026.12.2"
     },
     "esphome-audio-stack": {
       "path": "../esphome-audio-stack",
-      "repository": "n-IA-hane/esphome-audio-stack"
+      "repository": "n-IA-hane/esphome-audio-stack",
+      "release_tag": "v2026.12.2"
     },
     "esphome-runtime-controller": {
       "path": "../esphome-runtime-controller",
-      "repository": "n-IA-hane/esphome-runtime-controller"
+      "repository": "n-IA-hane/esphome-runtime-controller",
+      "release_tag": "v2026.12.1"
     },
     "esphome-esp-video-camera": {
       "path": "../esphome-esp-video-camera",
-      "repository": "n-IA-hane/esphome-esp-video-camera"
+      "repository": "n-IA-hane/esphome-esp-video-camera",
+      "release_tag": "v2026.12.1"
     },
     "esphome-video-renderer": {
       "path": "../esphome-video-renderer",
-      "repository": "n-IA-hane/esphome-video-renderer"
+      "repository": "n-IA-hane/esphome-video-renderer",
+      "release_tag": "v2026.12.2"
     },
     "esphome-screenshot": {
       "path": "../esphome-screenshot",
-      "repository": "n-IA-hane/esphome-screenshot"
+      "repository": "n-IA-hane/esphome-screenshot",
+      "release_tag": "v2026.12.1"
     },
     "esphome-lvgl-media": {
       "path": "../esphome-lvgl-media",
-      "repository": "n-IA-hane/esphome-lvgl-media"
+      "repository": "n-IA-hane/esphome-lvgl-media",
+      "release_tag": "v2026.12.1"
     }
   },
   "phone_profiles": {

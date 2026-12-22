@@ -18,9 +18,9 @@
 # Usage:
 #   packages:
 #     jtag:
-#       url: https://github.com/n-IA-hane/esphome-VoIP
+#       url: https://github.com/n-IA-hane/esphome-intercom
 #       file: packages/debug/jtag.yaml
-#       ref: main
+#       ref: v2026.12.2
 # =============================================================================
 
 esp32:

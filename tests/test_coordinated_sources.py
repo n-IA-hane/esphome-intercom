@@ -34,11 +34,12 @@ def test_partial_manifest_is_rejected():
         module.requested_refs({'version': 1, 'components': {}}, 'dev')
 
 
-@pytest.mark.parametrize("channel", ["dev", "main"])
-def test_audio_follows_the_coordinated_channel(channel):
-    refs = module.requested_refs(None, channel)
-    assert refs["esphome-audio-stack"] == channel
-    assert set(refs.values()) == {channel}
+def test_components_follow_development_or_their_individual_release():
+    assert set(module.requested_refs(None, "dev").values()) == {"dev"}
+    releases = module.requested_refs(None, "main")
+    assert set(releases) == set(module.REPOSITORIES)
+    for name, tag in releases.items():
+        assert tag == module.SOURCE_CATALOG["repositories"][name]["release_tag"]
 
 
 def test_audio_resolution_uses_dev_and_old_receipts_keep_their_exact_sha(tmp_path, monkeypatch):
@@ -217,7 +218,8 @@ def test_checkout_camera_uses_the_selected_repository_and_ref(tmp_path, monkeypa
     result = module.checkout(tmp_path, module.requested_refs(None, channel))
     camera = "esphome-esp-video-camera"
     assert (camera, ("remote", "add", "origin", f"https://github.com/{owner}/{camera}.git")) in commands
-    assert (camera, ("fetch", "--depth", "1", "origin", channel)) in commands
+    ref = "dev" if channel == "dev" else "refs/tags/" + module.SOURCE_CATALOG["repositories"][camera]["release_tag"]
+    assert (camera, ("fetch", "--depth", "1", "origin", ref)) in commands
     assert result[camera]["repository"] == f"{owner}/{camera}"
 
 
@@ -241,3 +243,66 @@ def test_recorded_camera_repository_is_replayed_without_channel_substitution(tmp
     components[camera]['repository'] = 'unapproved/example'
     with pytest.raises(ValueError, match='Invalid repository'):
         module.requested_refs(manifest, 'dev')
+
+
+def test_stable_components_resolve_tag_commits_and_replay_without_network(monkeypatch, tmp_path):
+    """A stable YAML can use a different published version for each component."""
+    catalog = module.SOURCE_CATALOG['repositories']
+    tags = {name: catalog[name]['release_tag'] for name in module.REPOSITORIES}
+    assert module.requested_refs(None, 'main') == tags
+    assert module.requested_refs(None, catalog['esphome-intercom']['release_tag']) == tags
+    calls = []
+
+    def remote(command, **kwargs):
+        calls.append(command)
+        name = command[3].rsplit('/', 1)[1].removesuffix('.git')
+        if name == module.PHONE_CATALOG:
+            assert command[4:] == ['refs/heads/main']
+            return 'c' * 40 + '\trefs/heads/main\n'
+        tag = 'refs/tags/' + catalog[name]['release_tag']
+        assert tag in command and tag + '^{}' in command
+        plain = '1' * 40 + '\t' + tag + '\n'
+        return plain + ('2' * 40 + '\t' + tag + '^{}\n' if name == module.CAMERA else '')
+
+    monkeypatch.setattr(module.subprocess, 'check_output', remote)
+    receipt = module.resolve_sources(None, 'main', 'a' * 40)
+    assert len(calls) == len(tags) + 1
+    assert receipt['phone_profiles']['sha'] == 'c' * 40
+    for name, tag in tags.items():
+        assert receipt['components'][name] == {
+            'repository': module.REPOSITORIES[name],
+            'sha': ('2' if name == module.CAMERA else '1') * 40,
+            'ref': tag,
+        }
+    calls.clear()
+    assert module.resolve_sources(receipt, 'dev', 'a' * 40) == receipt
+    assert not calls
+    fetched = {}
+
+    def fetch(path, *args):
+        if args[0] == 'fetch':
+            fetched[path.name] = args[-1]
+        return fetched[path.name] if args == ('rev-parse', 'HEAD') else ''
+
+    monkeypatch.setattr(module, 'git', fetch)
+    assert module.checkout_sources(tmp_path / 'exact', receipt, 'dev', 'a' * 40) == receipt
+    assert all(fetched[n] == receipt['components'][n]['sha'] for n in tags)
+
+
+@pytest.mark.parametrize('bad_tag', [None, 'main', 'v2026.12.2-dev', ''])
+def test_release_channel_rejects_missing_or_moving_version(monkeypatch, bad_tag):
+    item = module.SOURCE_CATALOG['repositories']['esphome-audio-stack']
+    monkeypatch.setitem(item, 'release_tag', bad_tag)
+    with pytest.raises(ValueError, match='esphome-audio-stack'):
+        module.requested_refs(None, 'main')
+    assert module.requested_refs(None, 'dev')['esphome-audio-stack'] == 'dev'
+
+
+def test_stable_selection_rejects_a_branch_named_like_a_release(monkeypatch):
+    def branch(command, **kwargs):
+        name = command[3].rsplit('/', 1)[1].removesuffix('.git')
+        ref = module.source_ref(name, 'main')
+        return '1' * 40 + '\trefs/heads/' + ref + '\n'
+    monkeypatch.setattr(module.subprocess, 'check_output', branch)
+    with pytest.raises(ValueError, match='esphome-voip-stack'):
+        module.resolve_sources(None, 'main', 'b' * 40)

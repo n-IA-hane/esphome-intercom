@@ -28,7 +28,7 @@ substitutions:
   # Keep the board's other substitutions, pins and component sources.
 
 packages:
-  device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-s3-full-afe.yaml@main
+  device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-s3-full-afe.yaml@v2026.12.2
 ```
 
 Use that package together with all applicable

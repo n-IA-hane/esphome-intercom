@@ -13,9 +13,9 @@
 # Usage:
 #   packages:
 #     p4_base:
-#       url: https://github.com/n-IA-hane/esphome-VoIP
+#       url: https://github.com/n-IA-hane/esphome-intercom
 #       file: packages/platform/esp32p4_base.yaml
-#       ref: main
+#       ref: v2026.12.2
 # =============================================================================
 
 packages:

@@ -24,9 +24,50 @@ PHONE_CATALOG = PHONE_REPOSITORY.rsplit('/', 1)[1]
 BACKEND_REPOSITORY = SOURCE_CATALOG['repositories']['esphome-intercom']['repository']
 
 
+def release_channel(channel: str) -> bool:
+    """The stable branch and the current release use the same component tags."""
+    return channel in ('main', SOURCE_CATALOG['repositories']['esphome-intercom'].get('release_tag'))
+
+
 def source_ref(name: str, channel: str) -> str:
-    """Use a repository's maintained ref when declared in the source catalog."""
-    return SOURCE_CATALOG['repositories'].get(name, {}).get('ref', channel)
+    """Use each firmware repository's own release. The phone catalog has no stable tag."""
+    if name == PHONE_CATALOG:
+        return channel
+    source = SOURCE_CATALOG['repositories'][name]
+    if release_channel(channel):
+        tag = source.get('release_tag')
+        if not isinstance(tag, str) or not re.fullmatch(r'v[0-9]{4}\.[0-9]{1,2}\.[0-9]+', tag):
+            raise ValueError(f'Invalid release tag for {name}')
+        return tag
+    return source.get('ref', channel)
+
+
+def _tagged(name: str, ref: str) -> bool:
+    return ref == SOURCE_CATALOG['repositories'].get(name, {}).get('release_tag')
+
+
+def _resolve_revision(name: str, repository: str, ref: str) -> str:
+    branch = f'refs/heads/{ref}'
+    tag = f'refs/tags/{ref}'
+    peeled = tag + '^{}'
+    tagged = _tagged(name, ref)
+    # A same-named branch would make the short ref in ESPHome ambiguous.
+    wanted = [tag, peeled, branch] if tagged else [branch]
+    output = subprocess.check_output(
+        ['git', 'ls-remote', '--exit-code', f'https://github.com/{repository}.git', *wanted],
+        text=True,
+    )
+    refs = {}
+    for line in output.splitlines():
+        sha, _, key = line.partition('\t')
+        if key not in wanted or key in refs or not re.fullmatch(r'[0-9a-f]{40}', sha):
+            raise ValueError(f'Unexpected remote ref for {name}')
+        refs[key] = sha
+    if tagged and tag in refs and branch not in refs:
+        return refs.get(peeled, refs[tag])
+    if not tagged and branch in refs:
+        return refs[branch]
+    raise ValueError(f'Could not resolve immutable source: {name} at {ref}')
 
 
 def git(path: Path, *args: str) -> str:
@@ -70,7 +111,8 @@ def checkout(root: Path, refs: dict[str, str], repositories: dict[str, str] | No
         path.mkdir(parents=True)
         git(path, 'init', '--quiet')
         git(path, 'remote', 'add', 'origin', f'https://github.com/{repository}.git')
-        git(path, 'fetch', '--depth', '1', 'origin', refs[name])
+        target = f'refs/tags/{refs[name]}' if _tagged(name, refs[name]) else refs[name]
+        git(path, 'fetch', '--depth', '1', 'origin', target)
         git(path, 'checkout', '--quiet', '--detach', 'FETCH_HEAD')
         sha = git(path, 'rev-parse', 'HEAD')
         if re.fullmatch(r'[0-9a-f]{40}', refs[name]) and sha != refs[name]:
@@ -97,7 +139,9 @@ def checkout_sources(root: Path, manifest: dict | None, channel: str, backend: s
     for name, item in components.items():
         recorded = (SOURCE_CATALOG['repositories'].get(name, {}) if manifest is None
                     else manifest['components'][name])
-        if 'ref' in recorded:
+        if manifest is None and _tagged(name, refs[name]):
+            item['ref'] = refs[name]
+        elif 'ref' in recorded:
             item['ref'] = recorded['ref']
     receipt = {'version': 1, 'backend_sha': backend, 'components': components, 'phone_profiles': phone_profiles}
     if manifest is not None and 'public_backend_sha' in manifest:
@@ -122,14 +166,9 @@ def resolve_sources(manifest: dict | None, channel: str, backend: str,
     resolved = {}
     for name, repository in repositories.items():
         selected_ref = source_ref(name, channel)
-        output = subprocess.check_output(
-            ['git', 'ls-remote', '--exit-code', f'https://github.com/{repository}.git', f'refs/heads/{selected_ref}'],
-            text=True,
-        ).strip().split()
-        if len(output) != 2 or not re.fullmatch(r'[0-9a-f]{40}', output[0]):
-            raise ValueError(f'Could not resolve immutable source: {name}')
-        resolved[name] = {'repository': repository, 'sha': output[0]}
-        if 'ref' in SOURCE_CATALOG['repositories'].get(name, {}):
+        commit = _resolve_revision(name, repository, selected_ref)
+        resolved[name] = {'repository': repository, 'sha': commit}
+        if _tagged(name, selected_ref) or 'ref' in SOURCE_CATALOG['repositories'].get(name, {}):
             resolved[name]['ref'] = selected_ref
     catalog = resolved.pop(PHONE_CATALOG)
     receipt = {'version': 1, 'backend_sha': backend, 'components': resolved, 'phone_profiles': catalog}

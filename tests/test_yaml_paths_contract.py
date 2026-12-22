@@ -1,3 +1,4 @@
+import json
 import os
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -9,6 +10,9 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+RELEASES = {name: item["release_tag"] for name, item in
+            json.loads((ROOT / "qualification/sources.json").read_text())["repositories"].items()}
+CAMERA_TAG = RELEASES["esphome-esp-video-camera"]
 
 
 def _load_yaml_paths() -> ModuleType:
@@ -89,7 +93,7 @@ def test_p4_camera_package_path_is_relative_to_the_top_level_yaml() -> None:
 
 @pytest.mark.parametrize("ref,expected", [
     ("dev", "n-IA-hane/esphome-esp-video-camera@dev"),
-    ("main", "n-IA-hane/esphome-esp-video-camera@main"),
+    ("main", f"n-IA-hane/esphome-esp-video-camera@{CAMERA_TAG}"),
     ("v2026.12.0", "n-IA-hane/esphome-esp-video-camera@main"),
     ("v2026.12.0-rc.1", "n-IA-hane/esphome-esp-video-camera@main"),
     ("v2026.12.0-dev", "n-IA-hane/esphome-esp-video-camera@dev"),
@@ -119,11 +123,13 @@ def test_audio_ref_follows_selected_channel_and_local_roundtrip_preserves_the_pa
     original = 'substitutions:\n  audio_stack_components_source: "' + local + '"\n'
     config.write_text(original)
     tool.rewrite_sources(config, channel)
-    assert config.read_text() == f'substitutions:\n  audio_stack_components_source: "{url}@{channel}"\n'
+    actual = RELEASES["esphome-audio-stack"] if channel == "main" else channel
+    assert config.read_text() == f'substitutions:\n  audio_stack_components_source: "{url}@{actual}"\n'
     assert list(tool.source_errors(config, channel, True)) == []
     other_channel = "main" if channel == "dev" else "dev"
+    expected = RELEASES["esphome-audio-stack"] if other_channel == "main" else other_channel
     assert list(tool.source_errors(config, other_channel, True)) == [
-        f"source channel {channel}, expected {other_channel}"
+        f"source channel {actual}, expected {expected}"
     ]
     tool.rewrite_sources(config, 'local')
     assert config.read_text() == original
@@ -358,7 +364,7 @@ def test_absent_local_gmf_keeps_registry_dependency(tmp_path):
 
 
 @pytest.mark.parametrize("ref,expected", [("dev", "n-IA-hane/esphome-esp-video-camera@dev"),
-                                          ("main", "n-IA-hane/esphome-esp-video-camera@main")])
+                                          ("main", f"n-IA-hane/esphome-esp-video-camera@{CAMERA_TAG}")])
 def test_camera_package_defaults_includes_and_nested_git_roundtrip(tmp_path, ref, expected):
     tool = _load_yaml_paths()
     config = tmp_path / "waveshare-p4-camera.yaml"
@@ -399,7 +405,6 @@ def test_camera_checker_rejects_wrong_owner_or_ref(tmp_path, channel, source):
 
 @pytest.mark.parametrize("camera_owner", ["n-IA-hane", "Psix-anp"])
 def test_exact_manifest_preserves_per_repository_revisions(tmp_path: Path, camera_owner: str) -> None:
-    import json
     tool = _load_yaml_paths()
     catalog = json.loads((ROOT / "qualification/sources.json").read_text())
     components = {
@@ -436,8 +441,43 @@ def test_round_avatar_provider_switches_with_component_sources(tmp_path, monkeyp
     paths.rewrite_sources(package, "dev")
     assert "github://n-IA-hane/esphome-lvgl-media@dev" in package.read_text()
     assert not list(paths.source_errors(package, "dev", True))
+    paths.rewrite_sources(package, "main")
+    assert paths.MEDIA_URL + "@" + RELEASES['esphome-lvgl-media'] in package.read_text()
+    assert not list(paths.source_errors(package, "main", True))
     paths.EXACT_SOURCES["esphome-lvgl-media"] = (paths.MEDIA_URL, "a" * 40)
     paths.rewrite_sources(package, "dev")
     assert paths.MEDIA_URL + "@" + "a" * 40 in package.read_text()
     paths.rewrite_sources(package, "local")
     assert package.read_text() == local
+
+
+def test_main_pins_every_source_including_package_assets_idf_and_camera(tmp_path):
+    tool = _load_yaml_paths()
+    catalog = json.loads((ROOT / 'qualification/sources.json').read_text())['repositories']
+    config = tmp_path / 'p4.yaml'
+    config.write_text('substitutions:\n  assets_base: "https://github.com/n-IA-hane/esphome-intercom/raw/main/"\n'
+                      '  intercom_idf_ref: "main"\npackages:\n'
+                      '  device: github://n-IA-hane/esphome-intercom/packages/devices/waveshare-p4-phone-jpeg.yaml@main\n'
+                      'external_components:\n  - source: github://n-IA-hane/esphome-lvgl-media@main\n'
+                      '  - source: github://example/other-component@main\n')
+    assert list(tool.source_errors(config, 'main', True))
+    for channel in ['main', 'local', 'dev', 'local', 'main']:
+        tool.rewrite_yaml(config, channel)
+        tool.rewrite_sources(config, channel)
+        text = config.read_text()
+        assert 'github://example/other-component@main' in text
+        if channel == 'local':
+            assert tool.mode(config) == 'local'
+            continue
+        refs = RELEASES if channel == 'main' else dict.fromkeys(catalog, 'dev')
+        for name, source in catalog.items():
+            assert 'github://' + source['repository'] + '@' + refs[name] in text
+        backend = refs['esphome-intercom']
+        assert f'packages/devices/waveshare-p4-phone-jpeg.yaml@{backend}' in text
+        assert f'assets_base: "https://github.com/n-IA-hane/esphome-intercom/raw/{backend}/"' in text
+        assert f'intercom_idf_ref: "{backend}"' in text
+        assert not list(tool.source_errors(config, channel, True))
+    for name, source in catalog.items():
+        target = 'github://' + source['repository'] + '@'
+        config.write_text(text.replace(target + source['release_tag'], target + 'main'))
+        assert list(tool.source_errors(config, 'main', True)), name

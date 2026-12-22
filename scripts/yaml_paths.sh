@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Switch maintained ESPHome YAMLs between local checkouts and source channels."""
+"""Switch maintained ESPHome YAMLs between local sources, development and released tags."""
 
 from pathlib import Path
 import argparse
@@ -53,8 +53,10 @@ def remote_source(url, ref):
     if exact := EXACT_SOURCES.get(url.rsplit("/", 1)[-1]):
         return exact
     if url in CAMERA_URLS:
-        preview = ref == "dev" or ref.endswith("-dev") or "-dev." in ref
-        return (CAMERA_URL, "dev") if preview else (CAMERA_URL, "main")
+        url = CAMERA_URL
+        if not SOURCE_RESOLVER["release_channel"](ref):
+            preview = ref == "dev" or ref.endswith("-dev") or "-dev." in ref
+            return url, "dev" if preview else "main"
     return url, SOURCE_RESOLVER["source_ref"](url.rsplit("/", 1)[-1], ref)
 
 

@@ -89,6 +89,8 @@ def test_same_backend_commit_cannot_hide_different_firmware_components():
         "esphome-voip-stack": {"sha": "voip"}},
         "phone_profiles": {"repository": "owner/voip-stack-phone-profiles", "sha": "phones"}}
     assert verify_ci_sources(candidate, sources) == []
+    assert verify_ci_sources(candidate, {**sources, "public_backend_sha": "head"}) == []
+    assert verify_ci_sources(candidate, {**sources, "public_backend_sha": "older-profile"})
     changed = {**sources, "components": {"esphome-voip-stack": {"sha": "new-dev"}}}
     assert verify_ci_sources(candidate, changed)
     assert verify_ci_sources(candidate, {**sources, "phone_profiles": {}})

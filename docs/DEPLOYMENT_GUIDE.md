@@ -11,11 +11,10 @@ the firmware requires ESPHome 2026.12.0 or newer with ESP-IDF 6.1.1. See
 numbers: a HACS update and a device firmware update are separate operations.
 Rebuild an ESP when adopting firmware-side changes. Keep the selected release's
 YAML, packages and component revisions coordinated; a documentation or HACS
-update alone does not change the running firmware. Stable uses the coordinated
-`main` sources. The maintained firmware includes optional registered ESP accounts,
-LDAP/BLF/MWI and S3 JPEG reception. Download the matching board profile and
-component sources from `main`; the [development channel](#development-preview-firmware)
-is an optional alternative for rolling builds.
+update alone does not change the running firmware. Download the stable profile
+for your board from `main`. Its package and component URLs already select
+the tested releases. Each component keeps its own version until it changes.
+The [development channel](#development-preview-firmware) follows ongoing work.
 
 ## Choose what to install
 
@@ -331,14 +330,20 @@ migration instructions linked from the release notes and
 
 ### ESPHome external components
 
-For stable firmware, use component and package sources from `main`. A custom
-lightweight AEC profile loads the components with:
+The 2026.12.2 profiles use `v2026.12.2` for the device packages, VoIP Stack,
+Audio Stack and Video Renderer. Runtime Controller, ESP Video Camera,
+Screenshot and LVGL Media stay on `v2026.12.1`. Copy the complete YAML
+for your board and keep your own device name, wiring and secrets. If you
+already copied a profile with branch names, refresh the substitutions and
+the `packages` block together. Do not assign one version to every repository.
+
+For a custom lightweight AEC phone, use these released components.
 
 ```yaml
 external_components:
-  - source: github://n-IA-hane/esphome-voip-stack@main
+  - source: github://n-IA-hane/esphome-voip-stack@v2026.12.2
     components: [voip_stack]
-  - source: github://n-IA-hane/esphome-audio-stack@main
+  - source: github://n-IA-hane/esphome-audio-stack@v2026.12.2
     components: [esp_audio_stack, esp_aec]
 ```
 
@@ -364,7 +369,7 @@ branch. These profiles select the matching `@dev` device package and preview
 components, including Audio Stack and the optional renderer and screenshot
 components. If you copied an earlier preview, check that
 `audio_stack_components_source` selects
-`github://n-IA-hane/esphome-audio-stack@dev`. Stable profiles keep `@main`.
+`github://n-IA-hane/esphome-audio-stack@dev`. Stable profiles use individual release tags.
 Coordinated CI records each exact commit for reproducible builds. The Home
 Assistant integration channel is independent.
 Keep the selected board's wiring, secrets and feature list. Updating HACS does

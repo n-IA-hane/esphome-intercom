@@ -90,6 +90,8 @@ def verify_ci_sources(candidate: dict, sources: dict) -> list[str]:
         return ["candidate CI source manifest is invalid"]
     actual = {name: item.get("sha") for name, item in sources.get("components", {}).items()}
     head = sources.get("backend_sha")
+    if sources.get("public_backend_sha", head) != head:
+        return ["the public firmware used a different backend commit"]
     if "esphome-intercom" in actual and actual["esphome-intercom"] != head:
         return ["candidate CI backend identities disagree"]
     actual["esphome-intercom"] = head

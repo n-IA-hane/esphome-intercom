@@ -5,7 +5,7 @@ from esphome import yaml_util
 
 from tests.native_profile import by_id, profile, text
 from tests.test_package_composition import _assert_standalone_callbacks_without_runtime
-from tests.test_yaml_paths_contract import _load_yaml_paths
+from tests.test_yaml_paths_contract import RELEASES, _load_yaml_paths
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,7 +69,8 @@ def test_v2_phone_source_channels_roundtrip_without_local_public_paths(tmp_path:
         assert list(tool.source_errors(candidate, ref, True)) == []
         opposite = 'main' if ref == 'dev' else 'dev'
         assert list(tool.source_errors(candidate, opposite, True))
-        assert f'packages/devices/waveshare-s3-box-v2-phone.yaml@{ref}' in candidate.read_text()
+        expected = RELEASES['esphome-intercom'] if ref == 'main' else 'dev'
+        assert f'packages/devices/waveshare-s3-box-v2-phone.yaml@{expected}' in candidate.read_text()
         assert '/home/' not in candidate.read_text()
     tool.rewrite_yaml(candidate, 'local')
     tool.rewrite_sources(candidate, 'local')
