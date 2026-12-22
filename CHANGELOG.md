@@ -1,5 +1,33 @@
 # Changelog
 
+## 2027.1.0-dev
+
+### One contact for a person with several extensions
+
+In [Contacts](docs/CONTACT_SOURCES.md), link a person's existing accounts or
+create a new one. Keep a mobile number private and choose it for direct-call
+[forwarding](docs/PHONE_ROUTING.md). Editing that number updates linked rules.
+The phone can also show the caller's name when the provider repeats the
+same number in a different national format.
+
+### Give each department its own inbox
+
+Choose a [voicemail destination](docs/VOICEMAIL.md) to take a message without
+ringing a handset. Send new audio and the saved transcript through an existing
+Home Assistant SMTP recipient. A failed transcription still leaves the audio
+available. New messages retain caller details separately.
+
+### Route calls by number, team and availability
+
+- Preview [direct dial blocks and exact numbers](docs/INBOUND_NUMBERS.md)
+  before saving a SIP line. Unassigned extensions cannot turn into public calls.
+- Configure [queue entry and exit conditions](docs/GROUPS_AND_QUEUES.md),
+  escalation, announcements, keypad exits and spoken operator confirmations.
+- Add [callable assistants](docs/ASSIST_INTENTS.md) with their own pipelines
+  and call limits. New assistants start with external access off.
+- Additional [phone profiles](docs/PHONE_PROVISIONING.md) can be supplied by
+  separately installed integrations. The built-in catalog remains available.
+
 ## 2026.12.2
 
 ### ☎️ Your ESP is a SIP phone

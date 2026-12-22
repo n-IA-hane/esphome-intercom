@@ -132,5 +132,5 @@
     "phonenumbers==9.0.45",
     "pyasn1==0.6.5"
   ],
-  "version": "2026.12.2-dev"
+  "version": "2027.1.0-dev"
 }
