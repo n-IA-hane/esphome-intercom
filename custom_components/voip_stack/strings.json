@@ -183,7 +183,8 @@
               "trunk_did_blocks": "Direct dial number blocks",
               "trunk_did_exceptions": "Exact incoming numbers",
               "trunk_did_unassigned": "Unassigned extension",
-              "preview_dids": "Review number rules"
+              "preview_dids": "Review number rules",
+              "ringtone_id": "Ringtone"
             },
             "data_description": {
               "trunk_did_source": "Where the called number is read from. Keep the default unless the provider supplies it elsewhere.",
@@ -197,7 +198,8 @@
               "trunk_did_blocks": "Add the last digits to the extension prefix. Only an assigned extension will ring.",
               "trunk_did_exceptions": "These numbers take priority over blocks. Select a local destination.",
               "trunk_did_unassigned": "Used when a block matches but no unique extension exists. Leave empty to reject the call.",
-              "preview_dids": "Preview the rules on this line without placing a call."
+              "preview_dids": "Preview the rules on this line without placing a call.",
+              "ringtone_id": "Used for incoming calls on this trunk unless the caller, group or queue has a ringtone."
             },
             "description": "Called numbers and trusted incoming connections."
           },
@@ -867,23 +869,23 @@
       }
     },
     "contact": {
-      "entry_type": "Contact",
+      "entry_type": "Call destination",
       "initiate_flow": {
-        "user": "Add contact",
-        "reconfigure": "Edit contact"
+        "user": "Add call destination",
+        "reconfigure": "Edit call destination"
       },
-      "title": "Contact",
+      "title": "Call destination",
       "step": {
         "user": {
-          "title": "Add contact",
-          "description": "Create a phonebook entry without creating a phone or entities. An Automation contact hands its call to HA automations.",
+          "title": "Add call destination",
+          "description": "Choose a number or SIP address, an automation that handles calls, or a media player for live announcements.",
           "data": {
-            "type": "Contact type"
+            "type": "Destination type"
           }
         },
         "contact": {
-          "title": "Contact",
-          "description": "Create a phonebook entry without creating a phone or entities. An Automation contact hands its call to HA automations.",
+          "title": "Call destination",
+          "description": "Give this destination a name you can dial. To save a person in your phonebook, use Contacts.",
           "data": {
             "name": "Name",
             "extension": "Optional extension",
@@ -920,7 +922,7 @@
         "invalid_sip_profile": "Select a valid SIP profile. Explicit Dahua audio choices require the Dahua profile. Automation contacts cannot use device profiles."
       },
       "abort": {
-        "reconfigure_successful": "Contact updated"
+        "reconfigure_successful": "Call destination updated"
       }
     },
     "trunk": {
@@ -1011,7 +1013,8 @@
                 "trunk_did_blocks": "Direct dial number blocks",
                 "trunk_did_exceptions": "Exact incoming numbers",
                 "trunk_did_unassigned": "Unassigned extension",
-                "preview_dids": "Review number rules"
+                "preview_dids": "Review number rules",
+                "ringtone_id": "Ringtone"
               },
               "data_description": {
                 "trunk_did_source": "Where the called number is read from. Keep the default unless the provider supplies it elsewhere.",
@@ -1025,7 +1028,8 @@
                 "trunk_did_blocks": "Add the last digits to the extension prefix. Only an assigned extension will ring.",
                 "trunk_did_exceptions": "These numbers take priority over blocks. Select a local destination.",
                 "trunk_did_unassigned": "Used when a block matches but no unique extension exists. Leave empty to reject the call.",
-                "preview_dids": "Preview the rules on this line without placing a call."
+                "preview_dids": "Preview the rules on this line without placing a call.",
+                "ringtone_id": "Used for incoming calls on this trunk unless the caller, group or queue has a ringtone."
               },
               "description": "Called numbers and trusted incoming connections."
             },
@@ -1234,6 +1238,18 @@
                 "announcements": "Choose a recording or a spoken message for each event. An optional position limits the message to that place in the queue."
               },
               "description": "Choose or clear the audio played to waiting callers."
+            },
+            "presentation": {
+              "name": "Caller display and ringtone",
+              "data": {
+                "caller_label": "Caller label",
+                "caller_label_position": "Label position",
+                "ringtone_id": "Ringtone"
+              },
+              "data_description": {
+                "caller_label": "Enter a short label such as Sales to show which team is receiving the call. Leave empty to show the caller alone.",
+                "ringtone_id": "A ringtone assigned to the caller takes priority."
+              }
             }
           }
         }
@@ -1631,6 +1647,40 @@
       "abort": {
         "reconfigure_successful": "Telephone assistant updated"
       }
+    },
+    "ringtone": {
+      "entry_type": "Ringtone",
+      "initiate_flow": {
+        "user": "Add ringtone",
+        "reconfigure": "Edit ringtone"
+      },
+      "title": "Ringtone",
+      "step": {
+        "user": {
+          "title": "Ringtone",
+          "description": "Choose a sound for browsers, a ringtone identifier for SIP phones, or both. You can use this ringtone for contacts, groups, queues and trunks.",
+          "data": {
+            "name": "Name",
+            "media": "Browser sound",
+            "alert_info": "SIP ringtone identifier",
+            "clear_media": "Remove the saved audio file from this ringtone"
+          },
+          "data_description": {
+            "media": "Choose an audio file from Local Media in Home Assistant.",
+            "alert_info": "Enter the Alert-Info value your SIP phone uses for this sound. Leave it empty for browser playback only."
+          }
+        }
+      },
+      "error": {
+        "duplicate_ringtone": "A ringtone already uses this name. Choose another name.",
+        "invalid_ringtone_name": "Enter a name between 1 and 64 characters.",
+        "invalid_ringtone_media": "Choose a local audio file from Home Assistant.",
+        "empty_ringtone": "Choose an audio file or enter a SIP ringtone identifier.",
+        "invalid_alert_info": "Use up to 32 letters (A-Z), digits, hyphens or underscores. Start with a letter or digit. Automatic answer and paging commands are not allowed."
+      },
+      "abort": {
+        "reconfigure_successful": "Ringtone updated"
+      }
     }
   },
   "selector": {
@@ -1995,6 +2045,12 @@
         "transfer": "Transfer this call",
         "resume": "Cancel transfer and resume",
         "hangup": "End this call"
+      }
+    },
+    "caller_label_position": {
+      "options": {
+        "before": "Before the caller’s name",
+        "after": "After the caller’s name"
       }
     }
   },

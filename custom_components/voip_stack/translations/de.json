@@ -183,7 +183,8 @@
               "trunk_did_blocks": "Durchwahlblöcke",
               "trunk_did_exceptions": "Exakte Rufnummern",
               "trunk_did_unassigned": "Nicht vergebene Durchwahl",
-              "preview_dids": "Nummern prüfen"
+              "preview_dids": "Nummern prüfen",
+              "ringtone_id": "Klingelton"
             },
             "data_description": {
               "trunk_did_source": "Wo die angerufene Nummer gelesen wird. Standard beibehalten, sofern der Anbieter keine andere Quelle vorgibt.",
@@ -197,7 +198,8 @@
               "trunk_did_blocks": "Die letzten Ziffern ergänzen die interne Vorwahl. Nur belegte Durchwahlen klingeln.",
               "trunk_did_exceptions": "Diese Nummern haben Vorrang. Wähle ein internes Ziel.",
               "trunk_did_unassigned": "Ziel bei fehlender eindeutiger Durchwahl. Leer lassen, um abzulehnen.",
-              "preview_dids": "Zeigt die Regeln ohne Anruf."
+              "preview_dids": "Zeigt die Regeln ohne Anruf.",
+              "ringtone_id": "Gilt für eingehende Anrufe über diesen Trunk, wenn dem Anrufer, der Gruppe und der Warteschlange kein Klingelton zugewiesen ist."
             },
             "description": "Angerufene Nummern und vertrauenswürdige Verbindungen."
           },
@@ -867,23 +869,23 @@
       }
     },
     "contact": {
-      "entry_type": "Kontakt",
+      "entry_type": "Anrufziel",
       "initiate_flow": {
-        "user": "Kontakt hinzufügen",
-        "reconfigure": "Edit contact"
+        "user": "Anrufziel hinzufügen",
+        "reconfigure": "Anrufziel bearbeiten"
       },
-      "title": "Kontakt",
+      "title": "Anrufziel",
       "step": {
         "user": {
-          "title": "Kontakt hinzufügen",
-          "description": "Erstellt einen Telefonbucheintrag ohne Telefon oder Entitäten. Ein Automationskontakt übergibt seinen Anruf an HA-Automationen.",
+          "title": "Anrufziel hinzufügen",
+          "description": "Wähle eine Nummer oder SIP-Adresse, eine Automation zur Anrufsteuerung oder einen Mediaplayer für Live-Durchsagen.",
           "data": {
-            "type": "Kontakttyp"
+            "type": "Art des Anrufziels"
           }
         },
         "contact": {
-          "title": "Kontakt",
-          "description": "Erstellt einen Telefonbucheintrag ohne Telefon oder Entitäten. Ein Automationskontakt übergibt seinen Anruf an HA-Automationen.",
+          "title": "Anrufziel",
+          "description": "Gib einen Namen ein, über den du dieses Ziel anrufen kannst. Personen kannst du unter Kontakte im Telefonbuch speichern.",
           "data": {
             "name": "Name",
             "extension": "Optionale Nebenstelle",
@@ -920,7 +922,7 @@
         "invalid_sip_profile": "Ein gültiges SIP-Profil auswählen. Explizite Dahua-Audiooptionen erfordern das Dahua-Profil. Automationskontakte können keine Geräteprofile verwenden."
       },
       "abort": {
-        "reconfigure_successful": "Contact updated"
+        "reconfigure_successful": "Anrufziel aktualisiert"
       }
     },
     "trunk": {
@@ -1011,7 +1013,8 @@
                 "trunk_did_blocks": "Durchwahlblöcke",
                 "trunk_did_exceptions": "Exakte Rufnummern",
                 "trunk_did_unassigned": "Nicht vergebene Durchwahl",
-                "preview_dids": "Nummern prüfen"
+                "preview_dids": "Nummern prüfen",
+                "ringtone_id": "Klingelton"
               },
               "data_description": {
                 "trunk_did_source": "Wo die angerufene Nummer gelesen wird. Standard beibehalten, sofern der Anbieter keine andere Quelle vorgibt.",
@@ -1025,7 +1028,8 @@
                 "trunk_did_blocks": "Die letzten Ziffern ergänzen die interne Vorwahl. Nur belegte Durchwahlen klingeln.",
                 "trunk_did_exceptions": "Diese Nummern haben Vorrang. Wähle ein internes Ziel.",
                 "trunk_did_unassigned": "Ziel bei fehlender eindeutiger Durchwahl. Leer lassen, um abzulehnen.",
-                "preview_dids": "Zeigt die Regeln ohne Anruf."
+                "preview_dids": "Zeigt die Regeln ohne Anruf.",
+                "ringtone_id": "Gilt für eingehende Anrufe über diesen Trunk, wenn dem Anrufer, der Gruppe und der Warteschlange kein Klingelton zugewiesen ist."
               },
               "description": "Angerufene Nummern und vertrauenswürdige Verbindungen."
             },
@@ -1234,6 +1238,18 @@
                 "announcements": "Pro Ereignis eine Aufnahme oder einen Text wählen. Die optionale Position beschränkt die Ansage auf diesen Platz."
               },
               "description": "Audio für wartende Anrufer auswählen oder entfernen."
+            },
+            "presentation": {
+              "name": "Anruferanzeige und Klingelton",
+              "data": {
+                "caller_label": "Zusatz zum Anrufernamen",
+                "caller_label_position": "Position des Zusatzes",
+                "ringtone_id": "Klingelton"
+              },
+              "data_description": {
+                "caller_label": "Ein kurzer Zusatz wie Vertrieb zeigt, welches Team den Anruf erhält. Lass das Feld leer, um nur den Anrufer anzuzeigen.",
+                "ringtone_id": "Ein dem Anrufer zugewiesener Klingelton hat Vorrang."
+              }
             }
           }
         }
@@ -1631,6 +1647,40 @@
       "abort": {
         "reconfigure_successful": "Telefonassistent aktualisiert"
       }
+    },
+    "ringtone": {
+      "entry_type": "Klingelton",
+      "initiate_flow": {
+        "user": "Klingelton hinzufügen",
+        "reconfigure": "Klingelton bearbeiten"
+      },
+      "title": "Klingelton",
+      "step": {
+        "user": {
+          "title": "Klingelton",
+          "description": "Wähle einen Ton für Browser, eine Kennung für SIP-Telefone oder beides. Dieser Klingelton lässt sich Kontakten, Gruppen, Warteschlangen und SIP-Trunks zuweisen.",
+          "data": {
+            "name": "Name",
+            "media": "Klingelton im Browser",
+            "alert_info": "Klingeltonkennung für SIP",
+            "clear_media": "Gespeicherte Audiodatei aus diesem Klingelton entfernen"
+          },
+          "data_description": {
+            "media": "Wähle eine Audiodatei aus den lokalen Medien in Home Assistant.",
+            "alert_info": "Gib den Alert-Info-Wert für diesen Ton auf deinem SIP-Telefon ein. Für die Wiedergabe nur im Browser lässt du das Feld leer."
+          }
+        }
+      },
+      "error": {
+        "duplicate_ringtone": "Ein Klingelton mit diesem Namen ist bereits vorhanden. Wähle einen anderen Namen.",
+        "invalid_ringtone_name": "Gib einen Namen mit 1 bis 64 Zeichen ein.",
+        "invalid_ringtone_media": "Wähle eine lokale Audiodatei aus Home Assistant.",
+        "empty_ringtone": "Wähle eine Audiodatei oder gib eine SIP-Klingeltonkennung ein.",
+        "invalid_alert_info": "Verwende bis zu 32 Buchstaben (A-Z), Ziffern, Bindestriche oder Unterstriche. Beginne mit einem Buchstaben oder einer Ziffer. Befehle für automatische Rufannahme und Durchsagen sind nicht zulässig."
+      },
+      "abort": {
+        "reconfigure_successful": "Klingelton aktualisiert"
+      }
     }
   },
   "selector": {
@@ -1995,6 +2045,12 @@
         "transfer": "Anruf vermitteln",
         "resume": "Vermittlung abbrechen und fortsetzen",
         "hangup": "Anruf beenden"
+      }
+    },
+    "caller_label_position": {
+      "options": {
+        "before": "Vor dem Anrufernamen",
+        "after": "Nach dem Anrufernamen"
       }
     }
   },

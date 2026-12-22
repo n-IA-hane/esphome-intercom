@@ -183,7 +183,8 @@
               "trunk_did_blocks": "Plages de numéros directs",
               "trunk_did_exceptions": "Numéros entrants exacts",
               "trunk_did_unassigned": "Poste non attribué",
-              "preview_dids": "Vérifier les règles"
+              "preview_dids": "Vérifier les règles",
+              "ringtone_id": "Sonnerie"
             },
             "data_description": {
               "trunk_did_source": "Where the called number is read from. Keep the default unless the provider supplies it elsewhere.",
@@ -197,7 +198,8 @@
               "trunk_did_blocks": "Les derniers chiffres complètent le préfixe interne. Seuls les postes attribués sonnent.",
               "trunk_did_exceptions": "Ces numéros sont prioritaires. Choisissez une destination locale.",
               "trunk_did_unassigned": "Destination en l'absence de poste unique. Laissez vide pour refuser l'appel.",
-              "preview_dids": "Affiche les règles de la ligne sans passer d'appel."
+              "preview_dids": "Affiche les règles de la ligne sans passer d'appel.",
+              "ringtone_id": "Utilisée pour les appels reçus sur cette ligne si aucune sonnerie n’est attribuée à l’appelant, au groupe ou à la file d’attente."
             },
             "description": "Called numbers and trusted incoming connections."
           },
@@ -867,23 +869,23 @@
       }
     },
     "contact": {
-      "entry_type": "Contact",
+      "entry_type": "Destination d’appel",
       "initiate_flow": {
-        "user": "Ajouter un contact",
-        "reconfigure": "Edit contact"
+        "user": "Ajouter une destination d’appel",
+        "reconfigure": "Modifier la destination d’appel"
       },
-      "title": "Contact",
+      "title": "Destination d’appel",
       "step": {
         "user": {
-          "title": "Ajouter un contact",
-          "description": "Créez une entrée d'annuaire sans créer de téléphone ni d'entités. Un contact Automatisation transmet son appel aux automatisations HA.",
+          "title": "Ajouter une destination d’appel",
+          "description": "Choisissez un numéro ou une adresse SIP, une automatisation qui gère les appels ou un lecteur multimédia pour les annonces en direct.",
           "data": {
-            "type": "Type de contact"
+            "type": "Type de destination"
           }
         },
         "contact": {
-          "title": "Contact",
-          "description": "Créez une entrée d'annuaire sans créer de téléphone ni d'entités. Un contact Automatisation transmet son appel aux automatisations HA.",
+          "title": "Destination d’appel",
+          "description": "Donnez un nom à cette destination pour pouvoir l’appeler. Pour enregistrer une personne dans le répertoire, ouvrez Contacts.",
           "data": {
             "name": "Nom",
             "extension": "Extension facultative",
@@ -920,7 +922,7 @@
         "invalid_sip_profile": "Sélectionnez un profil SIP valide. Les choix audio Dahua explicites exigent le profil Dahua. Les contacts Automatisation ne peuvent pas utiliser de profils d'appareil."
       },
       "abort": {
-        "reconfigure_successful": "Contact updated"
+        "reconfigure_successful": "Destination d’appel mise à jour"
       }
     },
     "trunk": {
@@ -1011,7 +1013,8 @@
                 "trunk_did_blocks": "Plages de numéros directs",
                 "trunk_did_exceptions": "Numéros entrants exacts",
                 "trunk_did_unassigned": "Poste non attribué",
-                "preview_dids": "Vérifier les règles"
+                "preview_dids": "Vérifier les règles",
+                "ringtone_id": "Sonnerie"
               },
               "data_description": {
                 "trunk_did_source": "Where the called number is read from. Keep the default unless the provider supplies it elsewhere.",
@@ -1025,7 +1028,8 @@
                 "trunk_did_blocks": "Les derniers chiffres complètent le préfixe interne. Seuls les postes attribués sonnent.",
                 "trunk_did_exceptions": "Ces numéros sont prioritaires. Choisissez une destination locale.",
                 "trunk_did_unassigned": "Destination en l'absence de poste unique. Laissez vide pour refuser l'appel.",
-                "preview_dids": "Affiche les règles de la ligne sans passer d'appel."
+                "preview_dids": "Affiche les règles de la ligne sans passer d'appel.",
+                "ringtone_id": "Utilisée pour les appels reçus sur cette ligne si aucune sonnerie n’est attribuée à l’appelant, au groupe ou à la file d’attente."
               },
               "description": "Called numbers and trusted incoming connections."
             },
@@ -1234,6 +1238,18 @@
                 "announcements": "Choisissez un enregistrement ou un texte par événement. La position facultative limite le message à cette place dans la file."
               },
               "description": "Choose or clear the audio played to waiting callers."
+            },
+            "presentation": {
+              "name": "Affichage de l’appelant et sonnerie",
+              "data": {
+                "caller_label": "Libellé de l’appelant",
+                "caller_label_position": "Position du libellé",
+                "ringtone_id": "Sonnerie"
+              },
+              "data_description": {
+                "caller_label": "Un libellé court comme Ventes indique le service qui reçoit l’appel. Laissez ce champ vide pour afficher uniquement l’appelant.",
+                "ringtone_id": "La sonnerie attribuée à l’appelant est prioritaire."
+              }
             }
           }
         }
@@ -1631,6 +1647,40 @@
       "abort": {
         "reconfigure_successful": "Assistant téléphonique mis à jour"
       }
+    },
+    "ringtone": {
+      "entry_type": "Sonnerie",
+      "initiate_flow": {
+        "user": "Ajouter une sonnerie",
+        "reconfigure": "Modifier la sonnerie"
+      },
+      "title": "Sonnerie",
+      "step": {
+        "user": {
+          "title": "Sonnerie",
+          "description": "Choisissez un son pour les navigateurs, un identifiant pour les téléphones SIP ou les deux. Vous pouvez attribuer cette sonnerie aux contacts, groupes, files d’attente et lignes SIP.",
+          "data": {
+            "name": "Nom",
+            "media": "Son dans le navigateur",
+            "alert_info": "Identifiant de sonnerie SIP",
+            "clear_media": "Retirer le fichier audio de cette sonnerie"
+          },
+          "data_description": {
+            "media": "Choisissez un fichier audio dans les médias locaux de Home Assistant.",
+            "alert_info": "Saisissez la valeur Alert-Info associée à ce son sur votre téléphone SIP. Laissez ce champ vide pour une lecture dans les navigateurs uniquement."
+          }
+        }
+      },
+      "error": {
+        "duplicate_ringtone": "Une sonnerie porte déjà ce nom. Choisissez un autre nom.",
+        "invalid_ringtone_name": "Saisissez un nom de 1 à 64 caractères.",
+        "invalid_ringtone_media": "Choisissez un fichier audio local dans Home Assistant.",
+        "empty_ringtone": "Choisissez un fichier audio ou saisissez un identifiant de sonnerie SIP.",
+        "invalid_alert_info": "Utilisez au maximum 32 lettres (A-Z), chiffres, traits d’union ou tirets bas. Commencez par une lettre ou un chiffre. Les commandes de réponse automatique et d’annonce sont interdites."
+      },
+      "abort": {
+        "reconfigure_successful": "Sonnerie mise à jour"
+      }
     }
   },
   "selector": {
@@ -1995,6 +2045,12 @@
         "transfer": "Transférer cet appel",
         "resume": "Annuler le transfert et reprendre",
         "hangup": "Terminer cet appel"
+      }
+    },
+    "caller_label_position": {
+      "options": {
+        "before": "Avant le nom de l’appelant",
+        "after": "Après le nom de l’appelant"
       }
     }
   },

@@ -183,7 +183,8 @@
               "trunk_did_blocks": "Blocchi di numeri a selezione passante",
               "trunk_did_exceptions": "Numeri in ingresso esatti",
               "trunk_did_unassigned": "Interno non assegnato",
-              "preview_dids": "Verifica regole di numerazione"
+              "preview_dids": "Verifica regole di numerazione",
+              "ringtone_id": "Suoneria"
             },
             "data_description": {
               "trunk_did_source": "Dove leggere il numero chiamato. Mantieni il valore predefinito salvo diversa indicazione del provider.",
@@ -197,7 +198,8 @@
               "trunk_did_blocks": "Le ultime cifre vengono aggiunte al prefisso interno. Squillano solo interni assegnati.",
               "trunk_did_exceptions": "Questi numeri hanno la precedenza sui blocchi. Scegli una destinazione locale.",
               "trunk_did_unassigned": "Se un blocco corrisponde ma manca un interno univoco, usa questa destinazione. Lascia vuoto per rifiutare la chiamata.",
-              "preview_dids": "Mostra le regole della linea senza effettuare chiamate."
+              "preview_dids": "Mostra le regole della linea senza effettuare chiamate.",
+              "ringtone_id": "Si usa per le chiamate in arrivo su questa linea se il chiamante, il gruppo e la coda non hanno una suoneria assegnata."
             },
             "description": "Numeri chiamati e collegamenti in arrivo fidati."
           },
@@ -867,23 +869,23 @@
       }
     },
     "contact": {
-      "entry_type": "Contatto",
+      "entry_type": "Destinazione di chiamata",
       "initiate_flow": {
-        "user": "Aggiungi contatto",
-        "reconfigure": "Edit contact"
+        "user": "Aggiungi destinazione di chiamata",
+        "reconfigure": "Modifica destinazione di chiamata"
       },
-      "title": "Contatto",
+      "title": "Destinazione di chiamata",
       "step": {
         "user": {
-          "title": "Aggiungi contatto",
-          "description": "Crea una voce della rubrica, senza creare un telefono o entità. Un contatto Automazione affida la chiamata alle regole HA.",
+          "title": "Aggiungi destinazione di chiamata",
+          "description": "Scegli un numero o un indirizzo SIP, un’automazione che gestisce le chiamate o un lettore multimediale per gli annunci in diretta.",
           "data": {
-            "type": "Tipo di contatto"
+            "type": "Tipo di destinazione"
           }
         },
         "contact": {
-          "title": "Contatto",
-          "description": "Crea una voce della rubrica, senza creare un telefono o entità. Un contatto Automazione affida la chiamata alle regole HA.",
+          "title": "Destinazione di chiamata",
+          "description": "Assegna un nome da usare per chiamare questa destinazione. Per salvare una persona in rubrica, apri Contatti.",
           "data": {
             "name": "Nome",
             "extension": "Interno facoltativo",
@@ -920,7 +922,7 @@
         "invalid_sip_profile": "Seleziona un profilo SIP valido. Le scelte audio Dahua esplicite richiedono il profilo Dahua. I contatti Automazione non possono usare profili dispositivo."
       },
       "abort": {
-        "reconfigure_successful": "Contact updated"
+        "reconfigure_successful": "Destinazione di chiamata aggiornata"
       }
     },
     "trunk": {
@@ -1011,7 +1013,8 @@
                 "trunk_did_blocks": "Blocchi di numeri a selezione passante",
                 "trunk_did_exceptions": "Numeri in ingresso esatti",
                 "trunk_did_unassigned": "Interno non assegnato",
-                "preview_dids": "Verifica regole di numerazione"
+                "preview_dids": "Verifica regole di numerazione",
+                "ringtone_id": "Suoneria"
               },
               "data_description": {
                 "trunk_did_source": "Dove leggere il numero chiamato. Mantieni il valore predefinito salvo diversa indicazione del provider.",
@@ -1025,7 +1028,8 @@
                 "trunk_did_blocks": "Le ultime cifre vengono aggiunte al prefisso interno. Squillano solo interni assegnati.",
                 "trunk_did_exceptions": "Questi numeri hanno la precedenza sui blocchi. Scegli una destinazione locale.",
                 "trunk_did_unassigned": "Se un blocco corrisponde ma manca un interno univoco, usa questa destinazione. Lascia vuoto per rifiutare la chiamata.",
-                "preview_dids": "Mostra le regole della linea senza effettuare chiamate."
+                "preview_dids": "Mostra le regole della linea senza effettuare chiamate.",
+                "ringtone_id": "Si usa per le chiamate in arrivo su questa linea se il chiamante, il gruppo e la coda non hanno una suoneria assegnata."
               },
               "description": "Numeri chiamati e collegamenti in arrivo fidati."
             },
@@ -1234,6 +1238,18 @@
                 "announcements": "Scegli un file o un testo da leggere per ogni evento. La posizione facoltativa riserva il messaggio a quel posto in coda."
               },
               "description": "Scegli o rimuovi l'audio riprodotto durante l'attesa."
+            },
+            "presentation": {
+              "name": "Nome del chiamante e suoneria",
+              "data": {
+                "caller_label": "Etichetta del chiamante",
+                "caller_label_position": "Posizione dell’etichetta",
+                "ringtone_id": "Suoneria"
+              },
+              "data_description": {
+                "caller_label": "Inserisci una breve etichetta, ad esempio Vendite, per indicare il reparto che riceve la chiamata. Lascia vuoto per mostrare solo il chiamante.",
+                "ringtone_id": "La suoneria assegnata al chiamante ha la precedenza."
+              }
             }
           }
         }
@@ -1631,6 +1647,40 @@
       "abort": {
         "reconfigure_successful": "Assistente telefonico aggiornato"
       }
+    },
+    "ringtone": {
+      "entry_type": "Suoneria",
+      "initiate_flow": {
+        "user": "Aggiungi suoneria",
+        "reconfigure": "Modifica suoneria"
+      },
+      "title": "Suoneria",
+      "step": {
+        "user": {
+          "title": "Suoneria",
+          "description": "Scegli un suono per i browser, un identificativo per i telefoni SIP o entrambi. Puoi usare questa suoneria per contatti, gruppi, code e linee SIP.",
+          "data": {
+            "name": "Nome",
+            "media": "Suono nel browser",
+            "alert_info": "Identificativo suoneria SIP",
+            "clear_media": "Rimuovi il file audio da questa suoneria"
+          },
+          "data_description": {
+            "media": "Scegli un file audio dai contenuti multimediali locali di Home Assistant.",
+            "alert_info": "Inserisci il valore di Alert-Info associato a questo suono sul telefono SIP. Lascia vuoto per riprodurre il suono solo nei browser."
+          }
+        }
+      },
+      "error": {
+        "duplicate_ringtone": "Esiste già una suoneria con questo nome. Scegli un altro nome.",
+        "invalid_ringtone_name": "Inserisci un nome da 1 a 64 caratteri.",
+        "invalid_ringtone_media": "Scegli un file audio locale di Home Assistant.",
+        "empty_ringtone": "Scegli un file audio o inserisci un identificativo suoneria SIP.",
+        "invalid_alert_info": "Usa fino a 32 lettere (A-Z), cifre, trattini o trattini bassi. Inizia con una lettera o una cifra. I comandi per la risposta automatica e gli annunci non sono ammessi."
+      },
+      "abort": {
+        "reconfigure_successful": "Suoneria aggiornata"
+      }
     }
   },
   "selector": {
@@ -1995,6 +2045,12 @@
         "transfer": "Trasferisci questa chiamata",
         "resume": "Annulla il trasferimento e riprendi",
         "hangup": "Termina questa chiamata"
+      }
+    },
+    "caller_label_position": {
+      "options": {
+        "before": "Prima del nome del chiamante",
+        "after": "Dopo il nome del chiamante"
       }
     }
   },

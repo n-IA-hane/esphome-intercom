@@ -183,7 +183,8 @@
               "trunk_did_blocks": "Blocos de discagem direta",
               "trunk_did_exceptions": "Números de entrada exatos",
               "trunk_did_unassigned": "Ramal não atribuído",
-              "preview_dids": "Revisar regras"
+              "preview_dids": "Revisar regras",
+              "ringtone_id": "Toque"
             },
             "data_description": {
               "trunk_did_source": "Onde o número chamado é lido. Mantenha o padrão, a menos que o provedor indique outra origem.",
@@ -197,7 +198,8 @@
               "trunk_did_blocks": "Os últimos dígitos completam o prefixo do ramal. Só tocam ramais atribuídos.",
               "trunk_did_exceptions": "Esses números têm prioridade. Selecione um destino local.",
               "trunk_did_unassigned": "Destino quando não houver um único ramal. Deixe vazio para rejeitar.",
-              "preview_dids": "Mostra as regras sem realizar uma chamada."
+              "preview_dids": "Mostra as regras sem realizar uma chamada.",
+              "ringtone_id": "Usado nas chamadas recebidas neste tronco quando não há toque atribuído a quem liga, ao grupo ou à fila."
             },
             "description": "Números chamados e conexões de entrada confiáveis."
           },
@@ -867,23 +869,23 @@
       }
     },
     "contact": {
-      "entry_type": "Contato",
+      "entry_type": "Destino de chamada",
       "initiate_flow": {
-        "user": "Adicionar contato",
-        "reconfigure": "Edit contact"
+        "user": "Adicionar destino de chamada",
+        "reconfigure": "Editar destino de chamada"
       },
-      "title": "Contato",
+      "title": "Destino de chamada",
       "step": {
         "user": {
-          "title": "Adicionar contato",
-          "description": "Cria uma entrada na agenda sem criar um telefone ou entidades. Um contato de Automação entrega sua chamada às automações do HA.",
+          "title": "Adicionar destino de chamada",
+          "description": "Escolha um número ou endereço SIP, uma automação para gerenciar chamadas ou um reprodutor de mídia para anúncios ao vivo.",
           "data": {
-            "type": "Tipo de contato"
+            "type": "Tipo de destino"
           }
         },
         "contact": {
-          "title": "Contato",
-          "description": "Cria uma entrada na agenda sem criar um telefone ou entidades. Um contato de Automação entrega sua chamada às automações do HA.",
+          "title": "Destino de chamada",
+          "description": "Dê um nome a este destino para poder ligar para ele. Para salvar uma pessoa na agenda, abra Contatos.",
           "data": {
             "name": "Nome",
             "extension": "Ramal opcional",
@@ -920,7 +922,7 @@
         "invalid_sip_profile": "Selecione um perfil SIP válido. As opções explícitas de áudio Dahua exigem o perfil Dahua. Contatos de automação não podem usar perfis de dispositivo."
       },
       "abort": {
-        "reconfigure_successful": "Contact updated"
+        "reconfigure_successful": "Destino de chamada atualizado"
       }
     },
     "trunk": {
@@ -1011,7 +1013,8 @@
                 "trunk_did_blocks": "Blocos de discagem direta",
                 "trunk_did_exceptions": "Números de entrada exatos",
                 "trunk_did_unassigned": "Ramal não atribuído",
-                "preview_dids": "Revisar regras"
+                "preview_dids": "Revisar regras",
+                "ringtone_id": "Toque"
               },
               "data_description": {
                 "trunk_did_source": "Onde o número chamado é lido. Mantenha o padrão, a menos que o provedor indique outra origem.",
@@ -1025,7 +1028,8 @@
                 "trunk_did_blocks": "Os últimos dígitos completam o prefixo do ramal. Só tocam ramais atribuídos.",
                 "trunk_did_exceptions": "Esses números têm prioridade. Selecione um destino local.",
                 "trunk_did_unassigned": "Destino quando não houver um único ramal. Deixe vazio para rejeitar.",
-                "preview_dids": "Mostra as regras sem realizar uma chamada."
+                "preview_dids": "Mostra as regras sem realizar uma chamada.",
+                "ringtone_id": "Usado nas chamadas recebidas neste tronco quando não há toque atribuído a quem liga, ao grupo ou à fila."
               },
               "description": "Números chamados e conexões de entrada confiáveis."
             },
@@ -1234,6 +1238,18 @@
                 "announcements": "Escolha uma gravação ou um texto para cada evento. A posição opcional limita a mensagem a esse lugar na fila."
               },
               "description": "Escolha ou remova o áudio reproduzido para quem aguarda."
+            },
+            "presentation": {
+              "name": "Identificação de quem liga e toque",
+              "data": {
+                "caller_label": "Rótulo de quem liga",
+                "caller_label_position": "Posição do rótulo",
+                "ringtone_id": "Toque"
+              },
+              "data_description": {
+                "caller_label": "Digite um rótulo curto, como Vendas, para indicar a equipe que recebe a chamada. Deixe em branco para mostrar apenas quem está ligando.",
+                "ringtone_id": "O toque atribuído a quem liga tem prioridade."
+              }
             }
           }
         }
@@ -1631,6 +1647,40 @@
       "abort": {
         "reconfigure_successful": "Assistente telefônico atualizado"
       }
+    },
+    "ringtone": {
+      "entry_type": "Toque",
+      "initiate_flow": {
+        "user": "Adicionar toque",
+        "reconfigure": "Editar toque"
+      },
+      "title": "Toque",
+      "step": {
+        "user": {
+          "title": "Toque",
+          "description": "Escolha um som para os navegadores, um identificador para os telefones SIP ou ambos. Você pode usar este toque em contatos, grupos, filas e troncos SIP.",
+          "data": {
+            "name": "Nome",
+            "media": "Som no navegador",
+            "alert_info": "Identificador de toque SIP",
+            "clear_media": "Remover o arquivo de áudio deste toque"
+          },
+          "data_description": {
+            "media": "Escolha um arquivo de áudio na mídia local do Home Assistant.",
+            "alert_info": "Digite o valor de Alert-Info associado a este som no telefone SIP. Deixe em branco para reproduzir o som apenas nos navegadores."
+          }
+        }
+      },
+      "error": {
+        "duplicate_ringtone": "Já existe um toque com esse nome. Escolha outro nome.",
+        "invalid_ringtone_name": "Digite um nome de 1 a 64 caracteres.",
+        "invalid_ringtone_media": "Escolha um arquivo de áudio local do Home Assistant.",
+        "empty_ringtone": "Escolha um arquivo de áudio ou digite um identificador de toque SIP.",
+        "invalid_alert_info": "Use até 32 letras (A-Z), dígitos, hifens ou sublinhados. Comece com uma letra ou um dígito. Comandos de atendimento automático e de anúncio não são permitidos."
+      },
+      "abort": {
+        "reconfigure_successful": "Toque atualizado"
+      }
     }
   },
   "selector": {
@@ -1995,6 +2045,12 @@
         "transfer": "Transferir esta chamada",
         "resume": "Cancelar transferência e retomar",
         "hangup": "Encerrar esta chamada"
+      }
+    },
+    "caller_label_position": {
+      "options": {
+        "before": "Antes do nome de quem liga",
+        "after": "Depois do nome de quem liga"
       }
     }
   },

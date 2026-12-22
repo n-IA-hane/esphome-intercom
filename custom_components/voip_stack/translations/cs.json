@@ -183,7 +183,8 @@
               "trunk_did_blocks": "Bloky provolby",
               "trunk_did_exceptions": "Přesná příchozí čísla",
               "trunk_did_unassigned": "Nepřidělená linka",
-              "preview_dids": "Ověřit pravidla"
+              "preview_dids": "Ověřit pravidla",
+              "ringtone_id": "Vyzvánění"
             },
             "data_description": {
               "trunk_did_source": "Odkud se čte volané číslo. Ponechte výchozí hodnotu, pokud poskytovatel neurčí jiný zdroj.",
@@ -197,7 +198,8 @@
               "trunk_did_blocks": "K předvolbě se připojí poslední číslice. Zvoní jen přidělená linka.",
               "trunk_did_exceptions": "Tato čísla mají přednost. Vyberte místní cíl.",
               "trunk_did_unassigned": "Cíl při chybějící lince. Prázdné pole odmítne hovor.",
-              "preview_dids": "Zobrazí pravidla bez volání."
+              "preview_dids": "Zobrazí pravidla bez volání.",
+              "ringtone_id": "Použije se pro příchozí hovory na této lince, pokud volající, skupina ani fronta nemají přiřazené vyzvánění."
             },
             "description": "Volaná čísla a důvěryhodná příchozí připojení."
           },
@@ -867,23 +869,23 @@
       }
     },
     "contact": {
-      "entry_type": "Kontakt",
+      "entry_type": "Cíl hovoru",
       "initiate_flow": {
-        "user": "Přidat kontakt",
-        "reconfigure": "Edit contact"
+        "user": "Přidat cíl hovoru",
+        "reconfigure": "Upravit cíl hovoru"
       },
-      "title": "Kontakt",
+      "title": "Cíl hovoru",
       "step": {
         "user": {
-          "title": "Přidat kontakt",
-          "description": "Vytvořte záznam v telefonním seznamu bez vytváření telefonu nebo entit. Kontakt typu Automatizace předá svůj hovor automatizacím HA.",
+          "title": "Přidat cíl hovoru",
+          "description": "Vyberte číslo nebo adresu SIP, automatizaci pro obsluhu hovorů nebo přehrávač médií pro živá hlášení.",
           "data": {
-            "type": "Typ kontaktu"
+            "type": "Typ cíle"
           }
         },
         "contact": {
-          "title": "Kontakt",
-          "description": "Vytvořte záznam v telefonním seznamu bez vytváření telefonu nebo entit. Kontakt typu Automatizace předá svůj hovor automatizacím HA.",
+          "title": "Cíl hovoru",
+          "description": "Zadejte název, pomocí kterého můžete na tento cíl volat. Osobu do telefonního seznamu přidáte v části Kontakty.",
           "data": {
             "name": "Jméno",
             "extension": "Volitelná klapka",
@@ -920,7 +922,7 @@
         "invalid_sip_profile": "Vyberte platný profil SIP. Výslovné volby zvuku Dahua vyžadují profil Dahua. Kontakty typu Automatizace nemohou používat profily zařízení."
       },
       "abort": {
-        "reconfigure_successful": "Contact updated"
+        "reconfigure_successful": "Cíl hovoru byl aktualizován"
       }
     },
     "trunk": {
@@ -1011,7 +1013,8 @@
                 "trunk_did_blocks": "Bloky provolby",
                 "trunk_did_exceptions": "Přesná příchozí čísla",
                 "trunk_did_unassigned": "Nepřidělená linka",
-                "preview_dids": "Ověřit pravidla"
+                "preview_dids": "Ověřit pravidla",
+                "ringtone_id": "Vyzvánění"
               },
               "data_description": {
                 "trunk_did_source": "Odkud se čte volané číslo. Ponechte výchozí hodnotu, pokud poskytovatel neurčí jiný zdroj.",
@@ -1025,7 +1028,8 @@
                 "trunk_did_blocks": "K předvolbě se připojí poslední číslice. Zvoní jen přidělená linka.",
                 "trunk_did_exceptions": "Tato čísla mají přednost. Vyberte místní cíl.",
                 "trunk_did_unassigned": "Cíl při chybějící lince. Prázdné pole odmítne hovor.",
-                "preview_dids": "Zobrazí pravidla bez volání."
+                "preview_dids": "Zobrazí pravidla bez volání.",
+                "ringtone_id": "Použije se pro příchozí hovory na této lince, pokud volající, skupina ani fronta nemají přiřazené vyzvánění."
               },
               "description": "Volaná čísla a důvěryhodná příchozí připojení."
             },
@@ -1234,6 +1238,18 @@
                 "announcements": "Pro každou událost zvolte nahrávku nebo text. Volitelná pozice omezí zprávu na dané místo ve frontě."
               },
               "description": "Vyberte nebo odstraňte zvuk přehrávaný čekajícím volajícím."
+            },
+            "presentation": {
+              "name": "Zobrazení volajícího a vyzvánění",
+              "data": {
+                "caller_label": "Popisek volajícího",
+                "caller_label_position": "Umístění popisku",
+                "ringtone_id": "Vyzvánění"
+              },
+              "data_description": {
+                "caller_label": "Krátký popisek jako Prodej ukáže, které oddělení hovor přijímá. Pokud chcete zobrazit jen volajícího, nechte pole prázdné.",
+                "ringtone_id": "Vyzvánění přiřazené volajícímu má přednost."
+              }
             }
           }
         }
@@ -1631,6 +1647,40 @@
       "abort": {
         "reconfigure_successful": "Telefonní asistent byl aktualizován"
       }
+    },
+    "ringtone": {
+      "entry_type": "Vyzvánění",
+      "initiate_flow": {
+        "user": "Přidat vyzvánění",
+        "reconfigure": "Upravit vyzvánění"
+      },
+      "title": "Vyzvánění",
+      "step": {
+        "user": {
+          "title": "Vyzvánění",
+          "description": "Vyberte zvuk pro prohlížeče, identifikátor vyzvánění pro telefony SIP nebo obojí. Toto vyzvánění můžete přiřadit kontaktům, skupinám, frontám a linkám SIP.",
+          "data": {
+            "name": "Název",
+            "media": "Zvuk v prohlížeči",
+            "alert_info": "Identifikátor vyzvánění SIP",
+            "clear_media": "Odebrat uložený zvukový soubor z tohoto vyzvánění"
+          },
+          "data_description": {
+            "media": "Vyberte zvukový soubor z místních médií v Home Assistant.",
+            "alert_info": "Zadejte hodnotu Alert-Info přiřazenou tomuto zvuku v telefonu SIP. Pokud má zvuk hrát pouze v prohlížečích, nechte pole prázdné."
+          }
+        }
+      },
+      "error": {
+        "duplicate_ringtone": "Vyzvánění s tímto názvem již existuje. Vyberte jiný název.",
+        "invalid_ringtone_name": "Zadejte název o délce 1 až 64 znaků.",
+        "invalid_ringtone_media": "Vyberte místní zvukový soubor v Home Assistant.",
+        "empty_ringtone": "Vyberte zvukový soubor nebo zadejte identifikátor vyzvánění SIP.",
+        "invalid_alert_info": "Použijte až 32 písmen (A-Z), číslic, spojovníků nebo podtržítek. Začněte písmenem nebo číslicí. Příkazy automatického příjmu hovorů a hlášení nejsou povoleny."
+      },
+      "abort": {
+        "reconfigure_successful": "Vyzvánění bylo aktualizováno"
+      }
     }
   },
   "selector": {
@@ -1995,6 +2045,12 @@
         "transfer": "Přepojit hovor",
         "resume": "Zrušit přepojení a pokračovat",
         "hangup": "Ukončit hovor"
+      }
+    },
+    "caller_label_position": {
+      "options": {
+        "before": "Před jménem volajícího",
+        "after": "Za jménem volajícího"
       }
     }
   },
