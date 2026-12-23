@@ -319,3 +319,57 @@ async def test_user_can_request_a_new_lease_without_retiring_their_other_phone(d
     assert {c.source_host for c in lab.registrar.registered_contacts("first")} == {"192.168.10.50", NEXT}
     assert lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
     assert lab.manager.dialog_presentation("first", (NEXT, 5062), "UDP") == {"explicit_idle"}
+
+
+async def test_mac_download_current_lan_phone_only(desk):
+    from custom_components.voip_stack.ha.device.physical_phone_http import PhoneFileView
+    lab = desk
+    view = PhoneFileView()
+    def request(host, **headers):
+        return SimpleNamespace(app={KEY_HASS: lab.hass}, headers=headers,
+            transport=SimpleNamespace(get_extra_info=lambda key: (host, 8000)))
+    urls = await lab.manager.async_setup_urls(lab.data)
+    assert urls["provisioning_url"] == "https://phones.example.org/api/voip/" + MAC + ".cfg"
+    for host, name in ((NEXT, MAC + ".cfg"), (HOST, "000000000000.cfg"), (HOST, "other.cfg")):
+        assert (await view.get(request(host), name)).status == 404
+    assert (await view.get(request(HOST, Forwarded="for=example"), MAC + ".cfg")).status == 404
+    result = await view.get(request(HOST), MAC.upper() + ".cfg")
+    assert result.status == 200 and result.headers["Cache-Control"] == "no-store"
+    assert lab.state["downloaded_revision"] == lab.state["desired_revision"]
+    lab.leases.clear()
+    assert (await view.get(request(HOST), MAC + ".cfg")).status == 404
+
+
+async def test_internet_profile_moves_between_networks_without_lan_bypass(desk):
+    from custom_components.voip_stack.ha.device.physical_phone_http import PhoneFileView
+
+    lab = desk
+    lab.hass.config.external_url = "https://phones.example.org"
+    lab.hass.config.internal_url = "https://inside.example.org"
+    await edit(lab, provisioning_address="internet")
+    token = lab.data["provisioning_token"]
+    path = token + "/" + MAC + ".cfg"
+    view = PhoneFileView()
+
+    def request(host, secure=True, **headers):
+        return SimpleNamespace(app={KEY_HASS: lab.hass}, headers=headers, secure=secure,
+            transport=SimpleNamespace(get_extra_info=lambda key: (host, 8000)))
+
+    url = (await lab.manager.async_setup_urls(lab.data))["provisioning_url"]
+    assert url == "https://phones.example.org/api/voip/" + path
+    assert len(url.encode()) < 127 and len(token) == 43
+    for host in (HOST, "203.0.113.11"):
+        assert (await view.get(request(host), MAC + ".cfg")).status == 404
+        assert (await view.get(request(host, False), path)).status == 404
+        assert (await view.get(request(host), "x" + path[1:] if token[0] != "x" else "y" + path[1:])).status == 404
+        assert (await view.get(request(host), token + "/000000000000.cfg")).status == 404
+    lab.leases.clear()
+    response = await view.get(request("203.0.113.11", **{"X-Forwarded-For": "203.0.113.20"}), path)
+    assert response.status == 200 and response.headers["Cache-Control"] == "no-store"
+    assert not lab.state.get("device_download_host") and not lab.state.get("sync_binding")
+    assert (await view.get(request(HOST), path)).body == response.body
+    await edit(lab, provisioning_address="local")
+    assert (await view.get(request(HOST), path)).status == 404
+    assert (await view.get(request(HOST), MAC + ".cfg")).status == 404
+    lab.leases.append(SimpleNamespace(ip=HOST, macaddress=MAC, hostname=MAC))
+    assert (await view.get(request(HOST), MAC + ".cfg")).status == 200

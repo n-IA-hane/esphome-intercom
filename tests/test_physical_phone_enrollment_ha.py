@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 from xml.etree import ElementTree
 
 import pytest
-from aiohttp import ClientSession
+from aiohttp import ClientSession, TCPConnector
 from ifaddr import get_adapters as get_host_adapters
 from homeassistant.components import network
 from homeassistant.config_entries import ConfigEntryStore
@@ -87,10 +87,13 @@ async def test_admin_retry_survives_reload_and_first_valid_http_download_closes_
         notice = await asyncio.wait_for(peer.notifies.get(), 3)
         url = notice.body.decode()
         assert url.startswith(origin + "/api/voip/") and url.endswith("/" + MAC + ".xml")
-        async with ClientSession() as client:
+        async with ClientSession(connector=TCPConnector(local_addr=(source, 0))) as client:
             async with client.get(url) as response:
                 assert response.status == 200
                 assert ElementTree.fromstring(await response.read()).findtext("phone-settings/setting_server") == url
+            async with client.get(url.removesuffix(".xml") + ".cfg") as alias:
+                assert alias.status == 200 and alias.content_type == "application/xml"
+                assert ElementTree.fromstring(await alias.read()).findtext("phone-settings/setting_server") == url
         assert record.data["pnp_enrollment"] == {} and await persisted_enrollment() == {}
         await announce("already-downloaded")
         await assert_no_notify(peer)

@@ -22,20 +22,31 @@ class PhoneProvisioningPanel extends HTMLElement {
         <h1></h1>
         <label><span></span><input type="text" readonly dir="ltr" autocomplete="off"></label>
         <button type="button" disabled></button>
+        <button type="button" hidden disabled></button>
         <label hidden><span></span><input type="text" readonly dir="ltr" autocomplete="off"></label>
         <p role="status"></p>
       </main>`;
     this.input = this.shadowRoot.querySelector("input");
     this.dhcpLabel = this.shadowRoot.querySelector("label[hidden]");
     this.dhcpInput = this.dhcpLabel.querySelector("input");
-    this.copy = this.shadowRoot.querySelector("button");
+    [this.copy, this.rotate] = this.shadowRoot.querySelectorAll("button");
+    this.rotate.onclick = () => {
+      if (this.rotate.disabled || this.rotate.hidden) return;
+      if (window.confirm(this.translate("Regenerate the token? The old URL will stop working immediately."))) {
+        this.refresh(true);
+      }
+    };
     this.message = this.shadowRoot.querySelector('[role="status"]');
     this.copy.onclick = async () => {
-      if (!this.input.value) return;
+      const url = this.input.value;
+      const request = this.request;
+      if (!url) return;
       try {
-        await navigator.clipboard.writeText(this.input.value);
+        await navigator.clipboard.writeText(url);
+        if (request !== this.request) return;
         this.message.textContent = this.translate("URL copied");
       } catch {
+        if (request !== this.request) return;
         this.input.focus();
         this.input.select();
         this.message.textContent = this.translate("Copy the selected address.");
@@ -60,12 +71,11 @@ class PhoneProvisioningPanel extends HTMLElement {
   disconnectedCallback() {
     this.connection = undefined;
     this.phone = "";
-    this.input.value = "";
-    this.dhcpInput.value = "";
-    this.copy.disabled = true;
+    this.request = undefined;
+    this.clearUrls();
   }
 
-  async refresh() {
+  async refresh(rotate = false) {
     if (!this.isConnected || !this._hass || !this._route) return;
     let id;
     try { id = decodeURIComponent(this._route.path.replace(/^\//, "")); }
@@ -75,32 +85,54 @@ class PhoneProvisioningPanel extends HTMLElement {
     this.shadowRoot.querySelector("label span").textContent = this.translate("Provisioning URL");
     this.copy.textContent = this.translate("Copy provisioning URL");
     this.dhcpLabel.querySelector("span").textContent = this.translate("DHCP provisioning URL");
-    if (id === this.phone && connection === this.connection) return;
+    this.rotate.textContent = this.translate("Regenerate token");
+    if (!rotate && id === this.phone && connection === this.connection) return;
     this.phone = id;
     this.connection = connection;
-    this.input.value = "";
-    this.dhcpInput.value = "";
-    this.dhcpLabel.hidden = true;
-    this.copy.disabled = true;
-    this.message.textContent = "";
+    const request = this.request = {};
+    this.clearUrls();
     if (!id) return;
+    let rotationMessage = "";
+    if (rotate) {
+      try {
+        await this._hass.callWS({
+          type: "call_service", domain: "voip_stack", service: "rotate_phone_provisioning_token",
+          service_data: { phone_id: id }, return_response: true,
+        });
+        rotationMessage = this.translate("Token regenerated. Update the URL on the phone.");
+      } catch {
+        rotationMessage = this.translate("Token regeneration could not be confirmed.");
+      }
+      if (request !== this.request) return;
+    }
     try {
       const { response } = await this._hass.callWS({
         type: "call_service", domain: "voip_stack", service: "get_phone_provisioning_state",
         service_data: { phone_id: id, include_url: true }, return_response: true,
       });
-      if (connection !== this.connection || id !== this.phone) return;
+      if (request !== this.request) return;
       this.input.value = response.provisioning_url;
       if (response.dhcp_provisioning_url) {
         this.dhcpInput.value = response.dhcp_provisioning_url;
         this.dhcpLabel.hidden = false;
       }
       this.copy.disabled = !this.input.value;
+      this.rotate.hidden = this.rotate.disabled = !response.token_protected;
+      this.message.textContent = rotationMessage;
     } catch {
-      if (connection === this.connection && id === this.phone) {
-        this.message.textContent = this.translate("Provisioning URL unavailable");
+      if (request === this.request) {
+        this.message.textContent = [rotationMessage, this.translate("Provisioning URL unavailable")].filter(Boolean).join(" ");
       }
     }
+  }
+
+  clearUrls() {
+    this.input.value = "";
+    this.dhcpInput.value = "";
+    this.dhcpLabel.hidden = true;
+    this.copy.disabled = true;
+    this.rotate.hidden = this.rotate.disabled = true;
+    this.message.textContent = "";
   }
 }
 

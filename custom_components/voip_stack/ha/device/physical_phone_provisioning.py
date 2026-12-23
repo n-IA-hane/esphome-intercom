@@ -45,10 +45,16 @@ _LEGACY_SNOM_SETTINGS = frozenset({
 })
 
 
+def _phone_root(hass, entry, phone):
+    return provisioning_base_url(hass, entry, address=phone.get("provisioning_address", "")) + PHONE_PROVISIONING_PATH
+
+
 def phone_provisioning_url(hass, entry, phone):
-    """The credential-scoped directory used by directory-based provisioning."""
-    return (provisioning_base_url(hass, entry) + PHONE_PROVISIONING_PATH
-            + phone["phone_id"] + "/" + phone["provisioning_token"] + "/")
+    """Keep the same Internet URL when a handset returns to the office LAN."""
+    root = _phone_root(hass, entry, phone)
+    if phone.get("provisioning_address") == "internet":
+        return root + phone["provisioning_token"] + "/"
+    return root
 
 
 def _legacy_grandstream_xml(profile):
@@ -83,6 +89,11 @@ def _delivery_url(hass, entry, phone, profile, method):
         target = "{mac}.xml"
     else:
         target = None
+    # Built-in directory profiles append the MAC themselves, including
+    # Fanvil AutoP. Supplemental profiles can supply a manual MAC file.
+    if (target is None and method == "manual" and phone.get("catalog_origin")
+            and any(o["path"] == "{mac}.cfg" for o in outputs)):
+        target = "{mac}.cfg"
     if target is None:
         return directory
     if (not isinstance(target, str) or not target
@@ -821,6 +832,10 @@ class PhysicalPhoneProvisioner:
                 "name_attributes": "cn", "number_attributes": "telephonenumber mobile"}
         provisioning = {"url": _delivery_url(self.hass, self.entry, phone, profile, "manual")
                         if "provision" in caps.get("functions", ()) else ""}
+        if provisioning["url"] and phone.get("catalog_origin"):
+            # Extension services retain the original per-device URL.
+            provisioning["service_url"] = (_phone_root(self.hass, self.entry, phone)
+                + phone["phone_id"] + "/" + phone["provisioning_token"] + "/")
         if standby:
             if not host or (phone.get("host") and not self.sync.unique(phone, phone["host"])):
                 raise ValueError("phone_apply_target_unverified")
@@ -940,7 +955,7 @@ class PhysicalPhoneProvisioner:
                     state["managed_slots"] = previous_footprint
                 await self._persist_footprint(identity)
 
-    async def async_file(self, identity, token, filename, *, peer_host=""):
+    async def async_file(self, identity, token, filename, *, peer_host="", local_file=False, secure=False):
         if not self.owned():
             return None
         phone = physical_phone_records(self.entry).get(identity)
@@ -955,17 +970,23 @@ class PhysicalPhoneProvisioner:
         from .physical_phone_enrollment import async_same_phone_lan
         from ..configuration.phone_enrollment import phone_dhcp_host
 
-        device_download = False
-        managed = sync_capability(phone, prepared.profile)
-        if managed and not self.sync.authorized_host(phone, peer_host):
+        internet = phone.get("provisioning_address") == "internet"
+        if internet and (local_file or not secure):
             return None
-        if peer_host and (managed or peer_host == phone_dhcp_host(self.hass, phone)):
+        managed = sync_capability(phone, prepared.profile)
+        # A bearer token authorizes file delivery only. It cannot grant a
+        # handset binding, consume PnP enrollment or prove a SIP registration.
+        require_lan = local_file or (managed and not internet)
+        confirmed = bool(peer_host and self.sync.authorized_host(phone, peer_host))
+        if require_lan and not confirmed:
+            return None
+        device_download = False
+        if confirmed or (peer_host and not managed and peer_host == phone_dhcp_host(self.hass, phone)):
             try:
                 device_download = await async_same_phone_lan(self.hass, peer_host, peer_host)
             except (HomeAssistantError, OSError, ValueError):
-                # Attribution is optional only for non-managed devices.
                 pass
-        if managed and not device_download:
+        if require_lan and not device_download:
             return None
         try:
             current, _context = await self._capture(phone, prepared.profile,
@@ -982,13 +1003,15 @@ class PhysicalPhoneProvisioner:
         if data is None:
             return None
         state = self.states.setdefault(identity, {})
-        if managed:
+        if local_file and not self.sync.authorized_host(phone, peer_host):
+            return None
+        if managed and device_download:
             # Recheck DHCP and inventory after all awaits, before consuming
             # the one-time PnP grant or publishing a downloaded revision.
             if not self.sync.downloaded(phone, state, peer_host):
                 return None
             self.sync.reconcile(phone, prepared.profile)
-        if phone.get("pnp_enrollment"):
+        if phone.get("pnp_enrollment") and (not internet or device_download):
             from ..configuration.physical_phone import physical_phone_id, physical_phone_subentries
 
             record = next(item for item in physical_phone_subentries(self.entry) if physical_phone_id(item) == identity)

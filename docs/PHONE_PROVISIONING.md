@@ -72,11 +72,6 @@ configured **Host** IP or, for the managed profiles described below, a verified
 DHCP address. These flags leave the PBX call state, queue membership,
 pause keys and other clients unchanged.
 
-Configure an HTTPS origin reachable by the phones. A local network deployment
-may explicitly allow HTTP for older models. Its private provisioning URL contains
-a dedicated device credential. It does not contain a Home Assistant access token.
-Keep the URL private and rotate its credential if it is disclosed.
-
 ## Physical phone, line and extension
 
 Choose **Add physical phone**, or **Configure** on its native HA discovery card.
@@ -325,11 +320,46 @@ Switch-to-switch uplinks need their normal Spanning Tree behavior.
 
 ### DHCP and manual provisioning
 
-**Upgrading an existing phone?** Copy the new URL once. All models now use
-`/api/voip/` and the old `/api/voip_stack/phone_provisioning/` path is retired.
-Replace any URL saved on the handset or in its DHCP settings. A phone that
-still has the previous URL cannot download updates. Keep the entire private
-address, including any filename shown by Home Assistant.
+Open **Phone settings and model** for the physical phone. Under **Home
+Assistant URL**, choose the address the handset can reach. VoIP Stack uses
+Home Assistant's native `get_url` helper to select the internal or external
+address for that phone. Leaving the choice unset preserves the previous
+shared provisioning address or automatic selection.
+
+The examples below use a profile that requests a MAC address followed by
+`.cfg`. Your model may request an XML file, a different filename or a
+directory. Copy the address shown for each delivery method, including any
+filename or trailing slash. For example, the Fanvil X3U Pro appends
+its own MAC filename. Leave the final slash on the server URL.
+
+* **Use local address** gives the phone a path such as `/api/voip/<mac>.cfg`
+  without a token. The handset must connect directly to Home Assistant on
+  the same LAN. The source IP must match the phone's configured **Host** or,
+  if left blank, a unique DHCP match for its MAC address. A proxy or a
+  browser on another computer cannot perform this check for the handset.
+  Use HTTPS when possible. Older phones need **Allow HTTP on a trusted local
+  network** to use an internal HTTP address.
+* **Use internet address** gives the phone a private HTTPS link such as
+  `https://pbx.example.org/api/voip/<token>/<mac>.cfg`. Only this choice
+  enables the short link with the phone's existing 43-character token and
+  no phone ID. The token grants access to configuration files and must
+  remain private. It is separate from Home Assistant access tokens.
+
+The same Internet link works on the LAN and over the Internet if the phone
+can resolve the hostname, reach the port, validate the certificate and
+request the complete path on both networks. On the LAN, use split DNS to
+point the same name at an internal server or hairpin NAT to reach the
+public address through the router. If a reverse proxy terminates TLS,
+preserve the full path and forward the original HTTPS scheme. Configure
+Home Assistant's `use_x_forwarded_for` and `trusted_proxies` for the actual
+proxy so Home Assistant sees a secure request. Exclude provisioning URLs
+from access logs and disable caching of configuration files.
+
+If a private link leaks, select **Regenerate token** in the provisioning
+admin panel and replace the saved URL on the handset or DHCP server.
+Previously issued `/api/voip/<phone_id>/<token>/` links remain supported
+with a valid token and the phone's delivery restrictions. Replace any
+retired `/api/voip_stack/phone_provisioning/` address with the current URL.
 
 If multicast does not reach HA, use the handset's supported provisioning
 option on the existing DHCP server. Limit a device-specific URL to the
@@ -353,7 +383,7 @@ outputs, never templates, original sources or bundle archives.
 
 `voip_stack.refresh_phone_profiles` refreshes the index. It does not move the
 revision pinned to existing phones. `voip_stack.rotate_phone_provisioning_token`
-invalidates an old private URL; obtain and configure its replacement afterward.
+invalidates every link that uses the old token. Copy the new link afterward.
 
 ### Shared desks with standby registration
 
@@ -364,8 +394,9 @@ It has no extension, call privileges, directory access or voicemail.
 
 Leave **Host** empty if Home Assistant can see one unique DHCP match for the
 phone's MAC and IPv4 address. If you enter a LAN IP, that address takes
-precedence. The phone must download its own configuration directly on the
-local network, without a proxy. The next authenticated SIP registration must
+precedence. To verify the handset for standby registration, it must download
+its own configuration directly on the LAN without a proxy. A remote download
+with a token alone cannot establish that identity. The next authenticated SIP registration must
 match the expected line, address, model and MAC. After an address change, the
 phone must download again and register from the new address.
 

@@ -1378,3 +1378,55 @@ async def test_single_position_queue_choice_is_scoped_to_queue_devices(physical_
     assert phone["keys"][0]["target"] == manager.roster_entries()[0].metadata["endpoint_id"]
     keys = resolve_phone_keys(state.lab.runtime, phone, state.catalog.profiles["fanvil/h2u-v2"][0])
     assert keys[0]["dial_target"] == "700" and keys[0]["subscription_target"] == ""
+
+
+async def test_phone_address_choice_follows_ha_network(physical_flow):
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import phone_provisioning_url
+
+    state = physical_flow
+    hass, entry = state.lab.hass, state.lab.entry
+    hass.config.external_url = "https://outside.example.org"
+    hass.config.internal_url = "https://inside.example.org:8123"
+    form = await start(state)
+    fields = {k.schema: v for k, v in form["data_schema"].schema.items()}
+    select = fields["provisioning_address"].serialize()["selector"]["select"]
+    assert select["options"] == ["local", "internet"]
+    result = await submit(state, form, identity(provisioning_address="internet"))
+    assert result["reason"] == "phone_configured"
+    saved = physical_phone_data(physical_record(state))
+    assert saved["provisioning_address"] == "internet"
+    assert phone_provisioning_url(hass, entry, saved) == "https://outside.example.org/api/voip/" + saved["provisioning_token"] + "/"
+    hass.config.external_url = "https://updated.example.org"
+    assert phone_provisioning_url(hass, entry, saved) == "https://updated.example.org/api/voip/" + saved["provisioning_token"] + "/"
+    form = await reconfigure(state, "user")
+    hass.config.external_url = None
+    rejected = await submit(state, form, identity(provisioning_address="internet"))
+    assert rejected["errors"]["base"] == "invalid_phone_address"
+    result = await submit(state, rejected, identity(provisioning_address="local"))
+    assert result["reason"] == "reconfigure_successful"
+    saved = physical_phone_data(physical_record(state))
+    assert phone_provisioning_url(hass, entry, saved) == "https://inside.example.org:8123/api/voip/"
+
+
+async def test_phone_address_local_auto_uses_ha_api(physical_flow):
+    from types import SimpleNamespace
+    from custom_components.voip_stack.ha.configuration.physical_phone import provisioning_base_url
+
+    state = physical_flow
+    hass, entry = state.lab.hass, state.lab.entry
+    hass.config.api = SimpleNamespace(local_ip="192.168.10.11", use_ssl=False, port=8123)
+    hass.config.internal_url = None
+    hass.config.external_url = "https://outside.example.org"
+    cfg = {"base_url": "https://old.example.org", "allow_insecure_http": True}
+    assert provisioning_base_url(hass, entry, config=cfg, address="local") == "http://192.168.10.11:8123"
+    assert provisioning_base_url(hass, entry, config=cfg, address="internet") == "https://outside.example.org"
+    assert provisioning_base_url(hass, entry, config=cfg) == "https://old.example.org"
+
+
+async def test_internet_address_always_requires_tls(physical_flow):
+    from custom_components.voip_stack.ha.configuration.physical_phone import provisioning_base_url
+
+    lab = physical_flow.lab
+    lab.hass.config.external_url = "http://phones.example.org"
+    with pytest.raises(ValueError):
+        provisioning_base_url(lab.hass, lab.entry, config={"allow_insecure_http": True}, address="internet")

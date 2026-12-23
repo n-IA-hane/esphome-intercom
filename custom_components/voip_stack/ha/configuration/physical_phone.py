@@ -161,6 +161,9 @@ def reorder_physical_keys(keys, order):
 def normalize_physical_phone(data, *, previous=None):
     """Validate a configuration draft without adopting endpoint device IDs."""
     old = previous or {}
+    address = data.get("provisioning_address", old.get("provisioning_address", ""))
+    if address not in ("", "local", "internet"):
+        raise ValueError("invalid_phone_address")
     mac = re.sub(r"[:-]", "", str(data.get("mac") or old.get("mac") or "")).lower()
     if not re.fullmatch(r"[0-9a-f]{12}", mac):
         raise ValueError("invalid_phone_mac")
@@ -208,6 +211,7 @@ def normalize_physical_phone(data, *, previous=None):
         raise ValueError("invalid_phone_admin_credentials")
     return {
         "schema_version": 1,
+        **({"provisioning_address": address} if address else {}),
         "phone_id": str(old.get("phone_id") or data.get("phone_id") or physical_phone_id(draft_physical_subentry())),
         "mac": mac, "name": name, "profile_id": profile,
         "host": str(data.get("host", old.get("host", "")) or ""),
@@ -416,16 +420,22 @@ def apply_account_bindings(hass, entry, prepared):
         hass.config_entries.async_update_subentry(entry, subentry, data=data, title=data["name"])
 
 
-def provisioning_base_url(hass, entry, *, config=None):
+def provisioning_base_url(hass, entry, *, config=None, address=""):
     """Resolve the same validated URL for saved and provisional configuration."""
     if config is None:
         config = entry.data.get(CONF_PHONE_PROVISIONING, {})
-    value = str(config.get("base_url") or "").strip().rstrip("/")
+    if address not in ("", "local", "internet"):
+        raise ValueError("invalid_phone_address")
+    value = "" if address else str(config.get("base_url") or "").strip().rstrip("/")
     if not value:
         from homeassistant.helpers.network import NoURLAvailableError, get_url
         try:
-            value = get_url(hass, allow_cloud=False,
-                require_ssl=not config.get("allow_insecure_http", False)).rstrip("/")
+            if address:
+                value = get_url(hass, allow_cloud=False, allow_internal=address == "local",
+                                allow_external=address == "internet", allow_ip=True).rstrip("/")
+            else:
+                value = get_url(hass, allow_cloud=False,
+                    require_ssl=not config.get("allow_insecure_http", False)).rstrip("/")
         except NoURLAvailableError:
             raise ValueError("phone_provisioning_url_unavailable") from None
     try:
@@ -434,7 +444,7 @@ def provisioning_base_url(hass, entry, *, config=None):
                  and parsed.username is None and parsed.password is None
                  and not parsed.query and not parsed.fragment
                  and (parsed.port is None or 1 <= parsed.port <= 65535)
-                 and (parsed.scheme == "https" or config.get("allow_insecure_http", False)))
+                 and (parsed.scheme == "https" or (address != "internet" and config.get("allow_insecure_http", False))))
     except ValueError:
         valid = False
     if not valid:

@@ -253,9 +253,14 @@ async def test_real_pnp_wire_follows_feature_toggle_without_reloading_sip_transp
         assert sip.parse_sip_uri(sip.name_addr_uri(notify.header("From"))) == sip.parse_sip_uri(
             sip.name_addr_uri(accepted.header("To")))
         assert sip.extract_tag(notify.header("From")) == sip.extract_tag(accepted.header("To"))
-        assert candidate.token.encode() in notify.body and candidate.phone_id.encode() in notify.body
+        assert candidate.token.encode() not in notify.body and candidate.phone_id.encode() not in notify.body
         suffix = {"snom": mac + ".xml", "Grandstream": "cfg" + mac + ".xml", "Fanvil": ""}[vendor].encode()
-        assert notify.body.endswith(candidate.token.encode() + b"/" + suffix)
+        assert notify.body.endswith(b"/api/voip/" + suffix)
+        # HTTP client uses a loopback address in this fixture. The real LAN check
+        # and lease correlation are covered by the separate enrollment test.
+        monkeypatch.setattr(manager.sync, "authorized_host", lambda phone, host: host == "127.0.0.1")
+        monkeypatch.setattr("custom_components.voip_stack.ha.device.physical_phone_enrollment.async_same_phone_lan",
+                            AsyncMock(return_value=True))
         fetch = notify.body.decode() if suffix else notify.body.decode() + mac + ".cfg"
         async with ClientSession() as client, client.get(fetch) as response:
             assert response.status == 200 and response.content_type == "application/xml"
@@ -325,7 +330,8 @@ async def test_snom_wire_adoption_keeps_source_token_and_native_identity_binding
         transport.sendto(pnp_request(peer, "managed", "snom"), target)
         assert (await peer.response("managed", method="SUBSCRIBE")).status_code == 200
         notify = await asyncio.wait_for(peer.notifies.get(), 3)
-        assert candidate.token.encode() in notify.body
+        assert candidate.token.encode() not in notify.body
+        assert notify.body.endswith(b"/api/voip/" + candidate.mac.encode() + b".xml")
         manager.schedule.reset_mock()
         other_transport.sendto(pnp_request(other, "managed-other-source", "snom"), target)
         assert (await other.response("managed-other-source", method="SUBSCRIBE")).status_code == 200

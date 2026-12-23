@@ -301,7 +301,7 @@ def _duplicate_finder(rows: Iterable[_Row], accounts: Mapping[str, Mapping[str, 
         me = (contact.source_id, contact.id)
         # A filter can show a SIP account separately from its own contact.
         # Skip only that link so other address books can still report a match.
-        owner = accounts.get(row.subentry_id, {}).get("contact_id") if row.kind == "sip_account" else None
+        owner = accounts.get(row.subentry_id, {}).get("contact_id")
         name = contact.display_name().casefold()
         pools = [by_name.get(name, ())] if name else []
         pools.extend(by_number.get(key, ()) for key in sorted(number_keys(contact)))

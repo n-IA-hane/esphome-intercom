@@ -59,7 +59,7 @@ async def test_manual_snom_url_fetches_declared_xml_and_embeds_same_next_boot_ur
         response = await lab.hass.services.async_call("voip_stack", "get_phone_provisioning_state",
             {"phone_id": data["phone_id"], "include_url": True}, blocking=True, return_response=True)
         url = response["provisioning_url"]
-        prefix = "/api/voip/" + data["phone_id"] + "/" + data["provisioning_token"] + "/"
+        prefix = "/api/voip/"
         assert urlsplit(url).path == prefix + filename.replace("{mac}", data["mac"])
         relative = urlsplit(url).path.removeprefix(prefix)
         request = SimpleNamespace(app={KEY_HASS: lab.hass})
@@ -95,7 +95,7 @@ async def test_fanvil_keeps_directory_url_without_fetching_catalog(phone_lab):
         call = SimpleNamespace(hass=lab.hass, data={"phone_id": data["phone_id"], "include_url": True}, context=None)
         response = await async_provisioning_state(call)
         assert response["provisioning_url"] == phone_provisioning_url(lab.hass, lab.entry, data)
-        assert urlsplit(response["provisioning_url"]).path.endswith("/" + data["provisioning_token"] + "/")
+        assert urlsplit(response["provisioning_url"]).path.endswith("/api/voip/")
         manager.catalog.async_profile.assert_not_awaited()
     finally:
         await manager.async_close()
@@ -258,22 +258,41 @@ async def test_short_path_is_shared_and_checks_full_encoded_filename_at_byte_lim
     lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
         "phone_provisioning": {"enabled": True, "base_url": base}})
     data = phone()
-    root = base + "/api/voip/" + data["phone_id"] + "/" + data["provisioning_token"] + "/"
-    assert len(root.encode()) == 107
+    root = base + "/api/voip/"
+    assert data["provisioning_token"] not in root
     path = "cfg-{mac}.xml"
     profile, _ = snom_profile(path)
     caps = profile["capabilities"]
-    caps["max_provisioning_url_bytes"] = 127
+    limit_bytes = len(root.encode()) + 20
+    caps["max_provisioning_url_bytes"] = limit_bytes
     caps["delivery"] = {"manual": path, "pnp": path}
     for method in ("manual", "pnp"):
         url = _delivery_url(lab.hass, lab.entry, data, profile, method)
         assert url == root + "cfg-" + data["mac"] + ".xml"
-        assert len(url.encode()) == 127
+        assert len(url.encode()) == limit_bytes
     assert _delivery_url(lab.hass, lab.entry, data, profile, "dhcp") == root
-    for limit in (126, 106):
+    for limit in (limit_bytes - 1, len(root.encode()) - 1):
         caps["max_provisioning_url_bytes"] = limit
         with pytest.raises(ValueError, match="phone_provisioning_url_too_long"):
             _delivery_url(lab.hass, lab.entry, data, profile, "manual")
     caps["max_provisioning_url_bytes"] = True
     with pytest.raises(ValueError, match="phone_profile_not_ready"):
         _delivery_url(lab.hass, lab.entry, data, profile, "dhcp")
+
+
+async def test_internet_profile_measures_the_encoded_mac_url_and_keeps_the_full_token(phone_lab):
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import _delivery_url
+
+    lab = phone_lab
+    lab.hass.config.external_url = "https://phones.example.org"
+    data = phone(provisioning_address="internet")
+    profile, _ = snom_profile("config/{mac}.xml")
+    profile["capabilities"]["max_provisioning_url_bytes"] = 127
+    url = _delivery_url(lab.hass, lab.entry, data, profile, "manual")
+    assert url == f"https://phones.example.org/api/voip/{data['provisioning_token']}/config/{data['mac']}.xml"
+    padding = "a" * (127 - len(url.encode()))
+    lab.hass.config.external_url = "https://" + padding + "phones.example.org"
+    assert len(_delivery_url(lab.hass, lab.entry, data, profile, "manual").encode()) == 127
+    lab.hass.config.external_url = "https://x" + padding + "phones.example.org"
+    with pytest.raises(ValueError, match="phone_provisioning_url_too_long"):
+        _delivery_url(lab.hass, lab.entry, data, profile, "manual")
