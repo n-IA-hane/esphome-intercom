@@ -23,6 +23,8 @@ from homeassistant.helpers.selector import (
 
 from .const import DOMAIN
 from .device_selection import selection_device_picker, selection_device_refs
+from .destination_visibility import viewer_id
+from .physical_phone_quick import account_layout, available_actions, following, preview_keys
 from .group_config import group_records
 from .phone_config import _add_phone_subentry, endpoint_from_data, validate_sip_account_namespace
 from .account_records import phone_subentries, phone_subentry_data
@@ -65,7 +67,7 @@ class _PhysicalKeyRowsSelector(ObjectSelector):
         self.line_options = line_options
 
     def serialize(self):
-        serialized = deepcopy(super().serialize())
+        serialized = super().serialize()
         fields = serialized["selector"]["object"]["fields"]
         del fields[_KEY_ORIGIN]
         if not fields["slot"].get("required"):
@@ -78,12 +80,16 @@ class _PhysicalKeyRowsSelector(ObjectSelector):
         return serialized
 
 
-def _ordered_keys(rows, anchors, caps):
+def _ordered_keys(rows, anchors, caps, reserved=()):
     """Map the submitted order onto existing positions and any compatible new ones."""
     explicit = [int(key["slot"]) for key in (*rows, *anchors) if "slot" in key]
     occupied = set(explicit)
     if len(occupied) != len(explicit):
         raise ValueError("invalid_phone_key")
+    if occupied.intersection(map(int, reserved)):
+        raise ValueError("phone_quick_reserved")
+    if not rows:
+        return anchors
     if len(explicit) == len(rows) + len(anchors):
         moved = reorder_physical_keys(rows, [row["slot"] for row in rows])
         return canonical_physical_keys([*moved, *anchors])
@@ -95,7 +101,7 @@ def _ordered_keys(rows, anchors, caps):
     placements = {0: (0, ())}
     for slot in sorted(caps.get("key_slots", ()), key=lambda item: int(item["slot"])):
         number = int(slot["slot"])
-        if number in fixed:
+        if number in fixed or str(number) in reserved:
             continue
         following = {} if number in required else placements.copy()
         functions = slot.get("functions", caps.get("functions", ()))
@@ -153,6 +159,8 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         self._functions = {}
         self._selector_labels = {}
         self._rendered_key_slots = set()
+        self._quick_lines = {}
+        self._preview = None
 
     def _previous(self):
         return physical_phone_data(self._current) if self._current is not None else self._seed
@@ -454,6 +462,8 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         return code if re.fullmatch(r"(?:phone_|invalid_phone_)[a-z_]+", code) else "invalid_phone_configuration"
 
     def _canonical_bindings(self, user_input):
+        selection = self._draft.get("quick_keys") or {}
+        converted = set(selection.get("slots", ())) if not following(self._draft) else set()
         if "line" in user_input or "key" in user_input:
             line, key = user_input.get("line", {}), dict(user_input.get("key", {}))
             if queue := key.pop("queue_device", None):
@@ -466,6 +476,9 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 "lines": [{**line, "slot": "1"}] if line.get("account_device") or line.get("endpoint_id") else [],
                 "keys": [{**key, "slot": slot, "line": "1"}] if key.get("function") else [],
             }
+            if slot in converted and user_input["keys"]:
+                user_input["keys"][0][_KEY_ORIGIN] = slot
+                self._rendered_key_slots = {slot}
         raw_lines, raw_keys = user_input.get("lines", []), user_input.get("keys", [])
         if (not isinstance(raw_lines, list) or not isinstance(raw_keys, list)
                 or any(not isinstance(row, dict) for row in [*raw_lines, *raw_keys])):
@@ -491,6 +504,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             raise ValueError("phone_line_unsupported")
         if not lines and managed_keys_lose_owner(self._previous(), self._profile, lines):
             return lines, []
+        named = self._named_positions()
         for raw in raw_keys:
             key = {name: raw[name] for name in ("function", "target", "label") if name in raw}
             origin = raw.get(_KEY_ORIGIN)
@@ -519,7 +533,9 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 key["target"] = self._other_targets.get(other, other)
             if key["function"] in {"queue_login", "queue_pause"} and "target" in key:
                 key["target"] = self._queue_control_refs.get(key["target"], key["target"])
-            if self._named_positions():
+            if origin in converted and key["line"] == selection["line"] and key["function"] in {"blf", "speed_dial"}:
+                key["_converted"] = True
+            if named:
                 if slot is None:
                     raise ValueError("invalid_phone_key")
                 anchored.append(key)
@@ -527,7 +543,8 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 ordered.append(key)
             else:
                 anchored.append(key)
-        return lines, _ordered_keys(ordered, anchored, self._profile["capabilities"])
+        reserved = selection["slots"] if following(self._draft) else ()
+        return lines, _ordered_keys(ordered, anchored, self._profile["capabilities"], reserved)
 
     def _named_positions(self):
         """Only integrations declaring named physical keys require an explicit choice."""
@@ -537,12 +554,13 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
     def _validation_runtime(self):
         return physical_validation_runtime(self.hass, self._get_entry(), self._accounts)
 
-    def _validate_phone(self):
+    def _validate_phone(self, draft=None):
+        draft = self._draft if draft is None else draft
         if self._current is not None and self._get_entry().subentries.get(self._current.subentry_id) is not self._current:
             raise ValueError("invalid_phone_configuration")
-        if self._draft.get("catalog_origin") and not self._profile_catalog().current_source(self._draft):
+        if draft.get("catalog_origin") and not self._profile_catalog().current_source(draft):
             raise ValueError("phone_profile_not_ready")
-        return validate_physical_inventory(self.hass, self._get_entry(), self._draft, self._profile,
+        return validate_physical_inventory(self.hass, self._get_entry(), draft, self._profile,
             previous=self._previous(), current_subentry_id=self._current.subentry_id if self._current else None,
             account_drafts=self._accounts)
 
@@ -718,7 +736,86 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             key["queue_device"] = key.pop("target_device")
         return self.add_suggested_values_to_schema(schema, {"line": line, "key": key})
 
-    async def async_step_bindings(self, user_input=None):
+    def _quick_label(self, value):
+        return self._option_label("physical_phone_quick_action", value)
+
+    def _layout_text(self, selection, layout, manual):
+        labels = {str(pos["slot"]): pos.get("label") or pos["slot"]
+                  for pos in self._profile["capabilities"]["key_slots"]}
+        assigned = {key["slot"]: key for key in layout.keys}
+        rows = []
+        for slot in selection["slots"]:
+            key = assigned.get(slot)
+            value = self._quick_label("empty")
+            if key:
+                function = self._option_label("physical_phone_key_function", key["function"])
+                value = f"{key['label']} · {function}"
+            rows.append(f"- {labels[slot]} · {value}".replace(chr(96), "'"))
+        if manual:
+            kept = ", ".join(str(labels[key["slot"]]) for key in manual)
+            rows.append(f"- {self._quick_label('manual')} · {kept}")
+        for name, count in (("overflow", layout.overflow), ("conflicts", layout.conflicts)):
+            if count:
+                rows.append(f"- {self._quick_label(name)} · {count}")
+        return "\n".join(rows)
+
+    def _quick_schema(self, schema):
+        actions = available_actions(self._draft, self._profile)
+        if not actions or self._accounts or self._current is None:
+            return schema, ""
+        entry = self._get_entry()
+        self._quick_lines = {row["slot"]: owner for row in self._draft.get("lines", ())
+                             if (owner := viewer_id(entry, row["endpoint_id"]))}
+        if not self._quick_lines:
+            return schema, ""
+        fields = {vol.Optional("quick_action"): SelectSelector({
+            "options": actions, "mode": "dropdown", "translation_key": "physical_phone_quick_action"})}
+        previous = self._draft.get("quick_keys") or {}
+        self._quick_primary = previous.get("line", next(iter(self._quick_lines)))
+        options = [{"value": slot, "label": f"{entry.subentries[owner].title} · {slot}"}
+                   for slot, owner in self._quick_lines.items()]
+        if len(options) > 1:
+            fields[visible_optional("quick_line", description={"suggested_value": self._quick_primary},
+                visible={"field": "quick_action", "operator": "in", "value": ["follow", "copy", "restore"]})] = (
+                    SelectSelector({"options": options, "mode": "dropdown"}))
+        summary = ""
+        if selected := following(self._draft):
+            # Only manual rows go through the editable selector.
+            if not self._draft["keys"] and len(selected["slots"]) == len(self._profile["capabilities"]["key_slots"]):
+                schema = vol.Schema({k: v for k, v in schema.schema.items() if k.schema not in {"key", "keys"}})
+            try:
+                layout = account_layout(self.hass, entry, self._draft, self._profile, selected)
+                name = entry.subentries[selected["account"]].title
+                summary = f"**{self._quick_label('active')} · {name}**\n" + self._layout_text(selected, layout, [])
+            except ValueError:
+                summary = self._option_label("physical_phone_accounts", "unavailable")
+        return schema.extend(fields), summary
+
+    def _review_quick(self, data, user_input, confirmation):
+        action = user_input["quick_action"]
+        line = user_input.get("quick_line", self._quick_primary)
+        proposed, selection, layout = preview_keys(self.hass, self._get_entry(), data, self._profile,
+                                                   action, line, self._quick_lines.get(line))
+        manual = [key for key in data["keys"] if key["slot"] not in selection["slots"]]
+        account = self._get_entry().subentries[selection["account"]].title
+        preview = {"action": self._quick_label(action), "account": f"{account} · {selection['line']}",
+                   "layout": self._layout_text(selection, layout, manual), "notice": self._quick_label(action + "_notice")}
+        witness = selection, layout, preview
+        if confirmation == witness:
+            return self._validate_phone(proposed), None
+        self._preview = user_input, witness
+        return None, self.async_show_form(step_id="quick_preview", last_step=True,
+            description_placeholders=preview, errors={"base": "phone_quick_changed"} if confirmation else {},
+            data_schema=vol.Schema({vol.Required("confirm", default=False): BooleanSelector()}))
+
+    async def async_step_quick_preview(self, user_input=None):
+        values, witness = self._preview
+        self._preview = None
+        if not user_input or not user_input.get("confirm"):
+            return await self.async_step_bindings()
+        return await self.async_step_bindings(values, confirmation=witness)
+
+    async def async_step_bindings(self, user_input=None, *, confirmation=None):
         if not provisioning_enabled(self._get_entry()):
             return self.async_abort(reason="phone_provisioning_disabled")
         errors = {}
@@ -742,12 +839,20 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 if self._current is not None:
                     self._draft = physical_phone_data(self._current)
                 self._draft.update(lines=lines, keys=keys)
+                if (selection := self._draft.get("quick_keys")) and not following(self._draft):
+                    copied = [key["slot"] for key in keys if key.pop("_converted", False)]
+                    self._draft["quick_keys"] = {**selection, "slots": copied} if copied else None
                 if any(line.get("endpoint_id") == CREATE_ACCOUNT for line in lines):
                     return await self.async_step_account()
                 data = self._validate_phone()
+                if user_input.get("quick_action"):
+                    data, preview = self._review_quick(data, user_input, confirmation)
+                    if preview is not None:
+                        return preview
                 selected = {line["endpoint_id"] for line in data["lines"]}
                 drafts = [value for identity, value in self._accounts.items() if identity in selected]
-                validate_sip_account_namespace(self._get_entry(), [*self._phone_accounts().values(), *drafts])
+                if drafts:
+                    validate_sip_account_namespace(self._get_entry(), [*self._phone_accounts().values(), *drafts])
                 # The administrator may have paused on the bindings page.
                 # Check every draft before writing even the first account.
                 for account in drafts:
@@ -780,15 +885,18 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 apply_account_bindings(self.hass, self._get_entry(), [(self._current, data)])
                 return self.async_abort(reason="reconfigure_successful",
                                         description_placeholders=_provisioning_link(self._current))
+        quick_layout = ""
         try:
             await self._load_selector_labels()
             retry_keys = user_input.get("keys") if errors.get("base") == "phone_key_line_required" else None
             schema = self._binding_schema(retry_keys=retry_keys)
+            schema, quick_layout = self._quick_schema(schema)
         except ValueError as error:
             errors["base"] = self._error(error)
             schema = vol.Schema({})
         return self.async_show_form(step_id="bindings", errors=errors, data_schema=schema, last_step=False,
             description_placeholders={"max_lines": str(self._profile["capabilities"]["max_lines"]),
+                                      "quick_layout": quick_layout,
                                       "max_keys": str(len(self._profile["capabilities"].get("key_slots", [])))})
 
     async def async_step_account(self, user_input=None):

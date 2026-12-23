@@ -273,15 +273,20 @@ class PhoneProfileCatalog:
         return manifest
 
     async def async_profile(self, identity, *, commit="", origin="", revision=""):
-        async with self._lock:
-            if origin:
-                source = await self._local(origin)
-                if commit or revision != source.revision or identity not in source.profiles:
-                    raise ValueError("phone_profile_not_ready")
-                _, profile, templates = source.profiles[identity]
-                return deepcopy({**profile, "profile_options": source.options}), dict(templates)
-            if revision:
+        if origin:
+            # Already loaded provider data is independent of the public disk
+            # cache. An unload revokes it synchronously on the HA event loop.
+            source = self.sources.get(origin)
+            if source is None or not source.revision:
+                async with self._lock:
+                    source = await self._local(origin)
+            if commit or revision != source.revision or identity not in source.profiles:
                 raise ValueError("phone_profile_not_ready")
+            _, profile, templates = source.profiles[identity]
+            return deepcopy({**profile, "profile_options": source.options}), dict(templates)
+        if revision:
+            raise ValueError("phone_profile_not_ready")
+        async with self._lock:
             manifest = await self._read_manifest(refresh=False, commit=commit)
             metadata = next((item for item in manifest["profiles"] if item["id"] == identity), None)
             if metadata is None or metadata.get("status") == "imported" or not metadata.get("bundle"):

@@ -32,6 +32,7 @@ from ..configuration.physical_phone import (
 )
 from .phone_profile import render_phone_bundle
 from ..configuration.profile_keys import resolve_phone_keys, resolve_phone_language
+from ..configuration.physical_phone_quick import account_layout, bound_owner, following
 from ...core.utilities.profile_path import safe_profile_path
 from .physical_phone_apply import is_safe_phone_error, safe_phone_error
 from .phone_sync import PhoneSync, desk_name, desk_password, matches_handset
@@ -161,6 +162,7 @@ class PhysicalPhoneProvisioner:
         self.catalog = phone_profile_catalog(hass)
         self.states = {}
         self.files = {}
+        self._quick_keys = {}
         self._pending = set()
         self._task = None
         self._closed = False
@@ -217,6 +219,7 @@ class PhysicalPhoneProvisioner:
                     if phone.get("catalog_origin") == origin}
         for identity in selected:
             self.files.pop(identity, None)
+            self._quick_keys.pop(identity, None)
             self.sync.forget(identity)
         if selected:
             self.schedule(selected)
@@ -333,12 +336,21 @@ class PhysicalPhoneProvisioner:
         self._sync_idle_retry()
 
     @callback
-    def schedule(self, identities=None):
+    def quick_contacts_changed(self, viewer=None):
+        """Only enrolled handsets following this account need a new comparison."""
+        selected = {identity for identity, phone in physical_phone_records(self.entry).items()
+                    if phone.get("enabled", True) and (selection := following(phone))
+                    and (viewer is None or selection["account"] == viewer)}
+        if selected:
+            self.schedule(selected, eager_start=False)
+
+    @callback
+    def schedule(self, identities=None, *, eager_start=True):
         if not self.owned():
             return
         self._pending.update(physical_phone_records(self.entry) if identities is None else identities)
         if self._pending and (self._task is None or self._task.done()):
-            self._task = self.hass.async_create_task(self._run(), "voip-physical-phone-reconcile")
+            self._task = self.hass.async_create_task(self._run(), "voip-physical-phone-reconcile", eager_start=eager_start)
 
     async def _run(self):
         while self._pending and self.owned():
@@ -635,10 +647,13 @@ class PhysicalPhoneProvisioner:
             self.sync.forget(identity)
             self.states.pop(identity, None)
             self.files.pop(identity, None)
+            self._quick_keys.pop(identity, None)
         changed = {identity for identity, phone in records.items() if self._records.get(identity) != phone}
         changed.update(identity for identity in records if self.states.get(identity, {}).get("error"))
         for identity, phone in records.items():
             before = self._records.get(identity)
+            if identity in changed:
+                self._quick_keys.pop(identity, None)
             state = self.states.get(identity, {})
             if not phone.get("enabled", True) or (before is not None and (
                     phone_enrollment_identity(before) != phone_enrollment_identity(phone)
@@ -692,7 +707,7 @@ class PhysicalPhoneProvisioner:
         return result
 
     def _proposed_footprint(self, phone):
-        saved, declared = self._footprint(phone), _declared_slots(phone)
+        saved, declared = self._footprint(phone), _declared_slots(phone, owned=True)
         saved["keys"] = sorted(set(saved["keys"]) | set(declared["keys"]))
         for slot, references in declared["lines"].items():
             # A slot deliberately reused by HA belongs to its new binding.
@@ -715,7 +730,7 @@ class PhysicalPhoneProvisioner:
             source = self.catalog.current_source(phone)
             if source is None or source.options != profile.get("profile_options"):
                 raise ValueError("phone_profile_not_ready")
-        context["retired"] = validate_slot_removal(phone, phone, profile, footprint)
+        context["retired"] = validate_slot_removal(phone, {**phone, "keys": context.get("keys", [])}, profile, footprint)
         requested, applied, epoch = self._directory_service()
         # Server certificate paths and account passwords are not snapshot data.
         fields = ("enabled", "ldap_port", "base_dn", "tls", "allow_anonymous")
@@ -773,6 +788,24 @@ class PhysicalPhoneProvisioner:
             owners.append((endpoint.endpoint_id, endpoint.username.casefold(), generation))
         return tuple(owners) if owners else None
 
+    def _account_keys(self, phone, profile, selection, lines):
+        """Retain at most the current resolved key rows, never the whole address book."""
+        directory, contacts = self.runtime.directory, self.runtime.contacts
+        if (not bound_owner(self.entry, phone, selection) or not contacts or not directory
+                or directory.closed or directory.contact_book is None
+                or not self.entry.subentries[selection["account"]].data.get("enabled", True)):
+            raise ValueError("phone_quick_unavailable")
+        identity = phone["phone_id"]
+        signature = (directory.generation, directory.contact_generation, contacts.revision,
+                     contacts.quick.revision(selection["account"]), _freeze(selection),
+                     phone["profile_id"], profile_selector(phone), _freeze(phone["keys"]),
+                     tuple((line["slot"], line["server"], line["port"]) for line in lines))
+        previous = self._quick_keys.get(identity)
+        if previous is None or previous[0] != signature:
+            layout = account_layout(self.hass, self.entry, phone, profile, selection, sip_lines=lines)
+            self._quick_keys[identity] = signature, layout.resolved
+        return self._quick_keys[identity][1]
+
     async def async_context(self, phone, profile):
         from homeassistant.components import network
         from ldap3.utils.dn import escape_rdn
@@ -821,6 +854,11 @@ class PhysicalPhoneProvisioner:
             requested_time_zone = getattr(self.hass.config, "time_zone", "")
             if requested_time_zone in time_zones:
                 time_zone = requested_time_zone
+        selection = following(phone)
+        keys = resolve_phone_keys(self.runtime, phone, profile, sip_lines=lines)
+        if selection:
+            keys.extend(self._account_keys(phone, profile, selection, lines))
+            keys.sort(key=lambda key: int(key["slot"]))
         directory = {}
         requested, config, _epoch = self._directory_service()
         ldap_requested = bool(lines) and requested["enabled"] and "ldap" in caps.get("functions", ()) and phone.get("directory_enabled", True)
@@ -830,7 +868,8 @@ class PhysicalPhoneProvisioner:
             mode = "ldaps" if config["tls"] else "plain"
             if mode not in caps.get("ldap_modes", ["plain"]):
                 raise ValueError("phone_ldap_mode_unsupported")
-            first = lines[0]
+            first = (next(line for line in lines if str(line["slot"]) == selection["line"])
+                     if selection else lines[0])
             directory["ldap"] = {"mode": mode, "host": host, "port": config["ldap_port"],
                 "base_dn": config["base_dn"], "bind_dn": f"uid={escape_rdn(first['username'])},ou=accounts,{config['base_dn']}",
                 "password": first["password"], "display_name": "VoIP Stack",
@@ -851,7 +890,7 @@ class PhysicalPhoneProvisioner:
         return {"physical": {"name": phone["name"], "mac": phone["mac"],
                              "language": language, "language_code": language_code,
                              "time_zone": time_zone},
-                "lines": lines, "keys": resolve_phone_keys(self.runtime, phone, profile, sip_lines=lines),
+                "lines": lines, "keys": keys,
                 "directory": directory, "provisioning": provisioning}
 
     async def async_prepare(self, phone):
@@ -868,6 +907,7 @@ class PhysicalPhoneProvisioner:
             self.sync.forget(identity)
             state.update(state="disabled")
             self.files.pop(identity, None)
+            self._quick_keys.pop(identity, None)
             self._changed(identity)
             return
         if self.busy(phone):
@@ -1010,14 +1050,13 @@ class PhysicalPhoneProvisioner:
         if data is None:
             return None
         state = self.states.setdefault(identity, {})
-        if local_file and not self.sync.authorized_host(phone, peer_host):
-            return None
         if managed and device_download:
             # Recheck DHCP and inventory after all awaits, before consuming
             # the one-time PnP grant or publishing a downloaded revision.
             if not self.sync.downloaded(phone, state, peer_host):
                 return None
-            self.sync.reconcile(phone, prepared.profile)
+        elif local_file and not self.sync.authorized_host(phone, peer_host):
+            return None
         if phone.get("pnp_enrollment") and (not internet or device_download):
             from ..configuration.physical_phone import physical_phone_id, physical_phone_subentries
 
@@ -1108,6 +1147,7 @@ class PhysicalPhoneProvisioner:
             if (store := getattr(self, "store", None)) is not None:
                 await store.async_save(self.states)
         self.files.clear()
+        self._quick_keys.clear()
         if self._remove_services is not None:
             self._remove_services()
             self._remove_services = None

@@ -191,6 +191,42 @@ To move a handset conversation to its associated HA card, park it and dial the
 reported slot from that card using the same account. See
 [parking and pickup](USER_GUIDE.md#parking-and-picking-up-calls).
 
+### Follow an account's quick contacts
+
+If Alex and Sam share one desk phone, choose which account supplies the
+buttons. The phone uses a single layout. Picking a different outgoing line
+leaves those buttons in place.
+
+1. Open the physical phone and its programmable keys. Choose **Follow this
+   account** and the line whose [quick contacts](DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts)
+   you want to use. On profiles with an LDAP phonebook, that line also
+   supplies the directory.
+2. Review **all positions** in the preview. VoIP Stack keeps the lines and
+   manual keys saved here. It cannot see keys you programmed on the handset.
+   A local change in any confirmed position may be overwritten.
+3. Confirm once. This includes empty positions. Later additions can fill
+   them without another confirmation. Removing a shortcut clears its
+   managed position when the phone applies the next configuration.
+
+An extension gets a busy lamp (BLF) where supported. Outside numbers get
+speed dial. Queue login, pause and parking remain manual. The preview
+shows how many entries will not fit. If keys 1 and 2 already control the line
+and queue login, the first available compatible position might be key 3.
+
+**Personalize these keys** converts the current buttons to editable keys.
+**Follow this account again** lets you review which edits will be replaced.
+**Stop following and clear automatic keys** leaves manual keys alone.
+
+A profile that can write keys but cannot safely clear individual positions
+offers **Copy once** instead. Later changes, including hiding a number,
+will not remove a copy from that phone. Remove it manually. A disconnected
+phone can also retain an earlier layout until it downloads the update.
+
+Local profile providers can declare `sparse_keys: true` together with
+`clear_keys: true` only if their template updates exclusively the requested
+positions, including when retiring a key. Mark a slot `clearable: false`
+when its reset command is unavailable.
+
 ### Managed positions and queue keys
 
 In **Lines and key properties**, drag an existing programmable key to change

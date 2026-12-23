@@ -53,9 +53,6 @@ class PhoneFileView(HomeAssistantView):
     requires_auth = False
 
     async def get(self, request, filename):
-        from homeassistant.exceptions import HomeAssistantError
-        from .physical_phone_enrollment import async_same_phone_lan
-
         denied = web.Response(status=404, headers={"Cache-Control": "no-store"})
         hass = request.app[KEY_HASS]
         runtime = runtime_data(hass)
@@ -89,12 +86,6 @@ class PhoneFileView(HomeAssistantView):
         peer = request.transport.get_extra_info("peername") if request.transport else None
         if not peer:
             return denied
-        host = peer[0]
-        try:
-            if not await async_same_phone_lan(hass, host, host):
-                return denied
-        except (HomeAssistantError, OSError, ValueError):
-            return denied
         candidates = []
         for identity, phone in phones.items():
             if phone.get("provisioning_address") == "internet":
@@ -102,8 +93,7 @@ class PhoneFileView(HomeAssistantView):
             path = _filename(manager, identity, phone, filename)
             if not path or phone["mac"] not in path:
                 continue
-            if manager.sync.authorized_host(phone, host):
-                candidates.append((identity, phone, path))
+            candidates.append((identity, phone, path))
         if len(candidates) != 1:
             return denied
         identity, phone, path = candidates[0]

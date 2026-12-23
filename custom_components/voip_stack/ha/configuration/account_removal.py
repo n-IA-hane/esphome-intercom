@@ -72,6 +72,8 @@ def _updated_record(row, matches, identifiers):
                  if _key(line.get("endpoint_id")) in identifiers}
         if slots:
             data["lines"] = [line for line in data["lines"] if str(line["slot"]) not in slots]
+            if (data.get("quick_keys") or {}).get("line") in slots:
+                data.pop("quick_keys")
         if "keys" in data:
             data["keys"] = [key for key in data["keys"] if str(key.get("line", "1")) not in slots
                 and not (key.get("function") in {"line", "blf", "speed_dial"} and matches(key.get("target")))]

@@ -9,10 +9,11 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from .phone_config import endpoint_from_data, endpoint_from_subentry
-from .account_records import phone_subentries
+from .account_records import phone_endpoint_id, phone_subentries
 from ...pbx.account.phone_endpoint import EndpointKind
 from ...pbx.plan.directory import DirectoryService
 from .profile_keys import resolve_phone_keys
+from .physical_phone_quick import validate_quick_keys
 from .physical_phone import (PHYSICAL_LINE_TRANSPORTS, account_physical_bindings, normalize_physical_phone,
     physical_phone_data, physical_phone_records, physical_phone_subentries, provisioning_enabled, sync_capability,
     validate_sync_capability)
@@ -29,7 +30,8 @@ def physical_binding_snapshot(row):
     """Positions and assignments are meaningful only on this device and profile revision."""
     data = row.data
     return (data.get("mac"), data.get("profile_id"), data.get("catalog_commit"),
-            data.get("catalog_origin"), data.get("catalog_revision"), data["lines"], data.get("keys"))
+            data.get("catalog_origin"), data.get("catalog_revision"), data["lines"], data.get("keys"),
+            data.get("quick_keys"))
 
 
 def managed_keys_lose_owner(phone, profile, lines):
@@ -48,24 +50,33 @@ def physical_validation_runtime(hass, entry, account_drafts=None):
     from ...pbx.plan.roster import parse_roster_json
 
     runtime = getattr(entry, "runtime_data", None)
-    proposed = {endpoint.endpoint_id: endpoint for item in phone_subentries(entry)
-                for endpoint in (endpoint_from_subentry(entry, item),)}
-    for identity, data in (account_drafts or {}).items():
-        proposed[identity] = endpoint_from_data(entry, data, fallback_endpoint_id=identity)
-    configured = EndpointRegistry()
-    for endpoint in proposed.values():
-        configured.register(endpoint)
     actual = getattr(runtime, "endpoints", None)
-    visible = [*configured.endpoints, *(endpoint for endpoint in getattr(actual, "endpoints", ())
-                                      if endpoint.endpoint_id not in proposed)]
-    endpoints = SimpleNamespace(endpoints=tuple(visible), resolve=lambda ref: configured.resolve(ref)
-        or (actual.resolve(ref) if actual is not None else None))
+    records = {phone_endpoint_id(item): item for item in phone_subentries(entry)}
+    # Most key edits have no pending account changes. Preserve native device
+    # lookups and avoid a second index when the active registry is current.
+    endpoints = actual
+    if account_drafts or actual is None or any(
+        actual.subentry_ids.get(ref) != item.subentry_id or (live := actual.get(ref)) is None
+        or (live.username, live.name, live.extension, live.kind.value) != tuple(
+            item.data.get(key, "") for key in ("username", "name", "extension", "kind"))
+        for ref, item in records.items()
+    ):
+        proposed = {ref: endpoint_from_subentry(entry, item) for ref, item in records.items()}
+        for identity, data in (account_drafts or {}).items():
+            proposed[identity] = endpoint_from_data(entry, data, fallback_endpoint_id=identity)
+        configured = EndpointRegistry()
+        for endpoint in proposed.values():
+            configured.register(endpoint)
+        visible = [*configured.endpoints, *(endpoint for endpoint in getattr(actual, "endpoints", ())
+                                          if endpoint.endpoint_id not in proposed)]
+        endpoints = SimpleNamespace(endpoints=tuple(visible), resolve=lambda ref: configured.resolve(ref)
+            or (actual.resolve(ref) if actual is not None else None))
     queues = getattr(runtime, "queues", None)
     if queues is None:
-        rows = {identity: SimpleNamespace(**record, queue_id=identity,
+        queue_rows = {identity: SimpleNamespace(**record, queue_id=identity,
                 members=frozenset(group_members(hass, entry, record)))
                 for identity, record in group_records(entry, "queue").items()}
-        queues = SimpleNamespace(resolve=lambda ref: rows.get(str(ref)))
+        queues = SimpleNamespace(resolve=lambda ref: queue_rows.get(str(ref)))
     directory = getattr(runtime, "directory", None)
     rows = {row.reference.endpoint_id or row.id: row for row in directory.snapshot()
             if contact_key_reference(row) is None and (row.service is None or row.service.kind is not DirectoryService.AUTOMATION)} if directory else {}
@@ -81,18 +92,30 @@ def validate_physical_inventory(hass, entry, draft, profile, *, previous=None,
     """Validate an entire future inventory record without writing any owner."""
     previous = previous or {}
     data = {**previous, **normalize_physical_phone(draft, previous=previous)}
+    if "quick_keys" in draft:
+        if draft["quick_keys"]:
+            data["quick_keys"] = draft["quick_keys"]
+        else:
+            data.pop("quick_keys", None)
     if any(item.data.get("mac") == data["mac"] and item.subentry_id != current_subentry_id
            for item in physical_phone_subentries(entry)):
         raise ValueError("phone_mac_exists")
     caps = profile["capabilities"]
     validate_sync_capability(data, profile)
+    validate_quick_keys(entry, data, profile)
     runtime = physical_validation_runtime(hass, entry, account_drafts)
+    live = getattr(getattr(entry, "runtime_data", None), "endpoints", None)
     for line in data["lines"]:
         if int(line["slot"]) > int(caps["max_lines"]):
             raise ValueError("phone_line_unsupported")
         endpoint = runtime.endpoints.resolve(line["endpoint_id"])
         if endpoint is None or endpoint.kind is not EndpointKind.SIP_ACCOUNT:
             raise ValueError("phone_sip_account_required")
+        if live is not None:
+            if endpoint.endpoint_id in live.pending_removals:
+                raise ValueError("phone_alias_conflict")
+            if not account_drafts and runtime.endpoints is not live:
+                live.validate(endpoint, replacing_endpoint_id=endpoint.endpoint_id)
         if str(line.get("transport") or "udp").lower() not in PHYSICAL_LINE_TRANSPORTS:
             raise ValueError("invalid_phone_transport")
     for key in data["keys"]:

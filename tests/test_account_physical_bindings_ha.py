@@ -156,3 +156,20 @@ async def test_inverse_account_edit_cannot_overwrite_another_account_slot(physic
         await async_prepare_account_bindings(state.lab.hass, state.lab.entry, "481",
             [{"phone_id": phone["phone_id"], "slot": "1", "transport": "udp"}])
     assert dict(sub.data) == before
+
+
+async def test_binding_options_read_one_capacity_per_pin_and_keep_offline_associations(physical_flow):
+    from .test_physical_phone_runtime_ha import add, phone
+    from custom_components.voip_stack.ha.configuration.physical_phone import async_account_physical_binding_options
+
+    state = physical_flow
+    for i in range(8):
+        add(state.lab,phone(mac=f"0011220000{i:02x}", name=f"Desk {i}", catalog_commit=("a" if i<4 else "b") * 40,
+                            lines=[{"slot":"1","endpoint_id":"481"}]))
+    for i in range(2):
+        add(state.lab,phone(mac=f"0011220001{i:02x}",name=f"Offline {i}", profile_id="missing/model",
+                             catalog_origin="missing",catalog_revision="a"*64,lines=[{"slot":"1","endpoint_id":"481"}]))
+    choices = await async_account_physical_binding_options(state.lab.hass,state.lab.entry,"481")
+    assert len(choices)==50 and choices[-1]["label"]=="Offline 1 (1)"
+    assert len(state.catalog.calls)==3
+    assert sorted(row[2] for row in state.catalog.calls)==["","a"*40,"b"*40]
