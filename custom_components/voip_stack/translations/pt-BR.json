@@ -643,7 +643,7 @@
       "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
       "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
       "single_instance_allowed": "Only one VoIP Stack PBX can be configured.",
-      "phone_configured": "Telefone salvo. Com SIP Plug and Play, o telefone solicita a configuração no próximo anúncio. Não é preciso copiar o URL.\n\n[Abrir provisionamento]({provisioning_panel_url}) para copiar o URL para configuração manual."
+      "phone_configured": "Telefone salvo. Se o telefone já solicitou a configuração nesta rede local, o VoIP Stack pode enviar o endereço imediatamente. Caso contrário, aguarda a próxima solicitação SIP Plug and Play.\n\n[Configuração manual]({provisioning_panel_url})"
     }
   },
   "config_subentries": {
@@ -1659,7 +1659,7 @@
         "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
         "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
         "reconfigure_successful": "Telefone físico atualizado.\n\n[Abra o provisionamento]({provisioning_panel_url}) para copiar a URL deste telefone.",
-        "phone_configured": "Telefone salvo. Com SIP Plug and Play, o telefone solicita a configuração no próximo anúncio. Não é preciso copiar o URL.\n\n[Abrir provisionamento]({provisioning_panel_url}) para copiar o URL para configuração manual."
+        "phone_configured": "Telefone salvo. Se o telefone já solicitou a configuração nesta rede local, o VoIP Stack pode enviar o endereço imediatamente. Caso contrário, aguarda a próxima solicitação SIP Plug and Play.\n\n[Configuração manual]({provisioning_panel_url})"
       }
     },
     "assist_phone": {

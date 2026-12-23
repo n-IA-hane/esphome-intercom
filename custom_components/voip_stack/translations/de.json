@@ -643,7 +643,7 @@
       "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
       "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
       "single_instance_allowed": "Only one VoIP Stack PBX can be configured.",
-      "phone_configured": "Telefon gespeichert. Mit SIP Plug and Play fordert das Telefon seine Einstellungen bei der nächsten Meldung an. Sie müssen die URL nicht kopieren.\n\n[Provisionierung öffnen]({provisioning_panel_url}), um die URL für die manuelle Einrichtung zu kopieren."
+      "phone_configured": "Telefon gespeichert. Hat das Telefon im lokalen Netz bereits seine Konfiguration angefordert, kann VoIP Stack die Adresse sofort senden. Andernfalls wartet es auf die nächste SIP-Plug-and-Play-Anfrage.\n\n[Manuelle Einrichtung]({provisioning_panel_url})"
     }
   },
   "config_subentries": {
@@ -1659,7 +1659,7 @@
         "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
         "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
         "reconfigure_successful": "Physisches Telefon aktualisiert.\n\n[Provisionierung öffnen]({provisioning_panel_url}), um die URL für dieses Telefon zu kopieren.",
-        "phone_configured": "Telefon gespeichert. Mit SIP Plug and Play fordert das Telefon seine Einstellungen bei der nächsten Meldung an. Sie müssen die URL nicht kopieren.\n\n[Provisionierung öffnen]({provisioning_panel_url}), um die URL für die manuelle Einrichtung zu kopieren."
+        "phone_configured": "Telefon gespeichert. Hat das Telefon im lokalen Netz bereits seine Konfiguration angefordert, kann VoIP Stack die Adresse sofort senden. Andernfalls wartet es auf die nächste SIP-Plug-and-Play-Anfrage.\n\n[Manuelle Einrichtung]({provisioning_panel_url})"
       }
     },
     "assist_phone": {

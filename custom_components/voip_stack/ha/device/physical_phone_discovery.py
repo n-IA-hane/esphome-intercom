@@ -48,6 +48,7 @@ class PhoneCandidate:
     native_subentry: object | None = field(default=None, repr=False)
     pnp_host: str = field(default="", repr=False)
     last_pnp: float = 0
+    pending: tuple | None = field(default=None, repr=False)
     _flow_task: asyncio.Task | None = field(default=None, repr=False)
     _flow_context: dict | None = field(default=None, repr=False)
 
@@ -356,9 +357,55 @@ class PhoneDiscovery:
                 pass
         candidate.flow_id = ""
 
-    async def handle(self, request, addr, transport):
+    async def complete_pending(self, phone, manager):
+        """Finish a still-live, direct UDP exchange once the selected line is ready."""
+        from .physical_phone_enrollment import async_same_phone_lan
+        from ..configuration.phone_enrollment import _model_matches
+        from ...drivers.sip.sip_listener import SipRequestResult
+
+        candidate = self.candidates.get(phone["mac"])
+        if not candidate or not candidate.pending or not phone.get("lines"):
+            return
+        pending = candidate.pending
+        request, addr, sender, tag, deadline = pending
+        _, vendor, model = pnp_identity(request, addr)
+
+        def current():
+            return (self.owned() and manager.owned() and self.runtime.physical_phones is manager
+                    and self.candidates.get(phone["mac"]) is candidate and candidate.pending is pending
+                    and time.monotonic() < deadline and phone.get("enabled", True)
+                    and physical_phone_records(self.entry).get(phone["phone_id"]) == phone
+                    and candidate.phone_id == phone["phone_id"]
+                    and secrets.compare_digest(candidate.token, phone["provisioning_token"])
+                    and _model_matches(phone["profile_id"], vendor, model)
+                    and candidate.pnp_host == addr[0] == phone_dhcp_host(self.hass, phone, require_model=False))
+
+        if not current():
+            return
+        try:
+            if not await async_same_phone_lan(self.hass, addr[0], addr[0]) or not current():
+                return
+            url = await manager.async_provisioning_url(phone, method="pnp")
+        except (ValueError, OSError, HomeAssistantError):
+            return
+        if not current():
+            return
+        candidate.pending = None
+        result = SipRequestResult(to_tag=tag, follow_up=self._notification(request, url))
+        task = self.hass.async_create_background_task(sender(request, addr, result), "voip-phone-pnp-delivery")
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    @staticmethod
+    def _notification(request, url):
+        from ...drivers.sip.sip_listener import SipFollowUpRequest
+
+        return SipFollowUpRequest("NOTIFY", headers=(("Event", request.header("Event")),
+            ("Subscription-State", "terminated;reason=timeout")), body=url.encode(), content_type="application/url")
+
+    async def handle(self, request, addr, transport, sender=None):
         from .physical_phone_enrollment import async_same_phone_lan, direct_pnp_contact
-        from ...drivers.sip.sip_listener import SipFollowUpRequest, SipRequestResult
+        from ...drivers.sip.sip_listener import SipRequestResult
         if not self.owned():
             return SipRequestResult(489, "Bad Event")
         try:
@@ -379,6 +426,14 @@ class PhoneDiscovery:
             candidate.seen, candidate.host = time.monotonic(), addr[0]
             candidate.pnp_host = addr[0]
             candidate.last_pnp = time.time()
+            candidate.pending = None
+            expires = request.header("Expires")
+            if (sender and re.fullmatch(r"[0-9]{1,9}", expires or "") and int(expires) > 0
+                    and direct_pnp_contact(request, addr, transport) and request.header("Call-ID")
+                    and vendor and model and not request.body):
+                lifetime = min(int(expires), 3600)
+                accepted = SipRequestResult(200, headers=(("Expires", str(lifetime)),), to_tag=accepted.to_tag)
+                candidate.pending = (request, addr, sender, accepted.to_tag, time.monotonic() + lifetime)
             if vendor and candidate.native_subentry is None:
                 candidate.vendor = vendor
             if model and candidate.native_subentry is None:
@@ -421,9 +476,10 @@ class PhoneDiscovery:
             return accepted
         if not authorized():
             return accepted
-        notify = SipFollowUpRequest("NOTIFY", headers=(("Event", request.header("Event")),
-            ("Subscription-State", "terminated;reason=timeout")), body=url.encode(), content_type="application/url")
-        return SipRequestResult(200, headers=accepted.headers, to_tag=accepted.to_tag, follow_up=notify)
+        if candidate is not None:
+            candidate.pending = None
+        return SipRequestResult(200, headers=accepted.headers, to_tag=accepted.to_tag,
+                                follow_up=self._notification(request, url))
 
     def _close_transport(self):
         """Release only discovery I/O, preserving candidate adoption bindings."""
@@ -477,13 +533,18 @@ class _PnpTransport(asyncio.DatagramProtocol):
         task.add_done_callback(self.owner._tasks.discard)
 
     async def _respond(self, request, addr):
-        result = await self.owner.handle(request, addr, "UDP")
+        result = await self.owner.handle(request, addr, "UDP", self._notify)
         to = request.header("To") + (";tag=" + result.to_tag if result.to_tag else "")
         headers = [(key, request.header(key)) for key in ("Via", "From", "Call-ID", "CSeq")]
         headers.extend((("To", to), *result.headers))
         self.transport.sendto(sip.build_response(result.status, result.reason, headers), addr)
-        if result.follow_up is None:
+        if result.follow_up is not None:
+            await self._notify(request, addr, result)
+
+    async def _notify(self, request, addr, result):
+        if not self.owner.owned() or self.transport.is_closing():
             return
+        to = request.header("To") + (";tag=" + result.to_tag if result.to_tag else "")
         notify = result.follow_up
         headers = [("Via", f"SIP/2.0/UDP {self.interface}:5060;branch=z9hG4bK{secrets.token_hex(8)};rport"),
             ("From", to), ("To", request.header("From")), ("Call-ID", request.header("Call-ID")),
