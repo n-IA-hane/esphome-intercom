@@ -52,6 +52,17 @@ Each call has its own Home Assistant context, conversation history and
 media stream. Two calls can use the same verified agent at once. Deleting
 or changing a profile revokes tools issued under the old settings.
 
+### When Assist answers but never starts listening
+
+Choose **Enable debug logging** on the VoIP Stack integration before calling.
+After a wait of at least two seconds without detected speech, hanging up
+logs one **Assist speech gate closed without opening** summary. No audio
+recording is needed. A zero `pcm_ms` means no complete audio reached the
+gate. With audio present, a zero `pcm_peak` means digital silence.
+`vad_max` is the highest speech probability, or `unscored` if no score
+was available. `above_ms` counts all audio above `threshold`. Isolated
+bursts can add up to `required_ms` without starting a command.
+
 ### Set up a telephone-only receptionist
 
 Start with **Allow external calls** off. Use a separate conversation agent

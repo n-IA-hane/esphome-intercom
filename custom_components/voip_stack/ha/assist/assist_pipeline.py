@@ -18,9 +18,11 @@ from collections import deque
 from collections.abc import AsyncGenerator
 import json
 import logging
+from time import monotonic
 from typing import Any
 
 from homeassistant.core import Context
+import numpy as np
 from ...pbx.application import ApplicationCall
 from ...core.audio_format import LOCAL_PCM_FORMAT
 from ..media.local_call_media import LocalCallMedia
@@ -34,6 +36,38 @@ _SPEECH_GATE_PREROLL_FRAMES = round(1000 / ASSIST_PCM_FORMAT.frame_ms)
 _SPEECH_GATE_START_SECONDS = 0.2
 _SPEECH_GATE_START_PROBABILITY = 0.5
 _CALL_NOISE_SUPPRESSION_LEVEL = 1
+
+
+@dataclass(slots=True)
+class _SpeechGateDiagnostics:
+    """Keep only aggregate measurements for the current pre-speech wait."""
+
+    started: float
+    pcm_ms: int = 0
+    pcm_peak: int = 0
+    vad_max: float = -1.0
+    above_ms: int = 0
+
+    def observe(self, chunk: bytes, probability: float | None) -> None:
+        samples = np.frombuffer(chunk, dtype="<i2")
+        self.pcm_ms += 10
+        self.pcm_peak = max(self.pcm_peak, int(samples.max()), -int(samples.min()))
+        # MicroVad returns a negative value while it fills its input window.
+        if probability is not None and probability >= 0:
+            self.vad_max = max(self.vad_max, probability)
+            if probability > _SPEECH_GATE_START_PROBABILITY:
+                self.above_ms += 10
+
+    def report(self) -> None:
+        elapsed = monotonic() - self.started
+        if elapsed >= 2:
+            _LOGGER.debug(
+                "Assist speech gate closed without opening after %.1f s "
+                "pcm_ms=%d pcm_peak=%d vad_max=%s threshold=%.2f above_ms=%d required_ms=%d",
+                elapsed, self.pcm_ms, self.pcm_peak,
+                f"{self.vad_max:.3f}" if self.vad_max >= 0 else "unscored",
+                _SPEECH_GATE_START_PROBABILITY, self.above_ms, round(_SPEECH_GATE_START_SECONDS * 1000),
+            )
 
 
 def configured_pipeline(hass, pipeline_id):
@@ -129,17 +163,25 @@ class AssistConversation:
         pre_roll: deque[bytes] = deque(maxlen=_SPEECH_GATE_PREROLL_FRAMES)
         vad_chunk_bytes = 320  # 10 ms, 16 kHz, signed 16-bit mono.
 
-        async for frame in reader:
-            pre_roll.append(frame)
-            for offset in range(0, len(frame), vad_chunk_bytes):
-                chunk = frame[offset : offset + vad_chunk_bytes]
-                if len(chunk) != vad_chunk_bytes:
-                    continue
-                gate.process(0.01, vad.Process10ms(chunk))
-            if gate.in_command:
-                break
-        else:
-            return
+        diagnostics = _SpeechGateDiagnostics(monotonic()) if _LOGGER.isEnabledFor(logging.DEBUG) else None
+        try:
+            async for frame in reader:
+                pre_roll.append(frame)
+                for offset in range(0, len(frame), vad_chunk_bytes):
+                    chunk = frame[offset : offset + vad_chunk_bytes]
+                    if len(chunk) != vad_chunk_bytes:
+                        continue
+                    probability = vad.Process10ms(chunk)
+                    gate.process(0.01, probability)
+                    if diagnostics is not None:
+                        diagnostics.observe(chunk, probability)
+                if gate.in_command:
+                    break
+            else:
+                return
+        finally:
+            if diagnostics is not None and not gate.in_command:
+                diagnostics.report()
 
         if self.media.closed.is_set():
             return
