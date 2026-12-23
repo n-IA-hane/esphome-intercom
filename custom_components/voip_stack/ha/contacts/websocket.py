@@ -284,8 +284,8 @@ def _rows(hass, entry, runtime) -> list[_Row]:
     ]
 
 
-def _duplicate_finder(rows: Iterable[_Row]) -> Callable[[Contact], str]:
-    """Id of another contact with the same folded name or an equal number. Informational."""
+def _duplicate_finder(rows: Iterable[_Row], accounts: Mapping[str, Mapping[str, Any]]) -> Callable[[_Row], str]:
+    """Find a different contact with the same folded name or an equal number."""
     by_name: dict[str, list[Contact]] = {}
     by_number: dict[str, list[Contact]] = {}
     for row in rows:
@@ -296,15 +296,20 @@ def _duplicate_finder(rows: Iterable[_Row]) -> Callable[[Contact], str]:
         for key in number_keys(contact):
             by_number.setdefault(key, []).append(contact)
 
-    def find(contact: Contact) -> str:
+    def find(row: _Row) -> str:
+        contact = row.contact
         me = (contact.source_id, contact.id)
+        # A filter can show a SIP account separately from its own contact.
+        # Skip only that link so other address books can still report a match.
+        owner = accounts.get(row.subentry_id, {}).get("contact_id") if row.kind == "sip_account" else None
         name = contact.display_name().casefold()
         pools = [by_name.get(name, ())] if name else []
         pools.extend(by_number.get(key, ()) for key in sorted(number_keys(contact)))
         for pool in pools:
             for other in pool:
-                if (other.source_id, other.id) != me:
-                    return other.id
+                if (other.source_id, other.id) == me or (other.source_id == MANUAL_SOURCE and other.id == owner):
+                    continue
+                return other.id
         return ""
 
     return find
@@ -610,9 +615,9 @@ async def websocket_list(hass, connection, msg, entry, runtime):
         matched = [row for row in matched if row.subentry_id not in grouped]
         rows = [row for row in rows if row.subentry_id not in grouped]
     page = matched[msg["offset"]: msg["offset"] + msg["limit"]]
-    duplicate_of = _duplicate_finder(rows) if page else None
+    duplicate_of = _duplicate_finder(rows, accounts) if page else None
     connection.send_result(msg["id"], {
-        "items": [_item(entry, runtime, row, duplicate_of(row.contact), accounts) for row in page],
+        "items": [_item(entry, runtime, row, duplicate_of(row), accounts) for row in page],
         "total": len(matched),
     })
 
