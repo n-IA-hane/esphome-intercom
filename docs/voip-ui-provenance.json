@@ -705,5 +705,61 @@
       "custom_components/voip_stack/frontend/voip-stack-card-editor.js": "633371a4d1fa656b5199bb957c7a77655f64a0d45a72f4c86b57ea1d51b18aaf",
       "custom_components/voip_stack/frontend/voip-stack-form.js": "837f35c55ac47a27802396d0d3cce9166617c36170183546f456e553757d2918"
     }
+  },
+  "phone_system_preview_2027_1": {
+    "source_commit": "7243b6aff5d9f3922ec6fa8aaad077a015843a0e",
+    "theme": "Frosted Glass Dark",
+    "source": "Home Assistant 2026.12.3 with frontend 20261125.7 for trunk, incoming numbers, forwarding and queue settings. The Contacts editor and Dashboard phonebook use the released frontend with the same theme variables in Chromium.",
+    "presentation": "Fictional contacts, mailboxes and line settings. No changes were saved to a live installation.",
+    "files": [
+      {
+        "path": "docs/images/contacts-voicemail-email.png",
+        "dimensions": [
+          1048,
+          2420
+        ],
+        "sha256": "737cb5713faac3b607cd3fcb601c931e4d4826ba291a1c9c814cc38996f2807a"
+      },
+      {
+        "path": "docs/images/queue-fallback.png",
+        "dimensions": [
+          780,
+          228
+        ],
+        "sha256": "cc3c1fcfe253c91a18faf21ebeebbc0b93e85a85de2c2879f46be234dd5f04bf"
+      },
+      {
+        "path": "docs/images/trunk-local-sip-port.png",
+        "dimensions": [
+          860,
+          1500
+        ],
+        "sha256": "43697310424c7b96c0b66126077556c8489ac827c020aa820f7655f5f0bfcaed"
+      },
+      {
+        "path": "docs/images/incoming-number-block.png",
+        "dimensions": [
+          860,
+          890
+        ],
+        "sha256": "3a5cadae5170879cf465b08be838d753de5080e5056bbbf58ef1b86fbb07c46a"
+      },
+      {
+        "path": "docs/images/phonebook-numbers.png",
+        "dimensions": [
+          844,
+          1034
+        ],
+        "sha256": "f8a8b7fd7a0691b24ed535239b646a1a95fc55640ef28e6677e3a4b88e6f8be3"
+      },
+      {
+        "path": "docs/images/phone-mobile-routing.png",
+        "dimensions": [
+          804,
+          1664
+        ],
+        "sha256": "86e981321d3835860ea72db75abd23fa11a66067fb65092fae816e7052ed84b1"
+      }
+    ]
   }
 }

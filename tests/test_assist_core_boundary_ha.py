@@ -2,6 +2,7 @@
 from collections import defaultdict
 import asyncio
 from datetime import timedelta
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -12,6 +13,61 @@ from pytest_homeassistant.common import async_fire_time_changed_exact
 from .test_managed_phones_ha import custom_integration_path as custom_integration_path
 
 pytestmark = pytest.mark.ha
+
+
+@pytest.mark.parametrize("debug,seconds,feed,cancel", [
+    (True, 2.0, False, False),
+    (True, 3.0, True, True),
+    (True, 1.99, True, False),
+    (False, 3.0, True, True),
+])
+async def test_closed_gate_reports_only_aggregate_debug_measurements(
+    hass, monkeypatch, caplog, debug, seconds, feed, cancel,
+):
+    from custom_components.voip_stack.core.media.pcm_input import PcmInput
+    from custom_components.voip_stack.ha.assist import assist_pipeline
+
+    caplog.set_level(logging.DEBUG if debug else logging.INFO, logger=assist_pipeline.__name__)
+    now = 0.0
+    monkeypatch.setattr(assist_pipeline, "monotonic", lambda: now)
+    if not debug:
+        def unexpected(*_args):
+            pytest.fail("A non-debug call must not collect PCM or probability statistics")
+        monkeypatch.setattr(assist_pipeline, "_SpeechGateDiagnostics", unexpected)
+    queue = asyncio.Queue()
+    reader = PcmInput(queue, lambda: None)
+    media = SimpleNamespace(hass=hass, closed=asyncio.Event(), invite=SimpleNamespace(call_id="private-id"))
+    conversation = assist_pipeline.AssistConversation(media, "private-pipeline", "", call=None)
+    stream = conversation._audio_stream(reader)
+    if feed:
+        # A single full negative sample must be measured without int16 overflow.
+        queue.put_nowait(b"\x00\x80" + bytes(638))
+    waiting = asyncio.create_task(anext(stream))
+    try:
+        await asyncio.sleep(0)
+        assert queue.empty() and not waiting.done()
+        now = seconds
+        if cancel:
+            waiting.cancel()
+        else:
+            reader.close()
+        with pytest.raises(asyncio.CancelledError if cancel else StopAsyncIteration):
+            await waiting
+    finally:
+        reader.close()
+        await asyncio.gather(waiting, return_exceptions=True)
+        await stream.aclose()
+    messages = [row for row in caplog.messages if "Assist speech gate closed without opening" in row]
+    if not debug or seconds < 2:
+        assert not messages
+        return
+    summary, = messages
+    assert "private-id" not in summary and "private-pipeline" not in summary
+    assert "threshold=0.50" in summary and "required_ms=200" in summary
+    if feed:
+        assert "pcm_ms=20 pcm_peak=32768" in summary
+    else:
+        assert "pcm_ms=0 pcm_peak=0 vad_max=unscored" in summary
 
 
 async def test_long_initial_silence_precedes_Core_run_and_preroll_survives_pause(hass, monkeypatch):

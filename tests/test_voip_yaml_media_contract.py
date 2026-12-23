@@ -192,6 +192,36 @@ def test_physical_audio_stack_speakers_bound_silent_tx_lifecycle() -> None:
         assert all(s['timeout'] == '1s' for s in physical), relative
 
 
+def test_headless_ws3_documented_gain_controls_keep_the_physical_reference_and_tdm_slot(tmp_path):
+    from esphome import yaml_util
+    from tests.test_package_composition import device_config
+
+    entry = "yamls/voip-only/single-bus/waveshare-s3-voip.yaml"
+    features = yaml_util.load_yaml(ROOT / entry)["substitutions"]["firmware_features"]
+    path = device_config(tmp_path, features, entry)
+    section = (ROOT / "docs/ESP_AUDIO_CODECS.md").read_text().split(
+        "## Waveshare S3 audio board with quiet calls", 1)[1].split("\n## ", 1)[0]
+    example = section.split("```yaml\n", 1)[1].split("```", 1)[0]
+    sensors = "\nsensor:\n  - platform: esp_audio_stack\n    tdm_slot_levels:\n" + "".join(
+        f"      - name: TDM Slot {slot} Level\n        slot: {slot}\n" for slot in range(4))
+    path.write_text(path.read_text() + sensors + "\n" + example)
+    result = subprocess.run([sys.executable, "-m", "esphome", "config", "--no-defaults", str(path)],
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    expanded = tmp_path / "resolved.yaml"
+    expanded.write_text(result.stdout)
+    config = yaml_util.load_yaml(expanded)
+    audio = config["esp_audio_stack"]
+    codec = audio["codec"]["input"]
+    assert codec["type"] == "es7210" and codec["ref_channel"] == 2
+    assert codec["gain_db"] == codec["ref_gain_db"] == 24
+    assert audio["tdm_mic_slot"] == 0 and audio["tdm_ref_slot"] == 1
+    assert [level["slot"] for sensor in config["sensor"] for level in sensor.get("tdm_slot_levels", [])] == list(range(4))
+    controls = [number for number in config["number"] if number["platform"] == "esp_audio_stack"]
+    for key in ("input_pga", "reference_pga", "mic_gain", "master_volume"):
+        assert sum(key in number for number in controls) == 1
+
+
 def test_ws3_uses_native_esp32_partition_configuration() -> None:
     relative = ('experimental/waveshare-s3-touch-lcd-1.85c/'
                 'waveshare-s3-touch-lcd-1.85c-box-full-afe.yaml')
