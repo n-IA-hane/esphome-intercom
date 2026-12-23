@@ -41,6 +41,12 @@ def dhcp_identity(info):
     hostname = info.hostname.lower()
     if mac.startswith("000413") and re.fullmatch(r"snom360(?:-[a-z0-9][a-z0-9._-]*)?", hostname):
         return mac, address, "snom", "snom360"
+    # The X3U Pro can advertise the same hostname as the X3U. Show the
+    # family without selecting either profile or authorizing PnP delivery.
+    if mac.startswith("0c383e") and hostname == "x3u":
+        return mac, address, "fanvil", "X3U / X3U Pro"
+    if mac.startswith("7c2f80") and hostname == "a540-ip":
+        return mac, address, "gigaset", "A540 IP"
     # DHCP option 12 factory values and IEEE assignments are cited in the capability matrix.
     # Backfilled HA cache records pass through this same check as native manifest matches.
     if mac[:6] in {"001565", "249ad8", "3497d7", "44dbd2", "644f56", "805e0c",

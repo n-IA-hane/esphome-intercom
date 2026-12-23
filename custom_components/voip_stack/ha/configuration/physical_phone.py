@@ -33,7 +33,7 @@ def phone_candidate_name(vendor, model):
     """Format an advertised model for HA without changing the identity on the wire."""
     brand = str(vendor or "").strip()
     brand = {"snom": "Snom", "fanvil": "Fanvil", "yealink": "Yealink",
-             "grandstream": "Grandstream"}.get(brand.casefold(), brand)
+             "grandstream": "Grandstream", "gigaset": "Gigaset"}.get(brand.casefold(), brand)
     model = str(model or "").strip()
     if brand and model.casefold().startswith(brand.casefold()):
         model = model[len(brand):].lstrip(" -_")

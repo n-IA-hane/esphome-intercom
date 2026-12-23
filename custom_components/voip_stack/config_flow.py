@@ -345,6 +345,9 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         observed = discovery.candidates.get(mac) if discovery and not getattr(discovery, "_closed", False) else None
         if observed is None or time.monotonic() - observed.seen >= 86400:
             return entry, None, "phone_discovery_expired"
+        confirmed = getattr(self, "_confirmed_phone_host", None)
+        if confirmed is not None and observed.current_host(self.hass) != confirmed:
+            return entry, None, "phone_discovery_expired"
         return entry, observed, None
 
     async def async_step_phone_discovered(self, user_input=None):
@@ -354,13 +357,23 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason=error)
         name = phone_candidate_name(observed.vendor, observed.model) or observed.mac
         self.context["title_placeholders"] = {"name": name}
-        if user_input is None or not provisioning_enabled(entry):
+        host = observed.current_host(self.hass)
+        if host:
+            observed.host = host
+        if user_input is None or not provisioning_enabled(entry) or not host:
+            errors = {}
+            if not host:
+                errors["base"] = "phone_discovery_waiting"
+            elif user_input is not None:
+                errors["base"] = "phone_provisioning_disabled"
             return self.async_show_form(step_id="phone_discovered", data_schema=vol.Schema({}),
-                errors={"base": "phone_provisioning_disabled"} if user_input is not None else {},
+                errors=errors,
                 description_placeholders={"name": name, "mac": ":".join(observed.mac[i:i + 2] for i in range(0, 12, 2)),
                     "host": observed.host, "vendor": observed.vendor or "-", "model": observed.model or "-"})
         if not hasattr(self, "_phone_editor"):
             from .ha.configuration.physical_phone_flow import DiscoveredPhoneEditor
+            if observed.last_pnp and not observed.pnp_host:
+                self._confirmed_phone_host = host
             self._phone_editor = DiscoveredPhoneEditor(self, entry, observed)
             return await self._phone_editor.async_step_user({"discovery_candidate": observed.setup_data()})
         return await self._phone_editor.async_step_user(user_input)

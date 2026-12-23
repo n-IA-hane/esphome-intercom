@@ -23,7 +23,9 @@ The matching rules apply equally to new records and to HA's cached records.
 | Yealink | t23g, t23p, t27g, t27p, t29g, t31g, t33g, t40g, t40p, t41p, t41s, t42g, t42s, t42u, t43u, t46g, t46s, t46u, t48g, t48s, t52s, t53, t53w, t54s, t57w | Exact documented `SIP-<model>` hostname with a Yealink prefix, case-insensitive. |
 | Yealink | w70b | Exact documented `W70B` hostname of the DECT base with a Yealink prefix. |
 | Yealink | cp860, t21p, t32g, t38g, t49g, t56a, t58a, vp530, w52p, w56p, w60b, w7xp, w80 | No model-specific matcher. An E2 suffix, handset name or family ID does not establish an exact profile. |
-| Fanvil | h2u-v2, v62, v62-pro, v63, v64, v65, v67, x1s, x1sg, x1sp, x210, x3sg, x3sw, x3u, x3u-pro, x4sg, x4u, x5s, x5u, x6, x6u, x7, x7a | No confirmed option 12 fingerprint in the sources reviewed. The X3U Pro release notes confirm that the phone sends option 12. |
+| Fanvil | x3u, x3u-pro | Observed `X3U` with prefix `0C383E`. HA shows both model names until the phone identifies itself. |
+| Fanvil | h2u-v2, v62, v62-pro, v63, v64, v65, v67, x1s, x1sg, x1sp, x210, x3sg, x3sw, x4sg, x4u, x5s, x5u, x6, x6u, x7, x7a | No verified model hostname for these phones. |
+| Gigaset | A540 IP (discovery only) | Observed `A540-IP` with prefix `7C2F80`. This suggests the base, without a provisioning profile. |
 | Grandstream | grp2612, grp2612w, grp2613, grp2614, grp2615, grp2616, gswave, gxp116x, gxp1450bk, gxp17xx, gxp20xx, gxp2100, gxp2124, gxp2130, gxp2135, gxp2140, gxp2160, gxp2170, gxp21xx, gxp21xxbk, gxp2200, gxp3240, gxv300x, gxv3140, gxv3175, gxv3175v2, wp810, wp820 | No confirmed model hostname matcher. GRP2614 exposes a configurable option 12. The gswave profile is a softphone. |
 
 Yealink lists option 12 factory hostnames in the administration guides. The
@@ -31,6 +33,23 @@ W70B uses the base name without the SIP prefix. The integration tests exercise
 model recognition and Home Assistant's native discovery flow with example
 leases. Physical startup and provisioning require separate observation.
 [Yealink desk phone guide V86.60](https://support.yealink.com/docs/cp920/yealink-sip-t2-series-t3-series-t4-series-t5-series-cp920-ip-phones-administrator-guide-v86-60-pdf/66e9a9edb3ac435a80105f7e6ca86820) · [Yealink desk phone guide V83.30](https://snr.systems/site/data-files/Yealink/SIP-T23/Yealink_SIP-T2_Series_T4_Series_T5_Series_IP_Phones_Administrator_Guide_V83_30.pdf) · [Yealink DECT DHCP settings](https://support.yealink.com/docs/w71p-w70b-w71h/dhcp-option-for-ipv4/5790d285c57b4db69ba83ce011d7725c) · [Fanvil firmware 2.12.20](https://fanvil.com/upload/files/20240730/222142dj2v.pdf) · [Grandstream GRP administration guide](https://documentation.grandstream.com/knowledge-base/grp261x-grp262x-grp263x-series-administration-guide/)
+
+### If a phone disappears after a restart
+
+Check **Settings > Devices & services > Discovered**. A recognized DHCP
+record can bring back the proposal even when the phone was already on
+before Home Assistant started. Discovery checks the hostname together with
+the manufacturer prefix. A custom hostname may prevent that match.
+
+An unconfigured phone's SIP PnP announcement can also reappear for up
+to 24 hours from the last announcement. Restarting Home Assistant does
+not extend that period. Before setup, VoIP Stack checks for a new
+announcement or a matching DHCP record. An old proposal cannot send a
+configuration to a phone.
+
+The Gigaset A540 IP can appear here even though the public catalog has no
+setup instructions for it. To use it now, configure its SIP account directly
+on the base. Choosing another model's profile can produce incorrect settings.
 
 ## How a phone can obtain its configuration
 

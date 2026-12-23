@@ -317,3 +317,82 @@ async def test_ignored_and_disabled_dhcp_discovery_create_no_inventory_or_pendin
         data=info(macaddress="000413000002", hostname="snom360-000002"))
     assert result["type"] == "abort" and result["reason"] == "phone_discovery_expired"
     assert not proposals(lab) and not physical_phone_records(lab.entry)
+
+
+@pytest.mark.parametrize(("mac", "hostname"), [
+    ("0c383e000001", "Fanvil"), ("0c383e000001", "A540-IP"),
+    ("7c2f80000001", "X3U"), ("7c2f80000001", "a540"), ("7c2f80000001", "a540-ip-office"),
+    ("0c383e000001", "X3U-guest"), ("001122334455", "A540-IP"),
+])
+def test_dhcp_rejects_mismatched_families(mac, hostname):
+    with pytest.raises(ValueError, match="invalid_phone_discovery"):
+        dhcp_identity(info(macaddress=mac, hostname=hostname))
+
+
+async def test_native_fanvil_and_gigaset_hints_are_inventory_only(discovery_lab):
+    from custom_components.voip_stack.ha.configuration.phone_enrollment import phone_dhcp_host
+    from custom_components.voip_stack.ha.configuration.physical_phone import matches_announced_model
+
+    lab = discovery_lab
+    watcher = native_cache(lab, matched=True)
+    if not lab.hass.is_running:
+        await lab.hass.async_start()
+    watcher.async_process_client("10.0.0.61", "X3U", "0c383e000001")
+    watcher.async_process_client("10.0.0.62", "A540-IP", "7c2f80000002")
+    watcher.async_process_client("10.0.0.63", "A540-IP", "0c383e000003")
+    watcher.async_process_client("10.0.0.64", "X3U", "7c2f80000004")
+    await lab.hass.async_block_till_done(wait_background_tasks=True)
+    names = {flow["context"]["title_placeholders"]["name"] for flow in proposals(lab)}
+    assert names == {"Fanvil X3U / X3U Pro", "Gigaset A540 IP"}
+    assert len(proposals(lab)) == 2 and len(lab.collector.candidates) == 2
+    phone = lab.collector.candidates["0c383e000001"]
+    for model in ("x3u", "x3u-pro"):
+        assert not matches_announced_model("fanvil", model, phone.vendor, phone.model)
+        assert not phone_dhcp_host(lab.hass, {"mac": phone.mac, "profile_id": "fanvil/" + model})
+    assert not any(c.pnp_host or c.token for c in lab.collector.candidates.values())
+    assert not physical_phone_records(lab.entry) and not lab.sent
+    lab.catalog_guard.assert_not_called()
+
+
+async def test_gigaset_and_fanvil_already_on_lan_are_found_during_setup(discovery_lab):
+    lab = discovery_lab
+    watcher = native_cache(lab)
+    watcher.async_process_client("10.0.0.61", "x3u", "0c383e000001")
+    watcher.async_process_client("10.0.0.62", "a540-ip", "7c2f80000002")
+    await lab.collector.async_start()
+    await lab.hass.async_block_till_done()
+    assert {c.host for c in lab.collector.candidates.values()} == {"10.0.0.61", "10.0.0.62"}
+    assert len(proposals(lab)) == 2 and not lab.sent
+
+
+async def test_gigaset_pnp_hint_survives_ten_reloads_without_new_authority(discovery_lab):
+    from custom_components.voip_stack.core import sip
+
+    lab = discovery_lab
+    watcher = native_cache(lab)
+    mac = "7c2f80000002"
+    address = "10.0.0.62"
+    watcher.async_process_client(address, "A540-IP", mac)
+    await lab.collector.async_start()
+    await lab.hass.async_block_till_done()
+    uri = f"sip:MAC%3A{mac}@224.0.1.75"
+    request = sip.SipMessage(method="SUBSCRIBE", uri=uri, headers=(
+        ("From", f"<{uri}>;tag=test"), ("Contact", f"<sip:{address}:5060>"),
+        ("Event", 'ua-profile;vendor="Gigaset";model="A540 IP"')))
+    first = await lab.collector.handle(request, (address, 5060), "UDP")
+    assert first.status == 200 and not first.follow_up
+    await lab.hass.async_block_till_done()
+    observed = lab.collector.candidates[mac].last_pnp
+    assert observed
+    for _ in range(10):
+        await lab.collector.async_close()
+        lab.collector = lab.runtime.phone_discovery = PhoneDiscovery(lab.hass, lab.entry)
+        await lab.collector.async_start()
+        await lab.hass.async_block_till_done()
+        flow, = proposals(lab)
+        assert flow["context"]["title_placeholders"]["name"] == "Gigaset A540 IP"
+        candidate = lab.collector.candidates[mac]
+        assert candidate.current_host(lab.hass) == address and candidate.last_pnp == observed
+        assert not candidate.token and not candidate.pnp_host and candidate.native_subentry is None
+        assert not physical_phone_records(lab.entry)
+    lab.catalog_guard.assert_not_called()

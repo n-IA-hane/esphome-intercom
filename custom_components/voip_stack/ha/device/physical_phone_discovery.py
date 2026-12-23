@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from ..configuration.phone_enrollment import dhcp_identity, enrollment_matches
+from ..configuration.phone_enrollment import dhcp_identity, enrollment_matches, phone_dhcp_host
 
 import asyncio
 from dataclasses import dataclass, field
@@ -19,6 +19,7 @@ import socket
 import time
 
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.storage import Store
 
 from ...core import sip
 from ..configuration.physical_phone import (
@@ -29,6 +30,8 @@ from ..runtime.entry import runtime_data
 
 PNP_ADDRESS = "224.0.1.75"
 PNP_PORT = 5060
+HINT_TTL = 86400
+MAX_CANDIDATES = 64
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -44,12 +47,19 @@ class PhoneCandidate:
     flow_id: str = ""
     native_subentry: object | None = field(default=None, repr=False)
     pnp_host: str = field(default="", repr=False)
+    last_pnp: float = 0
     _flow_task: asyncio.Task | None = field(default=None, repr=False)
     _flow_context: dict | None = field(default=None, repr=False)
 
     def public(self):
         return {"mac": self.mac, "host": self.host, "vendor": self.vendor, "model": self.model,
                 **({"phone_id": self.phone_id} if self.phone_id else {})}
+
+    def current_host(self, hass):
+        """A restored announcement can describe a phone but cannot establish its address."""
+        if self.last_pnp and not self.pnp_host:
+            return phone_dhcp_host(hass, {"mac": self.mac}, require_model=False)
+        return self.host
 
     def setup_data(self):
         """Allocate the native draft only when the user chooses management."""
@@ -103,6 +113,9 @@ class PhoneDiscovery:
         self._closed = False
         self._start_lock = asyncio.Lock()
         self._dhcp_backfilled = False
+        self.store = Store(hass, 1, f"voip_stack.phone_discovery.{entry.entry_id}", private=True, atomic_writes=True)
+        self._loaded = False
+        self._dirty = False
 
     def owned(self):
         return (not self._closed and runtime_data(self.hass) is self.runtime
@@ -110,6 +123,20 @@ class PhoneDiscovery:
 
     async def async_start(self):
         async with self._start_lock:
+            if not self.owned():
+                return
+            if not self._loaded:
+                saved = await self.store.async_load() or {}
+                if not self.owned():
+                    return
+                self._loaded = True
+                self._restore(saved)
+                if saved != self._hints():
+                    self._save_later()
+            elif any(c.last_pnp for c in self.candidates.values()):
+                # Reconciliation can follow adoption. Keep the live exchange
+                # for delivery, but remove its discovery hint from storage.
+                self._save_later()
             dhcp_available = "dhcp" in self.hass.config.components
             if self.owned() and dhcp_available and not self._dhcp_backfilled:
                 from homeassistant.components.dhcp import async_discovered_service_info
@@ -126,17 +153,75 @@ class PhoneDiscovery:
                     raise
                 _LOGGER.warning("SIP phone discovery unavailable; native DHCP remains active (%s)", type(error).__name__)
 
+    def _available(self, mac, configured):
+        return mac not in configured and not self.hass.config_entries.async_entry_for_domain_unique_id(
+            "voip_stack", "physical_phone:" + mac)
+
+    def _hints(self):
+        """Whitelist only display fields and the original wall-clock observation."""
+        configured = {phone["mac"] for phone in physical_phone_records(self.entry).values()}
+        now = time.time()
+        return {mac: {"host": c.host, "model": c.model, "vendor": c.vendor, "seen": c.last_pnp}
+                for mac, c in self.candidates.items() if c.last_pnp and 0 <= now - c.last_pnp < HINT_TTL
+                and self._available(mac, configured)}
+
+    def _save_later(self):
+        if self._loaded and not self._dirty:
+            self._dirty = True
+
+            def snapshot():
+                self._dirty = False
+                return self._hints()
+
+            self.store.async_delay_save(snapshot, 5)
+
+    def _restore(self, saved):
+        if not isinstance(saved, dict):
+            return
+        now = time.time()
+        configured = {phone["mac"] for phone in physical_phone_records(self.entry).values()}
+        for mac, row in saved.items():
+            if len(self.candidates) >= MAX_CANDIDATES:
+                break
+            if (not isinstance(mac, str) or not re.fullmatch("[0-9a-f]{12}", mac) or not isinstance(row, dict)
+                    or not self._available(mac, configured)):
+                continue
+            try:
+                seen, host, vendor, model = (row[k] for k in ("seen", "host", "vendor", "model"))
+                if (type(seen) not in (float, int) or not 0 <= now - seen < HINT_TTL
+                        or not isinstance(host, str) or not ipaddress.ip_address(host).is_private
+                        or not isinstance(vendor, str) or not isinstance(model, str)
+                        or len(vendor) > 64 or len(model) > 80):
+                    continue
+            except (KeyError, ValueError, OverflowError):
+                continue
+            candidate = self.candidates.get(mac)
+            if candidate is None:
+                candidate = self.candidates[mac] = PhoneCandidate("", mac, host, vendor, model)
+            elif candidate.pnp_host or candidate.native_subentry is not None:
+                continue
+            else:
+                # DHCP may have supplied a family name while the store was loading.
+                candidate.vendor, candidate.model = vendor or candidate.vendor, model or candidate.model
+            candidate.last_pnp = seen
+            candidate.seen = time.monotonic() - (now - seen)
+            self._schedule_flow(candidate)
+
     def _prune_candidates(self):
         for key, expired in tuple(self.candidates.items()):
-            if time.monotonic() - expired.seen >= 86400:
+            if time.monotonic() - expired.seen >= HINT_TTL:
                 self._abort_candidate_flow(expired)
                 if expired._flow_task is not None:
                     expired._flow_task.cancel()
                 del self.candidates[key]
+                if expired.last_pnp:
+                    self._save_later()
 
     def _schedule_flow(self, candidate):
         if candidate._flow_task is None or candidate._flow_task.done():
-            task = candidate._flow_task = self.hass.async_create_task(self._start_flow(candidate), "voip-phone-discovery")
+            # Finish merging announcements before entering HA's config-flow loader.
+            task = candidate._flow_task = self.hass.async_create_task(
+                self._start_flow(candidate), "voip-phone-discovery", eager_start=False)
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
 
@@ -153,10 +238,15 @@ class PhoneDiscovery:
         self._prune_candidates()
         candidate = self.candidates.get(mac)
         if candidate is None:
-            if len(self.candidates) >= 64:
+            if len(self.candidates) >= MAX_CANDIDATES:
                 return None
             candidate = self.candidates[mac] = PhoneCandidate("", mac, host, vendor, model)
-        candidate.host, candidate.seen = host, time.monotonic()
+        candidate.host = host
+        if not candidate.last_pnp:
+            candidate.seen = time.monotonic()
+        if candidate.native_subentry is None:
+            candidate.vendor = candidate.vendor or vendor
+            candidate.model = candidate.model or model
         if start_flow:
             self._schedule_flow(candidate)
         return candidate
@@ -222,14 +312,20 @@ class PhoneDiscovery:
         from ..configuration.const import DOMAIN
         if not self.owned() or self.candidates.get(candidate.mac) is not candidate:
             return
+        title = {"name": phone_candidate_name(candidate.vendor, candidate.model) or candidate.mac}
         try:
             if candidate.flow_id:
-                self.hass.config_entries.flow.async_get(candidate.flow_id)
-                return
+                flow = self.hass.config_entries.flow.async_get(candidate.flow_id)
+                # HA notifies open discovery lists only on add/remove. Replace
+                # an untouched card once when PnP refines the DHCP family.
+                if (flow.get("step_id") != "phone_discovered" or candidate.native_subentry is not None
+                        or flow["context"].get("dismiss_protected")
+                        or flow["context"].get("title_placeholders") == title):
+                    return
+                self._abort_candidate_flow(candidate)
         except UnknownFlow:
             candidate.flow_id = ""
-        context = candidate._flow_context = {"source": SOURCE_INTEGRATION_DISCOVERY,
-            "title_placeholders": {"name": phone_candidate_name(candidate.vendor, candidate.model) or candidate.mac}}
+        context = candidate._flow_context = {"source": SOURCE_INTEGRATION_DISCOVERY, "title_placeholders": title}
         try:
             result = await self.hass.config_entries.flow.async_init(DOMAIN, context=context,
                 data={"discovery_candidate": candidate.public()})
@@ -274,18 +370,20 @@ class PhoneDiscovery:
         candidate = self.candidates.get(mac)
         accepted = SipRequestResult(200, headers=(("Expires", "0"),), to_tag=secrets.token_hex(8))
         if phone is None:
-            if candidate is not None and candidate.host != addr[0]:
+            if candidate is not None and candidate.current_host(self.hass) not in ("", addr[0]):
                 return SipRequestResult(403, "Forbidden")
             if candidate is None:
-                if len(self.candidates) >= 64:
+                if len(self.candidates) >= MAX_CANDIDATES:
                     return SipRequestResult(503, "Service Unavailable")
                 candidate = self.candidates[mac] = PhoneCandidate("", mac, addr[0], vendor, model)
             candidate.seen, candidate.host = time.monotonic(), addr[0]
             candidate.pnp_host = addr[0]
-            if vendor:
+            candidate.last_pnp = time.time()
+            if vendor and candidate.native_subentry is None:
                 candidate.vendor = vendor
-            if model:
+            if model and candidate.native_subentry is None:
                 candidate.model = model
+            self._save_later()
             self._schedule_flow(candidate)
             # Admission is not adoption. Neither an enabled provisioner nor a
             # guessed MAC authorizes sending this private URL to an unknown UA.
@@ -302,7 +400,7 @@ class PhoneDiscovery:
             if "pnp_enrollment" in phone:
                 return enrollment_matches(self.hass, phone, addr[0], vendor, model)
             return (candidate is not None and self.candidates.get(mac) is candidate
-                    and time.monotonic() - candidate.seen < 86400 and candidate.pnp_host == addr[0]
+                    and time.monotonic() - candidate.seen < HINT_TTL and candidate.pnp_host == addr[0]
                     and candidate.phone_id == phone["phone_id"]
                     and secrets.compare_digest(candidate.token, phone["provisioning_token"]))
 
@@ -341,6 +439,8 @@ class PhoneDiscovery:
             self._transport = None
 
     async def async_close(self):
+        if self._closed:
+            return
         self._closed = True
         self._close_transport()
         for candidate in self.candidates.values():
@@ -352,6 +452,8 @@ class PhoneDiscovery:
         self._tasks.clear()
         for candidate in self.candidates.values():
             self._abort_candidate_flow(candidate)
+        if self._dirty or (self._loaded and any(c.last_pnp for c in self.candidates.values())):
+            await self.store.async_save(self._hints())
         self.candidates.clear()
 
 

@@ -681,6 +681,7 @@ PY
       tests/test_contacts_panel_browser.py
       tests/test_contact_voicemail_browser.py
       tests/test_quick_dial_admin_browser.py
+      tests/test_bulk_contact_visibility_browser.py
       tests/test_contact_files_guidance_browser.py
       tests/test_contact_sources_guidance_browser.py
       tests/test_phonebook_picker_browser.py

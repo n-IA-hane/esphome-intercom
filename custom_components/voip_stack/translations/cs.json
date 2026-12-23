@@ -344,7 +344,7 @@
       },
       "phone_discovered": {
         "title": "Discovered phone: {name}",
-        "description": "Telefon se ohlásil na adrese {host} (MAC {mac}). Můžete jej ponechat mezi objevenými zařízeními nebo ignorovat. Pro správu zapněte zřizování a dokončete nastavení telefonu."
+        "description": "Home Assistant naposledy zjistil tento telefon na adrese {host} (MAC {mac}). Můžete jej ignorovat nebo ponechat zde. Pro automatické nastavení povolte zřizování a vyberte přesný model. Pokud model chybí, nastavte účet SIP přímo na telefonu."
       },
       "phone_user": {
         "title": "Physical phone",
@@ -629,7 +629,8 @@
       "phone_mobile_missing": "Vyberte v kontaktech mobilní číslo propojené s účtem.",
       "phone_mail_recipient": "Povolte hlasovou schránku a vyberte příjemce SMTP.",
       "trunk_number_plan_invalid": "Zkontrolujte čísla, délku a místní cíle. Odstraňte duplicity.",
-      "invalid_assist_limit": "Zadejte celé číslo od 1 do 16."
+      "invalid_assist_limit": "Zadejte celé číslo od 1 do 16.",
+      "phone_discovery_waiting": "Home Assistant od restartu tento telefon zatím nezjistil. Počkejte na nové oznámení telefonu nebo aktualizaci DHCP a zkuste to znovu."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack byl úspěšně překonfigurován.",

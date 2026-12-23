@@ -344,7 +344,7 @@
       },
       "phone_discovered": {
         "title": "Telefono rilevato: {name}",
-        "description": "Il telefono ha annunciato la sua presenza da {host} (MAC {mac}). Puoi lasciarlo tra i dispositivi rilevati o scegliere Ignora. Per gestirlo, abilita il provisioning e completa la configurazione."
+        "description": "Home Assistant ha rilevato questo telefono all'indirizzo {host} (MAC {mac}). Puoi ignorarlo o lasciarlo qui. Per configurarlo automaticamente, abilita il provisioning e scegli il modello esatto. Se manca, inserisci l'account SIP direttamente sul telefono."
       },
       "phone_user": {
         "title": "Telefono fisico",
@@ -629,7 +629,8 @@
       "phone_mobile_missing": "Scegli un cellulare associato a questo account in Contatti.",
       "phone_mail_recipient": "Abilita la segreteria e scegli un destinatario SMTP esistente.",
       "trunk_number_plan_invalid": "Controlla numeri, quantità di cifre e destinazioni locali. Rimuovi i duplicati.",
-      "invalid_assist_limit": "Inserisci un numero intero da 1 a 16."
+      "invalid_assist_limit": "Inserisci un numero intero da 1 a 16.",
+      "phone_discovery_waiting": "Dopo il riavvio Home Assistant non ha ancora rilevato questo telefono. Attendi un nuovo annuncio del telefono o un aggiornamento DHCP e riprova."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack riconfigurato correttamente.",

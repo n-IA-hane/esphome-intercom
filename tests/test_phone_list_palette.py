@@ -39,6 +39,7 @@ def palette_config(build, output, body, icon_font):
         struct Contact {
           std::string_view name; ContactKind kind;
           bool auto_blf{true};
+          ContactOrigin origin{ContactOrigin::MANUAL};
           std::string number;
           std::string_view stable_id()const{return name;}
         };

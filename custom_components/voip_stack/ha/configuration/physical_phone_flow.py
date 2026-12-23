@@ -218,7 +218,8 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         discovery = getattr(getattr(self._get_entry(), "runtime_data", None), "phone_discovery", None)
         candidate = getattr(discovery, "candidates", {}).get(mac)
         if (candidate is not None and discovery_enabled(self._get_entry())
-                and not getattr(discovery, "_closed", False) and time.monotonic() - candidate.seen < 86400):
+                and not getattr(discovery, "_closed", False) and time.monotonic() - candidate.seen < 86400
+                and candidate.current_host(self.hass)):
             self._seed.update(candidate.setup_data())
             self._inventory_draft = candidate.native_subentry
         if self._inventory_draft is None:
