@@ -643,7 +643,7 @@
       "phone_catalog_unavailable": "Il catalogo verificato dei profili non è disponibile. Riprova più tardi.",
       "phone_language_unsupported": "La lingua richiesta non è supportata. Scegli una lingua alternativa supportata.",
       "single_instance_allowed": "È possibile configurare un solo PBX VoIP Stack.",
-      "phone_configured": "Telefono fisico configurato.\n\n[Apri il provisioning]({provisioning_panel_url}) per copiare l'URL di questo telefono."
+      "phone_configured": "Telefono salvato. Se il telefono usa SIP Plug and Play, chiederà la configurazione al prossimo annuncio. Non serve copiare l'URL.\n\n[Apri il provisioning]({provisioning_panel_url}) per copiare l'URL per la configurazione manuale."
     }
   },
   "config_subentries": {
@@ -1659,7 +1659,7 @@
         "phone_catalog_unavailable": "Il catalogo verificato dei profili non è disponibile. Riprova più tardi.",
         "phone_language_unsupported": "La lingua richiesta non è supportata. Scegli una lingua alternativa supportata.",
         "reconfigure_successful": "Telefono fisico aggiornato.\n\n[Apri il provisioning]({provisioning_panel_url}) per copiare l'URL di questo telefono.",
-        "phone_configured": "Telefono fisico configurato.\n\n[Apri il provisioning]({provisioning_panel_url}) per copiare l'URL di questo telefono."
+        "phone_configured": "Telefono salvato. Se il telefono usa SIP Plug and Play, chiederà la configurazione al prossimo annuncio. Non serve copiare l'URL.\n\n[Apri il provisioning]({provisioning_panel_url}) per copiare l'URL per la configurazione manuale."
       }
     },
     "assist_phone": {

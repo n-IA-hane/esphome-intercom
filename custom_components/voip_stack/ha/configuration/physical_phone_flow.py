@@ -978,7 +978,9 @@ class DiscoveredPhoneEditor(PhysicalPhoneSubentryFlowHandler):
             return self.async_abort(reason=error)
         from .phone_enrollment import arm_dhcp_enrollment
 
-        arm_dhcp_enrollment(self.hass, data)
+        # A family-only DHCP proposal requires the admin to choose an exact
+        # model. A previously observed SIP device retains its own PnP binding.
+        arm_dhcp_enrollment(self.hass, data, allow_family=not self._candidate.last_pnp)
         return super()._store_inventory(data)
 
     def async_show_form(self, *, step_id, **kwargs):

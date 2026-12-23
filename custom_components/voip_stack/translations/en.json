@@ -643,7 +643,7 @@
       "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
       "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
       "single_instance_allowed": "Only one VoIP Stack PBX can be configured.",
-      "phone_configured": "Physical phone configured.\n\n[Open provisioning]({provisioning_panel_url}) to copy the URL for this phone."
+      "phone_configured": "Phone saved. With SIP Plug and Play enabled, the phone requests its settings on its next announcement. You can leave the URL alone.\n\n[Open provisioning]({provisioning_panel_url}) to copy the URL for manual setup."
     }
   },
   "config_subentries": {
@@ -1659,7 +1659,7 @@
         "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
         "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
         "reconfigure_successful": "Physical phone updated.\n\n[Open provisioning]({provisioning_panel_url}) to copy the URL for this phone.",
-        "phone_configured": "Physical phone configured.\n\n[Open provisioning]({provisioning_panel_url}) to copy the URL for this phone."
+        "phone_configured": "Phone saved. With SIP Plug and Play enabled, the phone requests its settings on its next announcement. You can leave the URL alone.\n\n[Open provisioning]({provisioning_panel_url}) to copy the URL for manual setup."
       }
     },
     "assist_phone": {

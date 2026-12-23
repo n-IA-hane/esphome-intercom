@@ -322,6 +322,12 @@ and the delivery methods available for each family in the
 [phone discovery matrix](PHONE_DISCOVERY_MATRIX.md).
 
 Accept the proposal, choose the model and optionally assign the first SIP account.
+If DHCP shows **Fanvil X3U / X3U Pro**, choose the exact handset model.
+The next SIP Plug and Play announcement must confirm your choice, even
+if the phone had never announced itself before adoption. Leave the URL
+field on the handset alone. For a phone already saved, press **Configure
+phone** on its Home Assistant device page to retry without removing its line.
+
 On a directly connected, trusted phone LAN, confirmation of a matching native
 DHCP discovery opens a one-hour window for that handset's SIP PnP request.
 HA verifies its current DHCP address, MAC and model. The next eligible request
