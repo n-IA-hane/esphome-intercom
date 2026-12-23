@@ -108,6 +108,8 @@ def assistant_flow(phone_lab, provider, monkeypatch):
 
 
 async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assistant_flow):
+    from custom_components.voip_stack.ha.configuration.assist_profiles import profile_current
+
     lab = assistant_flow
     lab.runtime.assist_config.update(name="Home", assist_endpoint_enabled=True, assist_extension="402")
     lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
@@ -132,6 +134,7 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
     entries = assemble_directory_entries(lab.hass, [], [])
     office = next(row for row in entries if row.extension == "403")
     assert profile_for_entry(lab.hass, office) == record
+    assert profile_current(lab.hass, record)
     legacy = next(row for row in entries if row.extension == "402")
     assert not profile_for_entry(lab.hass, legacy).external
     form = await flows.async_init(key, context={"source": "user"})
@@ -144,7 +147,10 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
     assert done["type"] == "abort" and done["reason"] == "reconfigure_successful"
     (updated,) = profiles(lab.entry)
     assert updated.identity == record.identity and updated.limit == 2 and not updated.tools
+    assert profile_current(lab.hass, updated) and not profile_current(lab.hass, record)
     lab.hass.config_entries.async_remove_subentry(lab.entry, record.identity)
+    assert not profile_current(lab.hass, updated)
+    assert profile_current(lab.hass, profile_for_entry(lab.hass, legacy))
     with pytest.raises(ValueError, match="unknown_assist_phone"):
         profile_for_entry(lab.hass, office)
     assert profile_for_entry(lab.hass, legacy).extension == "402"

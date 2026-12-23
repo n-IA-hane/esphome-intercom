@@ -5,8 +5,11 @@ from datetime import datetime
 import logging
 from zoneinfo import ZoneInfo
 
-from ..configuration.mailbox_config import mailbox_settings, smtp_recipients
-from ..media.mailbox import message_audio_reference
+from homeassistant.helpers.translation import async_get_translations
+
+from ..configuration.const import DOMAIN
+from ..configuration.mailbox_config import mailbox_settings, smtp_recipient_entity
+from ..media.mailbox import message_audio_reference, message_duration
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -21,10 +24,12 @@ def schedule_email(hass, archive, mailbox_id, message_id, settings, job):
         return
 
     async def deliver(saved):
+        labels = await async_get_translations(hass, hass.config.language, "common", [DOMAIN])
+        # Reread the mailbox and registry after the asynchronous translation lookup.
         current = mailbox_settings(hass, mailbox_id)
         if not current.get("enabled") or current.get("email_recipient") != recipient:
             return
-        target = smtp_recipients(hass).get(recipient)
+        target = smtp_recipient_entity(hass, recipient)
         if target is None or not hass.services.has_service("smtp", "send_message"):
             _LOGGER.warning("The voicemail SMTP recipient is unavailable. The recording was retained")
             return
@@ -32,13 +37,13 @@ def schedule_email(hass, archive, mailbox_id, message_id, settings, job):
         number = _line(saved.get("caller_number", ""))
         name = _line(saved.get("caller_name") or saved.get("caller") or number)
         stamp = datetime.fromtimestamp(saved["created_at"], ZoneInfo(hass.config.time_zone)).strftime("%Y-%m-%d %H:%M")
-        duration = max(s["start"] + s["frames"] / s["sample_rate"] for s in saved["segments"])
+        duration = message_duration(saved)
         transcript = saved.get("transcription") or {}
-        italian = hass.config.language.split("-")[0] == "it"
         heading, who, telephone, when, length, unavailable = (
-            ("Nuovo messaggio da", "Chiamante", "Numero", "Data", "Durata", "Trascrizione non disponibile")
-            if italian else
-            ("New voicemail from", "Caller", "Number", "Date", "Duration", "Transcription unavailable")
+            labels.get(f"component.{DOMAIN}.common.mail_{key}", default) for key, default in (
+                ("heading", "New voicemail from"), ("caller", "Caller"), ("number", "Number"),
+                ("date", "Date"), ("duration", "Duration"), ("unavailable", "Transcription unavailable"),
+            )
         )
         lines = [f"{who}: {name}"]
         if number and number != name:

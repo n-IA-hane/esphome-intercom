@@ -1,5 +1,11 @@
 {
   "common": {
+    "mail_heading": "رسالة صوتية جديدة من",
+    "mail_caller": "المتصل",
+    "mail_number": "الرقم",
+    "mail_date": "التاريخ",
+    "mail_duration": "المدة",
+    "mail_unavailable": "النسخ النصي غير متاح",
     "media_voicemail": "البريد الصوتي",
     "media_recording": "التسجيلات",
     "media_transcripts": "النسخ النصية",

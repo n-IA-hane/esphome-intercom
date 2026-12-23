@@ -1,5 +1,11 @@
 {
   "common": {
+    "mail_heading": "Nova mensagem de voz de",
+    "mail_caller": "Chamador",
+    "mail_number": "Número",
+    "mail_date": "Data",
+    "mail_duration": "Duração",
+    "mail_unavailable": "Transcrição indisponível",
     "media_voicemail": "Correio de voz",
     "media_recording": "Gravações",
     "media_transcripts": "Transcrições",

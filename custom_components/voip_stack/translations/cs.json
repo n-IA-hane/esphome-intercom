@@ -1,5 +1,11 @@
 {
   "common": {
+    "mail_heading": "Nová hlasová zpráva od",
+    "mail_caller": "Volající",
+    "mail_number": "Číslo",
+    "mail_date": "Datum",
+    "mail_duration": "Délka",
+    "mail_unavailable": "Přepis není k dispozici",
     "media_voicemail": "Hlasová schránka",
     "media_recording": "Nahrávky",
     "media_transcripts": "Přepisy",

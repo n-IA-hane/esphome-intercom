@@ -15,7 +15,7 @@ from ...pbx.call.application import AudioStream
 from ...apps.voicemail import MailboxAccess
 from ..media.announcement_media import async_audio_stream, tts_audio_output
 from ..configuration.const import EVENT_VOICEMAIL_CHANGED, EVENT_VOICEMAIL_RECEIVED, EVENT_VOICEMAIL_TRANSCRIBED
-from ..media.mailbox import message_audio_reference, verify_pin
+from ..media.mailbox import message_audio_reference, message_duration, verify_pin
 from ..configuration.mailbox_config import effective_transcription, mailbox_settings
 from ..configuration.duration_policy import resolve_service_timeout
 from ..media.mailbox_actions import transcribe_message
@@ -68,8 +68,7 @@ class MailboxServices:
         saved = self.archive.message(entry["id"], identity)
         if saved.get("email_claimed") or saved.get("transcription"):
             return
-        duration = max(segment["start"] + segment["frames"] / segment["sample_rate"]
-            for segment in entry["segments"])
+        duration = message_duration(entry)
         from ..diagnostics.keypad import keypad_progress
         keypad_progress(self.__hass, self._generation, self._party, "Voicemail saved",
                         outcome=f"{duration:.1f} s")

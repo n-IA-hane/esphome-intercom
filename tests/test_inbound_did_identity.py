@@ -11,6 +11,7 @@ from .voip_phase1_support import audio_format, sdp, sip, sip_listener
 from custom_components.voip_stack.drivers.sip.inbound_identity import (
     apply_inbound_identity, identity_fields, normalized_did_config,
 )
+from custom_components.voip_stack.drivers.sip.sip_ingress import apply_caller_identity
 
 
 def wire_invite(*, call_id="did-wire", to="001234", custom="009999", body=True):
@@ -61,6 +62,28 @@ def test_each_explicit_source_and_offerless_use_same_parser(source, expected, la
     assert invite.routing_target == "registration-account" and invite.target == "Public DID"
     with pytest.raises(FrozenInstanceError):
         invite.called_number = "changed"
+
+
+@pytest.mark.parametrize(("display", "local_lookup"), [
+    ("3331234567", False), ("00393331234567", False), ("+39 333 123 4567", True),
+    ("+393331234568", False), ("Support 3331234567", False), ("3331234567 ext 2", False),
+    ("anonymous", False), ("*3331234567", False), ("", True),
+])
+def test_admitted_trunk_uses_the_number_but_local_account_keeps_an_explicit_label(display, local_lookup):
+    number = "+393331234567"
+    request = sip.parse_message(wire_invite().replace(
+        b'"External Caller" <sip:001111@', f'"{display}" <sip:{number}@'.encode()))
+    initial = endpoint(trusted=False)._parse_initial_invite(request, ("127.0.0.1", 5090))
+    assert initial.caller_number == number
+    local = replace(initial, identified_source_endpoint_id="desk", authenticated_username=number)
+    trunk = replace(initial, received_via_trunk=True, trunk_id="provider-a")
+
+    def resolve(admitted):
+        return apply_caller_identity(request, admitted, trunk_config=lambda _: {},
+                                     display_name=lambda _, user: "Saved contact" if user == number else "")
+
+    assert resolve(trunk).caller == "Saved contact"
+    assert resolve(local).caller == ("Saved contact" if local_lookup else display)
 
 
 def test_default_retains_request_uri_compatibility_without_guessing_from_to_or_history():

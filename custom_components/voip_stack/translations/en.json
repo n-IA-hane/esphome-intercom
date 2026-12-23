@@ -1,5 +1,11 @@
 {
   "common": {
+    "mail_heading": "New voicemail from",
+    "mail_caller": "Caller",
+    "mail_number": "Number",
+    "mail_date": "Date",
+    "mail_duration": "Duration",
+    "mail_unavailable": "Transcription unavailable",
     "media_voicemail": "Voicemail",
     "media_recording": "Recordings",
     "media_transcripts": "Transcripts",

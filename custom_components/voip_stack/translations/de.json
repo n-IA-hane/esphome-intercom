@@ -1,5 +1,11 @@
 {
   "common": {
+    "mail_heading": "Neue Sprachnachricht von",
+    "mail_caller": "Anrufer",
+    "mail_number": "Nummer",
+    "mail_date": "Datum",
+    "mail_duration": "Dauer",
+    "mail_unavailable": "Transkription nicht verfügbar",
     "media_voicemail": "Mailbox",
     "media_recording": "Aufnahmen",
     "media_transcripts": "Transkripte",

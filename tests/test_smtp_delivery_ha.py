@@ -36,6 +36,26 @@ def offline_smtp(monkeypatch):
     client.return_value.send_message.assert_not_called()
 
 
+async def test_exact_recipient_rejects_reused_names_and_other_platforms(hass):
+    from custom_components.voip_stack.ha.configuration.mailbox_config import smtp_recipient_entity
+
+    registry = er.async_get(hass)
+    original = registry.async_get_or_create("notify", "smtp", "office")
+    renamed = registry.async_update_entity(original.entity_id, new_entity_id="notify.inbox")
+    assert smtp_recipient_entity(hass, original.id) == renamed
+    assert smtp_recipient_entity(hass, renamed.entity_id) is None
+    registry.async_remove(renamed.entity_id)
+    replacement = registry.async_get_or_create("notify", "smtp", "sales", suggested_object_id="inbox")
+    assert replacement.entity_id == renamed.entity_id
+    assert smtp_recipient_entity(hass, original.id) is None
+    assert smtp_recipient_entity(hass, replacement.id) == replacement
+    registry.async_update_entity(replacement.entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+    assert smtp_recipient_entity(hass, replacement.id) is None
+    for domain, platform in (("sensor", "smtp"), ("notify", "other")):
+        other = registry.async_get_or_create(domain, platform, "recipient")
+        assert smtp_recipient_entity(hass, other.id) is None
+
+
 async def _sender(hass, *addresses, name="Office"):
     entry = MockConfigEntry(domain="smtp", title=name, data={
         "sender": f"{name}@example.org", "server": "mail.invalid", "port": 587,

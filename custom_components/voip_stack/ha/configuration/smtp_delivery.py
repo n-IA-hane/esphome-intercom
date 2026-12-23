@@ -23,6 +23,7 @@ from homeassistant.helpers.storage import Store
 
 from ...pbx.contacts.model import normalize_email
 from .. import DOMAIN
+from .mailbox_config import smtp_recipient_entity
 
 _LOCK = f"{DOMAIN}.smtp_delivery_lock"
 _RELOAD_TIMEOUT = 20
@@ -40,14 +41,27 @@ def smtp_senders(hass) -> list[dict]:
             for sender in hass.config_entries.async_entries("smtp") if _available(sender)]
 
 
+def _unique_id(sender, address):
+    return f"{sender.entry_id}_{address}"
+
+
 def _entity(hass, sender, address):
     registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id("notify", "smtp", f"{sender.entry_id}_{address}")
+    entity_id = registry.async_get_entity_id("notify", "smtp", _unique_id(sender, address))
     if not entity_id or (entity := registry.async_get(entity_id)) is None:
         return None
     if entity.disabled or entity.config_entry_id != sender.entry_id:
         return None
     return entity
+
+
+def _addresses(sender):
+    return (row.unique_id for row in sender.subentries.values()
+            if row.subentry_type == "recipient" and row.unique_id)
+
+
+def _details(sender, address):
+    return {"email": address, "sender_id": sender.entry_id, "name": sender.title}
 
 
 def smtp_recipient_details(hass) -> dict[str, dict]:
@@ -56,16 +70,23 @@ def smtp_recipient_details(hass) -> dict[str, dict]:
     for sender in hass.config_entries.async_entries("smtp"):
         if not _available(sender):
             continue
-        for recipient in sender.subentries.values():
-            if recipient.subentry_type != "recipient" or not recipient.unique_id:
-                continue
-            if entity := _entity(hass, sender, recipient.unique_id):
-                details[entity.id] = {"email": recipient.unique_id, "sender_id": sender.entry_id, "name": sender.title}
+        for address in _addresses(sender):
+            if entity := _entity(hass, sender, address):
+                details[entity.id] = _details(sender, address)
     return details
 
 
 def smtp_recipient(hass, recipient_id: str) -> dict | None:
-    return smtp_recipient_details(hass).get(recipient_id)
+    """For one mailbox, inspect only its SMTP sender's current subentries."""
+    entity = smtp_recipient_entity(hass, recipient_id)
+    if entity is None or not entity.config_entry_id:
+        return None
+    sender = hass.config_entries.async_get_entry(entity.config_entry_id)
+    if _available(sender):
+        for address in _addresses(sender):
+            if _unique_id(sender, address) == entity.unique_id:
+                return _details(sender, address)
+    return None
 
 
 def _find(sender, email):

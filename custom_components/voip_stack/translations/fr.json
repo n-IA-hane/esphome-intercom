@@ -1,5 +1,11 @@
 {
   "common": {
+    "mail_heading": "Nouveau message vocal de",
+    "mail_caller": "Appelant",
+    "mail_number": "Numéro",
+    "mail_date": "Date",
+    "mail_duration": "Durée",
+    "mail_unavailable": "Transcription indisponible",
     "media_voicemail": "Messagerie vocale",
     "media_recording": "Enregistrements",
     "media_transcripts": "Transcriptions",
