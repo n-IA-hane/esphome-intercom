@@ -81,6 +81,9 @@ def pnp_identity(request, addr):
         value = str(value or "").strip().strip('"')
         if value[:4].casefold() == "mac:":
             value = value[4:]
+        elif len(value) == 15 and value[:3].casefold() == "mac":
+            # A compact device user has exactly twelve hex digits after MAC.
+            value = value[3:]
         if re.fullmatch(r"(?i)([0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}|(?:[0-9a-f]{2}-){5}[0-9a-f]{2})", value):
             identities.add(re.sub(r"[:-]", "", value).lower())
     if not identities:
