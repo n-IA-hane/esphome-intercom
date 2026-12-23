@@ -280,6 +280,58 @@ async def test_managed_desk_stale_editor_does_not_restore_released_keys(managed_
     assert record.data["keys"] == []
 
 
+@pytest.mark.parametrize("managed", [False, True])
+@pytest.mark.parametrize("last", ["bindings", "user", "same_key", "profile"])
+async def test_two_phone_editors_keep_the_other_pages_changes(physical_flow, request, managed, last):
+    state = physical_flow
+    lab = state.lab
+    lab.hass.config.external_url = "https://outside.example.org"
+    lab.hass.config.internal_url = "https://inside.example.org"
+    if managed:
+        request.getfixturevalue("managed_desk")
+    else:
+        saved = await submit(state, await binding_editor(state), bindings())
+        assert saved["reason"] == "reconfigure_successful"
+    record = physical_record(state)
+    lab.hass.config_entries.async_update_subentry(lab.entry, record,
+        data={**record.data, "provisioning_address": "local"})
+    keys = await reconfigure(state, "bindings")
+    first = keys["data_schema"]({})
+    first["keys"][0]["label"] = "Office BLF"
+    if last == "same_key":
+        other = await reconfigure(state, "bindings")
+        second = other["data_schema"]({})
+        second["keys"][0]["label"] = "Latest edit"
+        assert (await submit(state, other, second))["reason"] == "reconfigure_successful"
+        result = await submit(state, keys, first)
+        assert result["errors"] == {"base": "invalid_phone_configuration"}
+        assert result["data_schema"]({})["keys"][0]["label"] == "Latest edit"
+        assert record.data["keys"][0]["label"] == "Latest edit"
+        return
+    user = await reconfigure(state, "user")
+    changes = identity(profile_id=record.data["profile_id"], name="Updated desk", provisioning_address="internet")
+    if last == "profile":
+        changes["profile_id"] = "fanvil/h2u-v2"
+        assert (await submit(state, user, changes))["reason"] == "reconfigure_successful"
+        result = await submit(state, keys, first)
+        assert result["errors"] == {"base": "invalid_phone_configuration"}
+        assert record.data["profile_id"] == changes["profile_id"]
+        assert record.data["keys"][0]["label"] == ""
+        return
+    pages = [(user, changes), (keys, first)]
+    if last == "user":
+        pages.reverse()
+    assert (await submit(state, *pages[0]))["reason"] == "reconfigure_successful"
+    lab.hass.config_entries.async_update_subentry(lab.entry, record, data={
+        **record.data, "provisioning_token": "rotated", "pnp_enrollment": {"issued": 10}})
+    assert (await submit(state, *pages[1]))["reason"] == "reconfigure_successful"
+    assert record.title == record.data["name"] == "Updated desk"
+    assert record.data["provisioning_address"] == "internet"
+    assert record.data["keys"][0]["label"] == "Office BLF"
+    assert record.data["provisioning_token"] == "rotated"
+    assert record.data["pnp_enrollment"] == {"issued": 10}
+
+
 async def test_managed_desk_release_cannot_erase_concurrent_key_edits(managed_desk, monkeypatch):
     from custom_components.voip_stack.ha.configuration import physical_phone_validation
     from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_by_endpoint_id
@@ -301,6 +353,39 @@ async def test_managed_desk_release_cannot_erase_concurrent_key_edits(managed_de
     assert retry["errors"] == {"base": "invalid_phone_configuration"}
     assert record.data["lines"] == bindings()["lines"]
     assert record.data["keys"][0]["label"] == "Updated"
+
+
+@pytest.mark.parametrize("same_field", [False, True])
+async def test_phone_identity_edit_checks_only_changed_fields(physical_flow, same_field):
+    state = physical_flow
+    await submit(state, await start(state), identity())
+    record = physical_record(state)
+    first = await reconfigure(state, "user")
+    second = await reconfigure(state, "user")
+    changed = identity(name="Current name")
+    assert (await submit(state, second, changed))["reason"] == "reconfigure_successful"
+    edit = identity(name="Stale name") if same_field else identity(advanced={"host": "desk.local"})
+    result = await submit(state, first, edit)
+    if same_field:
+        assert result["errors"] == {"base": "invalid_phone_configuration"}
+    else:
+        assert result["reason"] == "reconfigure_successful"
+        assert record.data["host"] == "desk.local"
+    assert record.data["name"] == "Current name"
+
+
+async def test_profile_changed_while_selecting_language_reopens_current_identity(physical_flow):
+    state = physical_flow
+    await submit(state, await start(state), identity())
+    language = await submit(state, await reconfigure(state, "user"), identity(follow_ha_language=False))
+    assert language["step_id"] == "language"
+    other = await reconfigure(state, "user")
+    saved = await submit(state, other, identity(profile_id=state.catalog.empty_language))
+    assert saved["reason"] == "reconfigure_successful"
+    conflict = await submit(state, language, {"language": "it"})
+    assert conflict["step_id"] == "user"
+    assert conflict["errors"] == {"base": "invalid_phone_configuration"}
+    assert physical_record(state).data["profile_id"] == state.catalog.empty_language
 
 
 @pytest.mark.parametrize("missing", ["resync", "disable_lines", "clear_keys"])

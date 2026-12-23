@@ -57,15 +57,15 @@ def validate_did_form(user_input, existing):
     return {}
 
 
-def did_preview(data, entries, sample, *, unassigned, offline, unavailable, unchanged):
+def did_preview(data, entries, sample, *, resolve, mailboxes, unassigned, offline, unavailable, unchanged):
     """Render a small bounded preview using the same scoped matching rules as admission."""
     from ...pbx.plan.inbound_numbers import match_number
-    from ...pbx.plan.router import route_inbound_trunk
-    from ...pbx.plan.routing import CallContext, RouteAction, RouteReason
+    from ...pbx.plan.directory import MailboxMode
+    from ...pbx.plan.routing import RouteAction, RouteReason
     import re
 
     def label(value):
-        return "".join(c if c.isalnum() or c in " +.-_" else " " for c in value)[:80]
+        return "".join(c if c.isalnum() or c in " +.-_()" else " " for c in value)[:80]
 
     examples = []
     if sample:
@@ -87,12 +87,15 @@ def did_preview(data, entries, sample, *, unassigned, offline, unavailable, unch
         elif not match.destination:
             target = unassigned
         else:
-            decision = route_inbound_trunk(CallContext("", "inbound", "trunk",
-                route_hint=match.destination), entries)
+            decision = resolve(match.destination)
             target = label(match.destination)
             details = []
             if decision.entry is None:
                 details.append(unassigned)
+            elif (decision.action is RouteAction.VOICEMAIL
+                  and (mailbox := decision.entry.mailbox) is not None
+                  and mailbox.mode is MailboxMode.DEPOSIT):
+                target = label(mailboxes.get(mailbox.endpoint_id, decision.entry.display_name))
             else:
                 name = label(decision.entry.display_name).strip()
                 if name and name.casefold() != target.casefold():

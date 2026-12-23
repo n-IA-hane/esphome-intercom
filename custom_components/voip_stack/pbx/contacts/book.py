@@ -54,7 +54,7 @@ class ContactBook:
         contacts: Iterable[Contact],
         policies: Mapping[str, SourcePolicy],
         region: str,
-        *, revision: str = "",
+        *, revision: str = "", manual_share_mode: ShareMode = "all",
     ) -> None:
         self.revision = revision
         self._region = region
@@ -62,7 +62,7 @@ class ContactBook:
         effective: dict[str, SourcePolicy] = {
             p.source_id: p for p in policies.values() if p.source_id != MANUAL_SOURCE
         }
-        effective[MANUAL_SOURCE] = MANUAL_POLICY
+        effective[MANUAL_SOURCE] = replace(MANUAL_POLICY, share_mode=manual_share_mode)
         self._policies = effective
         self._folded_categories = {
             sid: frozenset(c.casefold() for c in p.share_categories)
@@ -85,15 +85,18 @@ class ContactBook:
             )
         )
         self._all: tuple[Contact, ...] = tuple(kept)
-        visible = [c for c in kept if self.is_shared(c)]
-        # A local file is editable by the administrator. To directory consumers
-        # it is a lookup source like CardDAV, never a set of PBX aliases.
-        self._personal = tuple(c for c in kept if c.visible_to and c.share_override == "share"
-                               and c.has_directory_target())
-        self._shared: tuple[Contact, ...] = tuple(self._published(c) for c in visible)
+        # Project each published row once, retaining source order across audiences.
+        self._published_by_id = {}
+        for original in kept:
+            scoped = original.visible_to and original.share_override == "share" and original.has_directory_target()
+            if scoped or self.is_shared(original):
+                public = self._published(original)
+                self._published_by_id[public.source_id, original.id] = (original, public)
+        self._shared = tuple(p for c, p in self._published_by_id.values() if not c.visible_to)
+        self._personal = tuple((c.visible_to, p) for c, p in self._published_by_id.values() if c.visible_to)
         self._alphabetical = tuple(sorted(self._shared, key=lambda c: (c.display_name().casefold(), c.id)))
         self._rank = {(c.source_id, c.id): i for i, c in enumerate(self._shared)}
-        self._shared_keys = frozenset((c.source_id, c.id) for c in visible)
+        self._shared_keys = frozenset((c.source_id, c.id) for c, _ in self._published_by_id.values() if not c.visible_to)
         self._rank_by_id: dict[str, int] = {}
         for i, c in enumerate(self._shared):
             self._rank_by_id.setdefault(c.id, i)
@@ -114,14 +117,20 @@ class ContactBook:
 
     def directory_contacts(self) -> Iterable[tuple[Contact, tuple[str, ...]]]:
         """Yield the directory's public fields with separate private account restrictions."""
-        for contact in self._all:
-            if self.is_shared(contact) or (contact.visible_to and contact.share_override == "share"
-                                           and contact.has_directory_target()):
-                yield self._published(contact), contact.visible_to
+        for original, public in self._published_by_id.values():
+            yield public, original.visible_to
+
+    def listed_contacts(self, viewer, selected=None):
+        """Join authorized directory fields to their owner without exposing private data."""
+        pairs = (self._published_by_id.values() if selected is None else
+                 (self._published_by_id[k] for k in selected if k in self._published_by_id))
+        for original, public in pairs:
+            if not original.visible_to or viewer in original.visible_to:
+                yield original, public
 
     def personal(self, viewer: str) -> tuple[Contact, ...]:
         """Additional publishable rows for one account, in source priority order."""
-        return tuple(self._published(c) for c in self._personal if viewer in c.visible_to) if viewer else ()
+        return tuple(public for allowed, public in self._personal if viewer in allowed) if viewer else ()
 
     def has_personal_contacts(self) -> bool:
         return bool(self._personal)

@@ -64,8 +64,10 @@ any of them from a desk phone, and keep only the courier on speed dial.
 1. In **Contacts > Import**, choose your file and check the preview. Keep
    **List the new contacts in everyone's phonebook** on. Leave **Also add a quick dial button**
    off. Complete the import.
-2. In **Contacts**, find the courier and choose **Edit**. Turn on **Also add a quick dial button** and save. To change several manual contacts together, select
-   their rows and choose **Add to quick dial** or **Remove from quick dial**.
+2. To give one account a shortcut, find the courier and open **Quick contacts**.
+   Choose the number and the extensions that should have it. To include it in
+   automatic lists instead, open its phonebook visibility settings and select
+   **Include in automatic quick contacts**.
 3. On [VoIP Dashboard or the phone card](DIALING_CONTACTS.md), the courier is
    immediately available. Open **Phonebook** to find any other customer.
 
@@ -76,8 +78,8 @@ any of them from a desk phone, and keep only the courier on speed dial.
 Alex and Sam make announcements. Everyone else just needs the ordinary
 phonebook. In **Contacts**, find **Announcements (7998)** and select its
 visibility button. Under **Who can find this in Phonebook?**, choose
-**Selected extensions only**. Add Alex and Sam, check **Also add a quick
-dial button** and save.
+**Selected extensions only**. Add Alex and Sam, check **Include in automatic
+quick contacts** and save.
 
 <img src="images/contacts-visibility.png" width="390" alt="Announcements on 7998 is visible to Alex 201 and Sam 302. Both get a quick dial button.">
 
@@ -86,9 +88,23 @@ dial button** and save.
   name with the cross. To remove the last account, choose **Nobody**.
 - **Nobody** leaves the entry in the administration panel. It can still
   identify an incoming caller. Someone who knows the number can still dial it.
-- **Also add a quick dial button** puts a shortcut on the Dashboard, in the
-  call menu and in the ESP phone's quick list. Leave this off to find
-  the entry only when opening **Phonebook**.
+- **Include in automatic quick contacts** adds a shortcut for accounts
+  that can see the entry and still use the automatic list.
+
+### Give just one extension a button
+
+Suppose both Alex and Sam should find the courier, but only Alex needs a
+button. Leave the phonebook visibility alone. Open **Quick contacts** beside
+the courier's name, choose the mobile number and select Alex. Save. The
+button goes to the end of Alex's list. The panel warns you if a change will
+create a personal list. Removing Sam's button leaves Sam's other choices intact.
+
+<img src="images/quick-contacts-assign.png" width="390" alt="Assign one number to selected extensions without changing who can find it">
+
+You can also select all matching results, including pages you haven't opened.
+Review the affected count and exclusions before applying a change. When
+editing an entire address book, **Also apply to new contacts in this address
+book** changes the default for future entries in that source.
 
 The selected account sees the common phonebook plus its own entries.
 A person using a shared phone can see the directory of the line they
@@ -351,8 +367,10 @@ slot. The central directory can hold many more contacts.
 
 Change **ESP static contact reserve** in **Sources** if you need more or
 less room for contacts in the firmware. The default is 8, adjustable from
-0 to 56. The phone keeps internal destinations first, then contacts added
-here and synced contacts in source priority order. When there is no space
+0 to 56. The automatic list keeps internal destinations first, followed by
+contacts added here and synced contacts in source priority order. A personal
+list uses the order you chose, including outside numbers. Each selected
+number takes one place. When there is no space
 for more shortcuts, use **Phonebook** to browse the remaining numbers.
 
 ## Manage contacts in the panel

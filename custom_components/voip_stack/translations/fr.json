@@ -1,5 +1,11 @@
 {
   "common": {
+    "mail_heading": "Nouveau message vocal de",
+    "mail_caller": "Appelant",
+    "mail_number": "Numéro",
+    "mail_date": "Date",
+    "mail_duration": "Durée",
+    "mail_unavailable": "Transcription indisponible",
     "media_voicemail": "Messagerie vocale",
     "media_recording": "Enregistrements",
     "media_transcripts": "Transcriptions",
@@ -750,6 +756,17 @@
                 "voicemail_transcription_enabled": "Les valeurs par défaut s'appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes.",
                 "voicemail_email_recipient": "Choisissez un destinataire SMTP de Home Assistant pour les enregistrements et les transcriptions disponibles. Dans Contacts > Fiche du contact, saisissez la nouvelle adresse, sélectionnez Envoyer à et enregistrez."
               }
+            },
+            "quick_contacts": {
+              "name": "Contacts rapides",
+              "data": {
+                "quick_order": "Ordre sur les cartes et les téléphones",
+                "quick_reset": "Rétablir la liste automatique"
+              },
+              "data_description": {
+                "quick_order": "Faites glisser pour réorganiser. La première modification crée une liste personnelle. Les nouveaux postes apparaîtront uniquement dans l'annuaire.",
+                "quick_reset": "Supprimer la liste personnelle et utiliser la liste automatique, nouveaux postes inclus."
+              }
             }
           }
         },
@@ -874,7 +891,8 @@
         "esphome_binding_multiple": "Sélectionnez un seul téléphone ESPHome par compte SIP. Vous pouvez aussi ajouter des téléphones de bureau.",
         "invalid_account_person": "Choisissez une personne de Home Assistant ou effacez le champ.",
         "phone_mobile_missing": "Choisissez un numéro de portable associé à ce compte dans Contacts.",
-        "phone_mail_recipient": "Activez la messagerie et choisissez un destinataire SMTP."
+        "phone_mail_recipient": "Activez la messagerie et choisissez un destinataire SMTP.",
+        "quick_invalid": "Choisissez un numéro par ligne et supprimez les doublons."
       },
       "abort": {
         "reconfigure_successful": "Téléphone reconfiguré avec succès.",
@@ -1372,10 +1390,12 @@
         },
         "bindings": {
           "title": "Lines and programmable keys",
-          "description": "Available SIP lines ({max_lines}) and programmable keys ({max_keys}) for this profile.",
+          "description": "Available SIP lines ({max_lines}) and programmable keys ({max_keys}) for this profile.\n\n{quick_layout}",
           "data": {
             "lines": "SIP lines",
-            "keys": "Programmable keys"
+            "keys": "Programmable keys",
+            "quick_action": "Contacts rapides sur ce téléphone",
+            "quick_line": "Compte pour les contacts rapides et le répertoire"
           },
           "sections": {
             "line": {
@@ -1401,7 +1421,9 @@
             }
           },
           "data_description": {
-            "keys": "New keys go at the end of the list. Drag keys to change their order."
+            "keys": "New keys go at the end of the list. Drag keys to change their order.",
+            "quick_action": "Laissez vide pour conserver la configuration. Suivre met à jour les touches disponibles quand les contacts rapides changent. Copier une fois crée des touches manuelles. Vérifiez les positions avant d'enregistrer.",
+            "quick_line": "Choisissez une ligne configurée. Sur les téléphones compatibles, le répertoire LDAP utilise aussi le compte suivi. Les touches manuelles conservent leurs lignes."
           }
         },
         "account": {
@@ -1509,6 +1531,13 @@
             "user": "Phone settings and model",
             "bindings": "Lines and key properties"
           }
+        },
+        "quick_preview": {
+          "title": "Vérifier les touches programmables",
+          "description": "**{action} · {account}**\n\n{layout}\n\n{notice}",
+          "data": {
+            "confirm": "Appliquer les positions indiquées ci-dessus"
+          }
         }
       },
       "error": {
@@ -1554,7 +1583,10 @@
         "invalid_external_number": "Saisissez un numéro par ligne avec des chiffres et un éventuel + initial.",
         "phone_transcription_requires_voicemail": "Activez d'abord la messagerie vocale.",
         "phone_transcription_unavailable": "Choisissez un moteur et une langue compatibles dans Reconfigurer > Transcription des messages vocaux ou vérifiez les paramètres de cette boîte.",
-        "invalid_account_person": "Choisissez une personne de Home Assistant ou effacez le champ."
+        "invalid_account_person": "Choisissez une personne de Home Assistant ou effacez le champ.",
+        "phone_quick_changed": "Le téléphone ou les contacts rapides du compte ont changé. Vérifiez à nouveau les positions.",
+        "phone_quick_unavailable": "Le compte ou le répertoire est indisponible. Vérifiez la ligne sélectionnée et réessayez.",
+        "phone_quick_reserved": "Cette position suit le compte. Choisissez une autre position ou personnalisez d'abord les touches."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -2089,6 +2121,32 @@
     "ringtone_profile": {
       "options": {
         "default": "Par défaut"
+      }
+    },
+    "quick_contact": {
+      "fields": {
+        "target": {
+          "name": "Contact et numéro"
+        }
+      }
+    },
+    "physical_phone_quick_action": {
+      "options": {
+        "follow": "Suivre ce compte",
+        "copy": "Copier une fois",
+        "personalize": "Personnaliser ces touches",
+        "restore": "Suivre à nouveau ce compte",
+        "stop": "Arrêter le suivi et vider les touches automatiques",
+        "active": "Touches automatiques",
+        "manual": "Touches manuelles conservées",
+        "empty": "Vide",
+        "overflow": "Plus de place",
+        "conflicts": "Déjà attribués ou incompatibles",
+        "follow_notice": "Home Assistant gérera toutes les positions automatiques indiquées, y compris les positions vides. Les changements apportés aux contacts rapides pourront les remplir ou les vider sans autre confirmation.",
+        "copy_notice": "La copie crée des touches manuelles indépendantes. Selon le profil, il faudra peut-être les effacer directement sur le téléphone.",
+        "personalize_notice": "Ces touches deviennent modifiables et ne suivent plus les changements du compte.",
+        "stop_notice": "Seules les positions automatiques indiquées seront vidées. Les touches manuelles resteront en place.",
+        "restore_notice": "Les contacts rapides du compte remplaceront les positions personnalisées indiquées, modifications comprises. Les positions vides pourront ensuite se remplir automatiquement."
       }
     }
   },

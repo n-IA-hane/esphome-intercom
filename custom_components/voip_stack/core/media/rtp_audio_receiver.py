@@ -247,7 +247,7 @@ class RtpAudioReceiver:
         fmt = self.format_for(packet.payload_type)
         if fmt is None:
             raise ValueError("unnegotiated RTP audio payload type")
-        rtp.validate_audio_payload_size(packet.payload, fmt)
+        packet = rtp.validated_audio_packet(packet, fmt)
         self.last_gap_ms = 0.0
         if not admitted:
             admitted_packet = self._receive_state.admit(packet, clock_rate=fmt.rtp_clock_rate)
@@ -333,7 +333,7 @@ class RtpAudioReceiver:
                     if self.has_pcm_observers:
                         self.decode_packet(current.payload_type, current.payload)
                     self._rendered_gap_ms = 0.0
-                    duration = rtp.audio_payload_duration_ms(current.payload, current_format)
+                    duration = current.audio_duration_ms(current_format)
                     self._next_timestamp = rtp.next_timestamp(current.timestamp,
                         round(duration * current_format.rtp_clock_rate / 1000))
                     continue
@@ -364,7 +364,7 @@ class RtpAudioReceiver:
                     decoded = self.decode(current.payload_type, current.payload, normalize_frames=normalize_frames)
                 if deliver_frames:
                     frames.extend(decoded)
-                duration = rtp.audio_payload_duration_ms(current.payload, current_format)
+                duration = current.audio_duration_ms(current_format)
                 self._next_timestamp = rtp.next_timestamp(current.timestamp,
                     round(duration * current_format.rtp_clock_rate / 1000))
             return frames
@@ -415,7 +415,7 @@ class RtpAudioReceiver:
             self._next_sequence = rtp.next_sequence(packet.sequence)
             self._timestamp_rate = fmt.rtp_clock_rate
             self._next_timestamp = rtp.next_timestamp(packet.timestamp,
-                round(rtp.audio_payload_duration_ms(packet.payload, fmt) * fmt.rtp_clock_rate / 1000))
+                round(packet.audio_duration_ms(fmt) * fmt.rtp_clock_rate / 1000))
             self._rendered_gap_ms = 0.0
         self.observe_payload(packet.payload_type)
 

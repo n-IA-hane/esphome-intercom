@@ -458,6 +458,95 @@ def test_conference_ring_esp_mirror_uses_canonical_account_state_without_firmwar
     ("paging_groups", "Gruppi annunci", "paging"),
     ("conference_group", "Gruppo conferenza", "conference"),
 ])
+def test_phonebook_only_group_survives_another_membership_change(card_page, field, label, kind):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async ({field,kind}) => {
+      window.saves=[];
+      let confirmed={...card._accountSnapshot,groups:{[field]:'Support'},queues:['Support'],paging_groups:['support']};
+      const contacts=['Support','Sales'].map((name,index)=>({
+        id:kind+':'+name.toLowerCase(),name,extension:String(700+index),
+        metadata:{directory_destination:true,quick_dial:!!index,
+          ...(kind==='paging'?{virtual_endpoint:kind,paging_group_id:name.toLowerCase()}
+            :kind==='queue'?{virtual_endpoint:kind}:{group_type:kind,group_id:name.toLowerCase()})}
+      }));
+      card._sharedEntityIds={phonebook:'sensor.contacts'};
+      card._hass.states['sensor.contacts']={attributes:{roster_json:JSON.stringify({contacts})}};
+      card._loadSharedRoster();
+      card._hass.services={voip_stack:{set_phone_memberships:{},set_phone_queues:{}}};
+      card._hass.callService=async(domain,service,data)=>{
+        saves.push({domain,service,data});
+        const values=data.value||data.queues;
+        if(['ring_group','conference_group'].includes(field)) {
+          const names=values.map(id=>contacts.find(row=>row.metadata.group_id===id).name);
+          confirmed={...confirmed,groups:{[field]:names.join(', ')}};
+        } else confirmed={...confirmed,[field]:[...values]};
+      };
+      card._loadAccountState=async()=>queryCardState(confirmed);
+      await queryCardState(confirmed);
+    }""", {"field":field, "kind":kind})
+    menu = page.locator(".destination-select")
+    assert menu.locator("option").all_text_contents() == ["Rubrica…", "Sales"]
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    groups = page.get_by_role("group", name=label, exact=True)
+    groups.locator("summary").click()
+    support = groups.get_by_role("checkbox", name="Support", exact=True)
+    sales = groups.get_by_role("checkbox", name="Sales", exact=True)
+    sales.check()
+    both = ["Sales", "Support"] if field == "queues" else ["sales", "support"]
+    assert page.evaluate("saves.map(s=>s.data.value||s.data.queues)") == [both]
+    expect(support).to_be_checked()
+    expect(sales).to_be_checked()
+    support.uncheck()
+    expect(support).not_to_be_checked()
+    expect(sales).to_be_checked()
+    assert page.evaluate("saves.map(s=>s.data.value||s.data.queues)") == [both, both[:1]]
+
+
+def test_incomplete_account_directory_cannot_replace_saved_memberships(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""async () => {
+      window.saves=[];
+      card._hass.services={voip_stack:{set_phone_queues:{}}};
+      card._hass.callService=async(...args)=>saves.push(args);
+      await queryCardState({...card._accountSnapshot,queues:['Support']});
+      const send=card._hass.callWS;
+      card._hass.callWS=req=>req.type==='voip_stack/phonebook/for_account'
+        ? new Promise(resolve=>{window.finish=()=>resolve({account_directory:'A',contacts:[
+          {id:'queue:support',name:'Support',metadata:{virtual_endpoint:'queue',quick_dial:false}}]})})
+        : send(req);
+      card._sharedEntityIds={phonebook:'sensor.contacts'};
+      card._hass.states['sensor.contacts']={attributes:{roster_json:JSON.stringify({account_directory:'A',
+        contacts:[{id:'queue:sales',name:'Sales',metadata:{virtual_endpoint:'queue'}}]})}};
+      card._loadSharedRoster();
+      card._render();
+    }""")
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    group = page.get_by_role("group", name="Code", exact=True)
+    group.locator("summary").click()
+    sales = group.get_by_role("checkbox", name="Sales", exact=True)
+    support = group.get_by_role("checkbox", name="Support", exact=True)
+    expect(sales).to_be_disabled(timeout=1200)
+    expect(support).to_have_count(0)
+    page.evaluate("finish()")
+    expect(support).to_be_checked()
+    expect(sales).to_be_enabled()
+    page.evaluate("card._directoryScope.revoke()")
+    expect(support).to_have_count(0)
+    expect(sales).to_be_disabled()
+    sales.evaluate("el=>el.click()")
+    assert page.evaluate("saves") == []
+
+
+@pytest.mark.parametrize("field,label,kind", [
+    ("ring_group", "Gruppo di squillo", "ring"),
+    ("queues", "Code", "queue"),
+    ("paging_groups", "Gruppi annunci", "paging"),
+    ("conference_group", "Gruppo conferenza", "conference"),
+])
 def test_membership_picker_does_not_invent_saved_groups_outside_catalog(card_page, field, label, kind):
     from playwright.sync_api import expect
 

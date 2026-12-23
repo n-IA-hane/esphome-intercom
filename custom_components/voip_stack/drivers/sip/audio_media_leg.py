@@ -827,7 +827,7 @@ class AudioMediaLeg:
             self.counters["drop_payload"] += 1
             return
         try:
-            rtp.validate_audio_payload_size(packet.payload, fmt)
+            packet = rtp.validated_audio_packet(packet, fmt)
         except rtp.RtpError:
             self.counters["drop_payload_size"] += 1
             self.counters["decode_error"] += 1
@@ -851,7 +851,7 @@ class AudioMediaLeg:
             self.tx_frames.clear()
         if (self.attachment is None or self.attachment.awaiting_consumer) and self._initial_receive:
             self._queue_initial_receive("audio", packet, fmt, state.changed,
-                size=len(data), duration=rtp.audio_payload_duration_ms(packet.payload, fmt))
+                size=len(data), duration=packet.audio_duration_ms(fmt))
             return
         self._deliver_admitted_packet(packet, fmt, state.changed)
 

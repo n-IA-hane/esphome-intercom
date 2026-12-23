@@ -12,9 +12,9 @@ const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIC
 const { publicDisplayName, publicDisplayAddress } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { installWheelScrollHandoff } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
-const { AccountDirectory, localPhonebookPage, contactNumbers, telephoneAddress, dialableExtension, phonebookControls, phonebookStyles, openPhonebook, stillListed, inPhonebook } =
+const { AccountDirectory, localPhonebookPage, contactNumbers, telephoneAddress, dialableExtension, phonebookControls, phonebookStyles, openPhonebook, stillListed, inPhonebook, phonebookFields, renderQuickContacts } =
   await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
-export { AccountDirectory, openPhonebook, stillListed, dialableExtension, inPhonebook };
+export { AccountDirectory, openPhonebook, stillListed, dialableExtension, inPhonebook, renderQuickContacts };
 
 class VoipPhonebookView extends HTMLElement {
   constructor() {
@@ -153,8 +153,7 @@ class VoipPhonebookView extends HTMLElement {
     // configured sensor is always searched locally, never through the PBX.
     const browse = this._config.entity || contacts.some(inPhonebook);
     const visible = JSON.stringify([this._hass?.language, this._config, browse,
-      contacts.map(c => [c.id, this._name(c), c.extension, dialableExtension(c), contactNumbers(c), c.metadata?.organization,
-        c.metadata?.categories, c.sip_uri])]);
+      contacts.map(phonebookFields)]);
     if (visible === this._lastVisible) return;
     this._lastVisible = visible;
 

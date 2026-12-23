@@ -17,7 +17,7 @@ from ..configuration.duration_policy import resolve_service_timeout
 from ..configuration.entry import config_entry
 from ..configuration.mailbox_config import effective_transcription, initial_mailbox_settings
 from ..configuration.phone_config import update_phone_subentry
-from ..media.mailbox import _pin_hash, async_remove_mailbox, get_archive, message_audio_reference
+from ..media.mailbox import _pin_hash, async_remove_mailbox, get_archive, message_audio_reference, message_duration
 from ..media.mailbox_actions import current_message, transcribe_message, transcription_provider
 from ..runtime.entry import require_runtime_data
 from .service_endpoints import async_require_phone_service_control
@@ -137,8 +137,7 @@ async def async_get_voicemail(call):
     if call.data.get("include_details"):
         result.update(caller_name=message.get("caller_name", ""), caller_number=message.get("caller_number", ""),
                       caller_origin=message.get("caller_origin", ""), created_at=message["created_at"],
-                      duration=max(part["start"] + part["frames"] / part["sample_rate"]
-                                   for part in message["segments"]))
+                      duration=message_duration(message))
     if call.data.get("include_transcription"):
         transcript = message.get("transcription") or {}
         status = transcript.get("status", "unavailable")

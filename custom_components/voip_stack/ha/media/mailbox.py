@@ -87,6 +87,12 @@ async def get_archive(hass) -> MediaArchive:
         return archive
 
 
+def message_duration(message) -> float:
+    """Include gaps between segments and preserve partial recordings."""
+    return max((part["start"] + part["frames"] / part["sample_rate"]
+                for part in message["segments"]), default=0.0)
+
+
 def message_audio_reference(hass, archive, message):
     """Expose the existing message file through HA's existing media source."""
     media = media_directory(hass)

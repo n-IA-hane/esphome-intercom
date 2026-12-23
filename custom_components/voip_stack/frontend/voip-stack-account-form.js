@@ -10,6 +10,10 @@ const { ensureNativeForm } = await import(`./voip-stack-form.js?v=${encodeURICom
 const FLOW = "config/config_entries/subentries/flow";
 const PREFIX = "component.voip_stack.config_subentries.phone.";
 
+function accountError(hass, step, code) {
+  return hass.localize?.(PREFIX + "error." + code, step.description_placeholders) || code;
+}
+
 function initialValues(schema) {
   const data = {};
   for (const field of schema) {
@@ -52,7 +56,7 @@ function accountTextFields(hass, step, data, t) {
     if (step.errors?.[field.name]) {
       const error = document.createElement("span");
       error.className = "error";
-      error.textContent = hass.localize?.(PREFIX + "error." + step.errors[field.name]) || t("The account could not be saved.");
+      error.textContent = accountError(hass, step, step.errors[field.name]);
       form.append(error);
     }
   }
@@ -80,7 +84,7 @@ function nativeForm(hass, step, data) {
     markdown.content = help;
     return markdown;
   };
-  form.computeError = (code) => translate(PREFIX + "error." + code) || code;
+  form.computeError = code => accountError(hass, step, code);
   form.localizeValue = (key, values) => hass.localize?.("component.voip_stack.selector." + key, values);
   form.error = step.errors;
   form.schema = step.data_schema;
@@ -164,7 +168,7 @@ export async function editAccount(panel, { entryId, subentryId, flowId, settings
     controls.before(form);
     status.textContent = "";
     submit.disabled = false;
-    if (step.errors?.base) showError(form.computeError(step.errors.base));
+    if (step.errors?.base) showError(accountError(hass, step, step.errors.base));
   };
   dialog.oncancel = event => { if (saving) event.preventDefault(); };
   cancel.onclick = () => dialog.close();

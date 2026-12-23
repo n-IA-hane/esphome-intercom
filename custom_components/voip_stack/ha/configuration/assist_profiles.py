@@ -92,18 +92,21 @@ def profiles(entry):
                     continue
 
 
+def _configured_profile(hass, identity):
+    entry = config_entry(hass)
+    record = entry.subentries.get(identity) if entry else None
+    if record is None or record.subentry_type != ASSIST_SUBENTRY:
+        raise ValueError("unknown_assist_phone")
+    return AssistProfile.from_data(identity, record.data)
+
+
 def profile_for_entry(hass, destination):
     """Resolve the stable destination ID again, including after an editor update."""
     ref = destination.reference.endpoint_id if destination is not None else ""
     if ref and ref != ASSIST_REFERENCE:
         if not ref.startswith(ASSIST_REFERENCE + ":"):
             raise ValueError("unknown_assist_phone")
-        identity = ref.removeprefix(ASSIST_REFERENCE + ":")
-        entry = config_entry(hass)
-        record = entry.subentries.get(identity) if entry else None
-        if record is None or record.subentry_type != ASSIST_SUBENTRY:
-            raise ValueError("unknown_assist_phone")
-        return AssistProfile.from_data(identity, record.data)
+        return _configured_profile(hass, ref.removeprefix(ASSIST_REFERENCE + ":"))
     from .config import assist_config
     from .const import CONF_ASSIST_ADVANCED_CALL_CONTEXT, CONF_ASSIST_ENDPOINT_ENABLED, CONF_ASSIST_EXTENSION, CONF_ASSIST_PIPELINE
 
@@ -122,6 +125,6 @@ def profile_current(hass, profile):
     if profile is None or not profile.identity:
         return True
     try:
-        return profile_for_entry(hass, profile.roster_entry()) == profile
+        return _configured_profile(hass, profile.identity) == profile
     except ValueError:
         return False

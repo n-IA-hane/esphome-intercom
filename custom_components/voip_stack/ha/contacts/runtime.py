@@ -74,7 +74,8 @@ def in_region(contact: Contact, region: str) -> Contact:
 def build_book(entry, store) -> ContactBook:
     region = store.settings().home_region
     contacts = (in_region(with_contact_photo(store, contact), region) for contact in store.contacts())
-    return ContactBook(contacts, source_policies(entry), region, revision=getattr(store, 'revision', ''))
+    return ContactBook(contacts, source_policies(entry), region, revision=getattr(store, 'revision', ''),
+                       manual_share_mode=getattr(store, "manual_share_mode", "all"))
 
 
 def with_contact_photo(store, contact: Contact) -> Contact:

@@ -555,6 +555,36 @@ def test_dialog_fallback_peer_aor_does_not_inherit_watched_gruu():
     assert root.find("d:dialog/d:remote/d:target", NS).attrib["uri"] == remote
 
 
+async def test_dialog_update_reads_each_handsets_preferences_once_per_batch(lab, blf):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    methods, notifications, send = blf
+    first = ("127.0.0.3", 5060)
+    second = ("127.0.0.3", 5062)
+    methods.registrar.registrations["other"] = SipRegistration(
+        "watcher", "sip:watcher@127.0.0.3:5062", *second, "UDP", time.time() + 300)
+    preferences = Mock(side_effect=lambda user, address, transport: {"explicit_idle"} if address == first else set())
+    lab.runtime.physical_phones = SimpleNamespace(dialog_presentation=preferences)
+    try:
+        for i, address in enumerate([first] * 8 + [second] * 2):
+            initial = await methods.handle(subscribe(call_id=f"watch-{i}"), address, "UDP", send)
+            assert initial.status == 200
+            initial.follow_up_scheduler()
+            doc = ElementTree.fromstring((await asyncio.wait_for(notifications.get(), 1)).body)
+            assert (doc.find("d:dialog", NS) is not None) == (address == first)
+        for _ in range(2):
+            preferences.reset_mock()
+            methods._notify_dialog_changes(dialogs={})
+            assert preferences.call_count == 2
+            assert {call.args for call in preferences.call_args_list} == {
+                ("watcher", first, "UDP"), ("watcher", second, "UDP")}
+            await lab.hass.async_block_till_done()
+            assert notifications.empty()
+    finally:
+        lab.runtime.physical_phones = None
+
+
 async def test_explicit_idle_display_retires_the_same_dialog_and_leaves_other_clients_unchanged(lab, blf):
     from types import SimpleNamespace
     from custom_components.voip_stack.ha.presentation.dialog_info import snapshot

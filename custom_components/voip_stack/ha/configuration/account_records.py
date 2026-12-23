@@ -63,9 +63,13 @@ def phone_subentries(entry: ConfigEntry) -> list[ConfigSubentry]:
     ]
 
 
+def is_sip_account(row) -> bool:
+    return row.subentry_type == PHONE_SUBENTRY_TYPE and row.data.get("kind") == EndpointKind.SIP_ACCOUNT.value
+
+
 def sip_account_subentries(entry: ConfigEntry) -> list[ConfigSubentry]:
     """Only configured SIP accounts can opt into native client delivery."""
-    return [sub for sub in phone_subentries(entry) if sub.data.get("kind") == EndpointKind.SIP_ACCOUNT.value]
+    return [sub for sub in entry.subentries.values() if is_sip_account(sub)]
 
 
 def validate_account_person(hass, value, *, current=None) -> str:

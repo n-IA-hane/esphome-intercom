@@ -18,7 +18,7 @@ from secrets import token_hex, token_urlsafe
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from ...core.sip_contacts import ContactLease, ContactOptionsEvidence
@@ -650,16 +650,16 @@ class SipRegistrar:
             if registration.username.casefold() == wanted
         ]
 
+    @staticmethod
+    def _ordered_contacts(bindings: list[SipRegistration]) -> tuple[SipRegistration, ...]:
+        bindings.sort(key=lambda binding: (-binding.q, binding.contact_uri))
+        return tuple(bindings)
+
     def registered_contacts(self, username: str) -> tuple[SipRegistration, ...]:
         """Return every live Contact for one logical SIP account."""
 
         self.expire()
-        return tuple(
-            sorted(
-                self._registrations(username),
-                key=lambda registration: (-registration.q, registration.contact_uri),
-            )
-        )
+        return self._ordered_contacts(self._registrations(username))
 
     def select_outbound_flow(self, username: str, uri: sip.SipUri, *, allow_ordinary=False) -> AuthenticatedOutboundFlow | None:
         """Select only the resolved account's exact authenticated UDP Contact."""
@@ -686,6 +686,11 @@ class SipRegistrar:
 
     def resolve_gruu(self, uri: sip.SipUri) -> tuple[SipRegistration, ...] | None:
         """Return only the addressed instance; None denotes an ordinary AoR."""
+        return self._resolve_gruu(uri, self.registered_contacts)
+
+    def _resolve_gruu(
+        self, uri: sip.SipUri, contacts: Callable[[str], Sequence[SipRegistration]],
+    ) -> tuple[SipRegistration, ...] | None:
         params = {key.casefold(): value for key, value in uri.params}
         if "gr" not in params:
             return None
@@ -696,9 +701,9 @@ class SipRegistrar:
             if identity is None:
                 return ()
             account, instance, epoch = identity
-            return tuple(item for item in self.registered_contacts(account)
+            return tuple(item for item in contacts(account)
                          if item.instance_id == instance and item.gruu_epoch == epoch)
-        return tuple(item for item in self.registered_contacts(uri.user)
+        return tuple(item for item in contacts(uri.user)
                      if item.instance_id and params["gr"] == self._gruu_tokens.public_id(uri.user, item.instance_id))
 
     def local_gruu_target(self, uri: sip.SipUri) -> sip.SipUri | None:
@@ -963,13 +968,21 @@ class SipRegistrar:
             for desk in self._desks.values()
         ):
             return None
-        candidates = [
-            account for account in self.accounts.values()
-            if account.enabled
-            and (username is None or account.username.casefold() == username.casefold())
-            and self.registration_matches_source(account.username, addr[0], addr[1], transport)
-        ]
-        return candidates[0] if len(candidates) == 1 else None
+        wanted = username.casefold() if username is not None else None
+        selected = None
+        for binding in self.registrations.values():
+            if not binding.matches_source(addr[0], addr[1], transport):
+                continue
+            key = binding.username.casefold()
+            if wanted is not None and key != wanted:
+                continue
+            account = self.accounts.get(key)
+            if account is None or not account.enabled:
+                continue
+            if selected is not None and selected is not account:
+                return None
+            selected = account
+        return selected
 
     async def handle_register(self, request: sip.SipMessage, addr: tuple[str, int], transport: str) -> SipRegisterResult:
         self.last_sip_event = "REGISTER"
@@ -1375,20 +1388,19 @@ class SipRegistrar:
 
     def registered_roster_entries(self, *, instance_uri: sip.SipUri | None = None) -> list[RosterEntry]:
         self.expire()
-        selected = self.resolve_gruu(instance_uri) if instance_uri is not None else None
-        selected_user = selected[0].username.casefold() if selected else ""
+        grouped: dict[str, list[SipRegistration]] = {}
+        for binding in self.registrations.values():
+            grouped.setdefault(binding.username.casefold(), []).append(binding)
+        if instance_uri is not None:
+            selected = self._resolve_gruu(instance_uri, lambda user: grouped.get(user.casefold(), ()))
+            if selected:
+                grouped[selected[0].username.casefold()] = list(selected)
         entries: list[RosterEntry] = []
-        registered_usernames = sorted(
-            {registration.username.casefold() for registration in self.registrations.values()}
-        )
-        for username in registered_usernames:
+        for username in sorted(grouped):
             account = self.accounts.get(username)
             if account is None or not account.enabled:
                 continue
-            registrations = (selected if selected_user == username else self.registered_contacts(account.username))
-            if not registrations:
-                continue
-            entries.append(self.entry_for_bindings(account, tuple(registrations)))
+            entries.append(self.entry_for_bindings(account, self._ordered_contacts(grouped[username])))
         return entries
 
     def entry_for_bindings(self, account: SipAccount,

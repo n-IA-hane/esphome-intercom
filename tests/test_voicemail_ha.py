@@ -155,8 +155,23 @@ async def test_received_voicemail_automatically_transcribed_only_when_enabled(ma
     assert archive.counts("kitchen") == (1, 0)
 
 
-@pytest.mark.parametrize("speech", ["disabled", "success", "failure"])
-async def test_one_smtp_delivery_uses_existing_audio_and_saved_transcript(mailbox_lab, speech_entity, speech):
+def test_partial_message_duration_includes_gaps_and_uses_each_sample_rate():
+    from custom_components.voip_stack.ha.media.mailbox import message_duration
+
+    assert message_duration({"segments": []}) == 0
+    assert message_duration({"status":"partial", "segments":[
+        {"start": 0.0, "frames": 8000, "sample_rate": 8000},
+        {"start": 2.0, "frames": 4000, "sample_rate": 16000},
+    ]}) == 2.25
+
+
+@pytest.mark.parametrize("speech,language,heading", [
+    ("disabled", "en", "New voicemail from"), ("success", "it", "Nuovo messaggio da"),
+    ("failure", "fr", "Nouveau message vocal de"),
+])
+async def test_one_smtp_delivery_uses_existing_audio_and_saved_transcript(
+    mailbox_lab, speech_entity, speech, language, heading, monkeypatch
+):
     from homeassistant.helpers import entity_registry as er
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.ha.services.mailbox_services import MailboxServices
@@ -164,6 +179,7 @@ async def test_one_smtp_delivery_uses_existing_audio_and_saved_transcript(mailbo
 
     lab = mailbox_lab
     hass = lab.hass
+    monkeypatch.setattr(hass.config, "language", language)
     smtp = er.async_get(hass).async_get_or_create("notify", "smtp", "test-inbox", suggested_object_id="test_inbox")
     entry = config_entry(hass)
     phone = phone_subentry_by_endpoint_id(entry, "kitchen")
@@ -199,7 +215,9 @@ async def test_one_smtp_delivery_uses_existing_audio_and_saved_transcript(mailbo
     assert rich["text"] == ("A package arrived" if speech == "success" else "")
     assert len(speech_entity.received) == (0 if speech == "disabled" else 1)
     mail, = delivered
-    assert mail["entity_id"] == smtp.entity_id and "Pat" in mail["title"]
+    assert mail["entity_id"] == smtp.entity_id and mail["title"] == f"{heading} Pat"
+    if speech == "failure":
+        assert "Transcription indisponible" in mail["message"]
     assert "+393331234567" in mail["message"]
     assert ("A package arrived" in mail["message"]) == (speech == "success")
     assert mail["attachments"][0]["media_source"]["media_content_id"] == basic["media_source_id"]

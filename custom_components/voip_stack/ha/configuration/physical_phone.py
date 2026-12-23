@@ -331,34 +331,44 @@ async def async_account_physical_binding_options(hass, entry, endpoint_id):
     """Describe only generated, unoccupied positions of each pinned profile."""
     records = physical_phone_records(entry)
     choices = []
-    if not provisioning_enabled(entry):
-        return [{"value": row["binding"], "label": f"{records[raw['phone_id']]['name']} ({raw['slot']})"}
-                for raw, row in zip(account_physical_bindings(entry, endpoint_id),
-                    account_physical_bindings_form_rows(account_physical_bindings(entry, endpoint_id)), strict=True)]
-    if not records:
+    def existing(phone):
+        for line in phone["lines"]:
+            if line["endpoint_id"] == endpoint_id:
+                add(phone, line["slot"])
+
+    def add(phone, slot):
+        row, = account_physical_bindings_form_rows([{"phone_id": phone["phone_id"], "slot": slot}])
+        choices.append({"value": row["binding"], "label": f"{phone['name']} ({slot})"})
+
+    if not records or not provisioning_enabled(entry):
+        for phone in records.values():
+            existing(phone)
         return choices
     from ..runtime.entry import phone_profile_catalog
     from ..runtime.phone_profile_catalog import profile_selector
     owner = getattr(getattr(entry, "runtime_data", None), "physical_phones", None)
     catalog = getattr(owner, "catalog", None) or phone_profile_catalog(hass)
+    limits = {}
     for phone in records.values():
-        try:
-            profile, _templates = await catalog.async_profile(phone["profile_id"], **profile_selector(phone))
-        except ValueError:
-            if not phone.get("catalog_origin"):
-                raise
-            # An absent provider cannot offer new slots, but existing associations
-            # must remain visible while editing this or another SIP account.
-            records_for_phone = [row for row in account_physical_bindings(entry, endpoint_id)
-                                 if row["phone_id"] == phone["phone_id"]]
-            choices.extend({"value": row["binding"], "label": f"{phone['name']} ({raw['slot']})"}
-                           for raw, row in zip(records_for_phone, account_physical_bindings_form_rows(records_for_phone), strict=True))
+        selector = profile_selector(phone)
+        key = phone["profile_id"], tuple(selector.items())
+        if key not in limits:
+            try:
+                profile, _templates = await catalog.async_profile(phone["profile_id"], **selector)
+            except ValueError:
+                if not phone.get("catalog_origin"):
+                    raise
+                limits[key] = None
+            else:
+                limits[key] = int(profile["capabilities"]["max_lines"])
+        if limits[key] is None:
+            # A missing provider cannot authorize new positions.
+            existing(phone)
             continue
         occupied = {line["slot"] for line in phone["lines"] if line["endpoint_id"] != endpoint_id}
-        for slot in range(1, int(profile["capabilities"]["max_lines"]) + 1):
+        for slot in range(1, limits[key] + 1):
             if str(slot) not in occupied:
-                row = account_physical_bindings_form_rows([{"phone_id": phone["phone_id"], "slot": str(slot)}])[0]
-                choices.append({"value": row["binding"], "label": f"{phone['name']} ({slot})"})
+                add(phone, str(slot))
     return choices
 
 
@@ -415,9 +425,13 @@ def account_physical_bindings_selector(entry, *, options=None, show_transport=Tr
 def apply_account_bindings(hass, entry, prepared):
     """Publish prevalidated physical drafts without an intervening await."""
     for subentry, data in prepared:
-        # A catalog await while validating another phone may span a first download or token rotation.
-        data = {**data, **{key: subentry.data[key] for key in ("pnp_enrollment", "provisioning_token") if key in subentry.data}}
-        hass.config_entries.async_update_subentry(entry, subentry, data=data, title=data["name"])
+        # A catalog await may span an identity edit, a first download or token rotation.
+        updated = {**subentry.data, "lines": data["lines"], "keys": data["keys"]}
+        if data.get("quick_keys"):
+            updated["quick_keys"] = data["quick_keys"]
+        else:
+            updated.pop("quick_keys", None)
+        hass.config_entries.async_update_subentry(entry, subentry, data=updated)
 
 
 def provisioning_base_url(hass, entry, *, config=None, address=""):
@@ -452,14 +466,17 @@ def provisioning_base_url(hass, entry, *, config=None, address=""):
     return value
 
 
-def _declared_slots(phone):
-    return {"keys": sorted({str(key["slot"]) for key in phone.get("keys", ())}),
+def _declared_slots(phone, *, owned=False):
+    keys = {str(key["slot"]) for key in phone.get("keys", ())}
+    if owned and (selection := phone.get("quick_keys")) and selection["mode"] == "follow":
+        keys.update(selection["slots"])
+    return {"keys": sorted(keys),
             "lines": {str(line["slot"]): [str(line["endpoint_id"])] for line in phone.get("lines", ())}}
 
 
 def validate_slot_removal(previous, proposed, profile, footprint=None):
     """Validate administrative removal against only the slots HA already owns."""
-    owned = footprint if footprint is not None else _declared_slots(previous or proposed)
+    owned = footprint if footprint is not None else _declared_slots(previous or proposed, owned=True)
     active = _declared_slots(proposed)
     retired = {"keys": sorted(set(owned.get("keys", ())) - set(active["keys"])),
                "lines": sorted(set(owned.get("lines", {})) - set(active["lines"]))}

@@ -148,12 +148,18 @@ class QueuePolicy:
                     match = item
         return match
 
-    def fallback_for(self, reason: str) -> str:
-        destinations = {"full": self.fallback_full, "timeout": self.fallback_timeout,
+    def _fallbacks(self) -> dict[str, str]:
+        return {"full": self.fallback_full, "timeout": self.fallback_timeout,
             "no_agents": self.fallback_no_agents, "disabled": self.fallback_disabled,
             "removed": self.fallback_removed, "key": self.fallback_key,
             "join_empty": self.fallback_join_empty or self.fallback_no_agents}
-        return destinations.get(reason.removeprefix("queue_"), "") or self.fallback
+
+    def fallback_for(self, reason: str) -> str:
+        return self._fallbacks().get(reason.removeprefix("queue_"), "") or self.fallback
+
+    def fallback_destinations(self) -> set[str]:
+        """Return each distinct destination reachable through a configured exit."""
+        return {target or self.fallback for target in self._fallbacks().values()} - {""}
 
     @classmethod
     def from_data(cls, data: Mapping[str, object] | None) -> QueuePolicy:

@@ -1,5 +1,11 @@
 {
   "common": {
+    "mail_heading": "Nuovo messaggio da",
+    "mail_caller": "Chiamante",
+    "mail_number": "Numero",
+    "mail_date": "Data",
+    "mail_duration": "Durata",
+    "mail_unavailable": "Trascrizione non disponibile",
     "media_voicemail": "Segreteria",
     "media_recording": "Registrazioni",
     "media_transcripts": "Trascrizioni",
@@ -750,6 +756,17 @@
                 "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi.",
                 "voicemail_email_recipient": "Scegli un destinatario SMTP di Home Assistant per le registrazioni e le eventuali trascrizioni. Per un nuovo indirizzo, apri Contatti > Scheda contatto, inserisci l'email, seleziona Invia a e salva."
               }
+            },
+            "quick_contacts": {
+              "name": "Contatti rapidi",
+              "data": {
+                "quick_order": "Ordine sulle card e sui telefoni",
+                "quick_reset": "Ripristina la lista automatica"
+              },
+              "data_description": {
+                "quick_order": "Trascina per riordinare. Alla prima modifica salvi una lista personale. I nuovi interni compariranno solo in Rubrica.",
+                "quick_reset": "Elimina la lista personale e torna ai contatti rapidi automatici, compresi i nuovi interni."
+              }
             }
           }
         },
@@ -874,7 +891,8 @@
         "esphome_binding_multiple": "Seleziona un solo telefono ESPHome per account SIP. Puoi aggiungere anche telefoni da scrivania.",
         "invalid_account_person": "Scegli una persona di Home Assistant o svuota il campo.",
         "phone_mobile_missing": "Scegli un cellulare associato a questo account in Contatti.",
-        "phone_mail_recipient": "Abilita la segreteria e scegli un destinatario SMTP esistente."
+        "phone_mail_recipient": "Abilita la segreteria e scegli un destinatario SMTP esistente.",
+        "quick_invalid": "Scegli un numero per ogni riga ed elimina i doppioni."
       },
       "abort": {
         "reconfigure_successful": "Telefono riconfigurato.",
@@ -1433,10 +1451,12 @@
         },
         "bindings": {
           "title": "Linee e tasti programmabili",
-          "description": "Linee SIP disponibili ({max_lines}) e tasti programmabili ({max_keys}) per questo profilo.",
+          "description": "Linee SIP disponibili ({max_lines}) e tasti programmabili ({max_keys}) per questo profilo.\n\n{quick_layout}",
           "data": {
             "lines": "Linee SIP",
-            "keys": "Tasti programmabili"
+            "keys": "Tasti programmabili",
+            "quick_action": "Rapidi su questo telefono",
+            "quick_line": "Account per rapidi e rubrica"
           },
           "sections": {
             "line": {
@@ -1462,7 +1482,9 @@
             }
           },
           "data_description": {
-            "keys": "I nuovi tasti si aggiungono in fondo alla lista. Trascina i tasti per cambiarne l'ordine."
+            "keys": "I nuovi tasti si aggiungono in fondo alla lista. Trascina i tasti per cambiarne l'ordine.",
+            "quick_action": "Lascia vuoto per mantenere la configurazione. Segui aggiorna i tasti disponibili quando cambiano i rapidi dell'account. Copia una volta crea tasti manuali. Controlla le posizioni prima di salvare.",
+            "quick_line": "Scegli una linea configurata. Se segui un account, anche la rubrica LDAP usa quell'account sui telefoni compatibili. I tasti manuali mantengono le proprie linee."
           }
         },
         "account": {
@@ -1570,6 +1592,13 @@
             "user": "Impostazioni e modello del telefono",
             "bindings": "Linee e proprietà dei tasti"
           }
+        },
+        "quick_preview": {
+          "title": "Controlla i tasti programmabili",
+          "description": "**{action} · {account}**\n\n{layout}\n\n{notice}",
+          "data": {
+            "confirm": "Applica le posizioni mostrate sopra"
+          }
         }
       },
       "error": {
@@ -1615,7 +1644,10 @@
         "invalid_external_number": "Inserisci un numero per riga con sole cifre e un eventuale + iniziale.",
         "phone_transcription_requires_voicemail": "Attiva la segreteria prima di abilitare la trascrizione.",
         "phone_transcription_unavailable": "Scegli un motore e una lingua compatibili in Riconfigura > Trascrizione della segreteria oppure controlla le impostazioni della casella.",
-        "invalid_account_person": "Scegli una persona di Home Assistant o svuota il campo."
+        "invalid_account_person": "Scegli una persona di Home Assistant o svuota il campo.",
+        "phone_quick_changed": "Il telefono o i rapidi dell'account sono cambiati. Ricontrolla le posizioni.",
+        "phone_quick_unavailable": "L'account o la rubrica non sono disponibili. Controlla la linea selezionata e riprova.",
+        "phone_quick_reserved": "Questa posizione segue l'account. Scegline un'altra o personalizza prima i tasti."
       },
       "abort": {
         "configure_pbx_first": "Configura prima il PBX e abilita il provisioning dei telefoni fisici.",
@@ -2089,6 +2121,32 @@
     "ringtone_profile": {
       "options": {
         "default": "Predefinita"
+      }
+    },
+    "quick_contact": {
+      "fields": {
+        "target": {
+          "name": "Contatto e numero"
+        }
+      }
+    },
+    "physical_phone_quick_action": {
+      "options": {
+        "follow": "Segui questo account",
+        "copy": "Copia una volta",
+        "personalize": "Personalizza questi tasti",
+        "restore": "Torna a seguire questo account",
+        "stop": "Smetti di seguire e svuota i tasti automatici",
+        "active": "Tasti automatici",
+        "manual": "Tasti manuali mantenuti",
+        "empty": "Vuoto",
+        "overflow": "Spazio esaurito",
+        "conflicts": "Già assegnati o incompatibili",
+        "follow_notice": "Home Assistant gestirà tutte le posizioni automatiche elencate, comprese quelle vuote. Le modifiche ai rapidi dell'account potranno riempirle o svuotarle senza chiedere altre conferme.",
+        "copy_notice": "La copia crea tasti manuali indipendenti. Alcuni profili richiedono di cancellarli direttamente sul telefono.",
+        "personalize_notice": "Potrai modificare questi tasti. Le modifiche ai rapidi dell'account non li aggiorneranno più.",
+        "stop_notice": "Verranno svuotate solo le posizioni automatiche indicate. I tasti manuali resteranno al loro posto.",
+        "restore_notice": "I rapidi dell'account sostituiranno i tasti personalizzati indicati, comprese le modifiche. Le posizioni vuote potranno riempirsi automaticamente in seguito."
       }
     }
   },

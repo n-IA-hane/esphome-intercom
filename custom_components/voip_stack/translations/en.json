@@ -1,5 +1,11 @@
 {
   "common": {
+    "mail_heading": "New voicemail from",
+    "mail_caller": "Caller",
+    "mail_number": "Number",
+    "mail_date": "Date",
+    "mail_duration": "Duration",
+    "mail_unavailable": "Transcription unavailable",
     "media_voicemail": "Voicemail",
     "media_recording": "Recordings",
     "media_transcripts": "Transcripts",
@@ -750,6 +756,17 @@
                 "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts.",
                 "voicemail_email_recipient": "Choose an existing Home Assistant SMTP recipient for recordings and available transcripts. For a new address, open Contacts > Contact details, enter the email, select Send to and save."
               }
+            },
+            "quick_contacts": {
+              "name": "Quick contacts",
+              "data": {
+                "quick_order": "Order on cards and phones",
+                "quick_reset": "Restore the automatic list"
+              },
+              "data_description": {
+                "quick_order": "Drag to reorder. The first edit saves a personal list. New extensions will then only appear in Phonebook.",
+                "quick_reset": "Discard the personal order and use the current automatic list, including future extensions."
+              }
             }
           }
         },
@@ -874,7 +891,8 @@
         "esphome_binding_multiple": "Select only one ESPHome phone per SIP account. You can also add desk phones.",
         "invalid_account_person": "Choose a Home Assistant person or clear the field.",
         "phone_mobile_missing": "Choose a mobile number linked to this account in Contacts.",
-        "phone_mail_recipient": "Enable voicemail and select an existing SMTP recipient."
+        "phone_mail_recipient": "Enable voicemail and select an existing SMTP recipient.",
+        "quick_invalid": "Choose a number for each row and remove duplicates."
       },
       "abort": {
         "reconfigure_successful": "Phone reconfigured successfully.",
@@ -1433,10 +1451,12 @@
         },
         "bindings": {
           "title": "Lines and programmable keys",
-          "description": "Available SIP lines ({max_lines}) and programmable keys ({max_keys}) for this profile.",
+          "description": "Available SIP lines ({max_lines}) and programmable keys ({max_keys}) for this profile.\n\n{quick_layout}",
           "data": {
             "lines": "SIP lines",
-            "keys": "Programmable keys"
+            "keys": "Programmable keys",
+            "quick_action": "Quick contacts on this phone",
+            "quick_line": "Account for quick contacts and phonebook"
           },
           "sections": {
             "line": {
@@ -1462,7 +1482,9 @@
             }
           },
           "data_description": {
-            "keys": "New keys go at the end of the list. Drag keys to change their order."
+            "keys": "New keys go at the end of the list. Drag keys to change their order.",
+            "quick_action": "Leave empty to keep the current setup. Follow updates the available keys when the account changes. Copy once creates manual keys. Review the positions before saving.",
+            "quick_line": "Use one configured line. If the phone supports an LDAP phonebook, following uses the same account for it. Manual keys keep their own lines."
           }
         },
         "account": {
@@ -1570,6 +1592,13 @@
             "user": "Phone settings and model",
             "bindings": "Lines and key properties"
           }
+        },
+        "quick_preview": {
+          "title": "Review programmable keys",
+          "description": "**{action} · {account}**\n\n{layout}\n\n{notice}",
+          "data": {
+            "confirm": "Apply the positions shown above"
+          }
         }
       },
       "error": {
@@ -1615,7 +1644,10 @@
         "invalid_external_number": "Enter one number per row, using digits and an optional leading +.",
         "phone_transcription_requires_voicemail": "Enable voicemail before turning on transcription.",
         "phone_transcription_unavailable": "Choose a working provider and language in Reconfigure > Voicemail transcription or check this mailbox's settings.",
-        "invalid_account_person": "Choose a Home Assistant person or clear the field."
+        "invalid_account_person": "Choose a Home Assistant person or clear the field.",
+        "phone_quick_changed": "The phone or the account's quick contacts changed. Review the current positions again.",
+        "phone_quick_unavailable": "The account or its phonebook is unavailable. Check the selected line and try again.",
+        "phone_quick_reserved": "This position follows the account. Choose another position or personalize the keys first."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -2089,6 +2121,32 @@
     "ringtone_profile": {
       "options": {
         "default": "Default"
+      }
+    },
+    "quick_contact": {
+      "fields": {
+        "target": {
+          "name": "Contact and number"
+        }
+      }
+    },
+    "physical_phone_quick_action": {
+      "options": {
+        "follow": "Follow this account",
+        "copy": "Copy once",
+        "personalize": "Personalize these keys",
+        "restore": "Follow this account again",
+        "stop": "Stop following and clear automatic keys",
+        "active": "Automatic keys",
+        "manual": "Manual keys kept",
+        "empty": "Empty",
+        "overflow": "No space",
+        "conflicts": "Already assigned or incompatible",
+        "follow_notice": "Home Assistant will manage all the listed automatic positions, including empty ones. Changes to this account can fill or clear those positions later without another prompt.",
+        "copy_notice": "This creates independent manual keys. Depending on the profile, clearing them later may require editing the phone itself.",
+        "personalize_notice": "These keys become editable and stop following changes to the account.",
+        "stop_notice": "This clears only the automatic positions shown above. Manual keys stay in place.",
+        "restore_notice": "This replaces the listed personalized positions, including edits, and follows the account again. Empty positions can fill automatically later."
       }
     }
   },

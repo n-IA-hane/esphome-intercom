@@ -17,7 +17,7 @@ from .authorization import (
 )
 from ..configuration.const import EVENT_VOICEMAIL_CHANGED
 from ...core.media_archive import ArchiveError
-from ..media.mailbox import get_archive
+from ..media.mailbox import get_archive, message_duration
 from ..runtime.entry import require_runtime_data
 from ...pbx.account.endpoint_registry import EndpointLookup
 from ..configuration.account_references import resolve_service_phone
@@ -50,8 +50,7 @@ def _metadata(entry, *, preview=False):
                if preview else {}),
             "read": entry["read"], "partial": entry["status"] == "partial",
             **({"transcription": transcription} if transcription else {}),
-            "duration": max((part["start"] + part["frames"] / part["sample_rate"]
-                             for part in entry["segments"]), default=0)}
+            "duration": message_duration(entry)}
 
 
 async def _call_selections(hass, call_id, endpoint_id):

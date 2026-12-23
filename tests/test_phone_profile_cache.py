@@ -222,3 +222,15 @@ async def test_unavailable_or_colliding_local_assets_never_replace_public_models
     # The official catalog must still carry its original notices.
     with pytest.raises(ValueError, match="notices_missing"):
         catalog.decode_profile_bundle(next(iter(assets.values())), local["profiles"][0])
+
+
+async def test_verified_local_profile_remains_available_during_public_refresh(tmp_path):
+    hass = SimpleNamespace(config=SimpleNamespace(path=lambda *parts: str(tmp_path.joinpath(*parts))),
+                           async_add_executor_job=asyncio.to_thread)
+    owner = catalog.PhoneProfileCatalog(hass)
+    manifest,assets=supplemental_bundle()
+    owner.sources["demo"]=catalog.LocalProfileSource(lambda:(manifest,assets))
+    params=dict(origin="demo",revision=manifest["catalog_revision"])
+    cached=await owner.async_profile("demo/desk",**params)
+    async with owner._lock:
+        assert await asyncio.wait_for(owner.async_profile("demo/desk",**params),1)==cached

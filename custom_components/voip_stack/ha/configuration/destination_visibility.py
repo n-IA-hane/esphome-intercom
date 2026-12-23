@@ -1,6 +1,7 @@
 """Index configurable directory destinations by durable subentry identity."""
 
-from .account_records import phone_subentry_by_endpoint_id, sip_account_subentries
+from .account_records import (PhoneIdentityConflict, is_sip_account, phone_endpoint_id,
+                              phone_subentries, phone_subentry_by_endpoint_id, sip_account_subentries)
 from .contact_config import contact_subentries, contact_subentry_identity
 from .group_records import group_subentries
 
@@ -14,6 +15,12 @@ def destination_owners(entry) -> dict[tuple[str, str], str]:
     for row in entry.subentries.values():
         if row.subentry_type == "paging":
             owners["paging", str(row.data.get("paging_group_id") or row.subentry_id)] = row.subentry_id
+    for row in phone_subentries(entry):
+        try:
+            owners["phone", phone_endpoint_id(row)] = row.subentry_id
+        except PhoneIdentityConflict:
+            # Keep the directory readable while the administrator repairs this account.
+            continue
     return owners
 
 
@@ -22,7 +29,7 @@ def viewer_id(entry, endpoint_id: str) -> str:
     owner = phone_subentry_by_endpoint_id(entry, endpoint_id) if entry and endpoint_id else None
     if owner is None or not owner.data.get("enabled", True):
         return ""
-    return owner.subentry_id if owner in sip_account_subentries(entry) else ""
+    return owner.subentry_id if is_sip_account(owner) else ""
 
 
 def prune_directory_accounts(entry) -> None:

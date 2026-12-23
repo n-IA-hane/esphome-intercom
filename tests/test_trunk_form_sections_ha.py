@@ -122,6 +122,64 @@ async def test_did_preview_distinguishes_unassigned_and_offline_accounts(
     flow._store_entry.assert_not_called()
 
 
+async def test_did_preview_routes_exact_and_unassigned_numbers_to_a_department_mailbox(
+    hass, enable_custom_integrations,
+):
+    from custom_components.voip_stack.ha.composition.routing.endpoint_routing import ha_router_decision
+    from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_options
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.pbx.plan.directory import MailboxMode
+    from custom_components.voip_stack.pbx.plan.inbound_numbers import match_number
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction
+
+    flow = editor(hass)
+    flow.context = {"language": "it"}
+    entry, _ = flow._current_entry_data()
+    hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+        subentry_type="phone", title="Sales", unique_id="phone:sales", data={
+            "name": "Sales", "kind": "sip_account", "username": "sales", "extension": "3001",
+            "voicemail": {"enabled": True, "max_seconds": 30},
+        }))
+    endpoints = EndpointRegistry()
+    endpoints.register(PhoneEndpoint(endpoint_id="sales", name="Sales", username="sales",
+        kind=EndpointKind.SIP_ACCOUNT, extension="3001", availability="offline"))
+    directory = PhoneDirectory([RosterEntry("sales", name="Sales", extension="3001",
+        metadata={"endpoint_kind": "sip_account", "sip_contacts": []})])
+    entry.runtime_data = VoipStackRuntime(transport_config={}, assist_config={}, trunk_config={},
+        endpoints=endpoints, phones=PhoneAdapterRegistry(hass, endpoints), directory=directory)
+    mailbox, = await mailbox_options(hass, entry, "it")
+    assert mailbox["value"] == "voicemail.sales"
+    form = await flow.async_step_trunk()
+    values = credentials(incoming={
+        "trunk_did_blocks": [{"prefix": "009900", "extension_prefix": "4", "digits": 2}],
+        "trunk_did_exceptions": [{"number": "00990088", "destination": mailbox["value"]}],
+        "trunk_did_unassigned": mailbox["value"],
+    })
+    review = await flow.async_step_trunk(form["data_schema"](values))
+    assert review["step_id"] == "did_preview"
+    entries = list(directory.snapshot())
+    for number in ("00990088", "00990077"):
+        matched = match_number(flow._did_candidate, number, entries)
+        assert matched.unassigned == (number == "00990077")
+        route = ha_router_decision(hass, matched.destination, entries, incoming_trunk=True)
+        assert route.action is RouteAction.VOICEMAIL
+        assert route.entry.mailbox.mode is MailboxMode.DEPOSIT
+        assert route.entry.mailbox.endpoint_id == "sales"
+        sample = await flow.async_step_did_preview({"number": number, "choice": "test"})
+        assert sample["description_placeholders"]["preview"].splitlines()[0] == f"`{number}` → {mailbox['label']}"
+    # The next preview must observe configuration changes without saving the trunk.
+    phone, = entry.subentries.values()
+    hass.config_entries.async_update_subentry(entry, phone, data={**phone.data, "voicemail": {"enabled": False}})
+    sample = await flow.async_step_did_preview({"number": "00990077", "choice": "test"})
+    assert sample["description_placeholders"]["preview"].splitlines()[0] == "`00990077` → voicemail.sales (Non assegnato)"
+    flow._store_entry.assert_not_called()
+
+
 @pytest.mark.parametrize("change", [
     {"trunk_did_blocks": [{"prefix": "000", "digits": 0}]},
     {"trunk_did_blocks": [{"prefix": "000", "digits": 1.5}]},

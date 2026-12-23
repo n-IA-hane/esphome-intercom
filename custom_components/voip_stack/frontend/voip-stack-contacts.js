@@ -35,7 +35,7 @@ function visibilityDraft(item, synced = false) {
   if (ids.length) mode = "selected";
   else if (destination) mode = destination === "hidden" ? "hide" : "share";
   else if (item?.share_override === "hide") mode = "hide";
-  else if (synced && item.share_override !== "share") mode = "inherit";
+  else if (synced && item?.share_override !== "share") mode = "inherit";
   return {mode, ids, synced, destination, quick: destination ? destination === "quick" : item?.quick_dial !== false};
 }
 
@@ -47,6 +47,9 @@ function missingAudience(state) {
 
 function visibleTo(state) {
   return state.mode === "selected" ? state.ids : [];
+}
+function selectionKey(item) {
+  return JSON.stringify([item.source_id, item.subentry_id || item.id]);
 }
 const CONTACT_TYPES = {
   address_book: "Address book contact",
@@ -282,6 +285,7 @@ class ContactsPanel extends HTMLElement {
     this.listBusy = false;
     this.listError = "";
     this.selected = new Set();
+    this.allResults = false;
     this.sourcesData = null;
     this.sourcesError = "";
     this.syncing = new Set();
@@ -348,6 +352,8 @@ class ContactsPanel extends HTMLElement {
       this.resetImport();
     }
     this.connection = connection;
+    this.allResults = false;
+    this.selected.clear();
     this.recipientsBox.replaceChildren();
     if (this.tab === "sources") this.loadRecipients();
     this.openLinkedAccount();
@@ -403,6 +409,7 @@ class ContactsPanel extends HTMLElement {
     this.items = [];
     this.total = 0;
     this.selected.clear();
+    this.allResults = false;
     this.listError = "";
     if (!delay) return this.loadList();
     this.begin("list");
@@ -417,17 +424,30 @@ class ContactsPanel extends HTMLElement {
     const connection = this.connection;
     const offset = append ? this.items.length : 0;
     const limit = keep ? Math.min(MAX_PAGE, Math.max(PAGE, this.items.length)) : PAGE;
-    const payload = { ...this.filters(), offset, limit };
+    const payload = { ...this.filters(), offset, limit, include_quick: true };
     this.listBusy = true;
     this.renderList();
     try {
       const result = await this.call("list", payload);
       if (!this.live("list", token, connection)) return;
+      if (append && (this.quickRevision !== result.quick_revision || this.visibilityRevision !== result.visibility_revision)) {
+        return this.loadList({keep: true});
+      }
+      if (this.visibilityRevision !== result.visibility_revision) {
+        this.allResults = false;
+        this.selected.clear();
+      }
+      this.visibilityRevision = result.visibility_revision;
+      this.quickRevision = result.quick_revision;
+      this.contactsRevision = result.revision;
+      this.quickAccounts = result.quick_accounts || [];
       this.items = append ? this.items.concat(result.items) : result.items;
       this.total = result.total;
       this.listError = "";
-      const present = new Set(this.items.filter((item) => item.source_id === MANUAL).map((item) => item.id));
-      this.selected = new Set([...this.selected].filter((id) => present.has(id)));
+      if (!this.allResults) {
+        const present = new Set(this.items.map(selectionKey));
+        this.selected = new Set([...this.selected].filter((id) => present.has(id)));
+      }
     } catch (error) {
       if (!this.live("list", token, connection)) return;
       this.listError = this.errorText(error);
@@ -561,11 +581,18 @@ class ContactsPanel extends HTMLElement {
       type: "button", class: "danger", textContent: t("Delete selected"), disabled: true,
       onclick: () => this.deleteSelected(),
     });
+    this.selectAll = h("button", {type: "button", hidden: true, onclick: () => {
+      this.allResults = !this.allResults;
+      this.selected.clear();
+      this.renderList();
+    }});
+    this.bulkVisibility = h("button", {type: "button", hidden: true, "aria-haspopup": "dialog",
+      onclick: () => this.openBulkVisibility()});
     this.quickActions = h("div", { class: "toolbar", hidden: true },
       ...[true, false].map(value => h("button", {
         type: "button", textContent: t(value ? "Add to quick dial" : "Remove from quick dial"),
         onclick: () => this.updateVisibility(this.items.filter(row => row.source_id === MANUAL &&
-          this.selected.has(row.id)), {quick_dial: value}),
+          this.selected.has(selectionKey(row))), {quick_dial: value}),
       })));
     this.espLine = h("p", { class: "esp-line" });
     this.listBox = h("div");
@@ -580,7 +607,7 @@ class ContactsPanel extends HTMLElement {
             textContent: t("Set up a phone or service"), title: t("Open VoIP Stack settings") }))),
       h("details", { class: "guide" }, h("summary", {textContent: t("Where do contacts appear?")}),
         h("p", {textContent: t("Choose who can find each entry in the phonebook. Hiding a destination keeps it active for direct dialing by number or name.")}),
-        h("p", {textContent: t("Call without opening Phonebook. Use the Dashboard tile, the call menu or the quick list on an ESP phone.")}),
+        h("p", {textContent: t(this.quickRevision ? "Applies to accounts using the automatic list. Personal lists keep their order." : "Call without opening Phonebook. Use the Dashboard tile, the call menu or the quick list on an ESP phone.")}),
         h("p", {textContent: t("Hidden contacts still identify callers. Only administrators can browse them here.")}),
         h("strong", {textContent: t("ESP phone storage")}), this.espLine,
         h("p", {textContent: t("The estimate uses 64 slots per ESP phone. This limit only affects the phone's directory. The PBX keeps all contacts.")})),
@@ -588,7 +615,7 @@ class ContactsPanel extends HTMLElement {
         this.searchInput, this.kindSelect, this.sourceSelect, this.sharedSelect),
       h("div", { class: "toolbar contact-actions" },
         h("button", { type: "button", textContent: t("Export"), onclick: () => this.openExport() }),
-        this.deleteButton),
+        this.deleteButton, this.selectAll, this.bulkVisibility),
       this.quickActions,
       this.listBox,
     );
@@ -678,10 +705,24 @@ class ContactsPanel extends HTMLElement {
     }
     if (this.listBusy && !rows.length) parts.push(h("p", { class: "muted", textContent: t("Loading...") }));
     this.listBox.replaceChildren(...parts);
-    this.deleteButton.disabled = this.selected.size === 0;
-    this.quickActions.hidden = !this.selected.size || !this.sourcesData?.entry_id;
+    this.updateSelection();
     const esp = this.sourcesData?.esp;
     this.espLine.textContent = esp ? this.espSummary(esp) : "";
+  }
+
+  updateSelection() {
+    const count = this.allResults ? this.total - this.selected.size : this.selected.size;
+    const onlyManual = !this.allResults && count > 0 && this.items.every(
+      row => row.source_id === MANUAL || !this.selected.has(selectionKey(row)));
+    this.deleteButton.disabled = !onlyManual;
+    this.quickActions.hidden = !onlyManual || !this.sourcesData?.entry_id;
+    this.selectAll.hidden = !this.visibilityRevision || !this.total;
+    this.selectAll.disabled = this.listBusy;
+    this.selectAll.textContent = this.allResults ? this.translate("Clear selection")
+      : this.fmt("Select all {count} results", {count: this.total});
+    this.bulkVisibility.hidden = !this.visibilityRevision || !count;
+    this.bulkVisibility.disabled = this.listBusy;
+    this.bulkVisibility.textContent = this.fmt("Change visibility · {count}", {count});
   }
 
   espSummary(esp) {
@@ -718,7 +759,17 @@ class ContactsPanel extends HTMLElement {
     if (item.shared && !managed && leftOut.has(item.id)) badges.push(h("span", { class: "badge warn", textContent: t("Not on ESP handsets") }));
     const name = item.display_name || item.name || item.id;
     const actions = [];
-    if (configurable) actions.push(this.visibilityButton(item, name, !managed && !manual));
+    if (configurable) actions.push(this.visibilityButton(item, name,
+      !managed && (!manual || this.sourcesData?.settings?.manual_share_mode === "caller_id_only")));
+    if (item.assignments?.some(a => a.eligible.length)) {
+      const ids = new Set(item.assignments.flatMap(a => a.selected));
+      const names = this.quickAccounts.filter(a => ids.has(a.subentry_id)).map(a => a.name);
+      const summary = !names.length ? t("Nobody") : names.length === this.quickAccounts.length
+        ? t("Everyone") : names.length <= 2 ? names.join(", ") : this.fmt("{count} extensions", {count: names.length});
+      actions.push(h("button", {type: "button", class: "visibility-button", "aria-haspopup": "dialog",
+        textContent: t("Quick contacts") + " · " + summary, title: t("Manage assignments"),
+        onclick: () => this.openAssignments(item, name)}));
+    }
     if (manual) {
       actions.push(h("button", {
         type: "button", textContent: t("Edit"), "aria-label": this.fmt("Edit {name}", { name }),
@@ -750,13 +801,14 @@ class ContactsPanel extends HTMLElement {
     }
     const photo = item.photo_url ? h("img", { class: "avatar", src: item.photo_url, alt: "", loading: "lazy" }) : "";
     return h("li", { class: "row", "data-id": item.id },
-      manual
+      manual || (this.visibilityRevision && configurable)
         ? h("input", {
-          type: "checkbox", checked: this.selected.has(item.id), "aria-label": this.fmt("Select {name}", { name }),
+          type: "checkbox", checked: this.allResults !== this.selected.has(selectionKey(item)),
+          "aria-label": this.fmt("Select {name}", { name }),
           onchange: (event) => {
-            if (event.target.checked) this.selected.add(item.id); else this.selected.delete(item.id);
-            this.deleteButton.disabled = this.selected.size === 0;
-            this.quickActions.hidden = !this.selected.size || !this.sourcesData?.entry_id;
+            const key = selectionKey(item);
+            if (event.target.checked !== this.allResults) this.selected.add(key); else this.selected.delete(key);
+            this.updateSelection();
           },
         })
         : h("span", { class: "spacer" }),
@@ -776,7 +828,7 @@ class ContactsPanel extends HTMLElement {
       ? state.ids.length === 1 ? t("1 extension") : this.fmt("{count} extensions", {count: state.ids.length})
       : t(AUDIENCE[state.mode]);
     const hidden = state.mode === "hide" || (state.mode === "inherit" && !item.shared);
-    const detail = hidden ? state.destination ? t("Direct dialing only") : ""
+    const detail = item.assignments?.length ? "" : hidden ? state.destination ? t("Direct dialing only") : ""
       : t(state.quick ? "Quick dial" : "Phonebook only");
     const status = [audience, detail].filter(Boolean).join(" · ");
     return h("button", {
@@ -786,11 +838,142 @@ class ContactsPanel extends HTMLElement {
     });
   }
 
+  openAssignments(item, name) {
+    if (this.visibilityDialog?.open) return;
+    const t = text => this.translate(text);
+    const revision = this.quickRevision;
+    const connection = this.connection;
+    const accounts = this.quickAccounts;
+    const dialog = this.visibilityDialog = h("dialog", {class: "dialog", "aria-labelledby": "assignment-title"});
+    const picker = h("div", {class: "extension-picker"});
+    const rows = item.assignments.filter(row => row.eligible.length);
+    const target = h("select", {"aria-label": t("Number")},
+      rows.map(row => h("option", {value: row.key, textContent: row.label || name})));
+    const save = h("button", {type: "button", class: "primary", textContent: t("Save")});
+    const note = h("p", {class: "muted", role: "status"});
+    let choice, state, changes;
+    const changed = () => {
+      const add = state.ids.filter(id => !choice.selected.includes(id));
+      const remove = choice.selected.filter(id => !state.ids.includes(id));
+      changes = {add, remove};
+      save.disabled = !(add.length || remove.length);
+      target.disabled = !save.disabled;
+      const people = accounts.filter(a => a.automatic && [...add, ...remove].includes(a.subentry_id));
+      note.textContent = people.length ? this.fmt("Saving creates a personal list for {names}. New extensions will no longer be added automatically.",
+        {names: people.map(a => this.accountLabel(a)).join(", ")}) : "";
+    };
+    target.onchange = () => {
+      choice = rows.find(row => row.key === target.value) || rows[0];
+      state = {ids: [...choice.selected]};
+      picker.replaceChildren();
+      const field = h("div");
+      picker.append(field);
+      this.extensionPicker(field, accounts.filter(a => choice.eligible.includes(a.subentry_id)), state, changed);
+      changed();
+    };
+    save.onclick = async () => {
+      if (save.disabled || dialog.inert || this.connection !== connection) return;
+      dialog.inert = true;
+      try {
+        await this.call("assign_quick", {key: choice.key, revision, ...changes});
+      } catch (error) {
+        if (this.connection === connection) this.say(this.errorText(error));
+      } finally {
+        dialog.close();
+        if (this.connection === connection) this.loadList({keep: true});
+      }
+    };
+    dialog.append(h("h2", {id: "assignment-title", textContent: t("Quick contacts") + " · " + name}),
+      h("p", {textContent: t("Choose whose quick contacts include this number. Phonebook visibility stays the same.")}),
+      target, picker, note, h("div", {class: "buttons"},
+        h("button", {type: "button", textContent: t("Cancel"), onclick: () => dialog.close()}), save));
+    target.hidden = rows.length === 1;
+    dialog.onclose = () => {
+      if (this.visibilityDialog === dialog) this.visibilityDialog = null;
+      dialog.remove();
+    };
+    this.shadowRoot.append(dialog);
+    dialog.showModal();
+    target.onchange();
+  }
+
+  openBulkVisibility() {
+    if (this.visibilityDialog?.open || this.bulkVisibility.disabled) return;
+    const connection = this.connection;
+    const t = text => this.translate(text);
+    const state = {mode: "hide", ids: [], bulk: true};
+    const filters = this.filters();
+    const source = filters.source_id;
+    const book = source === MANUAL || this.sourcesData?.sources?.some(s => s.enabled && s.id === source);
+    const wholeBook = this.allResults && book && !filters.query && !("shared" in filters)
+      && (!filters.kind || filters.kind === "address_book");
+    const refs = [...this.selected].map(key => {
+      const [source_id, id] = JSON.parse(key);
+      return {source_id, id};
+    });
+    const selection = {filters, all_results: this.allResults, revision: this.visibilityRevision,
+      [this.allResults ? "exclude" : "targets"]: refs};
+    const dialog = this.visibilityDialog = h("dialog", {class: "dialog", "aria-labelledby": "bulk-title"});
+    const future = h("input", {type: "checkbox"});
+    const futureLabel = h("label", {class: "choice"}, future, t("Also apply to new contacts in this address book"));
+    const review = h("button", {type: "button", class: "primary", textContent: t("Review changes")});
+    const fields = this.visibilityFields(state, undefined, () => {
+      review.disabled = missingAudience(state);
+      futureLabel.hidden = !wholeBook || state.mode === "selected";
+      if (futureLabel.hidden) future.checked = false;
+    });
+    dialog.append(h("h2", {id: "bulk-title", textContent: t("Change phonebook visibility")}),
+      fields.node, futureLabel,
+      h("p", {class: "muted", textContent: t("Quick contact settings stay the same. Private numbers and restricted entries stay protected.")}),
+      h("div", {class: "buttons"},
+        h("button", {type: "button", textContent: t("Cancel"), onclick: () => dialog.close()}), review));
+    dialog.onclose = () => {
+      if (this.visibilityDialog === dialog) this.visibilityDialog = null;
+      dialog.remove();
+    };
+    this.shadowRoot.append(dialog);
+    dialog.showModal();
+    fields.refresh();
+    const live = () => dialog.open && this.isConnected && this.connection === connection;
+    review.onclick = async () => {
+      if (!live() || dialog.inert || review.disabled) return;
+      dialog.inert = true;
+      const payload = {...selection, value: state.mode, visible_to: visibleTo(state), apply_to_new: future.checked};
+      try {
+        const preview = await this.call("bulk_visibility", payload);
+        if (!live()) return;
+        let message = this.fmt("{selected} selected. Visibility changes for {changed}. Protected or unavailable entries · {protected}.", preview);
+        if (future.checked) message += " " + this.fmt("This also changes the default for new contacts in {source}.",
+          {source: this.sourceLabel({source_id: source})});
+        if (!await this.confirm(message, t("Save")) || !live()) return;
+        await this.call("bulk_visibility", {...payload, confirmation: preview.confirmation});
+        if (!live()) return;
+        this.allResults = false;
+        this.selected.clear();
+        this.say(t("Phonebook visibility updated."));
+      } catch (error) {
+        if (!live()) return;
+        this.say(this.errorText(error));
+      } finally {
+        dialog.inert = false;
+      }
+      dialog.close();
+      this.loadSources();
+      this.loadList({keep: true});
+    };
+  }
+
   openVisibility(item, name, synced) {
     if (this.visibilityDialog?.open) return;
     const t = text => this.translate(text);
     const connection = this.connection;
     const state = visibilityDraft(item, synced);
+    // Everyone and Nobody both have an empty audience. Keep the original
+    // sharing policy and shortcut choice even if the list refreshes mid-edit.
+    const previous = state.destination ? {previous: state.destination} : {
+      previous_override: item.share_override ?? "inherit", previous_quick_dial: state.quick,
+    };
+    const previousViewers = [...state.ids];
     const dialog = this.visibilityDialog = h("dialog", {class: "dialog", "aria-labelledby": "visibility-title"});
     const save = h("button", {type: "button", class: "primary", textContent: t("Save")});
     const fields = this.visibilityFields(state, undefined, () => {
@@ -809,13 +992,13 @@ class ContactsPanel extends HTMLElement {
     fields.refresh();
     save.onclick = async () => {
       if (dialog.inert || save.disabled) return;
-      const audience = {visible_to: visibleTo(state), previous_visible_to: item.visible_to || []};
+      const audience = {visible_to: visibleTo(state), previous_visible_to: previousViewers, ...previous};
       dialog.inert = true;
       this.say("");
       try {
         if (state.destination) {
           await this.call("set_destination_visibility", {
-            subentry_id: item.subentry_id, previous: state.destination,
+            subentry_id: item.subentry_id,
             visibility: state.mode === "hide" ? "hidden" : state.quick ? "quick" : "book",
             ...audience,
           });
@@ -851,11 +1034,11 @@ class ContactsPanel extends HTMLElement {
       ? "Hiding this destination still allows direct dialing by number or name."
       : "Hidden contacts still identify callers. Only administrators can browse them here.")});
     const shortcut = h("div", {},
-      h("label", {class: "choice"}, quick, t("Also add a quick dial button")),
+      h("label", {class: "choice"}, quick, t(this.quickRevision ? "Include in automatic quick contacts" : "Also add a quick dial button")),
       h("p", {class: "muted", textContent: t("Call without opening Phonebook. Use the Dashboard tile, the call menu or the quick list on an ESP phone.")}));
     const node = h("fieldset", {class: "visibility"},
       h("legend", {textContent: t("Who can find this in Phonebook?")}), scope, picker, required, help,
-      accounts !== null && shortcut);
+      !state.bulk && accounts !== null && shortcut);
     let blocked = false;
     const refresh = (disabled = blocked) => {
       blocked = disabled;
@@ -1004,9 +1187,12 @@ class ContactsPanel extends HTMLElement {
   }
 
   async deleteSelected() {
-    const ids = [...this.selected];
+    if (this.allResults) return;
+    const rows = this.items.filter(item => this.selected.has(selectionKey(item)));
+    if (rows.some(item => item.source_id !== MANUAL)) return;
+    const ids = rows.map(item => item.id);
     if (!ids.length) return;
-    const linked = this.items.filter(item => this.selected.has(item.id)).flatMap(item => item.accounts || []);
+    const linked = rows.flatMap(item => item.accounts || []);
     const message = [this.fmt("Delete {count} selected contacts?", { count: ids.length })];
     if (linked.length) message.push(this.translate("Linked SIP accounts will remain. Forwarding to these numbers will stop."));
     const ok = await this.confirm(message.join(" "), this.translate("Delete"), true);
@@ -1211,7 +1397,7 @@ class ContactsPanel extends HTMLElement {
     draft.options = options;
     draft.email = item?.email || "";
     draft.mailboxes = new Map();
-    draft.visibility = visibilityDraft(item);
+    draft.visibility = visibilityDraft(item, this.sourcesData?.settings?.manual_share_mode === "caller_id_only");
     draft.hadAudience = Boolean(item?.visible_to?.length);
     draft.ringtone = item?.ringtone_id || "";
     draft.revision = item?.revision;

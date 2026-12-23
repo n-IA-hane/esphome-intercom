@@ -1,5 +1,11 @@
 {
   "common": {
+    "mail_heading": "Neue Sprachnachricht von",
+    "mail_caller": "Anrufer",
+    "mail_number": "Nummer",
+    "mail_date": "Datum",
+    "mail_duration": "Dauer",
+    "mail_unavailable": "Transkription nicht verfügbar",
     "media_voicemail": "Mailbox",
     "media_recording": "Aufnahmen",
     "media_transcripts": "Transkripte",
@@ -750,6 +756,17 @@
                 "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten.",
                 "voicemail_email_recipient": "Wähle für Aufnahmen und verfügbare Transkripte einen SMTP-Empfänger in Home Assistant. Gib unter Kontakte > Kontaktdaten die neue E-Mail-Adresse ein, wähle den Versand an diese Adresse und speichere."
               }
+            },
+            "quick_contacts": {
+              "name": "Kurzwahl",
+              "data": {
+                "quick_order": "Reihenfolge auf Karten und Telefonen",
+                "quick_reset": "Automatische Liste wiederherstellen"
+              },
+              "data_description": {
+                "quick_order": "Zum Sortieren ziehen. Die erste Änderung speichert eine eigene Liste. Neue Nebenstellen erscheinen dann nur im Telefonbuch.",
+                "quick_reset": "Die eigene Liste löschen und die automatische Liste inklusive neuer Nebenstellen verwenden."
+              }
             }
           }
         },
@@ -874,7 +891,8 @@
         "esphome_binding_multiple": "Wählen Sie nur ein ESPHome-Telefon pro SIP-Konto aus. Sie können zusätzlich Tischtelefone hinzufügen.",
         "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld.",
         "phone_mobile_missing": "Wähle eine verknüpfte Mobilnummer in Kontakte.",
-        "phone_mail_recipient": "Aktiviere die Mailbox und wähle einen SMTP-Empfänger."
+        "phone_mail_recipient": "Aktiviere die Mailbox und wähle einen SMTP-Empfänger.",
+        "quick_invalid": "Für jede Zeile eine Nummer wählen und Duplikate entfernen."
       },
       "abort": {
         "reconfigure_successful": "Telefon erfolgreich neu konfiguriert.",
@@ -1433,10 +1451,12 @@
         },
         "bindings": {
           "title": "Lines and programmable keys",
-          "description": "Verfügbare SIP-Leitungen ({max_lines}) und Funktionstasten ({max_keys}) für dieses Profil.",
+          "description": "Verfügbare SIP-Leitungen ({max_lines}) und Funktionstasten ({max_keys}) für dieses Profil.\n\n{quick_layout}",
           "data": {
             "lines": "SIP lines",
-            "keys": "Programmable keys"
+            "keys": "Programmable keys",
+            "quick_action": "Kurzwahl auf diesem Telefon",
+            "quick_line": "Konto für Kurzwahl und Telefonbuch"
           },
           "sections": {
             "line": {
@@ -1462,7 +1482,9 @@
             }
           },
           "data_description": {
-            "keys": "Neue Tasten erscheinen am Ende der Liste. Tasten per Drag-and-drop an die gewünschte Position ziehen."
+            "keys": "Neue Tasten erscheinen am Ende der Liste. Tasten per Drag-and-drop an die gewünschte Position ziehen.",
+            "quick_action": "Leer lassen, um die Einrichtung beizubehalten. Beim Folgen werden freie Tasten bei Änderungen der Kurzwahl aktualisiert. Einmaliges Kopieren erstellt manuelle Tasten. Prüfe die Positionen vor dem Speichern.",
+            "quick_line": "Wähle eine eingerichtete Leitung. Auf kompatiblen Telefonen nutzt auch das LDAP-Telefonbuch das ausgewählte Konto. Manuelle Tasten behalten ihre Leitungen."
           }
         },
         "account": {
@@ -1570,6 +1592,13 @@
             "user": "Telefoneinstellungen und Modell",
             "bindings": "Lines and key properties"
           }
+        },
+        "quick_preview": {
+          "title": "Programmierbare Tasten prüfen",
+          "description": "**{action} · {account}**\n\n{layout}\n\n{notice}",
+          "data": {
+            "confirm": "Die oben gezeigten Positionen übernehmen"
+          }
         }
       },
       "error": {
@@ -1615,7 +1644,10 @@
         "invalid_external_number": "Eine Nummer pro Zeile mit Ziffern und optionalem + am Anfang eingeben.",
         "phone_transcription_requires_voicemail": "Aktiviere zuerst den Anrufbeantworter.",
         "phone_transcription_unavailable": "Wähle unter Neu konfigurieren > Transkription von Sprachnachrichten einen passenden Dienst und eine Sprache oder prüfe die Mailbox-Einstellungen.",
-        "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld."
+        "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld.",
+        "phone_quick_changed": "Das Telefon oder die Kurzwahl des Kontos hat sich geändert. Prüfe die Positionen erneut.",
+        "phone_quick_unavailable": "Das Konto oder das Telefonbuch ist nicht verfügbar. Prüfe die gewählte Leitung und versuche es erneut.",
+        "phone_quick_reserved": "Diese Position folgt dem Konto. Wähle eine andere Position oder passe zuerst die Tasten an."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -2089,6 +2121,32 @@
     "ringtone_profile": {
       "options": {
         "default": "Standard"
+      }
+    },
+    "quick_contact": {
+      "fields": {
+        "target": {
+          "name": "Kontakt und Nummer"
+        }
+      }
+    },
+    "physical_phone_quick_action": {
+      "options": {
+        "follow": "Diesem Konto folgen",
+        "copy": "Einmal kopieren",
+        "personalize": "Diese Tasten anpassen",
+        "restore": "Diesem Konto wieder folgen",
+        "stop": "Nicht mehr folgen und automatische Tasten leeren",
+        "active": "Automatische Tasten",
+        "manual": "Beibehaltene manuelle Tasten",
+        "empty": "Leer",
+        "overflow": "Kein Platz",
+        "conflicts": "Bereits belegt oder nicht kompatibel",
+        "follow_notice": "Home Assistant verwaltet alle aufgeführten automatischen Positionen, auch die leeren. Änderungen der Kurzwahl können diese Positionen später ohne weitere Bestätigung belegen oder leeren.",
+        "copy_notice": "Durch das Kopieren entstehen unabhängige manuelle Tasten. Je nach Profil musst du sie später direkt am Telefon löschen.",
+        "personalize_notice": "Diese Tasten können bearbeitet werden und folgen Änderungen des Kontos nicht mehr.",
+        "stop_notice": "Nur die gezeigten automatischen Positionen werden geleert. Manuelle Tasten bleiben erhalten.",
+        "restore_notice": "Die Kurzwahl des Kontos ersetzt die aufgeführten angepassten Positionen samt Änderungen. Leere Positionen können später automatisch belegt werden."
       }
     }
   },

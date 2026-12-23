@@ -1,5 +1,11 @@
 {
   "common": {
+    "mail_heading": "Nova mensagem de voz de",
+    "mail_caller": "Chamador",
+    "mail_number": "Número",
+    "mail_date": "Data",
+    "mail_duration": "Duração",
+    "mail_unavailable": "Transcrição indisponível",
     "media_voicemail": "Correio de voz",
     "media_recording": "Gravações",
     "media_transcripts": "Transcrições",
@@ -750,6 +756,17 @@
                 "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos.",
                 "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para as gravações e transcrições disponíveis. Em Contatos > Detalhes do contato, digite o novo e-mail, selecione Enviar para e salve."
               }
+            },
+            "quick_contacts": {
+              "name": "Contatos rápidos",
+              "data": {
+                "quick_order": "Ordem nos cartões e telefones",
+                "quick_reset": "Restaurar a lista automática"
+              },
+              "data_description": {
+                "quick_order": "Arraste para reordenar. A primeira alteração cria uma lista pessoal. Novos ramais aparecerão apenas na agenda.",
+                "quick_reset": "Excluir a lista pessoal e usar a automática, incluindo novos ramais."
+              }
             }
           }
         },
@@ -874,7 +891,8 @@
         "esphome_binding_multiple": "Selecione apenas um telefone ESPHome por conta SIP. Você também pode adicionar telefones de mesa.",
         "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo.",
         "phone_mobile_missing": "Escolha um celular associado a esta conta em Contatos.",
-        "phone_mail_recipient": "Ative o correio de voz e escolha um destinatário SMTP."
+        "phone_mail_recipient": "Ative o correio de voz e escolha um destinatário SMTP.",
+        "quick_invalid": "Escolha um número para cada linha e remova duplicatas."
       },
       "abort": {
         "reconfigure_successful": "Telefone reconfigurado com sucesso.",
@@ -1433,10 +1451,12 @@
         },
         "bindings": {
           "title": "Lines and programmable keys",
-          "description": "Linhas SIP disponíveis ({max_lines}) e teclas programáveis ({max_keys}) para este perfil.",
+          "description": "Linhas SIP disponíveis ({max_lines}) e teclas programáveis ({max_keys}) para este perfil.\n\n{quick_layout}",
           "data": {
             "lines": "SIP lines",
-            "keys": "Programmable keys"
+            "keys": "Programmable keys",
+            "quick_action": "Contatos rápidos neste telefone",
+            "quick_line": "Conta para contatos rápidos e agenda"
           },
           "sections": {
             "line": {
@@ -1462,7 +1482,9 @@
             }
           },
           "data_description": {
-            "keys": "Novas teclas aparecem no fim da lista. Arraste as teclas para mudar a ordem."
+            "keys": "Novas teclas aparecem no fim da lista. Arraste as teclas para mudar a ordem.",
+            "quick_action": "Deixe em branco para manter a configuração. Seguir atualiza as teclas disponíveis quando os contatos rápidos mudam. Copiar uma vez cria teclas manuais. Confira as posições antes de salvar.",
+            "quick_line": "Escolha uma linha configurada. Nos telefones compatíveis, a agenda LDAP também usa a conta seguida. As teclas manuais mantêm suas linhas."
           }
         },
         "account": {
@@ -1570,6 +1592,13 @@
             "user": "Configurações e modelo do telefone",
             "bindings": "Lines and key properties"
           }
+        },
+        "quick_preview": {
+          "title": "Conferir teclas programáveis",
+          "description": "**{action} · {account}**\n\n{layout}\n\n{notice}",
+          "data": {
+            "confirm": "Aplicar as posições mostradas acima"
+          }
         }
       },
       "error": {
@@ -1615,7 +1644,10 @@
         "invalid_external_number": "Insira um número por linha com dígitos e um + inicial opcional.",
         "phone_transcription_requires_voicemail": "Ative o correio de voz antes de ativar a transcrição.",
         "phone_transcription_unavailable": "Escolha um serviço e idioma compatíveis em Reconfigurar > Transcrição do correio de voz ou verifique as configurações desta caixa.",
-        "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo."
+        "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo.",
+        "phone_quick_changed": "O telefone ou os contatos rápidos da conta mudaram. Confira as posições novamente.",
+        "phone_quick_unavailable": "A conta ou a agenda está indisponível. Confira a linha selecionada e tente novamente.",
+        "phone_quick_reserved": "Esta posição segue a conta. Escolha outra posição ou personalize as teclas primeiro."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -2089,6 +2121,32 @@
     "ringtone_profile": {
       "options": {
         "default": "Padrão"
+      }
+    },
+    "quick_contact": {
+      "fields": {
+        "target": {
+          "name": "Contato e número"
+        }
+      }
+    },
+    "physical_phone_quick_action": {
+      "options": {
+        "follow": "Seguir esta conta",
+        "copy": "Copiar uma vez",
+        "personalize": "Personalizar estas teclas",
+        "restore": "Voltar a seguir esta conta",
+        "stop": "Parar de seguir e limpar as teclas automáticas",
+        "active": "Teclas automáticas",
+        "manual": "Teclas manuais mantidas",
+        "empty": "Vazia",
+        "overflow": "Sem espaço",
+        "conflicts": "Já atribuídos ou incompatíveis",
+        "follow_notice": "O Home Assistant gerenciará todas as posições automáticas indicadas, inclusive as vazias. Alterações nos contatos rápidos poderão preencher ou limpar essas posições sem pedir nova confirmação.",
+        "copy_notice": "A cópia cria teclas manuais independentes. Dependendo do perfil, talvez seja necessário apagá-las diretamente no telefone.",
+        "personalize_notice": "Estas teclas poderão ser editadas e deixarão de acompanhar as alterações da conta.",
+        "stop_notice": "Apenas as posições automáticas indicadas serão limpas. As teclas manuais ficarão no lugar.",
+        "restore_notice": "Os contatos rápidos da conta substituirão as posições personalizadas indicadas, incluindo as alterações. As posições vazias poderão ser preenchidas automaticamente depois."
       }
     }
   },

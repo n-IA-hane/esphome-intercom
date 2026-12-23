@@ -24,6 +24,7 @@ from typing import Any
 from homeassistant.helpers.storage import Store
 import phonenumbers
 
+from .quick import QuickLists, destination_key, source_prefix
 from ...pbx.contacts.book import DEFAULT_ESP_RESERVE
 from ...pbx.contacts.model import MANUAL_SOURCE, AccountLink, Contact, ShareOverride
 
@@ -60,6 +61,7 @@ class ContactStore:
     def __init__(self, hass, entry_id: str) -> None:
         self._hass = hass
         self._entry_id = entry_id
+        self.quick = QuickLists()
         self._linked: dict[AccountLink, str] = {}
         self._store: Store[dict[str, Any]] = Store(
             hass,
@@ -72,6 +74,7 @@ class ContactStore:
         self._partitions: dict[str, dict[str, Contact]] = {}
         self._overrides: dict[str, str] = {}
         self._destination_visibility: dict[str, str] = {}
+        self._hidden_books: set[str] = set()
         self._destination_viewers: dict[str, tuple[str, ...]] = {}
         self._sync_state: dict[str, dict[str, str]] = {}
         self._settings: dict[str, Any] = {}
@@ -87,6 +90,7 @@ class ContactStore:
 
     async def async_load(self) -> None:
         data = await self._store.async_load()
+        self.quick = QuickLists(data.get("quick") if isinstance(data, Mapping) else None)
         upgraded = False
         self._manual = {}
         self._linked = {}
@@ -94,6 +98,7 @@ class ContactStore:
         self._partitions = {}
         self._overrides = {}
         self._destination_visibility = {}
+        self._hidden_books.clear()
         self._destination_viewers = {}
         self._sync_state = {}
         self._settings = {}
@@ -130,6 +135,10 @@ class ContactStore:
                     if isinstance(key, str) and key and key == key.strip() and value in _DESTINATION_OVERRIDES
                 }
             viewers = data.get("destination_viewers")
+            hidden_books = data.get("hidden_book_destinations")
+            if isinstance(hidden_books, list):
+                self._hidden_books = {k for k in hidden_books if isinstance(k, str)
+                                      and self._destination_visibility.get(k) == "hidden"}
             if isinstance(viewers, Mapping):
                 for key, ids in viewers.items():
                     if isinstance(ids, list) and ids and all(isinstance(i, str) and i for i in ids):
@@ -182,6 +191,8 @@ class ContactStore:
         if not isinstance(stored, Mapping):
             return
         region = stored.get("home_region")
+        if stored.get("manual_share_mode") == "caller_id_only":
+            self._settings["manual_share_mode"] = "caller_id_only"
         if isinstance(region, str) and (
             region == "" or region in phonenumbers.SUPPORTED_REGIONS
         ):
@@ -214,11 +225,13 @@ class ContactStore:
         )
         return {
             "partitions": partitions,
+            "quick": self.quick.snapshot(),
             "owners": dict(self._owners),
             "overrides": dict(self._overrides),
             **({"destination_viewers": {k: list(v) for k, v in self._destination_viewers.items()}}
                if self._destination_viewers else {}),
             **({"destination_visibility": dict(self._destination_visibility)} if self._destination_visibility else {}),
+            **({"hidden_book_destinations": sorted(self._hidden_books)} if self._hidden_books else {}),
             "sync_state": {k: dict(v) for k, v in self._sync_state.items()},
             "settings": dict(self._settings),
             **({"people": dict(self._people)} if self._people else {}),
@@ -228,6 +241,13 @@ class ContactStore:
     def revision(self) -> str:
         """Invalidate pending import previews on edits, sync changes or a reload."""
         return self._revision
+
+    def save_quick(self, viewer, keys) -> bool:
+        self._require_loaded()
+        if not self.quick.set(viewer, keys):
+            return False
+        self._store.async_delay_save(self._snapshot, _SAVE_DELAY)
+        return True
 
     def _changed(self) -> None:
         self._revision = secrets.token_hex(12)
@@ -252,6 +272,7 @@ class ContactStore:
         self._manual, self._partitions, self._owners = {}, {}, {}
         self._overrides, self._sync_state, self._settings = {}, {}, {}
         self._destination_visibility = {}
+        self._hidden_books.clear()
         self._destination_viewers = {}
         self._people, self._fallback_photos = {}, {}
         self._linked = {}
@@ -442,6 +463,8 @@ class ContactStore:
 
     def drop_partition(self, source_id: str) -> None:
         self._check_source(source_id)
+        prefix = source_prefix(source_id)
+        self.quick.prune(lambda key: not key.startswith(prefix))
         self._partitions.pop(source_id, None)
         self._sync_state.pop(source_id, None)
         self._owners.pop(source_id, None)
@@ -520,6 +543,10 @@ class ContactStore:
     def upsert_manual(self, contacts: Iterable[Contact], *, person: str | None = None) -> None:
         self._require_manual()
         incoming = self._unique(contacts)
+        previous = {k: self._manual[k] for k in incoming if k in self._manual}
+        if (all(k in previous and c.to_dict() == previous[k].to_dict() for k, c in incoming.items())
+                and (person is None or (len(incoming) == 1 and person == self.person_for(next(iter(incoming)))))):
+            return
         linked = self._index_links({**self._manual, **incoming})
         if person is not None:
             if len(incoming) != 1 or (person and not _PERSON.fullmatch(person)):
@@ -529,6 +556,7 @@ class ContactStore:
                 self._people[identity] = person
             else:
                 self._people.pop(identity, None)
+        self.quick.manual_changed(previous, incoming)
         self._manual.update(incoming)
         self._linked = linked
         self._changed()
@@ -536,6 +564,7 @@ class ContactStore:
     def replace_manual(self, contacts: Iterable[Contact], *, preserve_people: bool = True) -> None:
         incoming = self._unique(contacts)
         self._linked = self._index_links(incoming)
+        self.quick.manual_changed(self._manual, incoming)
         self._manual = incoming
         self._people = {key: value for key, value in self._people.items() if preserve_people and key in self._manual}
         self._damaged_manual = _VALID
@@ -546,14 +575,20 @@ class ContactStore:
         removed = 0
         for contact_id in ids:
             if (contact := self._manual.pop(contact_id, None)) is not None:
+                self.quick.manual_changed({contact_id: contact}, {})
                 for link in contact.account_links:
                     self._linked.pop(link, None)
                 self._people.pop(contact_id, None)
                 removed += 1
-        self._changed()
+        if removed:
+            self._changed()
         return removed
 
     # -- sharing ------------------------------------------------------------
+
+    @property
+    def manual_share_mode(self) -> str:
+        return self._settings.get("manual_share_mode", "all")
 
     def destination_visibility(self, subentry_id: str) -> str:
         """Native destinations keep their default quick dial entry until changed."""
@@ -572,6 +607,14 @@ class ContactStore:
             raise ValueError("Invalid destination visibility")
         if visibility == self.destination_visibility(subentry_id) and visible_to == self.destination_viewers(subentry_id):
             return
+        self._write_destination(subentry_id, visibility, visible_to)
+        self._changed()
+
+    def _write_destination(self, subentry_id, visibility, visible_to):
+        if visibility != "hidden":
+            self._hidden_books.discard(subentry_id)
+        elif self.destination_visibility(subentry_id) == "book":
+            self._hidden_books.add(subentry_id)
         if visible_to and visibility != "hidden":
             self._destination_viewers[subentry_id] = visible_to
         else:
@@ -580,7 +623,6 @@ class ContactStore:
             self._destination_visibility.pop(subentry_id, None)
         else:
             self._destination_visibility[subentry_id] = visibility
-        self._changed()
 
     def set_contact_visibility(self, source: str, identity: str, *, value: ShareOverride,
                                quick_dial: bool, visible_to: tuple[str, ...]) -> None:
@@ -590,6 +632,11 @@ class ContactStore:
             raise ValueError("Invalid contact visibility")
         bucket = self._manual if source == MANUAL_SOURCE else self._partitions[source]
         old = bucket[identity]
+        self._write_visibility(bucket, old, value, quick_dial, visible_to)
+        self._changed()
+
+    def _write_visibility(self, bucket, old, value, quick_dial, visible_to):
+        source, identity = old.source_id, old.id
         if source != MANUAL_SOURCE:
             if value == "inherit":
                 self._overrides.pop(identity, None)
@@ -597,14 +644,33 @@ class ContactStore:
                 self._overrides[identity] = value
         bucket[identity] = replace(old, quick_dial=quick_dial, visible_to=visible_to,
                                    share_override=value if source == MANUAL_SOURCE else old.share_override)
-        self._changed()
+
+    def apply_visibility(self, contacts, destinations, *, manual_mode=None, source_changed=False):
+        """Publish the preflighted batch in one turn without changing any quick list."""
+        self._require_manual()
+        if manual_mode is not None:
+            if manual_mode == "caller_id_only":
+                self._settings["manual_share_mode"] = manual_mode
+            else:
+                self._settings.pop("manual_share_mode", None)
+        for source, identity, value, viewers in contacts:
+            bucket = self._manual if source == MANUAL_SOURCE else self._partitions[source]
+            row = bucket[identity]
+            self._write_visibility(bucket, row, value, row.quick_dial, viewers)
+        for identity, hide, viewers in destinations:
+            book = identity in self._hidden_books or self.destination_visibility(identity) == "book"
+            self._write_destination(identity, "hidden" if hide else "book" if book else "quick", viewers)
+        if contacts or destinations or manual_mode is not None or source_changed:
+            self._changed()
 
     def prune_directory_accounts(self, valid_account_ids: set[str], valid_destination_ids: set[str]) -> None:
         """Losing the last viewer must never publish an entry to everyone."""
         self._require_loaded()
-        changed = False
+        valid = {destination_key(owner) for owner in valid_destination_ids}
+        changed = self.quick.prune(lambda key: not key.startswith("d") or key in valid, valid_account_ids)
         for key in self._destination_viewers.keys() | self._destination_visibility.keys():
             if key not in valid_destination_ids:
+                self._hidden_books.discard(key)
                 self._destination_viewers.pop(key, None)
                 self._destination_visibility.pop(key, None)
                 changed = True

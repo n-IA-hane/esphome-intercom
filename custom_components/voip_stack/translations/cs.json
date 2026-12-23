@@ -1,5 +1,11 @@
 {
   "common": {
+    "mail_heading": "Nová hlasová zpráva od",
+    "mail_caller": "Volající",
+    "mail_number": "Číslo",
+    "mail_date": "Datum",
+    "mail_duration": "Délka",
+    "mail_unavailable": "Přepis není k dispozici",
     "media_voicemail": "Hlasová schránka",
     "media_recording": "Nahrávky",
     "media_transcripts": "Přepisy",
@@ -750,6 +756,17 @@
                 "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty.",
                 "voicemail_email_recipient": "Pro nahrávky a případné přepisy vyberte stávajícího příjemce SMTP v Home Assistant. V části Kontakty > Podrobnosti kontaktu zadejte nový e-mail, zvolte Odesílat na adresu a změny uložte."
               }
+            },
+            "quick_contacts": {
+              "name": "Rychlé kontakty",
+              "data": {
+                "quick_order": "Pořadí na kartách a telefonech",
+                "quick_reset": "Obnovit automatický seznam"
+              },
+              "data_description": {
+                "quick_order": "Přetažením změníte pořadí. První změna uloží osobní seznam. Nové linky pak budou pouze v telefonním seznamu.",
+                "quick_reset": "Smazat osobní seznam a používat automatický seznam včetně nových linek."
+              }
             }
           }
         },
@@ -874,7 +891,8 @@
         "esphome_binding_multiple": "Pro každý účet SIP vyberte pouze jeden telefon ESPHome. Můžete přidat i stolní telefony.",
         "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte.",
         "phone_mobile_missing": "Vyberte v kontaktech mobilní číslo propojené s účtem.",
-        "phone_mail_recipient": "Povolte hlasovou schránku a vyberte příjemce SMTP."
+        "phone_mail_recipient": "Povolte hlasovou schránku a vyberte příjemce SMTP.",
+        "quick_invalid": "Vyberte číslo pro každý řádek a odstraňte duplicity."
       },
       "abort": {
         "reconfigure_successful": "Telefon byl úspěšně překonfigurován.",
@@ -1433,10 +1451,12 @@
         },
         "bindings": {
           "title": "Lines and programmable keys",
-          "description": "Dostupné linky SIP ({max_lines}) a programovatelná tlačítka ({max_keys}) pro tento profil.",
+          "description": "Dostupné linky SIP ({max_lines}) a programovatelná tlačítka ({max_keys}) pro tento profil.\n\n{quick_layout}",
           "data": {
             "lines": "SIP lines",
-            "keys": "Programmable keys"
+            "keys": "Programmable keys",
+            "quick_action": "Rychlé kontakty na tomto telefonu",
+            "quick_line": "Účet pro rychlé kontakty a telefonní seznam"
           },
           "sections": {
             "line": {
@@ -1462,7 +1482,9 @@
             }
           },
           "data_description": {
-            "keys": "Nová tlačítka se přidají na konec seznamu. Přetažením tlačítek můžete změnit jejich pořadí."
+            "keys": "Nová tlačítka se přidají na konec seznamu. Přetažením tlačítek můžete změnit jejich pořadí.",
+            "quick_action": "Chcete-li zachovat nastavení, ponechte pole prázdné. Při sledování se dostupná tlačítka aktualizují podle rychlých kontaktů účtu. Jednorázová kopie vytvoří ručně nastavená tlačítka. Před uložením zkontrolujte pozice.",
+            "quick_line": "Vyberte nastavenou linku. Na podporovaných telefonech používá sledovaný účet také telefonní seznam LDAP. Ručně nastavená tlačítka si ponechají své linky."
           }
         },
         "account": {
@@ -1570,6 +1592,13 @@
             "user": "Nastavení a model telefonu",
             "bindings": "Lines and key properties"
           }
+        },
+        "quick_preview": {
+          "title": "Zkontrolovat programovatelná tlačítka",
+          "description": "**{action} · {account}**\n\n{layout}\n\n{notice}",
+          "data": {
+            "confirm": "Použít výše uvedené pozice"
+          }
         }
       },
       "error": {
@@ -1615,7 +1644,10 @@
         "invalid_external_number": "Zadejte jedno číslo na řádek, pouze číslice a volitelné + na začátku.",
         "phone_transcription_requires_voicemail": "Nejdříve zapněte hlasovou schránku.",
         "phone_transcription_unavailable": "Vyberte podporovanou službu a jazyk v nabídce Překonfigurovat > Přepis hlasových zpráv nebo zkontrolujte nastavení schránky.",
-        "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte."
+        "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte.",
+        "phone_quick_changed": "Telefon nebo rychlé kontakty účtu se změnily. Znovu zkontrolujte pozice.",
+        "phone_quick_unavailable": "Účet nebo telefonní seznam není dostupný. Zkontrolujte vybranou linku a zkuste to znovu.",
+        "phone_quick_reserved": "Tato pozice sleduje účet. Vyberte jinou pozici nebo nejprve upravte tlačítka."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -2089,6 +2121,32 @@
     "ringtone_profile": {
       "options": {
         "default": "Výchozí"
+      }
+    },
+    "quick_contact": {
+      "fields": {
+        "target": {
+          "name": "Kontakt a číslo"
+        }
+      }
+    },
+    "physical_phone_quick_action": {
+      "options": {
+        "follow": "Sledovat tento účet",
+        "copy": "Jednorázově zkopírovat",
+        "personalize": "Přizpůsobit tato tlačítka",
+        "restore": "Znovu sledovat tento účet",
+        "stop": "Přestat sledovat a vymazat automatická tlačítka",
+        "active": "Automatická tlačítka",
+        "manual": "Zachovaná ručně nastavená tlačítka",
+        "empty": "Prázdné",
+        "overflow": "Nedostatek místa",
+        "conflicts": "Již přiřazené nebo nekompatibilní",
+        "follow_notice": "Home Assistant bude spravovat všechny uvedené automatické pozice včetně prázdných. Změny rychlých kontaktů je mohou později vyplnit nebo vymazat bez dalšího potvrzení.",
+        "copy_notice": "Kopie vytvoří nezávislá ručně ovládaná tlačítka. V závislosti na profilu může být nutné je později vymazat přímo na telefonu.",
+        "personalize_notice": "Tato tlačítka budete moci upravovat. Změny účtu se na nich již neprojeví.",
+        "stop_notice": "Vymažou se pouze uvedené automatické pozice. Ručně nastavená tlačítka zůstanou na svém místě.",
+        "restore_notice": "Rychlé kontakty účtu nahradí uvedené vlastní pozice včetně úprav. Prázdné pozice se mohou později automaticky vyplnit."
       }
     }
   },

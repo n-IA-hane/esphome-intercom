@@ -27,11 +27,12 @@ def _check_runtime(hass, entry, runtime):
         raise ValueError("contact_changed")
 
 
-def _summary(row, recipients, usage):
+def _summary(hass, row, usage, *, recipients=None):
     """Expose the editable choices, never the PIN, greeting or account credentials."""
     mailbox = row.data.get("voicemail", {})
     recipient_id = mailbox.get("email_recipient", "")
-    target = recipients.get(recipient_id, {})
+    target = (recipients.get(recipient_id) if recipients is not None
+              else smtp_delivery.smtp_recipient(hass, recipient_id)) or {}
     values = {
         "enabled": bool(mailbox.get("enabled")),
         "transcription_enabled": bool(mailbox.get("transcription_enabled")),
@@ -54,7 +55,7 @@ async def async_mailbox_options(hass, entry):
     return {
         "smtp_senders": smtp_delivery.smtp_senders(hass),
         "unused_recipients": [item for item, users in ownership.values() if not users],
-        "voicemail": {row.subentry_id: _summary(row, recipients, ownership)
+        "voicemail": {row.subentry_id: _summary(hass, row, ownership, recipients=recipients)
                       for row in sip_account_subentries(entry)},
     }
 
@@ -66,7 +67,7 @@ def _linked_account(hass, entry, runtime, msg):
     contact = runtime.contacts.contact_for_account(entry.entry_id, msg["subentry_id"])
     if (row is None or not contact or contact.id != msg["contact_id"]
             or not runtime.contacts.manual_readable
-            or _summary(row, smtp_delivery.smtp_recipient_details(hass), {})["revision"] != msg["revision"]):
+            or _summary(hass, row, {})["revision"] != msg["revision"]):
         raise ValueError("contact_changed")
     if msg["delivery"] == "contact":
         try:
@@ -145,7 +146,7 @@ async def async_set_voicemail(hass, entry, msg):
         _check_runtime(hass, entry, runtime)
         if entry.subentries.get(row.subentry_id) is not row:
             raise ValueError("contact_changed")
-        return {"voicemail": _summary(row, smtp_delivery.smtp_recipient_details(hass), usage),
+        return {"voicemail": _summary(hass, row, usage),
                 "removal_skipped": skipped}
 
 

@@ -121,6 +121,35 @@ def test_search_rejects_late_answers_and_cannot_dial_a_changed_owner(dashboard_p
     assert page.evaluate("calls") == []
 
 
+def test_picker_reuses_authorized_ids_and_refreshes_secondary_numbers(dashboard_page):
+    page = dashboard_page
+    directory_dashboard(page, 5000)
+    page.evaluate("""() => {
+      window.reads=0;
+      for (const row of card._directory) {
+        const id=row.id;
+        Object.defineProperty(row,'id',{enumerable:true,get(){ reads++; return id; }});
+      }
+    }""")
+    page.locator(".directory-tile button").click()
+    page.get_by_text("Alex Bell", exact=True).wait_for()
+    page.evaluate("reads=0")
+    page.get_by_role("button", name="Next", exact=True).click()
+    page.get_by_text("Person 0051", exact=True).wait_for()
+    page.get_by_role("button", name="Previous", exact=True).click()
+    page.get_by_text("Alex Bell", exact=True).wait_for()
+    assert page.evaluate("reads") < 500
+    page.evaluate("""() => {
+      contacts[0].metadata.contact_numbers[1]='+12025550139';
+      publish([...contacts,...card._common.rows.slice(contacts.length)]);
+    }""")
+    page.locator(".directory-person").filter(has_text="Alex Bell").get_by_text(
+        "0139", exact=False).wait_for(timeout=1500)
+    page.get_by_text("Alex Bell", exact=True).click()
+    page.locator(".directory-number").nth(1).click()
+    assert page.evaluate("calls") == [["studio", "+12025550139"]]
+
+
 def sip_directory(page):
     page.evaluate(DIRECTORY, 900)
     page.evaluate("""async () => {
@@ -685,15 +714,17 @@ def test_sip_card_discards_pending_search_on_connection_change_and_refuses_wrong
     assert page.evaluate("calls") == []
 
 
-def test_dashboard_and_embedded_transfer_share_one_account_directory(popup_page):
+@pytest.mark.parametrize("custom", [False, True])
+def test_dashboard_and_embedded_transfer_share_one_account_directory(popup_page, custom):
     page = popup_page
     page.set_default_timeout(3700)
-    page.evaluate("""async () => {
+    page.evaluate("""async custom => {
       phone={...phone,kind:'sip_account',state:'in_call',availability:'available',
         calls:[{id:'desk-call',generation:7,state:'confirmed',direction:'outgoing',peer_name:'Guest'}]};
       current={...current,state:'in_call',call_id:'desk-call',generation:7,
         can_control:true,can_attach_media:false,peer_name:'Guest'};
       const extra={id:'announce',name:'Annunci ufficio',extension:'7998',metadata:{directory_destination:true}};
+      window.quick={custom:true,revision:'initial',items:[{...extra,key:'quick1',kind:'media',label:'7998'}]};
       hass.states['sensor.voip_phonebook']={attributes:{roster_json:JSON.stringify({account_directory:'A',contacts:[]})}};
       const send=hass.connection.sendMessagePromise;
       window.queries=[]; window.transfers=[];
@@ -702,7 +733,8 @@ def test_dashboard_and_embedded_transfer_share_one_account_directory(popup_page)
         if(request.type==='voip_stack/resolve_device')return phone;
         if(request.type.startsWith('voip_stack/phonebook/')){
           queries.push(request);
-          if(request.type==='voip_stack/phonebook/for_account')return {account_directory:'A',contacts:[extra]};
+          if(request.type==='voip_stack/phonebook/for_account')return {account_directory:'A',contacts:[extra],
+            ...(custom?{quick:structuredClone(quick)}:{})};
           return {items:[{...extra,metadata:{contact_source:'internal'}}],total:1};
         }
         if(request.service==='transfer') {transfers.push(request.service_data);return {response:{success:true}};}
@@ -710,6 +742,10 @@ def test_dashboard_and_embedded_transfer_share_one_account_directory(popup_page)
       };
       const subscribe=hass.connection.subscribeMessage;
       hass.connection.subscribeMessage=async(callback,request)=>{
+        if(request.type==='voip_stack/phonebook/watch_quick'){
+          const record={callback,request,active:true};streams.push(record);
+          return()=>{record.active=false;};
+        }
         if(request.type!=='voip_stack/subscribe_phone_states')return subscribe(callback,request);
         const record={callback,request,active:true};streams.push(record);
         queueMicrotask(()=>callback({kind:'snapshot',revision:1,phones:[phone]}));
@@ -719,25 +755,37 @@ def test_dashboard_and_embedded_transfer_share_one_account_directory(popup_page)
       await import('/voip-stack-dashboard-card.js');
       window.host=document.createElement('voip-stack-dashboard-card');
       host.setConfig({device_id:phone.device_id});document.body.append(host);root.provideHass(host);
-    }""")
+    }""", custom)
     page.wait_for_function("host._phoneView?._accountSnapshot?.call_id==='desk-call'")
     dashboard = page.locator("voip-stack-dashboard-card")
     dashboard.get_by_role("button", name="Keypad", exact=True).first.click()
     card = page.locator("voip-stack-card")
     card.get_by_role("button", name="Transfer call", exact=True).click()
     menu = card.get_by_role("combobox", name="Destination", exact=True)
-    assert menu.locator("option").all_text_contents() == ["Phonebook…", "Annunci ufficio"]
-    menu.select_option(index=0)
+    assert menu.locator("option").all_text_contents() == (
+        ["Annunci ufficio · 7998", "Phonebook…"] if custom else ["Phonebook…", "Annunci ufficio"])
+    menu.select_option(value="phonebook")
     card.locator(".directory-person").click()
     card.get_by_role("button", name="Transfer", exact=True).click()
     assert page.evaluate("transfers") == [
         {"device_id":"desk-device","destination":"7998","call_id":"desk-call","expected_generation":7}]
     assert page.evaluate("queries") == [
-        {"type":"voip_stack/phonebook/for_account","endpoint_id":"browser:desk"},
-        {"type":"voip_stack/phonebook/search","endpoint_id":"browser:desk","query":"","offset":0,"limit":50},
+        {"type":"voip_stack/phonebook/for_account","endpoint_id":"browser:desk","include_quick":True},
+        {"type":"voip_stack/phonebook/search","endpoint_id":"browser:desk","query":"","offset":0,"limit":50,
+         **({"include_quick": True} if custom else {})},
     ]
+    if custom:
+        page.evaluate("""() => {
+          window.subs=streams.filter(s=>s.request.type.endsWith('/watch_quick'));
+          quick={custom:true,revision:'removed',items:[]};
+          subs[0].callback({revision:'removed'});
+        }""")
+        page.wait_for_function("host._ordered.length===0 && host._phoneView._ordered.length===0")
+        assert page.evaluate("subs.length===1 && queries.length===3")
     page.evaluate("push({can_control:false})")
     page.wait_for_function("host._directory.length===0 && host._phoneView._directory.length===0")
+    if custom:
+        assert page.evaluate("!subs[0].active")
 
 
 def test_scoped_search_error_removes_account_shortcuts_but_keeps_common_contacts(card_page):
@@ -797,3 +845,216 @@ def test_quick_contact_caption_follows_the_profile_and_keeps_transfer_separate(c
     page.evaluate("startTransfer()")
     assert page.locator(".destination-label").inner_text() == "Destinazione"
     assert page.locator(".destination-select").get_attribute("aria-label") == "Destinazione"
+
+
+def install_quick_contacts(page, *, dashboard=False, custom=False):
+    page.set_default_timeout(4000)
+    if dashboard:
+        directory_dashboard(page)
+    else:
+        sip_directory(page)
+    account_directory(page, dashboard)
+    page.evaluate("""({dashboard, custom}) => {
+      const client=dashboard?hass:card._hass;
+      const send=client.callWS;
+      const rows=[
+        {id:'alex',name:'Alex',number:'111',metadata:{contact_source:'manual',
+          quick_dial:false,contact_numbers:['111','222']}},
+        {id:'kitchen',name:'Kitchen',extension:'102',metadata:{endpoint_kind:'sip_account',
+          username:'kitchen',endpoint_id:'kitchen',availability:'available'}},
+      ];
+      const items={
+        first:{id:'alex',key:'first',kind:'contact',name:'Alex',number:'111',label:'111'},
+        second:{id:'alex',key:'second',kind:'contact',name:'Alex',number:'222',label:'222'},
+        kitchen:{id:'kitchen',key:'kitchen',kind:'sip_account',name:'Kitchen',extension:'102',
+          endpoint_id:'kitchen',number:'',label:'102'},
+      };
+      window.writes=[]; window.requests=[]; window.watchers=[];
+      let counter=0;
+      window.setList=(keys,custom=true)=>{
+        window.quick={custom,revision:String(++counter),items:keys.map(key=>items[key])};
+        watchers.filter(s=>s.active).forEach(s=>s.notify({revision:quick.revision}));
+      };
+      setList(custom?['second','kitchen','first']:['kitchen'],custom);
+      if(!client.connection)client.connection=new EventTarget();
+      const subscribe=client.connection.subscribeMessage?.bind(client.connection);
+      client.connection.subscribeMessage=async (notify,req)=>{
+        if(req.type!=='voip_stack/phonebook/watch_quick')return subscribe?.(notify,req);
+        const handle={notify,req,active:true};
+        watchers.push(handle);
+        notify({revision:quick.revision});
+        return ()=>{handle.active=false};
+      };
+      client.callWS=async request=>{
+        if(!request.type.startsWith('voip_stack/phonebook/'))return send(request);
+        requests.push(request);
+        if(request.type.endsWith('/for_account')){
+          return {account_directory:'A',contacts:[],quick:structuredClone(quick)};
+        }
+        if(request.type.endsWith('/search')){
+          return {total:2,items:rows.map(row=>({...row,metadata:row.id==='kitchen'?
+            {contact_source:'internal'}:row.metadata,
+            quick_choices:Object.values(items).filter(item=>item.id===row.id)}))};
+        }
+        if(!request.type.endsWith('/set_quick'))throw Error(request.type);
+        writes.push(request);
+        if(window.failSave)throw {code:window.failSave};
+        const {action,revision,keys}=request;
+        if(revision!==quick.revision)throw {code:'phonebook_changed'};
+        const previous=quick.items.map(row=>row.key);
+        if(action==='add')setList([...previous,...keys]);
+        if(action==='remove')setList(previous.filter(key=>!keys.includes(key)));
+        if(action==='replace')setList(keys);
+        if(action==='reset')setList(['kitchen'],false);
+        return {quick:structuredClone(quick)};
+      };
+      installBook('A',rows);
+    }""", {"dashboard": dashboard, "custom": custom})
+    page.wait_for_function("watchers.length===1 && card._directoryScope?.quick")
+
+
+def test_sip_phonebook_stars_explicit_numbers_and_keeps_dialing_separate(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    install_quick_contacts(page)
+    menu = page.locator(".destination-select")
+    assert menu.locator("option").all_text_contents() == ["Phonebook…", "Kitchen"]
+    menu.select_option(index=0)
+    page.locator(".directory-person").filter(has_text="Alex").click()
+    stars = page.locator(".directory-numbers .directory-star")
+    expect(stars).to_have_count(2)
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    stars.last.click()
+    assert page.evaluate("writes") == []
+    messages = []
+    page.once("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
+    stars.last.click()
+    assert "share these quick contacts" in messages[0]
+    expect(stars.last).to_have_attribute("aria-pressed", "true")
+    expect(stars.first).to_have_attribute("aria-pressed", "false")
+    assert page.evaluate("calls") == []
+    assert page.evaluate("writes") == [{"type":"voip_stack/phonebook/set_quick","endpoint_id":"desk",
+                                        "action":"add","keys":["second"],"revision":"1"}]
+    assert page.evaluate("requests.slice(0,2).every(r=>r.include_quick && r.endpoint_id==='desk')")
+    assert page.evaluate("requests.filter(r=>r.type.endsWith('for_account')).length") == 1
+    page.keyboard.press("Escape")
+    assert menu.locator("option").all_text_contents() == ["Kitchen · 102", "Alex · 222", "Phonebook…"]
+    menu.select_option(label="Alex · 222")
+    page.evaluate("card._els.callBtn.click()")
+    page.wait_for_function("calls.length===1 && !card._starting")
+    assert page.evaluate("calls") == ["222"]
+    page.evaluate("startTransfer()")
+    page.evaluate("card._els.callBtn.click()")
+    assert page.evaluate("transfers[0].destination") == "222"
+
+
+def test_quick_contact_settings_reorder_remove_browse_and_reset(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    install_quick_contacts(page, custom=True)
+    page.locator('button[aria-controls="voip-settings-panel"]').click()
+    settings = page.locator(".quick-contacts")
+    settings.locator("summary").click()
+    labels = settings.locator("li span")
+    expect(labels).to_have_text(["Alex · 222", "Kitchen · 102", "Alex · 111"])
+    settings.get_by_role("button", name="Move down · Alex · 222").click()
+    expect(labels).to_have_text(["Kitchen · 102", "Alex · 222", "Alex · 111"])
+    assert page.evaluate("writes[0].keys") == ["kitchen", "second", "first"]
+    grips = settings.locator(".quick-handle")
+    grips.last.drag_to(grips.first)
+    expect(labels).to_have_text(["Alex · 111", "Kitchen · 102", "Alex · 222"])
+    settings.get_by_role("button", name="Remove from quick dial · Alex · 111").click()
+    expect(labels).to_have_text(["Kitchen · 102", "Alex · 222"])
+    settings.get_by_role("button", name="Add to quick dial", exact=True).click()
+    page.locator(".directory-person").filter(has_text="Alex").click()
+    page.locator(".directory-numbers .directory-star").first.click()
+    page.keyboard.press("Escape")
+    expect(labels).to_have_text(["Kitchen · 102", "Alex · 222", "Alex · 111"])
+    page.once("dialog", lambda dialog: dialog.accept())
+    settings.get_by_role("button", name="Use automatic quick contacts").click()
+    expect(labels).to_have_text(["Kitchen · 102"])
+    assert page.evaluate("writes.map(r=>r.action)") == ["replace", "replace", "remove", "add", "reset"]
+    assert page.evaluate("calls") == []
+
+
+def test_dashboard_personal_grid_retains_live_phone_and_reacts_to_other_clients(dashboard_page):
+    from playwright.sync_api import expect
+
+    page = dashboard_page
+    install_quick_contacts(page, dashboard=True, custom=True)
+    expect(page.locator(".section:visible")).to_have_count(1)
+    expect(page.locator(".tile-name")).to_have_text(["Alex", "Kitchen", "Alex", "Phonebook"])
+    expect(page.locator(".tile-extension").first).to_have_text("222")
+    page.locator(".tile-main").first.click()
+    assert page.evaluate("calls") == [["studio", "222"]]
+    kitchen = page.locator('[data-key="endpoint:kitchen"]')
+    expect(kitchen).to_contain_text("Front Door")
+    kitchen.locator(".pickup").click()
+    assert page.evaluate("host.actions.at(-1)") == ["pickup","studio-device","kitchen-device","door-call",7]
+    page.evaluate("setList(['kitchen','second'])")
+    expect(page.locator(".tile-name")).to_have_text(["Kitchen", "Alex", "Phonebook"])
+    page.evaluate("setList([])")
+    expect(page.locator(".tile-name")).to_have_text(["Phonebook"])
+    page.evaluate("setList(['kitchen'],false)")
+    expect(page.locator(".section:visible")).to_have_count(2)
+    assert page.evaluate("watchers.length") == 1
+    page.evaluate("card.remove()")
+    assert page.evaluate("watchers.filter(s=>s.active).length") == 0
+
+
+def test_stale_quick_edit_reloads_instead_of_overwriting_another_client(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    install_quick_contacts(page, custom=True)
+    page.locator('button[aria-controls="voip-settings-panel"]').click()
+    panel = page.locator(".quick-contacts")
+    panel.locator("summary").click()
+    page.evaluate("""() => {
+      quick={...quick, revision:'newer',items:quick.items.slice(1)};
+      window.failSave='phonebook_changed';
+    }""")
+    panel.get_by_role("button", name="Remove from quick dial · Alex · 111").click()
+    expect(panel.get_by_role("alert")).to_have_text("Contacts changed. Refresh and retry.")
+    expect(panel.locator("li span")).to_have_text(["Kitchen · 102", "Alex · 111"])
+    page.evaluate("window.failSave='unauthorized'")
+    panel.get_by_role("button", name="Remove from quick dial · Alex · 111").click()
+    expect(panel).to_be_hidden()
+    assert page.evaluate("watchers.filter(s=>s.active).length") == 0
+    assert page.evaluate("calls") == []
+
+
+def test_sip_quick_selection_never_changes_target_during_a_delayed_call(card_page):
+    page = card_page
+    install_quick_contacts(page, custom=True)
+    menu = page.locator(".destination-select")
+    menu.select_option(label="Alex · 111")
+    page.evaluate("""() => {
+      card._getDeviceInfo=()=>new Promise(resolve=>window.finish=()=>resolve(card._activeDeviceInfo));
+      card._els.callBtn.click();
+      setList(['second','kitchen']);
+    }""")
+    page.wait_for_function("card._ordered.length===2")
+    page.evaluate("finish()")
+    page.wait_for_function("!card._starting")
+    assert page.evaluate("calls") == []
+    assert menu.input_value() == ""
+    assert page.evaluate("card._els.callBtn.disabled")
+    assert "Alex · 111" not in menu.inner_text()
+
+
+def test_quick_revoke_during_watch_refresh_discards_the_late_result(dashboard_page):
+    page = dashboard_page
+    install_quick_contacts(page, dashboard=True, custom=True)
+    page.evaluate("""() => {
+      const read=hass.callWS;
+      hass.callWS=request=>new Promise(resolve=>window.finish=()=>resolve(read(request)));
+      setList(['second']);
+      host.pushOwner({...card._ownerSnapshot,can_control:false,revision:6,sequence:6});
+    }""")
+    assert page.evaluate("!watchers[0].active")
+    page.evaluate("finish()")
+    assert page.evaluate("!card._directoryScope && !card._ordered")
+    assert "Alex" not in page.locator(".tile-name").all_text_contents()

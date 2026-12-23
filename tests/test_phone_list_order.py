@@ -24,7 +24,7 @@ def test_contact_projection_reorders_without_mutating_book_selection_or_watch_or
     voip = Path(os.environ.get("VOIP_STACK_REPO", ROOT.parent / "esphome-voip-stack")) / "esphome/components/voip_stack"
     inputs = build / "order_inputs.h"
     inputs.write_text(
-        '#define USE_ESP32\n#define USE_ESPHOME_VOIP_BLF\n'
+        '#define USE_ESP32\n#define USE_ESPHOME_VOIP_BLF\n#define USE_LDAP_DIRECTORY_QUICK_DIAL\n'
         f'#include "{voip / "phonebook.h"}"\n#include "{voip / "sip_blf.h"}"\n'
         '#undef USE_ESP32\n#undef USE_ESPHOME_VOIP_BLF\n'
         '#include "esphome/components/phone_list_view/phone_list_view.h"\n'
@@ -145,6 +145,25 @@ struct Budget : esphome::phone_list_view::PhoneListView {
         assert(id(selected_count)==0&&phone.book.current()->stable_id()=="id-06");
         assert(lv_obj_get_scroll_y(id(rows))==8*40);
         assert(lv_obj_get_child_count(id(rows))==10);
+        // A subscriber can put a contact or offline phone before an online phone.
+        // The group projection must preserve their choice across BLF updates.
+        std::vector<ContactEntry> ordered;
+        for(unsigned i=0;i<phone.book.size();++i)ordered.push_back(*phone.book.at(i));
+        ordered[0].quick_dial_position=1;
+        ordered[4].quick_dial_position=2;
+        ordered[3].quick_dial_position=64;
+        phone.book.replace_all(std::move(ordered));
+        // Rebuild first: the previous row can move when the new list is published.
+        id(list_view).refresh();lv_refr_now(nullptr);
+        lv_obj_scroll_to_y(id(rows),0,LV_ANIM_OFF);
+        for(auto status : {PresenceState::CLOSED,PresenceState::OPEN}) {
+          phone.status[4].presence=status;
+          id(list_view).refresh();lv_refr_now(nullptr);
+          assert(object_at(0)&&object_at(1)&&object_at(2));
+          assert(!strcmp(lv_label_get_text(lv_obj_get_child(object_at(0),1)),"Zulu external"));
+          assert(!strcmp(lv_label_get_text(lv_obj_get_child(object_at(1),1)),"Zulu offline"));
+          assert(!strcmp(lv_label_get_text(lv_obj_get_child(object_at(2),1)),"Alpha HA"));
+        }
         printf("CONTACT_ORDER groups=pass alphabetical=pass unknown=retained offline_restore=pass "
                "book_unchanged=pass selected_id=pass anchor=pass stale_touch=pass projection_bytes=128 warm_allocations=0\n");
         ::exit(0);

@@ -108,6 +108,8 @@ def assistant_flow(phone_lab, provider, monkeypatch):
 
 
 async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assistant_flow):
+    from custom_components.voip_stack.ha.configuration.assist_profiles import profile_current
+
     lab = assistant_flow
     lab.runtime.assist_config.update(name="Home", assist_endpoint_enabled=True, assist_extension="402")
     lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
@@ -132,6 +134,7 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
     entries = assemble_directory_entries(lab.hass, [], [])
     office = next(row for row in entries if row.extension == "403")
     assert profile_for_entry(lab.hass, office) == record
+    assert profile_current(lab.hass, record)
     legacy = next(row for row in entries if row.extension == "402")
     assert not profile_for_entry(lab.hass, legacy).external
     form = await flows.async_init(key, context={"source": "user"})
@@ -144,7 +147,10 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
     assert done["type"] == "abort" and done["reason"] == "reconfigure_successful"
     (updated,) = profiles(lab.entry)
     assert updated.identity == record.identity and updated.limit == 2 and not updated.tools
+    assert profile_current(lab.hass, updated) and not profile_current(lab.hass, record)
     lab.hass.config_entries.async_remove_subentry(lab.entry, record.identity)
+    assert not profile_current(lab.hass, updated)
+    assert profile_current(lab.hass, profile_for_entry(lab.hass, legacy))
     with pytest.raises(ValueError, match="unknown_assist_phone"):
         profile_for_entry(lab.hass, office)
     assert profile_for_entry(lab.hass, legacy).extension == "402"
@@ -298,6 +304,25 @@ async def test_two_live_profiles_isolate_context_history_tools_and_limits(conver
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_receptionist_without_transfer_does_not_read_the_directory(conversations, monkeypatch):
+    lab = conversations
+    profile = add_profile(lab.hass, name="Status", extension="408", mode="receptionist",
+                          pipeline="reception", tools=["status"])
+    lab.roster.append(profile.roster_entry())
+    lab.runtime.directory.replace(lab.roster)
+    phone, result = await dial(lab, "408")
+    assert result == "in_call"
+    session = lab.calls.get_session(phone.dialog_ids.call_id)
+    context = call_context(session.control.application.conversation.context)
+    monkeypatch.setattr(receptionist, "destination_choices", lambda _: pytest.fail("Unexpected directory query"))
+    api = await llm.async_get_api(lab.hass, receptionist.API_ID, context)
+    assert [tool.action for tool in api.tools] == ["status"]
+    assert api.api_prompt.endswith("[]")
+    await phone.terminate()
+    await wait_until(lambda: not lab.calls.sessions)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_transfer_policy_checks_diversions_members_fallbacks_and_origin(conversations):
     lab = conversations
     selected = lab.public.destinations
@@ -312,6 +337,20 @@ async def test_transfer_policy_checks_diversions_members_fallbacks_and_origin(co
 
     for target in ("bedroom0", "Sales", "401"):
         assert permitted(target)
+    from custom_components.voip_stack.pbx.call.route_selection import DestinationSelection
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteDecision
+
+    group = GroupDestination(GroupKind.RING, ("bedroom0",))
+    attempt = RouteDecision(RouteAction.GROUP, target="Reception",
+        entry=RosterEntry("internal", group=group),
+        selection=DestinationSelection.configured("Reception", queue_id=lab.identity))
+    assert transfer_allowed(lab.runtime, attempt, selected)
+    spoof = replace(attempt, selection=None, entry=replace(attempt.entry, id="queue-attempt:" + lab.identity))
+    assert not transfer_allowed(lab.runtime, spoof, selected)
+    outsider = replace(attempt, entry=replace(attempt.entry, group=replace(group, members=("source",))))
+    assert not transfer_allowed(lab.runtime, outsider, selected)
+    exited = replace(attempt, selection=replace(attempt.selection, queue_exit_reason="queue_key"))
+    assert not transfer_allowed(lab.runtime, exited, selected)
     assert not any(permitted(target) for target in ("407", "403", "404", "bedroom1", "+3900"))
     for dest in (PhoneDestination("contact", "407"), PhoneDestination("contact", "bedroom1"),
                  PhoneDestination("mobile", "a" * 32), PhoneDestination("contact", "bedroom0")):
@@ -319,6 +358,12 @@ async def test_transfer_policy_checks_diversions_members_fallbacks_and_origin(co
         for target in ("bedroom0", "Sales", "401"):
             assert not permitted(target)
     lab.runtime.endpoints.update("bedroom0", policy=PhonePolicy())
+    original = lab.manager.policies[lab.identity]
+    for field in ("fallback_key", "fallback_join_empty", "fallback_no_agents"):
+        lab.manager.policies[lab.identity] = replace(original, **{field: "407"})
+        assert not permitted("401")
+        assert not transfer_allowed(lab.runtime, attempt, selected)
+    lab.manager.policies[lab.identity] = original
     lab.manager.policies[lab.identity] = replace(lab.manager.policies[lab.identity], fallback="407")
     assert not permitted("401")
     lab.manager.policies[lab.identity] = replace(lab.manager.policies[lab.identity], fallback="bedroom0")

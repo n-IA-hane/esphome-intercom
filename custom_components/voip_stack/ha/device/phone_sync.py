@@ -143,6 +143,11 @@ class PhoneSync:
                 self.owner.store.async_delay_save(lambda: self.owner.states, 1)
             self.forget(identity)
             return
+        self._update_desk(phone, saved, registrar, host)
+
+    def _update_desk(self, phone, saved, registrar, host):
+        """Publish the standby identity in the same turn that verified its address."""
+        identity = phone["phone_id"]
         name = desk_name(phone)
         if not phone["lines"] or name in (saved.get("current"), saved.get("pending")):
             if identity in self.desks and self.desks[identity][0] is not registrar:
@@ -171,7 +176,8 @@ class PhoneSync:
         return rows[0] if len(rows) == 1 else None
 
     def downloaded(self, phone, state, host):
-        if not self.authorized_host(phone, host):
+        registrar = self.owner.runtime.services.get("registrar")
+        if not registrar or not registrar.enabled or not self.authorized_host(phone, host):
             return False
         saved = dict(self.effective(phone))
         saved.update(identity=phone_enrollment_identity(phone), pending_host=host,
@@ -180,6 +186,7 @@ class PhoneSync:
                      pending_endpoint=phone["lines"][0]["endpoint_id"] if phone["lines"] else "",
                      revision=state.get("desired_revision"))
         state["sync_binding"] = saved
+        self._update_desk(phone, saved, registrar, host)
         # The next change can return to an earlier revision (A -> B -> A).
         if state.get("apply_attempted_revision") != saved["revision"]:
             state.pop("apply_attempted_revision", None)

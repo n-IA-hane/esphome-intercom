@@ -24,12 +24,25 @@ INITIAL_MAILBOX_MAX_SECONDS = 180
 MAILBOX_MAX_SECONDS_LIMITS = (0, 3600)
 
 
+def _enabled_smtp(row):
+    return row.domain == "notify" and row.platform == "smtp" and not row.disabled
+
+
+def smtp_recipient_entity(hass, recipient_id):
+    """Resolve the saved registry ID. HA also accepts entity names here."""
+    from homeassistant.helpers import entity_registry as er
+
+    if not isinstance(recipient_id, str) or not recipient_id:
+        return None
+    row = er.async_get(hass).async_get(recipient_id)
+    return row if row and row.id == recipient_id and _enabled_smtp(row) else None
+
+
 def smtp_recipients(hass):
     """Keep immutable registry IDs so a reused entity name never acquires the mailbox."""
     from homeassistant.helpers import entity_registry as er
 
-    return {row.id: row for row in er.async_get(hass).entities.values()
-            if row.domain == "notify" and row.platform == "smtp" and not row.disabled}
+    return {row.id: row for row in er.async_get(hass).entities.values() if _enabled_smtp(row)}
 
 
 def mailbox_destinations(entry, label: str):
@@ -158,8 +171,7 @@ def account_mailbox_settings(
         if recipient == "off":
             mailbox.pop("email_recipient", None)
         elif recipient != mailbox.get("email_recipient"):
-            if (not mailbox.get("enabled") or not isinstance(recipient, str)
-                    or recipient not in smtp_recipients(hass)):
+            if not mailbox.get("enabled") or smtp_recipient_entity(hass, recipient) is None:
                 errors["voicemail_email_recipient"] = "phone_mail_recipient"
             else:
                 mailbox["email_recipient"] = recipient

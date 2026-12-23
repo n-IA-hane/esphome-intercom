@@ -106,13 +106,14 @@ class QueueServices(QueueTicketLifecycle):
         from .prompts import waiting_audio
         if state.policy.use_waiting_tone or state.policy.has_waiting_prompts:
             return waiting_audio(self._hass, state.policy, state.name,
-                lambda: self.snapshot().position, self._session.state_runtime.clock, self.ticket.enqueued)
+                self.position, self._session.state_runtime.clock, self.ticket.enqueued)
         return async_audio_stream(self._hass, state.policy.hold_media)
 
     async def announce(self, event: str, *, remaining: float | None = None) -> None:
         from .prompts import announce
-        state = self.snapshot()
-        await announce(self.call, self._hass, state.policy, event, state.name, state.position, remaining)
+        queue = self.manager.resolve(self.ticket.queue_id)
+        policy = self.manager.policy(queue.queue_id) if queue is not None else self.ticket.policy
+        await announce(self.call, self._hass, policy, event, queue.name if queue else "", self.position(), remaining)
 
     @staticmethod
     def audio_unavailable(error: Exception) -> None:

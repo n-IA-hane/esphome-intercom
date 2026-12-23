@@ -38,7 +38,7 @@ class QueueRoute:
             raise OperationRevoked("The queue attempt no longer owns this Call or its candidates")
         return await self.admission.admit(ForwardRequest(
             call_id=session.call_id,
-            selection=DestinationSelection(request.decision.target),
+            selection=DestinationSelection.configured(request.decision.target, queue_id=ticket.queue_id),
             on_failure="resume", expected_state="", expected_sequence=0,
             initial_selection=False, trunk_id="", precondition=request.precondition,
             control_endpoint_id="", resolved_decision=request.decision,

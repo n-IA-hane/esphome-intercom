@@ -780,5 +780,62 @@
         "sha256": "3f5b9a8bc7bfcca405e88eba058018d5ba0510b6ffdeacfe05cd3880576d9e1b"
       }
     ]
+  },
+  "quick_contacts_2027_1": {
+    "captured_on": "2026-12-23",
+    "theme": "Frosted Glass Dark",
+    "source": "Chromium using the VoIP Stack Dashboard, SIP account card, phonebook and Contacts panel with simulated Home Assistant responses. The Dashboard and card load Home Assistant frontend 20261028.5 card and icon components locally.",
+    "presentation": "Fictional contacts, calls and account assignments. The Contacts panel shows its HTML extension picker. No changes were saved to a live installation.",
+    "processing": "Browser captures at 2x pixel density, limited to the relevant controls. No generated UI or retouching.",
+    "source_sha256": {
+      "voip-phonebook-card.js": "de47c60cf733a794fd93a09631f4ced2c92d834bf9b0bb1de757aabd28ef7faf",
+      "voip-stack-card.js": "9a1f3d7c2b77acd648566add9c0eb718c8662b4a42445360db2729c0f2ae43c8",
+      "voip-stack-card-model.js": "6f1038883922973253117607af7df0392829143e45ff3624d549d7eba1c89e81",
+      "voip-stack-card-view.js": "b5c42074981d68efb4c4dcf0df6c20e89bd5c94f81f31f932425f71401cb8d02",
+      "voip-stack-contacts.js": "34ecafd111eb25762f12f3665b03f87c04dcf2f7d8d38040a6ad03b9f3c97372",
+      "voip-stack-dashboard-card.js": "6be8005d6f6d598ed037efa82252af1b0b47d8a4b829c13c9420cdff17c3f764",
+      "voip-stack-dashboard-model.js": "cb746d9ac9fd7857a5142695d5c48be0e78ef74c3455f742f12b7051ca393b56",
+      "voip-stack-dashboard-view.js": "388213262a0ccf8bf8b761624c16542c0bcd984dd8963dd26e14eb765aed4f8e",
+      "voip-stack-i18n.js": "afb67d42cd7422a69c412e4751941caae5dad4639a1343acfb01868178263366",
+      "voip-stack-phonebook.js": "c6d33e09b41aeb9bbb4969553dc48c926c1e1f5390deb9c0056d2d1a48253f8c"
+    },
+    "files": [
+      {
+        "path": "docs/images/quick-contacts-phonebook.png",
+        "dimensions": [
+          880,
+          1028
+        ],
+        "bytes": 75974,
+        "sha256": "167ce1ee8403df0209273966f935fb2e8f30571cb13c7504ee8245575dbcd349"
+      },
+      {
+        "path": "docs/images/quick-contacts-card.png",
+        "dimensions": [
+          798,
+          794
+        ],
+        "bytes": 217102,
+        "sha256": "8a627aed9772dba76146cff8aa90d535d1e6e177df51f677f0df975d7de19b89"
+      },
+      {
+        "path": "docs/images/quick-contacts-dashboard.png",
+        "dimensions": [
+          1752,
+          1200
+        ],
+        "bytes": 744809,
+        "sha256": "a4515a28b32e8d1ef37ae836fab32930e6411dc83f49e57aa00da34a103a2b29"
+      },
+      {
+        "path": "docs/images/quick-contacts-assign.png",
+        "dimensions": [
+          900,
+          864
+        ],
+        "bytes": 90126,
+        "sha256": "d000432368ff271b6c00fa33528b32e2ebd2ff15d10de4a1aaa91c539c0f8d5e"
+      }
+    ]
   }
 }

@@ -79,20 +79,20 @@ def _key_target(runtime, key, endpoint_id, sip_authority):
             raise ValueError("phone_queue_membership_required")
         control = QueueAgentControl.LOGIN if function == "queue_login" else QueueAgentControl.PAUSE
         targets = (QueueAgentDestination(part, control).dial_target() for part in (queue.extension, queue.name) if part)
-        return _sip_user_targets(targets, sip_authority)
+        return _sip_user_targets(targets, sip_authority), queue.name
     if function in {"park", "park_call"}:
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", target):
             raise ValueError("invalid_parking_target")
-        return [target]
+        return [target], ""
     if function in {"line", "directory"}:
-        return [""]
+        return [""], ""
     endpoint = None if contact_reference else runtime.endpoints.resolve(target)
     if endpoint is not None:
         # A handset key sends the SIP URI user. Names containing spaces or
         # vendor delimiters must be escaped before checking the slot byte limit.
         targets = [endpoint.extension] if endpoint.extension else []
         targets.extend(_sip_user_targets((endpoint.sip_uri_user, endpoint.name), sip_authority))
-        return targets
+        return targets, endpoint.name
     if function == "speed_dial":
         directory = getattr(runtime, "directory", None)
         entry = None
@@ -101,10 +101,10 @@ def _key_target(runtime, key, endpoint_id, sip_authority):
         if entry is not None and entry.enabled:
             aliases = _sip_user_targets(directory.dial_users(entry), sip_authority)
             if aliases:
-                return aliases
+                return aliases, entry.display_name
             raise ValueError("invalid_phone_key_target")
     if function == "speed_dial" and re.fullmatch(r"[+*#0-9]{1,64}", target):
-        return [target]
+        return [target], ""
     raise ValueError("invalid_phone_key_target")
 
 
@@ -121,7 +121,7 @@ def resolve_phone_keys(runtime, phone, profile, *, sip_lines=()):
         cap = slots.get(key["slot"])
         if cap is None or key["function"] not in cap.get("functions", caps.get("functions", [])):
             raise ValueError("phone_key_unsupported")
-        candidates = _key_target(runtime, key, lines[key["line"]], authorities.get(key["line"], ""))
+        candidates, name = _key_target(runtime, key, lines[key["line"]], authorities.get(key["line"], ""))
         limit = int(cap.get("max_value_bytes", 31))
         directed_pickup = (key["function"] == "blf" and profile.get("vendor") == "fanvil"
                            and caps.get("separate_pickup_target") is True)
@@ -129,17 +129,7 @@ def resolve_phone_keys(runtime, phone, profile, *, sip_lines=()):
                        if len(item.encode()) + (2 if directed_pickup else 0) <= limit), None)
         if target is None:
             raise ValueError("phone_key_target_too_long")
-        queue = runtime.queues.resolve(key["target"]) if key["function"] in {"queue_login", "queue_pause"} else None
-        endpoint = runtime.endpoints.resolve(key.get("target", ""))
-        directory = getattr(runtime, "directory", None)
-        contact = (directory.key_contact(key.get("target", ""))
-                   if directory is not None and str(key.get("target", "")).casefold().startswith("contact:") else None)
-        destination = (directory.resolve_reference(key.get("target", ""))
-                       if directory is not None and key["function"] == "speed_dial"
-                       and contact is None and endpoint is None else None)
-        label = (key.get("label") or getattr(queue, "name", "") or getattr(endpoint, "name", "")
-                 or (contact.display_name if contact is not None else "")
-                 or (destination.display_name if destination is not None else "") or key["function"])
+        label = key.get("label") or name or key["function"]
         label_limit = int(cap.get("max_label_bytes", 31))
         encoded_label = label.encode("utf-8")
         if len(encoded_label) > label_limit:

@@ -78,6 +78,13 @@ void render_directory(const ldap_directory::LdapDirectory &directory, uint32_t i
 
 }  // namespace
 
+void PhoneListView::request_directory_refresh() {
+  // Only entering, leaving or changing a page starts at the top. A change
+  // to the quick dial header keeps the existing contact as the scroll anchor.
+  if (this->browsing_ || (this->directory_ != nullptr && this->directory_->browsing())) this->reset_scroll_ = true;
+  this->request_refresh();
+}
+
 bool PhoneListView::select_directory(std::string_view id, uint8_t action, std::string_view scope) {
   auto *directory = this->directory_;
   if (action < OPEN_BOOK) return directory != nullptr && directory->browsing();
@@ -246,9 +253,10 @@ void PhoneListView::refresh_() {
   // Only actual quick contacts occupy the 64 ordering slots. A directory
   // page arrives in server order and never participates in BLF polling.
   this->browsing_ = this->directory_ != nullptr && this->directory_->browsing();
+  const bool had_header = this->quick_header_;
   this->quick_header_ = this->directory_ != nullptr && !this->browsing_ && this->directory_->browse_available();
   if (this->browsing_) count = 0;
-  const bool reset_scroll = this->reset_scroll_;
+  const bool reset_scroll = this->reset_scroll_ || (scroll == 0 && !had_header && this->quick_header_);
   this->reset_scroll_ = false;
 #endif
   const bool reorder = this->projection_ != nullptr && (this->order_dirty_ || count != this->ordered_count_);

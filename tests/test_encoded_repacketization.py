@@ -174,22 +174,38 @@ async def test_new_audio_never_fills_a_fragment_across_a_boundary(next_seq, offs
 
 
 async def test_g723_preserves_speech_rates_and_sid_across_a_split_and_join():
-    from custom_components.voip_stack.core.g723_codec import G723Encoder
+    from custom_components.voip_stack.core import g723_codec
 
     source = sdp.RtpPcmFormat(4, "G723", 8000, 1, 90, max_frame_ms=90)
     target = replace(source, frame_ms=60, max_frame_ms=60)
-    encoder = G723Encoder(30)
+    encoder = g723_codec.G723Encoder(30)
     speech = encoder.encode(b"\x00\x04" * 240) + encoder.encode(b"\x00\x08" * 240)
     slow_speech = b"\x01" + bytes(19)
     sid = b"\x02\x00\x00\x00"
     async with _bridge(source, target) as relay:
-        _receive(relay, 1, 5000, speech + slow_speech, marker=True)
-        assert [p.payload for p in _sent(relay)] == [speech]
-        _receive(relay, 2, 5720, sid)
+        with patch.object(g723_codec, "g723_frames", wraps=g723_codec.g723_frames) as parse:
+            _receive(relay, 1, 5000, speech + slow_speech, marker=True)
+            assert [p.payload for p in _sent(relay)] == [speech]
+            _receive(relay, 2, 5720, sid)
         sent = _sent(relay)
         assert [p.payload for p in sent] == [speech, slow_speech + sid]
         assert [p.timestamp for p in sent] == [10000, 10480]
         assert [p.marker for p in sent] == [True, False]
+        # Both ingress packets are parsed once, independently of the reframed outputs.
+        parsed = [call.args[0] for call in parse.call_args_list]
+        assert parsed.count(speech + slow_speech) == parsed.count(sid) == 1
+
+
+def test_g723_framing_cannot_outlive_a_payload_or_its_receive_limit():
+    fmt = sdp.RtpPcmFormat(4, "G723", 8000, 1, 30, max_frame_ms=60)
+    sid = b"\x02\x00\x00\x00"
+    packet = rtp.validated_audio_packet(rtp.RtpPacket(4, 1, 0, 77, sid * 2), fmt)
+    assert packet.audio_duration_ms(fmt) == 60
+    assert replace(packet, payload=sid).audio_duration_ms(fmt) == 30
+    with pytest.raises(rtp.RtpError, match="duration"):
+        rtp.validated_audio_packet(packet, replace(fmt, max_frame_ms=30))
+    with pytest.raises(rtp.RtpError, match="Reserved"):
+        replace(packet, payload=b"\x03")
 
 
 @pytest.mark.parametrize("ssrc", [77, 88], ids=["restart", "new-source"])

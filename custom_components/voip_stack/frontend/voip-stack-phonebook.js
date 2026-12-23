@@ -3,7 +3,7 @@
 // Your support helps me maintain this project and build new ones.
 // https://github.com/sponsors/n-IA-hane
 
-/** Read-only shared directory. Only the owning phone can act on a choice. */
+/** The shared directory is read-only. Quick contacts belong to one account. */
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 const { publicDialTarget, publicDisplayName, publicDisplayAddress } =
   await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
@@ -17,9 +17,13 @@ export function inPhonebook(row) {
     row?.metadata?.directory_destination || row?.metadata?.quick_dial === false);
 }
 
+function isPhone(row) {
+  return ["sip_account", "browser", "esphome"].includes(row.metadata?.endpoint_kind);
+}
+
 function isInternal(row) {
   const source = row.metadata?.contact_source;
-  return source === "internal" || (!source && inPhonebook(row));
+  return source === "internal" || (!source && (inPhonebook(row) || isPhone(row)));
 }
 
 // Each mounted phone owns one request at a time. A Dashboard also supplies
@@ -27,19 +31,55 @@ function isInternal(row) {
 export class AccountDirectory {
   constructor(changed) {
     this.changed = changed;
-    this.disconnected = () => { this.offline = true; this.scope = null; changed(); };
-    this.ready = () => { this.offline = false; this.scope = null; changed(); };
+    this.disconnected = () => { this.offline = true; this.release(); changed(); };
+    this.ready = () => { this.offline = false; this.release(); changed(); };
+  }
+
+  release() {
+    const previous = this.scope;
+    this.scope = null;
+    previous?.unsubscribe?.();
   }
 
   reset() {
     this.connection?.removeEventListener?.("disconnected", this.disconnected);
     this.connection?.removeEventListener?.("ready", this.ready);
-    this.connection = this.scope = null;
+    this.release();
+    this.connection = null;
     this.offline = false;
   }
 
   static forTarget(scope, target) {
+    if (target?.quickKey) return scope?.quick ?? null;
     return target?.id && scope?.contacts.some(row => row.id === target.id) ? scope : null;
+  }
+
+  static bookRows(rows, scope) {
+    return rows.filter(row => row && isPhone(row)
+      ? scope?.quick && row.enabled !== false && (row.metadata.endpoint_id || row.id) !== scope.endpoint
+      : inPhonebook(row));
+  }
+
+  // Resolve only published rows. A number is an explicit choice, even when
+  // the contact also has a primary number, an extension or a SIP address.
+  static ordered(rows, quick) {
+    if (!quick?.custom) return null;
+    const allowed = new Map(rows.map(row => [row.id, row]));
+    const ordered = [];
+    for (const item of quick.items) {
+      const source = allowed.get(item.id);
+      if (!source || source.enabled === false) continue;
+      const phone = item.kind === "sip_account";
+      if (phone && !isPhone(source)) continue;
+      const row = {...source, quickKey:item.key, quickLabel:item.label, quickPhone:phone};
+      if (phone) row.endpoint_id = item.endpoint_id || source.metadata.endpoint_id || source.id;
+      if (!isInternal(source) && item.number) {
+        if (!contactNumbers(source).some(value => routeKey(value) === routeKey(item.number))) continue;
+        Object.assign(row, {number:item.number, extension:"", sip_uri:""});
+      }
+      ordered.push(row);
+    }
+    return ordered;
   }
 
   sync(hass, version, endpoint) {
@@ -51,11 +91,12 @@ export class AccountDirectory {
       this.connection?.addEventListener?.("ready", this.ready);
     }
     if (this.offline || this.connection?.connected === false) {
-      this.scope = null;
+      this.release();
       return null;
     }
     const user = hass.user?.id;
     if (this.scope?.version !== version || this.scope.endpoint !== endpoint || this.scope.user !== user) {
+      this.release();
       this.scope = {version, endpoint, user, connection:hass.connection, contacts:[]};
       void this.load(hass, this.scope);
     }
@@ -65,27 +106,177 @@ export class AccountDirectory {
   async load(hass, request) {
     let response;
     try {
-      response = await hass.callWS({type:"voip_stack/phonebook/for_account", endpoint_id:request.endpoint});
+      const message = {type:"voip_stack/phonebook/for_account", endpoint_id:request.endpoint};
+      try {
+        response = await hass.callWS({...message, include_quick:true});
+      } catch (error) {
+        if (error?.code !== "invalid_format" || request !== this.scope) throw error;
+        response = await hass.callWS(message);
+      }
     } catch { /* Leave only the common sensor rows available. */ }
     if (request !== this.scope) return;
     const ready = response?.account_directory === request.version && Array.isArray(response?.contacts);
     const scope = {...request, ready, contacts:ready ? response.contacts.filter(row => row && row.enabled !== false) : []};
     scope.revoke = () => {
       if (this.scope !== scope) return;
+      this.release();
       this.scope = {...request, ready:false};
       this.changed();
     };
     this.scope = scope;
+    if (ready && Array.isArray(response.quick?.items)) {
+      scope.quick = response.quick;
+      scope.changeQuick = (action, keys, t) => this.changeQuick(hass, scope, action, keys, t);
+      if (scope.connection?.subscribeMessage) void this.watch(hass, scope);
+    }
     this.changed();
+  }
+
+  async watch(hass, scope) {
+    try {
+      const unsubscribe = await scope.connection.subscribeMessage(({revision}) => {
+        if (scope !== this.scope || revision === scope.quick.revision) return;
+        if (scope.busy) scope.pendingRevision = revision;
+        else void this.refreshQuick(hass, scope);
+      }, {type:"voip_stack/phonebook/watch_quick", endpoint_id:scope.endpoint});
+      if (this.scope === scope) scope.unsubscribe = unsubscribe;
+      else unsubscribe();
+    } catch (error) {
+      if (error?.code === "unauthorized" || error?.code === "not_loaded") scope.revoke();
+    }
+  }
+
+  async refreshQuick(hass, scope) {
+    const request = scope.refresh = {};
+    let response;
+    try {
+      response = await hass.callWS({type:"voip_stack/phonebook/for_account",
+        endpoint_id:scope.endpoint, include_quick:true});
+    } catch { /* Revoke a scope that can no longer be confirmed. */ }
+    if (this.scope !== scope || scope.refresh !== request) return;
+    if (response?.account_directory !== scope.version || !Array.isArray(response.quick?.items)) {
+      scope.revoke();
+      return;
+    }
+    scope.quick = response.quick;
+    this.changed();
+  }
+
+  async changeQuick(hass, scope, action, keys, t) {
+    if (scope !== this.scope || scope.busy) return;
+    const prompt = action === "reset" ? "Replace this list with the automatic quick contacts?" :
+      !scope.quick.custom ? "The first change creates a personal list for this account. Continue?" : "";
+    if (prompt && !window.confirm(t("All phones on this SIP account share these quick contacts.") + "\n" + t(prompt))) return;
+    scope.refresh = null;
+    scope.busy = true;
+    scope.error = "";
+    this.changed();
+    try {
+      const {quick} = await hass.callWS({type:"voip_stack/phonebook/set_quick", endpoint_id:scope.endpoint,
+        revision:scope.quick.revision, action, keys});
+      if (scope !== this.scope) return;
+      scope.quick = quick;
+    } catch (error) {
+      if (scope !== this.scope) return;
+      if (["unauthorized","not_loaded"].includes(error?.code)) { scope.revoke(); return; }
+      const conflict = error?.code === "phonebook_changed";
+      scope.error = conflict ? "Contacts changed. Refresh and retry." : "Could not save quick contacts. Try again.";
+      if (conflict) await this.refreshQuick(hass, scope);
+    } finally {
+      scope.busy = false;
+      if (scope === this.scope) {
+        if (scope.pendingRevision && scope.pendingRevision !== scope.quick.revision) void this.refreshQuick(hass, scope);
+        scope.pendingRevision = null;
+        this.changed();
+      }
+    }
   }
 }
 
-function element(tag, className, text) {
+function element(tag, className = "", text) {
   const node = document.createElement(tag);
   node.className = className;
   if (text) node.textContent = text;
   if (tag === "button") node.type = "button";
   return node;
+}
+
+// Both gears use the settings panel of the mounted phone. Keep its controls
+// in place through unrelated HA updates and build the list only when opened.
+export function renderQuickContacts(panel, account, t, browse) {
+  const quick = account?.quick;
+  panel.hidden = !quick;
+  if (!quick) {
+    if (panel.quick) {
+      panel.replaceChildren();
+      panel.quick = panel.ontoggle = null;
+      panel.open = false;
+    }
+    return;
+  }
+  if (panel.quick !== quick) {
+    panel.quick = quick;
+    const summary = element("summary", "", t("Quick contacts"));
+    const note = element("p", "", t("All phones on this SIP account share these quick contacts."));
+    const add = element("button", "", t("Add to quick dial"));
+    add.onclick = browse;
+    const reset = element("button", "", t("Use automatic quick contacts"));
+    reset.hidden = !quick.custom;
+    reset.onclick = () => account.changeQuick("reset", [], t);
+    const error = element("p");
+    error.setAttribute("role", "alert");
+    const list = element("ol");
+    panel.replaceChildren(summary, note, add, error, list, reset);
+    panel.ontoggle = () => {
+      if (!panel.open || list.childElementCount) return;
+      const move = (from, to) => {
+        if (from === to || account.quick !== quick || account.busy) return;
+        const keys = quick.items.map(item => item.key);
+        keys.splice(to, 0, ...keys.splice(from, 1));
+        void account.changeQuick("replace", keys, t);
+      };
+      quick.items.forEach((item, index) => {
+        const row = element("li");
+        const name = [item.name, item.label].filter(Boolean).join(" · ");
+        const action = (label, icon, run, disabled = false) => {
+          const button = element("button", "", icon);
+          button.title = t(label);
+          button.setAttribute("aria-label", button.title + " · " + name);
+          button.disabled = disabled;
+          button.onclick = run;
+          row.append(button);
+        };
+        const grip = element("div", "quick-handle", "☰");
+        grip.title = t("Drag to reorder");
+        grip.setAttribute("aria-hidden", "true");
+        grip.onpointerdown = event => {
+          if (!event.isPrimary || event.button || account.busy) return;
+          grip.setPointerCapture(event.pointerId);
+          let target = row;
+          grip.onpointermove = pointer => {
+            const hit = panel.getRootNode().elementFromPoint(pointer.clientX, pointer.clientY)?.closest("li");
+            if (hit?.parentElement !== list || hit === target) return;
+            target.classList.remove("drop");
+            target = hit;
+            target.classList.add("drop");
+          };
+          grip.onpointerup = () => move(index, [...list.children].indexOf(target));
+          grip.onlostpointercapture = () => {
+            target.classList.remove("drop");
+            grip.onpointermove = grip.onpointerup = null;
+          };
+        };
+        row.append(grip, element("span", "", name));
+        action("Move up", "↑", () => move(index, index - 1), index === 0);
+        action("Move down", "↓", () => move(index, index + 1), index === quick.items.length - 1);
+        action("Remove from quick dial", "×", () => account.changeQuick("remove", [item.key], t));
+        list.append(row);
+      });
+    };
+    if (panel.open) panel.ontoggle();
+  }
+  panel.inert = !!account.busy;
+  panel.querySelector("[role=alert]").textContent = account.error ? t(account.error) : "";
 }
 
 export function contactNumbers(row) {
@@ -100,6 +291,11 @@ export function dialableExtension(row) {
   if (row.metadata?.contact_source === "manual" && row.number &&
       !row.sip_uri && !row.address && !row.host) return "";
   return String(row.extension ?? "").trim();
+}
+
+export function phonebookFields(row) {
+  return [row.id, publicDisplayName(row), row.extension, dialableExtension(row), contactNumbers(row),
+    row.metadata?.organization, row.metadata?.categories, row.sip_uri];
 }
 
 // The sensor can retain formatting from an imported file. Search returns
@@ -223,6 +419,13 @@ const pickerStyles = `
   .directory-entry button[aria-expanded=true]::after { transform:rotate(90deg); }
   .directory-numbers { padding-inline-start:24px; color:var(--primary-color,#4895ee); }
   .directory-number { justify-content:space-between; }
+  .directory-option { display:flex; align-items:center; }
+  .directory-option > :first-child { min-width:0; flex:1; }
+  .phonebook-picker .directory-entry .directory-star { width:44px; flex:none; padding:0;
+    justify-content:center; font-size:26px; color:var(--primary-color,#4895ee); }
+  .directory-entry .directory-star::after,.directory-entry button:disabled::after { content:none; }
+  .directory-star[aria-pressed=true] { color:var(--warning-color,#bf7200); }
+  .directory-error { color:var(--error-color,#c82e39); }
   .directory-status { padding:8px; }
 `;
 
@@ -238,8 +441,28 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
   const list = element("div", "directory-list");
   let generation = 0;
   let published = rows();
+  const index = entries => new Map(entries.map(row => [row.id, row]));
+  let allowed = index(published);
   let pageOffset = 0;
   let timer;
+  const stars = new Map();
+  let starState;
+  const error = element("div", "directory-error");
+  error.setAttribute("role", "alert");
+  function refreshStars(force = false) {
+    if (!account?.quick) return;
+    if (!force && starState?.quick === account.quick && starState.busy === account.busy && starState.error === account.error) return;
+    starState = {quick:account.quick, busy:account.busy, error:account.error};
+    error.textContent = account.error ? t(account.error) : "";
+    const saved = new Set(account.quick.items.map(item => item.key));
+    for (const [star, {key, label}] of stars) {
+      const selected = saved.has(key);
+      star.textContent = selected ? "★" : "☆";
+      star.disabled = !!account.busy;
+      star.setAttribute("aria-pressed", String(selected));
+      star.setAttribute("aria-label", t(selected ? "Remove from quick dial" : "Add to quick dial") + " · " + label);
+    }
+  }
   // Only legacy sensors omit the account scope. A pending or revoked scope
   // permits local search of common entries, never an unscoped request.
   const endpoint = account?.endpoint;
@@ -259,7 +482,7 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
     choose(target);
   };
 
-  function append(row, request) {
+  function append(row, request, choices) {
     const options = destinations(row);
     if (!options.length || row.enabled === false) return;
     const entry = element("div", "directory-entry");
@@ -271,10 +494,27 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
     const detail = [row.metadata?.organization, label !== name && label].filter(Boolean).join(" · ");
     if (detail) copy.append(element("small", "", detail));
     button.append(copy);
-    entry.append(button);
+    function optionLine(control, address) {
+      if (!choose) control.disabled = true;
+      const choice = account?.quick && choices?.find(item => isInternal(row) ||
+        (item.number ? routeKey(item.number) === routeKey(address) : address === (dialableExtension(row) || row.sip_uri)));
+      if (!choice) return control;
+      const line = element("div", "directory-option");
+      const star = element("button", "directory-star");
+      stars.set(star, {key:choice.key, label:[name, choice.label || publicDisplayAddress(address)].filter(Boolean).join(" · ")});
+      star.onclick = () => {
+        if (!active() || generation !== request) return;
+        const remove = account.quick.items.some(item => item.key === choice.key);
+        void account.changeQuick(remove ? "remove" : "add", [choice.key], t);
+      };
+      line.append(control, star);
+      return line;
+    }
     if (options.length === 1) {
+      entry.append(optionLine(button, options[0]));
       button.onclick = () => select(row, options[0], request);
     } else {
+      entry.append(button);
       const numbers = element("div", "directory-numbers");
       numbers.setAttribute("role", "group");
       numbers.setAttribute("aria-label", t("Choose a number"));
@@ -282,7 +522,7 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
       for (const address of options) {
         const option = element("button", "directory-number", publicDisplayAddress(address));
         option.onclick = () => select(row, address, request);
-        numbers.append(option);
+        numbers.append(optionLine(option, address));
       }
       button.setAttribute("aria-expanded", "false");
       button.onclick = () => {
@@ -301,7 +541,7 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
     if (!local) {
       try {
         page = await hass.callWS({type:"voip_stack/phonebook/search", query, offset, limit:PAGE,
-          ...(endpoint ? {endpoint_id:endpoint} : {})});
+          ...(endpoint ? {endpoint_id:endpoint} : {}), ...(account?.quick ? {include_quick:true} : {})});
       } catch (error) {
         if (!active() || request !== generation) return;
         if (account?.ready) { account.revoke(); return; }
@@ -322,7 +562,6 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
     if (offset && offset >= page.total) { change(query, 0); return; }
     list.replaceChildren();
     // A reply may describe the previous directory while HA updates its sensor.
-    const allowed = new Map(rows().map(row => [row.id, row]));
     for (const row of page.items) {
       const source = allowed.get(row.id);
       if (!source || isInternal(source) !== isInternal(row)) continue;
@@ -331,11 +570,12 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
         // as a shortcut, only while the published destination still agrees.
         const address = publicDialTarget(row);
         const publishedAddress = publicDialTarget(source);
-        if (address !== publishedAddress &&
+        if (isPhone(source) ? String(row.extension || "") !== String(source.extension || "") : address !== publishedAddress &&
             (!/^sips?:/i.test(address) || routeKey(address) !== routeKey(publishedAddress))) continue;
-        append(source, request);
-      } else append(row, request);
+        append(source, request, row.quick_choices);
+      } else append(row, request, row.quick_choices);
     }
+    refreshStars(true);
     pageOffset = offset;
     if (!list.childElementCount) list.append(element("div", "directory-status", t("No matching contacts.")));
     controls.update(offset, page.total);
@@ -345,6 +585,7 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
   function change(query, offset) {
     clearTimeout(timer);
     const request = ++generation;
+    stars.clear();
     controls.pager.hidden = true;
     list.replaceChildren(element("div", "directory-status", t("Loading...")));
     timer = setTimeout(() => load(query.trim(), offset, request), query ? 150 : 0);
@@ -358,15 +599,21 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
   controls.search.autofocus = true;
   dialog.append(style, header);
   if (direct) dialog.append(element("p", "directory-hint", t("Select a contact to call.")));
+  if (account?.quick) {
+    if (!choose) dialog.append(element("p", "directory-hint", t("Use the stars to add or remove a number.")));
+    dialog.append(error);
+  }
   dialog.append(controls.search, list, controls.pager);
   const picker = { close: () => dialog.close(), check: () => {
     if (!active()) { dialog.close(); return; }
+    refreshStars();
     const next = rows();
     if (published === next) return;
-    const changed = published.length !== next.length || next.some((item, index) =>
-      item.id !== published[index].id || item.name !== published[index].name ||
-      publicDialTarget(item) !== publicDialTarget(published[index]));
+    const changed = published.length !== next.length || next.some((item, i) =>
+      publicDialTarget(item) !== publicDialTarget(published[i]) || isInternal(item) !== isInternal(published[i]) ||
+      JSON.stringify(phonebookFields(item)) !== JSON.stringify(phonebookFields(published[i])));
     published = next;
+    allowed = index(next);
     if (changed) change(controls.search.value, pageOffset);
   }};
   dialog.onclose = () => { clearTimeout(timer); dialog.remove(); release(picker); };

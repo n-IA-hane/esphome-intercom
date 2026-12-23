@@ -47,14 +47,20 @@ def remote_dial_target(contact: Contact) -> tuple[str, str]:
     return "", uri
 
 
-def is_publishable(contact: Contact) -> bool:
+def publishable_target(contact: Contact) -> tuple[str, str] | None:
     from ...pbx.plan.roster import roster_field_allowed
 
     name = contact.display_name()
     if not name or not roster_field_allowed("name", name):
-        return False
+        return None
     number, uri = remote_dial_target(contact)
-    return bool(number or uri) and roster_field_allowed("number", number)
+    if not (number or uri) or not roster_field_allowed("number", number):
+        return None
+    return number, uri
+
+
+def is_publishable(contact: Contact) -> bool:
+    return publishable_target(contact) is not None
 
 
 def remote_numbers(contact: Contact) -> tuple[str, ...]:
@@ -66,7 +72,7 @@ def remote_numbers(contact: Contact) -> tuple[str, ...]:
     return tuple(dict.fromkeys(d for d in (dialable(n.raw) for n in ordered) if d))
 
 
-def remote_roster_entry(contact: Contact) -> dict[str, Any]:
+def remote_roster_entry(contact: Contact, target=None) -> dict[str, Any]:
     """A roster-shaped dict that clients dial by number, or by SIP URI without one.
 
     It has no ``extension`` or ``address``, so a card's dial target falls
@@ -74,7 +80,7 @@ def remote_roster_entry(contact: Contact) -> dict[str, Any]:
     row is a presentation record only and is never installed in the routing
     directory.
     """
-    number, sip_uri = remote_dial_target(contact)
+    number, sip_uri = target or remote_dial_target(contact)
     return {
         "id": ldap_contact_uid(contact),
         "name": contact.display_name(),
