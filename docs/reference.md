@@ -436,7 +436,7 @@ The named trunk configuration contains:
 | `trunk_video_codecs` | Video codec allowlist for this line. Empty disables video on it. |
 | `trunk_transport` | SIP transport used toward the provider: `udp`, `tcp`, or `tls` for registered trunks. |
 | `trunk_server` | Provider registrar/proxy host. |
-| `trunk_port` | Provider SIP port, normally `5060`. |
+| `trunk_port` | Provider SIP port, normally `5060`. `0` finds the server and port through DNS SRV. |
 | `trunk_domain` | Optional SIP realm/domain; defaults to `trunk_server`. |
 | `trunk_username` | SIP account user and default incoming Request-URI user. |
 | `trunk_auth_username` | Optional digest auth username when different from `trunk_username`. |

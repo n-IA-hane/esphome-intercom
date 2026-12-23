@@ -174,7 +174,7 @@
             },
             "data_description": {
               "trunk_transport": "UDP beibehalten, sofern der Anbieter nicht TCP oder TLS vorgibt. Die Erlaubnis für große Rufaufbaunachrichten steht unter Erweitert.",
-              "trunk_port": "Den vom Anbieter angegebenen Serverport verwenden, normalerweise 5060.",
+              "trunk_port": "Den vom Anbieter angegebenen Serverport verwenden, normalerweise 5060. Bei 0 werden Server und Port über DNS (SRV) ermittelt.",
               "trunk_local_port": "Bei 0 wird der Port automatisch gewählt. Für die UDP-Registrierung kann jeder Trunk einen eigenen Port auf Home Assistant verwenden, zum Beispiel 5070 oder 5072.",
               "trunk_domain": "Leer lassen, um die Serveradresse zu verwenden; nur bei abweichender Vorgabe des Anbieters ausfüllen.",
               "trunk_auth_username": "Leer lassen, um den SIP-Benutzernamen oben zu verwenden; nur bei einem separaten Anmeldenamen ausfüllen.",
@@ -1040,7 +1040,7 @@
               },
               "data_description": {
                 "trunk_transport": "UDP beibehalten, sofern der Anbieter nicht TCP oder TLS vorgibt. Die Erlaubnis für große Rufaufbaunachrichten steht unter Erweitert.",
-                "trunk_port": "Den vom Anbieter angegebenen Serverport verwenden, normalerweise 5060.",
+                "trunk_port": "Den vom Anbieter angegebenen Serverport verwenden, normalerweise 5060. Bei 0 werden Server und Port über DNS (SRV) ermittelt.",
                 "trunk_local_port": "Bei 0 wird der Port automatisch gewählt. Für die UDP-Registrierung kann jeder Trunk einen eigenen Port auf Home Assistant verwenden, zum Beispiel 5070 oder 5072.",
                 "trunk_domain": "Leer lassen, um die Serveradresse zu verwenden; nur bei abweichender Vorgabe des Anbieters ausfüllen.",
                 "trunk_auth_username": "Leer lassen, um den SIP-Benutzernamen oben zu verwenden; nur bei einem separaten Anmeldenamen ausfüllen.",

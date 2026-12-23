@@ -15,14 +15,16 @@ from custom_components.voip_stack.drivers.sip.trunk_identity import LocalSipPort
 from custom_components.voip_stack.ha.configuration import trunk_flow
 from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
+from custom_components.voip_stack.ha.sip.trunk_selection import trunk_destination_uri
 
 pytestmark = pytest.mark.ha
 
 
-def _saved_line(hass, entry, port, *, enabled=True):
+def _saved_line(hass, entry, port, *, enabled=True, trunk_port=5060):
     data = normalized_trunk_config({
         "trunk_enabled": enabled, "trunk_server": "192.0.2.10", "trunk_username": "accounts",
         "trunk_password": " fixture-only ", "trunk_local_port": port, "trunk_options_interval": 30,
+        "trunk_port": trunk_port,
     })
     saved = ConfigSubentry(subentry_type="trunk", title="Accounts", unique_id="trunk:accounts",
                            data={**data, "trunk_id": "accounts", "name": "Accounts"})
@@ -80,7 +82,7 @@ async def test_registered_line_stores_a_separate_integer_port(hass, editor, port
     fields = _connection(form).schema.schema
     assert isinstance(fields["trunk_local_port"], NumberSelector)
     assert fields["trunk_local_port"].config["min"] == 0
-    assert fields["trunk_port"].config["min"] == 1
+    assert fields["trunk_port"].config["min"] == 0
     values = _values(**({"trunk_local_port": port} if port is not None else {}))
     result = await editor.async_step_trunk(form["data_schema"](values))
     assert result["type"] == "create_entry"
@@ -91,6 +93,35 @@ async def test_registered_line_stores_a_separate_integer_port(hass, editor, port
     candidate = trunk_flow.create_trunk_client.call_args.args[1]
     assert trunk_client_config(candidate).fixed_sip_port == saved["trunk_local_port"]
     trunk_flow.create_trunk_client.return_value.start.assert_awaited_once()
+
+
+@pytest.mark.parametrize("submitted,saved_port,called_uri", [
+    ({}, 5060, "sip:030123@192.0.2.10:5060;transport=udp"),
+    ({"trunk_port": 5080}, 5080, "sip:030123@192.0.2.10:5080;transport=udp"),
+    ({"trunk_port": 0}, 0, "sip:030123@192.0.2.10;transport=udp"),
+])
+async def test_remote_port_zero_leaves_registration_and_calls_to_dns(hass, editor, submitted, saved_port, called_uri):
+    form = await editor.async_step_user({"name": "Sales", "trunk_register": True})
+    result = await editor.async_step_trunk(form["data_schema"](_values(**submitted)))
+    assert result["type"] == "create_entry"
+    assert result["data"]["trunk_port"] == saved_port
+    config = normalized_trunk_config(result["data"])
+    assert trunk_client_config(config).port == saved_port
+    assert str(trunk_destination_uri(config, "030123")) == called_uri
+
+
+async def test_reopening_and_disabling_a_line_keeps_the_automatic_remote_port(hass, editor):
+    saved = _saved_line(hass, editor._get_entry(), 0, trunk_port=0)
+    editor._get_reconfigure_subentry = lambda: saved
+    form = await editor.async_step_reconfigure({"name": "Accounts", "trunk_register": True})
+    assert form["data_schema"]({})["trunk_port"] == 0
+    disabled = await editor.async_step_user({"name": "Accounts", "trunk_enabled": False, "trunk_register": True})
+    assert disabled["trunk_port"] == 0
+
+
+@pytest.mark.parametrize("empty", [None, ""])
+def test_line_saved_without_a_remote_port_keeps_5060(empty):
+    assert normalized_trunk_config({"trunk_port": empty})["trunk_port"] == 5060
 
 
 @pytest.mark.parametrize("port,transport,reason", [

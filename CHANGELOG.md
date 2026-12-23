@@ -18,6 +18,12 @@ number preview distinguishes offline extensions from unassigned numbers.
 **Open provisioning** on a physical phone now takes you directly to its
 [private setup URL](docs/PHONE_PROVISIONING.md#dhcp-and-manual-provisioning).
 
+### Register with providers that publish only SRV records
+
+Set **Remote SIP port** to **0** to
+[find the provider server through DNS](docs/SIP_TRUNK.md#find-the-provider-server-through-dns).
+Existing lines keep their saved port.
+
 ### Manage Contacts and personalize Favorites
 
 Administrators can open [Contacts](docs/CONTACT_SOURCES.md) in the Home Assistant
