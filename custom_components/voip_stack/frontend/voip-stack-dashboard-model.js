@@ -56,7 +56,7 @@ export function ownerDeviceInfo(devices, phones, deviceId) {
     calls: phone?.calls || [] };
 }
 
-export function dashboardSections(phones, roster, ownerId) {
+export function dashboardSections(phones, roster, ownerId, ordered = null) {
   const rosterByIdentity = new Map();
   for (const entry of roster) {
     for (const identity of [entry.metadata?.endpoint_id, entry.endpoint_id, entry.metadata?.device_id, entry.device_id, entry.id]) {
@@ -79,6 +79,28 @@ export function dashboardSections(phones, roster, ownerId) {
   const owner = internals.find((phone) => phone.owner) || null;
   const endpointIds = new Set(internals.map((phone) => phone.endpoint_id));
   const deviceIds = new Set(internals.flatMap((phone) => [phone.device_id, phone.account_device_id, phone.hardware_device_id]).filter(Boolean));
+  const contactTile = entry => ({
+    ...entry,
+    extension: dialableExtension(entry),
+    tile_key: entry.quickKey ? `quick:${entry.quickKey}` : `contact:${entry.id || publicDialTarget(entry)}`,
+    name: publicDisplayAddress(publicDisplayName(entry)),
+    kind: "contact", state: "unknown", availability: "unknown", calls: [],
+  });
+  if (ordered) {
+    const live = new Map(internals.map(phone => [phone.endpoint_id, phone]));
+    const contacts = [];
+    for (const entry of ordered) {
+      if (entry.quickPhone) {
+        const peer = live.get(entry.endpoint_id);
+        if (peer && !peer.owner) contacts.push({...peer, quickKey:entry.quickKey, display_address:peer.extension || ""});
+      } else {
+        const tile = contactTile(entry);
+        tile.display_address = publicDisplayAddress(entry.quickLabel || entry.extension || entry.number);
+        contacts.push(tile);
+      }
+    }
+    return {owner, internals:[], contacts};
+  }
   const contacts = roster.filter((entry) => {
     const meta = entry.metadata || {};
     if (meta.quick_dial === false) return false;
@@ -89,13 +111,7 @@ export function dashboardSections(phones, roster, ownerId) {
         (ownerId && [deviceId, entry.id].includes(ownerId))) return false;
     if (INTERNAL_KINDS.has(String(meta.endpoint_kind || "").toLowerCase()) || !publicDialTarget(entry)) return false;
     return !["voicemail", "parking"].includes(String(entry.type || meta.type || "").toLowerCase());
-  }).map((entry) => ({
-    ...entry,
-    extension: dialableExtension(entry),
-    tile_key: `contact:${entry.id || publicDialTarget(entry)}`,
-    name: publicDisplayAddress(publicDisplayName(entry)),
-    kind: "contact", state: "unknown", availability: "unknown", calls: [],
-  }));
+  }).map(contactTile);
   const rows = [...internals, ...contacts];
   const names = new Map();
   for (const row of rows) {

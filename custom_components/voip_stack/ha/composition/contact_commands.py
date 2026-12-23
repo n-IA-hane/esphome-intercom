@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from ...pbx.contacts.model import AccountLink
 from ...pbx.plan.roster import parse_roster_json
 from ..configuration.account_records import (
-    PhoneIdentityConflict, phone_endpoint_id, phone_subentries, sip_account_subentries,
+    sip_account_subentries,
 )
 from ..configuration.contact_rules import bulk_namespace_conflicts
 from ..configuration.contact_config import contact_subentries, contact_subentry_identity
@@ -36,19 +36,7 @@ def _subentry_contacts(entry) -> list[tuple[str, dict[str, Any], str]]:
     return rows
 
 
-def _directory_owners(entry) -> dict[tuple[str, str], str]:
-    """Resolve stable directory identities to the editor that owns each record."""
-    owners = destination_owners(entry)
-    for row in phone_subentries(entry):
-        try:
-            owners["phone", phone_endpoint_id(row)] = row.subentry_id
-        except PhoneIdentityConflict:
-            # Keep the directory readable while the administrator repairs this account.
-            continue
-    return owners
-
-
-def _accounts(entry) -> dict[str, dict[str, Any]]:
+def _accounts(entry, *, usage=True) -> dict[str, dict[str, Any]]:
     """Only public identity labels and local associations. Never copy a phone's data."""
     store = entry.runtime_data.contacts
     result = {}
@@ -60,7 +48,7 @@ def _accounts(entry) -> dict[str, dict[str, Any]]:
             "username": str(row.data.get("username") or ""),
             "extension": str(row.data.get("extension") or ""),
             "enabled": bool(row.data.get("enabled", True)),
-            "usage": mobile_route_usage(entry, row.subentry_id),
+            **({"usage": mobile_route_usage(entry, row.subentry_id)} if usage else {}),
             **({"contact_id": contact.id, "contact_name": contact.display_name()} if contact else {}),
         }
     return result
@@ -95,7 +83,7 @@ async def _start_account(hass, entry, contact, person, extension):
                 existing=[{"username": username, "extension": account_extension}],
             ):
                 return False
-        current = _accounts(entry)
+        current = _accounts(entry, usage=False)
         return all(link.subentry_id in current for link in contact.account_links)
 
     def attach(subentry_id: str) -> None:
@@ -153,14 +141,15 @@ def _prepare_group_release(hass: HomeAssistant, entry, removed_ids: list[str], r
 
 def async_register_contact_websocket(hass: HomeAssistant) -> None:
     from ..configuration.ringtones import ringtone_options
+    from ..configuration.quick_contacts import assign_quick
     from .contact_mailbox import async_mailbox_options, async_remove_recipient, async_set_voicemail
     async_register_contact_commands(
         hass,
         ContactCommandPorts(domain=DOMAIN, subentry_contacts=_subentry_contacts, check_namespace=_check_namespace,
             bulk_check_namespace=_bulk_check_namespace, prepare_group_release=_prepare_group_release,
-            directory_uri=directory_uri, directory_owners=_directory_owners,
+            directory_uri=directory_uri, directory_owners=destination_owners,
             check_destination=check_destination, prepare_destination=prepare_destination,
-            accounts=_accounts, start_account=_start_account, ringtones=ringtone_options,
+            accounts=_accounts, assign_quick=assign_quick, start_account=_start_account, ringtones=ringtone_options,
             mailbox_options=async_mailbox_options, set_voicemail=async_set_voicemail,
             remove_recipient=async_remove_recipient,
         ),

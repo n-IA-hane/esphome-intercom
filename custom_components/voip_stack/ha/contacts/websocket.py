@@ -50,6 +50,7 @@ from ...pbx.contacts.vcard import ParsedCard, cards_to_contacts, parse_contacts_
 from .panel_directory import DIRECTORY_SOURCE, PanelRow as _Row, internal_rows
 from .photo_http import photo_path
 from .projection import is_publishable, valid_sip_uri
+from .quick import destination_key, recipients, token
 from .transfer import (
     export_file, export_scope, extension_suggestions, read_file, review_portable, review_references,
 )
@@ -92,7 +93,7 @@ _CONTACT_KEYS = frozenset({
 # ``photo`` is echoed but never taken from a save: only ``set_photo`` attaches a photo.
 _ECHO_KEYS = frozenset({
     "source_id", "remote_uid", "remote_etag", "display_name", "shared", "kind", "duplicate_of",
-    "photo", "photo_url", "accounts", "revision", "directory_only",
+    "photo", "photo_url", "accounts", "revision", "directory_only", "assignments",
 })
 
 
@@ -125,6 +126,7 @@ class ContactCommandPorts:
     set_voicemail: Callable
     remove_recipient: Callable
     ringtones: Callable
+    assign_quick: Callable
 
 
 def _ports(hass: HomeAssistant) -> ContactCommandPorts:
@@ -138,9 +140,9 @@ class _Invalid(ValueError):
 def async_register_contact_commands(hass: HomeAssistant, ports: ContactCommandPorts) -> None:
     hass.data[DATA_KEY] = ports
     for handler in (
-        websocket_list, websocket_accounts, websocket_set_voicemail, websocket_remove_recipient,
+        websocket_list, websocket_assign_quick, websocket_accounts, websocket_set_voicemail, websocket_remove_recipient,
         websocket_export, websocket_create_destination,
-        websocket_save, websocket_delete, websocket_set_share, websocket_set_presentation,
+        websocket_save, websocket_delete, websocket_set_share, websocket_set_presentation, websocket_bulk_visibility,
         websocket_set_destination_visibility, websocket_set_contact_visibility, websocket_import_preview, websocket_import_commit, websocket_sources,
         websocket_sync_now, websocket_reorder_sources, websocket_settings, websocket_set_photo,
     ):
@@ -180,8 +182,8 @@ def _command(schema: dict) -> Callable:
             if resolved is None:
                 return
             if (not resolved[1].contacts.manual_readable and
-                    (handler in (websocket_save, websocket_set_voicemail, websocket_delete, websocket_set_share, websocket_set_photo, websocket_set_presentation,
-                                 websocket_set_destination_visibility, websocket_set_contact_visibility,
+                    (handler in (websocket_assign_quick, websocket_save, websocket_set_voicemail, websocket_delete, websocket_set_share, websocket_set_photo, websocket_set_presentation,
+                                 websocket_set_destination_visibility, websocket_set_contact_visibility, websocket_bulk_visibility,
                                  websocket_export, websocket_create_destination)
                      or handler is websocket_import_commit and msg["mode"] == "merge")):
                 connection.send_error(msg["id"], "invalid_contact", "Some saved contacts cannot be read.")
@@ -216,6 +218,7 @@ def _region(runtime) -> str:
 def _settings_dict(runtime) -> dict[str, Any]:
     settings = runtime.contacts.settings()
     return {"home_region": settings.home_region, "esp_reserve": settings.esp_reserve,
+            **({"manual_share_mode": "caller_id_only"} if runtime.contacts.manual_share_mode == "caller_id_only" else {}),
             **({"photo_folder": settings.photo_folder} if settings.photo_folder else {})}
 
 
@@ -330,10 +333,33 @@ def _contact_item(runtime, contact: Contact, *, photo_key: tuple[str, str] | Non
             **({"revision": store.revision} if contact.source_id == MANUAL_SOURCE else {})}
 
 
-def _item(entry, runtime, row: _Row, duplicate_of: str, accounts) -> dict[str, Any]:
+def _assignments(store, row, active):
+    """Use one reverse index, never a roster resolution per account on a page."""
+    contact = row.contact
+    if not contact.enabled:
+        return []
+    if row.subentry_id:
+        mode = store.destination_visibility(row.subentry_id)
+        viewers = store.destination_viewers(row.subentry_id)
+        if mode == "hidden" or not (row.shared or viewers):
+            return []
+        choices = [(destination_key(row.subentry_id), contact.extension or "", mode == "quick")]
+    else:
+        viewers = contact.visible_to
+        if not (row.shared or viewers and contact.share_override == "share"):
+            return []
+        choices = [(r["key"], r["label"], not i and contact.quick_dial)
+                   for i, r in enumerate(recipients(contact, ContactBook._published(contact)))]
+    allowed = (active.intersection(viewers) if viewers else active) - {row.subentry_id}
+    return [{"key": k, "label": name, "eligible": sorted(allowed),
+             "selected": store.quick.viewers(k, auto, allowed)} for k, name, auto in choices]
+
+
+def _item(entry, runtime, row: _Row, duplicate_of: str, accounts, active) -> dict[str, Any]:
     item = _contact_item(runtime, row.contact, photo_key=row.photo_key)
     item.update(
         display_name=row.contact.display_name(), shared=row.shared, kind=row.kind, duplicate_of=duplicate_of,
+        **({"assignments": _assignments(runtime.contacts, row, active)} if active is not None else {}),
     )
     if row.subentry_id and (owner := entry.subentries.get(row.subentry_id)) is not None:
         item["subentry_id"] = row.subentry_id
@@ -597,8 +623,20 @@ _FILTERS = {
 }
 
 
+def _panel_matches(hass, entry, runtime, filters, rows, accounts):
+    """Keep the contact and its linked account together, including beyond the first page."""
+    matched = _filtered_rows(hass, entry, runtime, filters, rows=rows, accounts=accounts)
+    grouped = {link.subentry_id for row in matched for link in row.contact.account_links}
+    return ([row for row in matched if row.subentry_id not in grouped] if grouped else matched), grouped
+
+
+def _visibility_revision(entry, runtime):
+    return token(runtime.contacts.revision, str(entry.modified_at), str(getattr(runtime.directory, "generation", 0)))
+
+
 @_command({
     **_FILTERS,
+    vol.Optional("include_quick"): bool,
     vol.Optional("offset", default=0): vol.All(int, vol.Range(min=0)),
     vol.Optional("limit", default=100): vol.All(int, vol.Range(min=1, max=MAX_PAGE)),
 })
@@ -606,20 +644,37 @@ async def websocket_list(hass, connection, msg, entry, runtime):
     if (sources := getattr(getattr(runtime, "contact_photos", None), "sources", None)) is not None:
         await sources.wait()
     rows = _rows(hass, entry, runtime)
-    accounts = _ports(hass).accounts(entry)
-    matched = _filtered_rows(hass, entry, runtime, msg, rows=rows, accounts=accounts)
-    # Keep one person in the combined view. The SIP account filter and
-    # managed exports still expose each separately owned PBX destination.
-    grouped = {link.subentry_id for row in matched for link in row.contact.account_links}
+    accounts = _ports(hass).accounts(entry, usage=False)
+    matched, grouped = _panel_matches(hass, entry, runtime, msg, rows, accounts)
     if grouped:
-        matched = [row for row in matched if row.subentry_id not in grouped]
         rows = [row for row in rows if row.subentry_id not in grouped]
     page = matched[msg["offset"]: msg["offset"] + msg["limit"]]
     duplicate_of = _duplicate_finder(rows, accounts) if page else None
+    active = {key for key, row in accounts.items() if row["enabled"]} if msg.get("include_quick") else None
+    store = runtime.contacts
     connection.send_result(msg["id"], {
-        "items": [_item(entry, runtime, row, duplicate_of(row), accounts) for row in page],
+        "items": [_item(entry, runtime, row, duplicate_of(row), accounts, active) for row in page],
+        **({"quick_accounts": [{"subentry_id": k, "name": a["name"], "extension": a["extension"],
+                            "automatic": store.quick.get(k) is None} for k, a in accounts.items() if k in active],
+        "quick_revision": token(store.revision, store.quick.generation),
+        "visibility_revision": _visibility_revision(entry, runtime),
+        "revision": store.revision} if active is not None else {}),
         "total": len(matched),
     })
+
+
+@_command({vol.Required("key"): str, vol.Required("revision"): str,
+           vol.Required("add"): [str], vol.Required("remove"): [str]})
+async def websocket_assign_quick(hass, connection, msg, entry, runtime):
+    store = runtime.contacts
+    try:
+        if msg["revision"] != token(store.revision, store.quick.generation):
+            raise ValueError
+        _ports(hass).assign_quick(hass, msg["key"], set(msg["add"]), set(msg["remove"]))
+    except ValueError:
+        connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
+        return
+    connection.send_result(msg["id"], {"updated": True})
 
 
 @_command({vol.Optional("subentry_id"): str, vol.Optional("contact_id"): str,
@@ -891,7 +946,7 @@ async def websocket_set_presentation(hass, connection, msg, entry, runtime):
     connection.send_result(msg["id"], {"count": len(set(refs))})
 
 
-_DESTINATION_TYPES = {"contact", "group", "paging"}
+_DESTINATION_TYPES = {"contact", "group", "paging", "phone"}
 _VISIBILITY = vol.In(("quick", "book", "hidden"))
 _VIEWERS = {
     vol.Optional("visible_to", default=list): [str],
@@ -903,6 +958,116 @@ def _viewers(values, accounts) -> tuple[str, ...]:
     if not isinstance(values, list) or not all(isinstance(v, str) and v in accounts for v in values):
         raise _Invalid("The selected SIP account no longer exists.")
     return tuple(dict.fromkeys(values))
+
+
+_SELECTION = vol.All([{vol.Required("source_id"): str, vol.Required("id"): str}], vol.Length(max=MAX_BATCH))
+
+
+@_command({
+    vol.Required("filters"): _FILTERS,
+    vol.Required("revision"): str,
+    vol.Required("all_results"): bool,
+    vol.Optional("targets", default=list): _SELECTION,
+    vol.Optional("exclude", default=list): _SELECTION,
+    vol.Required("value"): vol.In(("share", "hide", "selected")),
+    vol.Optional("visible_to", default=list): [str],
+    vol.Optional("apply_to_new", default=False): bool,
+    vol.Optional("confirmation"): str,
+})
+async def websocket_bulk_visibility(hass, connection, msg, entry, runtime):
+    """Preview and recheck the complete selection before any source or contact changes."""
+    def reject():
+        connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
+
+    filters = msg["filters"]
+    source = filters.get("source_id")
+    all_results, future = msg["all_results"], msg["apply_to_new"]
+    store = runtime.contacts
+    sources = _address_books(entry)
+    owner = sources.get(source)
+    value = msg["value"]
+    if (msg["revision"] != _visibility_revision(entry, runtime)
+            or all_results == bool(msg["targets"]) or (not all_results and msg["exclude"])
+            or (value == "selected") != bool(msg["visible_to"])):
+        return reject()
+    if future and (not all_results or value == "selected" or filters["query"]
+                   or "shared" in filters or filters.get("kind", "address_book") != "address_book"
+                   or source != MANUAL_SOURCE and (owner is None or not owner.data.get("enabled", True))):
+        return reject()
+    accounts = _ports(hass).accounts(entry, usage=False)
+    try:
+        viewers = _viewers(msg["visible_to"], accounts)
+    except _Invalid:
+        return reject()
+    rows, _ = _panel_matches(hass, entry, runtime, filters, _rows(hass, entry, runtime), accounts)
+    refs = {(r["source_id"], r["id"]) for r in (msg["exclude"] if all_results else msg["targets"])}
+    matched = {(r.contact.source_id, r.subentry_id or r.contact.id): r for r in rows}
+    if len(matched) != len(rows) or not refs.issubset(matched):
+        return reject()
+    selected = matched.keys() - refs if all_results else refs
+    if not selected:
+        return reject()
+    mode = "caller_id_only" if value == "hide" else "all"
+    contacts, destinations = [], []
+    protected = changed = 0
+    for ref, row in matched.items():
+        contact = row.contact
+        native = row.subentry_id
+        if ref not in selected and not future:
+            continue
+        audience = store.destination_viewers(native) if native else contact.visible_to
+        # A collection-wide operation must never turn a private subset public
+        # or silently publish a different address book's caller-ID-only rows.
+        restricted = audience and (not viewers or not set(viewers).issubset(audience))
+        if native:
+            record = entry.subentries.get(native)
+            if not record or record.subentry_type not in _DESTINATION_TYPES or restricted:
+                protected += 1
+                continue
+            if (store.destination_visibility(native) == "hidden") != (value == "hide") or audience != viewers:
+                destinations.append((native, value == "hide", viewers))
+                changed += 1
+            continue
+        book = sources.get(contact.source_id)
+        if contact.source_id != MANUAL_SOURCE and (book is None or not book.data.get("enabled", True)):
+            protected += 1
+            continue
+        if (ref not in selected or not contact.enabled or not contact.has_directory_target()
+                or restricted or all_results and value != "hide" and
+                (contact.share_override == "hide" or not row.shared and source != contact.source_id and not audience)):
+            if ref in selected:
+                protected += 1
+            # An inherited exclusion must keep its old effective audience even
+            # when the source's default flips in this transaction.
+            if future and contact.share_override == "inherit" and row.shared != (mode == "all"):
+                contacts.append((*ref, "share" if row.shared else "hide", ()))
+            continue
+        desired = "inherit" if future else "hide" if value == "hide" else "share"
+        differs = row.shared != (value == "share") or audience != viewers
+        if differs:
+            changed += 1
+        if (future or differs) and (desired != contact.share_override or audience != viewers):
+            contacts.append((*ref, desired, viewers))
+    # Bind confirmation to the exact operation, including the distinction
+    # between selecting a source and individually choosing its current rows.
+    confirmation = token(msg["revision"], value, str(future), str(all_results), repr(sorted(filters.items())),
+                         repr(sorted(refs)), str(len(selected)), str(changed), str(protected), *viewers)
+    result = {"selected": len(selected), "changed": changed, "protected": protected, "apply_to_new": future}
+    if "confirmation" not in msg:
+        connection.send_result(msg["id"], {**result, "confirmation": confirmation})
+        return
+    if msg["confirmation"] != confirmation:
+        return reject()
+    # No await between the revision check and the one contact publication.
+    source_changed = False
+    if future and owner is not None and owner.data.get("share_mode") != mode:
+        source_changed = hass.config_entries.async_update_subentry(
+            entry, owner, data={**owner.data, "share_mode": mode})
+    manual = mode if future and source == MANUAL_SOURCE and mode != store.manual_share_mode else None
+    store.apply_visibility(contacts, destinations, manual_mode=manual, source_changed=source_changed)
+    if runtime.phonebook is not None:
+        await runtime.phonebook.async_refresh()
+    connection.send_result(msg["id"], result)
 
 
 @_command({

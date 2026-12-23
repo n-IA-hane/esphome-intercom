@@ -190,6 +190,12 @@ The optional popup presents an existing SIP account over other HA views.
 | VoIP Dashboard | See extension activity, contacts and call controls for the selected SIP account or ESP phone. |
 | Global call popup | Receive and control calls on an existing SIP account while using another HA view. |
 
+[Choose quick contacts for one SIP account](docs/DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts).
+Star a number in **Phonebook**, then drag it to the top in **Quick contacts**.
+The Dashboard, SIP account card and updated ESP display use that order.
+[Compatible desk phones](docs/PHONE_PROVISIONING.md#follow-an-accounts-quick-contacts)
+can use it for their programmable keys too.
+
 The compact-card screenshots use the Frosted Glass Dark theme with demo
 contacts and illustrative call states. The [card guide](docs/USER_GUIDE.md#choose-a-card-view)
 covers configuration and controls.

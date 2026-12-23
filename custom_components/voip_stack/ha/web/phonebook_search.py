@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 from itertools import chain
-import json
 
 import voluptuous as vol
 from homeassistant.components import websocket_api
@@ -12,17 +11,18 @@ from homeassistant.components import websocket_api
 from ...pbx.contacts.book import contact_matches, ldap_contact_uid
 from ...pbx.contacts.model import MANUAL_SOURCE, Contact
 from ...pbx.contacts.portable import portable_sip_uris
-from ...pbx.plan.roster import dump_roster_json, parse_roster_json
+from ...pbx.plan.roster import parse_roster_json, roster_contacts
 from ..configuration.destination_visibility import viewer_id
 from ..configuration.entry import config_entry
-from ..contacts.projection import is_publishable, publishable_target, remote_dial_target, remote_numbers, remote_roster_entry
+from ..configuration.quick_contacts import QUICK_CHANGED, choices, prepare_quick, quick_view, save_quick
+from ..contacts.projection import publishable_target, remote_dial_target, remote_numbers, remote_roster_entry
 from ..runtime.entity_identity import shared_entity_ids
 from ..runtime.entry import runtime_data
 from ..presentation.phonebook_references import visible_references
 from .authorization import POLICY_CONTROL, POLICY_READ, require_user_endpoint_permission, require_websocket_authenticated
 
 
-def directory_page(book, query, offset, limit, viewer="", destinations=()):
+def directory_page(book, query, offset, limit, viewer="", destinations=(), selected=None):
     """Merge visible destinations with contacts before applying the page offset."""
     candidates = []
     total = 0
@@ -53,7 +53,7 @@ def directory_page(book, query, offset, limit, viewer="", destinations=()):
         for row in destinations:
             if not row.metadata.get("directory_destination"):
                 continue
-            uri = next(portable_sip_uris([row.sip_uri]), "") if row.sip_uri else ""
+            uri = next(portable_sip_uris([row.sip_uri]), "") if row.sip_uri and not row.addressing.managed_account else ""
             fields = (row.display_name, row.extension, row.number, uri)
             if query and not any(needle in f.casefold() for f in fields if f):
                 continue
@@ -66,6 +66,8 @@ def directory_page(book, query, offset, limit, viewer="", destinations=()):
     items = []
     for name, identity, record, number, uri, extension in candidates:
         if isinstance(record, Contact):
+            if selected is not None:
+                selected.add((record.source_id, record.id))
             metadata = {"contact_source": record.source_id, "quick_dial": record.quick_dial,
                         "contact_numbers": list(remote_numbers(record)), "organization": record.organization,
                         "categories": sorted(record.categories)}
@@ -95,6 +97,7 @@ _ENDPOINT = vol.All(str, vol.Length(min=1, max=512))
 
 @websocket_api.websocket_command({
     vol.Required("type"): "voip_stack/phonebook/for_account",
+    vol.Optional("include_quick"): bool,
     vol.Required("endpoint_id"): _ENDPOINT,
 })
 @websocket_api.async_response
@@ -113,21 +116,23 @@ async def websocket_for_account(hass, connection, msg):
     rows = [replace(row, metadata={**row.metadata, "directory_shared": True})
             for row in directory.listed_destinations(viewer, personal_only=True)]
     for contact in directory.contact_book.personal(viewer):
-        if contact.source_id != MANUAL_SOURCE and is_publishable(contact):
+        if contact.source_id != MANUAL_SOURCE and (target := publishable_target(contact)):
             try:
-                rows.extend(parse_roster_json([remote_roster_entry(contact)]))
+                rows.extend(parse_roster_json([remote_roster_entry(contact, target)]))
             except ValueError:
                 continue
     if rows:
         from ..configuration.voicemail_config import mailbox_codes
         rows = visible_references(rows, directory.snapshot(), directory.contact_book, viewer, codes=mailbox_codes(hass))
-    connection.send_result(msg["id"], {"contacts": json.loads(dump_roster_json(rows))["contacts"],
+    connection.send_result(msg["id"], {"contacts": roster_contacts(rows),
+                                       **({"quick": quick_view(hass, viewer)} if msg.get("include_quick") else {}),
                                        "account_directory": runtime.phonebook.account_directory})
 
 
 @websocket_api.websocket_command({
     vol.Required("type"): "voip_stack/phonebook/search",
     vol.Optional("endpoint_id"): _ENDPOINT,
+    vol.Optional("include_quick"): bool,
     vol.Optional("query", default=""): vol.All(str, vol.Length(max=200)),
     vol.Optional("offset", default=0): vol.All(int, vol.Range(min=0)),
     vol.Optional("limit", default=50): vol.All(int, vol.Range(min=1, max=50)),
@@ -148,12 +153,76 @@ async def websocket_search(hass, connection, msg):
         return
     generation = directory.generation
     additions = directory.listed_destinations(viewer)
+    selected = set() if viewer and msg.get("include_quick") else None
+    if selected is not None:
+        additions = tuple(row for row in additions if row.reference.endpoint_id != msg["endpoint_id"])
+    else:
+        # Legacy pickers already render SIP accounts from the roster.
+        additions = tuple(row for row in additions if not row.addressing.managed_account)
     result = await hass.async_add_executor_job(directory_page, book, msg["query"], msg["offset"], msg["limit"],
-                                               viewer, additions)
+                                               viewer, additions, selected)
     if (runtime_data(hass) is not runtime or runtime.directory is not directory or directory.closed
             or generation != directory.generation or book is not directory.contact_book
             or entity != shared_entity_ids(hass)["phonebook"]
             or viewer != _viewer(hass, connection, msg.get("endpoint_id"))):
         connection.send_error(msg["id"], "phonebook_changed", "Reload the phonebook")
         return
+    if selected is not None:
+        options = {}
+        for item in choices(config_entry(hass), viewer, selected=selected, include_all=True, destinations=additions):
+            options.setdefault(item["id"], []).append({k: item[k] for k in ("key", "number", "label")})
+        for item in result["items"]:
+            item["quick_choices"] = options.get(item["id"], [])
     connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "voip_stack/phonebook/set_quick",
+    vol.Required("endpoint_id"): _ENDPOINT,
+    vol.Required("revision"): str,
+    vol.Required("action"): vol.In(("add", "remove", "replace", "reset")),
+    vol.Optional("keys", default=list): [vol.All(str, vol.Length(min=1, max=128))],
+})
+@websocket_api.async_response
+async def websocket_set_quick(hass, connection, msg):
+    require_websocket_authenticated(connection)
+    viewer = _viewer(hass, connection, msg["endpoint_id"])
+    if not viewer:
+        connection.send_error(msg["id"], "unauthorized", "Phonebook access is required")
+        return
+    directory = runtime_data(hass).directory
+    if not directory or directory.closed or not directory.contact_book:
+        connection.send_error(msg["id"], "not_loaded", "The phonebook is unavailable")
+        return
+    try:
+        keys = prepare_quick(hass, viewer, msg["revision"], msg["action"], msg["keys"])
+    except ValueError:
+        connection.send_error(msg["id"], "phonebook_changed", "Reload the phonebook")
+        return
+    save_quick(hass, viewer, keys)
+    connection.send_result(msg["id"], {"quick": quick_view(hass, viewer)})
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "voip_stack/phonebook/watch_quick",
+    vol.Required("endpoint_id"): _ENDPOINT,
+})
+@websocket_api.async_response
+async def websocket_watch_quick(hass, connection, msg):
+    from homeassistant.core import callback
+    from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
+    require_websocket_authenticated(connection)
+    viewer = _viewer(hass, connection, msg["endpoint_id"])
+    if not viewer:
+        connection.send_error(msg["id"], "unauthorized", "Phonebook access is required")
+        return
+
+    @callback
+    def changed(owner):
+        if owner == viewer and viewer == _viewer(hass, connection, msg["endpoint_id"]):
+            connection.send_event(msg["id"], {"revision": quick_view(hass, viewer)["revision"]})
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, QUICK_CHANGED, changed)
+    connection.send_result(msg["id"])
+    changed(viewer)

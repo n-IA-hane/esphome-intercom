@@ -756,6 +756,17 @@
                 "voicemail_transcription_enabled": "Les valeurs par défaut s'appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes.",
                 "voicemail_email_recipient": "Choisissez un destinataire SMTP de Home Assistant pour les enregistrements et les transcriptions disponibles. Dans Contacts > Fiche du contact, saisissez la nouvelle adresse, sélectionnez Envoyer à et enregistrez."
               }
+            },
+            "quick_contacts": {
+              "name": "Contacts rapides",
+              "data": {
+                "quick_order": "Ordre sur les cartes et les téléphones",
+                "quick_reset": "Rétablir la liste automatique"
+              },
+              "data_description": {
+                "quick_order": "Faites glisser pour réorganiser. La première modification crée une liste personnelle. Les nouveaux postes apparaîtront uniquement dans l'annuaire.",
+                "quick_reset": "Supprimer la liste personnelle et utiliser la liste automatique, nouveaux postes inclus."
+              }
             }
           }
         },
@@ -880,7 +891,8 @@
         "esphome_binding_multiple": "Sélectionnez un seul téléphone ESPHome par compte SIP. Vous pouvez aussi ajouter des téléphones de bureau.",
         "invalid_account_person": "Choisissez une personne de Home Assistant ou effacez le champ.",
         "phone_mobile_missing": "Choisissez un numéro de portable associé à ce compte dans Contacts.",
-        "phone_mail_recipient": "Activez la messagerie et choisissez un destinataire SMTP."
+        "phone_mail_recipient": "Activez la messagerie et choisissez un destinataire SMTP.",
+        "quick_invalid": "Choisissez un numéro par ligne et supprimez les doublons."
       },
       "abort": {
         "reconfigure_successful": "Téléphone reconfiguré avec succès.",
@@ -2095,6 +2107,13 @@
     "ringtone_profile": {
       "options": {
         "default": "Par défaut"
+      }
+    },
+    "quick_contact": {
+      "fields": {
+        "target": {
+          "name": "Contact et numéro"
+        }
       }
     }
   },

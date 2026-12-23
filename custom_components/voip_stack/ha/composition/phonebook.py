@@ -188,7 +188,7 @@ class PhonebookCoordinator(PhonebookRuntimePort):
         published = self._published_rows(rows)
         directory = self.runtime.directory
         book = directory.contact_book if directory is not None else None
-        scoped = any(row.visible_to for row in rows) or (book is not None and book.has_personal_contacts())
+        scoped = any(row.visible_to or row.addressing.managed_account for row in rows) or (book is not None and book.has_personal_contacts())
         self.account_directory = f"{directory.generation}:{directory.contact_generation}" if scoped else ""
         roster_json = dump_roster_json(published, account_directory=self.account_directory)
         changed = self.phonebook != phonebook or self.roster_json != roster_json
@@ -200,6 +200,9 @@ class PhonebookCoordinator(PhonebookRuntimePort):
             if not self._current():
                 return
             async_dispatcher_send(self.hass, PHONEBOOK_UPDATED, self)
+            phones = getattr(self.runtime, "physical_phones", None)
+            if (update := getattr(phones, "quick_contacts_changed", None)):
+                update()
         if changed and self._current() and self.runtime.phone_provisioning is not None:
             # Deliver LDAP configuration/refresh commands, never directory rows.
             self.runtime.phone_provisioning.schedule()
@@ -212,7 +215,7 @@ class PhonebookCoordinator(PhonebookRuntimePort):
         book must not leak into it.
         """
         from ...pbx.plan.roster import parse_roster_json
-        from ..contacts.projection import is_publishable, remote_roster_entry
+        from ..contacts.projection import publishable_target, remote_roster_entry
         from ...pbx.contacts.model import MANUAL_SOURCE
 
         published = [row for row in rows if not row.visible_to and row.metadata.get("directory_shared", True)]
@@ -220,11 +223,11 @@ class PhonebookCoordinator(PhonebookRuntimePort):
         book = directory.contact_book if directory is not None else None
         if book is not None:
             for contact in book.shared():
-                if contact.source_id == MANUAL_SOURCE or not is_publishable(contact):
+                if contact.source_id == MANUAL_SOURCE or not (target := publishable_target(contact)):
                     continue
                 try:
                     # One entry at a time: a bad remote contact must never stop the sensor.
-                    published.extend(parse_roster_json([remote_roster_entry(contact)]))
+                    published.extend(parse_roster_json([remote_roster_entry(contact, target)]))
                 except ValueError:  # RosterError
                     _LOGGER.debug("Skipping a remote contact the roster cannot hold")
         from ..configuration.voicemail_config import mailbox_codes

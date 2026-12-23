@@ -229,27 +229,31 @@ def parse_roster_json(value: str | bytes | dict[str, object] | list[dict[str, ob
     return out
 
 
+def roster_contacts(entries: list[RosterEntry]) -> list[dict]:
+    return [
+        {
+            "id": entry.id,
+            "name": entry.name,
+            "address": entry.address,
+            "sip_uri": entry.sip_uri,
+            "extension": entry.extension,
+            "number": entry.number,
+            "port": entry.port,
+            "ha_bridge": entry.ha_bridge,
+            "enabled": entry.enabled,
+            "metadata": entry.projected_metadata(),
+            **({"account_username": entry.account_username} if entry.account_username else {}),
+        }
+        for entry in entries
+    ]
+
+
 def dump_roster_json(entries: list[RosterEntry], *, account_directory: str = "") -> str:
     payload = {
         "version": 2,
         **({"account_directory": account_directory} if account_directory else {}),
         "capabilities": ["extension", "ring_group", "conference_group", "conference_ring"],
-        "contacts": [
-            {
-                "id": entry.id,
-                "name": entry.name,
-                "address": entry.address,
-                "sip_uri": entry.sip_uri,
-                "extension": entry.extension,
-                "number": entry.number,
-                "port": entry.port,
-                "ha_bridge": entry.ha_bridge,
-                "enabled": entry.enabled,
-                "metadata": entry.projected_metadata(),
-                **({"account_username": entry.account_username} if entry.account_username else {}),
-            }
-            for entry in entries
-        ],
+        "contacts": roster_contacts(entries),
     }
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 

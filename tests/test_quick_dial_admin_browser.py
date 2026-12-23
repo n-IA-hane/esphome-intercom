@@ -650,3 +650,34 @@ def test_account_with_no_separate_number_never_looks_like_a_hidden_extension():
         assert calls(page, "save")[0]["contact"]["account_links"] == []
         assert not calls(page, "delete")
         browser.close()
+
+
+def test_quick_assignment_is_per_number_and_distinct_from_visibility():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        destination_panel(page)
+        page.evaluate("""async () => {
+          handlers.list = async () => ({total:1, quick_revision:'rev1', quick_accounts:[
+            {subentry_id:'one', extension:'401', name:'Office', automatic:true},
+            {subentry_id:'two', extension:'403', name:'Desk', automatic:false}],
+            items:[{...fixtures.desk, id:'office', subentry_id:'office-id', kind:'native',
+              directory_visibility:'book', display_name:'Supplier', assignments:[
+                {key:'office', label:'1234', eligible:['one','two'], selected:['two']},
+                {key:'cell', label:'5678', eligible:['one','two'], selected:[]}]}]});
+          handlers.assign_quick = async () => ({updated:true});
+          await panel.loadList();
+        }""")
+        page.locator('li[data-id="office"]').get_by_title("Gestisci assegnazioni").click()
+        dialog = page.get_by_role("dialog")
+        dialog.locator("select").first.select_option("cell")
+        dialog.locator(".extension-picker select").select_option("one")
+        expect(dialog.get_by_role("status")).to_contain_text("lista personale")
+        assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+        dialog.get_by_role("button", name="Salva", exact=True).click()
+        expect(dialog).to_have_count(0)
+        request, = calls(page, "assign_quick")
+        assert request["key"] == "cell" and request["add"] == ["one"] and request["remove"] == []
+        assert not calls(page, "set_destination_visibility")
+        browser.close()

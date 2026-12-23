@@ -688,6 +688,23 @@ export function buildMainCardSkeleton(cardVersion) {
         text-align: left;
       }
       .settings-panel[hidden] { display: none; }
+      .quick-contacts { padding:8px 0; overflow-wrap:anywhere; text-align:start; }
+      .quick-contacts summary { cursor:pointer; padding:8px 0; font-weight:600; }
+      .quick-contacts p { font-size:14px; margin:4px 0; }
+      .quick-contacts button { margin:0; border:0; border-radius:8px; background:transparent;
+        color:var(--primary-color, #4895ee); cursor:pointer; min-height:44px; min-width:44px;
+        padding:6px; font:inherit; }
+      .quick-contacts button:enabled:hover { background:color-mix(in srgb,currentColor 10%,transparent); }
+      .quick-contacts button:disabled { opacity:.45; cursor:default; }
+      .quick-contacts ol { padding:0; margin:6px 0; }
+      .quick-contacts li { display:flex; align-items:center; gap:2px; min-width:0;
+        border-top:1px solid var(--divider-color,#8886); }
+      .quick-contacts li > span { flex:1; min-width:0; }
+      .quick-contacts li button { font-size:20px; }
+      .quick-contacts .quick-handle { cursor:grab; touch-action:none; user-select:none;
+        display:grid; min-width:34px; min-height:44px; place-content:center; font-size:21px; }
+      .quick-contacts li.drop { outline:2px solid var(--primary-color,#4895ee); }
+      .quick-contacts [role=alert] { color:var(--error-color,#c82e39); }
       .runtime-controls .settings-label { display: none; }
       .microphone-control[aria-pressed="true"] { color: var(--warning-color, #e9b542); }
       .settings-label-icon {
@@ -1341,6 +1358,10 @@ export function buildMainCardSkeleton(cardVersion) {
     popupSettings.textContent = translate("Call popups");
     popupSettings.className = "popup-settings";
     settingsPanel.appendChild(popupSettings);
+    const quickContacts = document.createElement("details");
+    quickContacts.className = "quick-contacts";
+    quickContacts.hidden = true;
+    settingsPanel.appendChild(quickContacts);
 
     // Auto-answer toggle
     const autoAnswerRow = document.createElement("div");
@@ -1592,7 +1613,7 @@ export function buildMainCardSkeleton(cardVersion) {
       microphoneAntiAliasRow, microphoneAntiAliasCheckbox,
       videoCameraRow, videoCameraCheckbox,
       mediaDeviceViews: [idleMediaDevices],
-      accountGroupsPanel, extensionRow, extensionInput, membershipControls, queueStates,
+      accountGroupsPanel, extensionRow, extensionInput, membershipControls, queueStates, quickContacts,
       conferenceRingRow, conferenceRingCheckbox,
       stats, err,
     };

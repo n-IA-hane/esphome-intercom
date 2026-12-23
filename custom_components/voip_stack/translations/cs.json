@@ -756,6 +756,17 @@
                 "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty.",
                 "voicemail_email_recipient": "Pro nahrávky a případné přepisy vyberte stávajícího příjemce SMTP v Home Assistant. V části Kontakty > Podrobnosti kontaktu zadejte nový e-mail, zvolte Odesílat na adresu a změny uložte."
               }
+            },
+            "quick_contacts": {
+              "name": "Rychlé kontakty",
+              "data": {
+                "quick_order": "Pořadí na kartách a telefonech",
+                "quick_reset": "Obnovit automatický seznam"
+              },
+              "data_description": {
+                "quick_order": "Přetažením změníte pořadí. První změna uloží osobní seznam. Nové linky pak budou pouze v telefonním seznamu.",
+                "quick_reset": "Smazat osobní seznam a používat automatický seznam včetně nových linek."
+              }
             }
           }
         },
@@ -880,7 +891,8 @@
         "esphome_binding_multiple": "Pro každý účet SIP vyberte pouze jeden telefon ESPHome. Můžete přidat i stolní telefony.",
         "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte.",
         "phone_mobile_missing": "Vyberte v kontaktech mobilní číslo propojené s účtem.",
-        "phone_mail_recipient": "Povolte hlasovou schránku a vyberte příjemce SMTP."
+        "phone_mail_recipient": "Povolte hlasovou schránku a vyberte příjemce SMTP.",
+        "quick_invalid": "Vyberte číslo pro každý řádek a odstraňte duplicity."
       },
       "abort": {
         "reconfigure_successful": "Telefon byl úspěšně překonfigurován.",
@@ -2095,6 +2107,13 @@
     "ringtone_profile": {
       "options": {
         "default": "Výchozí"
+      }
+    },
+    "quick_contact": {
+      "fields": {
+        "target": {
+          "name": "Kontakt a číslo"
+        }
       }
     }
   },

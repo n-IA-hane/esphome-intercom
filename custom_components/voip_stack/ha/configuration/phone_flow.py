@@ -16,6 +16,7 @@ from homeassistant.helpers.selector import (
     BooleanSelector,
     EntitySelector,
     NumberSelector,
+    ObjectSelector,
     SelectSelector,
     TextSelector,
     TextSelectorConfig,
@@ -73,6 +74,9 @@ ACCOUNT_FORM_SECTIONS = {
 }
 
 
+_ACCOUNT_WITH_QUICK_CONTACTS = {**ACCOUNT_FORM_SECTIONS, "quick_contacts": {"quick_order", "quick_reset"}}
+
+
 def _mailbox_snapshot(data):
     """Treat omitted defaults and the values saved by an untouched form alike."""
     return {"enabled": False, "transcription_enabled": False, "max_seconds": INITIAL_MAILBOX_MAX_SECONDS,
@@ -101,6 +105,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     _physical_binding_options = None
     _binding_labels: dict[str, str] | None = None
     _esp_binding_choices: dict[str, tuple[str, str]] | None = None
+    _initial_quick = None
     _initial_mailbox = None
     _initial_desk_bindings = None
     _initial_esp_binding: str | None = None
@@ -152,7 +157,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
 
         from homeassistant.helpers.translation import async_get_translations
         from .const import DOMAIN
-        from .form_fields import phone_route_selector, phone_route_value
+        from .form_fields import phone_route_options, phone_route_selector, phone_route_value
 
         language = self.context.get("language") or self.hass.config.language
         translated = await async_get_translations(self.hass, language, "selector", [DOMAIN])
@@ -218,15 +223,22 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         # public alias, including when a number is deleted and added again.
         if not hasattr(self, "_mobile_labels"):
             self._mobile_labels = {}
+        options = phone_route_options(destinations, own_targets, route_labels, mobiles if account_ref else None, mailboxes)
+        common = {}
+        menu = phone_route_selector(options, None, own_targets, route_labels,
+                                    choices=common, prior_mobile_labels=self._mobile_labels)
+        available = set(common.values())
         for field, slot in (("forward", "always"), ("busy", "busy"),
                             ("unavailable", "unavailable"), ("no_answer", "no_answer")):
             destination = getattr(policy, slot)
-            selected_endpoint = runtime.endpoints.get(destination.target) if runtime is not None and destination is not None else None
-            choices = self._route_choices[field + "_route"] = {}
-            selector = phone_route_selector(destinations, destination, own_targets, route_labels,
-                selected_label=selected_endpoint.name if selected_endpoint is not None else None,
-                choices=choices, mobiles=mobiles if account_ref else None, mailboxes=mailboxes,
-                prior_mobile_labels=self._mobile_labels)
+            choices, selector = common, menu
+            if phone_route_value(destination, own_targets) not in available:
+                selected_endpoint = runtime.endpoints.get(destination.target) if runtime is not None else None
+                choices = {}
+                selector = phone_route_selector(options, destination, own_targets, route_labels,
+                    selected_label=selected_endpoint.name if selected_endpoint is not None else None,
+                    choices=choices, prior_mobile_labels=self._mobile_labels)
+            self._route_choices[field + "_route"] = choices
             fields[vol.Optional(field + "_route",
                 default=phone_route_value(destination, own_targets, choices=choices))] = selector
         fields[vol.Optional('inherit_ringing_timeout', default=policy.ringing_timeout is None)] = BooleanSelector()
@@ -332,7 +344,28 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 options.append({"value": selected_mail, "label": "SMTP (unavailable)"})
             fields[vol.Optional("voicemail_email_recipient", default=selected_mail or "off")] = SelectSelector({
                 "options": options, "mode": "dropdown"})
-        return SectionedSchema(vol.Schema(fields), ACCOUNT_FORM_SECTIONS,
+        self._initial_quick = None
+        if (self._reconfigure and current.get("enabled", True)
+                and getattr(getattr(runtime, "contacts", None), "quick", None) is not None
+                and getattr(runtime, "directory", None) is not None and not runtime.directory.closed):
+            from .quick_contacts import choices, quick_view
+
+            owner = self._get_reconfigure_subentry().subentry_id
+            catalog = {item["key"]: item for item in choices(entry, owner, include_all=True)}
+            view = quick_view(self.hass, owner, catalog=catalog)
+            if view["revision"] and (catalog or view["custom"]):
+                rows = [{"target": r["key"]} for r in view["items"]]
+                self._initial_quick = (view["revision"], rows)
+                items = [{"value": key, "label": " · ".join(filter(None, (item["name"], item["label"])))}
+                         for key, item in catalog.items()]
+                fields[vol.Optional("quick_order", default=rows)] = ObjectSelector({
+                    "multiple": True, "translation_key": "quick_contact", "read_only": not items,
+                    "fields": {"target": {"selector": SelectSelector({"options": items, "mode": "dropdown"})}}
+                })
+                if view["custom"]:
+                    fields[vol.Optional("quick_reset", default=False)] = BooleanSelector()
+        sections = _ACCOUNT_WITH_QUICK_CONTACTS if self._initial_quick is not None else ACCOUNT_FORM_SECTIONS
+        return SectionedSchema(vol.Schema(fields), sections,
             errors=errors, error_key="phone_policy_invalid")
 
     def _validate_aliases(
@@ -377,10 +410,10 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     ) -> tuple[dict[str, Any], dict[str, str]]:
         errors: dict[str, str] = {}
         try:
-            user_input = flatten_form_sections(user_input, ACCOUNT_FORM_SECTIONS)
+            user_input = flatten_form_sections(user_input, _ACCOUNT_WITH_QUICK_CONTACTS)
         except ValueError as error:
             errors[str(error)] = "phone_policy_invalid"
-            user_input = {key: value for key, value in user_input.items() if key not in ACCOUNT_FORM_SECTIONS}
+            user_input = {key: value for key, value in user_input.items() if key not in _ACCOUNT_WITH_QUICK_CONTACTS}
         from ...pbx.account.membership import membership_names, normalize_phone_queues
         from ...pbx.account.phone_policy import PhonePolicy
         from .account_references import canonical_ha_destination
@@ -651,13 +684,13 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 self._allow_external_calls = (allowed if allowed != self._external_call_access_initial else None)
         if not self._reconfigure and not errors:
             self._account_draft = draft_phone_subentry(data, previous=self._account_draft, title=name)
-        for name, owned in ACCOUNT_FORM_SECTIONS.items():
+        for name, owned in _ACCOUNT_WITH_QUICK_CONTACTS.items():
             specific = next((errors[key] for key in owned if key in errors), None)
             if specific is not None:
                 errors.setdefault(name, specific)
         return data, errors
 
-    async def _finish(self, data: dict[str, Any], *, remove_mailbox: bool = False, physical_bindings=None):
+    async def _finish(self, data: dict[str, Any], *, remove_mailbox: bool = False, physical_bindings=None, quick=None):
         data.pop("allow_external_calls", None)
         from ...pbx.account.membership import GROUP_MEMBERSHIP_VERSION
         from .group_updates import apply_membership_updates
@@ -789,16 +822,29 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             except ValueError:
                 return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                             errors={"person": "invalid_account_person"})
+        if quick is not None:
+            from .quick_contacts import prepare_quick, save_quick
+
+            try:
+                ordered = prepare_quick(self.hass, current.subentry_id, *quick)
+            except ValueError:
+                return self.async_abort(reason="account_changed")
         if self._reconfigure:
             if data.get(CONF_PHONE_USERNAME) and data[CONF_PHONE_USERNAME] != phone_endpoint_id(current):
                 from .sip_account_identity import async_migrate_account_identities
 
+                if quick is not None:
+                    quick_version = self._get_entry().runtime_data.contacts.quick.revision(current.subentry_id)
                 try:
                     await async_migrate_account_identities(self.hass, self._get_entry(),
                         account_updates={current.subentry_id: data}, physical_bindings=prepared)
                 except ValueError:
                     return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                                 errors={"base": "phone_alias_conflict"})
+                if quick is not None:
+                    if self._get_entry().runtime_data.contacts.quick.revision(current.subentry_id) != quick_version:
+                        return self.async_abort(reason="account_changed")
+                    save_quick(self.hass, current.subentry_id, ordered)
                 self._permission_record_id = current.subentry_id
                 self.hass.config_entries.async_schedule_reload(self._get_entry().entry_id)
                 return self.async_abort(reason="reconfigure_successful")
@@ -830,6 +876,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             if esp_change is not None:
                 esp_change.apply()
             apply_account_bindings(self.hass, self._get_entry(), prepared)
+            if quick is not None:
+                save_quick(self.hass, current.subentry_id, ordered)
             self._permission_record_id = self._get_reconfigure_subentry().subentry_id
             return result
         apply_account_bindings(self.hass, self._get_entry(), prepared)
@@ -921,8 +969,21 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             data, errors = self._normalized_common(
                 user_input, kind=EndpointKind.SIP_ACCOUNT
             )
+            quick = None
+            if self._initial_quick and not errors:
+                revision, original = self._initial_quick
+                values = user_input.get("quick_contacts", user_input)
+                rows = values.get("quick_order", original)
+                if values.get("quick_reset"):
+                    quick = revision, "reset", []
+                elif rows != original:
+                    keys = [row.get("target") for row in rows if isinstance(row, dict)]
+                    if len(keys) != len(rows) or not all(isinstance(k, str) for k in keys) or len(set(keys)) != len(keys):
+                        errors["quick_order"] = "quick_invalid"
+                    else:
+                        quick = revision, "replace", keys
             if not errors:
-                return await self._finish(data, remove_mailbox=data.get("voicemail", {}).get("enabled") is False,
+                return await self._finish(data, quick=quick, remove_mailbox=data.get("voicemail", {}).get("enabled") is False,
                     physical_bindings=user_input.get("physical_bindings"))
             return self._account_form(
                 step_id="sip_account",

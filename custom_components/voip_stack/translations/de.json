@@ -756,6 +756,17 @@
                 "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten.",
                 "voicemail_email_recipient": "Wähle für Aufnahmen und verfügbare Transkripte einen SMTP-Empfänger in Home Assistant. Gib unter Kontakte > Kontaktdaten die neue E-Mail-Adresse ein, wähle den Versand an diese Adresse und speichere."
               }
+            },
+            "quick_contacts": {
+              "name": "Kurzwahl",
+              "data": {
+                "quick_order": "Reihenfolge auf Karten und Telefonen",
+                "quick_reset": "Automatische Liste wiederherstellen"
+              },
+              "data_description": {
+                "quick_order": "Zum Sortieren ziehen. Die erste Änderung speichert eine eigene Liste. Neue Nebenstellen erscheinen dann nur im Telefonbuch.",
+                "quick_reset": "Die eigene Liste löschen und die automatische Liste inklusive neuer Nebenstellen verwenden."
+              }
             }
           }
         },
@@ -880,7 +891,8 @@
         "esphome_binding_multiple": "Wählen Sie nur ein ESPHome-Telefon pro SIP-Konto aus. Sie können zusätzlich Tischtelefone hinzufügen.",
         "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld.",
         "phone_mobile_missing": "Wähle eine verknüpfte Mobilnummer in Kontakte.",
-        "phone_mail_recipient": "Aktiviere die Mailbox und wähle einen SMTP-Empfänger."
+        "phone_mail_recipient": "Aktiviere die Mailbox und wähle einen SMTP-Empfänger.",
+        "quick_invalid": "Für jede Zeile eine Nummer wählen und Duplikate entfernen."
       },
       "abort": {
         "reconfigure_successful": "Telefon erfolgreich neu konfiguriert.",
@@ -2095,6 +2107,13 @@
     "ringtone_profile": {
       "options": {
         "default": "Standard"
+      }
+    },
+    "quick_contact": {
+      "fields": {
+        "target": {
+          "name": "Kontakt und Nummer"
+        }
       }
     }
   },

@@ -756,6 +756,17 @@
                 "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi.",
                 "voicemail_email_recipient": "Scegli un destinatario SMTP di Home Assistant per le registrazioni e le eventuali trascrizioni. Per un nuovo indirizzo, apri Contatti > Scheda contatto, inserisci l'email, seleziona Invia a e salva."
               }
+            },
+            "quick_contacts": {
+              "name": "Contatti rapidi",
+              "data": {
+                "quick_order": "Ordine sulle card e sui telefoni",
+                "quick_reset": "Ripristina la lista automatica"
+              },
+              "data_description": {
+                "quick_order": "Trascina per riordinare. Alla prima modifica salvi una lista personale. I nuovi interni compariranno solo in Rubrica.",
+                "quick_reset": "Elimina la lista personale e torna ai contatti rapidi automatici, compresi i nuovi interni."
+              }
             }
           }
         },
@@ -880,7 +891,8 @@
         "esphome_binding_multiple": "Seleziona un solo telefono ESPHome per account SIP. Puoi aggiungere anche telefoni da scrivania.",
         "invalid_account_person": "Scegli una persona di Home Assistant o svuota il campo.",
         "phone_mobile_missing": "Scegli un cellulare associato a questo account in Contatti.",
-        "phone_mail_recipient": "Abilita la segreteria e scegli un destinatario SMTP esistente."
+        "phone_mail_recipient": "Abilita la segreteria e scegli un destinatario SMTP esistente.",
+        "quick_invalid": "Scegli un numero per ogni riga ed elimina i doppioni."
       },
       "abort": {
         "reconfigure_successful": "Telefono riconfigurato.",
@@ -2095,6 +2107,13 @@
     "ringtone_profile": {
       "options": {
         "default": "Predefinita"
+      }
+    },
+    "quick_contact": {
+      "fields": {
+        "target": {
+          "name": "Contatto e numero"
+        }
       }
     }
   },

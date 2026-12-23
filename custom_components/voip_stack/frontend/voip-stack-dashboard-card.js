@@ -12,7 +12,7 @@ const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIC
 const { phoneCallPresentation, publicDialTarget } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
 const { renderMailboxIndicator } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VERSION)}`);
 const {
-  normaliseDashboardConfig, dashboardRoster, ownerDeviceInfo, AccountDirectory, inPhonebook,
+  normaliseDashboardConfig, dashboardRoster, ownerDeviceInfo, AccountDirectory,
   dashboardSections, phonePresentation, dashboardCanCall,
   dashboardPickupCandidate, dashboardColumnCount, dashboardTranslate, dashboardIconFor, dashboardTypeFor,
 } = await import(`./voip-stack-dashboard-model.js?v=${encodeURIComponent(VERSION)}`);
@@ -221,8 +221,9 @@ class VoipStackDashboardCard extends HTMLElement {
       : this._store.phones.has(owner.endpoint_id) && owner.can_control !== false);
     const endpoint = this.isConnected && this._store.ready && control ? owner.endpoint_id : "";
     const scope = this._accountDirectory.sync(this._hass, this._common.version, endpoint);
-    if (!refresh && this._directoryScope === scope) return;
-    if (this._directoryScope !== scope) {
+    if (!refresh && this._directoryScope === scope && this._quick === scope?.quick) return;
+    const changed = this._directoryScope !== scope;
+    if (changed) {
       this._picker?.close();
       if (this._tileData.get(this._detailKey)?.kind === "contact") {
         this._els.dialog.close();
@@ -233,8 +234,10 @@ class VoipStackDashboardCard extends HTMLElement {
       this._directoryScope = scope;
     }
     const rows = scope?.contacts.length ? [...this._common.rows, ...scope.contacts] : this._common.rows;
-    this._directory = rows.filter(inPhonebook);
-    this._roster = rows.filter(row => row.metadata?.quick_dial !== false);
+    if (refresh || changed) this._directory = AccountDirectory.bookRows(rows, scope);
+    this._quick = scope?.quick;
+    this._ordered = AccountDirectory.ordered(rows, this._quick);
+    this._roster = this._ordered || rows.filter(row => row.metadata?.quick_dial !== false);
     this._renderKey = "";
   }
 
@@ -297,7 +300,9 @@ class VoipStackDashboardCard extends HTMLElement {
       this._ensurePhoneView();
       this._measure();
     }
+    const scope = this._directoryScope;
     const key = JSON.stringify([this._epoch, this._store.revision, this._store.ready, this._store.error,
+      scope?.quick?.revision, scope?.busy, scope?.error,
       this._devicesRevision, this._config, this._ownerSnapshot, this._pending, this._error,
       voipStackEngine.active, voipStackEngine.callId, voipStackEngine.endpointId]);
     if (key === this._renderKey) return;
@@ -313,7 +318,11 @@ class VoipStackDashboardCard extends HTMLElement {
     const notice = this._error || this._store.error || (!this._store.ready ? this._t("Waiting for phone state") : "");
     e.notice.textContent = this._t(notice); e.notice.hidden = !notice;
     e.notice.classList.toggle("error", !!(this._error || this._store.error));
-    const sections = dashboardSections(this._store.phones, this._roster, this._config.device_id);
+    const ordered = this._ordered;
+    const sections = dashboardSections(this._store.phones, this._roster, this._config.device_id, ordered);
+    e.sections.internals.section.hidden = !!ordered;
+    e.scroller.setAttribute("aria-label", ordered ? this._t("Quick contacts") :
+      `${this._t("Extensions")}, ${this._t("Quick contacts")}`);
     this._ensurePhoneView();
     this._renderPhoneSurface();
     this._renderHeader(owner ? { ...owner, icon: sections.owner?.icon, metadata: sections.owner?.metadata } : null);
@@ -329,13 +338,13 @@ class VoipStackDashboardCard extends HTMLElement {
       let previous = null;
       if (directory) {
         const tile = e.phonebook;
-        if (!tile.root.parentNode) section.grid.prepend(tile.root);
+        if (!ordered && section.grid.firstChild !== tile.root) section.grid.prepend(tile.root);
         tile.name.textContent = this._t("Phonebook");
         tile.extension.textContent = `${this._t("Search contacts")} · ${this._directory.length}`;
         tile.main.disabled = !this._canOpenPhonebook(owner);
         tile.main.onclick = () => this._openPhonebook();
         this._bindCommand(tile.main, "phonebook", owner);
-        previous = tile.root;
+        if (!ordered) previous = tile.root;
       } else if (sectionName === "contacts") e.phonebook.root.remove();
       for (const value of values) {
         const tileKey = value.tile_key; retained.add(tileKey); this._tileData.set(tileKey, value);
@@ -354,6 +363,7 @@ class VoipStackDashboardCard extends HTMLElement {
         if (tile.root !== expected) section.grid.insertBefore(tile.root, expected);
         previous = tile.root;
       }
+      if (directory && ordered && previous?.nextSibling !== e.phonebook.root) section.grid.append(e.phonebook.root);
     }
     for (const [id, tile] of this._tiles) if (!retained.has(id)) { tile.root.remove(); this._tiles.delete(id); }
     if (e.dialog.open) this._renderDetails();
@@ -573,7 +583,7 @@ class VoipStackDashboardCard extends HTMLElement {
       this._phoneView?.focusPhoneView?.();
       if (action === "call") await voipStackEngine.dashboardStartCall(owner, target, {
         shouldAbort: () => operation.cancelled === true || cancelled?.() === true ||
-          (directory !== null && this._directoryScope !== directory),
+          (directory !== null && AccountDirectory.forTarget(this._directoryScope, target) !== directory),
       });
       else if (action === "pickup") await voipStackEngine.dashboardPickup(owner, target, call);
       else if (action === "answer" || action === "answer_video") {

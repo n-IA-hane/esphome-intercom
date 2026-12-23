@@ -378,16 +378,19 @@ def test_direct_panel_load_can_finish_native_creation_without_lovelace():
             return {flow_id:'cold', contact_id:'profile'};
           };
           panel.hass.localize = key => ({name:'Nome account',username:'Utente SIP',password:'Password SIP',
+              phone_alias_conflict:'Questo alias è già in uso.',
               extension:'Interno'})[key.split('.').at(-1)];
-          panel.hass.callApi = async (method,url,data) => {
-            if(method==='GET')return {flow_id:'cold',type:'form',step_id:'sip_account',
+          const step={flow_id:'cold',type:'form',step_id:'sip_account',
               data_schema:[
                 {name:'name',selector:{text:{}},default:'Studio'},
                 {name:'extension',selector:{text:{}},default:'207'},
                 {name:'username',selector:{text:{}},default:'207'},
                 {name:'password',selector:{text:{type:'password'}},default:crypto.randomUUID()},
               ]};
+          panel.hass.callApi = async (method,url,data) => {
+            if(method==='GET')return step;
             if(method==='POST'){
+              if(data.username==='taken')return {...step,errors:{base:'phone_alias_conflict'}};
               submitted = data.username==='studio' && Boolean(data.password);
               person = {...pending,id:'profile',account_links:[{entry_id:'pbx',subentry_id:'desk'}]};
               return {type:'create_entry'};
@@ -410,6 +413,10 @@ def test_direct_panel_load_can_finish_native_creation_without_lovelace():
         account = page.get_by_role("dialog", name="Account SIP")
         expect(account.get_by_label("Utente SIP")).to_have_value("207")
         assert account.locator('input[type="password"]').evaluate("el=>Boolean(el.value)")
+        account.get_by_label("Utente SIP").fill("taken")
+        account.get_by_role("button", name="Salva").click()
+        expect(account.get_by_role("alert")).to_have_text("Questo alias è già in uso.", timeout=1500)
+        expect(account.get_by_label("Utente SIP")).to_have_value("taken")
         account.get_by_label("Utente SIP").fill("studio")
         account.get_by_role("button", name="Salva").click()
         expect(page.get_by_text("Contatto salvato.")).to_be_visible()
@@ -574,7 +581,7 @@ def test_directory_owners_and_extension_filters_on_a_narrow_screen():
         expect(rows.first).to_contain_text("Extension 0021")
         assert calls(page, "list")[-1] == {
             "type": "voip_stack/contacts/list", "query": "0021", "kind": "sip_account",
-            "source_id": "internal", "shared": True, "offset": 0, "limit": 100,
+            "source_id": "internal", "shared": True, "offset": 0, "limit": 100, "include_quick": True,
         }
         types.select_option("")
         assert "kind" not in calls(page, "list")[-1]

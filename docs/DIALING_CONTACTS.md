@@ -37,10 +37,36 @@ independent.
 
 ## Choose which contacts get shortcuts
 
-Open **Contacts** as an administrator. Turn on **Also add a quick dial button** for a
-shared contact to add a Dashboard tile and a shortcut in the destination
-menu for everyone who can see that contact. Turn it off to keep that person in the searchable
-phonebook only. Existing shortcuts are preserved when you upgrade.
+Suppose you call Amina at the library every morning and on a mobile during
+weekends. You can put both numbers on the same screen.
+
+1. Choose your SIP account on the card or Dashboard. Open **Phonebook** and
+   tap the star beside each number you want to keep. Tap the star again to
+   remove that number. The name stays in the phonebook.
+2. Open the settings gear and expand **Quick contacts**. Drag the numbers
+   into order or use the up and down arrows. An administrator can also edit
+   this list in **SIP account > Quick contacts**.
+3. Look at the Dashboard. The first entry is the first tile. Your other cards
+   on this account use the same order, subject to their display filters.
+
+<img src="images/quick-contacts-phonebook.png" width="390" alt="A star next to each number adds it to quick contacts">
+<img src="images/quick-contacts-card.png" width="390" alt="Quick contacts in the SIP account card settings">
+<img src="images/quick-contacts-dashboard.png" width="760" alt="The Dashboard shows quick contacts in the selected order">
+
+**What happens the first time I change the list?** Until then, the account
+uses the automatic list. Your first change saves the current list for that
+account. New extensions will still be searchable, but they will no longer
+appear automatically as buttons. Everyone sharing this account sees the
+change. Another account on the same phone keeps its own choices.
+
+**What if I remove every number?** The list stays empty. Choose
+**Use automatic quick contacts** to discard your personal list and go back
+to the current defaults. If an administrator temporarily hides a number,
+it disappears from your list and returns in its old place when visible again.
+
+**Who can see a number?** Administrators set that in
+[Contacts](CONTACT_SOURCES.md#give-two-extensions-a-shortcut).
+Adding a shortcut never grants access to a hidden number.
 
 When importing a file, keep **List the new contacts in everyone's phonebook**
 selected and leave **Also add a quick dial button** off to add the new contacts to

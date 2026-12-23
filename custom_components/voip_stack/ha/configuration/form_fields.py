@@ -89,15 +89,14 @@ def phone_route_destination(value, own_target):
     return PhoneDestination("contact", value)
 
 
-def phone_route_selector(destinations, current, own_targets, labels, *, selected_label=None, choices=None,
-                         mobiles=None, mailboxes=None, prior_mobile_labels=None):
-    """One native menu for no rule, mailbox, termination or ordinary routing."""
+def phone_route_options(destinations, own_targets, labels, mobiles, mailboxes):
+    """Build the four forwarding menus' shared options once per form."""
     options = [{"value": _ROUTE_PREFIX + action, "label": labels[action]}
                for action in ("none", "voicemail", "hangup")]
     for key, label in (mobiles or {}).items():
         options.append({"value": phone_route_value(PhoneDestination("mobile", key.removeprefix("mobile:"))),
-                        "label": label})
-    if mobiles == {} and (current is None or current.kind != "mobile"):
+                        "label": label, "mobile": True})
+    if mobiles == {}:
         options.append({"value": _ROUTE_PREFIX + "add_mobile", "label": labels["missing_mobile"]})
     for identity, label in (mailboxes or {}).items():
         if identity not in own_targets:
@@ -105,14 +104,23 @@ def phone_route_selector(destinations, current, own_targets, labels, *, selected
     for row in destinations:
         options.append({"value": phone_route_value(PhoneDestination("contact", row["value"])),
                         "label": row["label"]})
+    return options
+
+
+def phone_route_selector(options, current, own_targets, labels, *, selected_label=None, choices=None,
+                         prior_mobile_labels=None):
     selected = phone_route_value(current, own_targets)
-    if current is not None and selected not in {row["value"] for row in options}:
-        label = selected_label or next((row["label"] for row in destinations if row["value"] == current.target), current.target)
+    if current is not None:
+        if current.kind == "mobile":
+            options = [row for row in options if row["value"] != _ROUTE_PREFIX + "add_mobile"]
+        else:
+            options = list(options)
+        label = selected_label or current.target
         if current.kind == "voicemail":
             label = labels["mailbox_for"].format(name=label)
         if current.kind == "mobile":
             label = labels.get("missing_mobile", "Mobile (update in Contacts)")
-        options.append({"value": selected, "label": label})
+        options.append({"value": selected, "label": label, "mobile": current.kind == "mobile"})
     # HA's custom-value SelectSelector displays the value verbatim, without
     # resolving its option label. Keep readable values in the form and translate
     # through this form generation's choices before the existing policy decoder.
@@ -139,7 +147,7 @@ def phone_route_selector(destinations, current, own_targets, labels, *, selected
             label = f"{base} ({suffix})"
             suffix += 1
         choices[label] = row["value"]
-        if prior_mobile_labels is not None and row["value"].startswith(_ROUTE_PREFIX + '["mobile",'):
+        if prior_mobile_labels is not None and row.get("mobile"):
             prior_mobile_labels[label] = row["value"]
     return SelectSelector({"options": [{"value": label, "label": label} for label in choices],
                            "custom_value": True, "mode": "dropdown"})

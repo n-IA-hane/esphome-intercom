@@ -756,6 +756,17 @@
                 "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos.",
                 "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para as gravações e transcrições disponíveis. Em Contatos > Detalhes do contato, digite o novo e-mail, selecione Enviar para e salve."
               }
+            },
+            "quick_contacts": {
+              "name": "Contatos rápidos",
+              "data": {
+                "quick_order": "Ordem nos cartões e telefones",
+                "quick_reset": "Restaurar a lista automática"
+              },
+              "data_description": {
+                "quick_order": "Arraste para reordenar. A primeira alteração cria uma lista pessoal. Novos ramais aparecerão apenas na agenda.",
+                "quick_reset": "Excluir a lista pessoal e usar a automática, incluindo novos ramais."
+              }
             }
           }
         },
@@ -880,7 +891,8 @@
         "esphome_binding_multiple": "Selecione apenas um telefone ESPHome por conta SIP. Você também pode adicionar telefones de mesa.",
         "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo.",
         "phone_mobile_missing": "Escolha um celular associado a esta conta em Contatos.",
-        "phone_mail_recipient": "Ative o correio de voz e escolha um destinatário SMTP."
+        "phone_mail_recipient": "Ative o correio de voz e escolha um destinatário SMTP.",
+        "quick_invalid": "Escolha um número para cada linha e remova duplicatas."
       },
       "abort": {
         "reconfigure_successful": "Telefone reconfigurado com sucesso.",
@@ -2095,6 +2107,13 @@
     "ringtone_profile": {
       "options": {
         "default": "Padrão"
+      }
+    },
+    "quick_contact": {
+      "fields": {
+        "target": {
+          "name": "Contato e número"
+        }
       }
     }
   },
