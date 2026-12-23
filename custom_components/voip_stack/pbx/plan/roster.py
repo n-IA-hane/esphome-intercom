@@ -229,7 +229,7 @@ def parse_roster_json(value: str | bytes | dict[str, object] | list[dict[str, ob
     return out
 
 
-def roster_contacts(entries: list[RosterEntry]) -> list[dict]:
+def roster_contacts(entries: list[RosterEntry]) -> list[dict[str, object]]:
     return [
         {
             "id": entry.id,
