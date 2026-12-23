@@ -68,7 +68,7 @@ class G723Packet(RtpPacket):
     frames: tuple[bytes, ...] = field(init=False)
     duration_ms: int = field(init=False)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         framing = _validate_audio_payload(self.payload, self.fmt)
         if framing is None:
             raise RtpError("Expected a G.723.1 payload mapping")

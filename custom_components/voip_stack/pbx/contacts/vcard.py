@@ -305,7 +305,7 @@ def _pid_sources(props: list[_Prop]) -> dict[str, str]:
     return sources
 
 
-def _tel_pids(prop, sources):
+def _tel_pids(prop: _Prop, sources: dict[str, str]) -> tuple[str, ...]:
     """Keep only global identities supplied by the source, without exposing its URI."""
     pids = set()
     for pid in prop.params.get("PID", ()):

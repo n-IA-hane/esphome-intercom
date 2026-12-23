@@ -120,7 +120,9 @@ class ContactBook:
         for original, public in self._published_by_id.values():
             yield public, original.visible_to
 
-    def listed_contacts(self, viewer, selected=None):
+    def listed_contacts(
+        self, viewer: str, selected: Iterable[tuple[str, str]] | None = None,
+    ) -> Iterable[tuple[Contact, Contact]]:
         """Join authorized directory fields to their owner without exposing private data."""
         pairs = (self._published_by_id.values() if selected is None else
                  (self._published_by_id[k] for k in selected if k in self._published_by_id))

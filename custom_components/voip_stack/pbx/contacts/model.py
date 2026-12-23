@@ -168,7 +168,7 @@ class Contact:
                 return number
         return self.numbers[0] if self.numbers else None
 
-    def to_dict(self, *, synced_partition=False) -> dict[str, Any]:
+    def to_dict(self, *, synced_partition: bool = False) -> dict[str, Any]:
         return {
             "id": self.id,
             "source_id": self.source_id,
@@ -203,7 +203,7 @@ class Contact:
         }
 
     @classmethod
-    def from_dict(cls, raw: Mapping[str, Any], *, synced_partition=False) -> Contact:
+    def from_dict(cls, raw: Mapping[str, Any], *, synced_partition: bool = False) -> Contact:
         viewers = raw.get("visible_to", ())
         if not isinstance(viewers, (list, tuple)) or not all(isinstance(v, str) and v for v in viewers):
             raise ValueError("Invalid directory audience")
