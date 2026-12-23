@@ -447,3 +447,23 @@ async def test_owner_change_across_restart_drops_old_contacts_and_override(hass)
     assert fresh.contacts("ab") == ()
     fresh.replace_partition("ab", [_remote("ab", "u1")])
     assert fresh.contacts("ab")[0].share_override == "inherit"
+
+
+async def test_reapplying_individual_and_bulk_choices_preserves_the_book_revision(hass):
+    store = _store(hass)
+    await store.async_load()
+    store.upsert_manual([_manual("local")])
+    store.replace_partition("remote", [_remote("remote", "card")])
+    changed = []
+    store.subscribe(lambda: changed.append(store.revision))
+    for source, identity in ((MANUAL_SOURCE, "local"), ("remote", "remote:card")):
+        store.set_contact_visibility(source, identity, value="share", quick_dial=True, visible_to=())
+        original = store.revision
+        changed.clear()
+        store.set_contact_visibility(source, identity, value="share", quick_dial=True, visible_to=())
+        store.set_share_override(identity, "share")
+        store.set_presentation([(source, identity)], quick_dial=True, ringtone_id=None)
+        assert not changed and store.revision == original
+        store.set_presentation([(source, identity)], quick_dial=False, ringtone_id=None)
+        assert len(changed) == 1 and store.revision != original
+    await store.async_flush()

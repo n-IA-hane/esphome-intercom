@@ -69,6 +69,10 @@ class ContactNumber:
     # Local identity is deliberately not part of portable contact equality.
     number_id: str = field(default="", compare=False)
     private: bool = False
+    # Native TEL identifiers belong solely to the synced partition. A selected
+    # reference can outlive a change of value or a renumbered CLIENTPIDMAP.
+    pids: tuple[str, ...] = field(default=(), repr=False)
+    selected_ref: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,10 +109,11 @@ class Contact:
     def public_copy(self) -> Contact:
         """Strip private details and local settings before publishing a directory row."""
         if not (self.email or self.visible_to or self.ringtone_id or self.account_links
-                or any(n.private or n.number_id for n in self.numbers)):
+                or any(n.private or n.number_id or n.pids or n.selected_ref for n in self.numbers)):
             return self
         return replace(self, email="", account_links=(), ringtone_id="", visible_to=(),
-                       numbers=tuple(replace(n, number_id="") for n in self.numbers if not n.private))
+                       numbers=tuple(replace(n, number_id="", pids=(), selected_ref="")
+                                     for n in self.numbers if not n.private))
 
     def portable_copy(self) -> Contact:
         """Admin contact files may carry email alongside the public directory fields."""
@@ -163,7 +168,7 @@ class Contact:
                 return number
         return self.numbers[0] if self.numbers else None
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, *, synced_partition=False) -> dict[str, Any]:
         return {
             "id": self.id,
             "source_id": self.source_id,
@@ -177,6 +182,7 @@ class Contact:
                     "label": n.label,
                     "preferred": n.preferred,
                     **({"number_id": n.number_id} if n.number_id else {}),
+                    **({"pids": list(n.pids)} if synced_partition and n.pids else {}),
                     **({"private": True} if n.private else {}),
                 }
                 for n in self.numbers
@@ -197,7 +203,7 @@ class Contact:
         }
 
     @classmethod
-    def from_dict(cls, raw: Mapping[str, Any]) -> Contact:
+    def from_dict(cls, raw: Mapping[str, Any], *, synced_partition=False) -> Contact:
         viewers = raw.get("visible_to", ())
         if not isinstance(viewers, (list, tuple)) or not all(isinstance(v, str) and v for v in viewers):
             raise ValueError("Invalid directory audience")
@@ -215,6 +221,8 @@ class Contact:
                     label=str(n.get("label", "other")),
                     preferred=bool(n.get("preferred", False)),
                     number_id=str(n.get("number_id") or ""),
+                    pids=tuple(n["pids"]) if synced_partition and isinstance(n.get("pids"), list)
+                        and all(isinstance(p, str) and re.fullmatch("[a-f0-9]{32}", p) for p in n["pids"]) else (),
                     private=bool(n.get("private", False)),
                 )
                 for n in raw.get("numbers") or ()

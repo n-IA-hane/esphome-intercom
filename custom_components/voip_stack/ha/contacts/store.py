@@ -90,7 +90,7 @@ class ContactStore:
 
     async def async_load(self) -> None:
         data = await self._store.async_load()
-        self.quick = QuickLists(data.get("quick") if isinstance(data, Mapping) else None)
+        self.quick = QuickLists(data.get("quick"), data.get("quick_pids")) if isinstance(data, Mapping) else QuickLists()
         upgraded = False
         self._manual = {}
         self._linked = {}
@@ -170,14 +170,14 @@ class ContactStore:
             bucket: dict[str, Contact] = {}
             for row in rows:
                 try:
-                    contact = Contact.from_dict(row)
+                    contact = Contact.from_dict(row, synced_partition=source_id != MANUAL_SOURCE)
                 except (KeyError, TypeError, ValueError, AttributeError):
                     _LOGGER.warning("Ignoring an invalid stored contact")
                     continue
                 if contact.source_id != str(source_id):
                     _LOGGER.warning("Ignoring a stored contact filed under the wrong source")
                     continue
-                bucket[contact.id] = contact
+                bucket[contact.id] = contact if source_id == MANUAL_SOURCE else self.quick.synced_numbers(contact)
             if source_id == MANUAL_SOURCE:
                 self._manual = bucket
                 if len(bucket) != len(rows):
@@ -217,7 +217,7 @@ class ContactStore:
 
     def _snapshot(self) -> dict[str, Any]:
         partitions = {
-            source: [c.to_dict() for c in bucket.values()]
+            source: [c.to_dict(synced_partition=True) for c in bucket.values()]
             for source, bucket in self._partitions.items()
         }
         partitions[MANUAL_SOURCE] = (
@@ -226,6 +226,7 @@ class ContactStore:
         return {
             "partitions": partitions,
             "quick": self.quick.snapshot(),
+            **({"quick_pids": selected} if (selected := self.quick.selected_pids()) else {}),
             "owners": dict(self._owners),
             "overrides": dict(self._overrides),
             **({"destination_viewers": {k: list(v) for k, v in self._destination_viewers.items()}}
@@ -420,11 +421,13 @@ class ContactStore:
         return tuple(replace(row, quick_dial=previous.quick_dial, ringtone_id=previous.ringtone_id,
                              visible_to=previous.visible_to)
                      if (previous := current.get(row.id)) is not None else replace(row, quick_dial=False)
-                     for row in rows)
+                     for row in map(self.quick.synced_numbers, rows))
 
     def replace_partition(self, source_id: str, contacts: Iterable[Contact]) -> None:
         rows = tuple(contacts)
         self._check_source(source_id, rows)
+        for old in self._partitions.get(source_id, {}).values():
+            self.quick.remember_numbers(old)
         rows = self._with_local_choices(source_id, rows)
         fresh = {c.id: c for c in rows}
         changed = self._partitions.get(source_id) != fresh
@@ -446,10 +449,13 @@ class ContactStore:
     ) -> None:
         rows = tuple(upserts)
         self._check_source(source_id, rows)
-        rows = self._with_local_choices(source_id, rows)
         removed = set(removed_uids)
         existing = self._partitions.get(source_id, {})
         gone = [c.id for c in existing.values() if c.remote_uid in removed]
+        for identity in {*gone, *(c.id for c in rows)}:
+            if old := existing.get(identity):
+                self.quick.remember_numbers(old)
+        rows = self._with_local_choices(source_id, rows)
         fresh = [c for c in rows if existing.get(c.id) != c]
         if not gone and not fresh:
             return
@@ -632,6 +638,9 @@ class ContactStore:
             raise ValueError("Invalid contact visibility")
         bucket = self._manual if source == MANUAL_SOURCE else self._partitions[source]
         old = bucket[identity]
+        policy = old.share_override if source == MANUAL_SOURCE else self._overrides.get(identity, "inherit")
+        if (policy, old.quick_dial, old.visible_to) == (value, quick_dial, visible_to):
+            return
         self._write_visibility(bucket, old, value, quick_dial, visible_to)
         self._changed()
 
@@ -725,6 +734,9 @@ class ContactStore:
             else:
                 bucket = self._partitions.get(source, {})
             old = bucket[identity]
+            if ((quick_dial is None or quick_dial == old.quick_dial)
+                    and (ringtone_id is None or ringtone_id == old.ringtone_id)):
+                continue
             updated.append((bucket, replace(old,
                 quick_dial=old.quick_dial if quick_dial is None else quick_dial,
                 ringtone_id=old.ringtone_id if ringtone_id is None else ringtone_id)))
@@ -739,10 +751,14 @@ class ContactStore:
             raise ValueError(f"Invalid share override: {value}")
         if contact_id in self._manual:
             self._require_manual()
+            if self._manual[contact_id].share_override == value:
+                return
             self._manual[contact_id] = replace(self._manual[contact_id], share_override=value)
         elif contact_id in self._overrides or any(
             contact_id in bucket for bucket in self._partitions.values()
         ):
+            if self._overrides.get(contact_id, "inherit") == value:
+                return
             if value == "inherit":
                 self._overrides.pop(contact_id, None)
             else:
