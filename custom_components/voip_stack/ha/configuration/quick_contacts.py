@@ -102,7 +102,11 @@ def save_quick(hass, viewer, keys):
     if (schedule := getattr(getattr(runtime, "physical_phones", None), "quick_contacts_changed", None)):
         schedule(viewer)
     if runtime.phone_provisioning is not None:
-        runtime.phone_provisioning.schedule()
+        from .managed_phones import bound_handset
+
+        account = config_entry(hass).subentries.get(viewer)
+        if account and (device := bound_handset(account.data)):
+            runtime.phone_provisioning.schedule(directory_device=device)
 
 
 def assign_quick(hass, key, add, remove):

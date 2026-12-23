@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import hashlib
+from itertools import chain
 import json
 from typing import Any
 
@@ -120,18 +121,23 @@ def pinned_file_numbers(directory):
             yield number, contact.display_name()
 
 
-def shared_set_signature(book: ContactBook | None, esp_reserve: int, viewer: str = "") -> str:
-    """Stable digest of the contact set a managed ESP can see.
+def shared_set_signature(book: ContactBook | None, esp_reserve: int, viewer: str = "", *,
+                         selected=None, shared=None) -> str:
+    """Hash only the fields delivered to an ESP. Order has its own account revision."""
+    if selected is not None:
+        from .quick import card_key, recipients
 
-    It covers the shared contacts (identity, name, what is dialed, photo,
-    categories) and the ESP reserve, so a delivery is repeated only when the
-    visible set changes. It is deliberately not the book's rebuild counter: a
-    no-op sync must not count.
-    """
-    rows = [] if book is None else [
-        [c.source_id, c.id, c.display_name(), *remote_dial_target(c), list(remote_numbers(c)),
-         c.photo, sorted(c.categories), c.quick_dial]
-        for c in (*book.shared(), *book.personal(viewer))
-    ]
-    payload = json.dumps([int(esp_reserve), rows], separators=(",", ":"), ensure_ascii=False)
+        cards = {key.rsplit(".", 1)[0] if key.count(".") == 2 else key for key in selected}
+        contacts = book.listed_contacts(viewer) if book and cards else ()
+        rows = [[item["key"], item["name"], item["number"], item["sip_uri"], item["extension"],
+                 contact.photo, sorted(contact.categories)]
+                for owner, contact in contacts if card_key(owner) in cards
+                for item in recipients(owner, contact) if item["key"] in selected]
+        rows.sort()
+    else:
+        # An automatic line can reuse the public digest and add just its private rows.
+        contacts = chain(() if shared else book.shared(), book.personal(viewer)) if book else ()
+        rows = [[c.source_id, c.id, c.display_name(), *remote_dial_target(c), remote_numbers(c),
+                 c.photo, sorted(c.categories), c.quick_dial] for c in contacts]
+    payload = json.dumps([int(esp_reserve), shared, rows], separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()

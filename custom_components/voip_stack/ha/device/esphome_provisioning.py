@@ -82,6 +82,9 @@ class EspHomeProvisioner:
         self._removed_origins, self._removed_devices = set(), set()
         self._deleted_accounts = set()
         self._dirty = False
+        self._directory_devices = set()
+        self._contact_source = None
+        self._contact_digests = {}
         self._revision = 0
         self._directory_config = None
         self._directory_epoch = ""
@@ -235,16 +238,30 @@ class EspHomeProvisioner:
             self._state_unsubscribe = async_track_state_change_event(self.hass, entities, self._state_changed)
 
     @callback
-    def schedule(self):
-        self._revision += 1
-        self._dirty = True
+    def schedule(self, *, directory_device=None):
+        if directory_device:
+            self._directory_devices.add(directory_device)
+        else:
+            self._revision += 1
+            self._dirty = True
         if self._owned() and (self._task is None or self._task.done()):
             self._task = create_runtime_task(self.hass, self._run_pending())
 
     async def _run_pending(self):
-        while self._dirty and self._owned():
-            self._dirty = False
-            await self.async_sync()
+        while (self._dirty or self._directory_devices) and self._owned():
+            devices, self._directory_devices = self._directory_devices, set()
+            if self._dirty:
+                self._dirty = False
+                await self.async_sync()
+                continue
+            async with self._lock:
+                if not self._owned() or self._dirty:
+                    continue
+                rows = managed_account_subentries(self.entry)
+                selected = {device: rows[device] for device in devices if device in rows}
+                records = managed_records(self.entry, subentries=selected)
+                await self._refresh_handsets(records, self.entry.data.get(CONF_ESPHOME_ENROLLMENTS, {}),
+                                             configure=True)
 
     @callback
     def _service_changed(self, event):
@@ -714,11 +731,17 @@ class EspHomeProvisioner:
                 await async_refresh_directory(self.hass)
             # Refresh only after the canonical composition has committed. The
             # action phase above may have enrolled or renamed the first phone.
-            for phone in records.values():
-                origin = self.hass.config_entries.async_get_entry(phone.origin_entry_id)
-                native = runtime_for_entry(origin)
-                if phone.active and native is not None and not receipts.get(phone.device_id, {}).get("release_mac"):
-                    await self._deliver_directory_refresh(phone, native)
+            await self._refresh_handsets(records, receipts)
+
+    async def _refresh_handsets(self, records, receipts, *, configure=False):
+        for phone in records.values():
+            origin = self.hass.config_entries.async_get_entry(phone.origin_entry_id)
+            native = runtime_for_entry(origin)
+            if phone.active and native is not None and not receipts.get(phone.device_id, {}).get("release_mac"):
+                # The first personal layout can switch this device to the ESP LDAP view.
+                if configure and not await self._deliver(phone, native):
+                    continue
+                await self._deliver_directory_refresh(phone, native)
 
     def _active_line_actions(self, phone, host, port, receipt, line_id):
         account = ("set_account", dict(account_id=line_id, registrar=host, port=port,
@@ -828,14 +851,37 @@ class EspHomeProvisioner:
         """What the contact book shows an ESP, so book-only changes reach it."""
         from ...pbx.contacts.book import DEFAULT_ESP_RESERVE
         from ..contacts.projection import shared_set_signature
+        from ..contacts.quick import token
 
         store = getattr(self.runtime, "contacts", None)
         reserve = store.settings().esp_reserve if store is not None else DEFAULT_ESP_RESERVE
         quick = getattr(store, "quick", None)
+        book = directory.contact_book
+        source = directory, directory.contact_generation, reserve
+        if self._contact_source != source:
+            self._contact_source = source
+            self._contact_digests.clear()
 
         def signature(owner):
-            return (owner, shared_set_signature(directory.contact_book, reserve, owner),
-                    quick.revision(owner) if quick else "")
+            # Keep two digests per line, never a copy of the book. Reordering
+            # changes only the revision, including during an outstanding RPC.
+            revision = quick.revision(owner) if quick else ""
+            keys = quick.get(owner) if quick else None
+            selected = shared = membership = None
+            if keys is None:
+                if "" not in self._contact_digests:
+                    self._contact_digests[""] = (None, shared_set_signature(book, reserve))
+                shared = self._contact_digests[""][1]
+                if not owner or not book or not book.has_personal_contacts():
+                    return owner, shared, revision
+            else:
+                selected = {key for key in keys if key.startswith("c")}
+                membership = token(*sorted(selected))
+            cached = self._contact_digests.get(owner)
+            if cached is None or cached[0] != membership:
+                digest = shared_set_signature(book, reserve, owner, selected=selected, shared=shared)
+                self._contact_digests[owner] = cached = membership, digest
+            return owner, cached[1], revision
 
         return tuple(signature(viewer) for viewer in self._directory_accounts(endpoint_id))
 
@@ -926,3 +972,5 @@ class EspHomeProvisioner:
             await asyncio.gather(self._task, return_exceptions=True)
         async with self._lock:
             self._delivered.clear()
+            self._contact_digests.clear()
+            self._contact_source = None
