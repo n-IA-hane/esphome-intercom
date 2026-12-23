@@ -160,6 +160,63 @@ async def test_two_registrations_one_provider_both_call_directions(trunks, provi
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_two_lines_can_return_to_automatic_ports_on_the_same_provider(trunks, provider):
+    """Omission and explicit zero keep the global Contact and distinct UDP flows."""
+    listener = sip_endpoint_manager(trunks.hass)
+    remote = provider.transport.get_extra_info("sockname")
+    previous = sip_trunks(trunks.hass)
+    await async_stop_sip_trunk(trunks.hass)
+    assert not provider.registrar.contacts
+    for client in previous.values():
+        assert client.transport is None
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(("0.0.0.0", client.config.fixed_sip_port))
+
+    # Older saved entries omit the option. The editor stores zero when reset.
+    trunks.runtime.trunk_configs["home"].pop("trunk_local_port")
+    trunks.runtime.trunk_configs["work"]["trunk_local_port"] = 0
+    assert await async_start_sip_trunk(trunks.hass, local_ip=LOOPBACK)
+    clients = sip_trunks(trunks.hass)
+    assert sip_endpoint_manager(trunks.hass) is listener
+    assert set(clients) == {"home", "work"}
+    assert all(await asyncio.gather(*(client.wait_for_registration(timeout=2) for client in clients.values())))
+    assert len(provider.registrar.contacts) == 2
+    with pytest.raises(ValueError, match="multiple trunks"):
+        identify_inbound_trunk(clients, *remote, "UDP")
+    ports = {listener.port}
+    for index, name in enumerate(("home", "work")):
+        client = clients[name]
+        assert client.config.fixed_sip_port == 0 and client.config.port == remote[1]
+        port = client.transport.get_extra_info("sockname")[1]
+        assert port not in ports
+        ports.add(port)
+        register, source = next((msg, addr) for msg, addr in provider.wire
+            if msg.header("Call-ID") == client.call_id and msg.header("Authorization"))
+        contact = sip.parse_sip_uri(register.header("Contact"))
+        assert source[1] == sip.parse_via(register.header("Via")).port == port
+        assert contact.port == listener.port
+        assert identify_inbound_trunk(clients, *remote, "UDP", contact_line=dict(contact.params)["line"]) == name
+
+        context = Context()
+        result = await dial(trunks, context, destination="External", trunk_id=name)
+        assert trunks.calls.get_session(result["call_id"]).metadata["outbound_trunk_id"] == name
+        await trunks.hass.services.async_call("voip_stack", "hangup", {}, blocking=True, context=context)
+        outgoing = provider.invites[-1].header("Call-ID")
+        assert [(msg.method, addr[1]) for msg, addr in provider.wire if msg.header("Call-ID") == outgoing] == [
+            ("INVITE", port), ("ACK", port), ("BYE", port)]
+
+        # A provider may send to the REGISTER source rather than its Contact.
+        async with provider.call(port) as call_id:
+            assert trunks.calls.get_session(call_id).routing_origin.inbound_trunk_id == name
+            assert len(trunks.phones[index].invites) == 1
+        async with asyncio.timeout(3):
+            while trunks.calls.sessions:
+                await asyncio.sleep(.005)
+        assert client.ready and not client._outbound_dialogs
+        assert not trunks.runtime.rtp_port_pool.snapshot().used_ports
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_flow_rejects_another_contact_line_and_untrusted_source(trunks, provider):
     clients = sip_trunks(trunks.hass)
     remote = provider.transport.get_extra_info("sockname")

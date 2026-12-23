@@ -181,9 +181,17 @@ line retains its setting and releases the port. Use automatic assignment
 for TCP, TLS or a trunk bound to an incoming SIP account. Static trunks
 continue to use the shared listener.
 
-Behind NAT, verify that each provider request reaches the corresponding
-local port. A router may rewrite the public port or expire an idle mapping.
-Setting a local port does not configure your router or change RTP ports.
+Behind NAT, the REGISTER Contact still advertises the local address and
+configured port. VoIP Stack uses the address and port reported in the
+REGISTER response to detect translation and send keepalives. It does not
+rewrite Contact to the public mapping, configure your router or change RTP
+ports.
+
+Test one incoming call on each number. Check the actual UDP destination
+at Home Assistant. Calls to Accounts should arrive on 5070 and calls to
+Sales on 5072, even if the router uses different ports on the public side.
+If both arrive on 5060 without a valid `line` parameter, registration can
+still look healthy while incoming calls are rejected as ambiguous.
 
 ### Choose codecs for each trunk
 
