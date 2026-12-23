@@ -2141,7 +2141,7 @@
         "active": "Automatická tlačítka",
         "manual": "Zachovaná ručně nastavená tlačítka",
         "empty": "Prázdné",
-        "overflow": "Nedostatek místa",
+        "overflow": "Rychlé kontakty bez volného tlačítka na tomto telefonu",
         "conflicts": "Již přiřazené nebo nekompatibilní",
         "follow_notice": "Home Assistant bude spravovat všechny uvedené automatické pozice včetně prázdných. Změny rychlých kontaktů je mohou později vyplnit nebo vymazat bez dalšího potvrzení.",
         "copy_notice": "Kopie vytvoří nezávislá ručně ovládaná tlačítka. V závislosti na profilu může být nutné je později vymazat přímo na telefonu.",

@@ -2141,7 +2141,7 @@
         "active": "Automatische Tasten",
         "manual": "Beibehaltene manuelle Tasten",
         "empty": "Leer",
-        "overflow": "Kein Platz",
+        "overflow": "Kurzwahlziele ohne freie Taste auf diesem Telefon",
         "conflicts": "Bereits belegt oder nicht kompatibel",
         "follow_notice": "Home Assistant verwaltet alle aufgeführten automatischen Positionen, auch die leeren. Änderungen der Kurzwahl können diese Positionen später ohne weitere Bestätigung belegen oder leeren.",
         "copy_notice": "Durch das Kopieren entstehen unabhängige manuelle Tasten. Je nach Profil musst du sie später direkt am Telefon löschen.",

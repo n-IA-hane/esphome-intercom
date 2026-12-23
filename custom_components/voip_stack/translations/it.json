@@ -2141,7 +2141,7 @@
         "active": "Tasti automatici",
         "manual": "Tasti manuali mantenuti",
         "empty": "Vuoto",
-        "overflow": "Spazio esaurito",
+        "overflow": "Contatti rapidi che restano senza tasto su questo telefono",
         "conflicts": "Già assegnati o incompatibili",
         "follow_notice": "Home Assistant gestirà tutte le posizioni automatiche elencate, comprese quelle vuote. Le modifiche ai rapidi dell'account potranno riempirle o svuotarle senza chiedere altre conferme.",
         "copy_notice": "La copia crea tasti manuali indipendenti. Alcuni profili richiedono di cancellarli direttamente sul telefono.",
