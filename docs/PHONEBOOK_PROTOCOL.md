@@ -189,9 +189,12 @@ not shared never appears in `roster_json`, `phonebook` or the count, because any
 Home Assistant user can read sensor state.
 
 A shared address book entry with `metadata.quick_dial` set to `false` stays in
-the [searchable phonebook](DIALING_CONTACTS.md). It has no separate Dashboard
-tile or shortcut in the destination menu. A missing flag preserves the
-existing shortcut. This setting does not affect the LDAP directory.
+the [searchable phonebook](DIALING_CONTACTS.md). The automatic list excludes
+it. A missing flag preserves the existing shortcut. An account can choose
+any of its visible numbers in a personal list. Private choices and their
+order never enter the shared sensor. The managed ESP view can return
+`voipQuickDialPosition` for those choices. Ordinary LDAP searches keep
+their existing contents and ordering.
 
 The sensor keeps its existing entity ID, unique ID, count state and `roster_json`
 attribute. Its diagnostic `phonebook` attribute uses six fields per entry:

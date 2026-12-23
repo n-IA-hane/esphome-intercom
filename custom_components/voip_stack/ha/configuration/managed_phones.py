@@ -121,6 +121,12 @@ def is_managed_esp(entry, endpoint) -> bool:
 
     if endpoint.kind is EndpointKind.ESPHOME:
         return True
+    from .account_records import phone_subentry_by_endpoint_id
+
+    row = phone_subentry_by_endpoint_id(entry, endpoint.endpoint_id)
+    device_id = bound_handset(row.data) if row else None
+    if device_id and row in additional_accounts(entry, device_id).values():
+        return device_id in managed_records(entry)
     return any(
         phone.endpoint_id.casefold() == endpoint.endpoint_id.casefold()
         for phone in managed_records(entry).values()

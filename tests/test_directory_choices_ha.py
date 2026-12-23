@@ -649,6 +649,60 @@ async def test_quick_order_is_per_account_and_per_number(hass, ws, hass_ws_clien
     assert ws.store.quick.get(first.subentry_id) is None
 
 
+async def test_quick_esp_custom_budget_keeps_sip_uid_and_order(hass, ws, socket_enabled):
+    from custom_components.voip_stack.ha.configuration.quick_contacts import choices, quick_view
+    from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer
+    from .test_contact_sharing_ldap_ha import query
+
+    first, _ = add_account(ws, "kitchen", extension="403")
+    add_account(ws, "desk", extension="400")
+    viewer = first.subentry_id
+    ok(await ws.call("save", contact={"name": "Supplier", "share_override": "share",
+        "quick_dial": False, "numbers": [{"raw": "+12025550122"}, {"raw": "+12025550123"}]}))
+    await async_refresh_directory(hass, peers=[])
+    catalog = list(choices(ws.entry, viewer, include_all=True))
+    a, b = [v["key"] for v in catalog if v["name"] == "Supplier"]
+    other = next(v["key"] for v in catalog if v["id"] == "desk")
+    directory = ws.runtime.directory
+
+    async def authenticate(username, password):
+        return username if password == b"fixture-only-password" else None
+
+    def custom(owner):
+        view = quick_view(hass, owner)
+        return view["items"] if view["custom"] else None
+
+    server = LdapDirectoryServer(directory, authenticate,
+        viewer_for=lambda endpoint_id: viewer, quick_for=custom, quick_revision=ws.store.quick.revision,
+        number_uri=lambda n: f"sip:{n}@example.org", esp_reserve_for=lambda principal: 61,
+        contact_book=lambda: directory.contact_book)
+    await server.async_start("127.0.0.1", 0)
+    try:
+        attrs = ("cn", "uid", "telephoneNumber", "labeledURI", "voipQuickDialPosition")
+
+        async def read(managed=True):
+            return [r for _, r in await query(server, managed=managed, attributes=attrs) if "uid" in r]
+
+        before = await read()
+        assert before and all("voipquickdialposition" not in r and r["cn"] != ("Supplier",) for r in before)
+        tail = [v["key"] for v in catalog if v["key"] not in (a, b, other)]
+        assert tail
+        ws.store.save_quick(viewer, (b, other, a, *tail))
+        rows = await read()
+        assert [r["voipquickdialposition"] for r in rows] == [("1",), ("2",), ("3",)]
+        assert rows[1]["uid"] == ("desk",)
+        assert rows[0]["uid"] != rows[2]["uid"]
+        assert rows[0]["telephonenumber"] == ("+12025550123",)
+        assert rows[2]["labeleduri"] == ("sip:+12025550122@example.org",)
+        assert all("voipquickdialposition" not in r for r in await read(False))
+        ws.store.save_quick(viewer, ())
+        assert not await read()
+        ws.store.save_quick(viewer, None)
+        assert await read() == before
+    finally:
+        await server.async_close()
+
+
 async def test_quick_assignments_change_only_the_chosen_account(hass, ws, monkeypatch):
     first, _ = add_account(ws, "sales", extension="403")
     second, _ = add_account(ws, "desk", extension="400")

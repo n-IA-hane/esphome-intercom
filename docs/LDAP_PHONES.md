@@ -197,6 +197,13 @@ when a separate quick list is needed. It has up to 64 slots, including
 static contacts and internal entries. Account-specific contacts appear
 only for the bound account.
 
+For an automatic account the server keeps its existing capacity rules and
+sends no position. A personal list sends one entry per selected number in
+the account's order, up to the available capacity. Updated firmware requests
+`voipQuickDialPosition` for that list. Each outside number gets a separate
+directory ID. An internal phone retains its exact SIP username in `uid`.
+Older firmware can still sort the names locally.
+
 Updated ESP displays can open **Phonebook** to query the ordinary
 `ou=accounts` directory with the selected line's credentials. The display
 borrows the existing receive buffer for one page of up to 32 entries.

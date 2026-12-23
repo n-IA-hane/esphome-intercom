@@ -95,7 +95,7 @@ class PhoneListView : public Component {
   void request_refresh() { if (!this->is_failed()) this->enable_loop_soon_any_context(); }
 #ifdef USE_LDAP_DIRECTORY_BROWSE
   void set_directory(ldap_directory::LdapDirectory *directory) { this->directory_ = directory; }
-  void request_directory_refresh() { this->reset_scroll_ = true; this->request_refresh(); }
+  void request_directory_refresh();
   bool select_directory(std::string_view id, uint8_t action, std::string_view scope);
 #else
   // The same display profile can use an external LDAP server. Navigation

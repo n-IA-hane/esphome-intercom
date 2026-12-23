@@ -131,6 +131,13 @@ int main(){
  assert(row.detail=="+3900123456"&&row.trailing.empty()&&!row.blink&&row.action==0);
  row=output(BlfState::IDLE,PresenceState::OPEN);assert(row.detail=="+3900123456");
  row=output(BlfState::RINGING,PresenceState::OPEN);assert(row.detail=="Ringing: pickup");
+ phone.contact.origin=ContactOrigin::LDAP;
+ row=output(BlfState::RINGING,PresenceState::OPEN);
+ assert(row.detail=="+3900123456"&&row.action==0&&!row.blink&&row.trailing.empty());
+ phone.contact.number.clear();
+ row=output(BlfState::UNKNOWN,PresenceState::UNKNOWN,false);
+ assert(row.detail.empty()&&row.trailing.empty());
+ phone.contact.origin=ContactOrigin::MANUAL;
  for (auto kind : {ContactKind::GROUP,ContactKind::AUTOMATION}) {
   phone.contact.kind=kind;phone.contact.number="700";
   row=output(BlfState::UNKNOWN,PresenceState::UNKNOWN,false);assert(row.detail.empty());

@@ -31,11 +31,16 @@ defaults:
   _contacts_browse_glyphs:
     - "\U000F0141"
     - "\U000F0142"
+  _contacts_order_quick: |-
+    #ifdef USE_LDAP_DIRECTORY_QUICK_DIAL
+    if (contact->quick_dial_position) return int(contact->quick_dial_position) - 1;
+    #endif
   _contacts_order_presence: |-
     const auto state = id(phone).get_contact_blf(contact->stable_id(), id(phone).get_contact_account_view(*contact));
     if (state.presence == PresenceState::CLOSED &&
-        (!state.available || state.state == BlfState::IDLE || state.state == BlfState::UNKNOWN)) return 4;
+        (!state.available || state.state == BlfState::IDLE || state.state == BlfState::UNKNOWN)) return base + 4;
   _contacts_blf_render: |-
+    if (contact->origin == ContactOrigin::LDAP && contact->kind == ContactKind::CONTACT && !contact->auto_blf) return;
     const auto state = id(phone).get_contact_blf(contact->stable_id(), id(phone).get_contact_account_view(*contact));
     if (!state.available && !contact->auto_blf &&
         (contact->kind == ContactKind::GROUP || contact->kind == ContactKind::AUTOMATION ||
@@ -99,12 +104,15 @@ phone_list_view:
     row_group: !lambda |-
       using namespace esphome::voip_stack;
       const auto *contact = id(phone).get_contact(index);
-      if (contact == nullptr) return 3;
-      if (contact->kind == ContactKind::BROWSER) return 0;
-      if (contact->kind == ContactKind::GROUP || contact->kind == ContactKind::AUTOMATION) return 2;
-      if (contact->kind != ContactKind::ESP && contact->kind != ContactKind::SIP_ACCOUNT) return 3;
+      // Reuse the existing ordering byte for each saved quick dial position.
+      constexpr int base = Phonebook::MAX_CONTACTS;
+      if (contact == nullptr) return base + 3;
+      ${ _contacts_order_quick }
+      if (contact->kind == ContactKind::BROWSER) return base;
+      if (contact->kind == ContactKind::GROUP || contact->kind == ContactKind::AUTOMATION) return base + 2;
+      if (contact->kind != ContactKind::ESP && contact->kind != ContactKind::SIP_ACCOUNT) return base + 3;
       ${ _contacts_order_presence if 'blf' in firmware_features else '' }
-      return 1;
+      return base + 1;
     render_row: !lambda |
       using namespace esphome::voip_stack;
       const auto *contact = id(phone).get_contact(index);

@@ -728,7 +728,7 @@ class EspHomeProvisioner:
             return [account, ("register_account", {"account_id": line_id})]
         actions = [("set_ha_display_name", {"name": phone.display_name.encode()[:64].decode('utf-8', 'ignore')}),
                    account, (REGISTER_HA_ACCOUNT, {})]
-        directory_data = self._directory_data(host)
+        directory_data = self._directory_data(host, phone.endpoint_id)
         if directory_data is not None:
             actions.append(("configure_directory", directory_data))
         # reset_account leaves direct dialing selected. The phone can select
@@ -795,7 +795,17 @@ class EspHomeProvisioner:
                     CONF_ESPHOME_ENROLLMENTS: {**receipts, phone.device_id: confirmed}})
         return True
 
-    def _directory_data(self, host):
+    def _directory_accounts(self, endpoint_id):
+        from ..configuration.destination_visibility import viewer_id
+        from ..configuration.managed_phones import additional_accounts, bound_handset
+
+        viewer = viewer_id(self.entry, endpoint_id)
+        account = self.entry.subentries.get(viewer) if viewer else None
+        device = bound_handset(account.data) if account else None
+        extra = additional_accounts(self.entry, device) if device else {}
+        return (viewer, *(row.subentry_id for row in extra.values()))
+
+    def _directory_data(self, host, endpoint_id):
         config = self._directory_config
         if config is None:
             return None
@@ -807,7 +817,9 @@ class EspHomeProvisioner:
         managed = self.runtime.directory is not None and any(
             row.visible_to or row.metadata.get("quick_dial") is False
             for row in self.runtime.directory.snapshot())
-        scope = "espbooks" if personal or managed else "accounts"
+        quick = getattr(getattr(self.runtime, "contacts", None), "quick", None)
+        ordered = quick and any(quick.get(owner) is not None for owner in self._directory_accounts(endpoint_id))
+        scope = "espbooks" if personal or managed or ordered else "accounts"
         return dict(server=host, port=config["ldap_port"], base_dn=config["base_dn"],
             bind_dn=f"uid={{username}},ou={scope},{config['base_dn']}",
             account_id=MANAGED_ACCOUNT_ID, tls=config["tls"], enabled=config["enabled"])
@@ -819,9 +831,13 @@ class EspHomeProvisioner:
 
         store = getattr(self.runtime, "contacts", None)
         reserve = store.settings().esp_reserve if store is not None else DEFAULT_ESP_RESERVE
-        from ..configuration.destination_visibility import viewer_id
+        quick = getattr(store, "quick", None)
 
-        return shared_set_signature(directory.contact_book, reserve, viewer_id(self.entry, endpoint_id))
+        def signature(owner):
+            return (owner, shared_set_signature(directory.contact_book, reserve, owner),
+                    quick.revision(owner) if quick else "")
+
+        return tuple(signature(viewer) for viewer in self._directory_accounts(endpoint_id))
 
     async def _deliver_directory_refresh(self, phone, native):
         revision, session = self._revision, ProvisioningActions.capture(native)
@@ -837,7 +853,7 @@ class EspHomeProvisioner:
         host = cfg.get("advertise_host") or await network.async_get_source_ip(self.hass, target_ip=phone.api_host)
         if not self._current(phone, session, revision):
             return
-        data = self._directory_data(host)
+        data = self._directory_data(host, phone.endpoint_id)
         if data is None or delivered.get("configure_directory") != hashlib.sha256(json.dumps(data, sort_keys=True).encode()).digest():
             return
         directory = self.runtime.directory
