@@ -2141,7 +2141,7 @@
         "active": "Teclas automáticas",
         "manual": "Teclas manuais mantidas",
         "empty": "Vazia",
-        "overflow": "Sem espaço",
+        "overflow": "Contatos rápidos sem tecla disponível neste telefone",
         "conflicts": "Já atribuídos ou incompatíveis",
         "follow_notice": "O Home Assistant gerenciará todas as posições automáticas indicadas, inclusive as vazias. Alterações nos contatos rápidos poderão preencher ou limpar essas posições sem pedir nova confirmação.",
         "copy_notice": "A cópia cria teclas manuais independentes. Dependendo do perfil, talvez seja necessário apagá-las diretamente no telefone.",

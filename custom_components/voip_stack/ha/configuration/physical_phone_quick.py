@@ -60,7 +60,7 @@ class KeyLayout:
 
     keys: list[dict] = field(default_factory=list)
     resolved: list[dict] = field(default_factory=list)
-    overflow: int = 0
+    overflow: list[dict] = field(default_factory=list)
     conflicts: int = 0
 
 
@@ -97,7 +97,7 @@ def project_keys(runtime, phone, profile, selection, items, *, sip_lines=()):
     cursor = 0
     for index, item in enumerate(items):
         if cursor == len(slots):
-            result.overflow = len(items) - index
+            result.overflow = items[index:]
             break
         try:
             target, internal = _destination(runtime, item)

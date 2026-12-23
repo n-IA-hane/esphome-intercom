@@ -2141,7 +2141,7 @@
         "active": "Automatic keys",
         "manual": "Manual keys kept",
         "empty": "Empty",
-        "overflow": "No space",
+        "overflow": "Quick contacts that do not fit on this phone",
         "conflicts": "Already assigned or incompatible",
         "follow_notice": "Home Assistant will manage all the listed automatic positions, including empty ones. Changes to this account can fill or clear those positions later without another prompt.",
         "copy_notice": "This creates independent manual keys. Depending on the profile, clearing them later may require editing the phone itself.",

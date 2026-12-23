@@ -755,9 +755,18 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         if manual:
             kept = ", ".join(str(labels[key["slot"]]) for key in manual)
             rows.append(f"- {self._quick_label('manual')} · {kept}")
-        for name, count in (("overflow", layout.overflow), ("conflicts", layout.conflicts)):
-            if count:
-                rows.append(f"- {self._quick_label(name)} · {count}")
+        if layout.conflicts:
+            rows.append(f"- {self._quick_label('conflicts')} · {layout.conflicts}")
+        if layout.overflow:
+            rows.append(f"\n**{self._quick_label('overflow')} · {len(layout.overflow)}**")
+            # Bound the form even if an entire address book was marked for quick dial.
+            for item in layout.overflow[:24]:
+                detail = item.get("number") or item.get("extension") or ""
+                caption = " · ".join(filter(None, (item.get("name") or item["id"], detail)))
+                caption = " ".join(caption.split()).replace(chr(96), "'")
+                rows.append(f"- `{caption}`")
+            if len(layout.overflow) > 24:
+                rows.append(f"- +{len(layout.overflow) - 24}")
         return "\n".join(rows)
 
     def _quick_schema(self, schema):

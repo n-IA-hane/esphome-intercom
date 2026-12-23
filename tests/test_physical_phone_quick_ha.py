@@ -247,3 +247,26 @@ async def test_only_the_last_same_turn_layout_is_rendered_and_visibility_revokes
     await lab.hass.async_block_till_done()
     assert b"+12025550123" not in manager.files[identity].files[path]
     assert b"1=clear" in manager.files[identity].files[path]
+
+
+async def test_overflow_preview_names_the_exact_number_without_changing_keys(quick_desk):
+    state = quick_desk
+    original = state.record.data
+    save_quick(state.lab.hass, state.second, (state.internal, *state.numbers))
+    preview = await review(state)
+    text = preview["description_placeholders"]["layout"]
+    assert "Friend" in text and "+12025550123" in text
+    assert "+12025550124" not in text and "Hidden" not in text
+    assert state.record.data == original
+
+
+def test_large_quick_preview_limits_only_the_displayed_examples():
+    from types import SimpleNamespace
+    from custom_components.voip_stack.ha.configuration.physical_phone_flow import PhysicalPhoneSubentryFlowHandler
+    from custom_components.voip_stack.ha.configuration.physical_phone_quick import KeyLayout
+
+    flow = SimpleNamespace(_profile={"capabilities": {"key_slots": []}}, _quick_label=lambda key: key)
+    layout = KeyLayout(overflow=[{"name": f"Contact {n}", "number": str(n)} for n in range(903)])
+    text = PhysicalPhoneSubentryFlowHandler._layout_text(flow, {"slots": []}, layout, [])
+    assert "overflow · 903" in text and "Contact 23 · 23" in text and "Contact 24" not in text
+    assert text.endswith("+879")

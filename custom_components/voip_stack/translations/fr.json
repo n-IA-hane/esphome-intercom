@@ -2141,7 +2141,7 @@
         "active": "Touches automatiques",
         "manual": "Touches manuelles conservées",
         "empty": "Vide",
-        "overflow": "Plus de place",
+        "overflow": "Contacts rapides sans touche disponible sur ce téléphone",
         "conflicts": "Déjà attribués ou incompatibles",
         "follow_notice": "Home Assistant gérera toutes les positions automatiques indiquées, y compris les positions vides. Les changements apportés aux contacts rapides pourront les remplir ou les vider sans autre confirmation.",
         "copy_notice": "La copie crée des touches manuelles indépendantes. Selon le profil, il faudra peut-être les effacer directement sur le téléphone.",

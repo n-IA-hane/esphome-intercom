@@ -210,7 +210,10 @@ leaves those buttons in place.
 
 An extension gets a busy lamp (BLF) where supported. Outside numbers get
 speed dial. Queue login, pause and parking remain manual. The preview
-shows how many entries will not fit. If keys 1 and 2 already control the line
+shows the names and numbers that will not fit. For long lists it shows
+the first 24 missing entries and the remaining count. Move a number up
+in the account's **Quick contacts** to give it priority. The full phonebook
+remains searchable. If keys 1 and 2 already control the line
 and queue login, the first available compatible position might be key 3.
 
 **Personalize these keys** converts the current buttons to editable keys.
