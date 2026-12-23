@@ -511,7 +511,7 @@
               "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
               "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
               "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos.",
-              "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para receber o áudio em anexo e a transcrição disponível."
+              "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para as gravações e transcrições disponíveis. Em Contatos > Detalhes do contato, digite o novo e-mail, selecione Enviar para e salve."
             }
           }
         }
@@ -669,7 +669,7 @@
             "name": "Nome mostrado para esta conta no Home Assistant e na agenda.",
             "extension": "Número interno desta conta. Deixe em branco se as chamadas usarão o usuário SIP.",
             "username": "Use este usuário nos telefones e clientes SIP. Deixe em branco para gerar um usuário a partir do nome da conta.",
-            "password": "Senha usada pelos telefones e clientes SIP. Ao editar, deixe em branco para manter a senha atual.",
+            "password": "Use o ícone de olho para ver a senha ao configurar outro dispositivo. Se mudar a senha, atualize-a em todos os dispositivos que usam esta conta SIP. Ao editar a conta, deixar o campo em branco mantém a senha atual.",
             "companion_receivers": "**Nenhum telefone para selecionar?** No Companion Phone, abra **Configurações > Aplicativo Companion > seu servidor > Segurança > Incoming calls**. Ative a opção e permita as notificações e o uso do microfone. Feche e reabra este formulário para atualizar a lista.\n\nToque nestes dispositivos com o aplicativo Companion para chamadas de áudio. Cada telefone atende manualmente e pode compartilhar esta conta com outros clientes.\n\nO aplicativo oficial do Home Assistant ainda não oferece chamadas nativas. Criamos o [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) para Android a partir do aplicativo oficial e adicionamos chamadas do VoIP Stack. O telefone pode tocar mesmo com a tela bloqueada, como no WhatsApp. Você também pode atender pelo viva-voz Bluetooth do carro.\n\nO APK é assinado, mas o Android pode pedir permissão para instalá-lo fora do Google Play. Os dois aplicativos podem coexistir. Se o Companion Phone atender às suas necessidades, usar apenas um aplicativo economiza recursos.",
             "physical_bindings": "Adicione um telefone ESPHome a esta conta. Para manter os dois ramais, selecione o mesmo telefone na outra conta se houver uma linha livre. Para transferi-lo, remova-o primeiro da conta anterior. O ESPHome escolhe o transporte automaticamente.",
             "person": "Atribua a conta a uma pessoa do Home Assistant, mesmo sem foto. A foto local pode aparecer na agenda se estiver disponível. Selecione os dispositivos Companion separadamente."
@@ -746,7 +746,7 @@
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
                 "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos.",
-                "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para receber o áudio em anexo e a transcrição disponível."
+                "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para as gravações e transcrições disponíveis. Em Contatos > Detalhes do contato, digite o novo e-mail, selecione Enviar para e salve."
               }
             }
           }
@@ -766,7 +766,7 @@
             "name": "Nome mostrado para esta conta no Home Assistant e na agenda.",
             "extension": "Número interno desta conta. Deixe em branco se as chamadas usarão o usuário SIP.",
             "username": "Use este usuário nos telefones e clientes SIP. Deixe em branco para gerar um usuário a partir do nome da conta.",
-            "password": "Senha usada pelos telefones e clientes SIP. Ao editar, deixe em branco para manter a senha atual.",
+            "password": "Use o ícone de olho para ver a senha ao configurar outro dispositivo. Se mudar a senha, atualize-a em todos os dispositivos que usam esta conta SIP. Ao editar a conta, deixar o campo em branco mantém a senha atual.",
             "companion_receivers": "**Nenhum telefone para selecionar?** No Companion Phone, abra **Configurações > Aplicativo Companion > seu servidor > Segurança > Incoming calls**. Ative a opção e permita as notificações e o uso do microfone. Feche e reabra este formulário para atualizar a lista.\n\nToque nestes dispositivos com o aplicativo Companion para chamadas de áudio. Cada telefone atende manualmente e pode compartilhar esta conta com outros clientes.\n\nO aplicativo oficial do Home Assistant ainda não oferece chamadas nativas. Criamos o [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) para Android a partir do aplicativo oficial e adicionamos chamadas do VoIP Stack. O telefone pode tocar mesmo com a tela bloqueada, como no WhatsApp. Você também pode atender pelo viva-voz Bluetooth do carro.\n\nO APK é assinado, mas o Android pode pedir permissão para instalá-lo fora do Google Play. Os dois aplicativos podem coexistir. Se o Companion Phone atender às suas necessidades, usar apenas um aplicativo economiza recursos.",
             "physical_bindings": "Adicione um telefone ESPHome a esta conta. Para manter os dois ramais, selecione o mesmo telefone na outra conta se houver uma linha livre. Para transferi-lo, remova-o primeiro da conta anterior. O ESPHome escolhe o transporte automaticamente.",
             "person": "Atribua a conta a uma pessoa do Home Assistant, mesmo sem foto. A foto local pode aparecer na agenda se estiver disponível. Selecione os dispositivos Companion separadamente."
@@ -843,7 +843,7 @@
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
                 "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos.",
-                "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para receber o áudio em anexo e a transcrição disponível."
+                "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para as gravações e transcrições disponíveis. Em Contatos > Detalhes do contato, digite o novo e-mail, selecione Enviar para e salve."
               }
             }
           }
@@ -1555,7 +1555,7 @@
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
                 "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos.",
-                "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para receber o áudio em anexo e a transcrição disponível."
+                "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para as gravações e transcrições disponíveis. Em Contatos > Detalhes do contato, digite o novo e-mail, selecione Enviar para e salve."
               }
             }
           }

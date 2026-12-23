@@ -511,7 +511,7 @@
               "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
               "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
               "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty.",
-              "voicemail_email_recipient": "Vyberte příjemce SMTP v Home Assistant. Obdrží zvuk v příloze a dostupný přepis."
+              "voicemail_email_recipient": "Pro nahrávky a případné přepisy vyberte stávajícího příjemce SMTP v Home Assistant. V části Kontakty > Podrobnosti kontaktu zadejte nový e-mail, zvolte Odesílat na adresu a změny uložte."
             }
           }
         }
@@ -669,7 +669,7 @@
             "name": "Název tohoto účtu zobrazovaný v Home Assistantu a telefonním seznamu.",
             "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
-            "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
+            "password": "Ikonou oka zobrazíte heslo pro nastavení dalšího zařízení. Pokud heslo změníte, aktualizujte ho na všech zařízeních, která používají tento SIP účet. Když při úpravě necháte pole prázdné, původní heslo zůstane v platnosti.",
             "companion_receivers": "**Nevidíte žádný telefon?** V aplikaci Companion Phone otevřete **Nastavení > Aplikace Companion > váš server > Zabezpečení > Incoming calls**. Zapněte tuto volbu a povolte oznámení a přístup k mikrofonu. Zavřete a znovu otevřete tento formulář.\n\nNa těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.\n\nOficiální aplikace Home Assistant zatím nepodporuje nativní hovory. Pro Android jsme z ní vytvořili [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) s podporou hovorů VoIP Stack. Telefon může zvonit i při zamčené obrazovce, podobně jako u WhatsAppu. Hovor můžete přijmout také přes Bluetooth handsfree v autě.\n\nAPK je podepsaný, ale Android může vyžadovat povolení k instalaci mimo Google Play. Obě aplikace můžete mít současně. Pokud vám Companion Phone stačí, používáním jediné aplikace ušetříte prostředky.",
             "physical_bindings": "K tomuto účtu můžete přidat jeden telefon ESPHome. Chcete-li zachovat obě linky, vyberte stejný telefon i u druhého účtu, pokud má volnou linku. Pro přesun jej nejdříve odeberte z původního účtu. ESPHome vybere přenos automaticky.",
             "person": "Účet můžete přiřadit osobě v Home Assistant i bez fotografie. Pokud má místní fotografii, může se zobrazit v telefonním seznamu. Zařízení Companion se vybírají zvlášť."
@@ -746,7 +746,7 @@
                 "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
                 "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty.",
-                "voicemail_email_recipient": "Vyberte příjemce SMTP v Home Assistant. Obdrží zvuk v příloze a dostupný přepis."
+                "voicemail_email_recipient": "Pro nahrávky a případné přepisy vyberte stávajícího příjemce SMTP v Home Assistant. V části Kontakty > Podrobnosti kontaktu zadejte nový e-mail, zvolte Odesílat na adresu a změny uložte."
               }
             }
           }
@@ -766,7 +766,7 @@
             "name": "Název tohoto účtu zobrazovaný v Home Assistantu a telefonním seznamu.",
             "extension": "Interní číslo tohoto účtu. Nechte prázdné, pokud se má volat pomocí uživatelského jména SIP.",
             "username": "Toto jméno použijte na telefonech a v klientech SIP. Prázdné pole vytvoří jméno podle názvu účtu.",
-            "password": "Heslo pro telefony a klienty SIP. Při úpravě nechte prázdné, chcete-li zachovat dosavadní heslo.",
+            "password": "Ikonou oka zobrazíte heslo pro nastavení dalšího zařízení. Pokud heslo změníte, aktualizujte ho na všech zařízeních, která používají tento SIP účet. Když při úpravě necháte pole prázdné, původní heslo zůstane v platnosti.",
             "companion_receivers": "**Nevidíte žádný telefon?** V aplikaci Companion Phone otevřete **Nastavení > Aplikace Companion > váš server > Zabezpečení > Incoming calls**. Zapněte tuto volbu a povolte oznámení a přístup k mikrofonu. Zavřete a znovu otevřete tento formulář.\n\nNa těchto zařízeních s aplikací Companion budou vyzvánět hlasové hovory. Každý telefon přijímá hovory ručně a může sdílet účet s dalšími klienty.\n\nOficiální aplikace Home Assistant zatím nepodporuje nativní hovory. Pro Android jsme z ní vytvořili [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) s podporou hovorů VoIP Stack. Telefon může zvonit i při zamčené obrazovce, podobně jako u WhatsAppu. Hovor můžete přijmout také přes Bluetooth handsfree v autě.\n\nAPK je podepsaný, ale Android může vyžadovat povolení k instalaci mimo Google Play. Obě aplikace můžete mít současně. Pokud vám Companion Phone stačí, používáním jediné aplikace ušetříte prostředky.",
             "physical_bindings": "K tomuto účtu můžete přidat jeden telefon ESPHome. Chcete-li zachovat obě linky, vyberte stejný telefon i u druhého účtu, pokud má volnou linku. Pro přesun jej nejdříve odeberte z původního účtu. ESPHome vybere přenos automaticky.",
             "person": "Účet můžete přiřadit osobě v Home Assistant i bez fotografie. Pokud má místní fotografii, může se zobrazit v telefonním seznamu. Zařízení Companion se vybírají zvlášť."
@@ -843,7 +843,7 @@
                 "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
                 "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty.",
-                "voicemail_email_recipient": "Vyberte příjemce SMTP v Home Assistant. Obdrží zvuk v příloze a dostupný přepis."
+                "voicemail_email_recipient": "Pro nahrávky a případné přepisy vyberte stávajícího příjemce SMTP v Home Assistant. V části Kontakty > Podrobnosti kontaktu zadejte nový e-mail, zvolte Odesílat na adresu a změny uložte."
               }
             }
           }
@@ -1555,7 +1555,7 @@
                 "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
                 "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty.",
-                "voicemail_email_recipient": "Vyberte příjemce SMTP v Home Assistant. Obdrží zvuk v příloze a dostupný přepis."
+                "voicemail_email_recipient": "Pro nahrávky a případné přepisy vyberte stávajícího příjemce SMTP v Home Assistant. V části Kontakty > Podrobnosti kontaktu zadejte nový e-mail, zvolte Odesílat na adresu a změny uložte."
               }
             }
           }

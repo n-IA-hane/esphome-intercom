@@ -320,3 +320,26 @@ async def test_csv_merge_never_redirects_a_linked_mailbox(ws, offline_smtp):
     assert ws.store.contact_for_account(**link).email == OTHER
     assert settings(await options(ws), link)["recipient"] == ADDRESS
     assert [r.unique_id for r in sender.subentries.values()] == [ADDRESS]
+
+
+async def test_account_selector_shows_the_delivery_address_even_for_a_named_recipient(ws, mailbox_lab, offline_smtp):
+    from homeassistant.helpers import entity_registry as er
+
+    from custom_components.voip_stack.ha.configuration.account_records import phone_subentry_by_endpoint_id
+    from .test_voicemail_account_flow_ha import account_form, settings as account_settings
+
+    sender = await _sender(ws.hass)
+    row = phone_subentry_by_endpoint_id(ws.entry, "kitchen")
+    link = {"entry_id": ws.entry.entry_id, "subentry_id": row.subentry_id}
+    contact = await linked(ws, link)
+    await enable(ws, contact, link, sender)
+    target = mailbox_settings(ws.hass, "kitchen")["email_recipient"]
+    registry = er.async_get(ws.hass)
+    entity = registry.async_get_entity_id("notify", "smtp", f"{sender.entry_id}_{ADDRESS}")
+    registry.async_update_entity(entity, name="Team inbox")
+    form = await account_form(ws.hass)
+    field = next(v for k, v in account_settings(form).schema.schema.items() if k.schema == "voicemail_email_recipient")
+    label = next(option["label"] for option in field.config["options"] if option["value"] == target)
+    assert "Team inbox" in label and label.count(ADDRESS) == 1
+    assert settings(await options(ws), link)["recipient"] == ADDRESS
+    ws.hass.config_entries.subentries.async_abort(form["flow_id"])

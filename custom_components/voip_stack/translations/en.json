@@ -511,7 +511,7 @@
               "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
               "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
               "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts.",
-              "voicemail_email_recipient": "Choose an SMTP recipient in Home Assistant. Attach the audio and include the transcript when available."
+              "voicemail_email_recipient": "Choose an existing Home Assistant SMTP recipient for recordings and available transcripts. For a new address, open Contacts > Contact details, enter the email, select Send to and save."
             }
           }
         }
@@ -669,7 +669,7 @@
             "name": "Name shown for this account in Home Assistant and the directory.",
             "extension": "Internal number for this account. Leave empty if callers will use its SIP username.",
             "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
-            "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
+            "password": "To set up another device, use the eye icon to view the password. If you change it, update it on all devices using this SIP account. Clearing the field while editing keeps the current password.",
             "companion_receivers": "**No phone to select?** In Companion Phone, open **Settings > Companion app > your server > Security > Incoming calls**. Turn it on and allow notifications and microphone access. Close this form and open it again to refresh the list.\n\nRing these Companion app devices for audio calls. Each phone answers manually and can share this account with other clients.\n\nThe official Home Assistant app doesn't support native calls yet. Our signed Android APK, [Companion Phone](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk), builds on the official app and adds VoIP Stack calls. Your phone can ring even when locked, just like a WhatsApp call. You can answer through your car's Bluetooth speakerphone.\n\nAndroid may ask permission to install the APK from outside Google Play. Both apps can coexist. If Companion Phone covers your needs, running only one app saves resources.",
             "physical_bindings": "Add one ESPHome phone here. To keep both extensions, select the same phone on another account while it has a free line. To move it instead, remove it from the old account first. ESPHome selects the transport automatically.",
             "person": "Assign this account to a Home Assistant person, even without a photo. Their local picture can appear in the directory if available. Choose Companion devices separately."
@@ -746,7 +746,7 @@
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
                 "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts.",
-                "voicemail_email_recipient": "Choose an SMTP recipient in Home Assistant. Attach the audio and include the transcript when available."
+                "voicemail_email_recipient": "Choose an existing Home Assistant SMTP recipient for recordings and available transcripts. For a new address, open Contacts > Contact details, enter the email, select Send to and save."
               }
             }
           }
@@ -766,7 +766,7 @@
             "name": "Name shown for this account in Home Assistant and the directory.",
             "extension": "Internal number for this account. Leave empty if callers will use its SIP username.",
             "username": "Use this username on phones and SIP clients. Leave empty to generate one from the account name.",
-            "password": "Password used by phones and SIP clients. When editing, leave blank to keep the current password.",
+            "password": "To set up another device, use the eye icon to view the password. If you change it, update it on all devices using this SIP account. Clearing the field while editing keeps the current password.",
             "companion_receivers": "**No phone to select?** In Companion Phone, open **Settings > Companion app > your server > Security > Incoming calls**. Turn it on and allow notifications and microphone access. Close this form and open it again to refresh the list.\n\nRing these Companion app devices for audio calls. Each phone answers manually and can share this account with other clients.\n\nThe official Home Assistant app doesn't support native calls yet. Our signed Android APK, [Companion Phone](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk), builds on the official app and adds VoIP Stack calls. Your phone can ring even when locked, just like a WhatsApp call. You can answer through your car's Bluetooth speakerphone.\n\nAndroid may ask permission to install the APK from outside Google Play. Both apps can coexist. If Companion Phone covers your needs, running only one app saves resources.",
             "physical_bindings": "Add one ESPHome phone here. To keep both extensions, select the same phone on another account while it has a free line. To move it instead, remove it from the old account first. ESPHome selects the transport automatically.",
             "person": "Assign this account to a Home Assistant person, even without a photo. Their local picture can appear in the directory if available. Choose Companion devices separately."
@@ -843,7 +843,7 @@
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
                 "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts.",
-                "voicemail_email_recipient": "Choose an SMTP recipient in Home Assistant. Attach the audio and include the transcript when available."
+                "voicemail_email_recipient": "Choose an existing Home Assistant SMTP recipient for recordings and available transcripts. For a new address, open Contacts > Contact details, enter the email, select Send to and save."
               }
             }
           }
@@ -1555,7 +1555,7 @@
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
                 "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts.",
-                "voicemail_email_recipient": "Choose an SMTP recipient in Home Assistant. Attach the audio and include the transcript when available."
+                "voicemail_email_recipient": "Choose an existing Home Assistant SMTP recipient for recordings and available transcripts. For a new address, open Contacts > Contact details, enter the email, select Send to and save."
               }
             }
           }

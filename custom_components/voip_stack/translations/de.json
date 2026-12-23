@@ -511,7 +511,7 @@
               "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
               "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
               "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten.",
-              "voicemail_email_recipient": "Wähle einen SMTP-Empfänger in Home Assistant für Audioanhänge und verfügbare Transkripte."
+              "voicemail_email_recipient": "Wähle für Aufnahmen und verfügbare Transkripte einen SMTP-Empfänger in Home Assistant. Gib unter Kontakte > Kontaktdaten die neue E-Mail-Adresse ein, wähle den Versand an diese Adresse und speichere."
             }
           }
         }
@@ -669,7 +669,7 @@
             "name": "Name dieses Kontos in Home Assistant und im Telefonbuch.",
             "extension": "Interne Rufnummer dieses Kontos. Leer lassen, wenn Anrufer den SIP-Benutzernamen verwenden sollen.",
             "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
-            "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
+            "password": "Über das Augensymbol siehst du das Passwort zum Einrichten eines weiteren Geräts. Wenn du es änderst, aktualisiere es auf allen Geräten mit diesem SIP-Konto. Bleibt das Feld beim Bearbeiten leer, gilt das bisherige Passwort weiter.",
             "companion_receivers": "**Keine Telefonauswahl?** Öffne in Companion Phone **Einstellungen > Companion-App > dein Server > Sicherheit > Incoming calls**. Aktiviere die Option und erlaube Benachrichtigungen und Mikrofonzugriff. Schließe das Formular und öffne es erneut.\n\nDiese Geräte mit der Companion-App klingeln bei Audioanrufen. Anrufe werden manuell angenommen. Jedes Telefon kann das Konto mit anderen Clients teilen.\n\nDie offizielle Home Assistant App unterstützt noch keine nativen Anrufe. Unsere Android-Version [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) basiert auf der offiziellen App und ergänzt Anrufe über VoIP Stack. Dein Telefon kann wie bei WhatsApp auch bei gesperrtem Bildschirm klingeln. Du kannst auch über die Bluetooth-Freisprechanlage im Auto abheben.\n\nDie APK ist signiert. Android kann dich bitten, die Installation außerhalb von Google Play zu erlauben. Beide Apps können parallel installiert sein. Wenn dir Companion Phone genügt, sparst du mit einer einzigen App Ressourcen.",
             "physical_bindings": "Hier kannst du ein ESPHome-Telefon hinzufügen. Wenn es noch eine freie Leitung hat, wähle es auch beim zweiten Konto aus, um beide Nebenstellen zu behalten. Zum Verschieben entferne es zuerst aus dem alten Konto. ESPHome wählt das Transportprotokoll automatisch.",
             "person": "Ordnen Sie das Konto einer Person in Home Assistant zu, auch ohne Foto. Ein vorhandenes lokales Foto kann im Telefonbuch erscheinen. Companion-Geräte wählen Sie separat aus."
@@ -746,7 +746,7 @@
                 "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
                 "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten.",
-                "voicemail_email_recipient": "Wähle einen SMTP-Empfänger in Home Assistant für Audioanhänge und verfügbare Transkripte."
+                "voicemail_email_recipient": "Wähle für Aufnahmen und verfügbare Transkripte einen SMTP-Empfänger in Home Assistant. Gib unter Kontakte > Kontaktdaten die neue E-Mail-Adresse ein, wähle den Versand an diese Adresse und speichere."
               }
             }
           }
@@ -766,7 +766,7 @@
             "name": "Name dieses Kontos in Home Assistant und im Telefonbuch.",
             "extension": "Interne Rufnummer dieses Kontos. Leer lassen, wenn Anrufer den SIP-Benutzernamen verwenden sollen.",
             "username": "Diesen Benutzernamen auf Telefonen und SIP-Clients verwenden. Leer lassen, um ihn aus dem Kontonamen zu erzeugen.",
-            "password": "Passwort für Telefone und SIP-Clients. Beim Bearbeiten leer lassen, um das bisherige Passwort beizubehalten.",
+            "password": "Über das Augensymbol siehst du das Passwort zum Einrichten eines weiteren Geräts. Wenn du es änderst, aktualisiere es auf allen Geräten mit diesem SIP-Konto. Bleibt das Feld beim Bearbeiten leer, gilt das bisherige Passwort weiter.",
             "companion_receivers": "**Keine Telefonauswahl?** Öffne in Companion Phone **Einstellungen > Companion-App > dein Server > Sicherheit > Incoming calls**. Aktiviere die Option und erlaube Benachrichtigungen und Mikrofonzugriff. Schließe das Formular und öffne es erneut.\n\nDiese Geräte mit der Companion-App klingeln bei Audioanrufen. Anrufe werden manuell angenommen. Jedes Telefon kann das Konto mit anderen Clients teilen.\n\nDie offizielle Home Assistant App unterstützt noch keine nativen Anrufe. Unsere Android-Version [Companion Phone (APK)](https://github.com/n-IA-hane/companion-phone/releases/download/v2026.12.0-test.1/Companion-Phone-2026.12.0-test.1.apk) basiert auf der offiziellen App und ergänzt Anrufe über VoIP Stack. Dein Telefon kann wie bei WhatsApp auch bei gesperrtem Bildschirm klingeln. Du kannst auch über die Bluetooth-Freisprechanlage im Auto abheben.\n\nDie APK ist signiert. Android kann dich bitten, die Installation außerhalb von Google Play zu erlauben. Beide Apps können parallel installiert sein. Wenn dir Companion Phone genügt, sparst du mit einer einzigen App Ressourcen.",
             "physical_bindings": "Hier kannst du ein ESPHome-Telefon hinzufügen. Wenn es noch eine freie Leitung hat, wähle es auch beim zweiten Konto aus, um beide Nebenstellen zu behalten. Zum Verschieben entferne es zuerst aus dem alten Konto. ESPHome wählt das Transportprotokoll automatisch.",
             "person": "Ordnen Sie das Konto einer Person in Home Assistant zu, auch ohne Foto. Ein vorhandenes lokales Foto kann im Telefonbuch erscheinen. Companion-Geräte wählen Sie separat aus."
@@ -843,7 +843,7 @@
                 "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
                 "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten.",
-                "voicemail_email_recipient": "Wähle einen SMTP-Empfänger in Home Assistant für Audioanhänge und verfügbare Transkripte."
+                "voicemail_email_recipient": "Wähle für Aufnahmen und verfügbare Transkripte einen SMTP-Empfänger in Home Assistant. Gib unter Kontakte > Kontaktdaten die neue E-Mail-Adresse ein, wähle den Versand an diese Adresse und speichere."
               }
             }
           }
@@ -1555,7 +1555,7 @@
                 "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
                 "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
                 "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten.",
-                "voicemail_email_recipient": "Wähle einen SMTP-Empfänger in Home Assistant für Audioanhänge und verfügbare Transkripte."
+                "voicemail_email_recipient": "Wähle für Aufnahmen und verfügbare Transkripte einen SMTP-Empfänger in Home Assistant. Gib unter Kontakte > Kontaktdaten die neue E-Mail-Adresse ein, wähle den Versand an diese Adresse und speichere."
               }
             }
           }

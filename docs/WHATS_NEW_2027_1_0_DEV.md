@@ -49,14 +49,14 @@ Phone keys for a queue on 1002 now use `queuelogin+1002` and
 ## Send missed calls to a mobile
 
 Alex has one desk phone on **201**. In **Contacts**, add Alex or edit the
-existing contact. Select **Link an existing account** and choose **Office (201)**.
+existing contact. Select **Use an existing extension** and choose **Office (201)**.
 
-Starting from scratch? Choose **Create a SIP account**, enter an unused
-extension and select **Continue**. The account editor suggests a username
-and generates a password. You can change both before saving. For someone
-who only needs an address book entry, choose **Contact only**.
+Starting from scratch? Choose **Create a new extension**, enter the number
+people will dial and select **Review phone login**. Check the username and
+password for the phone, then save. For an outside number with no phone
+account, choose **Address book only**.
 
-<img src="images/contacts-new-account.png" width="390" alt="Creating Office extension 201 from Alex's new contact">
+<img src="images/contacts-new-account.png" width="390" alt="Creating extension 201 from Alex's new contact">
 
 ### Forward a missed call
 
@@ -164,7 +164,7 @@ after the configured **Wait without operators** interval.
 ## Send the message to a team inbox
 
 Configure SMTP in Home Assistant once. In **Contacts**, open **Contact details**
-for **SalesMail**, enter the team's email address and check **Send to** for
+for **SalesMail**, enter the team's email address and choose **Send to** for
 that address. Turn on **Transcribe new messages** to include text. Save.
 The email still carries the recording if speech recognition fails.
 

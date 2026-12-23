@@ -709,17 +709,9 @@
   "phone_system_preview_2027_1": {
     "source_commit": "7243b6aff5d9f3922ec6fa8aaad077a015843a0e",
     "theme": "Frosted Glass Dark",
-    "source": "Home Assistant 2026.12.3 with frontend 20261125.7 for trunk, incoming numbers, forwarding and queue settings. The Contacts editor and Dashboard phonebook use the released frontend with the same theme variables in Chromium.",
+    "source": "Home Assistant 2026.12.3 with frontend 20261125.7 for trunk, incoming numbers, forwarding and queue settings. The Dashboard phonebook uses the released frontend with the same theme variables in Chromium.",
     "presentation": "Fictional contacts, mailboxes and line settings. No changes were saved to a live installation.",
     "files": [
-      {
-        "path": "docs/images/contacts-voicemail-email.png",
-        "dimensions": [
-          1048,
-          2420
-        ],
-        "sha256": "737cb5713faac3b607cd3fcb601c931e4d4826ba291a1c9c814cc38996f2807a"
-      },
       {
         "path": "docs/images/queue-fallback.png",
         "dimensions": [
@@ -759,6 +751,33 @@
           1664
         ],
         "sha256": "86e981321d3835860ea72db75abd23fa11a66067fb65092fae816e7052ed84b1"
+      }
+    ]
+  },
+  "contacts_account_editor": {
+    "theme": "Frosted Glass Dark",
+    "source": "Contacts in Chromium using the original theme variables and a simulated Home Assistant API.",
+    "presentation": "Fictional contacts and mailboxes. No changes were saved to a live installation.",
+    "source_sha256": {
+      "voip-stack-contacts.js": "e8f01f8a7185c3ea6fd0ae53f891d61c86157bd34e0dd57573bb2f041937084a",
+      "voip-stack-i18n.js": "2a88419137c7564cfaeae8efd1ec1eadd6fda1857d3520266aaf0650d831bcce"
+    },
+    "files": [
+      {
+        "path": "docs/images/contacts-new-account.png",
+        "dimensions": [
+          1012,
+          2316
+        ],
+        "sha256": "248ed4725211e168befbbcbe4a1d50f32eb7df2323784f4067c3b270da8b6b1e"
+      },
+      {
+        "path": "docs/images/contacts-voicemail-email.png",
+        "dimensions": [
+          1012,
+          2764
+        ],
+        "sha256": "3f5b9a8bc7bfcca405e88eba058018d5ba0510b6ffdeacfe05cd3880576d9e1b"
       }
     ]
   }
