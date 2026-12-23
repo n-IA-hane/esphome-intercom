@@ -622,6 +622,19 @@ def test_dialog_credentials_fail_closed_without_borrowing_another_principal(inva
     asyncio.run(run())
 
 
+def _dialog_trunk(address):
+    """Use the UDP peer policy itself, including source checks on owned dialogs."""
+    from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient, SipTrunkConfig
+
+    host, port = address
+    config = SipTrunkConfig(
+        enabled=True, register=False, transport="udp", server=host, port=port,
+        domain="example.test", username="trunk-user", auth_username="proxy-user",
+        password="loopback-trunk-only", expires=300, options_interval=0, allowed_ips=(host,),
+    )
+    return SipTrunkClient(config=config, local_ip="127.0.0.1", local_sip_port=5060, trunk_id="T")
+
+
 @pytest.mark.parametrize(
     "role,explicit,ready,expected",
     [
@@ -640,14 +653,10 @@ def test_trunk_credentials_require_the_matching_owned_leg(
             scene.leg.endpoint_id = ""
             scene.leg.role = role
             scene.leg.trunk_id = "T" if explicit else ""
-            trunk = SimpleNamespace(
-                ready=ready,
-                config=SimpleNamespace(
-                    username="trunk-user",
-                    password="loopback-trunk-only",
-                    auth_username="proxy-user",
-                ),
-            )
+            trunk = _dialog_trunk(scene.address)
+            if not ready:
+                await trunk.stop()
+            assert trunk.ready is ready
             scene.runtime.trunk_configs = {"T": {}}
             scene.runtime.services.attach("trunk:T", trunk)
             credentials = scene.app.dialog_credentials(
@@ -656,6 +665,8 @@ def test_trunk_credentials_require_the_matching_owned_leg(
             assert (credentials.username if credentials else None) == expected
             if credentials:
                 assert credentials.auth_username == "proxy-user"
+                assert scene.app.dialog_credentials("wire-owned", ("127.0.0.9", scene.address[1]), "UDP") is None
+                assert scene.app.dialog_credentials("wire-owned", scene.address, "TCP") is None
             # A local principal never falls through to bridge trunk metadata.
             scene.leg.endpoint_id = "Alice"
             scene.leg.trunk_id = ""
@@ -769,18 +780,17 @@ def test_verified_trunk_ingress_ignores_a_local_directory_name_collision():
     async def run():
         scene = await state_scene(ingress="trunk")
         try:
-            trunk = SimpleNamespace(ready=True, config=SimpleNamespace(
-                username="trunk-user", password="loopback-trunk-only", auth_username="proxy-user"))
-            scene.runtime.trunk_configs = {"T": {}}
-            scene.runtime.services.attach("trunk:T", trunk)
             # The identically named directory endpoint remains on the caller leg.
             # Its account is registered elsewhere, just as on the audited route.
             scene.address = ("127.0.0.2", 5060)
+            trunk = _dialog_trunk(scene.address)
+            scene.runtime.trunk_configs = {"T": {}}
+            scene.runtime.services.attach("trunk:T", trunk)
             bound = scene.app.bind_dialog_credentials("wire-owned", scene.address, "UDP")
             assert bound().username == "trunk-user"
             await scene.session.terminate(legacy_intent_from(TerminationIntent, "remote_hangup"))
             assert bound().username == "trunk-user"
-            trunk.ready = False
+            await trunk.stop()
             assert bound() is None
         finally:
             await close_scene(scene)
