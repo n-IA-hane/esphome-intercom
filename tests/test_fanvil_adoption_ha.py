@@ -32,10 +32,10 @@ pytestmark = pytest.mark.ha
 MAC = "0c383e000001"
 
 
-@pytest.mark.parametrize("dhcp_first", [True, False])
+@pytest.mark.parametrize(("dhcp_first", "announce_first"), [(True, False), (True, True), (False, True)])
 @pytest.mark.parametrize("disable_http_server", [True], indirect=True)
 async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_line_and_keys(
-    pnp_listener, request, monkeypatch, unused_tcp_port, disable_http_server, dhcp_first,
+    pnp_listener, request, monkeypatch, unused_tcp_port, disable_http_server, dhcp_first, announce_first,
 ):
     lab = pnp_listener
     hass, entry = lab.hass, lab.entry
@@ -82,13 +82,15 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
             assert family["context"]["title_placeholders"]["name"] == "Fanvil X3U / X3U Pro"
         registrar = integration_services(hass).get("registrar")
         assert not registrar.accounts and not registrar.registrations and not physical_phone_records(entry)
-        await announce("unconfigured")
+        if announce_first:
+            await announce("unconfigured")
         await assert_no_notify(peer)
         await hass.async_block_till_done()
         flow = hass.config_entries.flow
         [proposal] = flow.async_progress_by_handler("voip_stack")
         assert proposal["step_id"] == "phone_discovered"
-        assert proposal["context"]["title_placeholders"]["name"] == "Fanvil X3U Pro"
+        assert proposal["context"]["title_placeholders"]["name"] == (
+            "Fanvil X3U Pro" if announce_first else "Fanvil X3U / X3U Pro")
         candidate = lab.runtime.phone_discovery.candidates[MAC]
         assert not candidate.token and not candidate.native_subentry
         assert lab.runtime.physical_phones is None
@@ -106,7 +108,7 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
         await async_reconcile_physical_phone_runtime(hass, entry)
         editor = await flow.async_configure(proposal["flow_id"], {})
         assert editor["step_id"] == "phone_user"
-        values = editor["data_schema"]({})
+        values = editor["data_schema"]({} if announce_first else {"profile_id": PROFILE})
         assert values["profile_id"] == PROFILE
         if dhcp_first:
             assert not values.get("host") and not values.get("advanced", {}).get("host")
@@ -126,6 +128,13 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
         await manager.async_reconcile()
         await hass.async_block_till_done()
         assert manager.states[candidate.phone_id]["state"] == "ready"
+        if not announce_first:
+            assert not candidate.pnp_host
+            assert physical_record(state).data.get("pnp_enrollment")
+            wrong = pnp_request(peer, "wrong", "Fanvil").replace(b'model="X3U Pro"', b'model="X3U"')
+            transport.sendto(wrong, listener)
+            assert (await peer.response("wrong", method="SUBSCRIBE")).status_code == 200
+            await assert_no_notify(peer)
         await announce("adopted")
         notify = await asyncio.wait_for(peer.notifies.get(), 3)
         assert notify.header("Call-ID") == "adopted" and notify.header("Content-Type") == "application/url"
@@ -157,6 +166,11 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
         assert result["reason"] == "reconfigure_successful"
         await manager.async_reconcile()
         await hass.async_block_till_done()
+        if not announce_first:
+            assert physical_record(state).data["pnp_enrollment"] == {}
+            await hass.services.async_call("voip_stack", "provision_phone",
+                {"phone_id": candidate.phone_id}, blocking=True)
+            await hass.async_block_till_done()
         await announce("reordered")
         update = await asyncio.wait_for(peer.notifies.get(), 3)
         assert update.body == notify.body

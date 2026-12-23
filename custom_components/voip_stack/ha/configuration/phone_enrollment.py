@@ -63,7 +63,7 @@ def dhcp_identity(info):
     raise ValueError("invalid_phone_discovery")
 
 
-def phone_dhcp_host(hass, phone, *, require_model=True):
+def phone_dhcp_host(hass, phone, *, require_model=True, enrollment=False):
     """Match both directions. Discovery and PnP always require a recognized model.
 
     An already enrolled managed handset may instead confirm its model in
@@ -85,7 +85,12 @@ def phone_dhcp_host(hass, phone, *, require_model=True):
         try:
             if require_model:
                 _, address, vendor, model = dhcp_identity(info)
-                if not _model_matches(phone.get("profile_id", ""), vendor, model):
+                # A DHCP family can open a pending enrollment after explicit model
+                # selection. The live SIP announcement must still match exactly.
+                profile = phone.get("profile_id", "")
+                family = (enrollment and vendor == "fanvil" and model == "X3U / X3U Pro"
+                          and profile in {"fanvil/x3u", "fanvil/x3u-pro"})
+                if not family and not _model_matches(profile, vendor, model):
                     return ""
             else:
                 _, address = _dhcp_address(info)
@@ -105,9 +110,9 @@ def phone_enrollment_identity(phone):
     return hashlib.sha256("\0".join(values).encode()).hexdigest()
 
 
-def arm_dhcp_enrollment(hass, phone):
+def arm_dhcp_enrollment(hass, phone, *, allow_family=True):
     """Called only on confirmation of discovery or an explicit admin retry."""
-    if phone.get("enabled", True) and (host := phone_dhcp_host(hass, phone)):
+    if phone.get("enabled", True) and (host := phone_dhcp_host(hass, phone, enrollment=allow_family)):
         phone["pnp_enrollment"] = {"issued": time.time(), "host": host, "identity": phone_enrollment_identity(phone)}
 
 
@@ -117,4 +122,4 @@ def enrollment_matches(hass, phone, source, vendor, model):
             and isinstance(grant.get("issued"), (int, float)) and isinstance(grant.get("host"), str)
             and 0 <= time.time() - grant["issued"] < 3600
             and _model_matches(phone["profile_id"], vendor, model)
-            and phone_dhcp_host(hass, phone) == source)
+            and phone_dhcp_host(hass, phone, enrollment=True) == source)

@@ -643,7 +643,7 @@
       "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
       "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
       "single_instance_allowed": "Only one VoIP Stack PBX can be configured.",
-      "phone_configured": "Fyzický telefon byl nastaven.\n\n[Otevřete nastavení telefonu]({provisioning_panel_url}) a zkopírujte adresu URL pro tento telefon."
+      "phone_configured": "Telefon byl uložen. Se zapnutým SIP Plug and Play si vyžádá nastavení při příštím oznámení. Adresu není třeba kopírovat.\n\n[Otevřít zřizování]({provisioning_panel_url}) pro zkopírování adresy pro ruční nastavení."
     }
   },
   "config_subentries": {
@@ -1659,7 +1659,7 @@
         "phone_catalog_unavailable": "The verified phone profile catalog is unavailable. Try again later.",
         "phone_language_unsupported": "The requested language is unsupported. Choose a supported override.",
         "reconfigure_successful": "Nastavení fyzického telefonu bylo aktualizováno.\n\n[Otevřete nastavení telefonu]({provisioning_panel_url}) a zkopírujte adresu URL pro tento telefon.",
-        "phone_configured": "Fyzický telefon byl nastaven.\n\n[Otevřete nastavení telefonu]({provisioning_panel_url}) a zkopírujte adresu URL pro tento telefon."
+        "phone_configured": "Telefon byl uložen. Se zapnutým SIP Plug and Play si vyžádá nastavení při příštím oznámení. Adresu není třeba kopírovat.\n\n[Otevřít zřizování]({provisioning_panel_url}) pro zkopírování adresy pro ruční nastavení."
       }
     },
     "assist_phone": {
