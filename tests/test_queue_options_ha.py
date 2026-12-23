@@ -255,6 +255,44 @@ async def test_queue_waiting_tone_on_caller_rtp_stops_when_agent_answers(queue_l
     assert not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_queue_audio_reads_the_current_position_without_opening_a_level(queue_lab, monkeypatch):
+    from types import SimpleNamespace
+    from custom_components.voip_stack.apps.queue.policy import AgentLevel
+    from custom_components.voip_stack.ha.composition.queue.queue_services import QueueServices
+    from tests.support.virtual_clock import VirtualClock
+
+    manager, identity = queue_lab.manager, queue_lab.identity
+    clock = VirtualClock()
+    monkeypatch.setattr(manager, "clock", clock.time)
+    manager.policies[identity] = replace(manager.policy(identity), waiting_tone=True,
+        agent_levels=(AgentLevel("bedroom1", 2),), escalate_after=3, join_when="online")
+    first = manager.enqueue(identity, "first", 1)
+    second = manager.enqueue(identity, "second", 1, source_endpoint_id="source")
+    session = SimpleNamespace(state_runtime=SimpleNamespace(clock=clock))
+    services = QueueServices(None, queue_lab.hass, session, manager, second, None, None)
+    stream = services.audio(services.snapshot())
+    try:
+        assert manager.next_escalation(second) == second.enqueued + 3
+        clock.advance(4)
+        with monkeypatch.context() as audio:
+            audio.setattr(manager, "has_matching_agents", lambda *a, **kw: pytest.fail("Audio checked agents"))
+            assert await anext(stream)
+        assert manager.next_escalation(second) is None
+        assert second.open_level == 0
+        assert services.position() == 2
+        manager.finish(first)
+        assert services.position() == 1
+        assert manager.claim_turn(second) == ("bedroom0", "bedroom1")
+        assert second.open_level == 2
+    finally:
+        await stream.aclose()
+        if not first.closed:
+            manager.finish(first)
+        manager.finish(second)
+    assert services.position() == 0
+
+
 async def test_queue_waiting_tone_yields_to_music_and_due_prompts(monkeypatch):
     from custom_components.voip_stack.apps.queue.policy import QueuePolicy, QueuePrompt
     from custom_components.voip_stack.ha.composition.queue import prompts

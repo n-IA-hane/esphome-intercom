@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from ...pbx.account.phone_policy import DestinationKind
 from ...pbx.call.causes import TerminalReason
+from ...pbx.call.route_selection import DestinationSource
 from ...pbx.plan.directory import DirectoryService, GroupKind
 from ...pbx.plan.errors import PlanAdmissionError
 from ...pbx.plan.router import resolve_ha_router
@@ -73,11 +74,13 @@ def transfer_allowed(runtime, decision, selected: frozenset[str]) -> bool:
         key = destination_key(runtime, row)
         # A PBX-created queue attempt contains a subset of its reserved members,
         # never a new address selected by the caller or conversation agent.
+        selection = route.selection
         attempt = (route.action is RouteAction.GROUP and row.group is not None
                    and row.group.kind is GroupKind.RING and not row.group.identity
-                   and row.id.startswith("queue-attempt:"))
+                   and selection is not None and selection.source is DestinationSource.CONFIGURATION
+                   and selection.queue_id and not selection.queue_exit_reason)
         if attempt:
-            key = "queue:" + row.id.removeprefix("queue-attempt:")
+            key = "queue:" + selection.queue_id
         if not key or key not in selected or key in visited:
             return False
         visited = visited | {key}
@@ -107,10 +110,8 @@ def transfer_allowed(runtime, decision, selected: frozenset[str]) -> bool:
             policy = manager.policy(identity)
         except (KeyError, ValueError):
             return False
-        fallbacks = {policy.fallback_for(reason) for reason in (
-            "full", "disabled", "removed", "timeout", "no_agents", "key", "join_empty")}
         return (all(safe_member(runtime.endpoints.get(member), visited) for member in queue.members)
-                and all(safe_redirect(target, visited) for target in fallbacks))
+                and all(safe_redirect(target, visited) for target in policy.fallback_destinations()))
 
     return allowed(decision, frozenset())
 

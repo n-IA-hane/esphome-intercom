@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import secrets
 import struct
 from typing import Protocol
@@ -55,6 +55,28 @@ class RtpPacket:
     ssrc: int
     payload: bytes
     marker: bool = False
+
+    def audio_duration_ms(self, fmt: RtpPcmFormat) -> float:
+        return audio_payload_duration_ms(self.payload, fmt)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class G723Packet(RtpPacket):
+    """Framing belongs to a single received packet, including its reorder wait."""
+
+    fmt: RtpPcmFormat
+    frames: tuple[bytes, ...] = field(init=False)
+    duration_ms: int = field(init=False)
+
+    def __post_init__(self):
+        framing = _validate_audio_payload(self.payload, self.fmt)
+        if framing is None:
+            raise RtpError("Expected a G.723.1 payload mapping")
+        object.__setattr__(self, "frames", framing[0])
+        object.__setattr__(self, "duration_ms", framing[1])
+
+    def audio_duration_ms(self, fmt: RtpPcmFormat) -> float:
+        return self.duration_ms
 
 
 @dataclass(slots=True)
@@ -147,9 +169,36 @@ def audio_payload_size_limit(fmt: RtpPcmFormat) -> int:
     return int(min(codec_limit, MAX_AUDIO_RTP_PAYLOAD_BYTES))
 
 
+def _g723_framing(payload: bytes) -> tuple[tuple[bytes, ...], int]:
+    from .g723_codec import g723_frames
+
+    # RFC 3551 4.5.3: both speech rates and SID have the same frame duration.
+    try:
+        frames = g723_frames(payload)
+    except ValueError as error:
+        raise RtpError(str(error)) from error
+    frame_ms = CODECS["G723"].frame_duration_ms
+    assert frame_ms is not None
+    return frames, len(frames) * frame_ms
+
+
+def validated_audio_packet(packet: RtpPacket, fmt: RtpPcmFormat) -> RtpPacket:
+    """Keep the original packet for codecs that need no variable frame boundaries."""
+    if fmt.encoding != "G723":
+        validate_audio_payload_size(packet.payload, fmt)
+        return packet
+    if isinstance(packet, G723Packet) and packet.fmt == fmt:
+        return packet
+    return G723Packet(packet.payload_type, packet.sequence, packet.timestamp, packet.ssrc,
+                      packet.payload, packet.marker, fmt=fmt)
+
+
 def validate_audio_payload_size(payload: bytes, fmt: RtpPcmFormat) -> None:
     """Reject an audio payload that exceeds its negotiated codec envelope."""
+    _validate_audio_payload(payload, fmt)
 
+
+def _validate_audio_payload(payload: bytes, fmt: RtpPcmFormat) -> tuple[tuple[bytes, ...], int] | None:
     limit = audio_payload_size_limit(fmt)
     if len(payload) > limit:
         raise RtpError(
@@ -170,10 +219,11 @@ def validate_audio_payload_size(payload: bytes, fmt: RtpPcmFormat) -> None:
             raise RtpError("RTP audio payload ends inside a codeword/octet quantum")
     elif fmt.encoding == "G723":
         # The byte ceiling alone cannot bound the number of short speech or SID frames.
-        duration = audio_payload_duration_ms(payload, fmt)
+        frames, duration = _g723_framing(payload)
         maximum = fmt.max_frame_ms or HA_AUDIO_CAPABILITIES.max_receive_packet_ms(fmt)
         if duration > maximum:
             raise RtpError(f"G.723.1 packet duration {duration:g} ms exceeds receive limit {maximum:g} ms")
+        return frames, duration
     elif fmt.encoding == "CN":
         if not payload or payload[0] & 0x80 or 255 in payload[1:]:
             raise RtpError("Invalid RFC 3389 comfort-noise payload")
@@ -181,6 +231,7 @@ def validate_audio_payload_size(payload: bytes, fmt: RtpPcmFormat) -> None:
         stride = (2 if fmt.encoding in {"L16", "PCM"} else 3 if fmt.encoding == "L24" else 1) * fmt.channels
         if not payload or len(payload) % stride:
             raise RtpError("RTP audio payload is empty or not sample-aligned")
+    return None
 
 
 def opus_packet_duration_ms(payload: bytes) -> float:
@@ -257,16 +308,8 @@ def audio_payload_duration_ms(payload: bytes, fmt: _AudioRtpFormat) -> float:
     if fmt.encoding == "OPUS":
         return opus_packet_duration_ms(payload)
     spec = CODECS.get(fmt.encoding)
-    if fmt.encoding == "G723" and spec is not None and spec.frame_duration_ms:
-        from .g723_codec import g723_frames
-
-        # RFC 3551 section 4.5.3: each frame represents the same time,
-        # regardless of speech rate or silence descriptor length.
-        try:
-            frames = g723_frames(payload)
-        except ValueError as error:
-            raise RtpError(str(error)) from error
-        return len(frames) * spec.frame_duration_ms
+    if fmt.encoding == "G723":
+        return _g723_framing(payload)[1]
     if spec is not None and spec.octets_per_sample:
         return len(payload) * 1000 / (spec.octets_per_sample * fmt.channels * fmt.sample_rate)
     return fmt.frame_ms

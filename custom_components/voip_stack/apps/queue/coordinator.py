@@ -531,30 +531,29 @@ class QueueCoordinator:
             self.staged_admissions.pop(prepared.entry_id)
             prepared.closed = True
 
-    def _level_window(self, ticket: QueueTicket, members: tuple[str, ...]) -> tuple[dict[str, int], float | None]:
+    def _level_window(self, ticket: QueueTicket, members: tuple[str, ...],
+                      policy: QueuePolicy) -> tuple[dict[str, int], int, float | None]:
         """Return the cumulative level and next opening on the admission clock."""
-        policy = self.policy(ticket.queue_id)
         if not policy.agent_levels or not (policy.escalate_after or policy.skip_empty_levels):
-            return {}, None
+            return {}, ticket.open_level, None
         configured = {row.phone: row.level for row in policy.agent_levels}
         levels = {member: configured.get(member, 1) for member in members}
         order = sorted(set(levels.values()))
         if not order:
-            return {}, None
+            return {}, ticket.open_level, None
         delay = policy.escalate_after
         elapsed = max(0.0, self.clock() - ticket.enqueued)
         index = min(int(elapsed / delay), len(order) - 1) if delay else 0
         index = max(index, sum(level <= ticket.open_level for level in order) - 1)
-        ticket.open_level = order[index]
         deadline = (ticket.enqueued + delay * (index + 1)
                     if delay and index + 1 < len(order) else None)
-        return levels, deadline
+        return levels, order[index], deadline
 
     def next_escalation(self, ticket: QueueTicket) -> float | None:
         queue = self.resolve(ticket.queue_id)
-        if queue is None or not self.policy(ticket.queue_id).agent_levels:
+        if queue is None:
             return None
-        return self._level_window(ticket, queue.members)[1]
+        return self._level_window(ticket, queue.members, self.policies[queue.queue_id])[2]
 
     def claim_turn(self, ticket: QueueTicket) -> tuple[str, ...]:
         """The FIFO head atomically reserves agents across all queues."""
@@ -569,7 +568,7 @@ class QueueCoordinator:
         policy = self.policy(ticket.queue_id)
         order = tuple(dict.fromkeys((*policy.agent_order, *definition.members)))
         members = tuple(member for member in order if member in members and member != ticket.source_endpoint_id)
-        levels, _ = self._level_window(ticket, definition.members)
+        levels, ticket.open_level, _ = self._level_window(ticket, definition.members, policy)
         if levels and members:
             if policy.skip_empty_levels:
                 ticket.open_level = max(ticket.open_level, min(levels[member] for member in members))

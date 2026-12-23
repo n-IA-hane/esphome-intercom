@@ -122,20 +122,23 @@ class QueueTicketLifecycle:
         self.ticket = ticket
         self._departure: QueueDeparture | None = None
 
+    def position(self) -> int:
+        """Read the current FIFO position without evaluating an offer."""
+        waiting = self.manager.waiting.get(self.ticket.queue_id, ())
+        return next((index for index, row in enumerate(waiting, 1) if row is self.ticket), 0)
+
     def snapshot(self) -> QueueSnapshot:
         manager, ticket = self.manager, self.ticket
         definition = manager.resolve(ticket.queue_id)
         policy = manager.policy(ticket.queue_id) if definition is not None else ticket.policy
         source = ticket.source_endpoint_id or self.call.facts.source_endpoint_id
-        position = next((index for index, row in enumerate(manager.waiting.get(ticket.queue_id, ()), 1)
-                         if row is ticket), 0)
         return QueueSnapshot(policy, definition.name if definition is not None else "",
             definition is not None, manager.closed, manager.clock(), ticket.deadline,
             manager.has_matching_agents(ticket.queue_id, policy.stay_when, policy.stay_exclude,
                                         exclude_endpoint_id=source, ticket=ticket),
             manager.has_matching_agents(ticket.queue_id, policy.join_when, policy.join_exclude,
                                         exclude_endpoint_id=source, ticket=ticket),
-            ticket.enqueued + policy.join_wait, manager.next_escalation(ticket), position, ticket.queue_id)
+            ticket.enqueued + policy.join_wait, manager.next_escalation(ticket), self.position(), ticket.queue_id)
 
     def claim_turn(self) -> tuple[str, ...]:
         self.call.require_current()

@@ -76,6 +76,31 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
             contact_uri="sip:alice-other@192.0.2.50:5062")
         self.assertEqual(registrar.account_for_source(address, "UDP").username, "alice")
 
+    def test_directory_and_source_queries_expire_once_and_use_only_live_contacts(self):
+        from unittest.mock import patch
+
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(), enabled=True,
+            accounts=[sip_registrar.SipAccount(name, name, "test-only") for name in ("Alice", "Bob", "Expired")],
+            local_ip="192.0.2.1", local_sip_port=5060)
+        registrar.provision_desk("standby", "test-only", "192.0.2.12")
+        for user, port, q in (("Bob", 5063, 1), ("Alice", 5064, .5), ("Alice", 5065, 1),
+                              ("Alice", 5062, 1), ("Expired", 5062, 1)):
+            registrar.registrations[f"{user}:{port}"] = sip_registrar.SipRegistration(
+                user, f"sip:{user}@192.0.2.50:{port}", "192.0.2.50", port, "UDP",
+                0 if user == "Expired" else 9999999999, q=q)
+        with patch.object(registrar, "expire", wraps=registrar.expire) as expire:
+            alice, bob = registrar.registered_roster_entries()
+            expire.assert_called_once_with()
+            assert (alice.id, bob.id) == ("Alice", "Bob")
+            assert [row["uri"] for row in alice.metadata["sip_contacts"]] == [
+                f"sip:Alice@192.0.2.50:{port}" for port in (5062, 5065, 5064)]
+            for name in (None, "ALICE"):
+                expire.reset_mock()
+                assert registrar.account_for_source(("192.0.2.50", 5062), "udp", username=name).username == "Alice"
+                expire.assert_called_once_with()
+        registrar.registrations["Alice:5062"].expires_at = 0
+        assert registrar.account_for_source(("192.0.2.50", 5062), "UDP") is None
+
     def test_closed_flow_removes_only_its_bindings(self) -> None:
         changes: list[tuple[str, bool]] = []
         registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
@@ -1737,6 +1762,12 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         addressed = registrar.resolve_gruu(sip.parse_sip_uri(old_temporary))
         self.assertEqual(len(addressed), 1)
         self.assertEqual(addressed[0].instance_id, instances[0])
+        from unittest.mock import patch
+        for value in (old_temporary, addressed[0].public_gruu):
+            with patch.object(registrar, "expire", wraps=registrar.expire) as expire:
+                row, = registrar.registered_roster_entries(instance_uri=sip.parse_sip_uri(value))
+                expire.assert_called_once_with()
+                self.assertEqual([item["uri"] for item in row.metadata["sip_contacts"]], [addressed[0].contact_uri])
         addressed[0].expires_at = 0
         self.assertEqual(registrar.resolve_gruu(sip.parse_sip_uri(old_temporary)), ())
         self.assertEqual(len(registrar.registered_contacts("Phone")), 1)

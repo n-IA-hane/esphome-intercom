@@ -137,9 +137,11 @@ class TelephoneAPI(llm.API):
         except ValueError as error:
             raise HomeAssistantError("This agent is no longer available for telephone calls") from error
         tools = current_call_tools(self.hass, llm_context.context, telephone_only=True)
-        destinations = destination_choices(require_runtime_data(self.hass))
-        allowed = [{"name": name, "destination": value} for key, (name, value) in destinations.items()
-                   if key in agent.profile.destinations and "transfer" in agent.profile.tools]
+        allowed = []
+        if "transfer" in agent.profile.tools and agent.profile.destinations:
+            destinations = destination_choices(require_runtime_data(self.hass))
+            allowed = [{"name": name, "destination": value} for key, (name, value) in destinations.items()
+                       if key in agent.profile.destinations]
         return llm.APIInstance(api=self, llm_context=llm_context, tools=tools, api_prompt=(
             "You are answering a phone call. Use only the available telephone tools. "
             "Never ask for a Call-ID or assume that a transfer succeeded. "

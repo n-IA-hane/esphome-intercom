@@ -545,13 +545,13 @@ class SipRtpRelay:
         frames = ()
         compatible = not self.debug_capture and not self._pcm_pending(source, target)
         if compatible and fmt.encoding == outgoing.encoding == "G723":
-            from ...core.g723_codec import g723_frames, g723_permitted_sizes
+            from ...core.g723_codec import g723_permitted_sizes
 
-            frames = g723_frames(packet.payload)
+            frames = packet.frames
             allowed = g723_permitted_sizes(outgoing.fmtp)
             compatible = all(len(frame) in allowed for frame in frames)
         direct = compatible and payload_relay_compatible(fmt, outgoing,
-            payload_size=len(packet.payload), packet_ms=rtp.audio_payload_duration_ms(packet.payload, fmt) if frames else None)
+            payload_size=len(packet.payload), packet_ms=packet.duration_ms if frames else None)
         ordered = clock.packetizer is not None or source.receiver.has_pending_media
         if ordered or not direct and compatible and packet_shape(fmt, outgoing):
             # A packet that joins or splits other packets must first pass the
@@ -604,7 +604,7 @@ class SipRtpRelay:
                     clock.source_sequence = None
                 packer = clock.packetizer
                 stamp = clock.map(packet.timestamp, target.sender.timestamp)
-                ticks = round(rtp.audio_payload_duration_ms(packet.payload, fmt) * fmt.rtp_clock_rate / 1000)
+                ticks = round(packet.audio_duration_ms(fmt) * fmt.rtp_clock_rate / 1000)
                 if direct_match and not packer.tail:
                     self._emit_encoded(side, target, (packet.payload, stamp, packet.marker))
                     clock.encoded_operation = "forwarded"
