@@ -274,6 +274,76 @@ async def test_no_repeated_apply_when_waiting_for_new_dhcp_confirmation(desk, mo
     assert not scheduled and not lab.notify
 
 
+async def test_failed_reservation_defers_check_sync_until_writable_reload(desk, monkeypatch):
+    from copy import deepcopy
+    from homeassistant.util.file import WriteError
+
+    lab = desk
+    await edit(lab, lines=LINE)
+    await register(lab, await fetch(lab))
+    assert lab.state["apply_status"] == "registered"
+    store = lab.manager.store
+    await store.async_save(deepcopy(lab.manager.states))
+
+    def failed_write(*_args):
+        raise WriteError("simulated write error")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(store._io, "_write", failed_write)
+        await edit(lab, name="Updated desk")
+        assert not lab.notify
+        public = lab.manager.public_state(lab.identity)
+        assert public["apply_status"] == "pending"
+        assert public["apply_error"] == "phone_apply_not_persisted"
+        assert "apply_attempted_revision" not in public
+        await lab.manager.async_close()
+    # Keep the authenticated registrar alive as the provisioning owner reloads.
+    replacement = PhysicalPhoneProvisioner(lab.hass, lab.entry)
+    lab.runtime.physical_phones = replacement
+    try:
+        await replacement.async_start()
+        await lab.hass.async_block_till_done()
+        assert replacement.states[lab.identity]["desired_revision"] == lab.state["desired_revision"]
+        assert len(lab.notify) == 1
+        await replacement._async_apply_if_needed(lab.data)
+        assert len(lab.notify) == 1
+    finally:
+        await replacement.async_close()
+
+
+@pytest.mark.parametrize("change", ["revision", "registration"])
+async def test_check_sync_rechecks_ownership_after_durable_reservation(desk, monkeypatch, change):
+    lab = desk
+    await edit(lab, lines=LINE)
+    await register(lab, await fetch(lab))
+    save = lab.manager.store.async_save
+    reservations = []
+
+    async def concurrent_update(snapshot):
+        await save(snapshot)
+        if snapshot[lab.identity].get("apply_status") != "requesting":
+            return
+        reservations.append(snapshot[lab.identity]["apply_attempted_revision"])
+        if len(reservations) == 1:
+            if change == "revision":
+                lab.data = {**lab.data, "name": "Latest revision"}
+                lab.hass.config_entries.async_update_subentry(lab.entry, lab.record, data=lab.data)
+            else:
+                contact, = lab.registrar.registered_contacts("first")
+                lab.registrar.remove_contact(contact.flow_key)
+
+    monkeypatch.setattr(lab.manager.store, "async_save", concurrent_update)
+    await edit(lab, name="Superseded revision")
+    if change == "revision":
+        assert len(reservations) == 2 and reservations[0] != reservations[1]
+        assert lab.state["apply_attempted_revision"] == reservations[1]
+        assert len(lab.notify) == 1
+    else:
+        assert len(reservations) == 1
+        assert "apply_attempted_revision" not in lab.state
+        assert lab.state["apply_status"] == "pending" and not lab.notify
+
+
 async def test_rotation_revokes_standby_before_the_next_render(desk):
     from custom_components.voip_stack.ha.services.physical_phone_services import async_rotate_provisioning_token
     from custom_components.voip_stack.ha.configuration.physical_phone import physical_phone_records

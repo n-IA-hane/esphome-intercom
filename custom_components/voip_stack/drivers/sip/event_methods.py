@@ -24,7 +24,7 @@ from ...core.task_runtime import create_deferred_task
 from ...core.task_cleanup import async_wait_for_cleanup
 from . import calls as sip_calls
 from .dialog_info import DialogRecipient, document, filter_dialogs, subscription_filter
-from .event_services import MailboxCounts, SipEventServices
+from .event_services import DialogPresentations, MailboxCounts, SipEventServices
 from .sip_listener_request import SipFollowUpRequest, SipRequestResult
 from .sip_registrar import AuthenticatedOutboundFlow, SipRegistrar
 from .trunk_identity import identify_inbound_trunk
@@ -760,11 +760,13 @@ class SipApplicationMethods:
         if self.dialog_unsubscribe is None or not self.subscriptions:
             return
         dialogs = self.host.all_dialogs() if dialogs is None else dialogs
+        # Share only the handset preferences during this synchronous update.
+        presentations: DialogPresentations = {}
         for subscription in tuple((self.subscriptions or {}).values()):
             if subscription.event != "dialog" or (endpoint_id and endpoint_id != subscription.dialog_endpoint_id):
                 continue
             current = self.host.dialog_states(subscription.dialog_endpoint_id, dialogs=dialogs,
-                                              recipient=subscription.dialog_recipient())
+                                              recipient=subscription.dialog_recipient(), presentations=presentations)
             removed = current is None
             states = filter_dialogs(current or (), subscription.dialog_filter)
             if not removed and states == subscription.dialog_snapshot:

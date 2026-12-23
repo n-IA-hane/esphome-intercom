@@ -134,9 +134,11 @@ def _render_inventory(phone):
     return {key: value for key, value in phone.items() if key not in {"admin_username", "admin_password", "pnp_enrollment"}}
 
 
-def _stored_footprint(path, identity):
+def _stored_phone_fields(path, identity, fields):
+    """Isolate the Store envelope readback required for durable writes."""
     saved = json.loads(Path(path).read_text(encoding="utf-8"))
-    return saved.get("data", {}).get(identity, {}).get("managed_slots")
+    record = saved["data"][identity]
+    return tuple(record.get(field) for field in fields)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -221,7 +223,7 @@ class PhysicalPhoneProvisioner:
 
     def dialog_presentation(self, subscriber, address, transport):
         """Select opt-in display settings for a single registered handset."""
-        if not self.owned() or not self.catalog.sources:
+        if not self.catalog.sources or not self.owned():
             return frozenset()
         endpoint = self.runtime.endpoints.by_username(subscriber)
         registrar = self.runtime.services.get("registrar")
@@ -233,14 +235,14 @@ class PhysicalPhoneProvisioner:
         if len(candidates) != 1:
             return frozenset()
         phone = candidates[0]
-        prepared = self.files.get(phone["phone_id"])
-        if prepared is None or prepared.dependencies.phone != _freeze(_render_inventory(phone)):
-            return frozenset()
         source = self.catalog.current_source(phone)
         if source is None:
             return frozenset()
         options = source.presentation.get(phone["profile_id"], frozenset())
         if not options:
+            return frozenset()
+        prepared = self.files.get(phone["phone_id"])
+        if prepared is None or prepared.dependencies.phone != _freeze(_render_inventory(phone)):
             return frozenset()
         matches = [item for item in registrar.registered_contacts(subscriber)
                    if item.source_host == address[0] and item.source_port == address[1]
@@ -547,7 +549,10 @@ class PhysicalPhoneProvisioner:
                 # Durable reservation before dispatch: a restart cannot repeat an
                 # unacknowledged command. A fresh registration can retry a pre-send deferral.
                 state["apply_attempted_revision"] = revision
-                await self.store.async_save(deepcopy(self.states))
+                try:
+                    await self._persist_fields(identity, "apply_status", "apply_attempted_revision")
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    raise PhoneApplyDeferred("phone_apply_not_persisted") from error
                 still_current = await current() and contact_current()
                 downloaded = (self.sync.effective(phone).get("revision") if managed
                               else state.get("device_download_revision"))
@@ -605,6 +610,8 @@ class PhysicalPhoneProvisioner:
                     state.pop("apply_attempted_revision", None)
                 if same_candidate():
                     state["apply_status"] = "waiting_idle" if str(error) == "phone_apply_waiting_idle" else "pending"
+                    if str(error) == "phone_apply_not_persisted":
+                        state["apply_error"] = str(error)
             if not dispatched and str(error) == "phone_configuration_changed" and self.owned():
                 self.schedule({identity})
         except Exception as error:
@@ -727,16 +734,16 @@ class PhysicalPhoneProvisioner:
         epoch = getattr(controller, "_directory_epoch", "") if controller is not None else ""
         return requested, applied if controller is not None else requested, epoch
 
-    async def _persist_footprint(self, identity):
+    async def _persist_fields(self, identity, *fields):
         """Commit on our one Store; HA logs write failures without raising them."""
         snapshot = deepcopy(self.states)
-        expected = snapshot.get(identity, {}).get("managed_slots")
+        expected = tuple(snapshot[identity].get(field) for field in fields)
 
         async def commit():
             await self.store.async_save(snapshot)
-            actual = await self.hass.async_add_executor_job(_stored_footprint, self.store.path, identity)
+            actual = await self.hass.async_add_executor_job(_stored_phone_fields, self.store.path, identity, fields)
             if actual != expected:
-                raise ValueError("phone_footprint_not_persisted")
+                raise ValueError("phone_state_not_persisted")
 
         # The scoped commit settles before rollback, including its executor
         # write. Cancellation cannot release Store's lock over a running write.
@@ -909,7 +916,7 @@ class PhysicalPhoneProvisioner:
             if previous_footprint != footprint:
                 footprint_attempted = True
                 state["managed_slots"] = footprint
-                await self._persist_footprint(identity)
+                await self._persist_fields(identity, "managed_slots")
                 current, _current_context = await self._capture(phone, profile, profile_digest=profile_digest)
                 if (not self.owned() or physical_phone_records(self.entry).get(identity) != phone
                         or current != dependencies):
@@ -953,7 +960,7 @@ class PhysicalPhoneProvisioner:
                     state.pop("managed_slots", None)
                 else:
                     state["managed_slots"] = previous_footprint
-                await self._persist_footprint(identity)
+                await self._persist_fields(identity, "managed_slots")
 
     async def async_file(self, identity, token, filename, *, peer_host="", local_file=False, secure=False):
         if not self.owned():

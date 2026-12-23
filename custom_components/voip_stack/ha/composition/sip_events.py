@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from homeassistant.core import HomeAssistant, callback
 
 from ...drivers.sip.dialog_info import DialogRecipient, DialogState, IndicatorState
-from ...drivers.sip.event_services import DialogIndex, MailboxCounts, Unsubscribe
+from ...drivers.sip.event_services import DialogIndex, DialogPresentations, MailboxCounts, Unsubscribe
 from ...drivers.sip.event_methods import SipApplicationMethods
 from ...drivers.sip.queue_blf import parse_queue_agent_resource, queue_agent_resource, queue_agent_snapshot
 from ...drivers.sip.sip_registrar import SipRegistrar
@@ -82,15 +82,21 @@ class HAEventServices:
         return snapshot_all(require_runtime_data(self.hass))
 
     def dialog_states(self, target: str, *, dialogs: DialogIndex | None = None,
-                      recipient: DialogRecipient | None = None) -> tuple[DialogState, ...] | None:
+                      recipient: DialogRecipient | None = None,
+                      presentations: DialogPresentations | None = None) -> tuple[DialogState, ...] | None:
         from ..presentation.dialog_info import snapshot
         from ..configuration.parking_config import parking_address
 
         runtime = require_runtime_data(self.hass)
         options = frozenset()
-        if recipient is not None and runtime.physical_phones is not None:
-            options = runtime.physical_phones.dialog_presentation(
-                recipient.username, recipient.address, recipient.transport)
+        if recipient is not None and runtime.physical_phones is not None and not target.startswith("parking:"):
+            handset = recipient.username, recipient.address, recipient.transport
+            if presentations is not None and handset in presentations:
+                options = presentations[handset]
+            else:
+                options = runtime.physical_phones.dialog_presentation(*handset)
+                if presentations is not None:
+                    presentations[handset] = options
         if (address := parse_queue_agent_resource(target)) is not None:
             return queue_agent_snapshot(runtime.queues, address, login_available="login_available" in options)
         if target.startswith("parking:"):

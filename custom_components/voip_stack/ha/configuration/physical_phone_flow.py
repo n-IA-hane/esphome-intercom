@@ -35,6 +35,7 @@ from .physical_phone import (
     KEY_FUNCTIONS, PHYSICAL_LINE_TRANSPORTS, PHYSICAL_PHONE_SUBENTRY_TYPE, physical_phone_records,
     provisioning_base_url, provisioning_enabled, discovery_enabled, draft_physical_subentry, physical_phone_data, physical_phone_id, physical_phone_model,
     matches_announced_model, phone_candidate_name, canonical_physical_keys, reorder_physical_keys, provisioning_panel_route,
+    apply_account_bindings,
 )
 from .physical_phone_validation import (
     managed_keys_lose_owner, physical_binding_snapshot, physical_slot, physical_validation_runtime, validate_physical_inventory,
@@ -45,6 +46,8 @@ _IDENTITY_FIELDS = frozenset({
     "name", "mac", "profile_id", "host", "area_id", "person",
     "follow_ha_language", "enabled", "provisioning_address",
 })
+_PROFILE_FIELDS = {"mac", "profile_id", "catalog_origin", "catalog_revision", "catalog_commit"}
+_EDITABLE_IDENTITY = _IDENTITY_FIELDS | _PROFILE_FIELDS | {"admin_username", "admin_password", "language", "catalog_model"}
 
 
 _KEY_ORIGIN = "_original_slot"
@@ -187,6 +190,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
 
     async def async_step_reconfigure(self, user_input=None):
         self._current = self._get_reconfigure_subentry()
+        self._opened = self._current.data
         self._draft = deepcopy(physical_phone_data(self._current))
         self._initial_bindings = physical_binding_snapshot(self._current)
         if not provisioning_enabled(self._get_entry()):
@@ -233,9 +237,18 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 raise ValueError("phone_sip_account_required")
             self._draft["lines"] = [{"slot": "1", "endpoint_id": identity, "transport": "udp"}] if identity else []
             self._draft["keys"] = []
-        elif self._current.data.get("catalog_origin"):
-            # The identity page does not edit bindings. Keep concurrent account changes.
-            self._draft.update(lines=self._current.data["lines"], keys=self._current.data["keys"])
+        else:
+            # HA replaces the subentry's data mapping on update. Rebase disjoint
+            # edits and require a fresh selection if the device or profile changed.
+            if self._current.data is not self._opened:
+                edits = {key: value for key, value in self._draft.items()
+                         if key in _EDITABLE_IDENTITY and value != self._opened.get(key)}
+                self._draft = deepcopy(physical_phone_data(self._current))
+                if any(self._draft.get(key) != self._opened.get(key) for key in _PROFILE_FIELDS | edits.keys()):
+                    self._opened = self._current.data
+                    self._manifest = None
+                    raise ValueError("invalid_phone_configuration")
+                self._draft.update(edits)
         return self._store_inventory(self._validate_phone())
 
     async def async_step_user(self, user_input=None):
@@ -416,10 +429,15 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             try:
                 canonical, _vendor = resolve_phone_language(self._profile, user_input.get("language"))
                 self._draft.update(language=canonical, follow_ha_language=False)
-            except ValueError:
-                errors["base"] = "phone_language_unsupported"
-            else:
                 return self._finish_identity()
+            except ValueError as error:
+                errors["base"] = self._error(error)
+                if self._manifest is None:
+                    # The other editor may have selected a profile without languages.
+                    form = await self.async_step_user()
+                    if form["type"] == "form":
+                        form["errors"] = errors
+                    return form
         return self.async_show_form(step_id="language", errors=errors, data_schema=vol.Schema({
             vol.Required("language", default=self._draft.get("language") or next(iter(languages))):
                 SelectSelector({"options": list(languages)})}))
@@ -520,6 +538,8 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         return physical_validation_runtime(self.hass, self._get_entry(), self._accounts)
 
     def _validate_phone(self):
+        if self._current is not None and self._get_entry().subentries.get(self._current.subentry_id) is not self._current:
+            raise ValueError("invalid_phone_configuration")
         if self._draft.get("catalog_origin") and not self._profile_catalog().current_source(self._draft):
             raise ValueError("phone_profile_not_ready")
         return validate_physical_inventory(self.hass, self._get_entry(), self._draft, self._profile,
@@ -701,6 +721,13 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
     async def async_step_bindings(self, user_input=None):
         if not provisioning_enabled(self._get_entry()):
             return self.async_abort(reason="phone_provisioning_disabled")
+        errors = {}
+        if self._current is not None and physical_binding_snapshot(self._current) != self._initial_bindings:
+            self._initial_bindings = physical_binding_snapshot(self._current)
+            self._draft = deepcopy(physical_phone_data(self._current))
+            self._manifest = self._profile = None
+            user_input = None
+            errors["base"] = "invalid_phone_configuration"
         if self._profile is None:
             try:
                 if not self._draft.get("catalog_origin"):
@@ -709,16 +736,11 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                     self._draft["profile_id"], **profile_selector(self._draft))
             except (ValueError, KeyError, TypeError, OSError, TimeoutError, ClientError):
                 return self.async_abort(reason="phone_catalog_unavailable")
-        errors = {}
         if user_input is not None:
             try:
-                if self._current is not None and self._draft.get("catalog_origin"):
-                    current = physical_binding_snapshot(self._current)
-                    if current != self._initial_bindings:
-                        self._initial_bindings = current
-                        self._draft = deepcopy(physical_phone_data(self._current))
-                        raise ValueError("invalid_phone_configuration")
                 lines, keys = self._canonical_bindings(user_input)
+                if self._current is not None:
+                    self._draft = physical_phone_data(self._current)
                 self._draft.update(lines=lines, keys=keys)
                 if any(line.get("endpoint_id") == CREATE_ACCOUNT for line in lines):
                     return await self.async_step_account()
@@ -753,7 +775,11 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                         from .account_policy import async_update_external_call_access
 
                         async_update_external_call_access(self.hass, self._get_entry(), phone_endpoint_id(record), allowed)
-                return self._store_inventory(data)
+                if self._current is None:
+                    return self._store_inventory(data)
+                apply_account_bindings(self.hass, self._get_entry(), [(self._current, data)])
+                return self.async_abort(reason="reconfigure_successful",
+                                        description_placeholders=_provisioning_link(self._current))
         try:
             await self._load_selector_labels()
             retry_keys = user_input.get("keys") if errors.get("base") == "phone_key_line_required" else None

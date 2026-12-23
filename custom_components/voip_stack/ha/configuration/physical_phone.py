@@ -415,9 +415,9 @@ def account_physical_bindings_selector(entry, *, options=None, show_transport=Tr
 def apply_account_bindings(hass, entry, prepared):
     """Publish prevalidated physical drafts without an intervening await."""
     for subentry, data in prepared:
-        # A catalog await while validating another phone may span a first download or token rotation.
-        data = {**data, **{key: subentry.data[key] for key in ("pnp_enrollment", "provisioning_token") if key in subentry.data}}
-        hass.config_entries.async_update_subentry(entry, subentry, data=data, title=data["name"])
+        # A catalog await may span an identity edit, a first download or token rotation.
+        hass.config_entries.async_update_subentry(entry, subentry,
+            data={**subentry.data, "lines": data["lines"], "keys": data["keys"]})
 
 
 def provisioning_base_url(hass, entry, *, config=None, address=""):

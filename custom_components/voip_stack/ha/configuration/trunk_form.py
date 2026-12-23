@@ -481,7 +481,10 @@ class TrunkFormMixin:
 
     async def async_step_did_preview(self, user_input=None):
         """Review the number block without restarting or registering the line."""
+        from functools import cache
         from .inbound_identity_form import did_preview
+        from .mailbox_config import mailbox_destinations
+        from ..composition.routing.endpoint_routing import ha_router_decision
         from ..runtime.entry import runtime_data
         from homeassistant.helpers.translation import async_get_translations
 
@@ -496,14 +499,23 @@ class TrunkFormMixin:
             self._did_candidate = None
             return await self.async_step_trunk()
         errors = {}
-        runtime = runtime_data(self.hass)
-        entries = list(runtime.directory.snapshot()) if runtime and runtime.directory else []
         language = self.context.get("language") or self.hass.config.language
         labels = await async_get_translations(self.hass, language, "selector", [DOMAIN])
+        runtime = runtime_data(self.hass)
+        entries = list(runtime.directory.snapshot()) if runtime and runtime.directory else []
+        entry, _ = self._current_entry_data()
+        mailboxes = mailbox_destinations(entry, labels.get(
+            f"component.{DOMAIN}.selector.phone_route.options.mailbox_for", "Voicemail for {name}"))
+
+        @cache
+        def resolve(target):
+            # Several examples can share a fallback. Resolve it once per preview.
+            return ha_router_decision(self.hass, target, entries, incoming_trunk=True)
+
         prefix = f"component.{DOMAIN}.selector.did_preview.options."
         sample = str(values.get("number") or "").strip()
         try:
-            summary = did_preview(data, entries, sample,
+            summary = did_preview(data, entries, sample, resolve=resolve, mailboxes=mailboxes,
                 unassigned=labels.get(prefix + "unassigned", "Unassigned"),
                 offline=labels.get(prefix + "offline", "Offline"),
                 unavailable=labels.get(prefix + "unavailable", "Unavailable"),

@@ -548,3 +548,46 @@ async def test_personal_directory_follows_account_and_forgets_deleted_viewers(
     assert ws.store.destination_visibility(sub.subentry_id) == "hidden"
     assert ws.store.manual_contact("both").share_override == "hide"
     assert not any(v in json.dumps(ws.store._snapshot()) for v in ids)
+
+
+@pytest.mark.parametrize("synced", [False, True])
+async def test_old_quick_dial_editor_never_republishes_a_hidden_contact(ws, synced):
+    if synced:
+        entry = remote(ws.source_id, "stale", "Example", "+12025550155")
+        ws.store.replace_partition(ws.source_id, [entry])
+        ws.store.set_contact_visibility(ws.source_id, entry.id, value="share", quick_dial=True, visible_to=())
+    else:
+        ok(await ws.call("save", contact={"name": "Example", "share_override": "share",
+            "quick_dial": True, "numbers": [{"raw": "+12025550155"}]}))
+    item, = ok(await ws.call("list", query="Example"))["items"]
+    edit = dict(contact_id=item["id"], source_id=item["source_id"], previous_visible_to=[],
+                previous_override=item["share_override"], previous_quick_dial=item.get("quick_dial", True))
+    ok(await ws.call("set_contact_visibility", **edit, value="hide", quick_dial=False))
+    failed(await ws.call("set_contact_visibility", **edit, value="share", quick_dial=False), "contact_changed")
+    failed(await ws.call("set_contact_visibility", contact_id=item["id"], source_id=item["source_id"],
+                         value="share", quick_dial=False), "contact_changed")
+    item, = ok(await ws.call("list", query="Example"))["items"]
+    assert item["share_override"] == "hide" and not item["shared"]
+
+
+def test_directory_builds_number_lists_only_for_displayed_page(monkeypatch):
+    from custom_components.voip_stack.ha.web import phonebook_search as search_view
+    from custom_components.voip_stack.pbx.contacts.book import ContactBook
+    from custom_components.voip_stack.pbx.contacts.model import Contact, ContactNumber
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+    book = ContactBook([Contact(str(i), "manual", f"Name {i:03d}",
+        numbers=(ContactNumber(f"061{i:06d}"),), directory_only=True) for i in range(903)], {}, "IT")
+    services = [RosterEntry("desk", name="Desk", extension="420", metadata={"directory_destination": True})]
+    calls = []
+    original = search_view.remote_numbers
+
+    def numbers(row):
+        calls.append(row.id)
+        return original(row)
+
+    monkeypatch.setattr(search_view, "remote_numbers", numbers)
+    page = search_view.directory_page(book, "", 900, 50, "viewer", services)
+    assert page["total"] == 904
+    assert [row["name"] for row in page["items"]] == [f"Name {i}" for i in range(899, 903)]
+    assert len(calls) == 4

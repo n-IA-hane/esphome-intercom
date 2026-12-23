@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import chain
 import json
 
 import voluptuous as vol
 from homeassistant.components import websocket_api
 
 from ...pbx.contacts.book import contact_matches, ldap_contact_uid
-from ...pbx.contacts.model import MANUAL_SOURCE
+from ...pbx.contacts.model import MANUAL_SOURCE, Contact
 from ...pbx.contacts.portable import portable_sip_uris
 from ...pbx.plan.roster import dump_roster_json, parse_roster_json
 from ..configuration.destination_visibility import viewer_id
 from ..configuration.entry import config_entry
-from ..contacts.projection import is_publishable, remote_dial_target, remote_numbers, remote_roster_entry
+from ..contacts.projection import is_publishable, publishable_target, remote_dial_target, remote_numbers, remote_roster_entry
 from ..runtime.entity_identity import shared_entity_ids
 from ..runtime.entry import runtime_data
 from ..presentation.phonebook_references import visible_references
@@ -23,18 +24,18 @@ from .authorization import POLICY_CONTROL, POLICY_READ, require_user_endpoint_pe
 
 def directory_page(book, query, offset, limit, viewer="", destinations=()):
     """Merge visible destinations with contacts before applying the page offset."""
-    items = []
+    candidates = []
     total = 0
     personal = book.personal(viewer)
     merge = bool(personal or destinations)
-    people = (*book.alphabetical(), *personal) if personal else book.alphabetical()
-    for contact in people:
+    for contact in chain(book.alphabetical(), personal):
         if query and not contact_matches(contact, query):
             continue
         manual = contact.source_id == MANUAL_SOURCE
-        if not manual and not is_publishable(contact):
+        target = remote_dial_target(contact) if manual else publishable_target(contact)
+        if target is None:
             continue
-        number, uri = remote_dial_target(contact)
+        number, uri = target
         if manual:
             uri = next(portable_sip_uris(contact.sip_uris[:1]), "")
         elif uri:
@@ -43,29 +44,35 @@ def directory_page(book, query, offset, limit, viewer="", destinations=()):
         if not (number or uri or extension):
             continue
         total += 1
-        if not merge and (total <= offset or len(items) >= limit):
+        if not merge and (total <= offset or len(candidates) >= limit):
             continue
-        items.append({
-            "id": contact.id if manual else ldap_contact_uid(contact),
-            "name": contact.display_name(), "extension": extension, "number": number, "sip_uri": uri,
-            "metadata": {"contact_source": contact.source_id, "quick_dial": contact.quick_dial,
-                         "contact_numbers": list(remote_numbers(contact)), "organization": contact.organization,
-                         "categories": sorted(contact.categories)},
-        })
+        identity = contact.id if manual else ldap_contact_uid(contact)
+        candidates.append((contact.display_name(), identity, contact, number, uri, extension))
     if merge:
+        needle = query.strip().casefold()
         for row in destinations:
             if not row.metadata.get("directory_destination"):
                 continue
             uri = next(portable_sip_uris([row.sip_uri]), "") if row.sip_uri else ""
             fields = (row.display_name, row.extension, row.number, uri)
-            if query and not any(query.strip().casefold() in f.casefold() for f in fields if f):
+            if query and not any(needle in f.casefold() for f in fields if f):
                 continue
-            items.append({"id": row.id, "name": row.display_name, "extension": row.extension,
-                          "number": row.number, "sip_uri": uri,
-                          "metadata": {"contact_source": "internal", "quick_dial": row.metadata.get("quick_dial", True)}})
-        items.sort(key=lambda item: (item["name"].casefold(), item["id"]))
-        total = len(items)
-        items = items[offset:offset + limit]
+            candidates.append((row.display_name, row.id, row, row.number, uri, row.extension))
+        candidates.sort(key=lambda item: (item[0].casefold(), item[1]))
+        total = len(candidates)
+        candidates = candidates[offset:offset + limit]
+
+    # Only the current page needs secondary numbers, categories and metadata.
+    items = []
+    for name, identity, record, number, uri, extension in candidates:
+        if isinstance(record, Contact):
+            metadata = {"contact_source": record.source_id, "quick_dial": record.quick_dial,
+                        "contact_numbers": list(remote_numbers(record)), "organization": record.organization,
+                        "categories": sorted(record.categories)}
+        else:
+            metadata = {"contact_source": "internal", "quick_dial": record.metadata.get("quick_dial", True)}
+        items.append({"id": identity, "name": name, "extension": extension,
+                      "number": number, "sip_uri": uri, "metadata": metadata})
     return {"items": items, "total": total}
 
 

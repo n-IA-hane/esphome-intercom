@@ -1198,7 +1198,7 @@ class VoipStackCard extends HTMLElement {
 
   _migrateAccountTargetPreference() {
     if (!this._legacyAccountTargetId) return;
-    const matches = this._rosterEntries.filter(entry =>
+    const matches = this._rosterEntries.filter(entry => entry.metadata?.quick_dial !== false &&
       (entry.metadata?.device_id || entry.id || entry.name) === this._legacyAccountTargetId);
     if (matches.length === 1 && publicDialTarget(matches[0])) {
       this._saveAccountTargetPreference(publicDialTarget(matches[0]));
@@ -1572,9 +1572,10 @@ class VoipStackCard extends HTMLElement {
       const field = owner === this ? "_directoryChoice" : "directoryChoice";
       if (owner?.[field] && !stillListed(this._directory, owner[field])) owner[field] = null;
     }
+    // Group membership edits replace the whole selection, including groups
+    // listed only in Phonebook. Apply quick dial policy at the dial menu.
     for (const entry of contacts) {
       if (!entry || typeof entry !== "object") continue;
-      if (entry.metadata?.quick_dial === false) continue;
       const id = String(entry.id || "").trim();
       if (!id && !publicDialTarget(entry)) continue;
       rosterEntries.push({
@@ -3916,7 +3917,7 @@ class VoipStackCard extends HTMLElement {
     const entries = this._rosterEntries || [];
     const self = entries.find((entry) => entry.metadata?.device_id === deviceId);
     const policy = self?.metadata?.call_policy || {};
-    const names = entries.filter((entry) => entry.enabled !== false && entry !== self)
+    const names = entries.filter((entry) => entry.enabled !== false && entry !== self && entry.metadata?.quick_dial !== false)
       .map(publicDialTarget).filter(Boolean);
     for (const [field, slot] of [
       ["forward_to", "always"], ["busy_to", "busy"], ["unavailable_to", "unavailable"],
@@ -4170,6 +4171,9 @@ class VoipStackCard extends HTMLElement {
         byName.set(choice.name, byName.has(choice.name) && byName.get(choice.name) !== choice.id ? null : choice.id);
       }
       const selected = new Set(saved.map(value => choices.has(value) ? value : byName.get(value) || value));
+      // The shared rows alone may omit an existing account-only membership.
+      const incomplete = this._directoryVersion != null && !this._directoryScope?.ready &&
+        [...selected].some(id => !choices.has(id));
       const sorted = [...choices.values()].sort((a, b) => a.name.localeCompare(b.name));
       const signature = JSON.stringify(sorted);
       if (controls.options.dataset.options !== signature) {
@@ -4184,10 +4188,12 @@ class VoipStackCard extends HTMLElement {
         controls.options.dataset.options = signature;
       }
       for (const checkbox of controls.options.querySelectorAll("input")) {
+        checkbox.disabled = incomplete;
         if (!this._routingSettingsBusy) checkbox.checked = selected.has(checkbox.value);
       }
       controls.root.setAttribute("aria-busy", this._routingSettingsBusy ? "true" : "false");
-      controls.summary.textContent = sorted.filter(choice => selected.has(choice.id)).map(choice => choice.name).join(", ")
+      controls.summary.textContent = incomplete ? this._t("Unavailable") :
+        sorted.filter(choice => selected.has(choice.id)).map(choice => choice.name).join(", ")
         || this._t("Choose groups");
     }
   }

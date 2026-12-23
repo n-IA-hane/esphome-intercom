@@ -910,13 +910,20 @@ def _viewers(values, accounts) -> tuple[str, ...]:
     vol.Required("source_id"): str,
     vol.Required("value"): vol.In(_OVERRIDES),
     vol.Required("quick_dial"): bool,
+    vol.Optional("previous_override"): vol.In(_OVERRIDES),
+    vol.Optional("previous_quick_dial"): bool,
     **_VIEWERS,
 })
 async def websocket_set_contact_visibility(hass, connection, msg, entry, runtime):
     store = runtime.contacts
     source = msg["source_id"]
     current = next((c for c in store.contacts(source) if c.id == msg["contact_id"]), None)
-    if current is None or list(current.visible_to) != msg["previous_visible_to"]:
+    # Everyone and Nobody both have empty viewer lists. An old panel
+    # without a snapshot must never publish an explicitly hidden contact.
+    if (current is None or list(current.visible_to) != msg["previous_visible_to"]
+            or current.share_override != msg.get("previous_override", current.share_override)
+            or current.quick_dial != msg.get("previous_quick_dial", current.quick_dial)
+            or ("previous_override" not in msg and current.share_override == "hide" and msg["value"] != "hide")):
         connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
         return
     try:

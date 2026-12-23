@@ -791,6 +791,12 @@ class ContactsPanel extends HTMLElement {
     const t = text => this.translate(text);
     const connection = this.connection;
     const state = visibilityDraft(item, synced);
+    // Everyone and Nobody both have an empty audience. Keep the original
+    // sharing policy and shortcut choice even if the list refreshes mid-edit.
+    const previous = state.destination ? {previous: state.destination} : {
+      previous_override: item.share_override ?? "inherit", previous_quick_dial: state.quick,
+    };
+    const previousViewers = [...state.ids];
     const dialog = this.visibilityDialog = h("dialog", {class: "dialog", "aria-labelledby": "visibility-title"});
     const save = h("button", {type: "button", class: "primary", textContent: t("Save")});
     const fields = this.visibilityFields(state, undefined, () => {
@@ -809,13 +815,13 @@ class ContactsPanel extends HTMLElement {
     fields.refresh();
     save.onclick = async () => {
       if (dialog.inert || save.disabled) return;
-      const audience = {visible_to: visibleTo(state), previous_visible_to: item.visible_to || []};
+      const audience = {visible_to: visibleTo(state), previous_visible_to: previousViewers, ...previous};
       dialog.inert = true;
       this.say("");
       try {
         if (state.destination) {
           await this.call("set_destination_visibility", {
-            subentry_id: item.subentry_id, previous: state.destination,
+            subentry_id: item.subentry_id,
             visibility: state.mode === "hide" ? "hidden" : state.quick ? "quick" : "book",
             ...audience,
           });

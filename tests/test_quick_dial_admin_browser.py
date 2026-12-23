@@ -491,6 +491,8 @@ def test_contact_visibility_is_independent_of_linked_accounts_and_source_rules(c
             "type": "voip_stack/contacts/set_contact_visibility", "contact_id": contact, "source_id": source,
             "value": "share", "quick_dial": False, "visible_to": ["other"],
             "previous_visible_to": ["old"] if source == "manual" else [],
+            "previous_override": "share" if source == "manual" else "inherit",
+            "previous_quick_dial": True,
         }]
         button.click()
         expect(scope).to_have_value("selected")
@@ -501,7 +503,39 @@ def test_contact_visibility_is_independent_of_linked_accounts_and_source_rules(c
         expect(button).to_contain_text("Use address book settings" if source != "manual" else "Nobody")
         command = calls(page, "set_contact_visibility")[-1]
         assert command["value"] == reset and command["visible_to"] == [] and command["previous_visible_to"] == ["other"]
+        assert command["previous_override"] == "share" and command["previous_quick_dial"] is False
         assert not calls(page, "set_share") and not calls(page, "set_presentation")
+        browser.close()
+
+
+@pytest.mark.parametrize("contact", ["pizza", "mom"])
+def test_stale_visibility_editor_keeps_the_original_choice_until_server_refresh(contact):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.evaluate("""id => {
+          const sources=handlers.sources;
+          handlers.sources=async()=>({...await sources(),entry_id:"pbx"});
+          Object.assign(fixtures[id], {share_override:"share",shared:true,quick_dial:true});
+          handlers.set_contact_visibility=async()=>{
+            throw {code:"contact_changed",message:"Contacts changed. Refresh and retry."};
+          };
+        }""", contact)
+        mount(page)
+        button = page.locator(f'li[data-id="{contact}"] .visibility-button')
+        button.click()
+        dialog = page.get_by_role("dialog")
+        # A concurrent editor hides this contact while the open dialog still shows Everyone.
+        page.evaluate("""id => Object.assign(fixtures[id], {share_override:"hide",shared:false})""", contact)
+        dialog.get_by_label("Also add a quick dial button").uncheck()
+        dialog.get_by_role("button", name="Save").click()
+        expect(button).to_contain_text("Nobody")
+        expect(page.locator(".toast")).to_have_text("Contacts changed. Refresh and retry.")
+        command, = calls(page, "set_contact_visibility")
+        assert command["previous_override"] == "share" and command["previous_quick_dial"] is True
+        assert command["value"] == "share" and command["quick_dial"] is False
+        assert command["previous_visible_to"] == command["visible_to"] == []
         browser.close()
 
 

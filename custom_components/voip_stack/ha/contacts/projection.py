@@ -47,14 +47,20 @@ def remote_dial_target(contact: Contact) -> tuple[str, str]:
     return "", uri
 
 
-def is_publishable(contact: Contact) -> bool:
+def publishable_target(contact: Contact) -> tuple[str, str] | None:
     from ...pbx.plan.roster import roster_field_allowed
 
     name = contact.display_name()
     if not name or not roster_field_allowed("name", name):
-        return False
+        return None
     number, uri = remote_dial_target(contact)
-    return bool(number or uri) and roster_field_allowed("number", number)
+    if not (number or uri) or not roster_field_allowed("number", number):
+        return None
+    return number, uri
+
+
+def is_publishable(contact: Contact) -> bool:
+    return publishable_target(contact) is not None
 
 
 def remote_numbers(contact: Contact) -> tuple[str, ...]:

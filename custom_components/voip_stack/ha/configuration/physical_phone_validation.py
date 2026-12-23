@@ -26,8 +26,10 @@ def physical_slot(value):
 
 
 def physical_binding_snapshot(row):
-    """Include the keys that can be retired by a managed line change."""
-    return row.data["lines"], row.data.get("keys") if row.data.get("catalog_origin") else None
+    """Positions and assignments are meaningful only on this device and profile revision."""
+    data = row.data
+    return (data.get("mac"), data.get("profile_id"), data.get("catalog_commit"),
+            data.get("catalog_origin"), data.get("catalog_revision"), data["lines"], data.get("keys"))
 
 
 def managed_keys_lose_owner(phone, profile, lines):
