@@ -203,6 +203,48 @@ def test_account_link_opens_the_right_contact_and_marks_orphaned_rules_once(dela
         browser.close()
 
 
+@pytest.mark.parametrize("link", [False, True])
+def test_switching_away_from_a_new_extension_never_creates_an_account(link):
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        linked_panel(page)
+        page.get_by_role("button", name="Add contact").click()
+        edit = page.get_by_role("dialog", name="Add contact")
+        edit.get_by_label("Name", exact=True).fill("Alex")
+        edit.get_by_label("Number", exact=True).fill("020000000")
+        choices = edit.get_by_role("group", name="Phone extension", exact=True)
+        only = choices.get_by_role("radio", name="Address book only", exact=True)
+        existing = choices.get_by_role("radio", name="Use an existing extension", exact=True)
+        create = choices.get_by_role("radio", name="Create a new extension", exact=True)
+        expect(only).to_be_checked()
+        expect(existing).to_be_visible()
+        create.check()
+        extension = edit.get_by_label("Extension number", exact=True)
+        extension.fill("451")
+        existing.check()
+        expect(extension).to_have_count(0)
+        picker = edit.get_by_label("Choose an existing SIP account")
+        expect(picker).to_be_visible()
+        if link:
+            picker.select_option("home")
+            expect(edit.get_by_text("Living room · 202 · home", exact=True)).to_be_visible()
+        else:
+            only.check()
+            expect(picker).to_have_count(0)
+            expect(only).to_be_checked()
+        expect(edit.get_by_role("button", name="Review phone login")).to_have_count(0)
+        assert not calls(page, "save")
+        edit.get_by_role("button", name="Save", exact=True).click()
+        expect(edit).to_have_count(0)
+        saved, = calls(page, "save")
+        assert "create_account" not in saved
+        assert saved["contact"]["account_links"] == ([{"entry_id": "pbx", "subentry_id": "home"}] if link else [])
+        assert saved["contact"]["numbers"][0]["raw"] == "020000000"
+        browser.close()
+
+
 def test_contact_account_form_uses_only_the_native_subentry_api_and_can_cancel():
     from playwright.sync_api import expect, sync_playwright
 
@@ -236,21 +278,90 @@ def test_contact_account_form_uses_only_the_native_subentry_api_and_can_cancel()
         page.get_by_role("button", name="Add contact").click()
         edit = page.get_by_role("dialog", name="Add contact")
         edit.get_by_label("Name", exact=True).fill("Office")
-        edit.get_by_role("combobox", name="SIP account", exact=True).select_option("create")
-        edit.get_by_label("New account extension").fill("451")
-        edit.get_by_role("button", name="Continue").click()
+        edit.get_by_role("radio", name="Create a new extension", exact=True).check()
+        expect(edit.get_by_text("Enter the number people will dial to call this person, for example 418.")).to_be_visible()
+        extension = edit.get_by_label("Extension number", exact=True)
+        extension.fill("451")
+        expect(edit.get_by_text("Dial 451 to call this person.")).to_be_visible()
+        assert not calls(page, "save") and not page.evaluate("nativeCalls")
+        review = edit.get_by_role("button", name="Review phone login", exact=True)
+        review.click()
         account = page.get_by_role("dialog", name="SIP account")
         expect(account.locator("ha-form")).to_contain_text("routing membership")
         account.get_by_role("button", name="Cancel").click()
-        expect(account).to_have_count(0)
+        expect(page.locator("dialog.account-dialog")).to_have_count(0)
         expect(edit).to_be_visible()
-        edit.get_by_role("button", name="Continue").click()
+        expect(extension).to_have_value("451")
+        assert [c["method"] for c in page.evaluate("nativeCalls")] == ["GET", "DELETE"]
+        review.click()
         account.get_by_role("button", name="Save").click()
         expect(page.get_by_text("Contact saved.")).to_be_visible()
         assert [c["method"] for c in page.evaluate("nativeCalls")] == ["GET", "DELETE", "GET", "POST"]
         assert all(c["url"] == "config/config_entries/subentries/flow/create-desk" for c in page.evaluate("nativeCalls"))
         assert all(c["create_account"] == {"extension": "451"} and "password" not in str(c)
                    for c in calls(page, "save"))
+        browser.close()
+
+
+def test_linked_account_password_stays_in_the_native_edit_flow():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        linked_panel(page, deep=True)
+        page.evaluate("""() => {
+          customElements.define('ha-form', class extends HTMLElement {});
+          window.nativeCalls = [];
+          const flow = 'config/config_entries/subentries/flow';
+          let saved, step;
+          window.hasSavedPassword = form => form.schema[0].selector.text.type === 'password'
+            && form.schema[0].default === '' && form.data.password === saved;
+          panel.hass.callApi = async (method, url, data) => {
+            if (method === 'POST' && url === flow) {
+              if (data.handler.join('/') !== 'pbx/phone' || data.subentry_id !== 'desk') throw Error();
+              nativeCalls.push('open');
+              saved = ' ' + crypto.randomUUID() + ' ';
+              step = {type:'form', flow_id:'edit-desk', step_id:'sip_account', handler:data.handler,
+                data_schema:[{name:'password', selector:{text:{type:'password'}}, default:'',
+                              description:{suggested_value:saved}}]};
+              return step;
+            }
+            if (url !== flow + '/edit-desk') throw Error();
+            if (method === 'DELETE') {
+              nativeCalls.push('cancel');
+              return {};
+            }
+            if (method !== 'POST' || data.password !== '') throw Error();
+            nativeCalls.push('blank');
+            if (step.errors) return {type:'abort', reason:'account_changed'};
+            step = {...step, errors:{base:'phone_alias_conflict'}};
+            return step;
+          };
+        }""")
+        configure = page.get_by_role("button", name="Configure SIP account · Office")
+        configure.click()
+        account = page.locator("dialog.account-dialog")
+        form = account.locator("ha-form")
+        assert form.evaluate("el => hasSavedPassword(el)")
+        account.get_by_role("button", name="Cancel").click()
+        expect(account).to_have_count(0)
+        assert page.evaluate("nativeCalls") == ["open", "cancel"]
+
+        page.get_by_role("button", name="Contact details · Office").click()
+        configure.click()
+        assert form.evaluate("el => hasSavedPassword(el)")
+        form.evaluate("el => el.dispatchEvent(new CustomEvent('value-changed', {detail:{value:{password:''}}}))")
+        account.get_by_role("button", name="Save").click()
+        expect(account.get_by_role("alert")).to_have_text("phone_alias_conflict")
+        assert form.evaluate("el => el.data.password === ''")
+        account.get_by_role("button", name="Save").click()
+        expect(form).to_have_count(0)
+        expect(account.get_by_role("alert")).to_have_text("The account could not be saved.")
+        expect(account.get_by_role("button", name="Save")).to_be_disabled()
+        account.get_by_role("button", name="Cancel").click()
+        expect(account).to_have_count(0)
+        assert page.evaluate("nativeCalls") == ["open", "cancel", "open", "blank", "blank"]
+        assert page.evaluate("!JSON.stringify(requests).includes('password')")
         browser.close()
 
 
@@ -287,10 +398,15 @@ def test_direct_panel_load_can_finish_native_creation_without_lovelace():
         page.get_by_role("button", name="Aggiungi contatto").click()
         edit = page.get_by_role("dialog", name="Aggiungi contatto")
         edit.get_by_label("Nome", exact=True).fill("Studio")
-        edit.get_by_role("combobox", name="Account SIP", exact=True).select_option("create")
-        edit.get_by_label("Interno del nuovo account").fill("207")
+        choices = edit.get_by_role("group", name="Interno telefonico", exact=True)
+        expect(choices.get_by_role("radio", name="Solo rubrica", exact=True)).to_be_checked()
+        expect(choices.get_by_role("radio", name="Collega un interno esistente", exact=True)).to_be_visible()
+        choices.get_by_role("radio", name="Crea un nuovo interno", exact=True).check()
+        edit.get_by_label("Numero interno", exact=True).fill("207")
+        expect(edit.get_by_text("Per chiamare questa persona, componi 207.")).to_be_visible()
         expect(edit.get_by_label("Numero privato")).to_be_checked()
-        edit.get_by_role("button", name="Continua").click()
+        assert edit.evaluate("node => node.scrollWidth <= node.clientWidth")
+        edit.get_by_role("button", name="Rivedi nome utente e password", exact=True).click()
         account = page.get_by_role("dialog", name="Account SIP")
         expect(account.get_by_label("Utente SIP")).to_have_value("207")
         assert account.locator('input[type="password"]').evaluate("el=>Boolean(el.value)")

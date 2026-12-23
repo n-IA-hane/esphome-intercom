@@ -148,16 +148,17 @@ export async function editAccount(panel, { entryId, subentryId, flowId, settings
     }
     if (step.type !== "form") {
       current = undefined;
+      // An aborted flow may still be showing a previous SIP password.
+      form?.remove();
+      form = undefined;
       submit.disabled = true;
       showError(hass.localize?.(PREFIX + "abort." + step.reason) || t("The account could not be saved."));
       return;
     }
     current = step.flow_id;
-    // A blank native edit field keeps the existing credential on the server.
-    if (subentryId) {
-      step.data_schema = step.data_schema.map(field => field.name === "password" ? { ...field, default: "" } : field);
-    }
-    const values = form?.data || initialValues(step.data_schema);
+    // HA supplies the masked password selector and its suggestion. A retry
+    // keeps the user's input, including a deliberately cleared password.
+    const values = form?.data ?? initialValues(step.data_schema);
     form?.remove();
     form = customElements.get("ha-form") ? nativeForm(hass, step, values) : accountTextFields(hass, step, values, t);
     controls.before(form);
@@ -179,7 +180,8 @@ export async function editAccount(panel, { entryId, subentryId, flowId, settings
         showError(t("The account could not be saved."));
       }
     } finally {
-      saving = cancel.disabled = form.disabled = false;
+      saving = cancel.disabled = false;
+      if (form) form.disabled = false;
       if (!live()) closeFlow();
     }
   };

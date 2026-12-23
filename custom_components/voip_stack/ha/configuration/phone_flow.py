@@ -47,6 +47,7 @@ from .phone_config import (
     CONF_PHONE_USERNAME,
     CONF_PHONE_VIDEO_ENABLED,
     CONF_PHONE_POLICY,
+    PHONE_SUBENTRY_TYPE,
     persisted_phone_policy,
     draft_phone_subentry,
     phone_endpoint_id,
@@ -94,6 +95,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     _kind: EndpointKind | None = None
     _reconfigure = False
     _suggested_password = ""
+    _initial_password: str | None = None
     _account_draft = None
     _pending_contact: PendingAccountContact | None = None
     _physical_binding_options = None
@@ -232,22 +234,20 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 default=policy.ringing_timeout if policy.ringing_timeout is not None else entry.data.get('default_ringing_timeout', 0),
                 visible={'field': 'inherit_ringing_timeout', 'value': False})] = NumberSelector({
             'min': 0, 'max': 3600, 'step': 0.1, 'unit_of_measurement': 's', 'mode': 'box'})
-        if not self._reconfigure and not self._suggested_password:
-            self._suggested_password = str(current.get(CONF_PHONE_PASSWORD) or generate_password())
-        fields.update(
-            {
-                vol.Optional(
-                    CONF_PHONE_USERNAME,
-                    default=str(current.get(CONF_PHONE_USERNAME) or ""),
-                ): TextSelector(),
-                vol.Required(
-                    CONF_PHONE_PASSWORD,
-                    default="" if self._reconfigure else self._suggested_password,
-                ): TextSelector(
-                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
-                ),
-            }
-        )
+        fields[vol.Optional(CONF_PHONE_USERNAME, default=str(current.get(CONF_PHONE_USERNAME) or ""))] = TextSelector()
+        password_field: vol.Marker
+        if self._reconfigure:
+            # HA's masked selector shows the suggestion in this admin flow only.
+            # The frontend can omit a cleared optional field on submission.
+            password_field = vol.Optional(
+                CONF_PHONE_PASSWORD, default="",
+                description={"suggested_value": self._initial_password} if self._initial_password else {},
+            )
+        else:
+            if not self._suggested_password:
+                self._suggested_password = str(current.get(CONF_PHONE_PASSWORD) or generate_password())
+            password_field = vol.Required(CONF_PHONE_PASSWORD, default=self._suggested_password)
+        fields[password_field] = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
         if self._external_call_access_initial is None:
             self._external_call_access_initial = not bool(external_call_denied(entry.data, own_targets[0]))
         permission_default = (self._external_call_access_initial
@@ -319,8 +319,15 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         if recipients or selected_mail:
             disabled = translated.get(f"component.{DOMAIN}.selector.phone_route.options.mail_off", "No email")
             options = [{"value": "off", "label": disabled}]
+            from .smtp_delivery import smtp_recipient_details
+
+            details = smtp_recipient_details(self.hass)
             for identity, recipient in recipients.items():
-                options.append({"value": identity, "label": recipient.name or recipient.original_name or recipient.entity_id})
+                label = recipient.name or recipient.original_name
+                address = details.get(identity, {}).get("email")
+                if address and label and address not in label:
+                    label = f"{label} ({address})"
+                options.append({"value": identity, "label": label or address or recipient.entity_id})
             if selected_mail and selected_mail not in recipients:
                 options.append({"value": selected_mail, "label": "SMTP (unavailable)"})
             fields[vol.Optional("voicemail_email_recipient", default=selected_mail or "off")] = SelectSelector({
@@ -727,7 +734,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                                         errors={"base": "phone_forward_loop" if str(error) == 'phone_forward_loop' else "phone_alias_conflict"})
         current = None
         if self._reconfigure:
-            if _mailbox_snapshot(row.data) != _mailbox_snapshot(prior):
+            if self._account_credentials_changed() or _mailbox_snapshot(row.data) != _mailbox_snapshot(prior):
                 return self.async_abort(reason="account_changed")
             if remove_mailbox and self._current_data().get("voicemail", {}).get("enabled"):
                 from ..runtime.entry import require_runtime_data
@@ -744,7 +751,9 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                         errors={"base": "mailbox_removal_failed"},
                     )
                 data["voicemail"] = {}
-                if selected_esp != self._initial_esp_binding and account_changed():
+                if self._account_credentials_changed() or (
+                    selected_esp != self._initial_esp_binding and account_changed()
+                ):
                     return self.async_abort(reason="account_changed")
             # Mailbox cleanup may yield. Recheck the current namespace at the
             # final synchronous boundary rather than committing an old draft.
@@ -864,9 +873,24 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         finally:
             super().async_remove()
 
+    def _account_credentials_changed(self) -> bool:
+        """Check the selected account again after catalog or device operations."""
+        if not self._reconfigure or not (subentry_id := self.context.get("subentry_id")):
+            return False
+        row = self._get_entry().subentries.get(subentry_id)
+        if (row is None or row.subentry_type != PHONE_SUBENTRY_TYPE
+                or row.data.get(CONF_PHONE_KIND) != EndpointKind.SIP_ACCOUNT.value):
+            return True
+        password = str(row.data.get(CONF_PHONE_PASSWORD) or "")
+        if self._initial_password is None:
+            self._initial_password = password
+        return password != self._initial_password
+
     def _account_form(self, **kwargs):
         from urllib.parse import urlencode
 
+        if self._account_credentials_changed():
+            return self.async_abort(reason="account_changed")
         query = {"entry_id": self._get_entry().entry_id}
         if self._reconfigure and self.context.get("subentry_id"):
             query.update(account=self.context["subentry_id"], mobile="1")
@@ -884,14 +908,11 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     async def async_step_sip_account(self, user_input=None):
         """Configure one standard SIP registrar account."""
         from .physical_phone import async_account_physical_binding_options
-        # A standalone editor can supply the account directly. Only a native
-        # reconfigure context identifies a subentry to track across catalog I/O.
-        subentry_id = self.context.get("subentry_id") if self._reconfigure else None
-        if subentry_id is not None and subentry_id not in self._get_entry().subentries:
+        if self._account_credentials_changed():
             return self.async_abort(reason="account_changed")
         self._physical_binding_options = await async_account_physical_binding_options(
             self.hass, self._get_entry(), str(self._current_data().get(CONF_PHONE_ENDPOINT_ID) or ""))
-        if subentry_id is not None and subentry_id not in self._get_entry().subentries:
+        if self._account_credentials_changed():
             return self.async_abort(reason="account_changed")
         if user_input is not None:
             if (self._reconfigure and self._initial_mailbox is not None

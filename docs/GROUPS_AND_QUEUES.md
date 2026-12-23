@@ -225,6 +225,15 @@ data:
 
 ### Handle several exits in one automation
 
+If every caller should leave a message when the queue is empty, choose
+the department mailbox directly under **Fallback destinations**. For a
+mailbox on extension **3000**, you can also enter `voicemail+3000`.
+
+Use an automation when the same queue exit should lead to different places.
+For example, the front desk can route a call from an authenticated door
+phone to a backup team and send outside callers to voicemail. Check the
+original account for the door phone before applying the public call rule.
+
 Choose an Automation contact as the destination for each exit you
 want to handle. In **VoIP call received** select its **Automation contact device**.
 **Reason for leaving the queue** reads `trigger.call.queue_exit_reason`.

@@ -45,7 +45,7 @@ address here, or add it from Contacts later.
 2. Under **SalesMail**, turn on **Voicemail**. For a transcript, select a
    [speech recognition provider and language](#save-transcripts-on-new-messages)
    and check **Transcribe new messages**.
-3. Check **Send to sales@example.org**. If several senders are available,
+3. Choose **Send to sales@example.org**. If several senders are available,
    select **SMTP sender**. Choose **Save**.
 
 <img src="images/contacts-voicemail-email.png" width="390" alt="Contact details for SalesMail 3000 with voicemail, transcription and delivery to the Sales inbox enabled">
@@ -60,9 +60,11 @@ also has a personal account, its delivery settings stay separate.
 
 <img src="images/voicemail-email.png" width="390" alt="Account options with Voicemail and Transcribe new messages enabled and Sales inbox selected for delivery">
 
-**Changing the address?** Check **Current recipient**. Choose **Send to**
-with the new address to move delivery. Otherwise the previous inbox keeps
-receiving messages, even after an import or sync.
+**Changing the address?** The contact email belongs to the person or team.
+Each mailbox has its own recipient. Below the email field, choose **Send to**
+with the new address and save. Leaving **Current recipient** selected keeps
+the previous inbox. Editing or importing contact details alone never redirects
+recordings. The SIP account editor shows the same saved recipient.
 
 **To stop email and keep recordings**, choose **Stop sending email** in
 Contacts or **No email** in the SIP account. Disabling **Voicemail** deletes

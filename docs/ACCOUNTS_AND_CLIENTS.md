@@ -7,9 +7,17 @@ voicemail, forwarding rules and Do Not Disturb setting.
 <img src="images/sip-account-clients.png" width="510" alt="Kitchen 203 is one SIP account shared by an ESPHome phone, a SIP desk phone, a laptop softphone, a dashboard card and Companion Phone on Android.">
 
 Open **Settings > Devices & services > VoIP Stack** and choose the gear
-beside **Kitchen**. For a SIP desk phone or a softphone such as Zoiper, use
-the SIP username and password here, together with the server address and
-SIP port. On a dashboard card, select Kitchen in **SIP account** mode.
+beside **Kitchen**. To register a second phone or a softphone such as Zoiper,
+select the eye beside **SIP password**. Enter the displayed username and
+password on the new phone along with the server address and SIP port.
+Choose **Cancel** when you finish reading. This keeps the first phone working.
+
+Only an administrator can open the account editor. The saved password is
+sent to that editor when it opens and stays masked until you select the eye.
+Clearing the field during an edit keeps the current password. If you save
+a different password, update every client that uses the account.
+
+For a dashboard card, select Kitchen in **SIP account** mode.
 For the Android app, see [Companion Phone](USER_GUIDE.md#android-incoming-calls).
 
 An [ESPHome phone](USER_GUIDE.md#add-an-esphome-phone) starts with its own

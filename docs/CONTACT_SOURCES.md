@@ -115,19 +115,20 @@ evening. Keep both accounts and put Alex's mobile number in one place. A
 change to that number then follows every rule that uses it.
 
 Open **Contacts** as an administrator. Choose **Add contact**, or select
-**Edit** on a manual contact. Under **SIP accounts** choose one of these
-options.
+**Edit** on a manual contact. Under **Phone extension**, choose how people
+will reach this person.
 
-| Choice | What happens when you save |
+| Choice | What happens |
 | --- | --- |
-| **Contact only** | Save an address book contact with a number, extension or SIP address. |
-| **Link an existing account** | Choose Office, then Home. Each account keeps its own login, devices, mailbox and call rules. |
-| **Create a SIP account** | Enter a free **New account extension** and select **Continue**. The Home Assistant account editor suggests the extension as the SIP username and generates a password. You can change either. Cancelling leaves the contact and account unchanged. |
+| **Address book only** | Save the contact's details. You can add a phone account later. |
+| **Use an existing extension** | Choose Office, then link Home as well if needed. Both accounts keep their existing settings. |
+| **Create a new extension** | Enter an unused number, such as **201**. People will dial **201** to call Alex. |
 
-Under **Want this person to have an extension?**, choose **Create
-a SIP account** to open the account editor when you continue.
+Select **Review phone login**. The account editor fills in **201** as the
+username and generates a password to use on the phone. You can edit either
+credential. Choose **Save** to create the account or **Cancel** to go back.
 
-<img src="images/contacts-new-account.png" width="390" alt="Add contact for Alex with Create a SIP account selected and 201 in New account extension">
+<img src="images/contacts-new-account.png" width="390" alt="The three extension choices for Alex with Create a new extension selected and 201 as the number to dial">
 
 You can also start on an existing SIP account. Choose **Contact details**
 beside the account and select a manual contact or **New contact**. A single
