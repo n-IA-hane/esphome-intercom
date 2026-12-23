@@ -142,6 +142,42 @@ The firmware candidate bundler includes these materials; if sharing a binary
 directly from another build tool, provide the notice and license files alongside
 it. These texts do not need to be stored in the ESP's runtime memory.
 
+## Waveshare S3 audio board with quiet calls
+
+The [headless VoIP-only profile](../yamls/voip-only/single-bus/waveshare-s3-voip.yaml)
+provides **Mic Gain** for processed speech and **Master Volume** for playback.
+To adjust the microphone before echo cancellation, add the optional controls
+below to your device YAML. Merge any existing `esp_audio_stack` and `number`
+sections and keep your existing TDM level sensors.
+
+Check your board revision first. The [Waveshare ESP32-S3-AUDIO-Board 1.1 schematic](https://files.waveshare.com/wiki/ESP32-S3-AUDIO-Board/ESP32-S3-AUDIO-Board_1.1.pdf)
+routes the DAC output to ES7210 MIC3, physical channel `2` counting from zero.
+The profile receives that signal in TDM slot `1`. Leave `tdm_ref_slot` unchanged.
+For other revisions or the LCD Box, check the wiring and the board's own profile.
+
+```yaml
+esp_audio_stack:
+  codec:
+    input:
+      ref_channel: 2
+      ref_gain_db: 24.0
+
+number:
+  - platform: esp_audio_stack
+    input_pga:
+      name: Microphone input gain
+    reference_pga:
+      name: AEC reference gain
+```
+
+The profile starts all ES7210 inputs at 24 dB. This example keeps the same
+starting gain when separating the reference. Previously saved control values
+take precedence. During a call, change one setting at a time and listen at
+the other end. If speech already clips at the microphone input, lower
+**Microphone input gain** first. Increasing **Mic Gain** cannot restore clipped
+speech. **AEC reference gain** adjusts the playback signal used for echo
+cancellation. It does not set the speaker volume.
+
 ## Configuration and familiar PBX names
 
 Each codec has its own ordered `tx` and `rx` lists. `sample_rate` and `frame_ms`
