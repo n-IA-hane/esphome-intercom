@@ -191,10 +191,31 @@ both roles and their permissions.
 
 ## Set up a desk phone
 
-Open the physical phone's settings and select **Open provisioning**,
-then **Copy provisioning URL**. When upgrading from an older path,
-replace the saved URL on the handset or DHCP server once. If it already
-uses `/api/voip/`, keep it.
+A desk phone can now keep the same provisioning URL at home and in the
+office. In **Phone settings and model**, set **Home Assistant URL** to
+**Use internet address**. Both networks must reach the same HTTPS address.
+For a phone that stays on the Home Assistant LAN, choose **Use local address**
+to let it fetch its MAC file directly from its verified IP without a token.
+
+For a model that requests a MAC-based configuration file, the two links look like this.
+
+| Setting | Provisioning URL |
+| --- | --- |
+| Local | `https://ha.lan/api/voip/001122334455.cfg` |
+| Internet | `https://pbx.example.org/api/voip/<token>/001122334455.cfg` |
+
+Internet mode disables the token-free link. The same private URL works on
+the LAN if the phone can resolve the domain, validate its certificate and
+reach the complete path. Check split DNS or NAT loopback if it only works
+away from the office. A reverse proxy must preserve the path and forward
+the original HTTPS scheme to Home Assistant as a trusted proxy. Exclude
+these links from logs and caches. **Regenerate token** revokes the old
+link immediately. Copy the new URL to the phone after rotating it.
+
+Save the phone, select **Open provisioning**, then **Copy provisioning URL**.
+Use the full address shown for your model. Existing phones inherit the
+previous address settings until you choose an address. Saved links under
+`/api/voip/` with a phone ID and token still work.
 
 A separate integration can now add models to the existing provisioning
 editor. The built-in catalog remains available. A profile describes what
@@ -205,6 +226,11 @@ setting up the rest of the desks.
 
 
 ## Fixes
+
+- The eye beside **SIP password** now shows the saved password to an
+  administrator setting up a second phone. Clearing the field keeps it.
+- Filtering Contacts by SIP account no longer flags a phone as a duplicate
+  of its own linked contact. A separate matching contact still gets flagged.
 
 - The incoming number preview distinguishes an offline phone from an
   extension that nobody has created.

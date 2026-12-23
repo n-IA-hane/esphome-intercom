@@ -6,6 +6,7 @@
 """Administrative provisioning actions, separate from normal SIP call control."""
 
 import secrets
+from urllib.parse import urlsplit
 
 import voluptuous as vol
 from homeassistant.core import SupportsResponse
@@ -70,6 +71,8 @@ async def async_provisioning_state(call):
         if not manager.owned() or physical_phone_records(manager.entry).get(phone["phone_id"]) != phone:
             raise ServiceValidationError("Phone provisioning configuration changed")
         result.update(urls)
+        if phone["provisioning_token"] in urlsplit(urls["provisioning_url"]).path.split("/"):
+            result["token_protected"] = True
     return result
 
 

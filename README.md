@@ -512,6 +512,26 @@ or configure a static SIP destination where appropriate. Phone names and
 extensions let these devices call the same rooms, services and contacts used by
 HA and ESP phones. SIP signaling supports UDP and TCP.
 
+### Provision a desk phone at the office or at home
+
+In **Phone settings and model**, choose **Home Assistant URL** for each
+[managed phone](docs/PHONE_PROVISIONING.md#dhcp-and-manual-provisioning).
+VoIP Stack uses the addresses in **Settings > System > Network**.
+
+| Phone location | Select | Example for a MAC-based profile |
+| --- | --- | --- |
+| Same LAN as Home Assistant | **Use local address** | `https://ha.lan/api/voip/001122334455.cfg` |
+| Remote or moving between networks | **Use internet address** | `https://pbx.example.org/api/voip/<token>/001122334455.cfg` |
+
+The short local link needs a direct connection and an IP verified against
+the configured host or a unique DHCP lease. Internet mode disables that
+link. Copy the full private HTTPS URL with its token once and keep it when
+you bring the phone back. Both networks must resolve the domain, accept the
+certificate and reach the complete path. With a reverse proxy, preserve
+the path and original HTTPS scheme. Configure trusted proxies in Home
+Assistant and keep tokens out of logs and caches. SIP registration and
+media connectivity are separate from downloading the configuration.
+
 ESP phones can use multiple named SIP accounts and select the line for a call.
 Home Assistant manages its lines over the existing ESPHome connection.
 You can also configure a line on another PBX directly on the phone. See [ESP accounts and lines](docs/ESP_REGISTRATION.md)

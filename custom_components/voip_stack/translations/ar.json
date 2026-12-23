@@ -346,6 +346,7 @@
         "data": {
           "name": "الاسم",
           "mac": "عنوان MAC",
+          "provisioning_address": "عنوان Home Assistant",
           "profile_id": "طراز الهاتف",
           "update_profile": "تحديث تعليمات الإعداد لطراز الهاتف هذا",
           "account_id": "حساب SIP آخر",
@@ -568,6 +569,7 @@
       "mailbox_removal_failed": "تعذّر حذف صندوق البريد الصوتي. استعد الوصول إلى مجلد الوسائط ثم حاول مرة أخرى.",
       "invalid_phone_mac": "أدخل اثني عشر رقمًا سداسيًا عشريًا لعنوان MAC، ويمكن الفصل بينها اختياريًا بنقطتين رأسيتين أو شرطات.",
       "invalid_phone_profile": "اختر ملف تعريف هاتف مدعومًا وأدخل اسمًا.",
+      "invalid_phone_address": "تحقق من العنوان في الإعدادات > النظام > الشبكة ومن إعدادات HTTP.",
       "invalid_phone_host": "أدخل اسم مضيف أو عنوان IP فقط.",
       "invalid_phone_person": "اختر كيان شخص.",
       "invalid_phone_bindings": "تحقق من مواضع الخطوط والمفاتيح ومراجعها.",
@@ -1390,6 +1392,7 @@
           "data": {
             "name": "الاسم",
             "mac": "عنوان MAC",
+            "provisioning_address": "عنوان Home Assistant",
             "profile_id": "طراز الهاتف",
             "update_profile": "تحديث تعليمات الإعداد لطراز الهاتف هذا",
             "account_id": "حساب SIP آخر",
@@ -1578,6 +1581,7 @@
         "mailbox_removal_failed": "تعذّر حذف صندوق البريد الصوتي. استعد الوصول إلى مجلد الوسائط ثم حاول مرة أخرى.",
         "invalid_phone_mac": "أدخل اثني عشر رقمًا سداسيًا عشريًا لعنوان MAC، ويمكن الفصل بينها اختياريًا بنقطتين رأسيتين أو شرطات.",
         "invalid_phone_profile": "اختر ملف تعريف هاتف مدعومًا وأدخل اسمًا.",
+        "invalid_phone_address": "تحقق من العنوان في الإعدادات > النظام > الشبكة ومن إعدادات HTTP.",
         "invalid_phone_host": "أدخل اسم مضيف أو عنوان IP فقط.",
         "invalid_phone_person": "اختر كيان شخص.",
         "invalid_phone_bindings": "تحقق من مواضع الخطوط والمفاتيح ومراجعها.",
@@ -1705,6 +1709,12 @@
     }
   },
   "selector": {
+    "phone_address": {
+      "options": {
+        "local": "استخدام العنوان المحلي",
+        "internet": "استخدام عنوان الإنترنت"
+      }
+    },
     "call_ingress": {
       "options": {
         "extension": "مكالمة محلية",

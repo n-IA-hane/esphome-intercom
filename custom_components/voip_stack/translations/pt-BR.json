@@ -346,6 +346,7 @@
         "data": {
           "name": "Name",
           "mac": "MAC address",
+          "provisioning_address": "URL do Home Assistant",
           "profile_id": "Modelo do telefone",
           "update_profile": "Atualizar as instruções de configuração deste modelo",
           "account_id": "Outra conta SIP",
@@ -568,6 +569,7 @@
       "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
       "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
       "invalid_phone_profile": "Choose a supported phone profile and enter a name.",
+      "invalid_phone_address": "Verifique o endereço em Configurações > Sistema > Rede e as configurações HTTP.",
       "invalid_phone_host": "Enter only a hostname or IP address.",
       "invalid_phone_person": "Select a person entity.",
       "invalid_phone_bindings": "Check the line and key positions and their references.",
@@ -1390,6 +1392,7 @@
           "data": {
             "name": "Name",
             "mac": "MAC address",
+            "provisioning_address": "URL do Home Assistant",
             "profile_id": "Modelo do telefone",
             "update_profile": "Atualizar as instruções de configuração deste modelo",
             "account_id": "Outra conta SIP",
@@ -1578,6 +1581,7 @@
         "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
         "invalid_phone_mac": "Enter twelve hexadecimal MAC digits, with optional colons or hyphens.",
         "invalid_phone_profile": "Choose a supported phone profile and enter a name.",
+        "invalid_phone_address": "Verifique o endereço em Configurações > Sistema > Rede e as configurações HTTP.",
         "invalid_phone_host": "Enter only a hostname or IP address.",
         "invalid_phone_person": "Select a person entity.",
         "invalid_phone_bindings": "Check the line and key positions and their references.",
@@ -1705,6 +1709,12 @@
     }
   },
   "selector": {
+    "phone_address": {
+      "options": {
+        "local": "Usar endereço local",
+        "internet": "Usar endereço da Internet"
+      }
+    },
     "call_ingress": {
       "options": {
         "extension": "Chamada local",

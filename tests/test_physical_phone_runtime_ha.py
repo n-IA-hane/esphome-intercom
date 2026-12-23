@@ -1356,3 +1356,102 @@ async def test_profile_cache_is_shared_by_the_editor_and_entry_provisioner(phone
         assert editor.manifest is None
     finally:
         await manager.async_close()
+
+
+async def test_rotate_saved_token_from_panel(cached_physical_config, hass_admin_user, hass_read_only_user):
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized
+
+    from custom_components.voip_stack.ha.services.physical_phone_services import (
+        register_physical_phone_services, unregister_physical_phone_services,
+    )
+
+    state = cached_physical_config
+    hass, entry, manager = state.lab.hass, state.lab.entry, state.manager
+    identity = state.data["phone_id"]
+    old = state.data["provisioning_token"]
+    hass.config.external_url = "https://outside.example.org"
+    hass.config.internal_url = "https://inside.example.org"
+
+    async def call(service, user=hass_admin_user, **options):
+        return await hass.services.async_call("voip_stack", service, {"phone_id": identity, **options},
+            blocking=True, return_response=True, context=Context(user_id=user.id))
+
+    register_physical_phone_services(hass)
+    try:
+        for address in ("local", "internet"):
+            sub = entry.subentries[state.subentry.subentry_id]
+            hass.config_entries.async_update_subentry(entry, sub, data={**sub.data, "provisioning_address": address})
+            before = await call("get_phone_provisioning_state", include_url=True)
+            if address == "local":
+                assert not before.get("token_protected")
+                assert old not in before["provisioning_url"]
+        with pytest.raises(Unauthorized):
+            await call("rotate_phone_provisioning_token", hass_read_only_user)
+        assert entry.subentries[state.subentry.subentry_id].data["provisioning_token"] == old
+        result = await call("rotate_phone_provisioning_token")
+        assert result == {"phone_id": identity, "status": "credential_rotated"}
+        assert await manager.async_file(identity, old, state.filename, secure=True) is None
+        await hass.async_block_till_done()
+        current = entry.subentries[state.subentry.subentry_id].data["provisioning_token"]
+        assert current != old
+        assert await manager.async_file(identity, old, state.filename, secure=True) is None
+        assert await manager.async_file(identity, current, state.filename, secure=True)
+        summary = await call("get_phone_provisioning_state")
+        assert old not in str(summary) and current not in str(summary)
+        after = await call("get_phone_provisioning_state", include_url=True)
+        assert before["token_protected"] and after["token_protected"]
+        assert old in before["provisioning_url"]
+        assert after["provisioning_url"] == before["provisioning_url"].replace(old, current)
+    finally:
+        unregister_physical_phone_services(hass)
+
+
+@pytest.mark.parametrize("disable_http_server", [True], indirect=True)
+async def test_phone_url_uses_ha_trusted_proxy_scheme_on_both_networks(
+    phone_lab, monkeypatch, socket_enabled, unused_tcp_port, disable_http_server,
+):
+    from aiohttp import ClientSession
+    from homeassistant.setup import async_setup_component
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import PhoneDiscovery
+    from custom_components.voip_stack.ha.runtime.phone_profile_catalog import PhoneProfileCatalog
+
+    lab = phone_lab
+    lab.hass.config.external_url = "https://phones.example.org"
+    lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
+        "phone_provisioning": {"enabled": True}})
+    data = phone(provisioning_address="internet")
+    add(lab, data)
+    register_cached_account(lab)
+    monkeypatch.setattr(PhoneDiscovery, "async_start", AsyncMock(side_effect=OSError("no multicast")))
+    monkeypatch.setattr(PhoneProfileCatalog, "async_profile", AsyncMock(return_value=cached_profile()))
+    assert await async_setup_component(lab.hass, "http", {"http": {
+        "server_host": ["127.0.0.1"], "server_port": unused_tcp_port,
+        "use_x_forwarded_for": True, "trusted_proxies": ["127.0.0.1"]}})
+    await lab.hass.http.start()
+    try:
+        await async_reconcile_physical_phones(lab.hass, lab.entry)
+        await lab.hass.async_block_till_done()
+        manager = lab.runtime.physical_phones
+        url = await manager.async_provisioning_url(data)
+        root = f"http://127.0.0.1:{unused_tcp_port}/api/voip/"
+        private = root + data["provisioning_token"] + "/"
+        filename = data["mac"] + ".cfg"
+        # X3U Pro appends the filename to its server directory.
+        assert url == lab.hass.config.external_url + "/api/voip/" + data["provisioning_token"] + "/"
+        async with ClientSession() as client:
+            for address in ("192.168.10.8", "203.0.113.8"):
+                headers = {"X-Forwarded-For": address, "X-Forwarded-Proto": "https"}
+                async with client.get(private + filename, headers=headers) as response:
+                    assert response.status == 200 and b"sip.username=first" in await response.read()
+                    assert response.headers["Cache-Control"] == "no-store"
+                async with client.get(root + filename, headers=headers) as response:
+                    assert response.status == 404
+                async with client.get(private + filename, headers={**headers, "X-Forwarded-Proto": "http"}) as response:
+                    assert response.status == 404
+            async with client.get(private + filename) as response:
+                assert response.status == 404
+    finally:
+        await lab.hass.http.stop()
+        if lab.runtime.physical_phones:
+            await lab.runtime.physical_phones.async_close()
