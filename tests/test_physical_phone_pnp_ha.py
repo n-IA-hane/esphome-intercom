@@ -93,16 +93,19 @@ def pnp_request(peer, call_id, vendor="Fanvil"):
     event = f'ua-profile;profile-type="device";vendor="{vendor}";model="{models[vendor]}"'
     if vendor == "snom":
         event += ';version="8.7.3.25.9"'
-    raw = peer.request("SUBSCRIBE", "provision", call_id, extra=(("Event", event), ("Expires", "0")))
     if vendor == "Fanvil":
-        return raw
+        event += ';version="2.12.20";commondigest="";devicedigest=""'
+    expires = "3600" if vendor == "Fanvil" else "0"
+    raw = peer.request("SUBSCRIBE", "provision", call_id, extra=(("Event", event), ("Expires", expires)))
     message = sip.parse_message(raw)
-    uri = f"sip:MAC%3a{peer.username.upper()}@localhost"
+    uri = (f"sip:MAC{peer.username.upper()}@224.0.1.75" if vendor == "Fanvil"
+           else f"sip:MAC%3a{peer.username.upper()}@localhost")
     host, port = peer.address
     headers = [(key, value) for key, value in message.headers if key not in {"From", "To", "Contact"}]
     headers.extend((("From", f"<{uri}>;tag={call_id}"), ("To", f"<{uri}>"),
                     ("Contact", f"<sip:{host}:{port}>"),
-                    ("User-Agent", "snom360/8.7.3.25.9" if vendor == "snom" else "Grandstream GRP2614")))
+                    ("User-Agent", {"snom": "snom360/8.7.3.25.9", "Fanvil": "Fanvil X3UPro 2.12.20",
+                                    "Grandstream": "Grandstream GRP2614"}[vendor])))
     return sip.build_request("SUBSCRIBE", uri, headers)
 
 
@@ -124,7 +127,28 @@ def adopt_candidate(hass, entry, candidate, vendor):
     return record
 
 
-@pytest.mark.parametrize("user", ["MAC%3a00135E000001", "mac%3A00135e000001", "00135E000001"])
+def test_fanvil_x3u_pro_pnp_uses_a_compact_mac_and_a_host_only_contact():
+    from custom_components.voip_stack.ha.device.physical_phone_discovery import pnp_identity
+
+    # Fanvil 2.12.20 uses the compact prefix in Request-URI and From.
+    # Contact supplies the return socket only. Addresses and IDs are examples.
+    request = sip.parse_message(
+        b"SUBSCRIBE sip:MAC001122AABBCC@224.0.1.75 SIP/2.0\r\n"
+        b"Via: SIP/2.0/UDP 192.168.10.67:5060;branch=z9hG4bKexample\r\n"
+        b"From: <sip:MAC001122AABBCC@224.0.1.75>;tag=example\r\n"
+        b"To: <sip:MAC001122AABBCC@224.0.1.75>\r\n"
+        b"Call-ID: example-pnp\r\nCSeq: 1 SUBSCRIBE\r\n"
+        b"Contact: <sip:192.168.10.67:5060>\r\n"
+        b"User-Agent: Fanvil X3UPro 2.12.20\r\n"
+        b'Event: ua-profile;profile-type="device";vendor="Fanvil";model="X3U Pro";version="2.12.20"\r\n'
+        b"Expires: 3600\r\nContent-Length: 0\r\n\r\n")
+    addr = ("192.168.10.67", 5060)
+    assert pnp_identity(request, addr) == ("001122aabbcc", "Fanvil", "X3U Pro")
+    with pytest.raises(ValueError, match="phone_discovery_mac_conflict"):
+        pnp_identity(replace(request, uri="sip:MAC001122AABBCD@224.0.1.75"), addr)
+
+
+@pytest.mark.parametrize("user", ["MAC%3a00135E000001", "mac%3A00135e000001", "mac00135e000001", "00135E000001"])
 def test_pnp_identity_decodes_only_the_complete_uri_user(user):
     from custom_components.voip_stack.ha.device.physical_phone_discovery import pnp_identity
 
@@ -135,7 +159,8 @@ def test_pnp_identity_decodes_only_the_complete_uri_user(user):
     assert pnp_identity(request, ("192.168.10.67", 5060)) == ("00135e000001", "snom", "snom360")
 
 
-@pytest.mark.parametrize("user", ["ordinary", "phone-00135e000001", "00135e000001-tail",
+@pytest.mark.parametrize("user", ["ordinary", "phone-00135e000001", "MAC00135e00000",
+                                  "MAC00135e0000012", "MAC00135e000001zzz", "MACMAC00135e000001", "00135e000001-tail",
                                   "MAC%253a00135e000001", "00135e000001:password"])
 def test_pnp_does_not_mistake_hosts_tags_display_names_or_partial_users_for_mac(user):
     from custom_components.voip_stack.ha.device.physical_phone_discovery import pnp_identity
@@ -353,7 +378,12 @@ async def test_snom_wire_adoption_keeps_source_token_and_native_identity_binding
         lab.runtime.physical_phones = None
 
 
-async def test_real_snom_udp_creates_native_ha_proposal_without_provisioning_or_catalog(pnp_listener, monkeypatch):
+@pytest.mark.parametrize(("vendor", "model", "title", "mac"), [
+    ("snom", "snom360", "Snom 360", "00135e000001"),
+    ("Fanvil", "X3U Pro", "Fanvil X3U Pro", "001122aabbcc"),
+])
+async def test_real_pnp_udp_creates_native_ha_proposal_without_provisioning_or_catalog(
+        pnp_listener, monkeypatch, vendor, model, title, mac):
     """A real datagram reaches Core's actual discovery flow while delivery is off."""
     from homeassistant.components import network
     from custom_components.voip_stack import async_setup
@@ -384,32 +414,32 @@ async def test_real_snom_udp_creates_native_ha_proposal_without_provisioning_or_
     listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
     original_udp = _integration_services(lab.hass).get("udp_listener").udp_server.transport
     transport, peer = await lab.hass.loop.create_datagram_endpoint(
-        lambda: Peer("00135e000001"), local_addr=("127.0.0.4", 0))
+        lambda: Peer(mac), local_addr=("127.0.0.4", 0))
     manager = lab.hass.config_entries.flow
     unrelated = None
     try:
-        transport.sendto(pnp_request(peer, "real-snom-proposal", "snom"), listener)
-        response = await peer.response("real-snom-proposal", method="SUBSCRIBE")
+        transport.sendto(pnp_request(peer, "real-proposal", vendor), listener)
+        response = await peer.response("real-proposal", method="SUBSCRIBE")
         assert response.status_code == 200 and response.body == b""
         await assert_no_notify(peer)
         await lab.hass.async_block_till_done()
         flows = manager.async_progress_by_handler(DOMAIN)
-        proposal = next(flow for flow in flows if flow["context"].get("unique_id") == "physical_phone:00135e000001")
+        proposal = next(flow for flow in flows if flow["context"].get("unique_id") == f"physical_phone:{mac}")
         assert proposal["step_id"] == "phone_discovered"
-        assert proposal["context"]["title_placeholders"]["name"] == "Snom 360"
+        assert proposal["context"]["title_placeholders"]["name"] == title
         candidate = discovery.candidates[peer.username]
         assert candidate.flow_id == proposal["flow_id"]
-        assert candidate.public()["vendor"] == "snom" and candidate.public()["model"] == "snom360"
+        assert candidate.public()["vendor"] == vendor and candidate.public()["model"] == model
         assert candidate.native_subentry is None and not candidate.phone_id and not candidate.token
         assert not physical_phone_records(entry) and lab.runtime.physical_phones is None
         manifest.assert_not_awaited()
         profile.assert_not_awaited()
-        transport.sendto(pnp_request(peer, "same-snom-again", "snom"), listener)
-        assert (await peer.response("same-snom-again", method="SUBSCRIBE")).status_code == 200
+        transport.sendto(pnp_request(peer, "same-again", vendor), listener)
+        assert (await peer.response("same-again", method="SUBSCRIBE")).status_code == 200
         await assert_no_notify(peer)
         await lab.hass.async_block_till_done()
         assert len([flow for flow in manager.async_progress_by_handler(DOMAIN)
-                    if flow["context"].get("unique_id") == "physical_phone:00135e000001"]) == 1
+                    if flow["context"].get("unique_id") == f"physical_phone:{mac}"]) == 1
         ignored = await manager.async_init(DOMAIN, context={"source": SOURCE_IGNORE},
             data={"unique_id": "physical_phone:00135e000002", "title": "Ignored phone"})
         assert ignored["type"] == "create_entry"

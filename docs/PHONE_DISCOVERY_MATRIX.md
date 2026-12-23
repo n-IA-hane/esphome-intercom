@@ -34,6 +34,14 @@ leases. Physical startup and provisioning require separate observation.
 
 ## How a phone can obtain its configuration
 
+**Fanvil X3U Pro.** Enable phone discovery in VoIP Stack and SIP PnP on
+the handset. At startup, firmware 2.12.20 can announce a SIP user such as
+`MAC001122aabbcc`. VoIP Stack recognizes those twelve digits with or without
+the `MAC` prefix. The phone should appear in Home Assistant for review.
+A repeated announcement keeps the same proposal. Confirm the phone before
+provisioning. A DHCP name such as `X3U` alone cannot distinguish the base
+model from the Pro.
+
 With SIP PnP the handset sends a SIP subscription at startup. A compatible
 PBX can reply with a SIP `NOTIFY` containing the provisioning address. With
 DHCP provisioning, the network's existing DHCP server supplies a provisioning
