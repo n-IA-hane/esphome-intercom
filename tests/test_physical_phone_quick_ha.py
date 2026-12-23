@@ -164,11 +164,21 @@ async def test_review_is_bound_to_the_layout_and_customization_is_explicit(quick
     assert (await submit(state, form, values))["reason"] == "reconfigure_successful"
     save_quick(state.lab.hass, state.second, (state.numbers[1],))
     assert state.record.data["keys"][0]["label"] == "Customized"
-    await confirm(state, await review(state, "restore"))
+    preview = await review(state, "restore")
+    assert "Customized" in preview["description_placeholders"]["layout"]
+    await confirm(state, preview)
     assert [key["function"] for key in state.record.data["keys"]] == ["park"]
     assert state.record.data["quick_keys"]["slots"] == ["1","3"]
     await confirm(state, await review(state, "stop", None))
-    assert "quick_keys" not in state.record.data
+    # Stop releases all key positions. The user's chosen LDAP account remains.
+    assert state.record.data["quick_keys"] == {
+        "mode": "directory", "line": "2", "account": state.second, "slots": []}
+    manager = state.lab.runtime.physical_phones = PhysicalPhoneProvisioner(state.lab.hass, state.lab.entry)
+    await manager.async_start()
+    await state.lab.hass.async_block_till_done()
+    phone = physical_phone_data(state.record)
+    payload = manager.files[phone["phone_id"]].files[phone["mac"]+".cfg"]
+    assert b"uid=482," in payload and b"uid=481," not in payload
     assert [key["function"] for key in state.record.data["keys"]] == ["park"]
 
 
@@ -270,3 +280,41 @@ def test_large_quick_preview_limits_only_the_displayed_examples():
     text = PhysicalPhoneSubentryFlowHandler._layout_text(flow, {"slots": []}, layout, [])
     assert "overflow · 903" in text and "Contact 23 · 23" in text and "Contact 24" not in text
     assert text.endswith("+879")
+
+
+async def test_profile_that_rewrites_unmanaged_positions_cannot_copy_or_follow(quick_desk):
+    state = quick_desk
+    state.catalog.profiles[PROFILE][0]["capabilities"]["sparse_keys"] = False
+    form = await reconfigure(state, "bindings")
+    assert all(field.schema != "quick_action" for field in form["data_schema"].schema)
+
+
+async def test_reference_follows_account_when_line_slots_swap(quick_desk):
+    state = quick_desk
+    await confirm(state, await review(state))
+    form = await reconfigure(state, "bindings")
+    values = form["data_schema"]({})
+    for line in values["lines"]:
+        line["slot"] = "2" if line["slot"] == "1" else "1"
+    result = await submit(state, form, values)
+    assert result.get("reason") == "reconfigure_successful"
+    saved = physical_record(state).data
+    assert saved["quick_keys"]["line"] == "1"
+    assert saved["quick_keys"]["account"] == state.second
+    assert saved["quick_keys"]["slots"] == ["1", "3"]
+
+
+async def test_manual_layout_can_select_a_phonebook_line_without_copying_keys(quick_desk):
+    state = quick_desk
+    original = state.record.data["keys"]
+    form = await reconfigure(state, "bindings")
+    values = form["data_schema"]({})
+    values["quick_line"] = "2"
+    assert (await submit(state, form, values))["reason"] == "reconfigure_successful"
+    record = physical_record(state)
+    assert record.data["keys"] == original
+    assert record.data["quick_keys"] == {
+        "mode": "directory", "line": "2", "account": state.second, "slots": []}
+    reopened = await reconfigure(state, "bindings")
+    fields = {k.schema: k for k in reopened["data_schema"].schema}
+    assert fields["quick_line"].description["suggested_value"] == "2"

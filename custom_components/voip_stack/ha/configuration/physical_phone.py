@@ -372,13 +372,7 @@ async def async_account_physical_binding_options(hass, entry, endpoint_id):
     return choices
 
 
-def account_physical_bindings_selector(entry, *, options=None, show_transport=True, reserved_labels=None):
-    from homeassistant.helpers.selector import ObjectSelector, SelectSelector
-
-    if options is None:
-        options = [{"value": row["binding"], "label": phone["name"] + " (" + line["slot"] + ")"}
-            for phone in physical_phone_records(entry).values() for line in phone["lines"]
-            for row in account_physical_bindings_form_rows([{"phone_id": phone["phone_id"], "slot": line["slot"]}])]
+def readable_form_choices(options, reserved_labels=None):
     # HA previews the raw field value immediately after Add, before a trip to
     # the server. Resolve these labels only against this open form's inventory.
     # A validation retry may remove the first of two identically named devices.
@@ -393,6 +387,17 @@ def account_physical_bindings_selector(entry, *, options=None, show_transport=Tr
             number += 1
             label = f"{option['label']} #{number}"
         reserved_labels[label] = by_label[label] = option["value"]
+    return by_label
+
+
+def account_physical_bindings_selector(entry, *, options=None, show_transport=True, reserved_labels=None):
+    from homeassistant.helpers.selector import ObjectSelector, SelectSelector
+
+    if options is None:
+        options = [{"value": row["binding"], "label": phone["name"] + " (" + line["slot"] + ")"}
+            for phone in physical_phone_records(entry).values() for line in phone["lines"]
+            for row in account_physical_bindings_form_rows([{"phone_id": phone["phone_id"], "slot": line["slot"]}])]
+    by_label = readable_form_choices(options, reserved_labels)
     labels = {binding: label for label, binding in by_label.items()}
 
     class CompatibleBindingsSelector(ObjectSelector):

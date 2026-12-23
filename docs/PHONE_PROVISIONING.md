@@ -199,8 +199,9 @@ leaves those buttons in place.
 
 1. Open the physical phone and its programmable keys. Choose **Follow this
    account** and the line whose [quick contacts](DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts)
-   you want to use. On profiles with an LDAP phonebook, that line also
-   supplies the directory.
+   you want to use. On a multiline phone with LDAP you can also choose
+   the phonebook account and leave the keys manual. Moving that line to
+   another slot keeps the chosen account.
 2. Review **all positions** in the preview. VoIP Stack keeps the lines and
    manual keys saved here. It cannot see keys you programmed on the handset.
    A local change in any confirmed position may be overwritten.
@@ -218,7 +219,9 @@ and queue login, the first available compatible position might be key 3.
 
 **Personalize these keys** converts the current buttons to editable keys.
 **Follow this account again** lets you review which edits will be replaced.
-**Stop following and clear automatic keys** leaves manual keys alone.
+**Stop following and clear automatic keys** keeps the manually programmed
+keys and the selected LDAP account. The preview shows the old label and
+its replacement when you return to automatic keys.
 
 A profile that can write keys but cannot safely clear individual positions
 offers **Copy once** instead. Later changes, including hiding a number,

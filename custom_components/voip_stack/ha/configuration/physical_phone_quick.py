@@ -17,6 +17,8 @@ def following(phone):
 def key_positions(phone, profile, *, automatic):
     """Only opt in to sparse, individually clearable positions on the pinned model."""
     caps = profile["capabilities"]
+    if caps.get("sparse_keys") is False:
+        return {}
     if automatic:
         # The public v1 retirement contract specifies sparse writes. A local
         # integration must declare the equivalent guarantee for its templates.
@@ -41,6 +43,13 @@ def validate_quick_keys(entry, phone, profile):
     selection = phone.get("quick_keys")
     if not selection:
         return
+    if not bound_owner(entry, phone, selection):
+        owner = entry.subentries.get(selection["account"])
+        if owner and is_sip_account(owner):
+            # A line can move, but its account owns the layout and LDAP binding.
+            matches = [row["slot"] for row in phone["lines"] if row["endpoint_id"] == phone_endpoint_id(owner)]
+            if len(matches) == 1:
+                phone["quick_keys"] = selection = {**selection, "line": matches[0]}
     if not bound_owner(entry, phone, selection):
         if not following(phone) and any(key["slot"] in selection["slots"] for key in phone["keys"]):
             raise ValueError("phone_line_has_keys")
@@ -179,7 +188,9 @@ def preview_keys(hass, entry, phone, profile, action, line, account):
         raise ValueError("phone_quick_changed")
     proposed = {**phone, "keys": manual, "quick_keys": selection}
     if action == "stop":
-        return {**proposed, "quick_keys": None}, selection, KeyLayout()
+        keep_directory = len(phone["lines"]) > 1 and "ldap" in profile["capabilities"].get("functions", ())
+        binding = {**selection, "mode": "directory", "slots": []} if keep_directory else None
+        return {**proposed, "quick_keys": binding}, selection, KeyLayout()
     layout = account_layout(hass, entry, proposed, profile, selection)
     if action in {"personalize", "copy"}:
         # Remember only the origins of converted keys. A later manual addition

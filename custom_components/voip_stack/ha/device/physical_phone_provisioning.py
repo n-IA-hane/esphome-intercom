@@ -871,8 +871,9 @@ class PhysicalPhoneProvisioner:
             mode = "ldaps" if config["tls"] else "plain"
             if mode not in caps.get("ldap_modes", ["plain"]):
                 raise ValueError("phone_ldap_mode_unsupported")
-            first = (next(line for line in lines if str(line["slot"]) == selection["line"])
-                     if selection else lines[0])
+            reference = phone.get("quick_keys")
+            first = (next(line for line in lines if str(line["slot"]) == reference["line"])
+                     if reference and bound_owner(self.entry, phone, reference) else lines[0])
             directory["ldap"] = {"mode": mode, "host": host, "port": config["ldap_port"],
                 "base_dn": config["base_dn"], "bind_dn": f"uid={escape_rdn(first['username'])},ou=accounts,{config['base_dn']}",
                 "password": first["password"], "display_name": "VoIP Stack",
