@@ -303,3 +303,36 @@ async def test_merge_cannot_publish_an_existing_private_number_or_claim_its_iden
         edited["numbers"][0].update(row)
         failed(await ws.call("import_commit", mode="merge", contacts=[edited]), "invalid_contact")
     assert len(ws.store.contacts("manual")) == 1
+
+
+@pytest.mark.parametrize("filters", [
+    {"kind": "sip_account"},
+    {"source_id": "internal"},
+    {"shared": True},
+])
+async def test_filtered_account_skips_its_own_contact_but_finds_an_unrelated_namesake(ws, filters):
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from .test_contact_book_directory_ha import remote
+
+    link = account(ws, "reception", "3000", "Reception")
+    sync_registry_from_entry(ws.hass, ws.entry)
+    await async_refresh_directory(ws.hass, peers=[])
+    card = ok(await ws.call("save", contact={"name": "Reception", "account_links": [link]}))["contact"]
+
+    async def visible_account():
+        listing = ok(await ws.call("list", query="3000", limit=1, **filters))
+        assert listing["total"] == 1
+        item, = listing["items"]
+        assert item["kind"] == "sip_account" and item["subentry_id"] == link["subentry_id"]
+        return item
+
+    combined = ok(await ws.call("list", query="Reception"))
+    assert combined["total"] == 1 and combined["items"][0]["id"] == card["id"]
+    assert not combined["items"][0]["duplicate_of"]
+    assert not (await visible_account())["duplicate_of"]
+
+    # A third record can be outside both the current filter and the page.
+    other = remote(ws.source_id, "other-reception", "RECEPTION", "+9613888888")
+    ws.store.replace_partition(ws.source_id, [other])
+    assert (await visible_account())["duplicate_of"] == other.id
