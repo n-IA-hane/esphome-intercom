@@ -23,7 +23,7 @@ Choose Amina to see her two numbers, then tap the one you need.
 ## Call or transfer from a phone card
 
 On a **SIP account** card, open **Quick contacts** and select
-**Phonebook…** at the top. Choose a contact and, if asked, a number.
+**Phonebook…**. Choose a contact and, if asked, a number.
 Check the destination on the card, then press **Call**. The choice is
 temporary. It leaves your saved quick dial selection unchanged.
 
@@ -44,7 +44,8 @@ weekends. You can put both numbers on the same screen.
    tap the star beside each number you want to keep. Tap the star again to
    remove that number. The name stays in the phonebook.
 2. Open the settings gear and expand **Quick contacts**. Drag the numbers
-   into order or use the up and down arrows. An administrator can also edit
+   into order or use the up and down arrows. Select **Save** once when you
+   are done. **Cancel** restores the saved order. An administrator can also edit
    this list in **SIP account > Quick contacts**.
 3. Look at the Dashboard. The first entry is the first tile. Your other cards
    on this account use the same order, subject to their display filters.

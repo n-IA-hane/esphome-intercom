@@ -133,3 +133,56 @@ async def test_selected_accounts_and_explicit_targets_require_a_matching_preview
     assert ws.store.manual_contact("friend").visible_to == (viewer.subentry_id,)
     assert ws.store.manual_contact("friend").quick_dial
     assert not ws.store.quick.snapshot()
+
+
+async def test_category_counts_include_a_linked_person_once_and_keep_the_sip_filter(ws):
+    desk, _ = add_account(ws, "reception", extension="403")
+    await async_refresh_directory(ws.hass, peers=[])
+    linked = ok(await ws.call("save", contact={"name": "Reception", "account_links": [
+        {"entry_id": ws.entry.entry_id, "subentry_id": desk.subentry_id}]}))["contact"]
+    ws.store.upsert_manual([manual("friend", "Friend", "+12025550123")])
+    await async_refresh_directory(ws.hass, peers=[])
+    page = ok(await ws.call("list", include_quick=True, limit=1))
+    counts = page["categories"]
+    assert counts["all"] == page["total"] == sum(n for k, n in counts.items() if k != "all")
+    assert counts["phonebook"] == 1
+    extensions = ok(await ws.call("list", include_quick=True, category="extensions"))
+    assert extensions["total"] == counts["extensions"]
+    assert [item["id"] for item in extensions["items"]].count(linked["id"]) == 1
+    assert all(item.get("subentry_id") != desk.subentry_id for item in extensions["items"])
+    direct = ok(await ws.call("list", include_quick=True, kind="sip_account"))
+    assert any(item.get("subentry_id") == desk.subentry_id for item in direct["items"])
+    assert direct["total"] == page["kinds"]["sip_account"]
+
+
+async def test_bulk_presentation_checks_the_filter_and_exclusions_over_903_contacts(ws):
+    from homeassistant.config_entries import ConfigSubentry
+
+    tone = ConfigSubentry(subentry_type="ringtone", title="Desk", unique_id="ringtone:desk",
+                          data={"name": "Desk", "alert_info": "desk"})
+    ws.hass.config_entries.async_add_subentry(ws.entry, tone)
+    ws.store.upsert_manual([manual(f"s{i}", f"Shop {i:04}", f"+1202555{i:04}") for i in range(903)])
+    ws.store.set_share_override("s2", "hide")
+    filters = {"category": "phonebook", "query": "Shop"}
+    last = ok(await ws.call("list", **filters, include_quick=True, offset=900, limit=100))
+    assert len(last["items"]) == 3 and last["categories"] == {"all": 903, "phonebook": 903}
+    assert last["address_book_count"] == 903
+    selection = dict(all_results=True, filters=filters, exclude=[{"source_id": "manual", "id": "s1"}])
+    for settings in ({"quick_dial": False}, {"quick_dial": True}, {"ringtone_id": tone.subentry_id}):
+        page = ok(await ws.call("list", **filters, include_quick=True, limit=1))
+        request = {**selection, **settings, "revision": page["visibility_revision"]}
+        before = len(ws.writes)
+        preview = ok(await ws.call("bulk_presentation", **request))
+        assert preview["selected"] == 902 and preview["changed"] == (901 if settings.get("quick_dial") else 902)
+        assert before == len(ws.writes)
+        confirmed = {**request, "confirmation": preview["confirmation"]}
+        failed(await ws.call("bulk_presentation", **{**confirmed, "exclude": []}), "contact_changed")
+        ok(await ws.call("bulk_presentation", **confirmed))
+        failed(await ws.call("bulk_presentation", **confirmed), "contact_changed")
+        assert len(ws.writes) == before + 1
+    assert not ws.store.manual_contact("s1").ringtone_id
+    assert ws.store.manual_contact("s902").ringtone_id == tone.subentry_id
+    assert ws.store.manual_contact("s902").quick_dial
+    assert not ws.store.manual_contact("s2").quick_dial
+    assert ws.store.manual_contact("s2").share_override == "hide"
+    assert not ws.store.quick.snapshot()

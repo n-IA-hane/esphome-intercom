@@ -759,6 +759,12 @@ async def test_native_quick_order_and_reset_use_the_live_account(hass, ws):
     labels = [next(label for label in options if label.endswith(name)) for name in names]
     catalog = {row["name"]: row["key"] for row in choices(ws.entry, first.subentry_id, include_all=True)}
     keys = [catalog[name] for name in names]
+    # The searchable native picker can submit free text. Reject unknown or duplicate targets.
+    for bad in (["Unlisted number"], [labels[0], labels[0]]):
+        form = await flows.async_configure(form["flow_id"], {"quick_contacts": {
+            "quick_order": [{"target": label} for label in bad]}})
+        assert form["type"] == "form" and form["errors"]["quick_order"] == "quick_invalid"
+        assert ws.store.quick.get(first.subentry_id) is None
     result = await flows.async_configure(form["flow_id"], {"quick_contacts": {
         "quick_order": [{"target": label} for label in labels]}})
     assert result.get("reason") == "reconfigure_successful", result.get("errors")

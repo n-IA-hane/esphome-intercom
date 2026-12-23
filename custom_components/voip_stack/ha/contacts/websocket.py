@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -143,6 +144,7 @@ def async_register_contact_commands(hass: HomeAssistant, ports: ContactCommandPo
         websocket_list, websocket_assign_quick, websocket_accounts, websocket_set_voicemail, websocket_remove_recipient,
         websocket_export, websocket_create_destination,
         websocket_save, websocket_delete, websocket_set_share, websocket_set_presentation, websocket_bulk_visibility,
+        websocket_bulk_presentation,
         websocket_set_destination_visibility, websocket_set_contact_visibility, websocket_import_preview, websocket_import_commit, websocket_sources,
         websocket_sync_now, websocket_reorder_sources, websocket_settings, websocket_set_photo,
     ):
@@ -184,6 +186,7 @@ def _command(schema: dict) -> Callable:
             if (not resolved[1].contacts.manual_readable and
                     (handler in (websocket_assign_quick, websocket_save, websocket_set_voicemail, websocket_delete, websocket_set_share, websocket_set_photo, websocket_set_presentation,
                                  websocket_set_destination_visibility, websocket_set_contact_visibility, websocket_bulk_visibility,
+                                 websocket_bulk_presentation,
                                  websocket_export, websocket_create_destination)
                      or handler is websocket_import_commit and msg["mode"] == "merge")):
                 connection.send_error(msg["id"], "invalid_contact", "Some saved contacts cannot be read.")
@@ -619,15 +622,30 @@ _FILTERS = {
     vol.Optional("query", default=""): vol.All(str, vol.Length(max=200)),
     vol.Optional("source_id"): str,
     vol.Optional("kind"): str,
+    vol.Optional("category"): vol.In(("phonebook", "extensions", "automations", "groups", "services")),
     vol.Optional("shared"): bool,
 }
 
 
-def _panel_matches(hass, entry, runtime, filters, rows, accounts):
+def _panel_matches(hass, entry, runtime, filters, rows, accounts, *, counts=None):
     """Keep the contact and its linked account together, including beyond the first page."""
-    matched = _filtered_rows(hass, entry, runtime, filters, rows=rows, accounts=accounts)
+    scope = {k: v for k, v in filters.items() if k != "kind"}
+    matched = _filtered_rows(hass, entry, runtime, scope, rows=rows, accounts=accounts)
     grouped = {link.subentry_id for row in matched for link in row.contact.account_links}
-    return ([row for row in matched if row.subentry_id not in grouped] if grouped else matched), grouped
+    displayed = [row for row in matched if row.subentry_id not in grouped] if grouped else matched
+    if counts is not None:
+        counts["categories"] = {"all": len(displayed), **Counter(row.category for row in displayed)}
+        counts["kinds"] = dict(Counter(row.kind for row in matched))
+    # An explicit type filter can still reach a linked account's own editor.
+    if "kind" in filters:
+        displayed = [row for row in matched if row.kind == filters["kind"]]
+        grouped = {link.subentry_id for row in displayed for link in row.contact.account_links}
+    if "category" in filters:
+        displayed = [row for row in displayed if row.category == filters["category"]]
+    if counts is not None:
+        counts["address_book_count"] = sum(row.kind == "address_book" and row.contact.has_directory_target()
+                                           for row in displayed)
+    return displayed, grouped
 
 
 def _visibility_revision(entry, runtime):
@@ -645,7 +663,9 @@ async def websocket_list(hass, connection, msg, entry, runtime):
         await sources.wait()
     rows = _rows(hass, entry, runtime)
     accounts = _ports(hass).accounts(entry, usage=False)
-    matched, grouped = _panel_matches(hass, entry, runtime, msg, rows, accounts)
+    counts = {}
+    matched, grouped = _panel_matches(hass, entry, runtime, msg, rows, accounts,
+                                     counts=counts if msg.get("include_quick") else None)
     if grouped:
         rows = [row for row in rows if row.subentry_id not in grouped]
     page = matched[msg["offset"]: msg["offset"] + msg["limit"]]
@@ -654,6 +674,7 @@ async def websocket_list(hass, connection, msg, entry, runtime):
     store = runtime.contacts
     connection.send_result(msg["id"], {
         "items": [_item(entry, runtime, row, duplicate_of(row), accounts, active) for row in page],
+        **counts,
         **({"quick_accounts": [{"subentry_id": k, "name": a["name"], "extension": a["extension"],
                             "automatic": store.quick.get(k) is None} for k, a in accounts.items() if k in active],
         "quick_revision": token(store.revision, store.quick.generation),
@@ -766,7 +787,11 @@ async def websocket_remove_recipient(hass, connection, msg, entry, runtime):
 })
 async def websocket_export(hass, connection, msg, entry, runtime):
     """Export a coherent admin-only snapshot, including matches beyond the current page."""
-    filtered = _filtered_rows(hass, entry, runtime, msg)
+    if "category" in msg:
+        filtered, _ = _panel_matches(hass, entry, runtime, msg, _rows(hass, entry, runtime),
+                                     _ports(hass).accounts(entry, usage=False))
+    else:
+        filtered = _filtered_rows(hass, entry, runtime, msg)
     selected = [r for r in filtered if (r.shared or msg["include_private"])
                 and msg["scope"] in ("all", export_scope(r.kind))]
     suggestions = (extension_suggestions(selected) if msg["migration"] and msg["format"] == "json" else None)
@@ -963,16 +988,85 @@ def _viewers(values, accounts) -> tuple[str, ...]:
 _SELECTION = vol.All([{vol.Required("source_id"): str, vol.Required("id"): str}], vol.Length(max=MAX_BATCH))
 
 
-@_command({
+_BULK_SELECTION = {
     vol.Required("filters"): _FILTERS,
     vol.Required("revision"): str,
     vol.Required("all_results"): bool,
     vol.Optional("targets", default=list): _SELECTION,
     vol.Optional("exclude", default=list): _SELECTION,
+    vol.Optional("confirmation"): str,
+}
+
+
+def _bulk_selection(hass, entry, runtime, msg, accounts):
+    """Resolve the panel's selection on the current full result, across pages."""
+    all_results = msg["all_results"]
+    if (msg["revision"] != _visibility_revision(entry, runtime)
+            or all_results == bool(msg["targets"]) or (not all_results and msg["exclude"])):
+        raise _Changed
+    rows, _ = _panel_matches(hass, entry, runtime, msg["filters"], _rows(hass, entry, runtime), accounts)
+    refs = {(r["source_id"], r["id"]) for r in (msg["exclude"] if all_results else msg["targets"])}
+    matched = {(r.contact.source_id, r.subentry_id or r.contact.id): r for r in rows}
+    if len(matched) != len(rows) or not refs.issubset(matched):
+        raise _Changed
+    selected = matched.keys() - refs if all_results else refs
+    if not selected:
+        raise _Changed
+    witness = token(msg["revision"], str(all_results), repr(sorted(msg["filters"].items())), repr(sorted(refs)))
+    return matched, selected, witness
+
+
+@_command({
+    **_BULK_SELECTION,
+    vol.Exclusive("quick_dial", "change"): bool,
+    vol.Exclusive("ringtone_id", "change"): str,
+})
+async def websocket_bulk_presentation(hass, connection, msg, entry, runtime):
+    """Set one address-book preference without changing audiences or personal lists."""
+    try:
+        matched, selected, witness = _bulk_selection(
+            hass, entry, runtime, msg, _ports(hass).accounts(entry, usage=False))
+    except _Changed:
+        connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
+        return
+    try:
+        if "quick_dial" not in msg:
+            _require_ringtone(hass, entry, msg["ringtone_id"])
+    except (KeyError, _Invalid):
+        connection.send_error(msg["id"], "invalid_contact", "Check the selected contacts and ringtone")
+        return
+    active = {MANUAL_SOURCE, *(sid for sid, source in _address_books(entry).items()
+                              if source.data.get("enabled", True))}
+    updates = []
+    protected = 0
+    for ref in selected:
+        row = matched[ref]
+        contact = row.contact
+        if (row.kind != "address_book" or contact.source_id not in active or not contact.enabled
+                or not contact.has_directory_target()
+                or msg.get("quick_dial") and not (row.shared or contact.visible_to and contact.share_override == "share")):
+            protected += 1
+            continue
+        if (msg.get("quick_dial", contact.quick_dial) != contact.quick_dial
+                or msg.get("ringtone_id", contact.ringtone_id) != contact.ringtone_id):
+            updates.append(ref)
+    result = {"selected": len(selected), "changed": len(updates), "protected": protected}
+    confirmation = token(witness, "presentation", str(msg.get("quick_dial")), msg.get("ringtone_id", ""), repr(result))
+    if "confirmation" not in msg:
+        connection.send_result(msg["id"], {**result, "confirmation": confirmation})
+        return
+    if msg["confirmation"] != confirmation:
+        connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
+        return
+    runtime.contacts.set_presentation(updates, quick_dial=msg.get("quick_dial"), ringtone_id=msg.get("ringtone_id"))
+    connection.send_result(msg["id"], result)
+
+
+@_command({
+    **_BULK_SELECTION,
     vol.Required("value"): vol.In(("share", "hide", "selected")),
     vol.Optional("visible_to", default=list): [str],
     vol.Optional("apply_to_new", default=False): bool,
-    vol.Optional("confirmation"): str,
 })
 async def websocket_bulk_visibility(hass, connection, msg, entry, runtime):
     """Preview and recheck the complete selection before any source or contact changes."""
@@ -986,26 +1080,17 @@ async def websocket_bulk_visibility(hass, connection, msg, entry, runtime):
     sources = _address_books(entry)
     owner = sources.get(source)
     value = msg["value"]
-    if (msg["revision"] != _visibility_revision(entry, runtime)
-            or all_results == bool(msg["targets"]) or (not all_results and msg["exclude"])
-            or (value == "selected") != bool(msg["visible_to"])):
+    if (value == "selected") != bool(msg["visible_to"]):
         return reject()
     if future and (not all_results or value == "selected" or filters["query"]
-                   or "shared" in filters or filters.get("kind", "address_book") != "address_book"
+                   or "shared" in filters or "category" in filters or filters.get("kind", "address_book") != "address_book"
                    or source != MANUAL_SOURCE and (owner is None or not owner.data.get("enabled", True))):
         return reject()
     accounts = _ports(hass).accounts(entry, usage=False)
     try:
         viewers = _viewers(msg["visible_to"], accounts)
+        matched, selected, witness = _bulk_selection(hass, entry, runtime, msg, accounts)
     except _Invalid:
-        return reject()
-    rows, _ = _panel_matches(hass, entry, runtime, filters, _rows(hass, entry, runtime), accounts)
-    refs = {(r["source_id"], r["id"]) for r in (msg["exclude"] if all_results else msg["targets"])}
-    matched = {(r.contact.source_id, r.subentry_id or r.contact.id): r for r in rows}
-    if len(matched) != len(rows) or not refs.issubset(matched):
-        return reject()
-    selected = matched.keys() - refs if all_results else refs
-    if not selected:
         return reject()
     mode = "caller_id_only" if value == "hide" else "all"
     contacts, destinations = [], []
@@ -1050,8 +1135,7 @@ async def websocket_bulk_visibility(hass, connection, msg, entry, runtime):
             contacts.append((*ref, desired, viewers))
     # Bind confirmation to the exact operation, including the distinction
     # between selecting a source and individually choosing its current rows.
-    confirmation = token(msg["revision"], value, str(future), str(all_results), repr(sorted(filters.items())),
-                         repr(sorted(refs)), str(len(selected)), str(changed), str(protected), *viewers)
+    confirmation = token(witness, value, str(future), str(len(selected)), str(changed), str(protected), *viewers)
     result = {"selected": len(selected), "changed": changed, "protected": protected, "apply_to_new": future}
     if "confirmation" not in msg:
         connection.send_result(msg["id"], {**result, "confirmation": confirmation})

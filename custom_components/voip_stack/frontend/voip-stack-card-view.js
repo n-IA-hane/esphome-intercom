@@ -696,7 +696,7 @@ export function buildMainCardSkeleton(cardVersion) {
         padding:6px; font:inherit; }
       .quick-contacts button:enabled:hover { background:color-mix(in srgb,currentColor 10%,transparent); }
       .quick-contacts button:disabled { opacity:.45; cursor:default; }
-      .quick-contacts ol { padding:0; margin:6px 0; }
+      .quick-contacts ol { padding:0; margin:6px 0; container:quick-list / inline-size; }
       .quick-contacts li { display:flex; align-items:center; gap:2px; min-width:0;
         border-top:1px solid var(--divider-color,#8886); }
       .quick-contacts li > span { flex:1; min-width:0; }
@@ -704,6 +704,13 @@ export function buildMainCardSkeleton(cardVersion) {
       .quick-contacts .quick-handle { cursor:grab; touch-action:none; user-select:none;
         display:grid; min-width:34px; min-height:44px; place-content:center; font-size:21px; }
       .quick-contacts li.drop { outline:2px solid var(--primary-color,#4895ee); }
+      @container quick-list (width < 300px) {
+        .quick-contacts li { display:grid; grid-template-columns:34px repeat(3,minmax(0,1fr)); gap:0; }
+        .quick-contacts .quick-handle { grid-row:1 / 3; align-self:stretch; }
+        .quick-contacts li > span { grid-column:2 / -1; padding-block-start:8px; }
+      }
+      .quick-order button:last-child { background:var(--primary-color,#4895ee);
+        color:var(--text-primary-color,#fff); padding-inline:16px; }
       .quick-contacts [role=alert] { color:var(--error-color,#c82e39); }
       .runtime-controls .settings-label { display: none; }
       .microphone-control[aria-pressed="true"] { color: var(--warning-color, #e9b542); }

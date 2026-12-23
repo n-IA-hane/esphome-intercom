@@ -450,7 +450,7 @@ the whole phonebook. Search by name, extension, number or category. Use the
 type filter to see only SIP accounts, queues, media players or another kind
 of destination. **Edit in VoIP Stack** takes you to the owner's settings.
 
-<img src="images/contacts-overview.png" width="570" alt="The Contacts panel lists a speaker, an automation, a queue, a ring group, Assist and a SIP account">
+<img src="images/contacts-overview.png" width="760" alt="The Contacts panel lists a speaker, an automation, a queue, a ring group, Assist and a SIP account">
 
 The ESP summary counts internal destinations separately. If you have 12
 internal destinations and 8 reserved slots, you can still add 44 shared
