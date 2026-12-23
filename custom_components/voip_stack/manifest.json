@@ -26,6 +26,14 @@
   ],
   "dhcp": [
     {
+      "macaddress": "0C383E*",
+      "hostname": "x3u"
+    },
+    {
+      "macaddress": "7C2F80*",
+      "hostname": "a540-ip"
+    },
+    {
       "macaddress": "000413*",
       "hostname": "snom360*"
     },
