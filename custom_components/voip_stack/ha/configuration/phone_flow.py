@@ -106,6 +106,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     _binding_labels: dict[str, str] | None = None
     _esp_binding_choices: dict[str, tuple[str, str]] | None = None
     _initial_quick = None
+    _quick_labels = None
     _initial_mailbox = None
     _initial_desk_bindings = None
     _initial_esp_binding: str | None = None
@@ -275,7 +276,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         })
         from .physical_phone import (
             account_physical_bindings, account_physical_bindings_form_rows,
-            account_physical_bindings_selector,
+            account_physical_bindings_selector, readable_form_choices,
         )
         current_bindings = account_physical_bindings(
             self._get_entry(), str(current.get(CONF_PHONE_ENDPOINT_ID) or ""))
@@ -354,13 +355,20 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             catalog = {item["key"]: item for item in choices(entry, owner, include_all=True)}
             view = quick_view(self.hass, owner, catalog=catalog)
             if view["revision"] and (catalog or view["custom"]):
-                rows = [{"target": r["key"]} for r in view["items"]]
-                self._initial_quick = (view["revision"], rows)
-                items = [{"value": key, "label": " · ".join(filter(None, (item["name"], item["label"])))}
-                         for key, item in catalog.items()]
+                if self._quick_labels is None:
+                    self._quick_labels = {}
+                # HA truncates the right edge on small screens. Keep the chosen
+                # number visible even when two rows belong to the same person.
+                options = ({"value": key, "label": " · ".join(filter(None, (item["label"], item["name"])))}
+                           for key, item in catalog.items())
+                by_label = readable_form_choices(options, self._quick_labels)
+                labels = {key: label for label, key in by_label.items()}
+                rows = [{"target": labels[r["key"]]} for r in view["items"]]
+                self._initial_quick = (view["revision"], rows, by_label)
                 fields[vol.Optional("quick_order", default=rows)] = ObjectSelector({
-                    "multiple": True, "translation_key": "quick_contact", "read_only": not items,
-                    "fields": {"target": {"selector": SelectSelector({"options": items, "mode": "dropdown"})}}
+                    "multiple": True, "label_field": "target", "translation_key": "quick_contact",
+                    "read_only": not by_label, "fields": {"target": {"required": True,
+                        "selector": SelectSelector({"options": list(by_label), "custom_value": True, "mode": "dropdown"})}}
                 })
                 if view["custom"]:
                     fields[vol.Optional("quick_reset", default=False)] = BooleanSelector()
@@ -971,13 +979,14 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             )
             quick = None
             if self._initial_quick and not errors:
-                revision, original = self._initial_quick
+                revision, original, by_label = self._initial_quick
                 values = user_input.get("quick_contacts", user_input)
                 rows = values.get("quick_order", original)
                 if values.get("quick_reset"):
                     quick = revision, "reset", []
                 elif rows != original:
-                    keys = [row.get("target") for row in rows if isinstance(row, dict)]
+                    keys = [by_label.get(row["target"]) for row in rows
+                            if isinstance(row, dict) and isinstance(row.get("target"), str)]
                     if len(keys) != len(rows) or not all(isinstance(k, str) for k in keys) or len(set(keys)) != len(keys):
                         errors["quick_order"] = "quick_invalid"
                     else:

@@ -13,8 +13,9 @@ import hashlib
 import io
 import quopri
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .model import MANUAL_SOURCE, Contact, ContactNumber, ShareOverride, normalize_email
 from .numbers import with_e164
@@ -283,12 +284,46 @@ def _photo(prop: _Prop) -> bytes:
     return data if 0 < len(data) <= MAX_PHOTO_INPUT else b""
 
 
+def _pid_sources(props: list[_Prop]) -> dict[str, str]:
+    """RFC 6350 sections 6.7.7 and 7.1.3. Source indices are local to one card."""
+    if [p.value for p in props if p.name == "VERSION"] != ["4.0"]:
+        return {}
+    if len([p for p in props if p.name == "UID" and p.value.strip()]) != 1:
+        return {}
+    sources = {}
+    for prop in props:
+        if prop.name != "CLIENTPIDMAP":
+            continue
+        index, _, uri = prop.value.partition(";")
+        index = index.strip().lstrip("0")
+        if not index or not re.fullmatch(r"[0-9]+", index):
+            continue
+        if index in sources or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9+.-]*:[^\s\x00]+", uri):
+            sources[index] = ""
+        else:
+            sources[index] = uri.lower() if uri.lower().startswith(_UUID_PREFIX) else uri
+    return sources
+
+
+def _tel_pids(prop, sources):
+    """Keep only global identities supplied by the source, without exposing its URI."""
+    pids = set()
+    for pid in prop.params.get("PID", ()):
+        local, _, index = pid.partition(".")
+        uri = sources.get(index.lstrip("0"))
+        local = local.lstrip("0")
+        if uri and re.fullmatch(r"[0-9]+", local):
+            pids.add(hashlib.sha256(f"{uri}\0{local}".encode()).hexdigest()[:32])
+    return tuple(sorted(pids))
+
+
 def _build_card(props: list[_Prop]) -> ParsedCard:
     fn = family = given = org = uid = kind = extension = ""
     email = ""
     email_rank = 102
     voip_reference = voip_kind = ""
     numbers: list[ContactNumber] = []
+    sources = _pid_sources(props)
     sips: list[str] = []
     categories: set[str] = set()
     members: list[str] = []
@@ -333,7 +368,8 @@ def _build_card(props: list[_Prop]) -> ParsedCard:
             types = [t for v in prop.params.get("TYPE", []) for t in v.split(",")]
             preferred = any(t.lower() == "pref" for t in types) or "PREF" in prop.params
             label = labels.get(prop.group) or _label(types)
-            numbers.append(ContactNumber(raw=raw, label=label, preferred=preferred))
+            numbers.append(ContactNumber(raw=raw, label=label, preferred=preferred,
+                                         pids=_tel_pids(prop, sources) if sources else ()))
         elif name == "IMPP":
             value = prop.value.strip()
             if value.lower().startswith(("sip:", "sips:")):
@@ -604,6 +640,7 @@ def cards_to_contacts(
                 memberships.setdefault(_uid_key(member), set()).add(card.name)
     contacts: list[Contact] = []
     seen: dict[str, int] = {}
+    uids = Counter(card.uid for card in cards if not card.is_group)
     for card in cards:
         if card.is_group:
             continue
@@ -612,6 +649,10 @@ def cards_to_contacts(
         base = card.uid if source_id == MANUAL_SOURCE else f"{source_id}:{card.uid}"
         seen[base] = seen.get(base, 0) + 1
         contact_id = base if seen[base] == 1 else f"{base}~{seen[base]}"
+        # A duplicate UID gets a display suffix, not a durable TEL namespace.
+        numbers = card.numbers
+        if source_id == MANUAL_SOURCE or uids[card.uid] != 1:
+            numbers = tuple(replace(n, pids=()) if n.pids else n for n in numbers)
         contacts.append(
             Contact(
                 id=contact_id,
@@ -619,7 +660,7 @@ def cards_to_contacts(
                 name=card.name,
                 organization=card.organization,
                 email=card.email,
-                numbers=with_e164(card.numbers, region),
+                numbers=with_e164(numbers, region),
                 sip_uris=card.sip_uris,
                 extension=card.extension,
                 categories=card.categories | frozenset(groups),

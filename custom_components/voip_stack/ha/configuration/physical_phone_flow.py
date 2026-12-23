@@ -740,9 +740,10 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
     def _quick_label(self, value):
         return self._option_label("physical_phone_quick_action", value)
 
-    def _layout_text(self, selection, layout, manual):
+    def _layout_text(self, selection, layout, manual, *, replaced=()):
         labels = {str(pos["slot"]): pos.get("label") or pos["slot"]
                   for pos in self._profile["capabilities"]["key_slots"]}
+        previous = {key["slot"]: key for key in replaced}
         assigned = {key["slot"]: key for key in layout.keys}
         rows = []
         for slot in selection["slots"]:
@@ -751,6 +752,10 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             if key:
                 function = self._option_label("physical_phone_key_function", key["function"])
                 value = f"{key['label']} · {function}"
+            if old := previous.get(slot):
+                old_label = old.get("label") or old.get("target") or self._option_label(
+                    "physical_phone_key_function", old["function"])
+                value = f"{old_label} → {value}"
             rows.append(f"- {labels[slot]} · {value}".replace(chr(96), "'"))
         if manual:
             kept = ", ".join(str(labels[key["slot"]]) for key in manual)
@@ -771,23 +776,28 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
 
     def _quick_schema(self, schema):
         actions = available_actions(self._draft, self._profile)
-        if not actions or self._accounts or self._current is None:
+        ldap = "ldap" in self._profile["capabilities"].get("functions", ())
+        if not (actions or ldap) or self._accounts or self._current is None:
             return schema, ""
         entry = self._get_entry()
         self._quick_lines = {row["slot"]: owner for row in self._draft.get("lines", ())
                              if (owner := viewer_id(entry, row["endpoint_id"]))}
         if not self._quick_lines:
             return schema, ""
-        fields = {vol.Optional("quick_action"): SelectSelector({
-            "options": actions, "mode": "dropdown", "translation_key": "physical_phone_quick_action"})}
+        fields = {}
+        if actions:
+            fields[vol.Optional("quick_action")] = SelectSelector({
+                "options": actions, "mode": "dropdown", "translation_key": "physical_phone_quick_action"})
         previous = self._draft.get("quick_keys") or {}
         self._quick_primary = previous.get("line", next(iter(self._quick_lines)))
         options = [{"value": slot, "label": f"{entry.subentries[owner].title} · {slot}"}
                    for slot, owner in self._quick_lines.items()]
-        if len(options) > 1:
-            fields[visible_optional("quick_line", description={"suggested_value": self._quick_primary},
-                visible={"field": "quick_action", "operator": "in", "value": ["follow", "copy", "restore"]})] = (
-                    SelectSelector({"options": options, "mode": "dropdown"}))
+        if len(options) > 1 and not following(self._draft):
+            field = vol.Optional("quick_line", description={"suggested_value": self._quick_primary})
+            if not ldap:
+                field = visible_optional("quick_line", description=field.description,
+                    visible={"field": "quick_action", "operator": "in", "value": ["follow", "copy", "restore"]})
+            fields[field] = SelectSelector({"options": options, "mode": "dropdown"})
         summary = ""
         if selected := following(self._draft):
             # Only manual rows go through the editable selector.
@@ -808,8 +818,10 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                                                    action, line, self._quick_lines.get(line))
         manual = [key for key in data["keys"] if key["slot"] not in selection["slots"]]
         account = self._get_entry().subentries[selection["account"]].title
+        previous = data["keys"] if action == "restore" else ()
         preview = {"action": self._quick_label(action), "account": f"{account} · {selection['line']}",
-                   "layout": self._layout_text(selection, layout, manual), "notice": self._quick_label(action + "_notice")}
+                   "layout": self._layout_text(selection, layout, manual, replaced=previous),
+                   "notice": self._quick_label(action + "_notice")}
         witness = selection, layout, preview
         if confirmation == witness:
             return self._validate_phone(proposed), None
@@ -851,7 +863,16 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 self._draft.update(lines=lines, keys=keys)
                 if (selection := self._draft.get("quick_keys")) and not following(self._draft):
                     copied = [key["slot"] for key in keys if key.pop("_converted", False)]
-                    self._draft["quick_keys"] = {**selection, "slots": copied} if copied else None
+                    if copied:
+                        self._draft["quick_keys"] = {**selection, "slots": copied}
+                    else:
+                        self._draft["quick_keys"] = {**selection, "mode": "directory", "slots": []}
+                selected_line = user_input.get("quick_line")
+                if selected_line and not user_input.get("quick_action") and selected_line != self._quick_primary:
+                    if selected_line not in self._quick_lines or following(self._draft):
+                        raise ValueError("phone_quick_changed")
+                    self._draft["quick_keys"] = {**(selection or {"mode": "directory", "slots": []}),
+                        "line": selected_line, "account": self._quick_lines[selected_line]}
                 if any(line.get("endpoint_id") == CREATE_ACCOUNT for line in lines):
                     return await self.async_step_account()
                 data = self._validate_phone()

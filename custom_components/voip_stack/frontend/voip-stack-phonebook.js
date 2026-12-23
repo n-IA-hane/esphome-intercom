@@ -154,6 +154,7 @@ export class AccountDirectory {
         endpoint_id:scope.endpoint, include_quick:true});
     } catch { /* Revoke a scope that can no longer be confirmed. */ }
     if (this.scope !== scope || scope.refresh !== request) return;
+    scope.refresh = null;
     if (response?.account_directory !== scope.version || !Array.isArray(response.quick?.items)) {
       scope.revoke();
       return;
@@ -163,11 +164,10 @@ export class AccountDirectory {
   }
 
   async changeQuick(hass, scope, action, keys, t) {
-    if (scope !== this.scope || scope.busy) return;
+    if (scope !== this.scope || scope.busy || scope.refresh) return;
     const prompt = action === "reset" ? "Replace this list with the automatic quick contacts?" :
-      !scope.quick.custom ? "The first change creates a personal list for this account. Continue?" : "";
+      action !== "replace" && !scope.quick.custom ? "The first change creates a personal list for this account. Continue?" : "";
     if (prompt && !window.confirm(t("All phones on this SIP account share these quick contacts.") + "\n" + t(prompt))) return;
-    scope.refresh = null;
     scope.busy = true;
     scope.error = "";
     this.changed();
@@ -215,6 +215,11 @@ export function renderQuickContacts(panel, account, t, browse) {
     return;
   }
   if (panel.quick !== quick) {
+    // A watch update can arrive while a different client is editing the list.
+    // Never submit an old order against a newer revision.
+    if (!panel.inert && panel.querySelector(".quick-order:not([hidden])")) {
+      account.error = "Contacts changed. Refresh and retry.";
+    }
     panel.quick = quick;
     const summary = element("summary", "", t("Quick contacts"));
     const note = element("p", "", t("All phones on this SIP account share these quick contacts."));
@@ -226,17 +231,42 @@ export function renderQuickContacts(panel, account, t, browse) {
     const error = element("p");
     error.setAttribute("role", "alert");
     const list = element("ol");
-    panel.replaceChildren(summary, note, add, error, list, reset);
+    const changes = element("div", "quick-order");
+    const cancel = element("button", "", t("Cancel"));
+    const save = element("button", "", t("Save"));
+    if (!quick.custom) changes.append(element("p", "", t("The first change creates a personal list for this account. Continue?")));
+    changes.append(cancel, save);
+    changes.hidden = true;
+    panel.replaceChildren(summary, note, add, error, list, changes, reset);
     panel.ontoggle = () => {
       if (!panel.open || list.childElementCount) return;
-      const move = (from, to) => {
-        if (from === to || account.quick !== quick || account.busy) return;
-        const keys = quick.items.map(item => item.key);
-        keys.splice(to, 0, ...keys.splice(from, 1));
-        void account.changeQuick("replace", keys, t);
+      // Reorder only the displayed rows. Dialing continues to use the last
+      // confirmed account list until the single replacement succeeds.
+      const update = () => {
+        const rows = [...list.children];
+        const dirty = rows.some((row, i) => row.quickKey !== quick.items[i].key);
+        changes.hidden = !dirty;
+        add.disabled = dirty;
+        for (const row of rows) {
+          row.up.disabled = !row.previousElementSibling;
+          row.down.disabled = !row.nextElementSibling;
+          row.removeButton.disabled = dirty;
+        }
+        account.error = error.textContent = "";
+      };
+      const move = (row, target) => {
+        if (!target || row === target || account.quick !== quick || account.busy) return;
+        const down = row.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING;
+        const focused = panel.getRootNode().activeElement;
+        list.insertBefore(row, down ? target.nextElementSibling : target);
+        update();
+        if (focused && row.contains(focused)) {
+          (focused.disabled ? (down ? row.up : row.down) : focused).focus({preventScroll:true});
+        }
       };
       quick.items.forEach((item, index) => {
         const row = element("li");
+        row.quickKey = item.key;
         const name = [item.name, item.label].filter(Boolean).join(" · ");
         const action = (label, icon, run, disabled = false) => {
           const button = element("button", "", icon);
@@ -245,6 +275,7 @@ export function renderQuickContacts(panel, account, t, browse) {
           button.disabled = disabled;
           button.onclick = run;
           row.append(button);
+          return button;
         };
         const grip = element("div", "quick-handle", "☰");
         grip.title = t("Drag to reorder");
@@ -260,18 +291,30 @@ export function renderQuickContacts(panel, account, t, browse) {
             target = hit;
             target.classList.add("drop");
           };
-          grip.onpointerup = () => move(index, [...list.children].indexOf(target));
+          grip.onpointerup = () => {
+            target.classList.remove("drop");
+            move(row, target);
+          };
           grip.onlostpointercapture = () => {
             target.classList.remove("drop");
             grip.onpointermove = grip.onpointerup = null;
           };
         };
         row.append(grip, element("span", "", name));
-        action("Move up", "↑", () => move(index, index - 1), index === 0);
-        action("Move down", "↓", () => move(index, index + 1), index === quick.items.length - 1);
-        action("Remove from quick dial", "×", () => account.changeQuick("remove", [item.key], t));
+        row.up = action("Move up", "↑", () => move(row, row.previousElementSibling), index === 0);
+        row.down = action("Move down", "↓", () => move(row, row.nextElementSibling), index === quick.items.length - 1);
+        row.removeButton = action("Remove from quick dial", "×", () => account.changeQuick("remove", [item.key], t));
         list.append(row);
       });
+      const original = [...list.children];
+      cancel.onclick = () => {
+        list.replaceChildren(...original);
+        update();
+      };
+      save.onclick = () => {
+        if (!panel.isConnected || panel.quick !== quick || account.quick !== quick || changes.hidden) return;
+        void account.changeQuick("replace", Array.from(list.children, row => row.quickKey), t);
+      };
     };
     if (panel.open) panel.ontoggle();
   }

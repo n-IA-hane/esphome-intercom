@@ -14,11 +14,14 @@ Open **Contacts** in the Home Assistant sidebar as an administrator.
 If Alex also has an extension, [link it to the contact](#link-sip-accounts-to-one-contact).
 Change Alex's mobile number here. Decide when to call it in the SIP account.
 
-Select **Internal destinations** to focus on the PBX. The labels show
+Choose **Extensions**, **Automations** or **Groups and queues** to narrow
+the list. The totals cover every matching page. **Visibility** tells you who
+can find a number. **Quick contacts** tells you who has its shortcut.
+Use **Internal destinations** to focus on the PBX. The labels show
 which numbers ring several phones at once (**All desks**), put callers
 in a queue (**Appointments**) or reach one account (**Atrium**).
 
-<img src="images/contacts-overview.png" width="410" alt="Alex under People and numbers and six destinations under Extensions and services">
+<img src="images/contacts-overview.png" width="760" alt="Alex under People and numbers and eight destinations under Extensions and services">
 
 For example, enter `613` to find the kitchen speaker. Select **Edit in VoIP
 Stack** to open the integration page filtered to that destination. Use the
@@ -102,7 +105,9 @@ create a personal list. Removing Sam's button leaves Sam's other choices intact.
 <img src="images/quick-contacts-assign.png" width="390" alt="Assign one number to selected extensions without changing who can find it">
 
 You can also select all matching results, including pages you haven't opened.
-Review the affected count and exclusions before applying a change. When
+Use the selection to change visibility, include or exclude a group of
+numbers in automatic quick contacts, or set a ringtone. Review the
+affected count and exclusions before applying a change. When
 editing an entire address book, **Also apply to new contacts in this address
 book** changes the default for future entries in that source.
 

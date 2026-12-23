@@ -49,3 +49,84 @@ def test_bulk_visibility_sends_a_filter_plus_exclusions_and_confirms_counts():
         expect(dialog.get_by_text("Also apply to new contacts in this address book")).to_be_hidden()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         browser.close()
+
+
+def test_full_category_counts_separate_controls_and_bulk_actions_on_mobile_and_desktop():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.set_default_timeout(5000)
+        page.evaluate("""() => {
+            const sources = handlers.sources;
+            handlers.sources = async () => ({...await sources(), entry_id: "pbx",
+              ringtones: [{value: "chime", label: "Chime"}]});
+            handlers.list = async req => {
+              const book = {...fixtures.pizza, visible_to: ["a", "b"], assignments: [
+                {key: "x", eligible: ["a", "b"], selected: ["b"]}]};
+              const queue = {...fixtures.desk, kind: "queue", source_id: "directory", directory_visibility: "book"};
+              const groups = req.category === "groups" || req.kind === "queue";
+              return {visibility_revision: "current", quick_revision: "revision",
+                categories: {all: 904, phonebook: 903, groups: 1}, kinds: {address_book: 903, queue: 1},
+                quick_accounts: [{subentry_id: "a", name: "John"}, {subentry_id: "b", name: "Alex"}],
+                address_book_count: groups ? 0 : 903, items: groups ? [queue] : [book],
+                total: groups ? 1 : req.category ? 903 : 904};
+            };
+            handlers.bulk_presentation = async () => ({selected: 902, changed: 901, protected: 1, confirmation: "confirmed"});
+        }""")
+        mount(page)
+        page.wait_for_function("panel.sourcesData?.entry_id === 'pbx'")
+        categories = page.locator(".category-filters")
+        expect(categories.get_by_role("button")).to_have_count(3)
+        expect(categories.locator('[data-category="phonebook"] span')).to_have_text("903")
+        expect(categories.locator('[data-category="automations"]')).to_have_count(0)
+        row = page.locator('li[data-id="pizza"]')
+        expect(row.locator(".contact-visibility button")).to_have_text("John, Alex")
+        expect(row.locator(".contact-quick button")).to_have_text("Alex")
+        for language in ("it", "fr", "de", "ar", "pt-BR", "cs", "en"):
+            page.evaluate("language => panel.hass = {...panel.hass, language}", language)
+            for width in (320, 1250):
+                page.set_viewport_size({"width":width, "height":780})
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                if width == 320:
+                    expect(page.locator(".column-labels")).to_be_hidden()
+                    expect(row.locator(".contact-visibility small")).to_be_visible()
+                    expect(row.locator(".contact-quick small")).to_be_visible()
+                else:
+                    expect(page.locator(".column-labels")).to_be_visible()
+                    assert row.evaluate("""el => {
+                      const columns = [...el.children].map(c => c.getBoundingClientRect());
+                      const labels = [...panel.shadowRoot.querySelectorAll('.column-labels span')];
+                      return labels.every((label, index) =>
+                        Math.abs(label.getBoundingClientRect().x - columns[index].x) < 1);
+                    }""")
+        page.set_viewport_size({"width":320,"height":700})
+        categories.locator('[data-category="groups"]').click()
+        expect(page.locator('li[data-id="desk"]')).to_be_visible()
+        assert calls(page,"list")[-1]["category"] == "groups"
+        page.get_by_role("combobox", name="Contact type").select_option("queue")
+        assert "category" not in calls(page, "list")[-1]
+        assert calls(page, "list")[-1]["kind"] == "queue"
+        categories.locator('[data-category="phonebook"]').click()
+        for label in ("Remove from quick dial", "Apply ringtone"):
+            page.get_by_role("button", name="Select all 903 results").click()
+            page.get_by_role("checkbox", name="Select Pizza").uncheck()
+            toolbar = page.locator(".bulk-actions")
+            expect(toolbar).to_be_visible()
+            if label == "Apply ringtone":
+                toolbar.get_by_role("combobox", name="Ringtone").select_option("chime")
+            toolbar.get_by_role("button", name=label).click()
+            dialog = page.get_by_role("dialog", name="Please confirm")
+            expect(dialog).to_contain_text("902 selected")
+            dialog.get_by_role("button", name=label).click()
+            expect(toolbar).to_be_hidden()
+        preview, saved, tone, confirmed = calls(page, "bulk_presentation")
+        assert saved == {**preview, "confirmation":"confirmed"}
+        assert confirmed == {**tone, "confirmation":"confirmed"}
+        assert preview["quick_dial"] is False and tone["ringtone_id"] == "chime"
+        for payload in (preview, tone):
+            assert payload["all_results"] and payload["filters"] == {"query":"", "category":"phonebook"}
+            assert payload["exclude"] == [{"source_id":"manual", "id":"pizza"}]
+            assert "targets" not in payload and "visible_to" not in payload
+        assert not calls(page, "bulk_visibility")
+        browser.close()

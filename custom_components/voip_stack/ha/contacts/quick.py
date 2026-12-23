@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping
+from dataclasses import replace
 from hashlib import sha256
 import secrets
 
@@ -31,10 +32,11 @@ def card_key(contact):
 
 
 def number_key(contact, number):
-    # Manual numbers already own IDs. CardDAV has no durable per-number ID.
-    # Only a chosen reference is persisted, never an ID on every imported TEL.
-    identity = number.number_id if contact.source_id == MANUAL_SOURCE else ""
-    return card_key(contact) + "." + token(identity or dialable(number.raw))
+    if contact.source_id == MANUAL_SOURCE:
+        suffix = token(number.number_id or dialable(number.raw))
+    else:
+        suffix = number.selected_ref or (token("pid", number.pids[0]) if number.pids else token(dialable(number.raw)))
+    return card_key(contact) + "." + suffix
 
 
 def recipients(owner, contact):
@@ -58,18 +60,77 @@ def recipients(owner, contact):
 class QuickLists:
     """Missing means automatic. An empty tuple is a deliberately empty layout."""
 
-    def __init__(self, data=None):
+    def __init__(self, data=None, pids=None):
         self.generation = secrets.token_hex(12)
         self._lists = {}
         self._revision = {}
         self._index = defaultdict(set)
+        self._pids = {}
         if isinstance(data, Mapping):
             for viewer, keys in data.items():
                 if isinstance(keys, list) and all(isinstance(k, str) for k in keys):
                     self.set(viewer, tuple(dict.fromkeys(keys)))
+        if isinstance(pids, Mapping):
+            for key, aliases in pids.items():
+                if key in self._index and isinstance(aliases, list) and all(isinstance(p, str) for p in aliases):
+                    card, _, suffix = key.rpartition(".")
+                    self._pids.setdefault(card, {})[suffix] = tuple(aliases)
 
     def snapshot(self):
         return {viewer: list(keys) for viewer, keys in self._lists.items()}
+
+    def selected_pids(self):
+        return {f"{card}.{suffix}": list(aliases) for card, choices in self._pids.items()
+                for suffix, aliases in choices.items()}
+
+    def remember_numbers(self, contact):
+        """Before replacing a card, retain its native aliases only for selected TELs."""
+        if not self._index:
+            return
+        for number in contact.numbers:
+            if number.pids and (key := number_key(contact, number)) in self._index:
+                card, _, suffix = key.rpartition(".")
+                known = self._pids.setdefault(card, {})
+                known[suffix] = tuple(sorted(set(known.get(suffix, ())).union(number.pids)))
+
+    def synced_numbers(self, contact):
+        """Match global TEL identities one to one within this exact card and source."""
+        native = any(n.pids for n in contact.numbers)
+        if not native and not self._pids:
+            return contact
+        card = card_key(contact)
+        known = self._pids.get(card, {})
+        if not native and not known:
+            return contact
+        aliases = defaultdict(set)
+        for suffix, pids in known.items():
+            for pid in pids:
+                aliases[pid].add(suffix)
+        matches = [{s for pid in n.pids for s in aliases.get(pid, ())} for n in contact.numbers]
+        uses = Counter(s for candidates in matches for s in candidates)
+        repeated = Counter(pid for n in contact.numbers for pid in n.pids)
+        literals = Counter(token(dialable(n.raw)) for n in contact.numbers)
+        numbers = []
+        for number, candidates in zip(contact.numbers, matches, strict=True):
+            literal = token(dialable(number.raw))
+            chosen = ""
+            if (any(repeated[pid] > 1 for pid in number.pids) or len(candidates) > 1
+                    or any(uses[s] > 1 for s in candidates)):
+                # No position, label or ordering heuristic can disambiguate these TELs.
+                number = replace(number, pids=())
+                chosen = token("unbound", literal) if literal in known else ""
+            elif candidates:
+                chosen, = candidates
+                if chosen == token("pid", number.pids[0]):
+                    chosen = ""
+            elif literal in known:
+                # A different property has reused the number previously selected.
+                chosen = "" if number.pids else token("unbound", literal)
+            elif number.pids and literals[literal] == 1 and f"{card}.{literal}" in self._index:
+                # A pre-PID reference can be upgraded only on the same dial string.
+                chosen = literal
+            numbers.append(replace(number, selected_ref=chosen) if number.selected_ref != chosen else number)
+        return replace(contact, numbers=tuple(numbers))
 
     def revision(self, viewer):
         return self._revision.get(viewer, "")
@@ -99,6 +160,13 @@ class QuickLists:
             self._lists[viewer] = keys
             for key in keys:
                 self._index[key].add(viewer)
+        for key in previous or ():
+            if key not in self._index:
+                card, _, suffix = key.rpartition(".")
+                if card in self._pids:
+                    self._pids[card].pop(suffix, None)
+                    if not self._pids[card]:
+                        del self._pids[card]
         self.generation = self._revision[viewer] = secrets.token_hex(12)
         return True
 

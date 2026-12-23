@@ -18,22 +18,29 @@ that only administrators can browse. Both settings support caller ID.
 
 <img src="images/contact-import-visibility.png" width="390" alt="Shared contacts are searchable and quick dial starts off for new imports">
 
-Enable **Also add a quick dial button** for the people you call most. Find the others
-under [Phonebook](DIALING_CONTACTS.md), including during a transfer.
+## Give each account its own shortcuts
 
-## Choose who can use a shortcut
+In **Contacts**, the **Visibility** column tells you who can find Amina in
+the phonebook. The **Quick contacts** column tells you which extensions
+have a button for her number. You can change one without changing the other.
 
-In **Contacts**, find **Announcements (7998)**. Open its visibility button,
-choose **Selected extensions only** and add two accounts. Check **Also add
-a quick dial button** if they should be able to call it without opening
-**Phonebook**. Removing a shortcut leaves the number available in the
-directory. **Nobody** hides it while keeping direct dialing active.
+<img src="images/contacts-overview.png" width="760" alt="Contact categories and separate columns for visibility and shortcuts">
 
-<img src="images/contacts-visibility.png" width="390" alt="Alex and Sam both have a shortcut for Announcements.">
+On the SIP card or Dashboard, open **Phonebook** and tap the star beside
+Amina's mobile. Open the settings gear, choose **Quick contacts**, drag
+the numbers into order and press **Save** once.
 
-The [directory follows the account](CONTACT_SOURCES.md#give-two-extensions-a-shortcut)
-on the Dashboard, on SIP cards and on managed ESP phones. Rebuild supported
-ESP display firmware to browse the full phonebook in pages.
+<img src="images/quick-contacts-card.png" width="390" alt="Reorder a personal list, then save or cancel">
+
+Everyone who uses this SIP account shares its list. New extensions are
+searchable in the phonebook. Choose **Use automatic quick contacts** to
+return to a list that includes new extensions automatically.
+
+Compatible [desk phones](PHONE_PROVISIONING.md#follow-an-accounts-quick-contacts)
+can follow the same list. Check the positions in the preview before you
+confirm. A mobile number gets a speed-dial key. An extension gets a
+status light where supported. On an updated ESP display, selecting
+another managed line also switches the phonebook and shortcuts.
 
 ## Give your desk phone a voicemail key
 

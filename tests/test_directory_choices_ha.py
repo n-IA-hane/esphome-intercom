@@ -752,15 +752,27 @@ async def test_native_quick_order_and_reset_use_the_live_account(hass, ws):
                   if name.schema == "quick_contacts")
     selector = next(value for name, value in fields.items() if name.schema == "quick_order")
     options = selector.config["fields"]["target"]["selector"].config["options"]
-    assert sum(o["label"].startswith("Office ") for o in options) == 903
-    keys = [next(o["value"] for o in options if o["label"].startswith(name)) for name in ("Office 0902", "desk")]
+    from custom_components.voip_stack.ha.configuration.quick_contacts import choices
+    # HA displays the raw ObjectSelector field, even when a select has labels.
+    assert sum("Office " in label for label in options) == 903
+    names = ("Office 0902", "desk")
+    labels = [next(label for label in options if label.endswith(name)) for name in names]
+    catalog = {row["name"]: row["key"] for row in choices(ws.entry, first.subentry_id, include_all=True)}
+    keys = [catalog[name] for name in names]
+    # The searchable native picker can submit free text. Reject unknown or duplicate targets.
+    for bad in (["Unlisted number"], [labels[0], labels[0]]):
+        form = await flows.async_configure(form["flow_id"], {"quick_contacts": {
+            "quick_order": [{"target": label} for label in bad]}})
+        assert form["type"] == "form" and form["errors"]["quick_order"] == "quick_invalid"
+        assert ws.store.quick.get(first.subentry_id) is None
     result = await flows.async_configure(form["flow_id"], {"quick_contacts": {
-        "quick_order": [{"target": key} for key in keys]}})
+        "quick_order": [{"target": label} for label in labels]}})
     assert result.get("reason") == "reconfigure_successful", result.get("errors")
     assert ws.store.quick.get(first.subentry_id) == tuple(keys)
     assert ws.store.quick.get(second.subentry_id) is None
     assert "quick_order" not in first.data and "quick_contacts" not in first.data
     form = await open_editor()
+    assert form["data_schema"]({})["quick_order"] == [{"target": label} for label in labels]
     result = await flows.async_configure(form["flow_id"], {"quick_contacts": {"quick_reset": True}})
     assert result.get("reason") == "reconfigure_successful"
     assert ws.store.quick.get(first.subentry_id) is None
@@ -800,3 +812,45 @@ async def test_quick_references_follow_edits_but_never_a_replacement(hass, ws):
     assert ws.store.quick.get(owner) == (b,)
     ws.store.remove_manual([current.id])
     assert ws.store.quick.get(owner) == ()
+
+
+@pytest.mark.parametrize("upgrade", [False, True])
+async def test_home_defaults_remain_automatic_until_the_first_personal_edit(hass, ws, upgrade):
+    from custom_components.voip_stack.ha.configuration.quick_contacts import quick_view, save_quick
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+    from .test_contacts_websocket_ha import row
+
+    first, _ = add_account(ws, "kitchen", name="Kitchen", extension="101")
+    second, _ = add_account(ws, "bedroom", name="Bedroom", extension="102")
+    add_account(ws, "living", name="Living room", extension="103")
+    for identity, title in (("door", "Doorbell"), ("gate", "Gate")):
+        data = row(identity, title, ha_bridge=True, metadata={"virtual_endpoint": "automation", "automation_timeout": 30})
+        hass.config_entries.async_add_subentry(ws.entry, ConfigSubentry(
+            subentry_type="contact", title=title, unique_id=f"contact:{identity}", data=data))
+    if upgrade:
+        # A previous installation has no quick list storage fields.
+        legacy = ws.store._snapshot()
+        legacy.pop("quick", None)
+        await ws.store._store.async_save(legacy)
+        previous = ContactStore(hass, ws.entry.entry_id)
+        await previous.async_load()
+        assert previous.quick.snapshot() == {}
+        ws.runtime.contacts = previous
+        from custom_components.voip_stack.ha.contacts.runtime import async_attach_contacts
+        async_attach_contacts(hass, ws.entry, ws.runtime)
+    await async_refresh_directory(hass, peers=[])
+    initial = quick_view(hass, first.subentry_id)
+    assert not initial["custom"]
+    assert {"Bedroom", "Living room", "Doorbell", "Gate"} <= {r["name"] for r in initial["items"]}
+    gate = next(r["key"] for r in initial["items"] if r["name"] == "Gate")
+    save_quick(hass, first.subentry_id, (gate,))
+    current = ws.runtime.contacts
+    generation = current.quick.generation
+    add_account(ws, "garage", name="Garage", extension="104")
+    await async_refresh_directory(hass, peers=[])
+    assert current.quick.generation == generation
+    assert [r["name"] for r in quick_view(hass, first.subentry_id)["items"]] == ["Gate"]
+    assert "Garage" in {r["name"] for r in quick_view(hass, second.subentry_id)["items"]}
+    save_quick(hass, first.subentry_id, None)
+    assert "Garage" in {r["name"] for r in quick_view(hass, first.subentry_id)["items"]}
+    await current.async_flush()

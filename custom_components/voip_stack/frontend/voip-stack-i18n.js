@@ -4,6 +4,15 @@
 // https://github.com/sponsors/n-IA-hane
 
 const CS = {
+  "All": "Vše",
+  "Automations": "Automatizace",
+  "Groups and queues": "Skupiny a fronty",
+  "Other services": "Další služby",
+  "Number or extension": "Číslo nebo linka",
+  "Visibility": "Viditelnost",
+  "Apply ringtone": "Použít vyzvánění",
+  "{selected} selected. Changes for {changed}. Protected or unavailable entries · {protected}.": "Vybráno · {selected}. Změny · {changed}. Chráněné nebo nedostupné · {protected}.",
+  "Contact settings updated.": "Nastavení kontaktů aktualizováno.",
   "Select all {count} results": "Vybrat všech {count} výsledků",
   "Clear selection": "Zrušit výběr",
   "Change visibility · {count}": "Změnit viditelnost · {count}",
@@ -669,6 +678,15 @@ const CS = {
 };
 
 const PT_BR = {
+  "All": "Todos",
+  "Automations": "Automações",
+  "Groups and queues": "Grupos e filas",
+  "Other services": "Outros serviços",
+  "Number or extension": "Número ou ramal",
+  "Visibility": "Visibilidade",
+  "Apply ringtone": "Aplicar toque",
+  "{selected} selected. Changes for {changed}. Protected or unavailable entries · {protected}.": "Selecionados · {selected}. Alterações · {changed}. Protegidos ou indisponíveis · {protected}.",
+  "Contact settings updated.": "Configurações de contatos atualizadas.",
   "Select all {count} results": "Selecionar todos os {count} resultados",
   "Clear selection": "Limpar seleção",
   "Change visibility · {count}": "Alterar visibilidade · {count}",
@@ -1419,6 +1437,15 @@ const PT_BR = {
 };
 
 const DE = {
+  "All": "Alle",
+  "Automations": "Automationen",
+  "Groups and queues": "Gruppen und Warteschlangen",
+  "Other services": "Andere Dienste",
+  "Number or extension": "Nummer oder Nebenstelle",
+  "Visibility": "Sichtbarkeit",
+  "Apply ringtone": "Klingelton anwenden",
+  "{selected} selected. Changes for {changed}. Protected or unavailable entries · {protected}.": "Ausgewählt · {selected}. Änderungen · {changed}. Geschützt oder nicht verfügbar · {protected}.",
+  "Contact settings updated.": "Kontakteinstellungen aktualisiert.",
   "Select all {count} results": "Alle {count} Ergebnisse auswählen",
   "Clear selection": "Auswahl aufheben",
   "Change visibility · {count}": "Sichtbarkeit ändern · {count}",
@@ -2084,6 +2111,15 @@ const DE = {
 };
 
 const FR = {
+  "All": "Tous",
+  "Automations": "Automatisations",
+  "Groups and queues": "Groupes et files d'attente",
+  "Other services": "Autres services",
+  "Number or extension": "Numéro ou poste",
+  "Visibility": "Visibilité",
+  "Apply ringtone": "Appliquer la sonnerie",
+  "{selected} selected. Changes for {changed}. Protected or unavailable entries · {protected}.": "Sélection · {selected}. Modifications · {changed}. Entrées protégées ou indisponibles · {protected}.",
+  "Contact settings updated.": "Paramètres des contacts mis à jour.",
   "Select all {count} results": "Sélectionner les {count} résultats",
   "Clear selection": "Annuler la sélection",
   "Change visibility · {count}": "Modifier la visibilité · {count}",
@@ -2749,6 +2785,15 @@ const FR = {
 };
 
 const IT = {
+  "All": "Tutti",
+  "Automations": "Automazioni",
+  "Groups and queues": "Gruppi e code",
+  "Other services": "Altri servizi",
+  "Number or extension": "Numero o interno",
+  "Visibility": "Visibilità",
+  "Apply ringtone": "Applica suoneria",
+  "{selected} selected. Changes for {changed}. Protected or unavailable entries · {protected}.": "Voci selezionate · {selected}. Da modificare · {changed}. Protette o non disponibili · {protected}.",
+  "Contact settings updated.": "Impostazioni dei contatti aggiornate.",
   "Select all {count} results": "Seleziona tutti i {count} risultati",
   "Clear selection": "Annulla selezione",
   "Change visibility · {count}": "Cambia visibilità · {count}",
@@ -3414,6 +3459,15 @@ const IT = {
 };
 
 const AR = {
+  "All": "الكل",
+  "Automations": "الأتمتة",
+  "Groups and queues": "المجموعات وقوائم الانتظار",
+  "Other services": "خدمات أخرى",
+  "Number or extension": "الرقم أو التحويلة",
+  "Visibility": "الظهور",
+  "Apply ringtone": "تطبيق نغمة الرنين",
+  "{selected} selected. Changes for {changed}. Protected or unavailable entries · {protected}.": "المحدد · {selected}. التغييرات · {changed}. محمي أو غير متاح · {protected}.",
+  "Contact settings updated.": "تم تحديث إعدادات جهات الاتصال.",
   "Select all {count} results": "تحديد كل النتائج وعددها {count}",
   "Clear selection": "إلغاء التحديد",
   "Change visibility · {count}": "تغيير الظهور · {count}",

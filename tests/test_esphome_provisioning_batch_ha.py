@@ -119,3 +119,31 @@ async def test_unchanged_inventory_has_no_global_replacement(managed, monkeypatc
     assert lab.sent == before
     metrics["one_changed_phone_burst"] = dict(counters)
     (folder / f"inventory-{count}.json").write_text(json.dumps(metrics, indent=2) + "\n")
+
+
+async def test_quick_order_visits_only_the_selected_handset(managed, monkeypatch):
+    from custom_components.voip_stack.ha.configuration.quick_contacts import save_quick
+    from custom_components.voip_stack.ha.configuration.managed_phones import managed_account_subentries
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+
+    lab = managed
+    lab.expected_count = 3
+    for index in (1, 2):
+        add_phone(lab, index)
+    await lab.controller.async_sync()
+    await lab.hass.async_block_till_done(wait_background_tasks=True)
+    store = lab.runtime.contacts = ContactStore(lab.hass, lab.entry.entry_id)
+    await store.async_load()
+    records = managed_account_subentries(lab.entry)
+    assert len(records) == 3
+    device, account = next(iter(records.items()))
+    visits = []
+
+    async def visit(phone, native):
+        visits.append(phone.device_id)
+
+    monkeypatch.setattr(lab.controller, "_deliver_directory_refresh", visit)
+    save_quick(lab.hass, account.subentry_id, ())
+    await lab.hass.async_block_till_done(wait_background_tasks=True)
+    assert visits == [device]
+    await store.async_flush()

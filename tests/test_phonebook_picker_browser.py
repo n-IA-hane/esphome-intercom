@@ -961,10 +961,13 @@ def test_quick_contact_settings_reorder_remove_browse_and_reset(card_page):
     expect(labels).to_have_text(["Alex · 222", "Kitchen · 102", "Alex · 111"])
     settings.get_by_role("button", name="Move down · Alex · 222").click()
     expect(labels).to_have_text(["Kitchen · 102", "Alex · 222", "Alex · 111"])
-    assert page.evaluate("writes[0].keys") == ["kitchen", "second", "first"]
+    assert page.evaluate("writes") == []
     grips = settings.locator(".quick-handle")
     grips.last.drag_to(grips.first)
     expect(labels).to_have_text(["Alex · 111", "Kitchen · 102", "Alex · 222"])
+    assert page.evaluate("writes") == []
+    settings.get_by_role("button", name="Save", exact=True).click()
+    assert page.evaluate("writes[0].keys") == ["first", "kitchen", "second"]
     settings.get_by_role("button", name="Remove from quick dial · Alex · 111").click()
     expect(labels).to_have_text(["Kitchen · 102", "Alex · 222"])
     settings.get_by_role("button", name="Add to quick dial", exact=True).click()
@@ -975,8 +978,183 @@ def test_quick_contact_settings_reorder_remove_browse_and_reset(card_page):
     page.once("dialog", lambda dialog: dialog.accept())
     settings.get_by_role("button", name="Use automatic quick contacts").click()
     expect(labels).to_have_text(["Kitchen · 102"])
-    assert page.evaluate("writes.map(r=>r.action)") == ["replace", "replace", "remove", "add", "reset"]
+    assert page.evaluate("writes.map(r=>r.action)") == ["replace", "remove", "add", "reset"]
     assert page.evaluate("calls") == []
+
+
+@pytest.mark.parametrize("mobile", [False, True])
+def test_five_quick_contact_drags_send_one_order_at_save(card_page, mobile):
+    from playwright.sync_api import expect
+
+    page = card_page
+    cdp = page.context.new_cdp_session(page)
+    if mobile:
+        page.evaluate("""() => {
+          const meta = document.createElement('meta');
+          meta.name='viewport'; meta.content='width=device-width, initial-scale=1';
+          document.head.append(meta);
+        }""")
+        cdp.send("Emulation.setDeviceMetricsOverride", {
+            "width": 360, "height": 800, "mobile": True, "deviceScaleFactor": 2})
+        cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": True})
+    else:
+        page.set_viewport_size({"width": 1300, "height": 900})
+    install_quick_contacts(page, custom=True)
+    page.locator('button[aria-controls="voip-settings-panel"]').click()
+    settings = page.locator(".quick-contacts")
+    settings.locator("summary").click()
+    grips = settings.locator(".quick-handle")
+    labels = settings.locator("li span")
+    expected = ["Alex · 222", "Kitchen · 102", "Alex · 111"]
+    for _ in range(5):
+        if mobile:
+            settings.scroll_into_view_if_needed()
+            first, last = grips.first.bounding_box(), grips.last.bounding_box()
+            start = {"x": first["x"] + first["width"] / 2, "y": first["y"] + first["height"] / 2}
+            end = {"x": start["x"], "y": last["y"] + last["height"] / 2}
+            for kind, points in (("touchStart", [start]), ("touchMove", [end]), ("touchEnd", [])):
+                cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+        else:
+            grips.first.drag_to(grips.last)
+        expected.append(expected.pop(0))
+        expect(labels).to_have_text(expected)
+        assert page.evaluate("writes") == []
+        assert page.evaluate("card._ordered.map(item=>item.quickKey)") == ["second", "kitchen", "first"]
+    settings.get_by_role("button", name="Save", exact=True).click()
+    assert page.evaluate("writes") == [{"type": "voip_stack/phonebook/set_quick", "endpoint_id": "desk",
+        "revision": "1", "action": "replace", "keys": ["first", "second", "kitchen"]}]
+    expect(labels).to_have_text(expected)
+    assert page.evaluate("card._ordered.map(item=>item.quickKey)") == ["first", "second", "kitchen"]
+    assert page.evaluate("calls") == []
+
+
+def test_quick_order_cancel_undo_conflict_and_revocation_discard_unsaved_moves(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    install_quick_contacts(page, custom=True)
+    page.locator('button[aria-controls="voip-settings-panel"]').click()
+    panel = page.locator(".quick-contacts")
+    panel.locator("summary").click()
+    save = panel.get_by_role("button", name="Save", exact=True)
+    down = panel.get_by_role("button", name="Move down · Alex · 222")
+    down.click()
+    panel.get_by_role("button", name="Cancel", exact=True).click()
+    expect(panel.locator("li span").first).to_have_text("Alex · 222")
+    down.click()
+    panel.get_by_role("button", name="Move up · Alex · 222").click()
+    expect(save).to_be_hidden()
+    assert page.evaluate("writes") == []
+    down.click()
+    save.evaluate("el=>window.staleSave=el")
+    page.evaluate("setList(['first','second'])")
+    expect(panel.locator("li span")).to_have_text(["Alex · 111", "Alex · 222"])
+    expect(panel.get_by_role("alert")).to_have_text("Contacts changed. Refresh and retry.")
+    page.evaluate("staleSave.click()")
+    assert page.evaluate("writes") == []
+    panel.get_by_role("button", name="Move up · Alex · 222").click()
+    save.evaluate("el=>window.staleSave=el")
+    page.evaluate("card._directoryScope.revoke(); staleSave.click()")
+    expect(panel).to_be_hidden()
+    assert page.evaluate("writes") == []
+
+
+def test_unsaved_order_uses_original_revision_and_keeps_reset_immediate(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    install_quick_contacts(page, custom=True)
+    page.locator('button[aria-controls="voip-settings-panel"]').click()
+    panel = page.locator(".quick-contacts")
+    panel.locator("summary").click()
+    panel.get_by_role("button", name="Move down · Alex · 222").click()
+    # The backend changed before this page received its watch event.
+    page.evaluate("quick={...quick, revision:'other', items:quick.items.slice(1)}")
+    panel.get_by_role("button", name="Save", exact=True).click()
+    expect(panel.get_by_role("alert")).to_have_text("Contacts changed. Refresh and retry.")
+    expect(panel.locator("li span")).to_have_text(["Kitchen · 102", "Alex · 111"])
+    assert page.evaluate("writes.map(r=>[r.action,r.revision])") == [["replace", "1"]]
+    panel.get_by_role("button", name="Move up · Alex · 111").click()
+    page.once("dialog", lambda dialog: dialog.accept())
+    panel.get_by_role("button", name="Use automatic quick contacts").click()
+    expect(panel.locator("li span")).to_have_text(["Kitchen · 102"])
+    assert page.evaluate("writes.map(r=>[r.action,r.revision])") == [["replace", "1"], ["reset", "other"]]
+
+
+def test_dashboard_embedded_order_changes_only_after_one_save(dashboard_page):
+    from playwright.sync_api import expect
+
+    page = dashboard_page
+    install_quick_contacts(page, dashboard=True, custom=True)
+    page.evaluate("""async () => {await import('/voip-stack-card.js')}""")
+    page.locator(".header-tools .options").click()
+    panel = page.locator("voip-stack-card .quick-contacts")
+    panel.locator("summary").click()
+    panel.get_by_role("button", name="Move down · Alex · 222").click()
+    panel.get_by_role("button", name="Move up · Alex · 111").click()
+    assert page.evaluate("writes") == []
+    assert page.evaluate("card._ordered.map(item=>item.quickKey)") == ["second", "kitchen", "first"]
+    panel.get_by_role("button", name="Save", exact=True).click()
+    expect(panel.locator("li span")).to_have_text(["Kitchen · 102", "Alex · 111", "Alex · 222"])
+    assert page.evaluate("writes.map(r=>r.keys)") == [["kitchen", "first", "second"]]
+    assert page.evaluate("card._phoneView._ordered.map(item=>item.quickKey)") == ["kitchen", "first", "second"]
+    page.locator(".header-tools .options").click()
+    expect(page.locator(".tile-name")).to_have_text(["Kitchen", "Alex", "Alex", "Phonebook"])
+    assert page.locator(".tile-extension").all_text_contents()[1:3] == ["111", "222"]
+    assert page.evaluate("watchers.length") == 1
+
+
+def test_automatic_quick_order_becomes_personal_only_when_saved(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    install_quick_contacts(page)
+    page.evaluate("setList(['first','kitchen','second'], false)")
+    page.locator('button[aria-controls="voip-settings-panel"]').click()
+    panel = page.locator(".quick-contacts")
+    panel.locator("summary").click()
+    move = panel.get_by_role("button", name="Move down · Alex · 111")
+    move.click()
+    expect(panel).to_contain_text("The first change creates a personal list")
+    assert page.evaluate("!card._directoryScope.quick.custom && !writes.length")
+    panel.get_by_role("button", name="Cancel", exact=True).click()
+    assert page.evaluate("!card._directoryScope.quick.custom && !writes.length")
+    move.click()
+    panel.get_by_role("button", name="Save", exact=True).click()
+    assert page.evaluate("writes.map(r=>r.keys)") == [["kitchen", "first", "second"]]
+    assert page.evaluate("card._directoryScope.quick.custom")
+
+
+def test_narrow_quick_contacts_keep_the_number_readable_above_the_actions(card_page):
+    page = card_page
+    page.set_viewport_size({"width": 320, "height": 800})
+    install_quick_contacts(page, custom=True)
+    page.evaluate("""() => {
+      card.style.width='304px';
+      quick.items[0].name='Amina Saleh';
+      quick.items[0].label='+12025550112';
+      quick.revision='renamed';
+      watchers[0].notify({revision:quick.revision});
+    }""")
+    page.locator('button[aria-controls="voip-settings-panel"]').click()
+    panel = page.locator(".quick-contacts")
+    panel.locator("summary").click()
+    item = panel.locator("li").filter(has_text="Amina Saleh")
+    geometry = item.evaluate("""row => {
+      const label=row.querySelector('span');
+      const buttons=[...row.querySelectorAll('button')].map(button=>button.getBoundingClientRect());
+      const span=document.createRange();
+      span.setStart(label.firstChild,label.textContent.indexOf('+'));
+      span.setEnd(label.firstChild,label.textContent.length);
+      return {width:row.clientWidth, overflow:row.scrollWidth-row.clientWidth,
+        numberLines:span.getClientRects().length, below:buttons.every(r=>r.top>=label.getBoundingClientRect().bottom),
+        touch:buttons.every(r=>r.width>=44 && r.height>=44)};
+    }""")
+    assert 0 < geometry["width"] < 300 and geometry["overflow"] <= 1
+    assert geometry["below"] and geometry["touch"] and geometry["numberLines"] == 1
+    item.get_by_role("button", name="Move down · Amina Saleh · +12025550112").click()
+    assert panel.evaluate("el=>el.scrollWidth <= el.clientWidth + 1")
+    assert page.evaluate("writes") == []
 
 
 def test_dashboard_personal_grid_retains_live_phone_and_reacts_to_other_clients(dashboard_page):

@@ -66,6 +66,10 @@ const CONTACT_TYPES = {
   service: "Service",
   group: "Group",
 };
+const CATEGORY_LABELS = {
+  all: "All", phonebook: "Phonebook", extensions: "Extensions",
+  automations: "Automations", groups: "Groups and queues", services: "Other services",
+};
 const EXPORT_FORMATS = {
   json: { name: "VoIP Stack JSON", mime: "application/json" },
   csv: { name: "CSV", mime: "text/csv" },
@@ -279,6 +283,7 @@ class ContactsPanel extends HTMLElement {
     this.query = "";
     this.sourceFilter = "";
     this.kindFilter = "";
+    this.categoryFilter = "";
     this.sharedFilter = "";
     this.items = [];
     this.total = 0;
@@ -313,7 +318,10 @@ class ContactsPanel extends HTMLElement {
 
   set route(value) { this._route = value; this.openLinkedAccount(); }
 
-  set narrow(value) { this._narrow = value; }
+  set narrow(value) {
+    this._narrow = value;
+    if (this.searchInput) this.updateSearchHint();
+  }
 
   set panel(value) { this._panel = value; }
 
@@ -398,6 +406,7 @@ class ContactsPanel extends HTMLElement {
     const payload = { query: this.query };
     if (this.sourceFilter) payload.source_id = this.sourceFilter;
     if (this.kindFilter) payload.kind = this.kindFilter;
+    if (this.categoryFilter) payload.category = this.categoryFilter;
     if (this.sharedFilter) payload.shared = this.sharedFilter === "shared";
     return payload;
   }
@@ -438,6 +447,9 @@ class ContactsPanel extends HTMLElement {
         this.selected.clear();
       }
       this.visibilityRevision = result.visibility_revision;
+      this.categories = result.categories;
+      this.kinds = result.kinds;
+      this.addressBookCount = result.address_book_count;
       this.quickRevision = result.quick_revision;
       this.contactsRevision = result.revision;
       this.quickAccounts = result.quick_accounts || [];
@@ -552,16 +564,20 @@ class ContactsPanel extends HTMLElement {
 
   buildContactsTab() {
     const t = (text) => this.translate(text);
-    this.searchInput = h("input", {
+    this.searchInput = h("input", {class: "contact-search",
       type: "search", role: "searchbox", "aria-label": t("Search contacts"), maxlength: 200,
-      placeholder: t("Search by name, extension, number, email or category"), value: this.query, autocomplete: "off",
+      title: t("Search by name, extension, number, email or category"), value: this.query, autocomplete: "off",
       oninput: () => {
         this.query = this.searchInput.value.trim();
         this.changeFilters(SEARCH_DELAY);
       },
     });
     this.kindSelect = h("select", {
-      "aria-label": t("Contact type"), onchange: () => { this.kindFilter = this.kindSelect.value; this.changeFilters(); },
+      "aria-label": t("Contact type"), onchange: () => {
+        this.kindFilter = this.kindSelect.value;
+        this.categoryFilter = "";
+        this.changeFilters();
+      },
     },
     h("option", { value: "", textContent: t("All types") }),
     Object.entries(CONTACT_TYPES).map(([value, name]) => h("option", { value, textContent: t(name) })));
@@ -588,34 +604,35 @@ class ContactsPanel extends HTMLElement {
     }});
     this.bulkVisibility = h("button", {type: "button", hidden: true, "aria-haspopup": "dialog",
       onclick: () => this.openBulkVisibility()});
-    this.quickActions = h("div", { class: "toolbar", hidden: true },
+    this.categoryFilters = h("div", {class: "category-filters", role: "group", "aria-label": t("Contacts")});
+    this.bulkSounds = null;
+    this.bulkSound = h("div", {class: "bulk-sound"});
+    this.quickActions = h("div", { class: "toolbar bulk-actions", hidden: true },
       ...[true, false].map(value => h("button", {
         type: "button", textContent: t(value ? "Add to quick dial" : "Remove from quick dial"),
-        onclick: () => this.updateVisibility(this.items.filter(row => row.source_id === MANUAL &&
-          this.selected.has(selectionKey(row))), {quick_dial: value}),
-      })));
+        onclick: () => this.updateSelected({quick_dial: value}),
+      })), this.bulkSound,
+      h("small", {class: "muted", textContent: t("Applies to accounts using the automatic list. Personal lists keep their order.")}));
     this.espLine = h("p", { class: "esp-line" });
     this.listBox = h("div");
     this.sections.contacts.append(
-      h("div", { class: "tasks" },
-        h("div", {}, h("strong", { textContent: t("People and numbers") }),
-          h("p", { textContent: t("Save a name and number to recognize callers and find them in the phonebook.") }),
-          this.addButton),
-        h("div", {}, h("strong", { textContent: t("Extensions and services") }),
-          h("p", { textContent: t("Open VoIP Stack to set up phones, forwarding, groups or a doorbell.") }),
-          h("a", { class: "button", href: INTEGRATION_URL, onclick: navigate,
-            textContent: t("Set up a phone or service"), title: t("Open VoIP Stack settings") }))),
+      this.searchInput,
+      h("div", {class: "toolbar contact-actions"}, this.addButton,
+        h("a", {class: "button", href: INTEGRATION_URL, onclick: navigate,
+          textContent: t("Set up a phone or service"), title: t("Open VoIP Stack settings")}),
+        h("button", {type: "button", textContent: t("Export"), onclick: () => this.openExport()})),
       h("details", { class: "guide" }, h("summary", {textContent: t("Where do contacts appear?")}),
+        h("p", {textContent: t("Save a name and number to recognize callers and find them in the phonebook.")}),
+        h("p", {textContent: t("Open VoIP Stack to set up phones, forwarding, groups or a doorbell.")}),
         h("p", {textContent: t("Choose who can find each entry in the phonebook. Hiding a destination keeps it active for direct dialing by number or name.")}),
         h("p", {textContent: t(this.quickRevision ? "Applies to accounts using the automatic list. Personal lists keep their order." : "Call without opening Phonebook. Use the Dashboard tile, the call menu or the quick list on an ESP phone.")}),
         h("p", {textContent: t("Hidden contacts still identify callers. Only administrators can browse them here.")}),
         h("strong", {textContent: t("ESP phone storage")}), this.espLine,
         h("p", {textContent: t("The estimate uses 64 slots per ESP phone. This limit only affects the phone's directory. The PBX keeps all contacts.")})),
-      h("div", { class: "toolbar filters" },
-        this.searchInput, this.kindSelect, this.sourceSelect, this.sharedSelect),
+      this.categoryFilters,
+      h("div", {class: "toolbar filters"}, this.kindSelect, this.sourceSelect, this.sharedSelect),
       h("div", { class: "toolbar contact-actions" },
-        h("button", { type: "button", textContent: t("Export"), onclick: () => this.openExport() }),
-        this.deleteButton, this.selectAll, this.bulkVisibility),
+        this.selectAll, this.bulkVisibility, this.deleteButton),
       this.quickActions,
       this.listBox,
     );
@@ -638,6 +655,31 @@ class ContactsPanel extends HTMLElement {
     }
     this.sourceSelect.replaceChildren(...options.map(([value, text]) => h("option", { value, textContent: text })));
     this.sourceSelect.value = this.sourceFilter;
+  }
+
+  updateSearchHint() {
+    this.searchInput.placeholder = this.categories && this._narrow ? this.translate("Search contacts") : this.searchInput.title;
+  }
+
+  renderCategories() {
+    const t = text => this.translate(text);
+    this.updateSearchHint();
+    this.categoryFilters.replaceChildren(...Object.entries(CATEGORY_LABELS)
+      .filter(([id]) => this.categories && (id === "all" || this.categories[id] > 0))
+      .map(([id, label]) => {
+        const category = id === "all" ? "" : id;
+        return h("button", {type: "button", "data-category": id,
+          "aria-pressed": String(!this.kindFilter && this.categoryFilter === category),
+          onclick: () => {
+            this.categoryFilter = category;
+            this.kindFilter = this.kindSelect.value = "";
+            this.changeFilters();
+          }}, t(label), h("span", {textContent: this.categories[id]}));
+      }));
+    this.kindSelect.replaceChildren(h("option", {value: "", textContent: t("All types")}),
+      ...Object.entries(CONTACT_TYPES).filter(([id]) => !this.kinds || this.kinds[id] || id === this.kindFilter)
+        .map(([value, name]) => h("option", {value, textContent: t(name)})));
+    this.kindSelect.value = this.kindFilter;
   }
 
   sourceLabel(item) {
@@ -673,12 +715,13 @@ class ContactsPanel extends HTMLElement {
   renderList() {
     if (!this.listBox) return;
     const t = (text) => this.translate(text);
+    this.renderCategories();
     const leftOut = this.espLeftOut();
     const rows = this.items.map((item) => this.renderRow(item, leftOut));
     const parts = [];
     if (this.listError) parts.push(h("p", { role: "alert", class: "error", textContent: this.listError }));
     if (!rows.length && !this.listBusy && !this.listError) {
-      const filtered = this.query || this.sourceFilter || this.sharedFilter || this.kindFilter;
+      const filtered = this.query || this.sourceFilter || this.sharedFilter || this.kindFilter || this.categoryFilter;
       parts.push(h("p", { class: "notice", textContent: t(filtered
         ? "No matches. Try a different name or clear the filters."
         : "Add a contact or import a file to start your phonebook.") }));
@@ -688,6 +731,9 @@ class ContactsPanel extends HTMLElement {
         shown: this.items.length, total: this.total,
       });
       parts.push(h("p", { class: "muted", textContent: count }));
+      parts.push(h("div", {class: "contact-grid column-labels"},
+        ...["Name", "Number or extension", "Visibility", "Quick contacts"].map(label =>
+          h("span", {textContent: t(label)}))));
       const people = [], destinations = [];
       rows.forEach((element, index) => {
         const source = this.items[index].source_id;
@@ -715,7 +761,19 @@ class ContactsPanel extends HTMLElement {
     const onlyManual = !this.allResults && count > 0 && this.items.every(
       row => row.source_id === MANUAL || !this.selected.has(selectionKey(row)));
     this.deleteButton.disabled = !onlyManual;
-    this.quickActions.hidden = !onlyManual || !this.sourcesData?.entry_id;
+    const supportsPresentation = row => row.kind === "address_book" && this.hasPublicNumber(row);
+    const entries = this.allResults
+      ? this.addressBookCount - this.items.filter(row => supportsPresentation(row) && this.selected.has(selectionKey(row))).length
+      : this.items.filter(row => supportsPresentation(row) && this.selected.has(selectionKey(row))).length;
+    this.quickActions.hidden = !count || !this.sourcesData?.entry_id ||
+      !(this.visibilityRevision ? entries > 0 : onlyManual);
+    if (!this.quickActions.hidden && this.visibilityRevision && this.bulkSounds !== this.sourcesData.ringtones) {
+      this.bulkSounds = this.sourcesData.ringtones;
+      const picker = this.soundPicker("", () => {});
+      this.bulkSound.replaceChildren(...(picker ? [picker,
+        h("button", {type: "button", textContent: this.translate("Apply ringtone"),
+          onclick: () => this.updateSelected({ringtone_id: picker.value})})] : []));
+    }
     this.selectAll.hidden = !this.visibilityRevision || !this.total;
     this.selectAll.disabled = this.listBusy;
     this.selectAll.textContent = this.allResults ? this.translate("Clear selection")
@@ -759,16 +817,17 @@ class ContactsPanel extends HTMLElement {
     if (item.shared && !managed && leftOut.has(item.id)) badges.push(h("span", { class: "badge warn", textContent: t("Not on ESP handsets") }));
     const name = item.display_name || item.name || item.id;
     const actions = [];
-    if (configurable) actions.push(this.visibilityButton(item, name,
-      !managed && (!manual || this.sourcesData?.settings?.manual_share_mode === "caller_id_only")));
+    let visibility = configurable ? this.visibilityButton(item, name,
+      !managed && (!manual || this.sourcesData?.settings?.manual_share_mode === "caller_id_only")) : null;
+    let quick;
     if (item.assignments?.some(a => a.eligible.length)) {
       const ids = new Set(item.assignments.flatMap(a => a.selected));
       const names = this.quickAccounts.filter(a => ids.has(a.subentry_id)).map(a => a.name);
-      const summary = !names.length ? t("Nobody") : names.length === this.quickAccounts.length
-        ? t("Everyone") : names.length <= 2 ? names.join(", ") : this.fmt("{count} extensions", {count: names.length});
-      actions.push(h("button", {type: "button", class: "visibility-button", "aria-haspopup": "dialog",
-        textContent: t("Quick contacts") + " · " + summary, title: t("Manage assignments"),
-        onclick: () => this.openAssignments(item, name)}));
+      const summary = !names.length ? t("Nobody") : names.length <= 2
+        ? names.join(", ") : this.fmt("{count} extensions", {count: names.length});
+      quick = h("button", {type: "button", class: "quick-button", "aria-haspopup": "dialog",
+        "aria-label": [t("Quick contacts"), name, summary].join(" · "),
+        textContent: summary, title: t("Manage assignments"), onclick: () => this.openAssignments(item, name)});
     }
     if (manual) {
       actions.push(h("button", {
@@ -792,7 +851,7 @@ class ContactsPanel extends HTMLElement {
     } else if (!managed) {
       if (item.enabled && !configurable && !this.accountOnly(item)) {
         if (manual && !this.hasPublicNumber(item)) badges.push(h("span", {class: "badge", textContent: t("Hidden from the phonebook")}));
-        else if (this.sourcesData) actions.push(this.shareSelect(item, name));
+        else if (this.sourcesData) visibility = this.shareSelect(item, name);
       }
       if (!manual && this.sourcesData?.entry_id) {
         const sound = this.soundPicker(item.ringtone_id, value => this.updateVisibility([item], {ringtone_id: value}));
@@ -800,7 +859,7 @@ class ContactsPanel extends HTMLElement {
       }
     }
     const photo = item.photo_url ? h("img", { class: "avatar", src: item.photo_url, alt: "", loading: "lazy" }) : "";
-    return h("li", { class: "row", "data-id": item.id },
+    const checkbox =
       manual || (this.visibilityRevision && configurable)
         ? h("input", {
           type: "checkbox", checked: this.allResults !== this.selected.has(selectionKey(item)),
@@ -811,26 +870,35 @@ class ContactsPanel extends HTMLElement {
             this.updateSelection();
           },
         })
-        : h("span", { class: "spacer" }),
-      photo,
-      h("div", { class: "main" },
-        h("strong", { textContent: name }),
-        h("span", { class: "muted", textContent: this.summary(item) }),
-        h("div", { class: "badges" }, badges),
-        !manual && !managed ? h("small", {class: "muted", textContent: this.fmt("Edit names and numbers in {source}.", {source: this.sourceLabel(item)})}) : null),
+        : h("span", {class: "spacer"});
+    return h("li", {class: "row contact-grid", "data-id": item.id},
+      h("div", {class: "contact-name"}, checkbox, photo,
+        h("div", {class: "main"},
+          h("strong", {textContent: name}),
+          h("div", {class: "badges"}, badges),
+          !manual && !managed ? h("small", {class: "muted", textContent: this.fmt("Edit names and numbers in {source}.", {source: this.sourceLabel(item)})}) : null)),
+      h("span", {class: "contact-number muted", textContent: this.summary(item)}),
+      h("div", {class: "contact-visibility"}, h("small", {textContent: t("Visibility")}),
+        visibility || (this.accountOnly(item) ? "" : t(item.shared ? "Everyone" : "Nobody"))),
+      h("div", {class: "contact-quick"}, h("small", {textContent: t("Quick contacts")}),
+        quick || (this.accountOnly(item) ? "" : t(!item.assignments && item.shared && item.quick_dial !== false
+          ? "Quick dial" : "Nobody"))),
       actions.length ? h("div", { class: "actions" }, actions) : null);
   }
 
   visibilityButton(item, name, synced) {
     const t = text => this.translate(text);
     const state = visibilityDraft(item, synced);
-    const audience = state.mode === "selected"
+    const names = this.quickAccounts.filter(row => state.ids.includes(row.subentry_id)).map(row => row.name);
+    const audience = names.length && names.length === state.ids.length && names.length <= 2 ? names.join(", ")
+      : state.mode === "selected"
       ? state.ids.length === 1 ? t("1 extension") : this.fmt("{count} extensions", {count: state.ids.length})
       : t(AUDIENCE[state.mode]);
     const hidden = state.mode === "hide" || (state.mode === "inherit" && !item.shared);
-    const detail = item.assignments?.length ? "" : hidden ? state.destination ? t("Direct dialing only") : ""
+    const detail = item.assignments ? "" : hidden ? state.destination ? t("Direct dialing only") : ""
       : t(state.quick ? "Quick dial" : "Phonebook only");
-    const status = [audience, detail].filter(Boolean).join(" · ");
+    const status = state.mode === "inherit" && item.assignments ? t(hidden ? "Nobody" : "Everyone")
+      : [audience, detail].filter(Boolean).join(" · ");
     return h("button", {
       type: "button", class: "visibility-button", "aria-haspopup": "dialog", textContent: status,
       "aria-label": this.fmt("Phonebook visibility for {name}", { name }) + " · " + status,
@@ -859,8 +927,10 @@ class ContactsPanel extends HTMLElement {
       save.disabled = !(add.length || remove.length);
       target.disabled = !save.disabled;
       const people = accounts.filter(a => a.automatic && [...add, ...remove].includes(a.subentry_id));
-      note.textContent = people.length ? this.fmt("Saving creates a personal list for {names}. New extensions will no longer be added automatically.",
-        {names: people.map(a => this.accountLabel(a)).join(", ")}) : "";
+      const names = people.length === 1 ? this.accountLabel(people[0])
+        : this.fmt("{count} extensions", {count: people.length});
+      note.textContent = people.length ? this.fmt(
+        "Saving creates a personal list for {names}. New extensions will no longer be added automatically.", {names}) : "";
     };
     target.onchange = () => {
       choice = rows.find(row => row.key === target.value) || rows[0];
@@ -897,22 +967,59 @@ class ContactsPanel extends HTMLElement {
     target.onchange();
   }
 
+  bulkSelection() {
+    const refs = [...this.selected].map(key => {
+      const [source_id, id] = JSON.parse(key);
+      return {source_id, id};
+    });
+    return {filters: this.filters(), all_results: this.allResults, revision: this.visibilityRevision,
+      [this.allResults ? "exclude" : "targets"]: refs};
+  }
+
+  async updateSelected(settings) {
+    if (!this.visibilityRevision) {
+      return this.updateVisibility(this.items.filter(row => row.source_id === MANUAL &&
+        this.selected.has(selectionKey(row))), settings);
+    }
+    if (this.listBusy || this.updatingPresentation) return;
+    this.updatingPresentation = true;
+    const connection = this.connection;
+    const payload = {...this.bulkSelection(), ...settings};
+    const live = () => this.isConnected && this.connection === connection &&
+      JSON.stringify({...this.bulkSelection(), ...settings}) === JSON.stringify(payload);
+    try {
+      const preview = await this.call("bulk_presentation", payload);
+      if (!live()) return;
+      const message = this.fmt("{selected} selected. Changes for {changed}. Protected or unavailable entries · {protected}.", preview);
+      const action = this.translate("ringtone_id" in settings ? "Apply ringtone" :
+        settings.quick_dial ? "Add to quick dial" : "Remove from quick dial");
+      if (!await this.confirm(message, action) || !live()) return;
+      await this.call("bulk_presentation", {...payload, confirmation: preview.confirmation});
+      if (!live()) return;
+      this.allResults = false;
+      this.selected.clear();
+      this.say(this.translate("Contact settings updated."));
+    } catch (error) {
+      if (!live()) return;
+      this.say(this.errorText(error));
+    } finally {
+      this.updatingPresentation = false;
+    }
+    this.loadList({keep: true});
+    this.loadSources();
+  }
+
   openBulkVisibility() {
     if (this.visibilityDialog?.open || this.bulkVisibility.disabled) return;
     const connection = this.connection;
     const t = text => this.translate(text);
     const state = {mode: "hide", ids: [], bulk: true};
-    const filters = this.filters();
+    const selection = this.bulkSelection();
+    const filters = selection.filters;
     const source = filters.source_id;
     const book = source === MANUAL || this.sourcesData?.sources?.some(s => s.enabled && s.id === source);
-    const wholeBook = this.allResults && book && !filters.query && !("shared" in filters)
+    const wholeBook = this.allResults && book && !filters.query && !filters.category && !("shared" in filters)
       && (!filters.kind || filters.kind === "address_book");
-    const refs = [...this.selected].map(key => {
-      const [source_id, id] = JSON.parse(key);
-      return {source_id, id};
-    });
-    const selection = {filters, all_results: this.allResults, revision: this.visibilityRevision,
-      [this.allResults ? "exclude" : "targets"]: refs};
     const dialog = this.visibilityDialog = h("dialog", {class: "dialog", "aria-labelledby": "bulk-title"});
     const future = h("input", {type: "checkbox"});
     const futureLabel = h("label", {class: "choice"}, future, t("Also apply to new contacts in this address book"));
@@ -2693,9 +2800,15 @@ const STYLE = `
   [role=tablist] { display:flex; gap:8px; margin-bottom:16px; border-bottom:1px solid var(--divider-color, #888) }
   .tab { border:0; border-bottom:3px solid transparent; border-radius:0; background:none }
   .tab[aria-selected=true] { border-bottom-color:var(--primary-color); font-weight:600 }
-  .tasks { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
-  .tasks > div { display:flex; flex-direction:column; align-items:flex-start; border:1px solid var(--divider-color,#888); border-radius:10px; padding:14px; gap:8px; overflow-wrap:anywhere }
-  .tasks p { flex:1; margin:0; color:var(--secondary-text-color); line-height:1.4 }
+  .contact-search { width:100%; min-height:44px }
+  .contact-search::placeholder { color:var(--secondary-text-color); opacity:1 }
+  .category-filters { display:flex; gap:6px; flex-wrap:wrap; margin-block:12px }
+  .category-filters:empty, .bulk-sound:empty { display:none }
+  .category-filters button { justify-content:space-between; flex:auto; gap:8px; padding:6px 10px; text-align:start; overflow-wrap:anywhere }
+  .category-filters button[aria-pressed=true] { border-color:var(--primary-color); background:color-mix(in srgb,var(--primary-color) 12%,transparent); font-weight:600 }
+  .category-filters span { font-variant-numeric:tabular-nums; color:var(--secondary-text-color) }
+  .bulk-sound { display:flex; gap:8px; flex-wrap:wrap; max-width:100% }
+  .bulk-actions small { flex:1 1 100% }
   .guide, .extra { border-bottom:1px solid var(--divider-color,#888); margin-block:6px }
   summary { cursor:pointer; padding-block:12px; font-weight:500; overflow-wrap:anywhere }
   .guide p, .dialog p { margin:4px 0 10px; font-size:.94em; line-height:1.4 }
@@ -2704,8 +2817,6 @@ const STYLE = `
   .row .actions > * { min-width:0; overflow-wrap:anywhere }
   .row .actions select { text-overflow:ellipsis }
   .toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0 }
-  .filters input[type=search] { flex:1 1 100% }
-  .filters input::placeholder { color:var(--secondary-text-color); opacity:1 }
   .filters select { flex:1 1 11rem }
   .list { list-style:none; margin:8px 0; padding:0 }
   .row { display:flex; gap:12px; align-items:center; padding:10px 0; border-bottom:1px solid var(--divider-color, #888) }
@@ -2714,6 +2825,18 @@ const STYLE = `
   .photo-field { display:flex; flex-direction:column; gap:6px; align-items:flex-start }
   .row .main { flex:1; display:flex; flex-direction:column; gap:4px; min-width:0; overflow-wrap:anywhere }
   .row .actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center }
+  .contact-grid {
+    display:grid; grid-template-columns:minmax(0,1.45fr) repeat(4,minmax(0,1fr)); gap:10px;
+    align-items:center; overflow-wrap:anywhere;
+  }
+  .column-labels { padding-block:8px; font-size:.9em; font-weight:600; color:var(--secondary-text-color);
+    border-bottom:1px solid var(--divider-color,#888) }
+  .contact-name { display:flex; align-items:center; gap:8px }
+  .contact-grid > * { min-width:0 }
+  .contact-grid .actions { max-width:100%; gap:4px }
+  .contact-grid :is(button, a.button, select), .bulk-actions button { padding:6px 10px; overflow-wrap:anywhere; text-align:start }
+  .contact-grid :is(.contact-quick, .contact-visibility) > small { display:none; color:var(--secondary-text-color) }
+  .contact-grid :is(.quick-button,.visibility-button) { width:100%; justify-content:center }
   .spacer { display:inline-block; width:20px; flex:none }
   .badges { display:flex; flex-wrap:wrap; gap:6px }
   .badge { display:inline-block; padding:2px 8px; font-size:.85em; border:1px solid var(--divider-color, #888); border-radius:12px }
@@ -2774,9 +2897,15 @@ const STYLE = `
     .filters select { flex-basis:9rem }
     .row { flex-wrap:wrap; gap:8px }
     .row .actions { flex-basis:100%; justify-content:flex-end; max-width:100% }
-    .tasks { grid-template-columns:1fr; gap:6px }
-    .tasks > div { display:grid; grid-template-columns:1fr; padding:10px; gap:5px }
-    .tasks > div > :is(button,a.button) { justify-content:center }
+    .category-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr)) }
+    .category-filters button { padding-inline:8px }
+    .column-labels { display:none }
+    .row.contact-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 8px; align-items:start; padding-block:12px }
+    .contact-grid :is(.contact-name,.contact-number,.actions) { grid-column:1/-1 }
+    .contact-grid .contact-name .main { flex-flow:row wrap; gap:4px 8px; align-items:center }
+    .contact-grid .actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr)); width:100% }
+    .contact-grid .actions :is(button,a,select) { justify-content:center; text-align:center; width:100% }
+    .contact-grid :is(.contact-quick, .contact-visibility) > small { display:block; margin-bottom:4px }
     .spacer { display:none }
     th, td { padding:6px 3px }
     td .badge { padding:2px 4px }

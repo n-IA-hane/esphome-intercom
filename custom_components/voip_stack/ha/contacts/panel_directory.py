@@ -18,6 +18,20 @@ from ...pbx.plan.roster import RosterEntry
 
 DIRECTORY_SOURCE = "directory"
 
+# Navigation labels for the admin panel, independent of call policy and delivery.
+_PANEL_CATEGORIES = {
+    "sip_account": "extensions",
+    "sip_device": "extensions",
+    "address_book": "phonebook",
+    "native": "phonebook",
+    "automation": "automations",
+    "group": "groups",
+    "ring_group": "groups",
+    "conference": "groups",
+    "paging": "groups",
+    "queue": "groups",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class PanelRow:
@@ -29,6 +43,12 @@ class PanelRow:
     # This never becomes the row's stable identity or an editor field.
     route: str = ""
     photo_key: tuple[str, str] | None = None
+
+    @property
+    def category(self) -> str:
+        if self.contact.account_links and not self.contact.has_directory_target():
+            return "extensions"
+        return _PANEL_CATEGORIES.get(self.kind, "services")
 
 
 def destination_owner(row: RosterEntry, owners: Mapping[tuple[str, str], str]) -> str:
