@@ -56,11 +56,11 @@ class HAEventServices:
         from ..sip.signaling import inbound_server
         return inbound_server(require_runtime_data(self.hass), call_id)[0]
 
-    async def discover_profile(self, request, address, transport):
+    async def discover_profile(self, request, address, transport, sender=None):
         runtime = runtime_data(self.hass)
         discovery = runtime.phone_discovery if runtime is not None else None
         if discovery is not None and discovery.owned():
-            return await discovery.handle(request, address, transport)
+            return await discovery.handle(request, address, transport, sender)
         return None
 
     def dialog_target(self, target: str, username: str) -> str:

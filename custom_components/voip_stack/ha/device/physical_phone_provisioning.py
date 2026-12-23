@@ -360,6 +360,9 @@ class PhysicalPhoneProvisioner:
                 continue
             try:
                 await self.async_prepare(phone)
+                discovery = getattr(self.runtime, "phone_discovery", None)
+                if discovery is not None and self.states.get(identity, {}).get("state") == "ready":
+                    await discovery.complete_pending(phone, self)
                 await self._async_apply_if_needed(phone)
             except asyncio.CancelledError:
                 raise

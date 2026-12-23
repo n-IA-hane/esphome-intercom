@@ -32,10 +32,12 @@ pytestmark = pytest.mark.ha
 MAC = "0c383e000001"
 
 
-@pytest.mark.parametrize(("dhcp_first", "announce_first"), [(True, False), (True, True), (False, True)])
+@pytest.mark.parametrize(("dhcp_first", "announce_first", "separate"), [
+    (True, False, False), (True, True, False), (True, True, True), (False, True, False),
+])
 @pytest.mark.parametrize("disable_http_server", [True], indirect=True)
 async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_line_and_keys(
-    pnp_listener, request, monkeypatch, unused_tcp_port, disable_http_server, dhcp_first, announce_first,
+    pnp_listener, request, monkeypatch, unused_tcp_port, disable_http_server, dhcp_first, announce_first, separate,
 ):
     lab = pnp_listener
     hass, entry = lab.hass, lab.entry
@@ -56,7 +58,7 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
         "ipv4": [{"address": ha_address, "network_prefix": local.network.prefixlen}]}]))
     monkeypatch.setattr(network, "async_get_source_ip", AsyncMock(return_value="127.0.0.1"))
     listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
-    monkeypatch.setattr("custom_components.voip_stack.ha.device.physical_phone_discovery.PNP_PORT", listener[1])
+    monkeypatch.setattr("custom_components.voip_stack.ha.device.physical_phone_discovery.PNP_PORT", 0 if separate else listener[1])
     origin = f"http://127.0.0.1:{unused_tcp_port}"
     assert await async_setup_component(hass, "http", {
         "http": {"server_host": ["127.0.0.1"], "server_port": unused_tcp_port}})
@@ -76,6 +78,8 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
         if dhcp_first:
             native_cache(lab).async_process_client(source, "X3U", MAC)
         await async_reconcile_physical_phone_runtime(hass, entry)
+        if separate:
+            listener = ("127.0.0.1", lab.runtime.phone_discovery._transport.get_extra_info("sockname")[1])
         if dhcp_first:
             await hass.async_block_till_done()
             family, = hass.config_entries.flow.async_progress_by_handler("voip_stack")
@@ -118,6 +122,18 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
         record = physical_record(state)
         assert record.data["mac"] == MAC
         assert [line["endpoint_id"] for line in record.data["lines"]] == (["481"] if dhcp_first else [])
+        immediate = announce_first and dhcp_first
+        if immediate:
+            manager = lab.runtime.physical_phones
+            await manager.async_reconcile()
+            await hass.async_block_till_done()
+            notify = await asyncio.wait_for(peer.notifies.get(), 3)
+            assert notify.header("Call-ID") == "unconfigured"
+            assert notify.body == f"{origin}/api/voip/".encode()
+            async with ClientSession(connector=TCPConnector(local_addr=(source, 0))) as client:
+                async with client.get(notify.body.decode() + MAC + ".cfg") as response:
+                    assert response.status == 200
+                    assert ElementTree.fromstring(await response.read()).findtext("sip/line/RegisterUser") == "481"
         settings = await reconfigure(state, "bindings")
         saved = await submit(state, settings, bindings(keys=[
             {"slot": "1", "line": "1", "function": "line", "label": "Reception"},
@@ -135,9 +151,13 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
             transport.sendto(wrong, listener)
             assert (await peer.response("wrong", method="SUBSCRIBE")).status_code == 200
             await assert_no_notify(peer)
-        await announce("adopted")
-        notify = await asyncio.wait_for(peer.notifies.get(), 3)
-        assert notify.header("Call-ID") == "adopted" and notify.header("Content-Type") == "application/url"
+        # A live subscription plus matching DHCP should be completed immediately.
+        if not immediate:
+            await announce("adopted")
+            notify = await asyncio.wait_for(peer.notifies.get(), 3)
+        else:
+            await assert_no_notify(peer)
+        assert notify.header("Call-ID") == ("unconfigured" if immediate else "adopted") and notify.header("Content-Type") == "application/url"
         assert notify.body == f"{origin}/api/voip/".encode()
         url = notify.body.decode() + MAC + ".cfg"
         async with ClientSession(connector=TCPConnector(local_addr=(source, 0))) as client:
@@ -153,7 +173,7 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
         [line] = body.findall("sip/line")
         assert line.get("index") == "1" and line.findtext("EnableReg") == "1"
         assert line.findtext("RegisterUser") == line.findtext("PhoneNumber") == "481"
-        assert line.findtext("RegisterPort") == str(listener[1])
+        assert line.findtext("RegisterPort") == str(lab.runtime.transport_config["sip_port"])
         keys = body.findall("dsskey/dssSide/Fkey")
         assert [(key.get("index"), key.findtext("Title"), key.findtext("Value")) for key in keys] == [
             ("1", "Reception", "SIP1"), ("2", "Office", "482@1/bc*8482")]

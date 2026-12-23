@@ -85,7 +85,7 @@ class SipApplicationMethods:
             return SipRequestResult(503, "Service Unavailable")
         if (request.method == "SUBSCRIBE"
                 and request.header("Event").partition(";")[0].strip().casefold() == "ua-profile"):
-            result = await self.host.discover_profile(request, addr, transport)
+            result = await self.host.discover_profile(request, addr, transport, follow_up_sender)
             if result is not None:
                 return result
         try:

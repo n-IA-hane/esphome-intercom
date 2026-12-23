@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from ...core.sip import SipMessage
     from ...pbx.account.endpoint_registry import EndpointRegistry
     from ...pbx.runtime.registry import CallRegistry
+    from .event_methods import SipFollowUpSender
     from .dialog_info import DialogRecipient, DialogState
     from .sip_endpoint import SipEndpointManager
     from .sip_listener_request import SipRequestResult
@@ -41,7 +42,7 @@ class SipEventServices(Protocol):
 
     def inbound_server(self, call_id: str) -> SipEndpointManager | SipUdpEndpoint | None: ...
     async def discover_profile(self, request: SipMessage, address: tuple[str, int],
-                               transport: str) -> SipRequestResult | None: ...
+                               transport: str, sender: SipFollowUpSender | None) -> SipRequestResult | None: ...
     def dialog_target(self, target: str, username: str) -> str: ...
     def all_dialogs(self) -> DialogIndex: ...
     def dialog_states(self, target: str, *, dialogs: DialogIndex | None = None,

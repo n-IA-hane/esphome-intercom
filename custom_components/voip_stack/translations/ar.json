@@ -643,7 +643,7 @@
       "phone_catalog_unavailable": "كتالوج ملفات تعريف الهواتف الموثّق غير متاح. حاول مرة أخرى لاحقًا.",
       "phone_language_unsupported": "اللغة المطلوبة غير مدعومة. اختر لغة بديلة مدعومة.",
       "single_instance_allowed": "يمكن تكوين PBX واحد فقط لـ VoIP Stack.",
-      "phone_configured": "تم حفظ الهاتف. إذا كانت ميزة SIP Plug and Play مفعلة، فسيطلب الهاتف إعداداته عند الإعلان التالي. لا حاجة إلى نسخ الرابط.\n\n[فتح التهيئة]({provisioning_panel_url}) لنسخ الرابط للإعداد اليدوي."
+      "phone_configured": "تم حفظ الهاتف. إذا طلب الهاتف إعداده مسبقاً على هذه الشبكة المحلية، يستطيع VoIP Stack إرسال العنوان فوراً. وإلا سينتظر طلب SIP Plug and Play التالي.\n\n[الإعداد اليدوي]({provisioning_panel_url})"
     }
   },
   "config_subentries": {
@@ -1659,7 +1659,7 @@
         "phone_catalog_unavailable": "كتالوج ملفات تعريف الهواتف الموثّق غير متاح. حاول مرة أخرى لاحقًا.",
         "phone_language_unsupported": "اللغة المطلوبة غير مدعومة. اختر لغة بديلة مدعومة.",
         "reconfigure_successful": "تم تحديث الهاتف الفعلي.\n\n[افتح التهيئة التلقائية]({provisioning_panel_url}) لنسخ عنوان URL لهذا الهاتف.",
-        "phone_configured": "تم حفظ الهاتف. إذا كانت ميزة SIP Plug and Play مفعلة، فسيطلب الهاتف إعداداته عند الإعلان التالي. لا حاجة إلى نسخ الرابط.\n\n[فتح التهيئة]({provisioning_panel_url}) لنسخ الرابط للإعداد اليدوي."
+        "phone_configured": "تم حفظ الهاتف. إذا طلب الهاتف إعداده مسبقاً على هذه الشبكة المحلية، يستطيع VoIP Stack إرسال العنوان فوراً. وإلا سينتظر طلب SIP Plug and Play التالي.\n\n[الإعداد اليدوي]({provisioning_panel_url})"
       }
     },
     "assist_phone": {

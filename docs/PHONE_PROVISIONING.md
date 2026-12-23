@@ -323,8 +323,12 @@ and the delivery methods available for each family in the
 
 Accept the proposal, choose the model and optionally assign the first SIP account.
 If DHCP shows **Fanvil X3U / X3U Pro**, choose the exact handset model.
-The next SIP Plug and Play announcement must confirm your choice, even
-if the phone had never announced itself before adoption. Leave the URL
+If the phone has already sent a direct SIP Plug and Play request, VoIP Stack
+can deliver the address as soon as the first line is ready. This requires
+a live subscription with the exact model and a matching DHCP address on
+the same LAN. A restart of Home Assistant closes the live subscription.
+If the phone was discovered only through DHCP, VoIP Stack waits for
+its first matching SIP Plug and Play request. Leave the URL
 field on the handset alone. For a phone already saved, press **Configure
 phone** on its Home Assistant device page to retry without removing its line.
 
