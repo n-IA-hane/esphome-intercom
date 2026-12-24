@@ -108,7 +108,7 @@ will no longer appear automatically for Alex.
 <img src="images/quick-contacts-assign.png" width="390" alt="Sam has a favorite for the courier. Alex uses the default list.">
 
 To remove one shortcut, clear that account's star and save. To remove the
-number everywhere, choose **Remove from everyone’s favorites**. Check the
+number everywhere, choose **Remove from everyone's favorites**. Check the
 number and the count of personal lists before confirming. The count includes
 saved shortcuts currently hidden by visibility rules. If the number is on
 the default list, the confirmation includes that list too. Other numbers

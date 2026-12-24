@@ -1037,7 +1037,7 @@ class ContactsPanel extends HTMLElement {
       rows.map(row => h("option", {value: row.key, textContent: row.label || name})));
     const picker = h("div");
     const note = h("p", {class: "muted", role: "status"});
-    const removeLabel = t("Remove from everyone’s favorites");
+    const removeLabel = t("Remove from everyone's favorites");
     const remove = h("button", {type: "button", class: "danger", textContent: removeLabel});
     const node = h("fieldset", {class: "favorites"},
       h("legend", {textContent: t("Who has this in their favorites?")}), target, picker, note, remove);
