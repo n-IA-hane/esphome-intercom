@@ -24,7 +24,7 @@ from ...core.sip_stun import is_stun_message
 from ...core.video_rtcp import RtcpError, build_receiver_compound, parse_compound
 
 if TYPE_CHECKING:
-    from ...pbx.bridge.media_leg import PreparedMediaAttachment
+    from ...pbx.bridge.media_leg import MediaAttachment, PreparedMediaAttachment
     from .media_stream import MediaStream
     from ...core.media.rtp_peer import VideoRtpPeer
 
@@ -70,6 +70,7 @@ class VideoMediaLeg:
         self.receive_observation: Callable[[VideoRtpPeer], None] | None = None
         self._accepted_contract = None
         self.peer_revision = 0
+        self.startup: VideoStartup | None = None
         self.receiver_ssrc = secrets.randbelow(0xFFFFFFFF) + 1
         self.fir_sequence = 0
 
@@ -124,6 +125,67 @@ def video_leg(stream: MediaStream, peer: VideoRtpPeer | None = None) -> VideoMed
     if peer is not None and leg.peer is None:
         leg.accept(peer)
     return leg
+
+
+class VideoStartup:
+    """Defer first RTP admission until a new retained stream joins its bridge.
+
+    A sender may transmit immediately on answering a re-INVITE. The accepted
+    leg briefly has a hold consumer while the second side is prepared. Only
+    that first hold can stage packets, and only its exact successor can play
+    them. Ordinary parking and hold never collect or replay media.
+    """
+
+    def __init__(self) -> None:
+        self.leg: VideoMediaLeg | None = None
+        self.first_hold: MediaAttachment | None = None
+        self.media_generation = 0
+        self.packets: list[tuple[bytes, tuple[str, int]]] = []
+        self.size = 0
+
+    def bind(self, stream: MediaStream) -> None:
+        if stream.connection_generation or stream.attachment is not None:
+            return
+        self.leg = video_leg(stream)
+        self.leg.startup = self
+
+    def stage(self, hold: VideoHoldConnection, data: bytes, addr: tuple[str, int]) -> bool:
+        if (hold.leg is not self.leg or not hold.current
+                or hold.stream.connection_generation != 1
+                or hold.peer.recv_format.encoding != "H264"
+                or not sdp.remote_can_send(hold.peer.video_format)):
+            return False
+        if self.first_hold is None:
+            self.first_hold = hold.attachment
+            self.media_generation = hold.stream.media_generation
+        if self.first_hold is not hold.attachment or self.media_generation != hold.stream.media_generation:
+            return False
+        # Keep the first parameter sets instead of evicting them on overflow.
+        if len(self.packets) >= 64 or self.size + len(data) > 256 * 1024:
+            hold.dropped += 1
+            return True
+        self.packets.append((data, addr))
+        self.size += len(data)
+        return True
+
+    def finish(self, relay: object | None = None) -> None:
+        leg, self.leg = self.leg, None
+        if leg is None or leg.startup is not self:
+            return
+        leg.startup = None
+        stream = leg.stream
+        attachment = stream.attachment
+        first, self.first_hold = self.first_hold, None
+        if (relay is not None and first is not None and attachment is not None and attachment.current
+                and attachment.owner is relay and stream.media_generation == self.media_generation
+                and stream.connection_generation == first.generation + 1):
+            # The relay performs ordinary host, PT, SSRC and sequence admission
+            # once, after both output attachments have become current.
+            for data, addr in self.packets:
+                if not attachment.current:
+                    break
+                stream.receive(data, addr)
+        self.packets.clear()
 
 
 class VideoHoldConnection:
@@ -233,6 +295,8 @@ class VideoHoldConnection:
             packet = rtp.parse_packet(data)
             if packet.payload_type != self.peer.recv_format.payload_type:
                 raise ValueError("Unexpected held video payload")
+            if self.leg.startup is not None and self.leg.startup.stage(self, data, addr):
+                return
             if not self.peer.receive_state.admit(packet):
                 raise ValueError("Duplicate held video packet")
             self.peer.rx_ssrc = packet.ssrc

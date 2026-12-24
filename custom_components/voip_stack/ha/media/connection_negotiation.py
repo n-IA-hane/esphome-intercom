@@ -151,7 +151,7 @@ async def prepare_retained_destination(hass, source_invite, target_client, *, se
 
 
 async def prepare_retained_source(hass, media, destination, *, apply_to_current=False,
-                                  destination_formats=()):
+                                  destination_formats=(), startup=None):
     """Recover a peer's admitted capability when a new consumer needs it.
 
     A browser's camera OFF can have limited the previous local answer. An
@@ -232,6 +232,8 @@ async def prepare_retained_source(hass, media, destination, *, apply_to_current=
     stream = acquire_leg_video(hass, session_id, wire_id)
 
     try:
+        if created and receive and startup is not None:
+            startup.bind(stream)
         return await _finish_retained_offer(result, apply_to_current=apply_to_current,
             local_video_rtp_port=stream.local_port, video_formats=tuple(formats), video_direction=direction,
             **({"media_sockets": {"video": stream.rtp_socket, "video_rtcp": stream.rtcp_socket}}

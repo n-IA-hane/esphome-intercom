@@ -103,3 +103,43 @@ async def test_failed_video_activation_restores_only_its_exact_contract(
             sock.close()
     assert not runtime.rtp_port_pool.snapshot().used_ports
     assert not runtime.rtp_port_pool.snapshot().lease_counts
+
+
+@pytest.mark.parametrize("outcome", ["aborted", "new-contract", "replacement", "committed"])
+async def test_initial_h264_packets_only_reach_the_committed_successor(socket_enabled, outcome):
+    from custom_components.voip_stack.drivers.sip.video_media_leg import VideoStartup
+    from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
+
+    pair = bind_media_pair()
+    stream = MediaStream(pair[0].getsockname()[1], rtp_socket=pair[0], rtcp_socket=pair[1])
+    peer = VideoRtpPeer("127.0.0.1", 5004, 5005, sdp.RtpVideoFormat(103, direction="sendonly"))
+    startup = VideoStartup()
+    startup.bind(stream)
+    hold = VideoHoldConnection(stream, peer)
+    try:
+        await hold.start()
+        source = ("127.0.0.1", 5004)
+        packets = [rtp.build_packet(rtp.RtpPacket(103, seq, 90000, 123, b"\x65\x88\x84"))
+                   for seq in range(65)]
+        stream.receive(packets[0], ("127.0.0.2", 5004))
+        for packet in packets:
+            stream.receive(packet, source)
+        assert not hold.received and hold.dropped == 2
+        assert hold.peer.receive_state.ssrc is None
+        delivered = []
+        owner = object()
+        if outcome == "replacement":
+            stream.prepare_disconnect(object()).commit()
+        if outcome == "new-contract":
+            video_leg(stream).accept(replace(peer, advertised_port=5006))
+        stream.prepare_consumer(owner, lambda data, _: delivered.append(data)).commit()
+        startup.finish(None if outcome == "aborted" else owner)
+        startup.finish(owner)
+        assert delivered == (packets[:64] if outcome == "committed" else [])
+        assert video_leg(stream).startup is None
+        assert not startup.packets
+    finally:
+        await hold.stop()
+        await stream.close()
+        for sock in pair:
+            sock.close()

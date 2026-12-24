@@ -16,7 +16,7 @@ pytestmark = pytest.mark.ha
 
 
 @pytest.mark.parametrize("trunks", ["video"], indirect=True)
-@pytest.mark.parametrize("mode", ["sendonly", "refused", "audio", "inactive"])
+@pytest.mark.parametrize("mode", ["sendonly", "early", "refused", "audio", "inactive"])
 async def test_sendonly_door_video_reaches_both_registered_queue_contacts(queue_lab, monkeypatch, mode):
     lab = queue_lab
     lab.runtime.transport_config["video_transcoding_enabled"] = True
@@ -65,6 +65,36 @@ async def test_sendonly_door_video_reaches_both_registered_queue_contacts(queue_
                                and f.packetization_mode == 1 and f.profile_level_id == "42800d"
                                for f in formats), phone.invites[0].body
 
+            # A 32x32 red Baseline IDR (libx264, level 1.3), split into
+            # independent single-NAL packets before the final ACK is sent.
+            bootstrap = (
+                bytes.fromhex("6742800dda25b0110000030001000003000a8f142aa0"),
+                bytes.fromhex("68ce0fc8"),
+                bytes.fromhex("6588843a118a000218f1c00040f63800087949d75e"),
+            )
+            early = []
+            if mode == "early":
+                from custom_components.voip_stack.drivers.sip.sip_server_dialogs import SipServerDialogs
+                transaction = SipServerDialogs._run_client_transaction
+
+                async def delay_ack(endpoint, **kwargs):
+                    response = await transaction(endpoint, **kwargs)
+                    if kwargs["method"] == "INVITE" and kwargs["ids"].call_id == client.dialog_ids.call_id:
+                        assert response.status_code == 200
+                        from custom_components.voip_stack.core import sip
+                        offer = sdp.parse_video_sdp(sip.parse_message(kwargs["raw"]).body)
+                        assert offer["direction"] == "recvonly"
+                        mapping = sdp.offered_video_formats(response.body)[0]
+                        for index, nal in enumerate(bootstrap):
+                            data = rtp.build_packet(rtp.RtpPacket(mapping.payload_type, 100 + index,
+                                90000, 12345, nal, marker=index == 2))
+                            video.sendto(data, ("127.0.0.1", offer["media_port"]))
+                            early.append(data)
+                        await asyncio.sleep(.03)
+                    return response
+
+                monkeypatch.setattr(SipServerDialogs, "_run_client_transaction", delay_ack)
+
             async def accept_offer(_previous, updated, _method):
                 async def commit():
                     assert updated.local_video_rtp_port == video.getsockname()[1]
@@ -79,11 +109,23 @@ async def test_sendonly_door_video_reaches_both_registered_queue_contacts(queue_
             relay = lab.calls.resource_for(call_id, "relay")
             await asyncio.wait_for(relay.video_upgrade.wait(), 3)
             assert relay.connected
-            if mode != "sendonly":
+            if mode not in {"sendonly", "early"}:
                 assert relay.video_relay is None
                 return
             assert relay.video_relay is not None
             assert client.dialog.local_video_direction == "sendonly"
+            if mode == "early":
+                assert len(early) == 3
+                received = []
+                async with asyncio.timeout(1):
+                    while len(received) < len(bootstrap):
+                        raw = await lab.hass.loop.sock_recv(receiver, 2048)
+                        if raw[4:8] == bytes.fromhex("2112a442"):
+                            continue
+                        received.append(rtp.parse_packet(raw))
+                assert [p.payload for p in received] == list(bootstrap)
+                assert [p.sequence for p in received] == [100, 101, 102]
+                return
             # Check delivery on the selected wire, including the actual RTP
             # address negotiated when the source accepted the new offer.
             payload = bytes.fromhex("658884000af26280")

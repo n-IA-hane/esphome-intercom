@@ -555,7 +555,7 @@ class PreparedMediaConnection:
         from ..configuration.const import CONF_VIDEO_TRANSCODING
         from .connection_negotiation import prepare_retained_source, prepare_retained_destination
         from .sip_bridge import async_prepare_invite_pair_video
-        from ...drivers.sip.video_media_leg import video_leg
+        from ...drivers.sip.video_media_leg import VideoStartup, video_leg
 
         hass, relay = self.media.hass, self.relay
         registry = require_runtime_data(hass).sip
@@ -572,6 +572,7 @@ class PreparedMediaConnection:
         destination = self.destination
         video = connection = None
         published = False
+        startup = VideoStartup()
 
         def current():
             return (registry.get_session(session.call_id) is session and session.owns(token)
@@ -590,7 +591,7 @@ class PreparedMediaConnection:
                 if destination_peer is None or destination_peer.current_contract() is None:
                     return
                 update = await prepare_retained_source(hass, source, destination, apply_to_current=True,
-                    destination_formats=destination_peer.client.admitted_video_formats)
+                    destination_formats=destination_peer.client.admitted_video_formats, startup=startup)
                 if update is not None:
                     source.invite = update.candidate_invite
                     self.invite = source.invite
@@ -632,6 +633,7 @@ class PreparedMediaConnection:
                         relay.video_holds = previous
                     raise
                 published = True
+                startup.finish(video)
                 await asyncio.gather(*(hold.stop() for hold in previous))
                 if current():
                     from ..diagnostics.media_route import publish_media_route
@@ -644,6 +646,7 @@ class PreparedMediaConnection:
             _LOGGER.debug("Optional connection video did not complete call_id=%s",
                 session.call_id, exc_info=True)
         finally:
+            startup.finish()
             if video is not None and not published:
                 if connection is not None:
                     connection.rollback()
