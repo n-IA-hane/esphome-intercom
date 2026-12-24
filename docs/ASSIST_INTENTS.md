@@ -2,60 +2,78 @@
 
 ## Assist answering a telephone call
 
-Choose **Internal assistant** if you want to call from an extension and
-use your usual Home Assistant permissions. For example, you can ask for
-the lights to be turned off if the selected assistant controls them.
+### Do I need two voice assistants?
 
-Choose **Telephone-only receptionist** if customers will call in.
-The receptionist can check the current call, transfer it to an approved
-destination or hang up. It cannot turn off the lights or unlock the door.
-[Set up the receptionist](#set-up-a-telephone-only-receptionist) before
-routing outside calls to it.
+**Only if you want both roles.** If all you need is a receptionist, create
+one voice assistant in Home Assistant and give it one extension in VoIP Stack.
+Already use Assist at home? Keep that assistant. Add just the receptionist.
 
-The tools do not ask the model for a Call-ID or choose a preferred phone.
-Their authority expires when the call generation, media owner or conversation
-changes. Transfers accept configured internal phones, queues and ring groups
-whose members are internal phones. Arbitrary SIP addresses and outside numbers
-are not destinations for these tools.
+Here is what happens when two people call at the same time. You dial
+`403` and ask your home assistant to turn off the kitchen lights. A customer
+calls the office and asks Reception for Sales. Reception can transfer the
+customer to `205`. The customer has no access to the lights.
 
-A failed transfer retains the existing Assist conversation. A successful
-transfer hands the call to the existing bridge and ends the Assist media
-consumer. Use a conversation agent supporting Home Assistant's Assist LLM tools;
-ordinary sentence-only agents do not gain these tools automatically.
+| What you set up | Your home assistant | Receptionist |
+| --- | --- | --- |
+| Voice assistant in Home Assistant | Your existing assistant | Front desk (English) |
+| Conversation agent | Your usual agent, with its existing permissions | A separate agent with only the telephone controls |
+| Telephone assistant in VoIP Stack | Home, extension **403** | Reception, extension **404** |
+| Access mode | **Internal assistant** | **Telephone-only receptionist** |
+| Who can call | Internal callers | Internal callers for testing, then outside callers if you enable and route them |
+
+The numbers are examples. Keep your existing extension if you have one.
+The assistants can use the same speech recognition, voice and AI model.
+Each has its own instructions and allowed actions. For example, your home
+assistant can be blunt while Reception greets callers politely. You can
+also give each a different voice.
+
+### Where do I set each part up?
+
+1. **Conversation agent.** In OpenAI Conversation or Ollama, create a
+   separate agent for Reception. This is where you write its instructions
+   and choose the tools it can use. Follow the [telephone-only settings](#set-up-a-telephone-only-receptionist)
+   before connecting it to a phone.
+2. **Home Assistant > Settings > Voice assistants.** Create *Front desk
+   (English)*. Choose that conversation agent, the language, speech
+   recognition and voice. This saved combination is what the phone setup
+   calls an **Assist pipeline**.
+3. **Settings > Devices & services > VoIP Stack > Add telephone assistant.**
+   Enter *Reception* and `404`. Select *Front desk (English)* under
+   **Assist pipeline**, then **Telephone-only receptionist** under
+   **Access mode**. Leave **Allow external calls** off for the first test.
+   Choose **Submit**.
+
+**The extension is ready to call from an internal phone.** You do not
+need a SIP username, a password or a handset for the assistant itself.
+If you also want to dial your home assistant and it has no extension yet,
+repeat step 3 with your existing assistant, a different number and
+**Internal assistant**.
+
+[Try a transfer and connect an outside line](#test-one-department-before-allowing-outside-calls).
 
 ### Add a telephone assistant
 
-Keep the original **Include voice assistant** extension in **Reconfigure**
-if you already use it. It keeps its pipeline, advanced call details and
-single-call limit. It accepts internal calls only. Additional assistants
-work independently of that switch.
+If you already assigned a number through **Reconfigure > Include voice
+assistant**, it stays internal and keeps its settings. You can add Reception
+without changing that number or the wake word on an ESP phone.
 
-1. In Home Assistant, choose a pipeline for each role under **Settings >
-   Voice assistants**. The pipeline selects speech recognition, language,
-   conversation agent, speech synthesis and voice. Set the personality in
-   the conversation agent's instructions.
-2. Open **Settings > Devices & services > VoIP Stack** and choose
-   **Add telephone assistant**. Enter a unique name and an unused numeric
-   extension. For example, use *Office* on `403` and *Reception* on `404`.
-3. Use **Internal assistant** for trusted callers. Leaving the pipeline
-   blank uses the preferred pipeline. Its agent keeps the permissions you
-   assigned in Home Assistant. The **Call controls** selection limits
-   VoIP Stack tools for the current call. It does not remove other tools
-   from an internal agent.
-4. Choose the call controls that the agent needs. To enable **Transfer this
-   call**, select at least one **Allowed transfer destination**. Accounts,
-   ring groups and queues keep their configured identities across display
-   name changes.
-5. Set **Simultaneous calls to this extension**. The default is one.
-   **Reconfigure > Maximum simultaneous Assist calls** defaults to four
-   across all assistants, including the original extension. Both limits
-   accept 1 to 16. A call receives a busy response when either limit is
-   reached. Allow for the capacity and usage limits of the selected
-   speech and conversation providers.
+In **Add telephone assistant**, choose what this extension can do.
 
-Each call has its own Home Assistant context, conversation history and
-media stream. Two calls can use the same verified agent at once. Deleting
-or changing a profile revokes tools issued under the old settings.
+- **Assist pipeline** selects the saved voice assistant. An internal
+  extension can use your preferred assistant. Reception requires an
+  explicit selection.
+- **Call controls** apply to the current call. Enable **Transfer this
+  call** and choose at least one **Allowed transfer destination** to let
+  Reception put callers through. If a direct transfer goes unanswered,
+  the caller can continue the same conversation. Once a queue accepts
+  the call, the queue controls waiting and unanswered calls.
+- **Simultaneous calls to this extension** defaults to one. The total under
+  **Reconfigure > Maximum simultaneous Assist calls** defaults to four.
+  Both settings accept 1 to 16. Each call has its own audio and conversation
+  history. At either limit the next caller hears busy. Your speech and AI
+  providers must also support the number of calls you choose.
+
+Changing or deleting a profile withdraws the call controls it granted.
 
 ### When Assist answers but never starts listening
 
@@ -119,23 +137,27 @@ the native agent interfaces in Home Assistant 2026.11.1 and 2026.12.3.
 
 ### Test one department before allowing outside calls
 
-1. Make a test ring group or queue called *Sales* with one internal account
-   and no diversions or exit routes. Authorize only *Sales* for *Reception*.
-   A production queue whose fallback opens an automation to play a message
-   or record voicemail is ineligible. Keep that production routing intact
-   and use the separate test destination.
-2. Dial `404` from an internal phone. Ask for *Sales* and answer on the
-   member phone. Repeat with an unanswered offer. A transfer to a queue
-   hands control to the queue when it admits the call. Its waiting and exit
-   policy then applies. For an unanswered direct transfer the caller can
-   continue with the same assistant.
-3. Try a different extension, a home control and an outside number. None
-   should execute. Keep a second phone on `403` while testing `404` and
-   verify that each call retains its own conversation and controls.
-4. Only after these checks, enable **Allow external calls** for the
-   receptionist if required. Configure the inbound trunk destination
-   separately. Enabling this switch leaves inbound routing unchanged.
-   A trunk caller cannot reach an internal assistant via a transfer.
+1. Start with **Sales desk** on `205`, an internal account with no
+   forwarding rules. Allow Reception to transfer only to Sales desk.
+   Dial `404` from an internal phone and say "Could you put me through to
+   Sales?" Answer on `205`. Repeat without answering and check that
+   Reception can continue the conversation.
+2. Ask Reception to turn off a light, call an outside number and transfer
+   to an extension you left off the list. All three requests should fail.
+   Call `403` from another phone at the same time to check that the two
+   conversations stay separate.
+3. Turn on **Allow external calls** for Reception. This gives it permission
+   to answer. **You still choose which calls it receives.** For example,
+   select Reception as the [incoming destination for an office number](INBOUND_NUMBERS.md)
+   or send calls there only after closing time.
+
+**Why can I transfer to a desk but not its queue?** VoIP Stack checks
+every possible exit before it lets Reception start the transfer. If Sales
+sends unanswered calls to an automation or voicemail, the transfer to
+Sales is refused even when an operator is available. The same applies
+to a desk that forwards to a mobile. Keep those rules in place and use
+a separate test destination. An outside caller cannot reach your home
+assistant through a transfer either.
 
 ## Internal voice commands
 

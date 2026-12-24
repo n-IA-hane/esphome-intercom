@@ -203,22 +203,19 @@ new messages**. The recording still arrives if transcription fails.
 
 [How to change or remove a recipient](VOICEMAIL.md#receive-voicemail-by-email)
 
-## A receptionist and a second assistant for you
+## One assistant for you and another for callers
 
-Give each assistant its own extension and Home Assistant voice pipeline.
-Two people can hold separate conversations at once, subject to your call
-limits and the capacity of your speech providers.
+You can now call your home assistant while a customer talks to Reception.
+The two calls have separate audio and conversation histories.
 
-Start with two internal calls. Choose **Add telephone assistant** in VoIP
-Stack and leave **Allow external calls** off. For the receptionist, use a
-dedicated native OpenAI Conversation or Ollama agent with only the
-**VoIP Stack telephone only** API. Choose which transfers it may make.
-Try an internal extension without diversions first. A queue whose fallback
-opens an automation will be refused by this restricted assistant.
+Only need Reception? Create one voice assistant in Home Assistant. Already
+have a home assistant? Keep it and add a second one. Both can share a voice
+and AI model. Give Reception a separate conversation agent with telephone
+controls only.
 
-The internal assistant can keep the tools you assigned to it in Home
-Assistant. Follow the [two-assistant setup](ASSIST_INTENTS.md) to test
-both roles and their permissions.
+In **VoIP Stack > Add telephone assistant**, give each role its own number.
+For example, dial **403** for your home assistant and **404** for Reception.
+[Try a call to Sales before routing outside calls](ASSIST_INTENTS.md#do-i-need-two-voice-assistants).
 
 ## Set up a desk phone
 

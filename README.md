@@ -456,6 +456,27 @@ keypad choice, ring a group, forward an unanswered call or send it to voicemail.
 Build these steps with native HA triggers, conditions and actions in the normal
 automation editor. Select phones and contacts by name.
 
+### Give your home assistant and your receptionist different numbers
+
+Dial **403** to tell your home assistant to turn off the kitchen lights.
+At the same time, a customer can ask **Reception** on **404** for Sales.
+Reception can put them through to **205**. The kitchen lights are safe.
+
+**Only want a receptionist? One voice assistant is enough.** If you already
+use Assist at home, keep it and add a second voice assistant for Reception.
+Both can use the same AI model and voice. Give Reception its own conversation
+agent so you can limit it to phone calls and approved transfers.
+
+In **VoIP Stack > Add telephone assistant**, choose the voice assistant and
+give it an unused extension. Try the number internally before routing outside
+calls to it. Your ESP wake word keeps working as usual.
+
+[Set up both roles and test a transfer](docs/ASSIST_INTENTS.md#do-i-need-two-voice-assistants)
+
+<img src="docs/images/telephone-assistant.png" width="390" alt="Reception on 404 uses the Front desk voice assistant and can transfer to Sales desk on 205">
+
+### Route calls with a keypad menu
+
 For a small IVR, create an **Automation contact** named `Welcome`, then select it
 as the incoming destination for the line or DID that should use the menu. Create
 a callable destination named `Reception`, or replace that destination below.
@@ -512,14 +533,7 @@ only after that completion. The light branch also checks that the call is still
 active. Build the same steps visually with the
 [Welcome menu walkthrough](docs/AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu).
 
-Make an HA Assist pipeline callable as an extension. The caller can speak to
-that pipeline, or an unanswered doorbell can be forwarded there. Its personality
-comes from the conversation agent you configure. **Professional receptionist
-and verbally abusive domestic secretary are both technically valid configurations.**
-
-That callable HA pipeline is independent of the local wake-word Voice Assistant
-on a FULL ESP. You can use both without making a phone call just to start the
-satellite's normal assistant.
+### Play a greeting or place an announcement call
 
 <img src="docs/images/automation-tts-action.png" width="640" alt="Configure a spoken greeting with a native Home Assistant action"/>
 
