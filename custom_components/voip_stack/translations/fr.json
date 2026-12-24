@@ -1704,7 +1704,7 @@
             "allow_external": "Autoriser les appels externes",
             "advanced_call_context": "Fournir les détails avancés de l'appel",
             "tools": "Commandes d'appel",
-            "destinations": "Destinations de transfert autorisées",
+            "destinations": "Destinations autorisées",
             "max_calls": "Appels simultanés vers ce poste"
           },
           "data_description": {
@@ -1713,7 +1713,8 @@
             "mode": "L'assistant interne peut contrôler les appareils que vous lui autorisez. L'accueil peut gérer les appels et les transférer vers les seules destinations autorisées. Il ne peut pas contrôler vos appareils.",
             "allow_external": "Autorisez l'accueil à répondre aux appels externes. Dans les réglages des appels entrants, choisissez les appels à envoyer à ce poste.",
             "advanced_call_context": "Transmettez le nom, le numéro, la fiche trouvée, la provenance et le poste appelé en début d'appel. Ces données ne prouvent pas l'identité. Désactivez cette option pour laisser l'appelant parler en premier.",
-            "destinations": "Choisissez les postes, groupes de sonnerie et files d'attente que l'assistant peut appeler. Une file peut envoyer les appels sans réponse à son automatisation ou à sa messagerie vocale."
+            "tools": "Activez la présence avec prudence. Les appelants peuvent savoir si la personne associée se trouve dans la zone Maison de Home Assistant, si elle est absente ou si son état est inconnu. Sa position précise reste privée. Une messagerie active permet de laisser un message, sans pouvoir écouter les messages reçus.",
+            "destinations": "Choisissez les postes, groupes de sonnerie et files d'attente pour les transferts. Sélectionnez chaque poste individuellement pour autoriser l'accueil à vérifier son état ou à transférer les appels vers sa messagerie vocale. Une file peut envoyer les appels sans réponse à son automatisation ou à sa messagerie vocale."
           }
         }
       },
@@ -1723,7 +1724,8 @@
         "assist_receptionist_pipeline": "Choisissez un assistant dédié avec reconnaissance et synthèse vocales. Dans OpenAI ou Ollama, sélectionnez uniquement « VoIP Stack telephone only » parmi les API Home Assistant. Désactivez le traitement local, la recherche web et l'exécution de code. Utilisez des instructions en texte brut.",
         "invalid_assist_limit": "Saisissez un entier de 1 à 16.",
         "assist_phone_conflict": "Le nom ou le poste appartient déjà à une autre destination.",
-        "assist_transfer_targets": "Choisissez au moins une destination existante avant d'autoriser les transferts."
+        "assist_transfer_targets": "Choisissez une destination existante pour les commandes d'appel sélectionnées.",
+        "assist_role_tools": "Seul l'assistant interne peut régler le mode Ne pas déranger. Seul l'accueil peut vérifier la présence ou transférer les appels directement vers la messagerie vocale."
       },
       "abort": {
         "reconfigure_successful": "Assistant téléphonique mis à jour"
@@ -2139,7 +2141,9 @@
     "assist_phone_tools": {
       "options": {
         "self_dnd": "Régler Ne pas déranger pour l'appelant (interne uniquement)",
-        "availability": "Vérifier la disponibilité du téléphone (interne uniquement)",
+        "availability": "Vérifier la disponibilité du téléphone",
+        "presence": "Vérifier la présence de la personne (accueil uniquement)",
+        "voicemail": "Transférer vers la messagerie vocale (accueil uniquement)",
         "status": "Vérifier cet appel",
         "transfer": "Transférer cet appel",
         "resume": "Annuler le transfert et reprendre",

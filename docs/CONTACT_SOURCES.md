@@ -130,7 +130,8 @@ book** changes the default for future entries in that source.
 The selected account sees the common phonebook plus its own entries.
 A person using a shared phone can see the directory of the line they
 select. This setting controls listings, not permission to call a number.
-A **Private number** stays off the phones even if other numbers are visible.
+A number hidden from Phonebook and exports stays out of directory listings
+even if the contact's other numbers are visible.
 
 The same choices apply to people, synced contacts and configurable call
 destinations including queues, groups and paging. The PBX's account
@@ -217,21 +218,24 @@ recordings. [Set up SMTP and manage delivery](VOICEMAIL.md#receive-voicemail-by-
 
 1. Choose **Add number**, enter the number and select **Mobile**. Mark
    **Preferred** only if you want it to be the contact's usual number.
-2. Leave **Private number** checked to keep it out of the phonebook sensor,
-   desk phones, ESP directories and downloaded files. New mobile numbers on
-   linked contacts start private. Linking an existing contact keeps the
-   visibility of its saved numbers. Caller identification can still use them.
-3. Select **Save and configure SIP account** beside Office. If nothing
-   changed, the button reads **Configure SIP account**. In the account's
+2. Leave **Hide this number from Phonebook and exports** checked. The
+   number stays out of the phonebook sensor, desk phone and ESP directories,
+   and exported files. Administrators can still see it in Contacts. If Alex
+   calls from this number, the phone can still show Alex's name. This setting
+   does not hide caller ID. New mobile numbers on linked contacts start hidden.
+   Linking an existing contact keeps the visibility of its saved numbers.
+3. Expand **SIP accounts** and select **Save and configure SIP account**
+   beside Office. If nothing changed, the button reads **Configure SIP account**.
+   In the account's
    [incoming call settings](PHONE_ROUTING.md), choose the mobile number for
    the desired rule. Configure the ringing time, physical phones, groups
    and queues there too. Home has its own settings.
 
 Office can now forward unavailable and unanswered calls to Alex's mobile.
-Home keeps its own rules. The count below **Private number** shows
-that changing this number will affect both rules.
+Home keeps its own rules. The count below the mobile number shows that
+two forwarding rules use it.
 
-<img src="images/contacts-linked-accounts.png" width="390" alt="Alex's contact links Office 201 and Home 302, with a private mobile number used by two forwarding rules">
+<img src="images/contacts-linked-accounts.png" width="390" alt="Alex's contact links Office 201 and Home 302, with a hidden mobile number used by two forwarding rules">
 
 Edit the same number field to keep its forwarding rules. The editor shows
 how many rules use each number. Removing the number, changing its label,
@@ -435,10 +439,10 @@ overridden. The hostname you open in a browser may point to a web proxy
 that does not handle phone calls. Keep the SIP address unless the phones
 can reach your PBX at the replacement host and SIP port.
 
-**Private number** applies to an individual number even when the contact
-is shared. This number and the local links to SIP accounts stay in Home
+**Hide this number from Phonebook and exports** applies to each number
+individually. Hidden numbers and the local links to SIP accounts stay in Home
 Assistant, including when you export unshared contacts. A profile containing
-only private numbers and account links has no separate address book row to
+only hidden numbers and account links has no separate address book row to
 download. The managed SIP accounts still appear as references.
 
 CSV, vCard and JSON files can include one email address per address book

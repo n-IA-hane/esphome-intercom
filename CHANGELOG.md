@@ -2,6 +2,13 @@
 
 ## 2027.1.0-dev
 
+### Let reception take a message
+
+A receptionist can check an approved phone, optionally check whether its
+assigned person is in the Home zone, and [send the caller to voicemail](docs/ASSIST_INTENTS.md#check-availability-and-take-a-message).
+Choose each permission separately. Callers can leave messages without
+gaining access to recordings.
+
 ### Transfer callers to a queue with an automation
 
 A receptionist can now transfer calls to an approved queue even if the

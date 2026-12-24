@@ -1704,7 +1704,7 @@
             "allow_external": "Povolit externí hovory",
             "advanced_call_context": "Poskytnout rozšířené údaje o hovoru",
             "tools": "Ovládání hovoru",
-            "destinations": "Povolené cíle přepojení",
+            "destinations": "Povolené cíle",
             "max_calls": "Souběžné hovory na tuto linku"
           },
           "data_description": {
@@ -1713,7 +1713,8 @@
             "mode": "Interní asistent může ovládat zařízení, která mu povolíte. Recepce může vyřizovat hovory a přepojovat pouze na povolené cíle. Nemůže ovládat zařízení.",
             "allow_external": "Povolte recepci přijímat externí hovory. V nastavení příchozích hovorů vyberte, které hovory mají směřovat na tuto linku.",
             "advanced_call_context": "Na začátku hovoru se odešle jméno, číslo, nalezený kontakt, původ hovoru a volaná linka. Tyto údaje neověřují totožnost. Pokud má první promluvit volající, nechte volbu vypnutou.",
-            "destinations": "Vyberte linky, vyzváněcí skupiny a fronty, na které smí asistent volat. Fronta může nezodpovězené hovory předat své automatizaci nebo hlasové schránce."
+            "tools": "Zjišťování přítomnosti povolujte s rozvahou. Volající se mohou dozvědět, zda je přiřazená osoba v zóně Domov v Home Assistantu, mimo ni nebo zda je její stav neznámý. Přesná poloha zůstane soukromá. V aktivní hlasové schránce mohou volající zanechat zprávu, ale nemohou si zprávy poslechnout.",
+            "destinations": "Vyberte linky, vyzváněcí skupiny a fronty pro přepojování. Každou linku vyberte zvlášť, aby recepce mohla zjistit její stav nebo přepojit hovor do její hlasové schránky. Fronta může nezodpovězené hovory předat své automatizaci nebo hlasové schránce."
           }
         }
       },
@@ -1723,7 +1724,8 @@
         "assist_receptionist_pipeline": "Vyberte samostatného asistenta s rozpoznáváním a syntézou řeči. V OpenAI nebo Ollama vyberte z API Home Assistant pouze „VoIP Stack telephone only«. Vypněte místní zpracování příkazů, hledání na webu a spouštění kódu. Pokyny zadejte jako prostý text.",
         "invalid_assist_limit": "Zadejte celé číslo od 1 do 16.",
         "assist_phone_conflict": "Název nebo linka již patří jinému cíli.",
-        "assist_transfer_targets": "Před povolením přepojení vyberte alespoň jeden existující cíl."
+        "assist_transfer_targets": "Pro vybrané funkce hovoru zvolte existující cíl.",
+        "assist_role_tools": "Režim Nerušit může nastavit pouze interní asistent. Pouze recepce může zjistit přítomnost osoby nebo přepojit hovor přímo do hlasové schránky."
       },
       "abort": {
         "reconfigure_successful": "Telefonní asistent byl aktualizován"
@@ -2139,7 +2141,9 @@
     "assist_phone_tools": {
       "options": {
         "self_dnd": "Nastavit režim Nerušit pro volajícího (pouze interní)",
-        "availability": "Zjistit dostupnost telefonu (pouze interní)",
+        "availability": "Zjistit dostupnost telefonu",
+        "presence": "Zjistit přítomnost osoby (pouze recepce)",
+        "voicemail": "Přepojit do hlasové schránky (pouze recepce)",
         "status": "Zjistit stav hovoru",
         "transfer": "Přepojit hovor",
         "resume": "Zrušit přepojení a pokračovat",

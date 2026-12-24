@@ -1704,7 +1704,7 @@
             "allow_external": "Permitir chamadas externas",
             "advanced_call_context": "Fornecer detalhes avançados da chamada",
             "tools": "Controles de chamada",
-            "destinations": "Destinos de transferência permitidos",
+            "destinations": "Destinos autorizados",
             "max_calls": "Chamadas simultâneas para este ramal"
           },
           "data_description": {
@@ -1713,7 +1713,8 @@
             "mode": "O assistente interno pode controlar os dispositivos que você autorizar. A recepção pode atender e transferir chamadas apenas para destinos permitidos. Ela não pode controlar dispositivos.",
             "allow_external": "Permita que a recepção atenda chamadas externas. Nas configurações de chamadas recebidas, escolha quais serão encaminhadas para este ramal.",
             "advanced_call_context": "Envie nome, número, contato encontrado, origem e ramal discado no início da chamada. Esses dados não comprovam a identidade. Desative para deixar quem ligou falar primeiro.",
-            "destinations": "Escolha os ramais, grupos de toque e filas que o assistente pode chamar. A fila pode encaminhar chamadas não atendidas para sua automação ou caixa postal."
+            "tools": "Ative a consulta de presença com cuidado. Quem liga pode saber se a pessoa associada está na zona Casa do Home Assistant, se está ausente ou se o estado é desconhecido. A localização exata permanece privada. É possível deixar uma mensagem em uma caixa postal ativa, mas não ouvir as mensagens recebidas.",
+            "destinations": "Escolha os ramais, grupos de toque e filas para transferências. Selecione cada ramal separadamente para permitir que a recepção consulte seu estado ou transfira chamadas para sua caixa postal. A fila pode encaminhar chamadas não atendidas para sua automação ou caixa postal."
           }
         }
       },
@@ -1723,7 +1724,8 @@
         "assist_receptionist_pipeline": "Escolha um assistente dedicado com reconhecimento de fala e voz. No OpenAI ou Ollama, selecione apenas «VoIP Stack telephone only» nas APIs do Home Assistant. Desative o processamento local de comandos, a pesquisa na web e a execução de código. Use instruções em texto simples.",
         "invalid_assist_limit": "Insira um número inteiro de 1 a 16.",
         "assist_phone_conflict": "O nome ou ramal já pertence a outro destino.",
-        "assist_transfer_targets": "Escolha pelo menos um destino existente antes de permitir transferências."
+        "assist_transfer_targets": "Escolha um destino existente para os controles de chamada selecionados.",
+        "assist_role_tools": "Somente o assistente interno pode configurar o modo Não perturbe. Somente a recepção pode verificar a presença ou transferir chamadas diretamente para a caixa postal."
       },
       "abort": {
         "reconfigure_successful": "Assistente telefônico atualizado"
@@ -2139,7 +2141,9 @@
     "assist_phone_tools": {
       "options": {
         "self_dnd": "Definir Não perturbe para quem liga (somente internos)",
-        "availability": "Verificar disponibilidade do telefone (somente internos)",
+        "availability": "Verificar disponibilidade do telefone",
+        "presence": "Verificar presença da pessoa (somente recepção)",
+        "voicemail": "Transferir para a caixa postal (somente recepção)",
         "status": "Verificar esta chamada",
         "transfer": "Transferir esta chamada",
         "resume": "Cancelar transferência e retomar",

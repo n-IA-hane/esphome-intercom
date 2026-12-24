@@ -1704,7 +1704,7 @@
             "allow_external": "Allow external calls",
             "advanced_call_context": "Provide advanced call details",
             "tools": "Call controls",
-            "destinations": "Allowed transfer destinations",
+            "destinations": "Approved destinations",
             "max_calls": "Simultaneous calls to this extension"
           },
           "data_description": {
@@ -1713,7 +1713,8 @@
             "mode": "An internal assistant can control devices you let it use. A receptionist can handle calls and transfer callers to approved destinations, but cannot control your devices.",
             "allow_external": "Let the receptionist answer outside callers. Choose which calls reach this extension in your incoming call settings.",
             "advanced_call_context": "Send the caller's name, number, Phonebook match, call origin and dialed extension when the call starts. These details do not verify identity. Leave this off to let the caller speak first.",
-            "destinations": "Choose the extensions, ring groups and queues the assistant can call. A queue can still send unanswered calls to its own automation or voicemail."
+            "tools": "Enable presence with care. Callers may learn whether the assigned person is home or away, or if their status is unknown. This uses the Home zone in Home Assistant without sharing a location. Callers can leave a message in an enabled mailbox but cannot listen to messages.",
+            "destinations": "Choose extensions, ring groups and queues for transfers. Select each extension separately to let the receptionist check its status or transfer callers to its voicemail. A queue can still send unanswered calls to its own automation or voicemail."
           }
         }
       },
@@ -1723,7 +1724,8 @@
         "assist_receptionist_pipeline": "Choose a separate voice assistant with speech recognition and a voice. In OpenAI or Ollama, select only «VoIP Stack telephone only» under Home Assistant APIs. Turn off local command handling, web search and code execution. Use plain text instructions.",
         "invalid_assist_limit": "Enter a whole number from 1 to 16.",
         "assist_phone_conflict": "The name or extension already belongs to another destination.",
-        "assist_transfer_targets": "Choose at least one existing destination before allowing transfers."
+        "assist_transfer_targets": "Choose an existing destination for the selected call controls.",
+        "assist_role_tools": "Only the internal assistant can set Do Not Disturb. Only the receptionist can check presence or transfer callers directly to voicemail."
       },
       "abort": {
         "reconfigure_successful": "Telephone assistant updated"
@@ -2139,7 +2141,9 @@
     "assist_phone_tools": {
       "options": {
         "self_dnd": "Set Do Not Disturb for the caller (internal only)",
-        "availability": "Check phone availability (internal only)",
+        "availability": "Check phone availability",
+        "presence": "Check the person's presence (receptionist only)",
+        "voicemail": "Transfer to voicemail (receptionist only)",
         "status": "Check this call",
         "transfer": "Transfer this call",
         "resume": "Cancel transfer and resume",

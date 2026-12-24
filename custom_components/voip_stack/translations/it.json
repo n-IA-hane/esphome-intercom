@@ -1704,7 +1704,7 @@
             "allow_external": "Consenti chiamate esterne",
             "advanced_call_context": "Fornisci dettagli avanzati sulla chiamata",
             "tools": "Comandi di chiamata",
-            "destinations": "Destinazioni di trasferimento autorizzate",
+            "destinations": "Destinazioni autorizzate",
             "max_calls": "Chiamate simultanee a questo interno"
           },
           "data_description": {
@@ -1713,7 +1713,8 @@
             "mode": "L'assistente interno può controllare i dispositivi che gli hai autorizzato. Il receptionist può gestire le chiamate e trasferirle alle sole destinazioni consentite. Non può controllare i dispositivi di casa.",
             "allow_external": "Permetti al receptionist di rispondere a chi chiama da fuori. Nelle impostazioni delle chiamate in ingresso scegli quali chiamate inviare a questo interno.",
             "advanced_call_context": "A inizio chiamata invia nome, numero, contatto trovato in rubrica, provenienza e interno chiamato. Questi dati non provano chi stia chiamando. Lascia disattivato se vuoi che parli prima il chiamante.",
-            "destinations": "Scegli gli interni, i gruppi di squillo e le code che l'assistente può chiamare. Se nessuno risponde, la coda può inviare la chiamata alla propria automazione o segreteria."
+            "tools": "Abilita la presenza con cautela. Chi chiama può sapere se la persona assegnata è nella zona Casa di Home Assistant, è assente o ha uno stato sconosciuto. La posizione resta privata. La segreteria attiva permette di lasciare un messaggio, senza poter ascoltare quelli ricevuti.",
+            "destinations": "Scegli gli interni, i gruppi di squillo e le code per i trasferimenti. Seleziona ogni interno singolarmente per consentire al receptionist di verificarne lo stato o trasferire la chiamata alla sua segreteria. Se nessuno risponde, la coda può inviare la chiamata alla propria automazione o segreteria."
           }
         }
       },
@@ -1723,7 +1724,8 @@
         "assist_receptionist_pipeline": "Scegli un assistente dedicato con riconoscimento vocale e una voce. In OpenAI o Ollama seleziona solo «VoIP Stack telephone only» tra le API di Home Assistant. Disattiva la gestione locale dei comandi, la ricerca web e l'esecuzione di codice. Scrivi le istruzioni in testo semplice.",
         "invalid_assist_limit": "Inserisci un numero intero da 1 a 16.",
         "assist_phone_conflict": "Il nome o l'interno appartiene già a un'altra destinazione.",
-        "assist_transfer_targets": "Prima di consentire i trasferimenti scegli almeno una destinazione esistente."
+        "assist_transfer_targets": "Scegli una destinazione esistente per i comandi di chiamata selezionati.",
+        "assist_role_tools": "Solo l'assistente interno può impostare Non disturbare. Solo il receptionist può verificare la presenza o trasferire le chiamate direttamente alla segreteria."
       },
       "abort": {
         "reconfigure_successful": "Assistente telefonico aggiornato"
@@ -2139,7 +2141,9 @@
     "assist_phone_tools": {
       "options": {
         "self_dnd": "Imposta Non disturbare per chi chiama (solo interni)",
-        "availability": "Verifica disponibilità del telefono (solo interni)",
+        "availability": "Verifica la disponibilità del telefono",
+        "presence": "Verifica la presenza della persona (solo receptionist)",
+        "voicemail": "Trasferisci alla segreteria (solo receptionist)",
         "status": "Controlla questa chiamata",
         "transfer": "Trasferisci questa chiamata",
         "resume": "Annulla il trasferimento e riprendi",

@@ -17,8 +17,10 @@ ASSIST_REFERENCE = "service:assist_pipeline"
 ASSIST_LIMIT = "assist_max_calls"
 DEFAULT_ASSIST_LIMIT = 4
 MAX_ASSIST_LIMIT = 16
-INTERNAL_TOOLS = ("self_dnd", "availability")
-CALL_TOOLS = ("status", "transfer", "hangup", "resume", *INTERNAL_TOOLS)
+INTERNAL_TOOLS = ("self_dnd",)
+RECEPTION_TOOLS = ("presence", "voicemail")
+ACCOUNT_TOOLS = ("availability", *RECEPTION_TOOLS)
+CALL_TOOLS = ("status", "transfer", "hangup", "resume", *INTERNAL_TOOLS, *ACCOUNT_TOOLS)
 
 
 def call_limit(value):
@@ -61,8 +63,12 @@ class AssistProfile:
                 or not isinstance(targets, (list, tuple))
                 or any(not isinstance(key, str) or not key.startswith(("phone:", "ring:", "queue:")) for key in targets)):
             raise ValueError("invalid_assist_phone")
-        if mode == "receptionist" and any(tool in INTERNAL_TOOLS for tool in tools):
-            raise ValueError("invalid_assist_phone")
+        excluded = INTERNAL_TOOLS if mode == "receptionist" else RECEPTION_TOOLS
+        if any(tool in excluded for tool in tools):
+            raise ValueError("assist_role_tools")
+        if (mode == "receptionist" and any(tool in ACCOUNT_TOOLS for tool in tools)
+                and not any(key.startswith("phone:") for key in targets)):
+            raise ValueError("assist_transfer_targets")
         if external and mode != "receptionist":
             raise ValueError("assist_external_requires_receptionist")
         if mode == "receptionist" and pipeline.strip() == "preferred":
@@ -120,7 +126,7 @@ def profile_for_entry(hass, destination):
     # and single-call behavior. It never grants access to an outside caller.
     return AssistProfile("", old.get("name") or "Assist", old.get(CONF_ASSIST_EXTENSION) or "",
                          old.get(CONF_ASSIST_PIPELINE) or "preferred", bool(old.get(CONF_ASSIST_ADVANCED_CALL_CONTEXT)),
-                         False, False, 1, frozenset(CALL_TOOLS), frozenset())
+                         False, False, 1, frozenset(CALL_TOOLS).difference(RECEPTION_TOOLS), frozenset())
 
 
 def profile_current(hass, profile):

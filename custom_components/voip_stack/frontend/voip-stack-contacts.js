@@ -1945,7 +1945,7 @@ class ContactsPanel extends HTMLElement {
       oninput: () => { draft.categories = categories.value.split(",").map((c) => c.trim()).filter(Boolean); },
     });
     const privateOnly = h("p", {class: "muted", textContent:
-      t("Only private numbers. Add a public number to show this contact in the phonebook.")});
+      t("All numbers are hidden. To share a number, clear its checkbox and choose who can find it in Phonebook.")});
     const disabledHelp = h("p", {class: "muted", textContent:
       t("Disabled contacts stay saved but no longer identify callers or appear in phone directories.")});
 
@@ -1987,7 +1987,7 @@ class ContactsPanel extends HTMLElement {
         onchange: () => { entry.private = privacy.checked; entry.visibilityChosen = true; }});
       return h("div", { class: "number-row" }, raw, label,
         h("label", {class: "choice"}, preferred, t("Preferred")),
-        draft.options ? h("label", {class: "choice"}, privacy, t("Private number")) : null, remove,
+        draft.options ? h("label", {class: "choice"}, privacy, t("Hide this number from Phonebook and exports")) : null, remove,
         count ? h("span", {class: "usage", textContent: this.fmt("Forwarding rules using this number: {count}", {count})}) : null);
     });
 
@@ -2037,7 +2037,7 @@ class ContactsPanel extends HTMLElement {
       ...mailboxAccounts.map(row => this.mailboxFields(draft, row)),
       h("fieldset", {}, h("legend", { textContent: t("Numbers") }), numbers,
         numbers.length > 1 ? h("p", {class: "muted", textContent: t("Choose a preferred number for quick calls. You can still pick another number in Phonebook.")}) : null,
-        draft.options && numbers.length ? h("p", {class: "muted", textContent: t("Private numbers can identify callers and forward calls. They are excluded from phone directories and exports.")}) : null,
+        draft.options && numbers.length ? h("p", {class: "muted", textContent: t("The PBX still shows the caller's name and number on incoming calls. You can still forward calls to a hidden mobile.")}) : null,
         h("button", {
           type: "button", textContent: t("Add number"),
           onclick: () => { this.addNumber(); this.renderEditor(""); this.editDialog.querySelectorAll(".number-row input[type=text]").item(draft.numbers.length - 1)?.focus(); },

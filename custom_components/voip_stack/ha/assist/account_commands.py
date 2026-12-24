@@ -7,12 +7,15 @@
 
 from __future__ import annotations
 
+from homeassistant.const import STATE_HOME, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.exceptions import HomeAssistantError
 
-from ...pbx.account.phone_endpoint import EndpointAvailability
+from ...pbx.account.phone_endpoint import EndpointAvailability, PhoneEndpoint
 from ...pbx.call.origin import CallPermissions
 from ...pbx.plan.roster import RosterError
+from ..configuration.account_records import is_sip_account, phone_subentry_by_endpoint_id, validate_account_person
 from ..configuration.const import DOMAIN
+from ..configuration.entry import config_entry
 from ..directory.account_runtime import account_has_ha_receiver
 from ..runtime.entry import registration_data, runtime_data, sip_registrar
 from ..web.authorization import async_require_service_endpoint_read, async_require_service_read
@@ -72,6 +75,13 @@ async def phone_availability(hass, request, target):
         return {"error": "ambiguous"}
     except HomeAssistantError:
         return {"error": "not_found"}
+    status, registered = _phone_status(hass, endpoint)
+    return {"target": row.display_name, "phone_status": status, "registered": registered,
+            "busy": bool(endpoint.active_call_id), "dnd": endpoint.dnd}
+
+
+def _phone_status(hass, endpoint):
+    """Read the same live receive paths for internal and receptionist queries."""
     registrar = sip_registrar(hass)
     registered = bool(registrar and registrar.registered_contacts(endpoint.username))
     if endpoint.availability is EndpointAvailability.UNAVAILABLE:
@@ -86,5 +96,41 @@ async def phone_availability(hass, request, target):
         status = "receiver"
     else:
         status = "offline"
-    return {"target": row.display_name, "phone_status": status, "registered": registered,
-            "busy": bool(endpoint.active_call_id), "dnd": endpoint.dnd}
+    return status, registered
+
+
+def _current_account(hass, endpoint):
+    """Accept only the current endpoint object selected by the authorized caller."""
+    runtime = runtime_data(hass)
+    if (runtime is None or not isinstance(endpoint, PhoneEndpoint)
+            or runtime.endpoints.get(endpoint.endpoint_id) is not endpoint):
+        return None
+    entry = config_entry(hass)
+    if entry is None or getattr(entry, "runtime_data", None) is not runtime:
+        return None
+    row = phone_subentry_by_endpoint_id(entry, endpoint.endpoint_id)
+    if row is None or not is_sip_account(row) or not row.data.get("enabled", True):
+        return None
+    return row
+
+
+def receptionist_availability(hass, endpoint):
+    """Report one authorized account's phone status without any directory fields."""
+    if _current_account(hass, endpoint) is None:
+        return {"error": "not_found"}
+    status, _ = _phone_status(hass, endpoint)
+    return {"phone_status": status}
+
+
+def receptionist_presence(hass, endpoint):
+    """Use only the SIP account's assigned person, without disclosing their zone."""
+    account = _current_account(hass, endpoint)
+    if account is not None and endpoint.availability is not EndpointAvailability.UNAVAILABLE:
+        try:
+            person = validate_account_person(hass, account.data.get("person"))
+        except ValueError:
+            person = ""
+        state = hass.states.get(person) if person else None
+        if state and state.state not in ("", STATE_UNKNOWN, STATE_UNAVAILABLE):
+            return {"presence": "present" if state.state == STATE_HOME else "away"}
+    return {"presence": "unknown"}

@@ -52,7 +52,7 @@ class AssistPhoneFlow(ConfigSubentryFlow):
                 reason = str(error)
                 errors["base"] = reason if reason in {
                     "assist_external_requires_receptionist", "assist_receptionist_pipeline", "invalid_assist_limit",
-                    "assist_phone_conflict", "assist_transfer_targets"} else "invalid_assist_phone"
+                    "assist_phone_conflict", "assist_transfer_targets", "assist_role_tools"} else "invalid_assist_phone"
             except (KeyError, HomeAssistantError, TypeError):
                 errors["base"] = "invalid_assist_phone"
             else:

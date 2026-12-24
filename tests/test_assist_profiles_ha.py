@@ -124,6 +124,9 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
         ({"allow_external": True}, "assist_external_requires_receptionist"),
         ({"mode": "receptionist", "pipeline": "preferred"}, "assist_receptionist_pipeline"),
         ({"tools": ["transfer"]}, "assist_transfer_targets"),
+        ({"tools": ["voicemail"]}, "assist_role_tools"),
+        ({"mode": "receptionist", "tools": ["self_dnd"]}, "assist_role_tools"),
+        ({"mode": "receptionist", "tools": ["presence"]}, "assist_transfer_targets"),
     ]:
         form = await flows.async_configure(form["flow_id"], profile_data(**overrides))
         assert form["errors"] == {"base": code}
@@ -817,3 +820,49 @@ async def test_telephone_api_registration_cannot_take_over_an_existing_owner(pho
         assert active is existing
     finally:
         release()
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_receptionist_checks_only_selected_accounts_without_general_assist(conversations):
+    from custom_components.voip_stack.ha.configuration.account_records import phone_subentry_by_endpoint_id
+    lab = conversations
+    row = phone_subentry_by_endpoint_id(lab.entry, "bedroom0")
+    person = "person.staff"
+    lab.hass.states.async_set(person, "Private Zone", {"latitude": 51.2, "friendly_name": "Private Name"})
+    lab.hass.config_entries.async_update_subentry(lab.entry, row, data={**row.data, "person": person})
+    profile = lab.entry.subentries[lab.public.identity]
+    lab.hass.config_entries.async_update_subentry(lab.entry, profile, data={
+        **profile.data, "tools": ["availability", "presence"]})
+    client, result = await dial(lab, "404")
+    try:
+        assert result == "in_call"
+        session = lab.calls.get_session(client.dialog_ids.call_id)
+        assert session.routing_permissions.allowed_routes == frozenset()
+        context = call_context(session.control.application.conversation.context)
+        api = await llm.async_get_api(lab.hass, receptionist.API_ID, context)
+        tools = {t.action: t for t in api.tools}
+        assert set(tools) == {"availability", "presence"}
+        assert "bedroom0" in api.api_prompt
+        for forbidden in ("bedroom1", "Private Zone", "Private Name", "person.staff", "Sales"):
+            assert forbidden not in api.api_prompt
+
+        async def check(action, target):
+            tool = tools[action]
+            return await tool.async_call(lab.hass, llm.ToolInput(tool.name, {"target": target}), context)
+
+        for target in ("bedroom1", "person.staff", "401", "Sales", "*97", "voicemail+3000", "unknown"):
+            for action in tools:
+                assert await check(action, target) == {"error": "destination_not_allowed"}
+        assert await check("presence", "bedroom0") == {"presence": "away"}
+        lab.hass.states.async_set(person, "home")
+        assert await check("presence", "bedroom0") == {"presence": "present"}
+        lab.runtime.endpoints.update("bedroom0", dnd=True)
+        assert await check("availability", "bedroom0") == {"phone_status": "dnd"}
+        lab.hass.states.async_remove(person)
+        assert await check("presence", "bedroom0") == {"presence": "unknown"}
+        assert not any(phone.invites for phone in lab.phones)
+        lab.hass.config_entries.async_remove_subentry(lab.entry, profile.subentry_id)
+        assert await check("presence", "bedroom0") == {"error": "call_context_expired"}
+    finally:
+        await client.terminate()
+        await wait_until(lambda: not lab.calls.sessions)

@@ -531,8 +531,9 @@ To copy the phonebook, use [**Contacts > Export**](CONTACT_SOURCES.md#export-con
 Choose CSV for a spreadsheet, vCard for a phone or VoIP Stack JSON to
 compare destinations with another installation. The export covers all
 matching pages. Private contacts require a separate check mark.
-Numbers marked **Private number** and local SIP account links stay in
-Home Assistant even when you include unshared contacts.
+Numbers marked **Hide this number from Phonebook and exports** and local
+SIP account links stay in Home Assistant even when you include unshared
+contacts.
 
 For a one-time import, select **Import**, choose the file and review the
 preview in **Merge** mode. If an extension belongs to a phone or a speaker,

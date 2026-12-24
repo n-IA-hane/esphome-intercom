@@ -471,9 +471,14 @@ In **VoIP Stack > Add telephone assistant**, choose the voice assistant and
 give it an unused extension. Try the number internally before routing outside
 calls to it. Your ESP wake word keeps working as usual.
 
+If Alex does not answer, Reception can offer to [take a message for
+Alex](docs/ASSIST_INTENTS.md#check-availability-and-take-a-message).
+Choose which accounts the receptionist can check or send callers to.
+Phone availability, presence and voicemail are independent options.
+
 [Set up both roles and test a transfer](docs/ASSIST_INTENTS.md#do-i-need-two-voice-assistants)
 
-<img src="docs/images/telephone-assistant.png" width="390" alt="Reception on 404 uses the Front desk voice assistant and can transfer to Sales desk on 205">
+<img src="docs/images/telephone-assistant.png" width="390" alt="Reception on 404 with Sales desk and SalesMail as approved destinations">
 
 ### Route calls with a keypad menu
 

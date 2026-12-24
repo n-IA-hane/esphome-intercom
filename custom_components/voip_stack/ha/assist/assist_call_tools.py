@@ -10,8 +10,10 @@ import probatio
 from homeassistant.helpers.llm import Tool
 
 from ...pbx.call.causes import TerminalReason
-from ..configuration.assist_profiles import CALL_TOOLS, INTERNAL_TOOLS
-from .account_commands import internal_caller, phone_availability, set_self_dnd
+from ..configuration.assist_profiles import ACCOUNT_TOOLS, CALL_TOOLS, INTERNAL_TOOLS, RECEPTION_TOOLS
+from .account_commands import (
+    internal_caller, phone_availability, receptionist_availability, receptionist_presence, set_self_dnd,
+)
 
 
 def call_for_context(hass, context):
@@ -42,11 +44,14 @@ class CurrentCallTool(Tool):
         self.application, self.action = application, action
         self.source_id = session.participants.source_endpoint_id
         self.name = {"status": "VoipCurrentCallStatus", "transfer": "VoipTransferCurrentCall",
+                     "presence": "VoipPersonPresence", "voicemail": "VoipLeaveMessage",
                      "self_dnd": "VoipSetCallerDnd", "availability": "VoipPhoneAvailability",
                      "hangup": "VoipHangupCurrentCall", "resume": "VoipResumeCurrentCall"}[action]
         self.description = {
             "self_dnd": "Enable or disable Do Not Disturb only for the calling account, on explicit request.",
-            "availability": "Check a shared phone by name or extension. Phone status never proves physical presence.",
+            "availability": "Check phone availability by name or extension. Phone status never proves physical presence.",
+            "presence": "Check the assigned person's Home zone presence for one approved extension. Unknown means no reliable information. Being away does not mean the phone cannot ring.",
+            "voicemail": "Connect the caller to an approved extension's voicemail to leave a recording. Use the requested person's name or extension. Only do this when asked or after the caller agrees. Never take the message yourself.",
             "status": "Read the state and latest transfer result of this telephone conversation.",
             "transfer": "Connect this caller to an internal phone, ring group or queue by name or extension. If unanswered, keep the caller with Assist.",
             "hangup": "End this telephone conversation when the caller asks to finish.",
@@ -54,7 +59,7 @@ class CurrentCallTool(Tool):
         }[action]
         self.parameters = probatio.Schema({
             "transfer": {probatio.Required("destination"): str},
-            "availability": {probatio.Required("target"): str},
+            **{name: {probatio.Required("target"): str} for name in ACCOUNT_TOOLS},
             "self_dnd": {probatio.Required("enabled"): bool},
         }.get(action, {}))
 
@@ -78,7 +83,7 @@ class CurrentCallTool(Tool):
         application = self.application
         if application.profile is not None and self.action not in application.profile.tools:
             return {"error": "call_context_expired"}
-        if self.action in INTERNAL_TOOLS:
+        if self.action in INTERNAL_TOOLS or (self.action == "availability" and not application.telephone_agent):
             caller = internal_caller(hass, session, application)
             if caller is None or caller.endpoint_id != self.source_id:
                 return {"error": "call_context_expired"}
@@ -92,6 +97,17 @@ class CurrentCallTool(Tool):
                 agent.verify(hass)
             except ValueError:
                 return {"error": "call_context_expired"}
+        if self.action in ACCOUNT_TOOLS:
+            from .transfer_policy import approved_account
+            if not agent:
+                return {"error": "call_context_expired"}
+            endpoint = approved_account(require_runtime_data(hass), arguments.get("target"), agent.profile.destinations)
+            if endpoint is None:
+                return {"error": "destination_not_allowed"}
+            if self.action == "presence":
+                return receptionist_presence(hass, endpoint)
+            if self.action == "availability":
+                return receptionist_availability(hass, endpoint)
         if self.action == "status":
             return {"state": session.state, "transfer_result": session.metadata.get("assist_transfer_result", ""),
                     "destination": session.metadata.get("assist_transfer_destination", "")}
@@ -108,24 +124,34 @@ class CurrentCallTool(Tool):
                     and session.control.application is application else "unavailable"}
         if task is not None and not task.done():
             return {"error": "transfer_in_progress"}
-        destination = str(arguments.get("destination") or "").strip()
-        if not destination or len(destination) > 128:
-            return {"error": "invalid_destination"}
         runtime = require_runtime_data(hass)
-        from ...pbx.plan.routing import RouteAction
-        from ...pbx.plan.router import resolve_ha_router
-        entries = list(runtime.directory.snapshot()) if runtime.directory is not None else []
-        route = resolve_ha_router(destination, entries, trunk_ready=False)
-        if application.profile is not None and application.profile.identity:
-            from .transfer_policy import transfer_allowed
-            if not transfer_allowed(runtime, route, application.profile.destinations):
+        if self.action == "voicemail":
+            from ..media.mailbox import resolve_mailbox_route
+            from ...pbx.plan.routing import RouteAction
+
+            destination = "voicemail+" + endpoint.username
+            deposit = resolve_mailbox_route(hass, destination, runtime.directory.snapshot())
+            if (not deposit or deposit.action is not RouteAction.VOICEMAIL
+                    or deposit.entry.mailbox.endpoint_id != endpoint.endpoint_id):
+                return {"error": "voicemail_unavailable"}
+        else:
+            destination = str(arguments.get("destination") or "").strip()
+            if not destination or len(destination) > 128:
+                return {"error": "invalid_destination"}
+            from ...pbx.plan.routing import RouteAction
+            from ...pbx.plan.router import resolve_ha_router
+            entries = list(runtime.directory.snapshot()) if runtime.directory is not None else []
+            route = resolve_ha_router(destination, entries, trunk_ready=False)
+            if application.profile is not None and application.profile.identity:
+                from .transfer_policy import transfer_allowed
+                if not transfer_allowed(runtime, route, application.profile.destinations):
+                    return {"error": "destination_not_allowed"}
+            target = runtime.endpoints.get(str((route.entry.metadata if route.entry else {}).get("endpoint_id") or ""))
+            allowed = target is not None or route.action is RouteAction.QUEUE
+            if route.action is RouteAction.GROUP and route.entry is not None and route.entry.group is not None:
+                allowed = all(runtime.endpoints.resolve(member) is not None for member in route.entry.group.members)
+            if not allowed or route.action in {RouteAction.REJECT, RouteAction.BUSY, RouteAction.TRUNK, RouteAction.DIRECT}:
                 return {"error": "destination_not_allowed"}
-        target = runtime.endpoints.get(str((route.entry.metadata if route.entry else {}).get("endpoint_id") or ""))
-        allowed = target is not None or route.action is RouteAction.QUEUE
-        if route.action is RouteAction.GROUP and route.entry is not None and route.entry.group is not None:
-            allowed = all(runtime.endpoints.resolve(member) is not None for member in route.entry.group.members)
-        if not allowed or route.action in {RouteAction.REJECT, RouteAction.BUSY, RouteAction.TRUNK, RouteAction.DIRECT}:
-            return {"error": "destination_not_allowed"}
         route = runtime.forwarding
         if route is None:
             return {"error": "routing_unavailable"}
@@ -167,6 +193,12 @@ def current_call_tools(hass, context, *, telephone_only=False):
     profile = current[1].profile
     if bool(profile and profile.receptionist) != telephone_only:
         return []
+    enabled = profile.tools if profile else CALL_TOOLS
+    if telephone_only:
+        excluded = INTERNAL_TOOLS
+    else:
+        excluded = RECEPTION_TOOLS
+        if not internal_caller(hass, *current):
+            excluded += (*INTERNAL_TOOLS, "availability")
     return [CurrentCallTool(*current, action) for action in CALL_TOOLS
-            if (profile is None or action in profile.tools)
-            and (action not in INTERNAL_TOOLS or (not telephone_only and internal_caller(hass, *current)))]
+            if action in enabled and action not in excluded]

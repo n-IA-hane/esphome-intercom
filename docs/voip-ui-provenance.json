@@ -764,17 +764,7 @@
       "voip-stack-contacts.js": "8d604dc08d12e036a29d0d0baf5adc0853f7553427a666a98068cb88031d6726",
       "voip-stack-i18n.js": "2214fd7d7791366428089247c6f79bfb235472fe82868d56526359e2360f3dec"
     },
-    "files": [
-      {
-        "path": "docs/images/contacts-new-account.png",
-        "dimensions": [
-          1048,
-          1908
-        ],
-        "sha256": "d529d06c303f9138fafac0489dcceb1c3b210c9d059e530b00dde8665b38e534",
-        "bytes": 163691
-      }
-    ],
+    "files": [],
     "historical_superseded_files": [
       {
         "path": "docs/images/contacts-voicemail-email.png",
@@ -783,6 +773,15 @@
           2764
         ],
         "sha256": "3f5b9a8bc7bfcca405e88eba058018d5ba0510b6ffdeacfe05cd3880576d9e1b"
+      },
+      {
+        "path": "docs/images/contacts-new-account.png",
+        "dimensions": [
+          1048,
+          1908
+        ],
+        "sha256": "d529d06c303f9138fafac0489dcceb1c3b210c9d059e530b00dde8665b38e534",
+        "bytes": 163691
       }
     ],
     "captured_on": "2026-12-24"
@@ -1032,6 +1031,37 @@
         ],
         "bytes": 99250,
         "sha256": "4f1b6b8faf6dcb6456405a87cf1a003911628797d0361c4667fdaf731f92a675"
+      }
+    ]
+  },
+  "contacts_number_visibility": {
+    "captured_on": "2026-12-24",
+    "theme": "Frosted Glass Dark",
+    "source": "Contacts in Chromium using the original theme variables and a simulated Home Assistant API.",
+    "presentation": "A new extension for Alex and a hidden mobile used by two forwarding rules on a linked account. Fictional data only. No changes were saved to a live installation.",
+    "processing": "Chromium screenshots of the dialogs at 2x pixel density. No retouching.",
+    "source_sha256": {
+      "voip-stack-contacts.js": "8c7f3b7e3812fa2290ac10fc8307f0d841b35bd358ba04b217c0e6aa41b6742f",
+      "voip-stack-i18n.js": "74cf2b0c7a91ff2e4d877a4aefa9fc3430420e5d72569d5589d993cbc4646cd4"
+    },
+    "files": [
+      {
+        "path": "docs/images/contacts-new-account.png",
+        "dimensions": [
+          1048,
+          2000
+        ],
+        "bytes": 170509,
+        "sha256": "e35d57a21a157561295792cf1ffefba4bbb246aeac1882bde8137e02af932754"
+      },
+      {
+        "path": "docs/images/contacts-linked-accounts.png",
+        "dimensions": [
+          1048,
+          2256
+        ],
+        "bytes": 199485,
+        "sha256": "0bfda5f5a6c5b7eb88d9b430668ae274bb69c2de5d68c10e388f9f219bf02ea2"
       }
     ]
   }

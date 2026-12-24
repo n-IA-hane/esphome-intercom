@@ -92,10 +92,11 @@ account, choose **Address book only**.
 ### Forward a missed call
 
 1. Under **Numbers**, enter the number and choose **Mobile**. Keep
-   **Private number** checked to leave it out of directories and exports.
-   VoIP Stack can still recognize Alex on incoming calls.
-2. Choose **Save and configure SIP account** beside Office, or **Configure
-   SIP account** if nothing changed. Open **Incoming calls**.
+   **Hide this number from Phonebook and exports** checked. VoIP Stack can
+   still recognize Alex on incoming calls. Caller ID is unchanged.
+2. Expand **SIP accounts**. Choose **Save and configure SIP account**
+   beside Office, or **Configure SIP account** if nothing changed.
+   Open **Incoming calls**.
    Choose Alex's **Mobile** under **If unavailable**. When the desk phone is
    offline, the caller goes straight to the mobile.
 3. To try the desk first when it is online, set **If unanswered** to the
@@ -104,11 +105,11 @@ account, choose **Address book only**.
 
 <img src="images/phone-mobile-routing.png" width="390" alt="Office sends unavailable and unanswered calls to the mobile with a 20 second ringing time">
 
-Back in Contacts, the count beneath **Private number** tells you that two
+Back in Contacts, the count beneath the mobile number tells you that two
 rules use this number. Edit the existing number to keep those rules. If Alex also
 has a Home extension, it can send missed calls to its own voicemail.
 
-<img src="images/contacts-linked-accounts.png" width="390" alt="One private mobile number with two forwarding rules and two linked accounts">
+<img src="images/contacts-linked-accounts.png" width="390" alt="One hidden mobile number with two forwarding rules and two linked accounts">
 
 Mobile forwarding uses an authorized outgoing line and may incur charges.
 If the carrier's voicemail answers, the call stays there. Personal

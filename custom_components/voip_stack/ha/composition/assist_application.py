@@ -91,8 +91,11 @@ async def enter_assist_application(hass, request, local_ip):
             agent.verify(hass)
         if profile.identity and (profile.receptionist or "transfer" in profile.tools):
             session = request.session
-            session.set_routing(permissions=replace(CallPermissions.for_session(session),
-                allowed_routes=profile.destinations if "transfer" in profile.tools else frozenset()))
+            routes = profile.destinations if "transfer" in profile.tools else frozenset()
+            if "voicemail" in profile.tools:
+                routes = routes.union("voicemail:" + key.removeprefix("phone:")
+                                      for key in profile.destinations if key.startswith("phone:"))
+            session.set_routing(permissions=replace(CallPermissions.for_session(session), allowed_routes=routes))
         prompt = build_call_connected_intent(caller=caller, caller_id=caller_id,
             caller_in_phonebook=caller_entry is not None,
             source=request.session.routing_origin.ingress or "sip",

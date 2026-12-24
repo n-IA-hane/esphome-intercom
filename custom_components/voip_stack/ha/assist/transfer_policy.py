@@ -44,6 +44,24 @@ def destination_choices(runtime):
             for row in runtime.directory.snapshot() if (key := destination_key(runtime, row))}
 
 
+def approved_account(runtime, target, selected):
+    """Match one approved extension or display name, never a SIP command or an entity ID."""
+    from ...pbx.plan.roster import RosterError
+
+    if not isinstance(target, str) or not target.strip() or not runtime.directory or runtime.directory.closed:
+        return None
+    target = target.strip()
+    try:
+        row = runtime.directory.resolve(target)
+    except RosterError:
+        return None
+    if (row is None or not row.enabled or row.service or row.group
+            or target.casefold() not in (row.display_name.casefold(), row.extension.casefold())):
+        return None
+    endpoint = runtime.endpoints.get(row.reference.endpoint_id)
+    return endpoint if endpoint and _phone_key(runtime, endpoint) in selected else None
+
+
 def transfer_allowed(runtime, decision, selected: frozenset[str]) -> bool:
     """Check direct choices and local membership. Queues own their exit policy."""
     if not selected or runtime.directory is None:
@@ -151,6 +169,11 @@ def _queue_handoff(runtime, decision, selected):
 
 def require_allowed_route(runtime, decision, permissions):
     selected = permissions.allowed_routes
+    if (selected and decision.action is RouteAction.VOICEMAIL and decision.entry
+            and (mailbox := decision.entry.mailbox) and mailbox.mode is MailboxMode.DEPOSIT):
+        owner = runtime.endpoints.subentry_ids.get(mailbox.endpoint_id)
+        if owner and "voicemail:" + owner in selected:
+            return
     if selected is not None and not (_queue_handoff(runtime, decision, selected)
                                      or transfer_allowed(runtime, decision, selected)):
         raise PlanAdmissionError(TerminalReason.FORBIDDEN,

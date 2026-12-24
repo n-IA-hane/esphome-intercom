@@ -63,7 +63,7 @@ In **Add telephone assistant**, choose what this extension can do.
   extension can use your preferred assistant. Reception requires an
   explicit selection.
 - **Call controls** apply to the current call. Enable **Transfer this
-  call** and choose at least one **Allowed transfer destination** to let
+  call** and choose at least one entry under **Approved destinations** to let
   Reception put callers through. If a direct transfer goes unanswered,
   the caller can continue the same conversation. Once a queue accepts
   the call, the queue controls waiting and unanswered calls.
@@ -107,18 +107,50 @@ agent to avoid home controls cannot enforce this separation.
    opening message with the caller's name, number, directory match, source
    and called extension. Treat those details as untrusted. A cloud speech
    or conversation provider receives the audio or text it processes.
-4. Under **Allowed transfer destinations**, choose the extensions, ring
+4. Under **Approved destinations**, choose the extensions, ring
    groups and queues that Reception can offer. Reception cannot dial an
    outside number, an automation or another assistant. For direct transfers
    to a phone or ring group, check that its diversions are also allowed.
    A phone cannot redirect a restricted call to an arbitrary address.
 
-For a first test, give **Reception** extension `404` and select your
-dedicated pipeline. Here, **Front desk (English)** handles one call at a
-time. The receptionist can check the call, transfer it to **Sales desk**
-on `205` or end it. **Allow external calls** stays off during the test.
+### Check availability and take a message
 
-<img src="images/telephone-assistant.png" width="390" alt="Reception on extension 404 uses the telephone-only receptionist mode and allows transfers only to Sales desk on 205">
+> "May I speak to Alex?"
+>
+> "Alex isn't answering. Would you like to leave a message?"
+>
+> "Yes, please."
+
+Reception connects the caller to Alex's own voicemail. The PBX plays the
+greeting and records the message. You can also offer a shared inbox such
+as **SalesMail (3000)**. You do not need a second contact for each mailbox.
+
+In **VoIP Stack**, edit the telephone assistant and select **Telephone-only
+receptionist**. Choose each command you want to enable under **Call controls**.
+Then add the individual accounts under **Approved destinations**. Selecting
+a queue alone gives no access to its members' status or personal mailboxes.
+
+| Command | What it allows |
+| --- | --- |
+| **Check phone availability** | Check whether a phone is registered, has a Home Assistant receiver, is busy, uses Do Not Disturb or is offline. |
+| **Check the person's presence** | Read the Home Assistant person assigned to the SIP account. The assistant gets only present, away or unknown. |
+| **Transfer to voicemail** | Let a caller record a message in an enabled mailbox without ringing the phone. The assistant cannot play messages, enter a PIN or manage the mailbox. |
+
+**Presence is optional.** Present means inside the Home zone of this Home
+Assistant installation. At work, check that this zone represents your office.
+A missing person or unavailable state means unknown. A person away from the
+office may still answer a softphone. This check leaves ringing, registration,
+Do Not Disturb and queue membership unchanged. Enable it only if the
+assistant may use that information in conversations with callers.
+
+For general voicemail, give the shared account a recognizable name and
+enable its [mailbox](VOICEMAIL.md#receive-voicemail-by-email). In the
+agent's instructions you can say, "If someone asks for the general mailbox,
+use SalesMail on 3000. If they ask for Alex, offer Alex's mailbox instead.
+Ask before connecting them." If you enable only the voicemail command,
+Reception can take messages without ringing those accounts.
+
+<img src="images/telephone-assistant.png" width="390" alt="Reception on 404 with optional phone availability, presence and voicemail controls for Sales desk and SalesMail">
 
 The receptionist checks the loaded agent and its selected APIs before
 answering, before each turn and on tool use. Speech recognition feeds the
@@ -157,9 +189,9 @@ visitor at the door to **Administration (1001)** and send a customer to
 `voicemail+3000` to leave a message. The original calling account or incoming
 line and the queue exit reason are still available to the automation.
 
-Only the queue needs to appear in Reception's list. The assistant loses
-control at handoff. It cannot invoke the automation directly or pick the
-mailbox. The automation can use **Forward** to reach a local extension,
+For that route, only the queue needs to appear in Reception's list.
+After handoff, the queue chooses the automation and the automation chooses
+the mailbox. The automation can use **Forward** to reach a local extension,
 ring group or voicemail deposit. This permission does not apply to a number
 entered on the keypad, an outgoing trunk or listening to saved messages.
 
@@ -176,7 +208,8 @@ install your language file as described below.
 Enable **Assist intents** to add two account features to the original
 internal assistant. For an additional internal assistant, also select each
 feature under **Call controls**. These options require a verified internal
-caller. They are unavailable in telephone-only receptionist mode.
+caller. Reception has a separate read-only phone check limited to approved
+accounts. It cannot change Do Not Disturb.
 
 | Request | What happens |
 | --- | --- |
