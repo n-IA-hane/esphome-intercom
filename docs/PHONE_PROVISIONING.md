@@ -191,14 +191,16 @@ To move a handset conversation to its associated HA card, park it and dial the
 reported slot from that card using the same account. See
 [parking and pickup](USER_GUIDE.md#parking-and-picking-up-calls).
 
-### Follow an account's quick contacts
+<a id="follow-an-accounts-quick-contacts"></a>
+
+### Follow an account's favorites
 
 If Alex and Sam share one desk phone, choose which account supplies the
 buttons. The phone uses a single layout. Picking a different outgoing line
 leaves those buttons in place.
 
 1. Open the physical phone and its programmable keys. Choose **Follow this
-   account** and the line whose [quick contacts](DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts)
+   account** and the line whose [Favorites](DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts)
    you want to use. On a multiline phone with LDAP you can also choose
    the phonebook account and leave the keys manual. Moving that line to
    another slot keeps the chosen account.
@@ -213,7 +215,7 @@ An extension gets a busy lamp (BLF) where supported. Outside numbers get
 speed dial. Queue login, pause and parking remain manual. The preview
 shows the names and numbers that will not fit. For long lists it shows
 the first 24 missing entries and the remaining count. Move a number up
-in the account's **Quick contacts** to give it priority. The full phonebook
+in the account's **Favorites** to give it priority. The full phonebook
 remains searchable. If keys 1 and 2 already control the line
 and queue login, the first available compatible position might be key 3.
 

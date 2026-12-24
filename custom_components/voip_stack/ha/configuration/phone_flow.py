@@ -70,7 +70,7 @@ ACCOUNT_FORM_SECTIONS = {
     "identity": {"outbound_caller_id", "outbound_caller_name", "allow_external_calls", EXTERNAL_CALL_ALLOWED_NUMBERS},
     "settings": {CONF_PHONE_ENABLED, CONF_PHONE_DND, CONF_PHONE_VIDEO_ENABLED,
                  CONF_PHONE_AUTO_ANSWER, "voicemail_enabled", CONF_VOICEMAIL_TRANSCRIPTION_ENABLED,
-                 "voicemail_email_recipient"},
+                 "voicemail_email_enabled", "voicemail_email_sender"},
 }
 
 
@@ -91,6 +91,7 @@ class PendingAccountContact:
     extension: str
     valid: Callable[[str, str], bool]
     attach: Callable[[str], None]
+    email: str = ""
 
 
 class PhoneSubentryFlowHandler(ConfigSubentryFlow):
@@ -108,6 +109,12 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     _initial_quick = None
     _quick_labels = None
     _initial_mailbox = None
+    _mail_contact: tuple[str, str] = ("", "")
+    _mail_sender: str = ""
+    _requested_sender: str = ""
+    _mail_senders: tuple[str, ...] = ()
+    _mail_description: str = ""
+
     _initial_desk_bindings = None
     _initial_esp_binding: str | None = None
     _initial_person: str | None = None
@@ -141,6 +148,71 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             if actual is None or actual.id != expected:
                 raise ValueError("invalid_account_person")
         return person
+
+    def _linked_email(self) -> tuple[str, str]:
+        if self._pending_contact:
+            return "", self._pending_contact.email
+        entry = self._get_entry()
+        book = getattr(getattr(entry, "runtime_data", None), "contacts", None)
+        if self._reconfigure and book is not None and getattr(book, "manual_readable", False):
+            contact = book.contact_for_account(entry.entry_id, self._get_reconfigure_subentry().subentry_id)
+            if contact:
+                return contact.id, contact.email
+        return "", ""
+
+    def _delivery_fields(self, fields, voicemail, translated):
+        from .smtp_delivery import smtp_recipient, smtp_senders
+
+        def label(key, fallback):
+            return translated.get(f"component.voip_stack.selector.phone_route.options.{key}", fallback)
+
+        self._mail_contact = self._linked_email()
+        address = self._mail_contact[1]
+        saved = voicemail.get("email_recipient", "")
+        recipient = smtp_recipient(self.hass, saved) if saved else None
+        senders = smtp_senders(self.hass)
+        self._mail_senders = tuple(sender["id"] for sender in senders)
+        self._mail_sender = recipient["sender_id"] if recipient else ""
+        description = [address or label("email_missing", "No contact email")]
+        if saved and (not recipient or recipient["email"] != address):
+            previous = recipient["email"] if recipient else label("mail_unavailable", "Unavailable")
+            description.append(label("mail_current", "Current delivery remains unchanged") + " · " + previous)
+        if not senders:
+            description.append(label("smtp_missing", "No SMTP sender available"))
+        self._mail_description = " · ".join(description)
+        fields[vol.Optional("voicemail_email_enabled", default=bool(saved))] = BooleanSelector()
+        if len(senders) > 1:
+            sender_field = (vol.Optional("voicemail_email_sender", default=self._mail_sender)
+                            if self._mail_sender else vol.Optional("voicemail_email_sender"))
+            fields[sender_field] = SelectSelector({
+                "options": [{"value": sender["id"], "label": sender["name"]} for sender in senders],
+                "mode": "dropdown",
+            })
+
+    def _delivery_request(self, values, mailbox, errors):
+        """Only explicit opt-in or sender changes can target the current contact."""
+        enabled = values.get("voicemail_email_enabled")
+        if enabled is None:
+            return ""
+        if not enabled:
+            mailbox.pop("email_recipient", None)
+            return ""
+        sender = values.get("voicemail_email_sender")
+        if mailbox.get("email_recipient") and (not sender or sender == self._mail_sender):
+            return ""
+        if not mailbox.get("enabled"):
+            errors["voicemail_email_enabled"] = "phone_mail_requires_voicemail"
+        elif not self._mail_contact[1]:
+            errors["voicemail_email_enabled"] = "phone_mail_address"
+        elif not self._mail_senders:
+            errors["voicemail_email_enabled"] = "phone_mail_recipient"
+        elif len(self._mail_senders) == 1 and not sender:
+            return self._mail_senders[0]
+        elif sender not in self._mail_senders:
+            errors["voicemail_email_sender"] = "phone_mail_sender"
+        else:
+            return sender
+        return ""
 
     async def _common_schema(self, errors=None, *, draft=None) -> vol.Schema:
         from .group_flow import destination_options
@@ -322,29 +394,10 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         voicemail = current.get("voicemail", {})
         self._initial_mailbox = _mailbox_snapshot(current)
         fields[vol.Optional("voicemail_enabled", default=bool(voicemail.get("enabled")))] = BooleanSelector()
+        self._delivery_fields(fields, voicemail, translated)
         fields[vol.Optional(CONF_VOICEMAIL_TRANSCRIPTION_ENABLED, default=bool(
             voicemail.get("transcription_enabled")
         ))] = BooleanSelector()
-        from .mailbox_config import smtp_recipients
-
-        selected_mail = voicemail.get("email_recipient", "")
-        recipients = smtp_recipients(self.hass)
-        if recipients or selected_mail:
-            disabled = translated.get(f"component.{DOMAIN}.selector.phone_route.options.mail_off", "No email")
-            options = [{"value": "off", "label": disabled}]
-            from .smtp_delivery import smtp_recipient_details
-
-            details = smtp_recipient_details(self.hass)
-            for identity, recipient in recipients.items():
-                label = recipient.name or recipient.original_name
-                address = details.get(identity, {}).get("email")
-                if address and label and address not in label:
-                    label = f"{label} ({address})"
-                options.append({"value": identity, "label": label or address or recipient.entity_id})
-            if selected_mail and selected_mail not in recipients:
-                options.append({"value": selected_mail, "label": "SMTP (unavailable)"})
-            fields[vol.Optional("voicemail_email_recipient", default=selected_mail or "off")] = SelectSelector({
-                "options": options, "mode": "dropdown"})
         self._initial_quick = None
         if (self._reconfigure and current.get("enabled", True)
                 and getattr(getattr(runtime, "contacts", None), "quick", None) is not None
@@ -458,6 +511,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         previous_offline_target = unavailable.target if unavailable is not None else ""
         offline_target = str(user_input.get(CONF_PHONE_OFFLINE_FORWARD_TARGET, previous_offline_target) or "").strip()
         voicemail = account_mailbox_settings(self.hass, current, user_input, errors)
+        self._requested_sender = self._delivery_request(user_input, voicemail, errors)
         name = str(values.get(CONF_PHONE_NAME) or "").strip()
         extension = str(values.get(CONF_PHONE_EXTENSION) or "").strip()
         username = ""
@@ -773,6 +827,31 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         except ValueError as error:
             return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                         errors={"base": "phone_forward_loop" if str(error) == 'phone_forward_loop' else "phone_alias_conflict"})
+        if self._requested_sender:
+            from homeassistant.exceptions import HomeAssistantError
+            from .smtp_delivery import async_ensure_recipient
+
+            entry = self._get_entry()
+            runtime = entry.runtime_data
+
+            def changed():
+                return (getattr(entry, "runtime_data", None) is not runtime or account_changed()
+                        or self._linked_email() != self._mail_contact
+                        or (self._pending_contact and not self._pending_contact.valid(
+                            data[CONF_PHONE_USERNAME], data.get(CONF_PHONE_EXTENSION, ""))))
+
+            async with runtime.contact_mailbox_lock:
+                if changed():
+                    return self.async_abort(reason="account_changed")
+                try:
+                    recipient = await async_ensure_recipient(self.hass, entry, self._requested_sender, self._mail_contact[1])
+                except (ValueError, HomeAssistantError):
+                    errors = {"voicemail_email_enabled": "phone_mail_recipient", "settings": "phone_mail_recipient"}
+                    return self._account_form(step_id="sip_account", data_schema=await self._common_schema(errors),
+                                              errors=errors)
+                if changed():
+                    return self.async_abort(reason="account_changed")
+                data["voicemail"]["email_recipient"] = recipient
         current = None
         if self._reconfigure:
             if self._account_credentials_changed() or _mailbox_snapshot(row.data) != _mailbox_snapshot(prior):
@@ -951,7 +1030,11 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         if self._reconfigure and self.context.get("subentry_id"):
             query.update(account=self.context["subentry_id"], mobile="1")
         return self.async_show_form(**kwargs, description_placeholders={
-            "contacts_url": "/voip-stack-contacts?" + urlencode(query)})
+            "contacts_url": "/voip-stack-contacts?" + urlencode(query),
+            "voicemail_contacts_url": "/voip-stack-contacts?" + urlencode(
+                {key: value for key, value in query.items() if key != "mobile"}),
+            "voicemail_delivery": self._mail_description,
+        })
 
     async def async_step_user(self, user_input=None):
         """Every managed phone is one ordinary SIP account."""

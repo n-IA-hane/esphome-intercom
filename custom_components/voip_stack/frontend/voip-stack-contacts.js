@@ -1559,6 +1559,7 @@ class ContactsPanel extends HTMLElement {
     const draft = this.draft;
     draft.options = options;
     draft.email = item?.email || "";
+    draft.savedEmail = draft.email.trim();
     draft.mailboxes = new Map();
     draft.visibility = visibilityDraft(item, this.sourcesData?.settings?.manual_share_mode === "caller_id_only");
     draft.hadAudience = Boolean(item?.visible_to?.length);
@@ -1660,66 +1661,60 @@ class ContactsPanel extends HTMLElement {
     const current = row.voicemail;
     const box = draft.mailboxes.get(row.subentry_id) || {
       row, enabled: current.enabled, transcribe: current.transcription_enabled,
+      originalEmail: draft.savedEmail, send: current.has_recipient, toggled: false,
       delivery: "keep", sender: current.sender_id || "", remove: false,
     };
     draft.mailboxes.set(row.subentry_id, box);
     const check = (text, checked, change, disabled = false) => h("label", {class: "choice"},
       h("input", {type: "checkbox", checked, disabled, onchange: e => change(e.target.checked)}), text);
-    const changeDelivery = value => {
-      box.delivery = value;
-      box.remove = false;
-      box.refresh();
-    };
     const controls = h("div");
     box.refresh = () => {
       const email = draft.email.trim();
       const senders = draft.options.smtp_senders || [];
-      const canSend = !!email && !!senders.length;
       const recipient = current.recipient || t("Unavailable recipient");
-      const sameAddress = email === current.recipient && senders.some(s => s.id === current.sender_id);
-      const group = "delivery-" + row.subentry_id;
-      const choice = (value, label) => h("label", {class: "choice"},
-        h("input", {type: "radio", name: group, value, checked: box.delivery === value || (value === "keep" && sameAddress && box.delivery === "contact"),
-          onchange: () => {
-            changeDelivery(value);
-            controls.querySelector("input[type=radio]:checked")?.focus({preventScroll: true});
-          }}), h("span", {dir: "auto", textContent: label}));
+      // A linked mailbox may predate the contact or have a different SMTP
+      // recipient. Only an address edit or a delivery toggle may replace it.
+      const retarget = box.toggled || email !== box.originalEmail;
+      const legacy = current.has_recipient && !retarget && (!email || email !== current.recipient);
+      const sending = box.send && (!!email || legacy);
+      const senderChanged = box.sender !== (current.sender_id || "");
+      box.delivery = !sending ? (current.has_recipient ? "off" : "keep")
+        : legacy || (email === current.recipient && !senderChanged) ? "keep" : "contact";
       controls.replaceChildren();
       if (box.enabled) {
-        controls.append(check(t("Transcribe new messages"), box.transcribe, value => { box.transcribe = value; }));
-        if (current.has_recipient) {
-          // Show both addresses before saving. Typing in the contact field alone
-          // never authorizes forwarding private recordings to a new address.
-          controls.append(h("fieldset", {class: "delivery"},
-            h("legend", {textContent: t("Voicemail by email")}),
-            choice("keep", this.fmt("Current recipient: {email}", {email: recipient})),
-            canSend && !sameAddress && choice("contact", this.fmt("Send to {email}", {email})),
-            choice("off", t("Stop sending email"))));
-          if (box.delivery === "off") controls.append(h("p", {class: "muted",
-            textContent: t("Only email delivery stops. Voicemail stays on and keeps your messages.")}));
-        } else {
-          controls.append(check(email ? this.fmt("Send to {email}", {email}) : t("Voicemail by email"),
-            box.delivery === "contact", value => changeDelivery(value ? "contact" : "keep"), !canSend));
-        }
-        if (!email) controls.append(h("p", {class: "muted", textContent: t("Add the contact's email address above to use it for voicemail.")}));
+        controls.append(
+          check(t("Send recordings by email"), sending, value => {
+            box.send = value;
+            box.toggled = true;
+            box.remove = false;
+            box.refresh();
+            controls.querySelector("input")?.focus({preventScroll: true});
+            this.updateConfigureLabels();
+          }, !sending && (!email || !senders.length)),
+          check(t("Transcribe new messages"), box.transcribe, value => {
+            box.transcribe = value;
+            this.updateConfigureLabels();
+          }));
+        if (legacy) controls.append(h("p", {class: "warn",
+          textContent: this.fmt("Current recipient: {email}", {email: recipient})}));
+        if (box.delivery === "off") controls.append(h("p", {class: "muted",
+          textContent: t("Only email delivery stops. Voicemail stays on and keeps your messages.")}));
+        if (!email && !sending) controls.append(h("p", {class: "muted",
+          textContent: t("Add the contact's email address above to use it for voicemail.")}));
         if (!senders.length) controls.append(h("div", {class: "toolbar"},
           h("a", {href: "/config/integrations/add?domain=smtp", target: "_blank", rel: "noopener",
             textContent: t("Set up SMTP in Home Assistant")}),
           h("button", {type: "button", textContent: t("Refresh senders"), onclick: () => this.refreshSenders(draft)})));
-        if (senders.length > 1 && (box.delivery === "contact" || (sameAddress && box.delivery === "keep"))) {
-          const selected = box.delivery === "keep" ? current.sender_id : box.sender;
+        if (senders.length > 1 && sending && !legacy) {
+          const selected = box.sender;
           const sender = h("select", {required: true, onchange: e => {
             box.sender = e.target.value;
-            if (sameAddress) {
-              changeDelivery(box.sender === current.sender_id ? "keep" : "contact");
-              controls.querySelector("select")?.focus({preventScroll: true});
-            }
+            box.refresh();
+            controls.querySelector("select")?.focus({preventScroll: true});
+            this.updateConfigureLabels();
           }}, h("option", {value: "", textContent: t("Choose a sender")}),
             senders.map(s => h("option", {value: s.id, selected: s.id === selected, textContent: s.name})));
           controls.append(h("label", {class: "field"}, t("SMTP sender"), sender));
-        }
-        if (box.delivery === "contact") {
-          controls.append(h("p", {class: "muted", textContent: t("New messages include the recording and, when available, the transcript.")}));
         }
       } else if (current.enabled) {
         controls.append(h("p", {class: "error", textContent: t("Disabling the mailbox permanently deletes its messages and settings.")}));
@@ -1758,6 +1753,7 @@ class ContactsPanel extends HTMLElement {
   }
 
   async saveMailboxes(draft, live) {
+    const failures = [];
     for (const box of this.mailboxChanges(draft)) {
       const row = box.row;
       const senders = draft.options.smtp_senders || [];
@@ -1779,10 +1775,13 @@ class ContactsPanel extends HTMLElement {
         if (!live()) return false;
         const reason = MAILBOX_ERRORS[error?.code];
         const message = this.fmt("Contact saved. Voicemail changes for {account} are incomplete.", {account: this.accountLabel(row)});
-        this.renderEditor(`${message} ${reason ? this.translate(reason) : this.errorText(error)}`);
-        this.loadList({keep: true});
-        return false;
+        failures.push(`${message} ${reason ? this.translate(reason) : this.errorText(error)}`);
       }
+    }
+    if (failures.length) {
+      this.renderEditor(failures.join(" "));
+      this.loadList({keep: true});
+      return false;
     }
     return true;
   }
@@ -1929,12 +1928,8 @@ class ContactsPanel extends HTMLElement {
     const email = h("input", {type: "email", dir: "ltr", autocomplete: "off", maxlength: "254", value: draft.email,
       oninput: () => {
         draft.email = email.value;
-        // Consent applies to one address, even while the dialog is still open.
         for (const box of draft.mailboxes.values()) {
-          if (box.delivery === "contact") {
-            box.delivery = "keep";
-            box.remove = false;
-          }
+          box.remove = false;
           box.refresh();
         }
         this.updateConfigureLabels();
@@ -2039,7 +2034,7 @@ class ContactsPanel extends HTMLElement {
       field(t("Name"), name),
       field(t("Email address"), email),
       mailboxAccounts.length > 0 ? h("p", {class: "muted",
-        textContent: t("This address stays private. To receive voicemail here, select it below and save.")}) : "",
+        textContent: t("Changing this private address updates email delivery for all checked mailboxes. Clearing it stops email delivery.")}) : "",
       ...mailboxAccounts.map(row => this.mailboxFields(draft, row)),
       h("fieldset", {}, h("legend", { textContent: t("Numbers") }), numbers,
         numbers.length > 1 ? h("p", {class: "muted", textContent: t("Choose a preferred number for quick calls. You can still pick another number in Phonebook.")}) : null,
@@ -2079,6 +2074,10 @@ class ContactsPanel extends HTMLElement {
     if (!this.editDialog.querySelector('input[type="email"]').reportValidity()) return;
     const sender = this.editDialog.querySelector(".mailbox select:invalid");
     if (sender && !sender.reportValidity()) return;
+    if (!draft.options?.smtp_senders?.length && this.mailboxChanges(draft).some(box => box.enabled && box.delivery === "contact")) {
+      this.renderEditor(this.translate(MAILBOX_ERRORS.smtp_unavailable));
+      return;
+    }
     if (missingAudience(draft.visibility)) return;
     if (draft.accountMode === "link" && !draft.links.length) {
       this.renderEditor(this.translate("Choose a SIP account"));
@@ -2170,6 +2169,8 @@ class ContactsPanel extends HTMLElement {
     draft.revision = saved?.revision;
     if (saved?.numbers) draft.numbers = saved.numbers;
     draft.previousPerson = contact.person;
+    // Pending edits retain their own baseline until each account is saved.
+    draft.savedEmail = contact.email;
     if (!await this.saveMailboxes(draft, live)) return;
     const photo = draft.photo;
     if (photo.image || photo.remove) {
@@ -2933,10 +2934,6 @@ const STYLE = `
   .mailbox .choice, .account-mode .choice { align-items:center; min-height:36px }
   .account-mode .choice { margin:2px 0; cursor:pointer }
   .account-mode .choice:has(:checked) { font-weight:500 }
-  .mailbox .delivery { padding:0 10px 4px }
-  .delivery .choice { cursor:pointer; padding:2px 6px; border-radius:6px; margin:2px 0 }
-  .delivery .choice:has(:checked) { background:var(--secondary-background-color); font-weight:500 }
-  .delivery input[type=radio] { flex:none; width:18px; height:18px; accent-color:var(--primary-color) }
   .mailbox > .choice { font-weight:500 }
   .mailbox > div { margin-inline-start:28px }
   .mailbox a { color:var(--primary-color,LinkText) }

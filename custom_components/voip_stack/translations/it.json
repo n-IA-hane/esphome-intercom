@@ -508,8 +508,9 @@
               "video_enabled": "Consenti videochiamate",
               "auto_answer": "Risposta automatica nei browser",
               "voicemail_enabled": "Segreteria",
-              "voicemail_transcription_enabled": "Trascrivi i nuovi messaggi",
-              "voicemail_email_recipient": "Invia i messaggi vocali a"
+              "voicemail_email_enabled": "Invia le registrazioni via email",
+              "voicemail_email_sender": "Mittente SMTP",
+              "voicemail_transcription_enabled": "Trascrivi i nuovi messaggi"
             },
             "data_description": {
               "enabled": "Consenti all'account di effettuare e ricevere chiamate. Disattivandolo, l'account e le sue impostazioni vengono conservati.",
@@ -517,8 +518,9 @@
               "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
               "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
               "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
-              "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi.",
-              "voicemail_email_recipient": "Scegli un destinatario SMTP di Home Assistant per le registrazioni e le eventuali trascrizioni. Per un nuovo indirizzo, apri Contatti > Scheda contatto, inserisci l'email, seleziona Invia a e salva."
+              "voicemail_email_enabled": "Prima salva l'account e aggiungi un indirizzo email in Contatti.",
+              "voicemail_email_sender": "Scegli un mittente",
+              "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi."
             }
           }
         }
@@ -627,10 +629,13 @@
       "phone_transcription_unavailable": "Scegli un motore e una lingua compatibili in Riconfigura > Trascrizione della segreteria oppure controlla le impostazioni della casella.",
       "invalid_account_person": "Scegli una persona di Home Assistant o svuota il campo.",
       "phone_mobile_missing": "Scegli un cellulare associato a questo account in Contatti.",
-      "phone_mail_recipient": "Abilita la segreteria e scegli un destinatario SMTP esistente.",
+      "phone_mail_recipient": "Controlla il mittente SMTP in Home Assistant.",
       "trunk_number_plan_invalid": "Controlla numeri, quantità di cifre e destinazioni locali. Rimuovi i duplicati. Per ogni numero esatto scegli una destinazione oppure il rifiuto.",
       "invalid_assist_limit": "Inserisci un numero intero da 1 a 16.",
-      "phone_discovery_waiting": "Dopo il riavvio Home Assistant non ha ancora rilevato questo telefono. Attendi un nuovo annuncio del telefono o un aggiornamento DHCP e riprova."
+      "phone_discovery_waiting": "Dopo il riavvio Home Assistant non ha ancora rilevato questo telefono. Attendi un nuovo annuncio del telefono o un aggiornamento DHCP e riprova.",
+      "phone_mail_address": "Aggiungi un indirizzo email in Contatti e riapri questo account.",
+      "phone_mail_sender": "Scegli un mittente",
+      "phone_mail_requires_voicemail": "Attiva la segreteria prima di inviare le registrazioni."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack riconfigurato correttamente.",
@@ -745,8 +750,9 @@
                 "video_enabled": "Consenti videochiamate",
                 "auto_answer": "Risposta automatica nei browser",
                 "voicemail_enabled": "Segreteria",
-                "voicemail_transcription_enabled": "Trascrivi i nuovi messaggi",
-                "voicemail_email_recipient": "Invia i messaggi vocali a"
+                "voicemail_email_enabled": "Invia le registrazioni via email",
+                "voicemail_email_sender": "Mittente SMTP",
+                "voicemail_transcription_enabled": "Trascrivi i nuovi messaggi"
               },
               "data_description": {
                 "enabled": "Consenti all'account di effettuare e ricevere chiamate. Disattivandolo, l'account e le sue impostazioni vengono conservati.",
@@ -754,8 +760,9 @@
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
                 "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
-                "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi.",
-                "voicemail_email_recipient": "Scegli un destinatario SMTP di Home Assistant per le registrazioni e le eventuali trascrizioni. Per un nuovo indirizzo, apri Contatti > Scheda contatto, inserisci l'email, seleziona Invia a e salva."
+                "voicemail_email_enabled": "{voicemail_delivery} · [Modifica email in Contatti]({voicemail_contacts_url})",
+                "voicemail_email_sender": "Scegli un mittente",
+                "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi."
               }
             },
             "quick_contacts": {
@@ -853,8 +860,9 @@
                 "video_enabled": "Consenti videochiamate",
                 "auto_answer": "Risposta automatica nei browser",
                 "voicemail_enabled": "Segreteria",
-                "voicemail_transcription_enabled": "Trascrivi i nuovi messaggi",
-                "voicemail_email_recipient": "Invia i messaggi vocali a"
+                "voicemail_email_enabled": "Invia le registrazioni via email",
+                "voicemail_email_sender": "Mittente SMTP",
+                "voicemail_transcription_enabled": "Trascrivi i nuovi messaggi"
               },
               "data_description": {
                 "enabled": "Consenti all'account di effettuare e ricevere chiamate. Disattivandolo, l'account e le sue impostazioni vengono conservati.",
@@ -862,8 +870,9 @@
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
                 "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
-                "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi.",
-                "voicemail_email_recipient": "Scegli un destinatario SMTP di Home Assistant per le registrazioni e le eventuali trascrizioni. Per un nuovo indirizzo, apri Contatti > Scheda contatto, inserisci l'email, seleziona Invia a e salva."
+                "voicemail_email_enabled": "Prima salva l'account e aggiungi un indirizzo email in Contatti.",
+                "voicemail_email_sender": "Scegli un mittente",
+                "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi."
               }
             }
           }
@@ -892,8 +901,11 @@
         "esphome_binding_multiple": "Seleziona un solo telefono ESPHome per account SIP. Puoi aggiungere anche telefoni da scrivania.",
         "invalid_account_person": "Scegli una persona di Home Assistant o svuota il campo.",
         "phone_mobile_missing": "Scegli un cellulare associato a questo account in Contatti.",
-        "phone_mail_recipient": "Abilita la segreteria e scegli un destinatario SMTP esistente.",
-        "quick_invalid": "Scegli un numero per ogni riga ed elimina i doppioni."
+        "phone_mail_recipient": "Controlla il mittente SMTP in Home Assistant.",
+        "quick_invalid": "Scegli un numero per ogni riga ed elimina i doppioni.",
+        "phone_mail_address": "Aggiungi un indirizzo email in Contatti e riapri questo account.",
+        "phone_mail_sender": "Scegli un mittente",
+        "phone_mail_requires_voicemail": "Attiva la segreteria prima di inviare le registrazioni."
       },
       "abort": {
         "reconfigure_successful": "Telefono riconfigurato.",
@@ -1576,8 +1588,9 @@
                 "video_enabled": "Consenti videochiamate",
                 "auto_answer": "Risposta automatica nei browser",
                 "voicemail_enabled": "Segreteria",
-                "voicemail_transcription_enabled": "Trascrivi i nuovi messaggi",
-                "voicemail_email_recipient": "Invia i messaggi vocali a"
+                "voicemail_email_enabled": "Invia le registrazioni via email",
+                "voicemail_email_sender": "Mittente SMTP",
+                "voicemail_transcription_enabled": "Trascrivi i nuovi messaggi"
               },
               "data_description": {
                 "enabled": "Consenti all'account di effettuare e ricevere chiamate. Disattivandolo, l'account e le sue impostazioni vengono conservati.",
@@ -1585,8 +1598,9 @@
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
                 "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
-                "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi.",
-                "voicemail_email_recipient": "Scegli un destinatario SMTP di Home Assistant per le registrazioni e le eventuali trascrizioni. Per un nuovo indirizzo, apri Contatti > Scheda contatto, inserisci l'email, seleziona Invia a e salva."
+                "voicemail_email_enabled": "Prima salva l'account e aggiungi un indirizzo email in Contatti.",
+                "voicemail_email_sender": "Scegli un mittente",
+                "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi."
               }
             }
           }
@@ -1653,7 +1667,11 @@
         "invalid_account_person": "Scegli una persona di Home Assistant o svuota il campo.",
         "phone_quick_changed": "Il telefono o i rapidi dell'account sono cambiati. Ricontrolla le posizioni.",
         "phone_quick_unavailable": "L'account o la rubrica non sono disponibili. Controlla la linea selezionata e riprova.",
-        "phone_quick_reserved": "Questa posizione segue l'account. Scegline un'altra o personalizza prima i tasti."
+        "phone_quick_reserved": "Questa posizione segue l'account. Scegline un'altra o personalizza prima i tasti.",
+        "phone_mail_recipient": "Controlla il mittente SMTP in Home Assistant.",
+        "phone_mail_address": "Aggiungi un indirizzo email in Contatti e riapri questo account.",
+        "phone_mail_sender": "Scegli un mittente",
+        "phone_mail_requires_voicemail": "Attiva la segreteria prima di inviare le registrazioni."
       },
       "abort": {
         "configure_pbx_first": "Configura prima il PBX e abilita il provisioning dei telefoni fisici.",
@@ -1985,7 +2003,11 @@
         "mailbox_for": "Segreteria di {name}",
         "mobile": "Cellulare",
         "missing_mobile": "Cellulare (imposta in Contatti)",
-        "mail_off": "Nessuna email"
+        "mail_off": "Nessuna email",
+        "email_missing": "Email del contatto mancante",
+        "mail_current": "L'invio resta attivo verso",
+        "mail_unavailable": "Destinatario non disponibile",
+        "smtp_missing": "Nessun mittente SMTP disponibile"
       }
     },
     "address_book_share_mode": {

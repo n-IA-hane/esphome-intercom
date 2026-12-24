@@ -1,6 +1,12 @@
 # Contact sources and contact management
 
-Open **Contacts** in the Home Assistant sidebar as an administrator.
+VoIP Stack adds **Contacts** to the Home Assistant sidebar for administrators.
+On mobile, open the menu at the top left.
+
+<img src="images/contacts-sidebar.png" width="100%" alt="Open Contacts in the left sidebar to manage people, extensions and services">
+
+Use **Contacts** to edit the directory. On your phone or card, open **Phonebook**
+to find someone to call. **Favorites** keeps the numbers you use most on hand.
 
 - **People and numbers** is your address book. Choose **Add contact**, enter
   a name and number and save. You can now recognize that person when they
@@ -196,13 +202,12 @@ This address stays out of the phonebook on desk phones and ESP devices.
 An administrator can import or export email addresses with contact files.
 
 To email messages from **SalesMail (3000)**, open **Contact details** for
-the extension, enter the team address, enable **Voicemail** for SalesMail and
-check **Send to** with that address. Choose **Save**. If another extension
-is linked to this contact, it keeps its own delivery settings.
+the extension, enter the team address, enable **Voicemail** and **Send recordings
+by email**, then save. **Transcribe new messages** works independently.
 
-Changing the contact address leaves existing voicemail delivery in place
-until you choose a new recipient. See [setting up SMTP and managing
-recipients](VOICEMAIL.md#receive-voicemail-by-email) for details.
+Changing the email in this editor updates every linked mailbox with delivery
+enabled. Clearing it stops email delivery. Importing addresses never redirects
+recordings. [Set up SMTP and manage delivery](VOICEMAIL.md#receive-voicemail-by-email).
 
 ### Use a mobile number for forwarding
 
@@ -369,13 +374,13 @@ caller has no leading zero.
 ## The ESP contact limit
 
 A managed ESP keeps up to **64 local entries**, including static contacts,
-internal phones and quick dial entries. The **Phonebook** row on supported
+internal phones and Favorites. The **Phonebook** row on supported
 displays opens the full directory in pages of up to 32 entries. Rebuild the
 display firmware to use the new row. See [using a phone](DIALING_CONTACTS.md)
 and [LDAP setup](LDAP_PHONES.md#limits-for-esp-phones).
 
 The panel estimates the room for common shortcuts. For example, six internal
-destinations and eight reserved slots leave 50 slots for quick dial contacts.
+destinations and eight reserved slots leave 50 slots for Favorites.
 Account-specific choices, local contacts and a smaller firmware `max_entries`
 can change what fits. A phone skips its own entry, so it may have one extra
 slot. The central directory can hold many more contacts.

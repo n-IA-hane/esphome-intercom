@@ -508,8 +508,9 @@
               "video_enabled": "Permitir videochamadas",
               "auto_answer": "Atender automaticamente no navegador",
               "voicemail_enabled": "Correio de voz",
-              "voicemail_transcription_enabled": "Transcrever novas mensagens",
-              "voicemail_email_recipient": "Enviar mensagens de voz para"
+              "voicemail_email_enabled": "Enviar gravações por e-mail",
+              "voicemail_email_sender": "Remetente SMTP",
+              "voicemail_transcription_enabled": "Transcrever novas mensagens"
             },
             "data_description": {
               "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
@@ -517,8 +518,9 @@
               "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
               "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
               "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
-              "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos.",
-              "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para as gravações e transcrições disponíveis. Em Contatos > Detalhes do contato, digite o novo e-mail, selecione Enviar para e salve."
+              "voicemail_email_enabled": "Primeiro salve a conta e adicione um e-mail em Contatos.",
+              "voicemail_email_sender": "Escolha um remetente",
+              "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
             }
           }
         }
@@ -627,10 +629,13 @@
       "phone_transcription_unavailable": "Escolha um serviço e idioma compatíveis em Reconfigurar > Transcrição do correio de voz ou verifique as configurações desta caixa.",
       "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo.",
       "phone_mobile_missing": "Escolha um celular associado a esta conta em Contatos.",
-      "phone_mail_recipient": "Ative o correio de voz e escolha um destinatário SMTP.",
+      "phone_mail_recipient": "Verifique o remetente SMTP no Home Assistant.",
       "trunk_number_plan_invalid": "Confira números, dígitos e destinos locais. Remova duplicatas. Para cada número exato, escolha um destino ou recuse a chamada.",
       "invalid_assist_limit": "Insira um número inteiro de 1 a 16.",
-      "phone_discovery_waiting": "O Home Assistant ainda não detectou este telefone após reiniciar. Aguarde um novo anúncio do telefone ou uma atualização do DHCP e tente novamente."
+      "phone_discovery_waiting": "O Home Assistant ainda não detectou este telefone após reiniciar. Aguarde um novo anúncio do telefone ou uma atualização do DHCP e tente novamente.",
+      "phone_mail_address": "Adicione um e-mail em Contatos e reabra esta conta.",
+      "phone_mail_sender": "Escolha um remetente",
+      "phone_mail_requires_voicemail": "Ative o correio de voz antes de enviar gravações."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack reconfigurado com sucesso.",
@@ -745,8 +750,9 @@
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
                 "voicemail_enabled": "Correio de voz",
-                "voicemail_transcription_enabled": "Transcrever novas mensagens",
-                "voicemail_email_recipient": "Enviar mensagens de voz para"
+                "voicemail_email_enabled": "Enviar gravações por e-mail",
+                "voicemail_email_sender": "Remetente SMTP",
+                "voicemail_transcription_enabled": "Transcrever novas mensagens"
               },
               "data_description": {
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
@@ -754,8 +760,9 @@
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
-                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos.",
-                "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para as gravações e transcrições disponíveis. Em Contatos > Detalhes do contato, digite o novo e-mail, selecione Enviar para e salve."
+                "voicemail_email_enabled": "{voicemail_delivery} · [Editar e-mail em Contatos]({voicemail_contacts_url})",
+                "voicemail_email_sender": "Escolha um remetente",
+                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
               }
             },
             "quick_contacts": {
@@ -853,8 +860,9 @@
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
                 "voicemail_enabled": "Correio de voz",
-                "voicemail_transcription_enabled": "Transcrever novas mensagens",
-                "voicemail_email_recipient": "Enviar mensagens de voz para"
+                "voicemail_email_enabled": "Enviar gravações por e-mail",
+                "voicemail_email_sender": "Remetente SMTP",
+                "voicemail_transcription_enabled": "Transcrever novas mensagens"
               },
               "data_description": {
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
@@ -862,8 +870,9 @@
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
-                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos.",
-                "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para as gravações e transcrições disponíveis. Em Contatos > Detalhes do contato, digite o novo e-mail, selecione Enviar para e salve."
+                "voicemail_email_enabled": "Primeiro salve a conta e adicione um e-mail em Contatos.",
+                "voicemail_email_sender": "Escolha um remetente",
+                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
               }
             }
           }
@@ -892,8 +901,11 @@
         "esphome_binding_multiple": "Selecione apenas um telefone ESPHome por conta SIP. Você também pode adicionar telefones de mesa.",
         "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo.",
         "phone_mobile_missing": "Escolha um celular associado a esta conta em Contatos.",
-        "phone_mail_recipient": "Ative o correio de voz e escolha um destinatário SMTP.",
-        "quick_invalid": "Escolha um número para cada linha e remova duplicatas."
+        "phone_mail_recipient": "Verifique o remetente SMTP no Home Assistant.",
+        "quick_invalid": "Escolha um número para cada linha e remova duplicatas.",
+        "phone_mail_address": "Adicione um e-mail em Contatos e reabra esta conta.",
+        "phone_mail_sender": "Escolha um remetente",
+        "phone_mail_requires_voicemail": "Ative o correio de voz antes de enviar gravações."
       },
       "abort": {
         "reconfigure_successful": "Telefone reconfigurado com sucesso.",
@@ -1576,8 +1588,9 @@
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
                 "voicemail_enabled": "Correio de voz",
-                "voicemail_transcription_enabled": "Transcrever novas mensagens",
-                "voicemail_email_recipient": "Enviar mensagens de voz para"
+                "voicemail_email_enabled": "Enviar gravações por e-mail",
+                "voicemail_email_sender": "Remetente SMTP",
+                "voicemail_transcription_enabled": "Transcrever novas mensagens"
               },
               "data_description": {
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
@@ -1585,8 +1598,9 @@
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
                 "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
-                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos.",
-                "voicemail_email_recipient": "Escolha um destinatário SMTP do Home Assistant para as gravações e transcrições disponíveis. Em Contatos > Detalhes do contato, digite o novo e-mail, selecione Enviar para e salve."
+                "voicemail_email_enabled": "Primeiro salve a conta e adicione um e-mail em Contatos.",
+                "voicemail_email_sender": "Escolha um remetente",
+                "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
               }
             }
           }
@@ -1653,7 +1667,11 @@
         "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo.",
         "phone_quick_changed": "O telefone ou os favoritos da conta mudaram. Confira as posições novamente.",
         "phone_quick_unavailable": "A conta ou a agenda está indisponível. Confira a linha selecionada e tente novamente.",
-        "phone_quick_reserved": "Esta posição segue a conta. Escolha outra posição ou personalize as teclas primeiro."
+        "phone_quick_reserved": "Esta posição segue a conta. Escolha outra posição ou personalize as teclas primeiro.",
+        "phone_mail_recipient": "Verifique o remetente SMTP no Home Assistant.",
+        "phone_mail_address": "Adicione um e-mail em Contatos e reabra esta conta.",
+        "phone_mail_sender": "Escolha um remetente",
+        "phone_mail_requires_voicemail": "Ative o correio de voz antes de enviar gravações."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -1985,7 +2003,11 @@
         "mailbox_for": "Correio de voz de {name}",
         "mobile": "Celular",
         "missing_mobile": "Celular (definir em Contatos)",
-        "mail_off": "Sem e-mail"
+        "mail_off": "Sem e-mail",
+        "email_missing": "Contato sem e-mail",
+        "mail_current": "O envio continua para",
+        "mail_unavailable": "Destinatário indisponível",
+        "smtp_missing": "Nenhum remetente SMTP disponível"
       }
     },
     "address_book_share_mode": {

@@ -508,8 +508,9 @@
               "video_enabled": "Povolit videohovory",
               "auto_answer": "Automaticky přijímat v prohlížeči",
               "voicemail_enabled": "Hlasová schránka",
-              "voicemail_transcription_enabled": "Přepisovat nové zprávy",
-              "voicemail_email_recipient": "Příjemce hlasových zpráv"
+              "voicemail_email_enabled": "Odesílat nahrávky e-mailem",
+              "voicemail_email_sender": "Odesílatel SMTP",
+              "voicemail_transcription_enabled": "Přepisovat nové zprávy"
             },
             "data_description": {
               "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
@@ -517,8 +518,9 @@
               "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
               "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
               "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
-              "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty.",
-              "voicemail_email_recipient": "Pro nahrávky a případné přepisy vyberte stávajícího příjemce SMTP v Home Assistant. V části Kontakty > Podrobnosti kontaktu zadejte nový e-mail, zvolte Odesílat na adresu a změny uložte."
+              "voicemail_email_enabled": "Nejprve uložte účet a doplňte e-mail v kontaktech.",
+              "voicemail_email_sender": "Vyberte odesílatele",
+              "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty."
             }
           }
         }
@@ -627,10 +629,13 @@
       "phone_transcription_unavailable": "Vyberte podporovanou službu a jazyk v nabídce Překonfigurovat > Přepis hlasových zpráv nebo zkontrolujte nastavení schránky.",
       "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte.",
       "phone_mobile_missing": "Vyberte v kontaktech mobilní číslo propojené s účtem.",
-      "phone_mail_recipient": "Povolte hlasovou schránku a vyberte příjemce SMTP.",
+      "phone_mail_recipient": "Zkontrolujte odesílatele SMTP v Home Assistantu.",
       "trunk_number_plan_invalid": "Zkontrolujte čísla, délku a místní cíle. Odstraňte duplicity. Pro každé přesné číslo vyberte cíl nebo odmítnutí hovoru.",
       "invalid_assist_limit": "Zadejte celé číslo od 1 do 16.",
-      "phone_discovery_waiting": "Home Assistant od restartu tento telefon zatím nezjistil. Počkejte na nové oznámení telefonu nebo aktualizaci DHCP a zkuste to znovu."
+      "phone_discovery_waiting": "Home Assistant od restartu tento telefon zatím nezjistil. Počkejte na nové oznámení telefonu nebo aktualizaci DHCP a zkuste to znovu.",
+      "phone_mail_address": "Doplňte e-mail v kontaktech a znovu otevřete tento účet.",
+      "phone_mail_sender": "Vyberte odesílatele",
+      "phone_mail_requires_voicemail": "Před odesíláním nahrávek zapněte hlasovou schránku."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack byl úspěšně překonfigurován.",
@@ -745,8 +750,9 @@
                 "video_enabled": "Povolit videohovory",
                 "auto_answer": "Automaticky přijímat v prohlížeči",
                 "voicemail_enabled": "Hlasová schránka",
-                "voicemail_transcription_enabled": "Přepisovat nové zprávy",
-                "voicemail_email_recipient": "Příjemce hlasových zpráv"
+                "voicemail_email_enabled": "Odesílat nahrávky e-mailem",
+                "voicemail_email_sender": "Odesílatel SMTP",
+                "voicemail_transcription_enabled": "Přepisovat nové zprávy"
               },
               "data_description": {
                 "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
@@ -754,8 +760,9 @@
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
-                "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty.",
-                "voicemail_email_recipient": "Pro nahrávky a případné přepisy vyberte stávajícího příjemce SMTP v Home Assistant. V části Kontakty > Podrobnosti kontaktu zadejte nový e-mail, zvolte Odesílat na adresu a změny uložte."
+                "voicemail_email_enabled": "{voicemail_delivery} · [Upravit e-mail v kontaktech]({voicemail_contacts_url})",
+                "voicemail_email_sender": "Vyberte odesílatele",
+                "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty."
               }
             },
             "quick_contacts": {
@@ -853,8 +860,9 @@
                 "video_enabled": "Povolit videohovory",
                 "auto_answer": "Automaticky přijímat v prohlížeči",
                 "voicemail_enabled": "Hlasová schránka",
-                "voicemail_transcription_enabled": "Přepisovat nové zprávy",
-                "voicemail_email_recipient": "Příjemce hlasových zpráv"
+                "voicemail_email_enabled": "Odesílat nahrávky e-mailem",
+                "voicemail_email_sender": "Odesílatel SMTP",
+                "voicemail_transcription_enabled": "Přepisovat nové zprávy"
               },
               "data_description": {
                 "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
@@ -862,8 +870,9 @@
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
-                "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty.",
-                "voicemail_email_recipient": "Pro nahrávky a případné přepisy vyberte stávajícího příjemce SMTP v Home Assistant. V části Kontakty > Podrobnosti kontaktu zadejte nový e-mail, zvolte Odesílat na adresu a změny uložte."
+                "voicemail_email_enabled": "Nejprve uložte účet a doplňte e-mail v kontaktech.",
+                "voicemail_email_sender": "Vyberte odesílatele",
+                "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty."
               }
             }
           }
@@ -892,8 +901,11 @@
         "esphome_binding_multiple": "Pro každý účet SIP vyberte pouze jeden telefon ESPHome. Můžete přidat i stolní telefony.",
         "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte.",
         "phone_mobile_missing": "Vyberte v kontaktech mobilní číslo propojené s účtem.",
-        "phone_mail_recipient": "Povolte hlasovou schránku a vyberte příjemce SMTP.",
-        "quick_invalid": "Vyberte číslo pro každý řádek a odstraňte duplicity."
+        "phone_mail_recipient": "Zkontrolujte odesílatele SMTP v Home Assistantu.",
+        "quick_invalid": "Vyberte číslo pro každý řádek a odstraňte duplicity.",
+        "phone_mail_address": "Doplňte e-mail v kontaktech a znovu otevřete tento účet.",
+        "phone_mail_sender": "Vyberte odesílatele",
+        "phone_mail_requires_voicemail": "Před odesíláním nahrávek zapněte hlasovou schránku."
       },
       "abort": {
         "reconfigure_successful": "Telefon byl úspěšně překonfigurován.",
@@ -1576,8 +1588,9 @@
                 "video_enabled": "Povolit videohovory",
                 "auto_answer": "Automaticky přijímat v prohlížeči",
                 "voicemail_enabled": "Hlasová schránka",
-                "voicemail_transcription_enabled": "Přepisovat nové zprávy",
-                "voicemail_email_recipient": "Příjemce hlasových zpráv"
+                "voicemail_email_enabled": "Odesílat nahrávky e-mailem",
+                "voicemail_email_sender": "Odesílatel SMTP",
+                "voicemail_transcription_enabled": "Přepisovat nové zprávy"
               },
               "data_description": {
                 "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
@@ -1585,8 +1598,9 @@
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
                 "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
-                "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty.",
-                "voicemail_email_recipient": "Pro nahrávky a případné přepisy vyberte stávajícího příjemce SMTP v Home Assistant. V části Kontakty > Podrobnosti kontaktu zadejte nový e-mail, zvolte Odesílat na adresu a změny uložte."
+                "voicemail_email_enabled": "Nejprve uložte účet a doplňte e-mail v kontaktech.",
+                "voicemail_email_sender": "Vyberte odesílatele",
+                "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty."
               }
             }
           }
@@ -1653,7 +1667,11 @@
         "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte.",
         "phone_quick_changed": "Telefon nebo oblíbené účtu se změnily. Znovu zkontrolujte pozice.",
         "phone_quick_unavailable": "Účet nebo telefonní seznam není dostupný. Zkontrolujte vybranou linku a zkuste to znovu.",
-        "phone_quick_reserved": "Tato pozice sleduje účet. Vyberte jinou pozici nebo nejprve upravte tlačítka."
+        "phone_quick_reserved": "Tato pozice sleduje účet. Vyberte jinou pozici nebo nejprve upravte tlačítka.",
+        "phone_mail_recipient": "Zkontrolujte odesílatele SMTP v Home Assistantu.",
+        "phone_mail_address": "Doplňte e-mail v kontaktech a znovu otevřete tento účet.",
+        "phone_mail_sender": "Vyberte odesílatele",
+        "phone_mail_requires_voicemail": "Před odesíláním nahrávek zapněte hlasovou schránku."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -1985,7 +2003,11 @@
         "mailbox_for": "Hlasová schránka: {name}",
         "mobile": "Mobil",
         "missing_mobile": "Mobil (nastavit v kontaktech)",
-        "mail_off": "Bez e-mailu"
+        "mail_off": "Bez e-mailu",
+        "email_missing": "Kontakt nemá e-mail",
+        "mail_current": "Stávající příjemce zůstane",
+        "mail_unavailable": "Nedostupný příjemce",
+        "smtp_missing": "Žádný dostupný odesílatel SMTP"
       }
     },
     "address_book_share_mode": {

@@ -171,12 +171,30 @@ and [supported hardware](#supported-hardware) to choose the exact board and
 applications. The [FULL display guide](docs/DEPLOYMENT_GUIDE.md#full-display-examples)
 and [audio guide](docs/ESPRESSIF_COMPONENTS.md) cover presentation and audio choices.
 
+## Contacts in the Home Assistant sidebar
+
+VoIP Stack adds **Contacts** to the left sidebar for Home Assistant administrators.
+On a phone, open the menu at the top left. The page is called **Contacts and extensions**.
+
+Use **Add contact** for a person or business you call. Use **Import** for
+an existing address book or **Sources** to keep a connected one in sync.
+To give someone an extension, link their contact to a SIP account.
+Choose **Set up a phone or service** to register a handset or configure a queue
+in the VoIP Stack integration.
+
+<img src="docs/images/contacts-sidebar.png" width="100%" alt="Contacts selected in the Home Assistant sidebar, with people and numbers above extensions and services">
+
+Look at **Courier**. The eye says **Everyone**, so anyone can find the
+number in **Phonebook**. The star says **1 of 2** because only one of the
+two accounts has it in **Favorites**. Select the star to see which one.
+
+[Manage contacts and visibility](docs/CONTACT_SOURCES.md) · [Organize Favorites](docs/DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts)
+
 ## Cards, dashboard and call popups
 
-The phone is the identity you call; the card is how you control it. Choose the
-phone by name in the visual editor. A browser phone uses that browser's
-microphone, speaker and camera. An ESP mirror controls the physical phone,
-which keeps using its own audio hardware.
+Select the SIP account you want to call from in the card editor. A browser
+uses its own microphone, speaker and camera. An ESP mirror controls the
+physical phone, which keeps using its own audio hardware.
 
 There are **two Lovelace card types**. The compact card has three modes, while
 the Dashboard combines the selected phone with the shared extension overview.
@@ -190,10 +208,13 @@ The optional popup presents an existing SIP account over other HA views.
 | VoIP Dashboard | See extension activity, contacts and call controls for the selected SIP account or ESP phone. |
 | Global call popup | Receive and control calls on an existing SIP account while using another HA view. |
 
-[Choose quick contacts for one SIP account](docs/DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts).
-Star a number in **Phonebook**, then drag it to the top in **Quick contacts**.
-The Dashboard, SIP account card and updated ESP display use that order.
-[Compatible desk phones](docs/PHONE_PROVISIONING.md#follow-an-accounts-quick-contacts)
+Open **Phonebook** on a card and select the star beside a number to add it
+to **Favorites**. The first change creates a personal list for that account.
+New extensions stay in Phonebook and no longer join its Favorites automatically.
+Open **Settings > Favorites > Use default list** to go back.
+
+The Dashboard, SIP account card and updated ESP display use the same order.
+[Compatible desk phones](docs/PHONE_PROVISIONING.md#follow-an-accounts-favorites)
 can use it for their programmable keys too.
 
 The compact-card screenshots use the Frosted Glass Dark theme with demo

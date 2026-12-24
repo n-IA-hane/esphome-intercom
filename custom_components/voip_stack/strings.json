@@ -508,8 +508,9 @@
               "video_enabled": "Allow video calls",
               "auto_answer": "Answer automatically in browsers",
               "voicemail_enabled": "Voicemail",
-              "voicemail_transcription_enabled": "Transcribe new messages",
-              "voicemail_email_recipient": "Email voicemail to"
+              "voicemail_email_enabled": "Send recordings by email",
+              "voicemail_email_sender": "SMTP sender",
+              "voicemail_transcription_enabled": "Transcribe new messages"
             },
             "data_description": {
               "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
@@ -517,8 +518,9 @@
               "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
               "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
               "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
-              "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts.",
-              "voicemail_email_recipient": "Choose an existing Home Assistant SMTP recipient for recordings and available transcripts. For a new address, open Contacts > Contact details, enter the email, select Send to and save."
+              "voicemail_email_enabled": "Save the account and add an email address in Contacts first.",
+              "voicemail_email_sender": "Choose a sender",
+              "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts."
             }
           }
         }
@@ -627,10 +629,13 @@
       "phone_transcription_unavailable": "Choose a working provider and language in Reconfigure > Voicemail transcription or check this mailbox's settings.",
       "invalid_account_person": "Choose a Home Assistant person or clear the field.",
       "phone_mobile_missing": "Choose a mobile number linked to this account in Contacts.",
-      "phone_mail_recipient": "Enable voicemail and select an existing SMTP recipient.",
+      "phone_mail_recipient": "Check the SMTP sender in Home Assistant.",
       "trunk_number_plan_invalid": "Check the numbers, variable digit count and local destinations. Remove duplicates. Choose one destination or rejection for each exact number.",
       "invalid_assist_limit": "Enter a whole number from 1 to 16.",
-      "phone_discovery_waiting": "Home Assistant has not seen this phone since restarting. Wait for a new announcement or DHCP record and try again."
+      "phone_discovery_waiting": "Home Assistant has not seen this phone since restarting. Wait for a new announcement or DHCP record and try again.",
+      "phone_mail_address": "Add an email address in Contacts and reopen this account.",
+      "phone_mail_sender": "Choose a sender",
+      "phone_mail_requires_voicemail": "Enable voicemail before sending recordings."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack reconfigured successfully.",
@@ -745,8 +750,9 @@
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
                 "voicemail_enabled": "Voicemail",
-                "voicemail_transcription_enabled": "Transcribe new messages",
-                "voicemail_email_recipient": "Email voicemail to"
+                "voicemail_email_enabled": "Send recordings by email",
+                "voicemail_email_sender": "SMTP sender",
+                "voicemail_transcription_enabled": "Transcribe new messages"
               },
               "data_description": {
                 "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
@@ -754,8 +760,9 @@
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
-                "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts.",
-                "voicemail_email_recipient": "Choose an existing Home Assistant SMTP recipient for recordings and available transcripts. For a new address, open Contacts > Contact details, enter the email, select Send to and save."
+                "voicemail_email_enabled": "{voicemail_delivery} · [Edit email in Contacts]({voicemail_contacts_url})",
+                "voicemail_email_sender": "Choose a sender",
+                "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts."
               }
             },
             "quick_contacts": {
@@ -853,8 +860,9 @@
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
                 "voicemail_enabled": "Voicemail",
-                "voicemail_transcription_enabled": "Transcribe new messages",
-                "voicemail_email_recipient": "Email voicemail to"
+                "voicemail_email_enabled": "Send recordings by email",
+                "voicemail_email_sender": "SMTP sender",
+                "voicemail_transcription_enabled": "Transcribe new messages"
               },
               "data_description": {
                 "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
@@ -862,8 +870,9 @@
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
-                "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts.",
-                "voicemail_email_recipient": "Choose an existing Home Assistant SMTP recipient for recordings and available transcripts. For a new address, open Contacts > Contact details, enter the email, select Send to and save."
+                "voicemail_email_enabled": "Save the account and add an email address in Contacts first.",
+                "voicemail_email_sender": "Choose a sender",
+                "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts."
               }
             }
           }
@@ -892,8 +901,11 @@
         "esphome_binding_multiple": "Select only one ESPHome phone per SIP account. You can also add desk phones.",
         "invalid_account_person": "Choose a Home Assistant person or clear the field.",
         "phone_mobile_missing": "Choose a mobile number linked to this account in Contacts.",
-        "phone_mail_recipient": "Enable voicemail and select an existing SMTP recipient.",
-        "quick_invalid": "Choose a number for each row and remove duplicates."
+        "phone_mail_recipient": "Check the SMTP sender in Home Assistant.",
+        "quick_invalid": "Choose a number for each row and remove duplicates.",
+        "phone_mail_address": "Add an email address in Contacts and reopen this account.",
+        "phone_mail_sender": "Choose a sender",
+        "phone_mail_requires_voicemail": "Enable voicemail before sending recordings."
       },
       "abort": {
         "reconfigure_successful": "Phone reconfigured successfully.",
@@ -1576,8 +1588,9 @@
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
                 "voicemail_enabled": "Voicemail",
-                "voicemail_transcription_enabled": "Transcribe new messages",
-                "voicemail_email_recipient": "Email voicemail to"
+                "voicemail_email_enabled": "Send recordings by email",
+                "voicemail_email_sender": "SMTP sender",
+                "voicemail_transcription_enabled": "Transcribe new messages"
               },
               "data_description": {
                 "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
@@ -1585,8 +1598,9 @@
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
                 "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
-                "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts.",
-                "voicemail_email_recipient": "Choose an existing Home Assistant SMTP recipient for recordings and available transcripts. For a new address, open Contacts > Contact details, enter the email, select Send to and save."
+                "voicemail_email_enabled": "Save the account and add an email address in Contacts first.",
+                "voicemail_email_sender": "Choose a sender",
+                "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts."
               }
             }
           }
@@ -1653,7 +1667,11 @@
         "invalid_account_person": "Choose a Home Assistant person or clear the field.",
         "phone_quick_changed": "The phone or the account's favorites changed. Review the current positions again.",
         "phone_quick_unavailable": "The account or its phonebook is unavailable. Check the selected line and try again.",
-        "phone_quick_reserved": "This position follows the account. Choose another position or personalize the keys first."
+        "phone_quick_reserved": "This position follows the account. Choose another position or personalize the keys first.",
+        "phone_mail_recipient": "Check the SMTP sender in Home Assistant.",
+        "phone_mail_address": "Add an email address in Contacts and reopen this account.",
+        "phone_mail_sender": "Choose a sender",
+        "phone_mail_requires_voicemail": "Enable voicemail before sending recordings."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -1985,7 +2003,11 @@
         "mailbox_for": "Voicemail for {name}",
         "mobile": "Mobile",
         "missing_mobile": "Mobile (set in Contacts)",
-        "mail_off": "No email"
+        "mail_off": "No email",
+        "email_missing": "No contact email",
+        "mail_current": "Current delivery remains unchanged",
+        "mail_unavailable": "Unavailable recipient",
+        "smtp_missing": "No SMTP sender available"
       }
     },
     "address_book_share_mode": {

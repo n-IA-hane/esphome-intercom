@@ -50,20 +50,26 @@ async def test_mailbox_email_recipient_is_opt_in_and_survives_entity_rename(mail
     hass = mailbox_lab.hass
     registry = er.async_get(hass)
     recipient = registry.async_get_or_create("notify", "smtp", "sales-inbox", suggested_object_id="sales_mail")
-    other = registry.async_get_or_create("notify", "other", "other-inbox", suggested_object_id="other_mail")
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
     form = await account_form(hass)
-    field = next(value for key, value in settings(form).schema.schema.items()
-                 if key.schema == "voicemail_email_recipient")
-    choices = {item["value"] for item in field.config["options"]}
-    assert choices == {"off", recipient.id} and other.id not in choices
-    assert form["data_schema"]({})["voicemail_email_recipient"] == "off"
-    result = await submit(hass, form, settings={"voicemail_enabled": True, "voicemail_email_recipient": recipient.id})
-    assert result["type"] == "abort" and result["reason"] == "reconfigure_successful"
+    fields = {k.schema: v for k, v in settings(form).schema.schema.items()}
+    assert isinstance(fields["voicemail_email_enabled"], BooleanSelector)
+    assert "voicemail_email_recipient" not in fields
+    assert not form["data_schema"]({})["voicemail_email_enabled"]
+    result = await submit(hass, form, settings={"voicemail_enabled": True, "voicemail_email_enabled": True})
+    assert result["errors"]["voicemail_email_enabled"] == "phone_mail_address"
+    assert result["errors"]["settings"] == "phone_mail_address"
+    assert not settings(result).options["collapsed"]
+    hass.config_entries.subentries.async_abort(form["flow_id"])
+    update_phone_subentry(hass, config_entry(hass), "kitchen", {
+        "voicemail": {"enabled": True, "email_recipient": recipient.id}})
     registry.async_update_entity(recipient.entity_id, new_entity_id="notify.renamed_sales")
+    form = await account_form(hass)
+    assert form["data_schema"]({})["voicemail_email_enabled"]
+    assert (await submit(hass, form, name="Kitchen phone"))["reason"] == "reconfigure_successful"
     assert mailbox_settings(hass, "kitchen")["email_recipient"] == recipient.id
     form = await account_form(hass)
-    assert form["data_schema"]({})["voicemail_email_recipient"] == recipient.id
-    await submit(hass, form, settings={"voicemail_enabled": True, "voicemail_email_recipient": "off"})
+    await submit(hass, form, settings={"voicemail_enabled": True, "voicemail_email_enabled": False})
     assert "email_recipient" not in mailbox_settings(hass, "kitchen")
 
 
@@ -76,7 +82,8 @@ async def test_new_account_checkbox_follows_voicemail_and_inherits_speech(mailbo
     global_speech(hass, speech_entity.entity_id, "en")
     form = await account_form(hass, create=True)
     fields = {key.schema: value for key, value in settings(form).schema.schema.items()}
-    assert list(fields).index(TRANSCRIBE) == list(fields).index("voicemail_enabled") + 1
+    assert list(fields).index("voicemail_email_enabled") == list(fields).index("voicemail_enabled") + 1
+    assert list(fields).index(TRANSCRIBE) == list(fields).index("voicemail_email_enabled") + 1
     assert isinstance(fields[TRANSCRIBE], BooleanSelector)
     assert form["data_schema"]({})[TRANSCRIBE] is False
     result = await submit(hass, form, name="Study", username="study", extension="202",

@@ -77,7 +77,7 @@ def test_extension_3000_can_enable_voicemail_without_an_existing_contact(contact
     email.fill("office@example.org")
     dialog.get_by_label("Segreteria", exact=True).check()
     dialog.get_by_label("Trascrivi i nuovi messaggi").check()
-    delivery = dialog.get_by_role("checkbox", name="Invia a office@example.org", exact=True)
+    delivery = dialog.get_by_role("checkbox", name="Invia le registrazioni via email", exact=True)
     expect(delivery).not_to_be_checked()
     delivery.check()
     assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth")
@@ -97,84 +97,95 @@ def test_extension_3000_can_enable_voicemail_without_an_existing_contact(contact
     }]
 
 
-def test_email_change_keeps_delivery_until_explicitly_moved(contacts):
+def test_editing_the_contact_address_retargets_enabled_delivery_at_save(contacts):
     from playwright.sync_api import expect
 
     page = contacts
     dialog = open_office(page, recipient="old@example.org")
     email = dialog.get_by_label("Email address")
+    send = dialog.get_by_label("Send recordings by email")
+    expect(send).to_be_checked()
+    expect(send).to_be_enabled()
+    expect(dialog.locator(".mailbox input[type=radio]")).to_have_count(0)
+    expect(dialog).to_contain_text("Current recipient: old@example.org")
     email.fill("next@example.org")
-    delivery = dialog.get_by_role("group", name="Voicemail by email", exact=True)
-    keep = delivery.get_by_role("radio", name="Current recipient: old@example.org", exact=True)
-    expect(keep).to_be_checked()
-    send = delivery.get_by_role("radio", name="Send to next@example.org", exact=True)
-    expect(send).to_be_visible()
-    expect(send).not_to_be_checked()
-    send.check()
     remove = dialog.get_by_label("Also remove old@example.org from SMTP")
     expect(remove).not_to_be_checked()
     expect(dialog).to_contain_text("check that no automations use it")
     remove.check()
-    # Consent to deliver to one address must not follow subsequent typing.
     email.fill("new@example.org")
-    expect(keep).to_be_checked()
-    expect(send).to_have_count(0)
-    expect(remove).to_have_count(0)
-    save = dialog.get_by_role("button", name="Save", exact=True)
-    save.click()
-    expect(dialog).to_have_count(0)
-    assert not calls(page, "set_voicemail")
-    page.get_by_role("button", name="Edit Office", exact=True).click()
-    expect(email).to_have_value("new@example.org")
-    expect(keep).to_be_checked()
-    save.click()
-    expect(dialog).to_have_count(0)
-    assert not calls(page, "set_voicemail")
-    page.get_by_role("button", name="Edit Office", exact=True).click()
-    expect(keep).to_be_checked()
-    delivery.get_by_role("radio", name="Send to new@example.org", exact=True).check()
+    expect(send).to_be_checked()
     expect(remove).not_to_be_checked()
     assert not calls(page, "set_voicemail")
+    save = dialog.get_by_role("button", name="Save", exact=True)
     save.click()
     expect(dialog).to_have_count(0)
     action, = calls(page, "set_voicemail")
     assert action["delivery"] == "contact" and action["email"] == "new@example.org"
     assert not action["remove_previous"]
+    page.get_by_role("button", name="Edit Office", exact=True).click()
+    expect(email).to_have_value("new@example.org")
+    expect(send).to_be_checked()
+    save.click()
+    expect(dialog).to_have_count(0)
+    assert len(calls(page, "set_voicemail")) == 1
 
 
-def test_italian_voicemail_choices_follow_email_and_precede_numbers(contacts):
+def test_legacy_delivery_is_preserved_until_explicit_toggle(contacts):
     from playwright.sync_api import expect
 
     page = contacts
-    page.evaluate("""() => {
-      Object.assign(accounts[0].voicemail, {enabled:true, recipient:"old@example.org",
-        has_recipient:true, can_remove:true, sender_id:"work"});
-      panel.hass = {...panel.hass, language:'it'};
-    }""")
+    dialog = open_office(page, recipient="old@example.org")
+    save = dialog.get_by_role("button", name="Save", exact=True)
+    save.click()
+    expect(dialog).to_have_count(0)
+    assert not calls(page, "set_voicemail")
+    # An import may update the contact independently of the mailbox.
+    page.evaluate("person.email='imported@example.org'")
+    page.get_by_role("button", name="Edit Office", exact=True).click()
+    expect(dialog.get_by_label("Email address")).to_have_value("imported@example.org")
+    expect(dialog).to_contain_text("Current recipient: old@example.org")
+    dialog.get_by_label("Transcribe new messages").check()
+    save.click()
+    expect(dialog).to_have_count(0)
+    assert calls(page, "set_voicemail")[0]["delivery"] == "keep"
+    assert page.evaluate("accounts[0].voicemail.recipient") == "old@example.org"
+    page.get_by_role("button", name="Edit Office", exact=True).click()
+    send = dialog.get_by_label("Send recordings by email")
+    send.uncheck()
+    send.check()
+    save.click()
+    expect(dialog).to_have_count(0)
+    assert calls(page, "set_voicemail")[-1]["delivery"] == "contact"
+    assert page.evaluate("accounts[0].voicemail.recipient") == "imported@example.org"
+
+
+def test_italian_voicemail_checkboxes_follow_email_and_precede_numbers(contacts):
+    from playwright.sync_api import expect
+
+    page = contacts
+    page.evaluate("panel.hass = {...panel.hass, language:'it'}")
     page.get_by_role("button", name="Scheda contatto · Office").click()
     dialog = page.get_by_role("dialog")
     email = dialog.get_by_label("Indirizzo email")
-    email.fill("old@example.org")
-    choices = dialog.get_by_role("group", name="Invio dei messaggi vocali via email", exact=True)
-    keep = choices.get_by_role("radio", name="Destinatario attuale: old@example.org", exact=True)
-    stop = choices.get_by_role("radio", name="Disattiva l'invio via email", exact=True)
-    expect(keep).to_be_checked()
-    expect(keep).to_have_value("keep")
-    expect(stop).to_have_value("off")
-    expect(choices.get_by_role("radio")).to_have_count(2)
+    expect(dialog.locator('input[type="email"]')).to_have_count(1)
+    dialog.get_by_label("Segreteria", exact=True).check()
+    send = dialog.get_by_label("Invia le registrazioni via email")
+    transcribe = dialog.get_by_label("Trascrivi i nuovi messaggi")
+    expect(send).to_be_disabled()
+    expect(transcribe).to_be_enabled()
     email.fill("office@example.org")
-    send = choices.get_by_role("radio", name="Invia a office@example.org", exact=True)
-    expect(send).to_have_value("contact")
-    expect(keep).to_be_checked()
-    for label in ("Destinatario attuale: old@example.org", "Invia a office@example.org", "Disattiva l'invio via email"):
-        expect(choices.get_by_text(label, exact=True)).to_be_visible()
+    send.check()
+    expect(transcribe).not_to_be_checked()
     mailbox = dialog.locator(".mailbox")
+    expect(mailbox.get_by_role("checkbox")).to_have_count(3)
+    expect(mailbox.get_by_role("radio")).to_have_count(0)
     numbers = dialog.get_by_role("group", name="Numeri", exact=True)
     assert email.bounding_box()["y"] + email.bounding_box()["height"] <= mailbox.bounding_box()["y"]
+    assert send.bounding_box()["y"] < transcribe.bounding_box()["y"]
+    assert send.bounding_box()["x"] == transcribe.bounding_box()["x"]
     assert mailbox.bounding_box()["y"] + mailbox.bounding_box()["height"] <= numbers.bounding_box()["y"]
     assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth")
-    send.check()
-    expect(dialog.get_by_label("Rimuovi anche old@example.org da SMTP")).not_to_be_checked()
     assert not calls(page, "save") and not calls(page, "set_voicemail")
     dialog.get_by_role("button", name="Salva", exact=True).click()
     expect(dialog).to_have_count(0)
@@ -183,7 +194,7 @@ def test_italian_voicemail_choices_follow_email_and_precede_numbers(contacts):
     assert action["email"] == "office@example.org" and not action["remove_previous"]
 
 
-def test_recipient_choices_and_removal_consent_are_per_account(contacts):
+def test_address_updates_all_enabled_mailboxes_with_independent_smtp_removal(contacts):
     from playwright.sync_api import expect
 
     page = contacts
@@ -191,28 +202,30 @@ def test_recipient_choices_and_removal_consent_are_per_account(contacts):
       has_recipient:true, can_remove:true, sender_id:"work"})""")
     dialog = open_office(page, recipient="desk@example.org")
     dialog.get_by_label("Link an existing account").select_option("home")
-    dialog.get_by_label("Email address").fill("both@example.org")
+    email = dialog.get_by_label("Email address")
+    email.fill("both@example.org")
     desk = dialog.get_by_role("group", name="Office · 3000 · desk", exact=True)
     home = dialog.get_by_role("group", name="Living room · 202 · home", exact=True)
-    desk_keep = desk.get_by_role("radio", name="Current recipient: desk@example.org")
-    home_keep = home.get_by_role("radio", name="Current recipient: home@example.org")
-    expect(desk_keep).to_be_checked()
-    expect(home_keep).to_be_checked()
-    send = desk.get_by_role("radio", name="Send to both@example.org")
-    send.check()
     desk.get_by_label("Also remove desk@example.org from SMTP").check()
-    expect(home_keep).to_be_checked()
-    home.get_by_role("radio", name="Stop sending email").check()
-    expect(send).to_be_checked()
     expect(home.get_by_label("Also remove home@example.org from SMTP")).not_to_be_checked()
-    home_keep.check()
-    expect(send).to_be_checked()
     assert not calls(page, "save") and not calls(page, "set_voicemail")
-    dialog.get_by_role("button", name="Save", exact=True).click()
+    save = dialog.get_by_role("button", name="Save", exact=True)
+    save.click()
     expect(dialog).to_have_count(0)
-    action, = calls(page, "set_voicemail")
-    assert action["subentry_id"] == "desk" and action["delivery"] == "contact"
-    assert action["email"] == "both@example.org" and action["remove_previous"]
+    assert [(a["subentry_id"], a["delivery"], a["email"], a["remove_previous"])
+            for a in calls(page, "set_voicemail")] == [
+        ("desk", "contact", "both@example.org", True),
+        ("home", "contact", "both@example.org", False),
+    ]
+    page.get_by_role("button", name="Edit Office", exact=True).click()
+    email.fill("")
+    expect(desk.get_by_label("Send recordings by email")).not_to_be_checked()
+    expect(home.get_by_label("Send recordings by email")).not_to_be_checked()
+    save.click()
+    expect(dialog).to_have_count(0)
+    assert [(a["subentry_id"], a["delivery"], a["enabled"]) for a in calls(page, "set_voicemail")[2:]] == [
+        ("desk", "off", True), ("home", "off", True),
+    ]
 
 
 def test_disable_voicemail_needs_confirmation_and_honors_smtp_ownership(contacts):
@@ -247,7 +260,7 @@ def test_stopping_email_keeps_messages_and_reports_skipped_removal(contacts):
         handlers.set_voicemail = async req => ({...await apply(req), removal_skipped:true});
     }""")
     dialog = open_office(page, recipient="old@example.org")
-    dialog.get_by_role("radio", name="Stop sending email", exact=True).check()
+    dialog.get_by_label("Send recordings by email").uncheck()
     expect(dialog).to_contain_text("Voicemail stays on and keeps your messages.")
     dialog.get_by_label("Also remove old@example.org from SMTP").check()
     dialog.get_by_role("button", name="Save", exact=True).click()
@@ -291,7 +304,7 @@ def test_smtp_setup_and_multiple_senders(contacts):
     dialog = open_office(page)
     dialog.get_by_label("Email address").fill("desk@example.org")
     dialog.get_by_label("Voicemail", exact=True).check()
-    send = dialog.get_by_label("Send to desk@example.org")
+    send = dialog.get_by_label("Send recordings by email")
     expect(send).to_be_disabled()
     setup = dialog.get_by_role("link", name="Set up SMTP in Home Assistant")
     expect(setup).to_have_attribute("href", "/config/integrations/add?domain=smtp")
@@ -315,16 +328,15 @@ def test_same_recipient_can_switch_smtp_sender_without_a_duplicate_address(conta
     page.evaluate('senders.push({id:"second", name:"Second SMTP"})')
     dialog = open_office(page, recipient="desk@example.org")
     dialog.get_by_label("Email address").fill("desk@example.org")
-    choices = dialog.get_by_role("group", name="Voicemail by email", exact=True)
-    keep = choices.get_by_role("radio", name="Current recipient: desk@example.org", exact=True)
+    keep = dialog.get_by_label("Send recordings by email")
     expect(keep).to_be_checked()
-    expect(choices.get_by_role("radio", name="Send to desk@example.org")).to_have_count(0)
+    expect(dialog.locator(".mailbox input[type=radio]")).to_have_count(0)
     sender = dialog.get_by_role("combobox", name="SMTP sender")
     expect(sender).to_have_value("work")
     sender.select_option("second")
     expect(sender).to_have_value("second")
     expect(keep).to_be_checked()
-    expect(choices.get_by_text("desk@example.org")).to_have_count(1)
+    expect(dialog.locator(".mailbox")).not_to_contain_text("desk@example.org")
     expect(dialog.get_by_label("Also remove desk@example.org from SMTP")).to_have_count(0)
     assert not calls(page, "save") and not calls(page, "set_voicemail")
     dialog.get_by_role("button", name="Save", exact=True).click()
@@ -354,13 +366,13 @@ def test_failed_second_mailbox_retries_only_the_unsaved_change(contacts):
     dialog.get_by_label("Email address").fill("office@example.org")
     for group in dialog.locator(".mailbox").all():
         group.get_by_label("Voicemail", exact=True).check()
-    dialog.get_by_label("Send to office@example.org").first.check()
+    dialog.get_by_label("Send recordings by email").first.check()
     dialog.get_by_label("Transcribe new messages").last.check()
     save = dialog.get_by_role("button", name="Save", exact=True)
     save.click()
     expect(dialog.get_by_role("alert")).to_contain_text("Contact saved. Voicemail changes for Living room")
     expect(dialog.get_by_role("alert")).to_contain_text("speech recognition")
-    expect(dialog).to_contain_text("Current recipient: office@example.org")
+    expect(dialog.get_by_label("Send recordings by email").first).to_be_checked()
     dialog.get_by_label("Transcribe new messages").last.uncheck()
     save.click()
     expect(dialog).to_have_count(0)
@@ -392,3 +404,56 @@ def test_unused_smtp_recipients_need_explicit_confirmation(contacts):
     confirm.get_by_role("button", name="Remove from SMTP").click()
     expect(section).to_have_count(0)
     assert calls(page, "remove_recipient") == [{"type": "voip_stack/contacts/remove_recipient", "recipient_id": "old"}]
+
+
+def test_failed_retarget_reports_the_account_and_still_updates_other_mailboxes(contacts):
+    from playwright.sync_api import expect
+
+    page = contacts
+    page.evaluate("""() => {
+      Object.assign(accounts[1].voicemail, {enabled:true, recipient:"home@example.org",
+        has_recipient:true, can_remove:true, sender_id:"work"});
+      const apply = handlers.set_voicemail;
+      handlers.set_voicemail = req => {
+        if (req.subentry_id === "desk") {
+          handlers.set_voicemail = apply;
+          throw {code:"smtp_unavailable"};
+        }
+        return apply(req);
+      };
+    }""")
+    dialog = open_office(page, recipient="desk@example.org")
+    dialog.get_by_label("Link an existing account").select_option("home")
+    dialog.get_by_label("Email address").fill("both@example.org")
+    save = dialog.get_by_role("button", name="Save", exact=True)
+    save.click()
+    expect(dialog.get_by_role("alert")).to_contain_text("Voicemail changes for Office")
+    expect(dialog.get_by_role("alert")).to_contain_text("SMTP sender is unavailable")
+    assert page.evaluate("accounts.slice(0,2).map(row => row.voicemail.recipient)") == [
+        "desk@example.org", "both@example.org",
+    ]
+    save.click()
+    expect(dialog).to_have_count(0)
+    assert [(a["subentry_id"], a["delivery"], a["email"]) for a in calls(page, "set_voicemail")] == [
+        ("desk", "contact", "both@example.org"),
+        ("home", "contact", "both@example.org"),
+        ("desk", "contact", "both@example.org"),
+    ]
+
+
+def test_retarget_without_a_sender_requires_setup_or_turning_delivery_off(contacts):
+    from playwright.sync_api import expect
+
+    page = contacts
+    page.evaluate("senders = []")
+    dialog = open_office(page, recipient="prior@example.org")
+    dialog.get_by_label("Email address").fill("next@example.org")
+    save = dialog.get_by_role("button", name="Save", exact=True)
+    save.click()
+    expect(dialog.get_by_role("alert")).to_contain_text("SMTP sender is unavailable")
+    assert not calls(page, "save") and not calls(page, "set_voicemail")
+    dialog.get_by_label("Send recordings by email").uncheck()
+    save.click()
+    expect(dialog).to_have_count(0)
+    action, = calls(page, "set_voicemail")
+    assert action["enabled"] and action["delivery"] == "off"

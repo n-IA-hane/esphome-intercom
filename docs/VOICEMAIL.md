@@ -39,36 +39,33 @@ automation. Add [SMTP](https://www.home-assistant.io/integrations/smtp/) in
 Home Assistant asks for a first recipient during setup. You can use the team
 address here, or add it from Contacts later.
 
-1. In **Contacts**, find extension **3000**. Open **Contact details** on the
-   account, or **Edit** on the linked contact. Enter `sales@example.org` in
-   **Email address**.
-2. Under **SalesMail**, turn on **Voicemail**. For a transcript, select a
-   [speech recognition provider and language](#save-transcripts-on-new-messages)
-   and check **Transcribe new messages**.
-3. Choose **Send to sales@example.org**. If several senders are available,
-   select **SMTP sender**. Choose **Save**.
+1. Open **Contacts** in the Home Assistant sidebar as an administrator.
+   Find **SalesMail** (extension **3000**), select **Contact details** and
+   enter `sales@example.org` in **Email address** under the name.
+2. Enable **Voicemail** and **Send recordings by email**. If you have more
+   than one SMTP account, choose which one sends the email.
+3. Choose **Save**. The next voicemail arrives as an audio attachment.
+   For text as well, [set up speech recognition](#save-transcripts-on-new-messages)
+   and enable **Transcribe new messages**.
 
-<img src="images/contacts-voicemail-email.png" width="390" alt="Contact details for SalesMail 3000 with voicemail, transcription and delivery to the Sales inbox enabled">
+<img src="images/contacts-voicemail-email.png" width="390" alt="SalesMail 3000 with one email address and separate switches for delivery and transcription">
 
-VoIP Stack reuses the recipient on the selected SMTP account or asks Home
-Assistant to create it. Saving an address alone never creates a recipient.
+**Change the inbox** by editing **Email address** in Contacts and saving.
+All linked accounts with email delivery on follow the new address. Accounts
+with delivery off stay off. Clearing the address stops delivery. Imports and
+unrelated edits leave existing delivery alone. If a mailbox already sends
+to a different address, the editor shows its current destination until you
+change the email or switch delivery off and back on.
 
-You can also select an existing SMTP recipient directly in the SIP account.
-Open **SalesMail > Account options** and choose **Sales inbox** under
-**Email voicemail to**. Both editors update the same mailbox. If the contact
-also has a personal account, its delivery settings stay separate.
+The SIP account shows the same settings under **Account options**. Choose
+**Edit email in Contacts** to change the address. VoIP Stack reuses the
+recipient in Home Assistant or creates it when you enable delivery.
 
-<img src="images/voicemail-email.png" width="390" alt="Account options with Voicemail and Transcribe new messages enabled and Sales inbox selected for delivery">
+<img src="images/voicemail-email.png" width="390" alt="Account options showing the delivery address and the link to edit it in Contacts">
 
-**Changing the address?** The contact email belongs to the person or team.
-Each mailbox has its own recipient. Below the email field, choose **Send to**
-with the new address and save. Leaving **Current recipient** selected keeps
-the previous inbox. Editing or importing contact details alone never redirects
-recordings. The SIP account editor shows the same saved recipient.
-
-**To stop email and keep recordings**, choose **Stop sending email** in
-Contacts or **No email** in the SIP account. Disabling **Voicemail** deletes
-the recordings, transcripts, PIN and mailbox settings.
+**To stop email and keep recordings**, turn off **Send recordings by email**.
+Leave **Voicemail** enabled. Disabling **Voicemail** deletes recordings,
+transcripts, the PIN and mailbox settings.
 
 SMTP recipients stay in Home Assistant by default. When the last mailbox
 stops using a recipient created by VoIP Stack, **Also remove … from SMTP**

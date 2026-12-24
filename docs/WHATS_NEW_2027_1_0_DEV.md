@@ -1,5 +1,26 @@
 # VoIP Stack 2027.1.0-dev
 
+<img src="images/voip-stack-office.png" width="100%" alt="The office doorbell rings while two callers ask for technical support">
+
+## Contacts in the Home Assistant sidebar
+
+VoIP Stack adds **Contacts** to the left sidebar for Home Assistant administrators.
+On a phone, open the menu at the top left. The page is called **Contacts and extensions**.
+
+Use **Add contact** for a person or business you call. Use **Import** for
+an existing address book or **Sources** to keep a connected one in sync.
+To give someone an extension, link their contact to a SIP account.
+Choose **Set up a phone or service** to register a handset or configure a queue
+in the VoIP Stack integration.
+
+<img src="images/contacts-sidebar.png" width="100%" alt="Contacts selected in the Home Assistant sidebar, with people and numbers above extensions and services">
+
+Look at **Courier**. The eye says **Everyone**, so anyone can find the
+number in **Phonebook**. The star says **1 of 2** because only one of the
+two accounts has it in **Favorites**. Select the star to see which one.
+
+[Manage contacts and visibility](CONTACT_SOURCES.md) · [Organize Favorites](DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts)
+
 ## Hear what is happening before someone answers
 
 When your call reaches a ringing phone, you hear ringback. If the provider
@@ -16,27 +37,30 @@ when rebuilding the firmware. Your incoming ringtone stays the same.
 Import your address book in **Contacts**. Leave **List the new contacts in everyone's phonebook** on to look people up on your phones. Turn it off for a list
 that only administrators can browse. Both settings support caller ID.
 
-<img src="images/contact-import-visibility.png" width="390" alt="Shared contacts are searchable and quick dial starts off for new imports">
+<img src="images/contact-import-visibility.png" width="390" alt="Shared contacts are searchable and Favorites start off for new imports">
 
 ## Give each account its own shortcuts
 
-In **Contacts**, the **Visibility** column tells you who can find Paige in
+In **Contacts**, the **Phonebook** column tells you who can find the courier in
 the phonebook. The **Favorites** column tells you which extensions
-have a button for her number. You can change one without changing the other.
+have the number in Favorites. You can change one without changing the other.
 
 <img src="images/contacts-overview.png" width="760" alt="Contact categories and separate columns for visibility and shortcuts">
 
 On the SIP card or Dashboard, open **Phonebook** and tap the star beside
-Paige's mobile. Open the settings gear, choose **Favorites**, drag
+Paige Turner's mobile. Open the settings gear, choose **Favorites**, drag
 the numbers into order and press **Save** once.
 
 <img src="images/quick-contacts-card.png" width="390" alt="Reorder a personal list, then save or cancel">
 
-Everyone who uses this SIP account shares its list. New extensions are
-searchable in the phonebook. Choose **Use default list** to
-return to a list that includes new extensions automatically.
+The first change saves a personal copy for this account. Everyone who uses it
+shares the same Favorites. New extensions no longer appear automatically.
+Find them in **Phonebook** and select the star to add them.
 
-Compatible [desk phones](PHONE_PROVISIONING.md#follow-an-accounts-quick-contacts)
+To go back, open **Settings > Favorites**, choose **Use default list** and
+confirm. Removing every number leaves an empty personal list.
+
+Compatible [desk phones](PHONE_PROVISIONING.md#follow-an-accounts-favorites)
 can follow the same list. Check the positions in the preview before you
 confirm. A mobile number gets a speed-dial key. An extension gets a
 status light where supported. On an updated ESP display, selecting
@@ -170,10 +194,10 @@ after the configured **Wait without operators** interval.
 
 ## Send the message to a team inbox
 
-Configure SMTP in Home Assistant once. In **Contacts**, open **Contact details**
-for **SalesMail**, enter the team's email address and choose **Send to** for
-that address. Turn on **Transcribe new messages** to include text. Save.
-The email still carries the recording if speech recognition fails.
+Set up SMTP in Home Assistant once. In **Contacts**, open **Contact details**
+for **SalesMail**. Enter the team address below the name, turn on **Send
+recordings by email** and save. To include text, also enable **Transcribe
+new messages**. The recording still arrives if transcription fails.
 
 <img src="images/contacts-voicemail-email.png" width="390" alt="SalesMail sends a recording and transcript to the Sales inbox">
 

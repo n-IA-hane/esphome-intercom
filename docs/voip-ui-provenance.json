@@ -772,7 +772,9 @@
           2316
         ],
         "sha256": "248ed4725211e168befbbcbe4a1d50f32eb7df2323784f4067c3b270da8b6b1e"
-      },
+      }
+    ],
+    "historical_superseded_files": [
       {
         "path": "docs/images/contacts-voicemail-email.png",
         "dimensions": [
@@ -1006,6 +1008,28 @@
         ],
         "bytes": 64510,
         "sha256": "152f9c1bbf6885a9b2c2a79d5cbb28ae31a947aacd26541925f09167bafcc045"
+      }
+    ]
+  },
+  "contacts_voicemail_email": {
+    "captured_on": "2026-12-24",
+    "theme": "Frosted Glass Dark",
+    "source": "Contacts in Chromium using the original theme variables and a simulated Home Assistant API.",
+    "presentation": "First setup for the fictional SalesMail account on extension 3000. No existing delivery recipient or changes to a live installation.",
+    "processing": "Chromium screenshot of the dialog at 2x pixel density. No retouching.",
+    "source_sha256": {
+      "voip-stack-contacts.js": "b0399a945c57928a9df37946a498feb7a08e8dc9ed6da754a1b51146acbf5945",
+      "voip-stack-i18n.js": "e22b61dc48819e1057ae3a00cc354e7cb5a5a61fe9bb86c3614a558b195170b9"
+    },
+    "files": [
+      {
+        "path": "docs/images/contacts-voicemail-email.png",
+        "dimensions": [
+          1048,
+          2420
+        ],
+        "bytes": 240396,
+        "sha256": "4632e57fd0f5751717b456a78c29e6a4b9a0696a27c7b01fedb14f754499a0d7"
       }
     ]
   }

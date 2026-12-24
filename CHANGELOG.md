@@ -18,11 +18,14 @@ number preview distinguishes offline extensions from unassigned numbers.
 **Open provisioning** on a physical phone now takes you directly to its
 [private setup URL](docs/PHONE_PROVISIONING.md#dhcp-and-manual-provisioning).
 
-### Find a number during a call
+### Manage Contacts and personalize Favorites
 
-Keep frequently used numbers on [quick dial](docs/DIALING_CONTACTS.md).
-Open **Phonebook** to search the rest, or select a number for a transfer.
-Reopening Contacts after a full refresh now loads the directory.
+Administrators can open [Contacts](docs/CONTACT_SOURCES.md) in the Home Assistant
+sidebar to manage numbers and visibility. Open **Phonebook** on a card to
+call or transfer. Star a number to create a personal [Favorites](docs/DIALING_CONTACTS.md)
+list for that account. New extensions stay in Phonebook. Choose **Use default list**
+to include new extensions automatically again. Reloading Contacts now keeps
+the directory available.
 
 ### Hear who is calling and see which team they need
 
@@ -41,10 +44,10 @@ same number in a different national format.
 ### Give each department its own inbox
 
 Choose a [voicemail destination](docs/VOICEMAIL.md) to take a message without
-ringing a handset. Set the [delivery address in Contacts](docs/VOICEMAIL.md#receive-voicemail-by-email)
-to send the recording and transcript using Home Assistant SMTP. A failed
-transcription still sends the recording. New messages retain caller details
-separately. An account with voicemail off can be edited while a phone connects.
+ringing a handset. Enter the [email address in Contacts](docs/VOICEMAIL.md#receive-voicemail-by-email)
+once. **Send recordings by email** and **Transcribe new messages** work
+independently. Editing the address updates linked mailboxes with email
+enabled. You can edit an account with voicemail off while a phone connects.
 
 ### Route calls by number, team and availability
 

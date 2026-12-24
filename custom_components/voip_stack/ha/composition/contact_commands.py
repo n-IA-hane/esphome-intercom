@@ -90,7 +90,7 @@ async def _start_account(hass, entry, contact, person, extension):
         link = AccountLink(entry.entry_id, subentry_id)
         store.upsert_manual([replace(contact, account_links=(*contact.account_links, link))], person=person)
 
-    draft = PendingAccountContact(contact.name, extension, valid, attach)
+    draft = PendingAccountContact(contact.name, extension, valid, attach, email=contact.email)
     result = await hass.config_entries.subentries.async_init(
         (entry.entry_id, "phone"), context={"source": SOURCE_USER}, data={"contact_draft": draft},
     )
