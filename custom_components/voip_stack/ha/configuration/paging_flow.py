@@ -9,7 +9,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigSubentryFlow
 from homeassistant.data_entry_flow import Required as visible_required
-from homeassistant.helpers.selector import BooleanSelector, NumberSelector, TextSelector
+from homeassistant.helpers.selector import BooleanSelector, NumberSelector, SelectSelector, TextSelector
 
 from .duration_config import INITIAL_PAGING_TIMEOUT
 from .device_selection import selection_device_refs
@@ -32,7 +32,12 @@ class PagingSubentryFlowHandler(ConfigSubentryFlow):
         entry = self._get_entry()
         current = getattr(self, "_current", None)
         previous = dict(current.data) if current is not None else {}
+        from .physical_phone import physical_phone_records
+
         members = list(previous.get("members", ()))
+        labels = {key: phone["name"] for key, phone in physical_phone_records(entry).items()}
+        for key in previous.get("physical_phones", ()):
+            labels.setdefault(key, key)
         identities = dict.fromkeys(phone_endpoint_id(row) for row in phone_subentries(entry))
         runtime = getattr(entry, "runtime_data", None)
         if runtime is not None:
@@ -46,6 +51,8 @@ class PagingSubentryFlowHandler(ConfigSubentryFlow):
                     device_refs, allow_destinations=False, previous=members)
                 if user_input.get("inherit_ringing_timeout") is True:
                     values["answer_timeout"] = None
+                if any(key not in labels for key in values.get("physical_phones", ())):
+                    raise ValueError("Unknown physical phone")
                 data = normalize_paging_group({**values, "members": selected})
                 existing = entry_route_mappings(entry, entry.data,
                     exclude_subentry_id=current.subentry_id if current is not None else "")
@@ -59,12 +66,17 @@ class PagingSubentryFlowHandler(ConfigSubentryFlow):
                     return self.async_update_and_abort(entry, current, data=data, title=data["name"])
                 return self.async_create_entry(title=data["name"], data=data,
                                                unique_id=f"paging:{data['paging_group_id']}")
+        member_field = vol.Optional if labels else vol.Required
         return self.async_show_form(step_id="user", errors=errors, data_schema=vol.Schema({
             vol.Required("name", default=values.get("name", "")): TextSelector(),
             vol.Optional("extension", default=values.get("extension", "")): TextSelector(),
-            vol.Required("members", default=values.get("members") if user_input is not None and "members" in user_input
+            member_field("members", default=values.get("members") if user_input is not None and "members" in user_input
                          else member_rows(members, device_refs)): ordered_members_selector(self.hass, device_refs, (),
                              allow_destinations=False, previous=members),
+            **({vol.Optional("physical_phones", default=values.get("physical_phones", [])): SelectSelector({
+                "multiple": True, "mode": "dropdown",
+                "options": [{"value": key, "label": name} for key, name in labels.items()],
+            })} if labels else {}),
             vol.Required("two_way", default=values.get("two_way", False)): BooleanSelector(),
             vol.Required("inherit_ringing_timeout", default=values.get("inherit_ringing_timeout", values.get("answer_timeout") is None)): BooleanSelector(),
             visible_required("answer_timeout", default=values.get("answer_timeout") if values.get("answer_timeout") is not None

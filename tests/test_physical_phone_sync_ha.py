@@ -144,13 +144,18 @@ async def test_standby_account_standby_retires_only_the_previous_flow(desk):
     await register(lab, user, host=NEXT, ua="Other")
     assert lab.state["apply_status"] == "waiting_registration"
     assert not lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
+    assert lab.manager.paging_lease(lab.identity, "sip:first") is None
     await register(lab, user)
     assert not lab.registrar.desk_contacts(idle[0])
     assert lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
     assert lab.manager.dialog_presentation("first", (HOST, 5062), "UDP") == {"explicit_idle"}
+    actual, = [item for item in lab.registrar.registered_contacts("first") if item.source_host == HOST]
+    lease = lab.manager.paging_lease(lab.identity, "sip:first")
+    assert lease.uri == actual.contact_uri and lease.generation == actual.capability_generation
     await register(lab, idle, seq=4, expected=401)
     await edit(lab, lines=[])
     assert len(lab.notify) == 2 and lab.notify[1][0].startswith("sip:first@")
+    assert lab.manager.paging_lease(lab.identity, "sip:first") is None
     assert await fetch(lab) == idle
     assert len(lab.registrar.registered_contacts("first")) == 2
     await register(lab, idle, seq=6)

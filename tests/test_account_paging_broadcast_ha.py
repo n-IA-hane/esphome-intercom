@@ -152,7 +152,7 @@ def _partial_delivery(report, *, transport, status):
     assert clients[survivor]["status"] == "completed", clients
 
 
-async def _register_additional_contact(lab):
+async def _register_additional_contact(lab, *, instance=""):
     """Authenticate a second real SIP transport as the same logical account."""
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
 
@@ -180,6 +180,9 @@ async def _register_additional_contact(lab):
             ("Call-ID", registration_id), ("CSeq", f"{cseq} REGISTER"),
             ("Contact", f"<sip:bedroom0@{address[0]}:{address[1]}>"), ("Expires", "120"),
         ]
+        if instance:
+            headers[-2] = ("Contact", headers[-2][1] + f';+sip.instance="<{instance}>"')
+            headers.append(("Supported", "gruu"))
         if authorization:
             headers.append(("Authorization", authorization))
         peer.transport.sendto(sip.build_request("REGISTER", uri, headers),
@@ -564,3 +567,54 @@ async def test_native_media_source_stops_owned_input_and_enforces_decoded_pcm_bu
         if worker is not None:
             worker.cancel()
             await asyncio.gather(worker, return_exceptions=True)
+
+
+@pytest.mark.parametrize("binding", ["paired", "unknown", "changed"])
+async def test_physical_group_only_pages_paired_handset_on_shared_account(account_lab, monkeypatch, binding):
+    from homeassistant.config_entries import ConfigSubentry
+    from homeassistant.exceptions import ServiceValidationError
+    from custom_components.voip_stack.ha.configuration.entry import config_entry
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from .test_automation_originate_ha import tts_fixture
+    from .test_physical_phone_runtime_ha import phone
+
+    lab = account_lab.lab
+    entry = config_entry(lab.hass)
+    instance = "urn:uuid:84568cc5-8308-4e51-95c3-10a919f8a450"
+    await _register_additional_contact(lab, instance=instance)
+    tts_fixture(monkeypatch, lab)
+    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "phone_provisioning": {"enabled": True}})
+    desk = phone(lines=[{"slot": "1", "endpoint_id": "bedroom0"}])
+    identity = desk["phone_id"]
+    lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+        subentry_type="physical_phone", title="Desk", unique_id=identity, data=desk))
+    manager = lab.runtime.physical_phones = PhysicalPhoneProvisioner(lab.hass, entry)
+    if binding != "unknown":
+        manager.states[identity] = {"apply_target_instance": instance}
+    if binding == "changed":
+        from custom_components.voip_stack.ha.composition.paging_dial import PagingAccountDial
+        stage = PagingAccountDial.stage_sip
+
+        def revoke_before_invite(account):
+            stage(account)
+            manager.states[identity].clear()
+
+        monkeypatch.setattr(PagingAccountDial, "stage_sip", revoke_before_invite)
+    account_lab.owner.entry.subentries["all"].data.update(members=[], physical_phones=[identity])
+    try:
+        with pytest.raises(ServiceValidationError):
+            await paging.async_announce(announce(lab, targets=["paging:all", "bedroom0"]))
+        result = await paging.async_announce(announce(lab, targets=["paging:all"], answer_timeout=1))
+        assert not lab.phones[0].invites
+        assert not any(client.get("transport") == "ha" for target in result["targets"]
+                       for client in target.get("clients", []))
+        if binding == "paired":
+            assert result["state"] == "completed", result
+            assert len(lab.phones[1].invites) == 1
+            assert lab.phones[1].bye.is_set()
+        else:
+            assert result["state"] == "no_recipients", result
+            assert not lab.phones[1].invites
+        assert_call_resources_released(lab)
+    finally:
+        lab.runtime.physical_phones = None

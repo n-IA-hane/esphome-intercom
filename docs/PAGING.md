@@ -36,7 +36,7 @@ data:
     media_content_type: audio/wav
 ```
 
-Targets are logical accounts. VoIP Stack offers an announcement to every
+By default, targets are logical accounts. VoIP Stack offers an announcement to every
 eligible registered SIP client and the account's active HA browser audio
 adapter. Every client that accepts and has a ready output receives the message.
 For example, Reception's HA card and its registered desk phone can both play it. Several open cards are views of one HA audio owner, rather than
@@ -72,6 +72,23 @@ Stopping an already finished announcement is safe. It cannot stop an unrelated
 call. Completing an announcement drains each output before closing it. Stop
 closes delivery consumers and the job-owned file/URL decoder; a finite TTS
 request already started remains owned by Home Assistant's TTS engine.
+
+## Page only the office desk phones
+
+When a desk phone shares an account with an app, choose **Add paging group**
+and give the group a name and extension. Leave **Ordered receivers** empty,
+keep **Two-way audio (intercom)** off and use **Physical phones only**.
+This field appears when you have managed desk phones in the inventory.
+Select up to sixteen phones. Dial the group for a live page or select the
+group as the sole target of **Announce**.
+
+The group follows each desk phone's first assigned line. Moving the phone
+to a different account changes its next page without changing group membership.
+Only a verified current SIP registration for that device can receive audio.
+Unassigned, disabled or unverified devices are skipped. A registration on
+another phone or app sharing the same account cannot substitute for the
+selected phone. Provisioning must be enabled. Existing account groups and
+two-way intercom calls keep their usual behavior.
 
 ## Saved groups and live announcements
 

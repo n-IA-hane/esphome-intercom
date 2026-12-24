@@ -22,6 +22,8 @@ from ...pbx.call.phases import LegKind
 from ...pbx.plan.dial_plan import RingPolicy
 from ...apps.paging import PagingStatus
 from ...core.sip import make_call_id
+from ...core.sip_contacts import ContactLease
+from ...pbx.dial.dial_fork import DialDisposition, DialOutcome
 from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.transactions import after_commit
 from ..configuration.duration_policy import resolve_service_timeout
@@ -113,6 +115,8 @@ class PagingAccountDial:
     status: PagingStatus
     answer_timeout: float | None
     display_name: str
+    physical_phones: tuple[str, ...] = ()
+    selected_leases: dict[str, tuple[str, ContactLease]] = field(default_factory=dict, init=False)
     candidates: GroupCandidates = field(default_factory=GroupCandidates, init=False)
     contacts: dict[str, SipPagingContact] = field(default_factory=dict, init=False)
     session: CallSession = field(init=False)
@@ -149,25 +153,58 @@ class PagingAccountDial:
         dialer = EndpointDialer(self.hass, local_ip, runtime.transport_config, resolver,
             uri_transport, enable_reused_tcp_connection)
         first = True
+        selected = {}
+        if self.physical_phones:
+            manager = runtime.physical_phones
+            if self.delivery.two_way or manager is None:
+                raise ServiceValidationError("Physical paging requires managed one-way receivers")
+            for identity in self.physical_phones:
+                lease = manager.paging_lease(identity, self.endpoint.endpoint_id)
+                if lease is not None:
+                    selected[lease.uri] = (identity, lease)
+            if not selected:
+                raise ServiceValidationError("No verified registration for the selected physical phones")
 
         def prepare(**kwargs):
             nonlocal first
+            if self.physical_phones:
+                match = selected.get(kwargs["uri_override"])
+                entry = kwargs["roster_entry_override"]
+                if not match or entry is None or match[1] not in entry.contact_leases:
+                    return None
             outbound = dialer.prepare_outbound_leg(**kwargs, policy=OutboundLegPolicy(
                 call_id=self.session.call_id if first else "", local_uri_user="Announcement", allow_video=False))
             if outbound is not None:
                 first = False
+                if self.physical_phones:
+                    self.selected_leases[outbound.candidate_id] = match
             return outbound
 
         peers, entries = application_call_routes(self.hass, self.preparation)
         await async_prepare_account_candidates(self.candidates, GroupCandidateRuntime(
             registry=registry, endpoint_registry=runtime.endpoints,
-            browser_legs_for_member=lambda member, _peers, _entries: dialer.browser_legs_for_endpoint(
+            browser_legs_for_member=lambda member, _peers, _entries: () if self.physical_phones else dialer.browser_legs_for_endpoint(
                 self.endpoint, member, include_popup_wakeup=False),
             logical_endpoint_for_member=lambda _member, _peers, _entries: self.endpoint,
             prepare_outbound_leg=prepare), call_id=self.session.call_id,
             members=[self.endpoint.username or self.endpoint.endpoint_id], peers=peers,
             roster_entries=entries, local_name=self.display_name, ring_policy=policy,
             group_name=self.endpoint.name, source=GroupOfferSource(rtp_port_index=0))
+
+    def current_receiver(self, attempt: OutboundLeg) -> bool:
+        """Fence delayed offers and answers against reassignment or lease turnover."""
+        if not self.physical_phones:
+            return True
+        manager = require_runtime_data(self.hass).physical_phones
+        saved = self.selected_leases.get(attempt.candidate_id)
+        return bool(manager and saved and str(attempt.uri) == saved[1].uri
+                    and manager.paging_lease(saved[0], self.endpoint.endpoint_id) == saved[1])
+
+    async def dial_sip(self, attempt: OutboundLeg, timeout: float):
+        if not self.current_receiver(attempt):
+            return DialOutcome(DialDisposition.UNAVAILABLE, reason="physical_phone_changed")
+        return await self.contacts[attempt.candidate_id].dial(
+            self.endpoint.name, timeout, two_way=self.delivery.two_way)
 
     def stage_sip(self) -> None:
         registry = call_runtime_artifacts(self.hass)
@@ -193,6 +230,8 @@ class PagingAccountDial:
         """Adopt the exact prepared sink selected when this contact was offered."""
         session, registry = self.session, call_runtime_artifacts(self.hass)
         if not session.live or not self.delivery.accepting:
+            return False
+        if self.physical_phones and (not isinstance(payload, OutboundLeg) or not self.current_receiver(payload)):
             return False
         dial.operation.require_current()
         with SessionHandoff(registry, session):
@@ -233,8 +272,7 @@ class PagingAccountDial:
                 stage_browser_paging(application)
             offers, payloads = build_offer_candidates(attempts=self.candidates.attempts,
                 browser_legs=self.candidates.browser_legs, preflight_failures=self.candidates.preflight_failures,
-                dial_sip=lambda attempt: self.contacts[attempt.candidate_id].dial(
-                    self.endpoint.name, timeout, two_way=self.delivery.two_way),
+                dial_sip=partial(self.dial_sip, timeout=timeout),
                 close_sip=lambda attempt, _mode: self.contacts[attempt.candidate_id].close(),
                 adopt_sip=lambda attempt: self.commit_output(dial, attempt,
                     partial(self.contacts.__getitem__, attempt.candidate_id)),

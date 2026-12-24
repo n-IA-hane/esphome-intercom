@@ -7,15 +7,15 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from uuid import uuid4
 
-from .group_devices import group_device_enabled
-
-
+from ...pbx.account.phone_endpoint import PhoneEndpoint
 from ...pbx.plan.directory import DirectoryService, ServiceDestination
 from ...pbx.plan.durations import validate_duration
 from ...pbx.plan.roster import RosterEntry
 from ...pbx.plan.ringing_policy import validate_ringing_timeout
+from .group_devices import group_device_enabled
 
 MAX_PAGING_TARGETS = 16
 
@@ -31,11 +31,17 @@ def normalize_paging_group(data, *, identity=""):
     two_way = data.get("two_way", False)
     if not isinstance(two_way, bool):
         raise ValueError("Two-way paging must be a boolean")
+    physical = data.get("physical_phones", ())
+    if (not isinstance(physical, (list, tuple)) or len(physical) > MAX_PAGING_TARGETS
+            or any(not isinstance(value, str) or not value.strip() for value in physical)
+            or (physical and (two_way or members))):
+        raise ValueError("Physical paging requires only managed phones and one-way audio")
     answer_timeout = validate_ringing_timeout(data.get("answer_timeout"), inherit=True)
     timeout = validate_duration(data.get("timeout"), "announcement_timeout")
     return {"paging_group_id": str(identity or data.get("paging_group_id") or uuid4().hex),
             "name": name, "extension": extension, "members": list(members),
             "answer_timeout": answer_timeout, "timeout": timeout, "two_way": two_way,
+            **({"physical_phones": list(dict.fromkeys(physical))} if physical else {}),
             "enabled": bool(data.get("enabled", True))}
 
 
@@ -47,7 +53,7 @@ def paging_group_configs(entry):
 def paging_group_entries(entry, *, hass=None):
     return [RosterEntry(id=f"paging:{identity}", name=data["name"],
                         extension=str(data.get("extension") or ""), ha_bridge=True,
-                        enabled=bool(data.get("enabled", True) and data.get("members")
+                        enabled=bool(data.get("enabled", True) and (data.get("members") or data.get("physical_phones"))
                                      and group_device_enabled(hass, f"paging:{identity}")),
                         service=ServiceDestination(DirectoryService.PAGING, identity),
                         metadata={"endpoint_id": f"service:paging:{identity}", "endpoint_kind": "service"})
@@ -108,6 +114,14 @@ def sync_paging_devices(hass, entry):
             entry_type=dr.DeviceEntryType.SERVICE)
 
 
+@dataclass(frozen=True, slots=True)
+class PagingTarget:
+    """One account claim, optionally restricted to selected managed handsets."""
+
+    endpoint: PhoneEndpoint
+    physical_phones: tuple[str, ...] = ()
+
+
 def resolve_paging_targets(runtime, groups, targets, *, hass=None):
     """Expand saved groups once, deduplicating the existing logical phones."""
     from homeassistant.exceptions import ServiceValidationError
@@ -115,6 +129,22 @@ def resolve_paging_targets(runtime, groups, targets, *, hass=None):
 
     selected = {}
     visiting = set()
+    physical = {}
+
+    def add_physical(identity):
+        from .physical_phone import physical_phone_records
+
+        manager = runtime.physical_phones
+        phone = physical_phone_records(manager.entry).get(identity) if manager and manager.owned() else None
+        if not phone or not phone.get("enabled", True) or not phone.get("lines"):
+            return
+        # A multiline desk is a single speaker. Never try another account
+        # to get around DND, an unavailable line or a failed identification.
+        endpoint = runtime.endpoints.get(phone["lines"][0]["endpoint_id"])
+        if endpoint is None:
+            return
+        physical.setdefault(endpoint.endpoint_id, {})[identity] = None
+        selected[endpoint.endpoint_id] = endpoint
 
     def expand(target):
         if hass is not None:
@@ -132,6 +162,13 @@ def resolve_paging_targets(runtime, groups, targets, *, hass=None):
             if (identity in visiting or not group.get("enabled", True)
                     or not group_device_enabled(hass, f"paging:{identity}")):
                 raise ServiceValidationError("Paging group is disabled or recursive")
+            if phones := group.get("physical_phones"):
+                if group.get("two_way") or group.get("members") or len(targets) != 1 or visiting:
+                    raise ServiceValidationError("Select one physical paging group with one-way audio")
+                if not isinstance(phones, (tuple, list)) or len(phones) > MAX_PAGING_TARGETS:
+                    raise ServiceValidationError("Invalid physical paging targets")
+                for phone_id in phones:
+                    add_physical(phone_id)
             visiting.add(identity)
             for member in group.get("members", ()):
                 expand(member)
@@ -148,4 +185,5 @@ def resolve_paging_targets(runtime, groups, targets, *, hass=None):
         expand(target)
     if not selected:
         raise ServiceValidationError("Paging has no phone targets")
-    return tuple(selected.values())
+    return tuple(PagingTarget(endpoint, tuple(physical.get(identity, ())))
+                 for identity, endpoint in selected.items())

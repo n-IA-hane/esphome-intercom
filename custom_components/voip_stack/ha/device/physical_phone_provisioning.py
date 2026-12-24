@@ -1077,6 +1077,35 @@ class PhysicalPhoneProvisioner:
         self._changed(identity)
         return data
 
+    def paging_lease(self, identity, endpoint_id):
+        """Return one verified current registration on the selected desk's first line."""
+        from ...core.sip_contacts import ContactLease
+
+        if not self.owned():
+            return None
+        phone = physical_phone_records(self.entry).get(identity)
+        endpoint = self.runtime.endpoints.get(endpoint_id)
+        registrar = self.runtime.services.get("registrar")
+        if (not phone or not phone.get("enabled", True) or not phone.get("lines")
+                or phone["lines"][0]["endpoint_id"] != endpoint_id or endpoint is None
+                or not registrar or not registrar.enabled):
+            return None
+        prepared = self.files.get(identity)
+        if phone.get("catalog_origin") and (prepared is None
+                or prepared.dependencies.phone != _freeze(_render_inventory(phone))):
+            return None
+        state = self.states.get(identity, {})
+        if (state.get("device_download_identity")
+                and state["device_download_identity"] != phone_enrollment_identity(phone)):
+            return None
+        matches = self._device_contacts(phone, registrar.registered_contacts(endpoint.username))
+        if len(matches) != 1:
+            return None
+        contact = matches[0]
+        if state.get("apply_target_instance") and contact.instance_id != state["apply_target_instance"]:
+            return None
+        return ContactLease(endpoint.username, contact.contact_uri, contact.capability_generation)
+
     def _device_contacts(self, phone, contacts):
         """Correlate an authenticated registration with this physical handset."""
         from ..configuration.phone_enrollment import phone_dhcp_host

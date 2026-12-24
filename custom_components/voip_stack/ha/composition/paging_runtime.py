@@ -29,11 +29,10 @@ from ...pbx.call.session import CallSession, CleanupStage
 from ...pbx.call.termination import TerminationIntent
 from ...pbx.call.application_receipt import ApplicationCommitReceipt
 from ...pbx.plan.durations import validate_duration
-from ...pbx.account.phone_endpoint import PhoneEndpoint
 from ..runtime.entry import call_runtime_artifacts, integration_services, require_runtime_data
 from ..directory.application_targets import ApplicationCallPreparation, async_prepare_application_calls
 from .paging_dial import PagingAccountDial
-from ..configuration.paging_config import paging_group_configs, resolve_paging_targets
+from ..configuration.paging_config import PagingTarget, paging_group_configs, resolve_paging_targets
 from ..media.paging_delivery import PAGING_OUTPUT_ENDED, PagingDelivery
 
 if TYPE_CHECKING:
@@ -50,7 +49,7 @@ class PagingJob:
     manager: PagingRuntime
     identity: str
     data: dict
-    targets: dict[str, PhoneEndpoint]
+    targets: dict[str, PagingTarget]
     session: CallSession
     display_name: str
     live_application: ApplicationHost | None = None
@@ -133,15 +132,17 @@ class PagingJob:
         self.policy.call.require_current()
         self.preparation = preparation
         mode = "Two-way" if self.delivery.two_way else "One-way"
-        names = ", ".join(phone.name for phone in self.targets.values())
+        names = ", ".join(target.endpoint.name for target in self.targets.values())
         call_progress(_LOGGER, self.session.generation, 'Paging: %s -> "%s" -> %s | %s',
                       self.session.caller, self.display_name, names, mode)
 
     async def admit(self, identity: str) -> bool:
         account = None
         try:
-            account = PagingAccountDial(self.manager.hass, self.identity, self.targets[identity],
-                self.preparation, self.delivery, self.status, self.data.get("answer_timeout"), self.display_name)
+            target = self.targets[identity]
+            account = PagingAccountDial(self.manager.hass, self.identity, target.endpoint,
+                self.preparation, self.delivery, self.status, self.data.get("answer_timeout"), self.display_name,
+                physical_phones=target.physical_phones)
             self.calls[identity] = account
             await account.run()
             return self.delivery.has_account_output(identity)
@@ -245,7 +246,7 @@ class PagingRuntime:
             driver = application.source_driver
             caller = (driver.endpoint_id if driver is not None
                 else application.session.participants.source_endpoint_id)
-            targets = tuple(target for target in targets if target.endpoint_id != caller)
+            targets = tuple(target for target in targets if target.endpoint.endpoint_id != caller)
             if not targets:
                 raise ServiceValidationError("The paging group has no recipients other than its caller")
         two_way = application is not None and data.get("two_way") is True
@@ -255,7 +256,7 @@ class PagingRuntime:
             f"paging:{identity}", state="calling", owner="paging", route_kind="paging",
             caller="Announcement", callee="Paging", announcement_id=identity)
         display_name = application.contact.display_name if application is not None else session.caller
-        job = PagingJob(self, identity, data, {target.endpoint_id: target for target in targets}, session,
+        job = PagingJob(self, identity, data, {target.endpoint.endpoint_id: target for target in targets}, session,
             display_name, live_application=application)
         self.jobs[identity] = job
         if application is not None:

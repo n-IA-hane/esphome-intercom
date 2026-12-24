@@ -631,3 +631,38 @@ async def test_queue_presence_levels_and_prompts_survive_native_editor_and_servi
     assert not manager.policy("Reception").waiting_tone
     assert manager.policy("Reception").announcements == updated.announcements
     await manager.close()
+
+
+async def test_paging_flow_keeps_physical_identity_across_line_reassignment(phone_lab):
+    from custom_components.voip_stack.ha.configuration.paging_config import (
+        normalize_paging_group, paging_group_entries, paging_group_configs, resolve_paging_targets,
+    )
+    from custom_components.voip_stack.ha.device.physical_phone_provisioning import PhysicalPhoneProvisioner
+    from .test_physical_phone_runtime_ha import add, phone
+
+    lab = phone_lab
+    prepare_flows(lab)
+    add_account(lab, "First")
+    add_account(lab, "Second")
+    lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data, "phone_provisioning": {"enabled": True}})
+    desk = phone(lines=[{"slot": "1", "endpoint_id": "First"}])
+    record = add(lab, desk)
+    lab.runtime.physical_phones = PhysicalPhoneProvisioner(lab.hass, lab.entry)
+    flows = lab.hass.config_entries.subentries
+    form = await flows.async_init((lab.entry.entry_id, "paging"), context={"source": "user"})
+    values = form["data_schema"]({"name": "Office", "physical_phones": [desk["phone_id"]]})
+    result = await flows.async_configure(form["flow_id"], values)
+    assert result["type"] == "create_entry", result.get("errors")
+    group, = paging_group_configs(lab.entry).values()
+    assert group["physical_phones"] == [desk["phone_id"]] and not group["members"]
+    assert paging_group_entries(lab.entry)[0].enabled
+    for changes in ({"members": ["First"]}, {"two_way": True}):
+        with pytest.raises(ValueError):
+            normalize_paging_group({**group, **changes})
+    for name in ("First", "Second"):
+        lab.hass.config_entries.async_update_subentry(lab.entry, record, data={
+            **record.data, "lines": [{"slot": "1", "endpoint_id": name}]})
+        target, = resolve_paging_targets(lab.runtime, paging_group_configs(lab.entry), ["Office"], hass=lab.hass)
+        assert target.endpoint.endpoint_id == name
+        assert target.physical_phones == (desk["phone_id"],)
+    lab.runtime.physical_phones = None
