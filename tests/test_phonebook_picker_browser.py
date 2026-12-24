@@ -1297,3 +1297,55 @@ def test_quick_revoke_during_watch_refresh_discards_the_late_result(dashboard_pa
     page.evaluate("finish()")
     assert page.evaluate("!card._directoryScope && !card._ordered")
     assert "Alex" not in page.locator(".tile-name").all_text_contents()
+
+
+def install_group_favorites(page, dashboard):
+    install_quick_contacts(page, dashboard=dashboard, custom=True)
+    page.evaluate("""() => {
+      const queueId="queue:0123456789abcdef0123456789abcdef";
+      const entries=[
+        {id:queueId,name:"Coda casa",metadata:{directory_destination:true,
+          endpoint_id:"service:"+queueId,endpoint_kind:"service",virtual_endpoint:"queue"}},
+        {id:"RG Casa",name:"RG Casa",metadata:{directory_destination:true,
+          endpoint_id:"group:ring:0123456789abcdef0123456789abcdef",endpoint_kind:"group"}},
+      ];
+      installBook('A', entries);
+      quick={custom:true,revision:'groups',items:entries.map((row,i)=>({
+        id:row.id,name:row.name,kind:i?'ring_group':'queue',key:'favorite'+i,
+        extension:'',number:'',label:''}))};
+      watchers[0].notify({revision:quick.revision});
+    }""")
+    page.wait_for_function("card._ordered?.[0]?.name==='Coda casa'")
+
+
+def test_group_favorites_hide_internal_ids_in_dashboard_and_preserve_dial_target(dashboard_page):
+    from playwright.sync_api import expect
+
+    page = dashboard_page
+    install_group_favorites(page, True)
+    tiles = page.locator(".tile-main")
+    expect(tiles.first).to_have_text("Coda casa", use_inner_text=True)
+    expect(tiles.nth(1)).to_have_text("RG Casa", use_inner_text=True)
+    assert "queue:" not in tiles.first.get_attribute("aria-label")
+    tiles.first.click()
+    assert page.evaluate("calls") == [["studio", "Coda casa"]]
+
+
+def test_group_favorites_hide_internal_ids_in_card_and_settings(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    install_group_favorites(page, False)
+    menu = page.locator(".destination-select")
+    expect(menu.locator("option")).to_have_text(["Choose a contact", "Coda casa", "RG Casa", "Phonebook…"])
+    settings = page.locator('button[aria-controls="voip-settings-panel"]')
+    settings.click()
+    panel = page.locator(".quick-contacts")
+    panel.locator("summary").click()
+    expect(panel.locator("li span")).to_have_text(["Coda casa", "RG Casa"])
+    assert "queue:" not in panel.inner_text()
+    settings.click()
+    menu.select_option(label="RG Casa")
+    page.evaluate("card._els.callBtn.click()")
+    page.wait_for_function("calls.length===1 && !card._starting")
+    assert page.evaluate("calls") == ["RG Casa"]

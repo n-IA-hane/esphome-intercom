@@ -600,7 +600,7 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
       if (!choice) return control;
       const line = element("div", "directory-option");
       const star = element("button", "directory-star");
-      stars.set(star, {key:choice.key, label:[name, choice.label || publicDisplayAddress(address)].filter(Boolean).join(" · ")});
+      stars.set(star, {key:choice.key, label:[name, choice.label].filter(Boolean).join(" · ")});
       star.onclick = () => {
         if (!active() || generation !== request) return;
         const remove = account.quick.items.some(item => item.key === choice.key);

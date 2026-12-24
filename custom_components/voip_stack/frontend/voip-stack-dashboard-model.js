@@ -95,7 +95,7 @@ export function dashboardSections(phones, roster, ownerId, ordered = null) {
         if (peer && !peer.owner) contacts.push({...peer, quickKey:entry.quickKey, display_address:peer.extension || ""});
       } else {
         const tile = contactTile(entry);
-        tile.display_address = publicDisplayAddress(entry.quickLabel || entry.extension || entry.number);
+        tile.display_address = publicDisplayAddress(entry.quickLabel ?? (entry.extension || entry.number));
         contacts.push(tile);
       }
     }

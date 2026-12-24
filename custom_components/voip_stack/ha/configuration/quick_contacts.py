@@ -29,9 +29,12 @@ def choices(entry, viewer, *, selected=None, include_all=False, destinations=Non
         if not owner or owner == viewer:
             continue
         endpoint = directory_account_id(row) if is_sip_account(entry.subentries[owner]) else ""
+        # A destination ID can be an internal queue reference or the name
+        # itself. It still identifies the route, but is not a second label.
+        address = row.extension or row.number or ""
         yield dict(key=destination_key(owner), id=row.id, name=row.display_name,
                    kind=directory_destination_kind(row), extension=row.extension or "",
-                   label=row.extension or row.number or row.id, number=row.number or "",
+                   label="" if address == row.display_name else address, number=row.number or "",
                    sip_uri=next(portable_sip_uris([row.sip_uri]), "") if not endpoint and row.sip_uri else "",
                    endpoint_id=endpoint, automatic=row.metadata.get("quick_dial", True))
     book = directory.contact_book

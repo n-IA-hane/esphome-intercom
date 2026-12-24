@@ -891,3 +891,33 @@ async def test_home_defaults_remain_automatic_until_the_first_personal_edit(hass
     save_quick(hass, first.subentry_id, None)
     assert "Garage" in {r["name"] for r in quick_view(hass, first.subentry_id)["items"]}
     await current.async_flush()
+
+
+async def test_quick_groups_without_extensions_show_only_names_in_the_native_picker(hass, ws):
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import QueueManager
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+    from custom_components.voip_stack.ha.configuration.quick_contacts import quick_view, save_quick
+
+    prepare_flows(ws)
+    owner, _ = add_account(ws, "Test")
+    add_account(ws, "desk", extension="101")
+    for kind, name in (("queue", "Coda casa"), ("ring", "RG Casa")):
+        data = normalize_group_data({"kind": kind, "name": name, "extension": "", "members": ["desk"]})
+        hass.config_entries.async_add_subentry(ws.entry, ConfigSubentry(
+            subentry_type="group", title=name, unique_id="group:" + data["group_id"], data=data))
+    ws.runtime.queues = QueueManager(hass, ws.entry)
+    await async_refresh_directory(hass, peers=[])
+    rows = {r["name"]: r for r in quick_view(hass, owner.subentry_id)["items"]}
+    assert rows["Coda casa"]["id"].startswith("queue:")
+    assert rows["RG Casa"]["id"] == "RG Casa"
+    assert rows["desk"]["label"] == "101"
+    names = ("Coda casa", "RG Casa")
+    save_quick(hass, owner.subentry_id, tuple(rows[name]["key"] for name in names))
+    personal = quick_view(hass, owner.subentry_id)
+    assert personal["custom"]
+    assert [r["id"] for r in personal["items"]] == [rows[name]["id"] for name in names]
+    assert [r["label"] for r in personal["items"]] == ["", ""]
+    form = await hass.config_entries.subentries.async_init((ws.entry.entry_id, "phone"),
+        context={"source": "reconfigure", "subentry_id": owner.subentry_id})
+    assert form["data_schema"]({})["quick_order"] == [{"target": name} for name in names]
+    hass.config_entries.subentries.async_abort(form["flow_id"])
