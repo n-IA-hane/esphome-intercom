@@ -737,20 +737,22 @@
         "sha256": "3a5cadae5170879cf465b08be838d753de5080e5056bbbf58ef1b86fbb07c46a"
       },
       {
-        "path": "docs/images/phonebook-numbers.png",
-        "dimensions": [
-          844,
-          1034
-        ],
-        "sha256": "f8a8b7fd7a0691b24ed535239b646a1a95fc55640ef28e6677e3a4b88e6f8be3"
-      },
-      {
         "path": "docs/images/phone-mobile-routing.png",
         "dimensions": [
           804,
           1664
         ],
         "sha256": "86e981321d3835860ea72db75abd23fa11a66067fb65092fae816e7052ed84b1"
+      }
+    ],
+    "historical_superseded_files": [
+      {
+        "path": "docs/images/phonebook-numbers.png",
+        "dimensions": [
+          844,
+          1034
+        ],
+        "sha256": "f8a8b7fd7a0691b24ed535239b646a1a95fc55640ef28e6677e3a4b88e6f8be3"
       }
     ]
   },
@@ -799,26 +801,7 @@
       "voip-stack-i18n.js": "afb67d42cd7422a69c412e4751941caae5dad4639a1343acfb01868178263366",
       "voip-stack-phonebook.js": "c6d33e09b41aeb9bbb4969553dc48c926c1e1f5390deb9c0056d2d1a48253f8c"
     },
-    "files": [
-      {
-        "path": "docs/images/quick-contacts-phonebook.png",
-        "dimensions": [
-          880,
-          1028
-        ],
-        "bytes": 75974,
-        "sha256": "167ce1ee8403df0209273966f935fb2e8f30571cb13c7504ee8245575dbcd349"
-      },
-      {
-        "path": "docs/images/quick-contacts-dashboard.png",
-        "dimensions": [
-          1752,
-          1200
-        ],
-        "bytes": 744809,
-        "sha256": "a4515a28b32e8d1ef37ae836fab32930e6411dc83f49e57aa00da34a103a2b29"
-      }
-    ],
+    "files": [],
     "historical_superseded_files": [
       {
         "path": "docs/images/quick-contacts-card.png",
@@ -837,6 +820,24 @@
         ],
         "bytes": 90126,
         "sha256": "d000432368ff271b6c00fa33528b32e2ebd2ff15d10de4a1aaa91c539c0f8d5e"
+      },
+      {
+        "path": "docs/images/quick-contacts-phonebook.png",
+        "dimensions": [
+          880,
+          1028
+        ],
+        "bytes": 75974,
+        "sha256": "167ce1ee8403df0209273966f935fb2e8f30571cb13c7504ee8245575dbcd349"
+      },
+      {
+        "path": "docs/images/quick-contacts-dashboard.png",
+        "dimensions": [
+          1752,
+          1200
+        ],
+        "bytes": 744809,
+        "sha256": "a4515a28b32e8d1ef37ae836fab32930e6411dc83f49e57aa00da34a103a2b29"
       }
     ]
   },
@@ -855,7 +856,8 @@
       "voip-stack-i18n.js": "d08a4f9607543ea1d6e34ba60e30374e917a61121eb238f4055b890a4a9b5cf2",
       "voip-stack-phonebook.js": "0009ac65ecff47faa4dc7fb0cf25a0cd23fa1218d589e3f2baaec244c04fd65e"
     },
-    "files": [
+    "files": [],
+    "historical_superseded_files": [
       {
         "path": "docs/images/quick-contacts-card.png",
         "dimensions": [
@@ -882,6 +884,128 @@
         ],
         "bytes": 99036,
         "sha256": "de54e67f1f6b60ef9ede85c777068332c3ef2fcb10313c7f75dc969d38e5d1d7"
+      }
+    ]
+  },
+  "favorites_card_dashboard": {
+    "captured_on": "2026-12-24",
+    "theme": "Dark",
+    "source": "Chromium with the VoIP Stack Dashboard, SIP account card and phonebook. The browser fixture supplies Home Assistant responses and renders icons with local Material Design Icons 7.4.47.",
+    "presentation": "Fictional contacts, account and call states. The Dashboard picker shows the default list. The SIP account picker shows Undo after a star tap. The settings show an unsaved change in order and the Dashboard shows the result.",
+    "processing": "Browser screenshots at 2x pixel density, limited to the relevant controls. No retouching.",
+    "source_sha256": {
+      "voip-stack-card.js": "679b60101edf067292eb7a800dfcc2088eb078d3f2ca4e9d733fe40bbac29ab3",
+      "voip-stack-card-model.js": "6f1038883922973253117607af7df0392829143e45ff3624d549d7eba1c89e81",
+      "voip-stack-card-view.js": "f819395d4f76dfb5920accf6fd054e1c70c73cb127bac5c9226128606a7f03fd",
+      "voip-stack-dashboard-card.js": "828a1183931373fd884934bda31838eaf620cb9eb8bddfad5136a4fddc2f741a",
+      "voip-stack-dashboard-model.js": "cb746d9ac9fd7857a5142695d5c48be0e78ef74c3455f742f12b7051ca393b56",
+      "voip-stack-dashboard-view.js": "5c84f39a96bac890ff4c9d38fa67a264253c09712fe7ded42161ccbed6142221",
+      "voip-stack-phonebook.js": "eaa0861ae0e65b0c77aa0dccaa743660f76303565419c341a498b8198d72d074",
+      "voip-stack-i18n.js": "c18f86ad53d1199104259e1073d89c61c96fa6a0d99e176d2157c5c038dcc164"
+    },
+    "files": [
+      {
+        "path": "docs/images/phonebook-numbers.png",
+        "dimensions": [
+          1004,
+          1320
+        ],
+        "bytes": 111551,
+        "sha256": "381af218dff1f20c521d3654748aa05058beac2be938c15edd0c9d256f478cf8"
+      },
+      {
+        "path": "docs/images/phonebook-picker.png",
+        "dimensions": [
+          1004,
+          1320
+        ],
+        "bytes": 141275,
+        "sha256": "08751780ee2c3f05749d69c73cd946222f3504057a6439eac0ec4d523acae124"
+      },
+      {
+        "path": "docs/images/quick-contacts-card.png",
+        "dimensions": [
+          790,
+          886
+        ],
+        "bytes": 135303,
+        "sha256": "fd88a5cfe4be24a520620dc81ea30c72e34a7562af35cbe8990c528472af87ab"
+      },
+      {
+        "path": "docs/images/quick-contacts-dashboard.png",
+        "dimensions": [
+          1752,
+          1110
+        ],
+        "bytes": 383872,
+        "sha256": "cc9275ad991d3db85e8f34f112853c9d4ffe5ec13933dd99ca43e3784e7ef1fa"
+      },
+      {
+        "path": "docs/images/quick-contacts-phonebook.png",
+        "dimensions": [
+          856,
+          900
+        ],
+        "bytes": 56221,
+        "sha256": "ff01430cdb4554160383290dca80538b41293477672a62a48e99c7a951a77b30"
+      }
+    ]
+  },
+  "contacts_favorites": {
+    "captured_on": "2026-12-24",
+    "theme": "Dark",
+    "source": "Chromium rendering the Contacts panel with simulated Home Assistant responses and a local ha-icon stand-in using Material Design Icons 7.4.47.",
+    "presentation": "Fictional contacts, account names, numbers and favorites. The overview, search, sharing, favorites and import controls use the same panel.",
+    "processing": "Browser captures at 2x pixel density, limited to the relevant controls. No generated UI or retouching.",
+    "source_sha256": {
+      "voip-stack-contacts.js": "292023ae91e629c38d816d9b6698e56a9bf307a99d648362f3d3ba96fdd21995",
+      "voip-stack-i18n.js": "c18f86ad53d1199104259e1073d89c61c96fa6a0d99e176d2157c5c038dcc164"
+    },
+    "files": [
+      {
+        "path": "docs/images/contacts-overview.png",
+        "dimensions": [
+          2080,
+          2490
+        ],
+        "bytes": 340495,
+        "sha256": "46e1ce1b2aca86c3af82d01e3b4699d5ca17df9fa283a09db7d082e9ffc0c15f"
+      },
+      {
+        "path": "docs/images/contacts-search.png",
+        "dimensions": [
+          840,
+          1446
+        ],
+        "bytes": 104865,
+        "sha256": "bd99faa06ae1317043d0581f9c19f0349905704288eec3fd276084dec49a25a4"
+      },
+      {
+        "path": "docs/images/contacts-visibility.png",
+        "dimensions": [
+          792,
+          1380
+        ],
+        "bytes": 127357,
+        "sha256": "66c838ea2deaaf81796b2b552acb27213f8074af037ced7ab4e3dc0ea08c6f6c"
+      },
+      {
+        "path": "docs/images/quick-contacts-assign.png",
+        "dimensions": [
+          792,
+          1128
+        ],
+        "bytes": 99628,
+        "sha256": "8fd0149cf3ce8eae4413fd02e3a801923a88bbb4704a45da89c3d8a53548144f"
+      },
+      {
+        "path": "docs/images/contact-import-visibility.png",
+        "dimensions": [
+          792,
+          436
+        ],
+        "bytes": 64510,
+        "sha256": "152f9c1bbf6885a9b2c2a79d5cbb28ae31a947aacd26541925f09167bafcc045"
       }
     ]
   }

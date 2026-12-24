@@ -3,7 +3,7 @@
 // Your support helps me maintain this project and build new ones.
 // https://github.com/sponsors/n-IA-hane
 
-/** The shared directory is read-only. Quick contacts belong to one account. */
+/** The shared directory is read-only. Favorites belong to one account. */
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 const { publicDialTarget, publicDisplayName, publicDisplayAddress } =
   await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
@@ -38,6 +38,7 @@ export class AccountDirectory {
   release() {
     const previous = this.scope;
     this.scope = null;
+    clearTimeout(previous?.undoTimer);
     previous?.unsubscribe?.();
   }
 
@@ -159,28 +160,50 @@ export class AccountDirectory {
       scope.revoke();
       return;
     }
+    clearTimeout(scope.undoTimer);
+    scope.undo = null;
     scope.quick = response.quick;
     this.changed();
   }
 
-  async changeQuick(hass, scope, action, keys, t) {
+  async changeQuick(hass, scope, action, keys, t, undo = false) {
     if (scope !== this.scope || scope.busy || scope.refresh) return;
-    const prompt = action === "reset" ? "Replace this list with the automatic quick contacts?" :
-      action !== "replace" && !scope.quick.custom ? "The first change creates a personal list for this account. Continue?" : "";
-    if (prompt && !window.confirm(t("All phones on this SIP account share these quick contacts.") + "\n" + t(prompt))) return;
+    const previous = scope.quick;
+    const deadline = Date.now() + 20000;
+    if (action === "reset" && !undo && !window.confirm(favoritesTitle(scope, t) + "\n" +
+        t("All phones on this SIP account share these favorites.") + "\n" +
+        t("Replace this list with the default list?"))) return;
     scope.busy = true;
     scope.error = "";
     this.changed();
     try {
       const {quick} = await hass.callWS({type:"voip_stack/phonebook/set_quick", endpoint_id:scope.endpoint,
-        revision:scope.quick.revision, action, keys});
+        revision:previous.revision, action, keys});
       if (scope !== this.scope) return;
       scope.quick = quick;
+      clearTimeout(scope.undoTimer);
+      scope.undo = null;
+      if (action === "add" || action === "remove") {
+        // Leave time for the return trip inside the server's 30-second window.
+        const undo = () => {
+          if (scope.undo === undo && scope.quick === quick && Date.now() < deadline) {
+            void this.changeQuick(hass, scope, previous.custom ? "undo" : "reset", [], t, true);
+          }
+        };
+        if (Date.now() < deadline) {
+          scope.undo = undo;
+          scope.undoTimer = setTimeout(() => {
+            if (scope !== this.scope || scope.undo !== undo) return;
+            scope.undo = null;
+            this.changed();
+          }, deadline - Date.now());
+        }
+      }
     } catch (error) {
       if (scope !== this.scope) return;
       if (["unauthorized","not_loaded"].includes(error?.code)) { scope.revoke(); return; }
       const conflict = error?.code === "phonebook_changed";
-      scope.error = conflict ? "Contacts changed. Refresh and retry." : "Could not save quick contacts. Try again.";
+      scope.error = conflict ? "Contacts changed. Refresh and retry." : "Could not save favorites. Try again.";
       if (conflict) await this.refreshQuick(hass, scope);
     } finally {
       scope.busy = false;
@@ -199,6 +222,25 @@ function element(tag, className = "", text) {
   if (text) node.textContent = text;
   if (tag === "button") node.type = "button";
   return node;
+}
+
+function favoritesTitle(account, t) {
+  const title = account.name ? t("Favorites of {name}").replace("{name}", () => account.name) : t("Favorites");
+  return title + " · " + t(account.quick.custom ? "Personal list" : "Default list");
+}
+
+function favoritesNotice(account, t) {
+  const notice = element("div", "favorites-notice");
+  notice.setAttribute("role", "status");
+  if (!account.quick.custom) {
+    notice.textContent = t("The first change creates a personal list. New extensions will no longer be added automatically.");
+  } else if (account.undo) {
+    const undo = element("button", "", t("Undo"));
+    undo.onclick = account.undo;
+    undo.disabled = !!account.busy;
+    notice.append(t("Favorites updated."), " ", undo);
+  }
+  return notice;
 }
 
 // Both gears use the settings panel of the mounted phone. Keep its controls
@@ -221,11 +263,11 @@ export function renderQuickContacts(panel, account, t, browse) {
       account.error = "Contacts changed. Refresh and retry.";
     }
     panel.quick = quick;
-    const summary = element("summary", "", t("Quick contacts"));
-    const note = element("p", "", t("All phones on this SIP account share these quick contacts."));
-    const add = element("button", "", t("Add to quick dial"));
+    const summary = element("summary", "", favoritesTitle(account, t));
+    const note = element("p", "", t("All phones on this SIP account share these favorites."));
+    const add = element("button", "", t("Add to favorites"));
     add.onclick = browse;
-    const reset = element("button", "", t("Use automatic quick contacts"));
+    const reset = element("button", "", t("Use default list"));
     reset.hidden = !quick.custom;
     reset.onclick = () => account.changeQuick("reset", [], t);
     const error = element("p");
@@ -234,10 +276,10 @@ export function renderQuickContacts(panel, account, t, browse) {
     const changes = element("div", "quick-order");
     const cancel = element("button", "", t("Cancel"));
     const save = element("button", "", t("Save"));
-    if (!quick.custom) changes.append(element("p", "", t("The first change creates a personal list for this account. Continue?")));
     changes.append(cancel, save);
     changes.hidden = true;
-    panel.replaceChildren(summary, note, add, error, list, changes, reset);
+    const notice = favoritesNotice(account, t);
+    panel.replaceChildren(summary, note, notice, add, error, list, changes, reset);
     panel.ontoggle = () => {
       if (!panel.open || list.childElementCount) return;
       // Reorder only the displayed rows. Dialing continues to use the last
@@ -247,6 +289,7 @@ export function renderQuickContacts(panel, account, t, browse) {
         const dirty = rows.some((row, i) => row.quickKey !== quick.items[i].key);
         changes.hidden = !dirty;
         add.disabled = dirty;
+        notice.inert = dirty;
         for (const row of rows) {
           row.up.disabled = !row.previousElementSibling;
           row.down.disabled = !row.nextElementSibling;
@@ -303,7 +346,7 @@ export function renderQuickContacts(panel, account, t, browse) {
         row.append(grip, element("span", "", name));
         row.up = action("Move up", "↑", () => move(row, row.previousElementSibling), index === 0);
         row.down = action("Move down", "↓", () => move(row, row.nextElementSibling), index === quick.items.length - 1);
-        row.removeButton = action("Remove from quick dial", "×", () => account.changeQuick("remove", [item.key], t));
+        row.removeButton = action("Remove from favorites", "×", () => account.changeQuick("remove", [item.key], t));
         list.append(row);
       });
       const original = [...list.children];
@@ -318,6 +361,7 @@ export function renderQuickContacts(panel, account, t, browse) {
     };
     if (panel.open) panel.ontoggle();
   }
+  panel.querySelector(".favorites-notice").hidden = quick.custom && !account.undo;
   panel.inert = !!account.busy;
   panel.querySelector("[role=alert]").textContent = account.error ? t(account.error) : "";
 }
@@ -457,7 +501,7 @@ const pickerStyles = `
   .directory-copy { flex:1; min-width:0; }
   .directory-copy strong,.directory-copy small { display:block; }
   .directory-copy small { font-size:14px; color:var(--secondary-text-color,inherit); margin-top:3px; }
-  .directory-entry button::after { content:"›"; font-size:24px; color:var(--primary-color,#4895ee); }
+  .directory-entry button[aria-expanded]::after { content:"›"; font-size:24px; color:var(--primary-color,#4895ee); }
   .directory-entry button:dir(rtl)::after { transform:scaleX(-1); }
   .directory-entry button[aria-expanded=true]::after { transform:rotate(90deg); }
   .directory-numbers { padding-inline-start:24px; color:var(--primary-color,#4895ee); }
@@ -466,13 +510,16 @@ const pickerStyles = `
   .directory-option > :first-child { min-width:0; flex:1; }
   .phonebook-picker .directory-entry .directory-star { width:44px; flex:none; padding:0;
     justify-content:center; font-size:26px; color:var(--primary-color,#4895ee); }
-  .directory-entry .directory-star::after,.directory-entry button:disabled::after { content:none; }
-  .directory-star[aria-pressed=true] { color:var(--warning-color,#bf7200); }
+  .directory-entry ha-icon { flex:none; color:var(--primary-color,#4895ee); --mdc-icon-size:21px; }
+  .directory-context { overflow:auto; max-height:32%; flex:none; overflow-wrap:anywhere; font-size:14px; }
+  .directory-context .favorites-notice { margin-block:4px; }
+  .directory-context button { font-weight:600; color:var(--primary-color,#4895ee); }
+  .phonebook-picker .directory-entry .directory-star[aria-pressed=true] { color:var(--warning-color,#bf7200); }
   .directory-error { color:var(--error-color,#c82e39); }
   .directory-status { padding:8px; }
 `;
 
-export function openPhonebook({root, hass, t, rows, current, choose, direct = false, release, account}) {
+export function openPhonebook({root, hass, t, rows, current, choose, direct = false, transfer = false, release, account}) {
   const dialog = element("dialog", "phonebook-picker");
   dialog.setAttribute("aria-label", t("Phonebook"));
   const style = element("style", "", phonebookStyles + pickerStyles);
@@ -490,12 +537,15 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
   let timer;
   const stars = new Map();
   let starState;
+  const context = element("div", "directory-context");
   const error = element("div", "directory-error");
   error.setAttribute("role", "alert");
   function refreshStars(force = false) {
     if (!account?.quick) return;
-    if (!force && starState?.quick === account.quick && starState.busy === account.busy && starState.error === account.error) return;
-    starState = {quick:account.quick, busy:account.busy, error:account.error};
+    if (!force && starState?.quick === account.quick && starState.busy === account.busy &&
+        starState.undo === account.undo && starState.error === account.error) return;
+    starState = {quick:account.quick, busy:account.busy, undo:account.undo, error:account.error};
+    context.replaceChildren(element("strong", "", favoritesTitle(account, t)), favoritesNotice(account, t), error);
     error.textContent = account.error ? t(account.error) : "";
     const saved = new Set(account.quick.items.map(item => item.key));
     for (const [star, {key, label}] of stars) {
@@ -503,7 +553,7 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
       star.textContent = selected ? "★" : "☆";
       star.disabled = !!account.busy;
       star.setAttribute("aria-pressed", String(selected));
-      star.setAttribute("aria-label", t(selected ? "Remove from quick dial" : "Add to quick dial") + " · " + label);
+      star.setAttribute("aria-label", t(selected ? "Remove from favorites" : "Add to favorites") + " · " + label);
     }
   }
   // Only legacy sensors omit the account scope. A pending or revoked scope
@@ -539,6 +589,12 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
     button.append(copy);
     function optionLine(control, address) {
       if (!choose) control.disabled = true;
+      else {
+        const icon = element("ha-icon");
+        icon.setAttribute("aria-hidden", "true");
+        icon.setAttribute("icon", direct ? "mdi:phone" : transfer ? "mdi:arrow-right-bold" : "mdi:check");
+        control.append(icon);
+      }
       const choice = account?.quick && choices?.find(item => isInternal(row) ||
         (item.number ? routeKey(item.number) === routeKey(address) : address === (dialableExtension(row) || row.sip_uri)));
       if (!choice) return control;
@@ -641,10 +697,11 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
   }
   controls.search.autofocus = true;
   dialog.append(style, header);
-  if (direct) dialog.append(element("p", "directory-hint", t("Select a contact to call.")));
+  if (choose) dialog.append(element("p", "directory-hint", t(direct ? "Select a contact to call." :
+    transfer ? "Select a transfer destination." : "Select a contact, then press Call.")));
   if (account?.quick) {
     if (!choose) dialog.append(element("p", "directory-hint", t("Use the stars to add or remove a number.")));
-    dialog.append(error);
+    dialog.append(context);
   }
   dialog.append(controls.search, list, controls.pager);
   const picker = { close: () => dialog.close(), check: () => {

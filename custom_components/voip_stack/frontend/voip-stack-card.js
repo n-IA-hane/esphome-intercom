@@ -707,7 +707,7 @@ class VoipStackCard extends HTMLElement {
 
   setDashboardDirectory(scope) {
     if (!this._dashboardEmbedded) return;
-    const state = [scope?.quick, scope?.busy, scope?.error];
+    const state = [scope?.quick, scope?.busy, !!scope?.undo, scope?.error];
     if (this._dashboardDirectory === scope && state.every((v, i) => this._dashboardQuick?.[i] === v)) return;
     this._dashboardQuick = state;
     this._dashboardDirectory = scope;
@@ -1557,6 +1557,7 @@ class VoipStackCard extends HTMLElement {
       }
     } else {
       scope = this._accountDirectory.sync(this._hass, this._directoryVersion, endpoint);
+      if (scope) scope.name = snapshot.name || this._cardPeerName();
     }
     const previous = this._directoryScope;
     if (!refresh && previous === scope) {
@@ -2104,7 +2105,7 @@ class VoipStackCard extends HTMLElement {
     });
     els.destRow.hidden = !(showCall || transferring) || keypadOpen;
     els.destValue.textContent = this._contactCyclerDestination(destination);
-    const caption = this._t(transferring ? "Destination" : "Quick contacts");
+    const caption = this._t(transferring ? "Destination" : "Favorites");
     if (els.destLabel && els.destLabel.textContent !== caption) {
       els.destLabel.textContent = caption;
       els.destSelect.setAttribute("aria-label", caption);
@@ -2755,7 +2756,7 @@ class VoipStackCard extends HTMLElement {
     if (!current()) return;
     this._picker?.close();
     this._picker = openPhonebook({root:this.shadowRoot, hass:this._hass, t:text => this._t(text),
-      account:this._directoryVersion != null ? this._directoryScope : undefined,
+      transfer:!!draft, account:this._directoryVersion != null ? this._directoryScope : undefined,
       release:picker => { if (this._picker === picker) this._picker = null; },
       rows:() => this._directory, current, choose:target => {
         if (draft) draft.directoryChoice = target;

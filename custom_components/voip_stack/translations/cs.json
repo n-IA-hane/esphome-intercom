@@ -759,7 +759,7 @@
               }
             },
             "quick_contacts": {
-              "name": "Rychlé kontakty",
+              "name": "Oblíbené",
               "data": {
                 "quick_order": "Pořadí na kartách a telefonech",
                 "quick_reset": "Obnovit automatický seznam"
@@ -1313,6 +1313,7 @@
         "user": {
           "title": "Paging group",
           "data": {
+            "physical_phones": "Pouze fyzické telefony",
             "two_way": "Obousměrný zvuk (interkom)",
             "name": "Name",
             "extension": "Extension",
@@ -1323,6 +1324,7 @@
           },
           "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",
           "data_description": {
+            "physical_phones": "Pro jednosměrná hlášení ponechte seznam účtů prázdný a vyberte spravované telefony. Každý používá první přidělenou linku. Neověřené telefony, aplikace a ostatní klienti zůstanou zticha.",
             "two_way": "Při živém hovoru musí příjemce hovor přijmout. Odpovědi slyší pouze volající. Nahraná hlášení a syntetická řeč zůstávají jednosměrné.",
             "inherit_ringing_timeout": "Use each destination account and the stored PBX ringing setting. Turn off inheritance to store an explicit answer window, including 0 for unlimited.",
             "answer_timeout": "Per-recipient answer window when inheritance is disabled. Zero is unlimited; the separate maximum announcement duration still applies."
@@ -1456,8 +1458,8 @@
           "data": {
             "lines": "SIP lines",
             "keys": "Programmable keys",
-            "quick_action": "Rychlé kontakty na tomto telefonu",
-            "quick_line": "Účet pro rychlé kontakty a telefonní seznam"
+            "quick_action": "Oblíbené na tomto telefonu",
+            "quick_line": "Účet pro oblíbené a telefonní seznam"
           },
           "sections": {
             "line": {
@@ -1646,7 +1648,7 @@
         "phone_transcription_requires_voicemail": "Nejdříve zapněte hlasovou schránku.",
         "phone_transcription_unavailable": "Vyberte podporovanou službu a jazyk v nabídce Překonfigurovat > Přepis hlasových zpráv nebo zkontrolujte nastavení schránky.",
         "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte.",
-        "phone_quick_changed": "Telefon nebo rychlé kontakty účtu se změnily. Znovu zkontrolujte pozice.",
+        "phone_quick_changed": "Telefon nebo oblíbené účtu se změnily. Znovu zkontrolujte pozice.",
         "phone_quick_unavailable": "Účet nebo telefonní seznam není dostupný. Zkontrolujte vybranou linku a zkuste to znovu.",
         "phone_quick_reserved": "Tato pozice sleduje účet. Vyberte jinou pozici nebo nejprve upravte tlačítka."
       },
@@ -2107,6 +2109,8 @@
     },
     "assist_phone_tools": {
       "options": {
+        "self_dnd": "Nastavit režim Nerušit pro volajícího (pouze interní)",
+        "availability": "Zjistit dostupnost telefonu (pouze interní)",
         "status": "Zjistit stav hovoru",
         "transfer": "Přepojit hovor",
         "resume": "Zrušit přepojení a pokračovat",
@@ -2141,13 +2145,13 @@
         "active": "Automatická tlačítka",
         "manual": "Zachovaná ručně nastavená tlačítka",
         "empty": "Prázdné",
-        "overflow": "Rychlé kontakty bez volného tlačítka na tomto telefonu",
+        "overflow": "Oblíbené bez volného tlačítka na tomto telefonu",
         "conflicts": "Již přiřazené nebo nekompatibilní",
         "follow_notice": "Home Assistant bude spravovat všechny uvedené automatické pozice včetně prázdných. Změny rychlých kontaktů je mohou později vyplnit nebo vymazat bez dalšího potvrzení.",
         "copy_notice": "Kopie vytvoří nezávislá ručně ovládaná tlačítka. V závislosti na profilu může být nutné je později vymazat přímo na telefonu.",
         "personalize_notice": "Tato tlačítka budete moci upravovat. Změny účtu se na nich již neprojeví.",
         "stop_notice": "Vymažou se pouze uvedené automatické pozice. Ručně nastavená tlačítka zůstanou na svém místě.",
-        "restore_notice": "Rychlé kontakty účtu nahradí uvedené vlastní pozice včetně úprav. Prázdné pozice se mohou později automaticky vyplnit."
+        "restore_notice": "Oblíbené účtu nahradí uvedené vlastní pozice včetně úprav. Prázdné pozice se mohou později automaticky vyplnit."
       }
     }
   },
@@ -3463,11 +3467,27 @@
       }
     },
     "is_call_origin": {
-      "name": "Hovor je z",
-      "description": "Zkontroluje spouštěcí hovor nebo vybraný telefon.",
+      "name": "Hovor pochází z",
+      "description": "Pro interní hovory vyberte původní ověřený účet, pro externí příchozí linku.",
       "fields": {
         "ingress": {
           "name": "Původ"
+        },
+        "original_caller_account": {
+          "name": "Původní ověřený účet SIP",
+          "description": "Pouze účet SIP ověřený při vstupu. Číslo předané trunkem nemůže vybrat místní účet."
+        },
+        "trunk": {
+          "name": "Linka SIP"
+        }
+      }
+    },
+    "is_queue_exit_reason": {
+      "name": "Důvod opuštění fronty odpovídá",
+      "description": "Vyberte důvod, proč fronta předala hovor tomuto kontaktu automatizace.",
+      "fields": {
+        "queue_exit_reason": {
+          "name": "Důvod opuštění fronty"
         }
       }
     },

@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from hashlib import sha256
 import secrets
+from time import monotonic
 
 from ...pbx.contacts.model import MANUAL_SOURCE
 from ...pbx.contacts.book import ldap_contact_uid
@@ -63,6 +64,7 @@ class QuickLists:
     def __init__(self, data=None, pids=None):
         self.generation = secrets.token_hex(12)
         self._lists = {}
+        self._undo = {}
         self._revision = {}
         self._index = defaultdict(set)
         self._pids = {}
@@ -145,10 +147,24 @@ class QuickLists:
             users.update(allowed - self._lists.keys())
         return sorted(users)
 
+    def personal_viewers(self, key):
+        return tuple(self._index.get(key, ()))
+
+    def remember_change(self, viewer, client, revision, previous):
+        # Only the previous order is retained, never published or serialized.
+        self._undo[viewer] = (client, revision, monotonic() + 30, previous)
+
+    def previous_order(self, viewer, client, revision):
+        saved = self._undo.get(viewer)
+        if not saved or saved[:2] != (client, revision) or monotonic() > saved[2]:
+            raise ValueError("phonebook_changed")
+        return saved[3]
+
     def set(self, viewer, keys):
         previous = self.get(viewer)
         if previous == keys:
             return False
+        self._undo.pop(viewer, None)
         for key in previous or ():
             users = self._index[key]
             users.discard(viewer)

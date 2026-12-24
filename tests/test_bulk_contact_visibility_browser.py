@@ -20,6 +20,7 @@ def test_bulk_visibility_sends_a_filter_plus_exclusions_and_confirms_counts():
         }""")
         mount(page)
         page.wait_for_function("panel.sourcesData?.entry_id === 'pbx'")
+        page.locator(".filter-options summary").click()
         page.get_by_role("combobox",name="Source",exact=True).select_option("src1")
         page.get_by_role("button",name="Select all 903 results").click()
         page.get_by_role("checkbox",name="Select Mom").uncheck()
@@ -82,7 +83,7 @@ def test_full_category_counts_separate_controls_and_bulk_actions_on_mobile_and_d
         expect(categories.locator('[data-category="automations"]')).to_have_count(0)
         row = page.locator('li[data-id="pizza"]')
         expect(row.locator(".contact-visibility button")).to_have_text("John, Alex")
-        expect(row.locator(".contact-quick button")).to_have_text("Alex")
+        expect(row.locator(".contact-quick button")).to_have_text("1 of 2")
         for language in ("it", "fr", "de", "ar", "pt-BR", "cs", "en"):
             page.evaluate("language => panel.hass = {...panel.hass, language}", language)
             for width in (320, 1250):
@@ -104,11 +105,12 @@ def test_full_category_counts_separate_controls_and_bulk_actions_on_mobile_and_d
         categories.locator('[data-category="groups"]').click()
         expect(page.locator('li[data-id="desk"]')).to_be_visible()
         assert calls(page,"list")[-1]["category"] == "groups"
+        page.locator(".filter-options summary").click()
         page.get_by_role("combobox", name="Contact type").select_option("queue")
         assert "category" not in calls(page, "list")[-1]
         assert calls(page, "list")[-1]["kind"] == "queue"
         categories.locator('[data-category="phonebook"]').click()
-        for label in ("Remove from quick dial", "Apply ringtone"):
+        for label in ("Remove from favorites", "Apply ringtone"):
             page.get_by_role("button", name="Select all 903 results").click()
             page.get_by_role("checkbox", name="Select Pizza").uncheck()
             toolbar = page.locator(".bulk-actions")

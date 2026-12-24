@@ -15,13 +15,17 @@ If Alex also has an extension, [link it to the contact](#link-sip-accounts-to-on
 Change Alex's mobile number here. Decide when to call it in the SIP account.
 
 Choose **Extensions**, **Automations** or **Groups and queues** to narrow
-the list. The totals cover every matching page. **Visibility** tells you who
-can find a number. **Quick contacts** tells you who has its shortcut.
-Use **Internal destinations** to focus on the PBX. The labels show
-which numbers ring several phones at once (**All desks**), put callers
-in a queue (**Appointments**) or reach one account (**Atrium**).
+the list. The totals cover every matching page. Open **Filters** to narrow
+the results by type, source or visibility.
 
-<img src="images/contacts-overview.png" width="760" alt="Alex under People and numbers and eight destinations under Extensions and services">
+Read each row from left to right. **Phonebook** shows who can find the
+number. **Favorites** shows how many eligible accounts have a shortcut. For
+example, **Everyone** and **1 of 2** beside Courier means both accounts can
+look up the courier, and one has a favorite. An account never needs a
+shortcut to itself. For a contact with several numbers, each account
+counts once. Select the star to check each number.
+
+<img src="images/contacts-overview.png" width="760" alt="The courier is in everyone's phonebook and one account's favorites. Announcements is limited to Alex and Sam.">
 
 For example, enter `613` to find the kitchen speaker. Select **Edit in VoIP
 Stack** to open the integration page filtered to that destination. Use the
@@ -59,54 +63,60 @@ cannot shadow a phone, an extension or a short number, and it is not offered in
 the destination pickers. A rename or delete on the server therefore cannot break
 saved routing.
 
-## Keep quick dial short
+## Keep favorites short
 
 You have 900 customers. You want to see their names when they call, look up
 any of them from a desk phone, and keep only the courier on speed dial.
 
 1. In **Contacts > Import**, choose your file and check the preview. Keep
-   **List the new contacts in everyone's phonebook** on. Leave **Also add a quick dial button**
-   off. Complete the import.
-2. To give one account a shortcut, find the courier and open **Quick contacts**.
-   Choose the number and the extensions that should have it. To include it in
-   automatic lists instead, open its phonebook visibility settings and select
-   **Include in automatic quick contacts**.
-3. On [VoIP Dashboard or the phone card](DIALING_CONTACTS.md), the courier is
-   immediately available. Open **Phonebook** to find any other customer.
+   **List the new contacts in everyone's phonebook** on. Leave **Also add
+   to favorites** off. Complete the import.
+2. Select the star beside the courier in **Contacts**. Choose the number if
+   there are several, then select the star beside the account that needs it
+   and save.
+3. On [VoIP Dashboard or the phone card](DIALING_CONTACTS.md), that account
+   now has a shortcut for the courier. Open **Phonebook** for any other customer.
 
-<img src="images/contact-import-visibility.png" width="390" alt="The import keeps new contacts searchable without adding individual shortcuts">
+<img src="images/contact-import-visibility.png" width="390" alt="New contacts are searchable without adding individual shortcuts">
 
 ## Give two extensions a shortcut
 
-Alex and Sam make announcements. Everyone else just needs the ordinary
-phonebook. In **Contacts**, find **Announcements (7998)** and select its
-visibility button. Under **Who can find this in Phonebook?**, choose
-**Selected extensions only**. Add Alex and Sam, check **Include in automatic
-quick contacts** and save.
+Only Alex and Sam should find **Announcements (7998)**. Select the eye
+beside Announcements. Under **Who can find this in Phonebook?**, choose
+**Only selected accounts**, then add Alex and Sam.
 
-<img src="images/contacts-visibility.png" width="390" alt="Announcements on 7998 is visible to Alex 201 and Sam 302. Both get a quick dial button.">
+Select **Include in default favorites** and save. Alex uses the default
+list and gets the shortcut. Sam has a personal list. Open the star beside
+Announcements, select Sam and save to add it to Sam's list too.
+
+<img src="images/contacts-visibility.png" width="390" alt="Alex and Sam can find Announcements. Alex has a favorite through the default list. Sam has a personal list.">
 
 - **Everyone** adds the entry to the common phonebook.
-- **Selected extensions only** adds it only for the chosen accounts. Remove a
-  name with the cross. To remove the last account, choose **Nobody**.
+- **Only selected accounts** limits it to the accounts you choose. To
+  remove the last account, choose **Nobody**.
 - **Nobody** leaves the entry in the administration panel. It can still
   identify an incoming caller. Someone who knows the number can still dial it.
-- **Include in automatic quick contacts** adds a shortcut for accounts
-  that can see the entry and still use the automatic list.
 
 ### Give just one extension a button
 
-Suppose both Alex and Sam should find the courier, but only Alex needs a
-button. Leave the phonebook visibility alone. Open **Quick contacts** beside
-the courier's name, choose the mobile number and select Alex. Save. The
-button goes to the end of Alex's list. The panel warns you if a change will
-create a personal list. Removing Sam's button leaves Sam's other choices intact.
+The eye and the star open the same window. Under **Who has this in their
+favorites?**, a filled star means that account already has the selected
+number. In the example, Sam has the courier on speed dial. Selecting Alex
+creates a personal list for Alex. Future additions to the default list
+will no longer appear automatically for Alex.
 
-<img src="images/quick-contacts-assign.png" width="390" alt="Assign one number to selected extensions without changing who can find it">
+<img src="images/quick-contacts-assign.png" width="390" alt="Sam has a favorite for the courier. Alex uses the default list.">
+
+To remove one shortcut, clear that account's star and save. To remove the
+number everywhere, choose **Remove from everyone’s favorites**. Check the
+number and the count of personal lists before confirming. The count includes
+saved shortcuts currently hidden by visibility rules. If the number is on
+the default list, the confirmation includes that list too. Other numbers
+and phonebook visibility stay unchanged.
 
 You can also select all matching results, including pages you haven't opened.
 Use the selection to change visibility, include or exclude a group of
-numbers in automatic quick contacts, or set a ringtone. Review the
+numbers in default favorites, or set a ringtone. Review the
 affected count and exclusions before applying a change. When
 editing an entire address book, **Also apply to new contacts in this address
 book** changes the default for future entries in that source.
@@ -120,7 +130,7 @@ The same choices apply to people, synced contacts and configurable call
 destinations including queues, groups and paging. The PBX's account
 monitor is separate. A synced contact can also follow its address book's
 settings. Change synced names and numbers on the CardDAV server.
-Visibility, quick dial and [ringtone](DISTINCTIVE_RINGING.md) choices stay
+Visibility, favorites and [ringtone](DISTINCTIVE_RINGING.md) choices stay
 local and survive a sync of the same contact.
 
 New entries imported through the panel without an extension are dialed by
@@ -390,7 +400,7 @@ The panel is in the sidebar for administrators. It has three tabs.
   Searching and filtering cover every page.
 - **Add contact** and **Edit** work on panel contacts with photo, name, numbers
   with a label and a preferred flag, extension, SIP address, categories,
-  visibility and quick dial. Open **More contact details** for the photo,
+  visibility and favorites. Open **More contact details** for the photo,
   organization and categories.
 - Select several manual contacts and use **Delete selected**.
 - Edit synced contacts on the source server. For SIP accounts use

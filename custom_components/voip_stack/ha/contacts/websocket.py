@@ -128,6 +128,7 @@ class ContactCommandPorts:
     remove_recipient: Callable
     ringtones: Callable
     assign_quick: Callable
+    save_quick: Callable
 
 
 def _ports(hass: HomeAssistant) -> ContactCommandPorts:
@@ -141,7 +142,7 @@ class _Invalid(ValueError):
 def async_register_contact_commands(hass: HomeAssistant, ports: ContactCommandPorts) -> None:
     hass.data[DATA_KEY] = ports
     for handler in (
-        websocket_list, websocket_assign_quick, websocket_accounts, websocket_set_voicemail, websocket_remove_recipient,
+        websocket_list, websocket_assign_quick, websocket_remove_all_quick, websocket_accounts, websocket_set_voicemail, websocket_remove_recipient,
         websocket_export, websocket_create_destination,
         websocket_save, websocket_delete, websocket_set_share, websocket_set_presentation, websocket_bulk_visibility,
         websocket_bulk_presentation,
@@ -184,7 +185,7 @@ def _command(schema: dict) -> Callable:
             if resolved is None:
                 return
             if (not resolved[1].contacts.manual_readable and
-                    (handler in (websocket_assign_quick, websocket_save, websocket_set_voicemail, websocket_delete, websocket_set_share, websocket_set_photo, websocket_set_presentation,
+                    (handler in (websocket_remove_all_quick, websocket_assign_quick, websocket_save, websocket_set_voicemail, websocket_delete, websocket_set_share, websocket_set_photo, websocket_set_presentation,
                                  websocket_set_destination_visibility, websocket_set_contact_visibility, websocket_bulk_visibility,
                                  websocket_bulk_presentation,
                                  websocket_export, websocket_create_destination)
@@ -355,6 +356,7 @@ def _assignments(store, row, active):
                    for i, r in enumerate(recipients(contact, ContactBook._published(contact)))]
     allowed = (active.intersection(viewers) if viewers else active) - {row.subentry_id}
     return [{"key": k, "label": name, "eligible": sorted(allowed),
+             "automatic": auto, "personal_count": len(store.quick.personal_viewers(k)),
              "selected": store.quick.viewers(k, auto, allowed)} for k, name, auto in choices]
 
 
@@ -682,6 +684,34 @@ async def websocket_list(hass, connection, msg, entry, runtime):
         "revision": store.revision} if active is not None else {}),
         "total": len(matched),
     })
+
+
+@_command({vol.Required("key"): str, vol.Required("revision"): str})
+async def websocket_remove_all_quick(hass, connection, msg, entry, runtime):
+    """Remove just this address from defaults and explicit lists, including hidden slots."""
+    store = runtime.contacts
+    key = msg["key"]
+    if msg["revision"] != token(store.revision, store.quick.generation):
+        connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
+        return
+    active = {k for k, a in _ports(hass).accounts(entry, usage=False).items() if a["enabled"]}
+    match = next(((row, choice) for row in _rows(hass, entry, runtime)
+                  for choice in _assignments(store, row, active) if choice["key"] == key), None)
+    if match is None:
+        connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
+        return
+    row, choice = match
+    if choice["automatic"]:
+        if row.subentry_id:
+            store.set_destination_visibility(row.subentry_id, "book", store.destination_viewers(row.subentry_id))
+        else:
+            store.set_presentation([(row.contact.source_id, row.contact.id)], quick_dial=False, ringtone_id=None)
+    for viewer in store.quick.personal_viewers(key):
+        order = tuple(k for k in store.quick.get(viewer) if k != key)
+        _ports(hass).save_quick(hass, viewer, order)
+    if runtime.phonebook is not None and choice["automatic"]:
+        await runtime.phonebook.async_refresh()
+    connection.send_result(msg["id"], {"updated": True})
 
 
 @_command({vol.Required("key"): str, vol.Required("revision"): str,

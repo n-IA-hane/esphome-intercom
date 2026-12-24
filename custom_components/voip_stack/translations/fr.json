@@ -759,7 +759,7 @@
               }
             },
             "quick_contacts": {
-              "name": "Contacts rapides",
+              "name": "Favoris",
               "data": {
                 "quick_order": "Ordre sur les cartes et les téléphones",
                 "quick_reset": "Rétablir la liste automatique"
@@ -1313,6 +1313,7 @@
         "user": {
           "title": "Paging group",
           "data": {
+            "physical_phones": "Téléphones physiques uniquement",
             "two_way": "Audio bidirectionnel (interphone)",
             "name": "Name",
             "extension": "Extension",
@@ -1323,6 +1324,7 @@
           },
           "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",
           "data_description": {
+            "physical_phones": "Pour les annonces à sens unique, laissez les comptes destinataires vides et choisissez les téléphones gérés. Chacun utilise sa première ligne attribuée. Les téléphones non vérifiés, les applications et les autres clients restent silencieux.",
             "two_way": "Pour un appel en direct, chaque destinataire doit décrocher. Seul l'appelant entend les réponses. Les annonces enregistrées ou de synthèse vocale restent à sens unique.",
             "inherit_ringing_timeout": "Use each destination account and the stored PBX ringing setting. Turn off inheritance to store an explicit answer window, including 0 for unlimited.",
             "answer_timeout": "Per-recipient answer window when inheritance is disabled. Zero is unlimited; the separate maximum announcement duration still applies."
@@ -1395,8 +1397,8 @@
           "data": {
             "lines": "SIP lines",
             "keys": "Programmable keys",
-            "quick_action": "Contacts rapides sur ce téléphone",
-            "quick_line": "Compte pour les contacts rapides et le répertoire"
+            "quick_action": "Favoris sur ce téléphone",
+            "quick_line": "Compte pour les favoris et le répertoire"
           },
           "sections": {
             "line": {
@@ -1423,7 +1425,7 @@
           },
           "data_description": {
             "keys": "New keys go at the end of the list. Drag keys to change their order.",
-            "quick_action": "Laissez vide pour conserver la configuration. Suivre met à jour les touches disponibles quand les contacts rapides changent. Copier une fois crée des touches manuelles. Vérifiez les positions avant d'enregistrer.",
+            "quick_action": "Laissez vide pour conserver la configuration. Suivre met à jour les touches disponibles quand les favoris changent. Copier une fois crée des touches manuelles. Vérifiez les positions avant d'enregistrer.",
             "quick_line": "Choisissez une ligne configurée. Sur les téléphones compatibles, le répertoire LDAP utilise aussi le compte suivi. Les touches manuelles conservent leurs lignes."
           }
         },
@@ -1585,7 +1587,7 @@
         "phone_transcription_requires_voicemail": "Activez d'abord la messagerie vocale.",
         "phone_transcription_unavailable": "Choisissez un moteur et une langue compatibles dans Reconfigurer > Transcription des messages vocaux ou vérifiez les paramètres de cette boîte.",
         "invalid_account_person": "Choisissez une personne de Home Assistant ou effacez le champ.",
-        "phone_quick_changed": "Le téléphone ou les contacts rapides du compte ont changé. Vérifiez à nouveau les positions.",
+        "phone_quick_changed": "Le téléphone ou les favoris du compte ont changé. Vérifiez à nouveau les positions.",
         "phone_quick_unavailable": "Le compte ou le répertoire est indisponible. Vérifiez la ligne sélectionnée et réessayez.",
         "phone_quick_reserved": "Cette position suit le compte. Choisissez une autre position ou personnalisez d'abord les touches."
       },
@@ -2107,6 +2109,8 @@
     },
     "assist_phone_tools": {
       "options": {
+        "self_dnd": "Régler Ne pas déranger pour l’appelant (interne uniquement)",
+        "availability": "Vérifier la disponibilité du téléphone (interne uniquement)",
         "status": "Vérifier cet appel",
         "transfer": "Transférer cet appel",
         "resume": "Annuler le transfert et reprendre",
@@ -2141,13 +2145,13 @@
         "active": "Touches automatiques",
         "manual": "Touches manuelles conservées",
         "empty": "Vide",
-        "overflow": "Contacts rapides sans touche disponible sur ce téléphone",
+        "overflow": "Favoris sans touche disponible sur ce téléphone",
         "conflicts": "Déjà attribués ou incompatibles",
-        "follow_notice": "Home Assistant gérera toutes les positions automatiques indiquées, y compris les positions vides. Les changements apportés aux contacts rapides pourront les remplir ou les vider sans autre confirmation.",
+        "follow_notice": "Home Assistant gérera toutes les positions automatiques indiquées, y compris les positions vides. Les changements apportés aux favoris pourront les remplir ou les vider sans autre confirmation.",
         "copy_notice": "La copie crée des touches manuelles indépendantes. Selon le profil, il faudra peut-être les effacer directement sur le téléphone.",
         "personalize_notice": "Ces touches deviennent modifiables et ne suivent plus les changements du compte.",
         "stop_notice": "Seules les positions automatiques indiquées seront vidées. Les touches manuelles resteront en place.",
-        "restore_notice": "Les contacts rapides du compte remplaceront les positions personnalisées indiquées, modifications comprises. Les positions vides pourront ensuite se remplir automatiquement."
+        "restore_notice": "Les favoris du compte remplaceront les positions personnalisées indiquées, modifications comprises. Les positions vides pourront ensuite se remplir automatiquement."
       }
     }
   },
@@ -3463,11 +3467,27 @@
       }
     },
     "is_call_origin": {
-      "name": "L'appel provient de",
-      "description": "Vérifie l'appel déclencheur ou le téléphone sélectionné.",
+      "name": "Appel en provenance de",
+      "description": "Choisir le compte authentifié à l’origine pour les appels internes ou la ligne entrante pour les appels externes.",
       "fields": {
         "ingress": {
           "name": "Origine"
+        },
+        "original_caller_account": {
+          "name": "Compte SIP authentifié à l'origine",
+          "description": "Seul le compte SIP authentifié à l'entrée est pris en compte. Le numéro fourni par un trunk ne peut pas choisir un compte local."
+        },
+        "trunk": {
+          "name": "Ligne SIP"
+        }
+      }
+    },
+    "is_queue_exit_reason": {
+      "name": "Le motif de sortie de la file correspond",
+      "description": "Sélectionner le motif de sortie qui a dirigé l'appel vers ce contact d'automatisation.",
+      "fields": {
+        "queue_exit_reason": {
+          "name": "Motif de sortie de la file"
         }
       }
     },

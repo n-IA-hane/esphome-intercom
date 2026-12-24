@@ -180,7 +180,7 @@ async def websocket_search(hass, connection, msg):
     vol.Required("type"): "voip_stack/phonebook/set_quick",
     vol.Required("endpoint_id"): _ENDPOINT,
     vol.Required("revision"): str,
-    vol.Required("action"): vol.In(("add", "remove", "replace", "reset")),
+    vol.Required("action"): vol.In(("add", "remove", "replace", "reset", "undo")),
     vol.Optional("keys", default=list): [vol.All(str, vol.Length(min=1, max=128))],
 })
 @websocket_api.async_response
@@ -195,12 +195,23 @@ async def websocket_set_quick(hass, connection, msg):
         connection.send_error(msg["id"], "not_loaded", "The phonebook is unavailable")
         return
     try:
-        keys = prepare_quick(hass, viewer, msg["revision"], msg["action"], msg["keys"])
+        lists = runtime_data(hass).contacts.quick
+        previous = lists.get(viewer)
+        client = (connection.user.id, id(connection))
+        if msg["action"] == "undo":
+            if msg["keys"] or quick_view(hass, viewer)["revision"] != msg["revision"]:
+                raise ValueError("phonebook_changed")
+            keys = lists.previous_order(viewer, client, msg["revision"])
+        else:
+            keys = prepare_quick(hass, viewer, msg["revision"], msg["action"], msg["keys"])
     except ValueError:
         connection.send_error(msg["id"], "phonebook_changed", "Reload the phonebook")
         return
     save_quick(hass, viewer, keys)
-    connection.send_result(msg["id"], {"quick": quick_view(hass, viewer)})
+    view = quick_view(hass, viewer)
+    if msg["action"] in ("add", "remove") and previous != keys:
+        lists.remember_change(viewer, client, view["revision"], previous)
+    connection.send_result(msg["id"], {"quick": view})
 
 
 @websocket_api.websocket_command({

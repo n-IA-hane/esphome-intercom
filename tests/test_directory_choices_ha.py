@@ -622,6 +622,10 @@ async def test_quick_order_is_per_account_and_per_number(hass, ws, hass_ws_clien
     initial = ok(await command())["quick"]
     assert not initial["custom"] and other in {item["key"] for item in initial["items"]}
     assert a not in {item["key"] for item in initial["items"]}
+    added = ok(await command("set_quick", revision=initial["revision"], action="add", keys=[a]))["quick"]
+    initial = ok(await command("set_quick", revision=added["revision"], action="undo"))["quick"]
+    assert not initial["custom"]
+    failed(await command("set_quick", revision=added["revision"], action="undo"), "phonebook_changed")
     edit = dict(revision=initial["revision"], action="replace", keys=[b, other, a])
     failed(await command("set_quick", user=visitor, **edit), "unauthorized")
     saved = ok(await command("set_quick", **edit))["quick"]
@@ -634,6 +638,9 @@ async def test_quick_order_is_per_account_and_per_number(hass, ws, hass_ws_clien
     hidden = ok(await command())["quick"]
     assert [r["key"] for r in hidden["items"]] == [other]
     assert "Supplier" not in str(hidden)
+    removed = ok(await command("set_quick", revision=hidden["revision"], action="remove", keys=[other]))["quick"]
+    restored = ok(await command("set_quick", revision=removed["revision"], action="undo"))["quick"]
+    assert restored["items"] == hidden["items"] and ws.store.quick.get(first.subentry_id) == (b, other, a)
     ok(await ws.call("set_share", contact_id=row["id"], value="share"))
     await async_refresh_directory(hass, peers=[])
     again = ok(await command())["quick"]
@@ -703,6 +710,28 @@ async def test_quick_esp_custom_budget_keeps_sip_uid_and_order(hass, ws, socket_
         await server.async_close()
 
 
+async def test_remove_favorite_for_everyone_preserves_book_and_other_numbers(hass, ws):
+    first, _ = add_account(ws, "sales", extension="403")
+    second, _ = add_account(ws, "desk", extension="400")
+    ok(await ws.call("save", contact={"name": "Two numbers", "share_override": "share",
+        "quick_dial": True, "numbers": [{"raw": "+12025550122"}, {"raw": "+12025550123"}]}))
+    await async_refresh_directory(hass, peers=[])
+    async def listing():
+        reply = ok(await ws.call("list", include_quick=True, query="Two numbers"))
+        return reply["items"][0], reply["quick_revision"]
+    row, revision = await listing()
+    a, b = row["assignments"]
+    assert a["automatic"] and not b["automatic"]
+    ok(await ws.call("assign_quick", key=b["key"], revision=revision, add=[first.subentry_id], remove=[]))
+    row, revision = await listing()
+    ok(await ws.call("remove_all_quick", key=a["key"], revision=revision))
+    row, _ = await listing()
+    assert row["shared"] and not row["quick_dial"]
+    assert not row["assignments"][0]["selected"]
+    assert row["assignments"][1]["selected"] == [first.subentry_id]
+    assert ws.store.quick.get(second.subentry_id) is None
+
+
 async def test_quick_assignments_change_only_the_chosen_account(hass, ws, monkeypatch):
     first, _ = add_account(ws, "sales", extension="403")
     second, _ = add_account(ws, "desk", extension="400")
@@ -722,6 +751,14 @@ async def test_quick_assignments_change_only_the_chosen_account(hass, ws, monkey
     failed(await ws.call("assign_quick", **args), "contact_changed")
     assert ws.store.quick.get(first.subentry_id)[-1] == row["key"]
     assert ws.store.quick.get(second.subentry_id) is None
+    row, revision = await listing()
+    assert row["personal_count"] == 1 and not row["automatic"]
+    ok(await ws.call("remove_all_quick", key=row["key"], revision=revision))
+    failed(await ws.call("remove_all_quick", key=row["key"], revision=revision), "contact_changed")
+    assert row["key"] not in ws.store.quick.get(first.subentry_id)
+    assert ws.store.quick.get(second.subentry_id) is None
+    row, revision = await listing()
+    ok(await ws.call("assign_quick", **{**args, "revision": revision}))
     monkeypatch.setattr("custom_components.voip_stack.ha.configuration.quick_contacts.quick_view",
                         lambda *a, **k: pytest.fail("Panel pages must use the reverse index"))
     assert (await listing())[0]["selected"] == [first.subentry_id]

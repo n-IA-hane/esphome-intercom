@@ -510,7 +510,7 @@ def test_delete_selected_manual_contacts_only():
         expect(rows).to_have_count(3)
         expect(rows.filter(has_text="Desk").get_by_role("checkbox")).to_have_count(0)
         delete = page.get_by_role("button", name="Delete selected")
-        expect(delete).to_be_disabled()
+        expect(delete).to_be_hidden()
         rows.filter(has_text="Pizza").get_by_role("checkbox").check()
         expect(delete).to_be_enabled()
         delete.click()
@@ -562,13 +562,14 @@ def test_directory_owners_and_extension_filters_on_a_narrow_screen():
             else:
                 url = integration if label == "Assist" else integration + "?search=Caff%C3%A8%20%26%20A%2BB%20%231"
                 expect(row.get_by_role("link")).to_have_attribute("href", url)
-                expect(row.get_by_role("link")).to_have_text("Edit in VoIP Stack")
+                expect(row.get_by_role("link")).to_have_attribute("title", "Edit in VoIP Stack")
                 expect(row).not_to_contain_text("Read-only")
         expect(rows.filter(has_text="Mom")).to_contain_text("Synced")
         expect(page.get_by_role("link", name="Edit in VoIP Stack · Desk")).to_have_attribute(
             "href", integration + "?search=Desk%20201"
         )
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.locator(".filter-options summary").click()
         page.get_by_role("combobox", name="Source", exact=True).select_option(label="Internal destinations")
         expect(rows).to_have_count(9)
         page.get_by_role("combobox", name="Sharing").select_option("shared")
@@ -602,6 +603,7 @@ def test_export_downloads_all_filtered_pages_in_each_format_with_per_download_co
         mount(page)
         expect(page.get_by_role("button", name="Load more")).to_be_visible()
         expect(page.get_by_text("1 of 140 contacts", exact=True)).to_be_visible()
+        page.locator(".filter-options summary").click()
         page.get_by_role("combobox", name="Source", exact=True).select_option("manual")
         page.get_by_role("combobox", name="Contact type").select_option("address_book")
         page.get_by_role("searchbox").fill("caffè")
@@ -687,6 +689,7 @@ def test_internal_only_esp_directory_counts_and_filters_in_italian():
         expect(panel).to_contain_text("12 destinazioni interne · 44 posti disponibili per i contatti della rubrica")
         expect(panel).not_to_contain_text("0 di 0")
         expect(panel.get_by_role("link", name="Modifica in VoIP Stack · Desk 0")).to_be_visible()
+        page.locator(".filter-options summary").click()
         panel.get_by_role("combobox", name="Tipo di contatto").select_option("sip_account")
         panel.get_by_role("button", name="Esporta").click()
         dialog = page.get_by_role("dialog")

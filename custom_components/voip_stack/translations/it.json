@@ -759,14 +759,14 @@
               }
             },
             "quick_contacts": {
-              "name": "Contatti rapidi",
+              "name": "Preferiti",
               "data": {
                 "quick_order": "Ordine sulle card e sui telefoni",
-                "quick_reset": "Ripristina la lista automatica"
+                "quick_reset": "Ripristina l’elenco predefinito"
               },
               "data_description": {
                 "quick_order": "Trascina per riordinare. Alla prima modifica salvi una lista personale. I nuovi interni compariranno solo in Rubrica.",
-                "quick_reset": "Elimina la lista personale e torna ai contatti rapidi automatici, compresi i nuovi interni."
+                "quick_reset": "Elimina la lista personale e torna ai preferiti predefiniti, compresi i nuovi interni."
               }
             }
           }
@@ -1313,6 +1313,7 @@
         "user": {
           "title": "Gruppo annunci",
           "data": {
+            "physical_phones": "Solo telefoni fisici",
             "two_way": "Audio bidirezionale (interfono)",
             "name": "Nome",
             "extension": "Interno",
@@ -1323,6 +1324,7 @@
           },
           "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",
           "data_description": {
+            "physical_phones": "Per annunci a una via lascia vuoti i destinatari per account e scegli i telefoni fissi gestiti. Ogni telefono usa la prima linea assegnata. I telefoni non verificati, le app e gli altri client restano silenziosi.",
             "two_way": "Nelle chiamate in diretta ogni destinatario deve rispondere. Solo chi chiama sente le risposte. Gli annunci registrati o con sintesi vocale restano a senso unico.",
             "inherit_ringing_timeout": "Use each destination account and the stored PBX ringing setting. Turn off inheritance to store an explicit answer window, including 0 for unlimited.",
             "answer_timeout": "Per-recipient answer window when inheritance is disabled. Zero is unlimited; the separate maximum announcement duration still applies."
@@ -2107,6 +2109,8 @@
     },
     "assist_phone_tools": {
       "options": {
+        "self_dnd": "Imposta Non disturbare per chi chiama (solo interni)",
+        "availability": "Verifica disponibilità del telefono (solo interni)",
         "status": "Controlla questa chiamata",
         "transfer": "Trasferisci questa chiamata",
         "resume": "Annulla il trasferimento e riprendi",
@@ -2141,7 +2145,7 @@
         "active": "Tasti automatici",
         "manual": "Tasti manuali mantenuti",
         "empty": "Vuoto",
-        "overflow": "Contatti rapidi che restano senza tasto su questo telefono",
+        "overflow": "Preferiti che restano senza tasto su questo telefono",
         "conflicts": "Già assegnati o incompatibili",
         "follow_notice": "Home Assistant gestirà tutte le posizioni automatiche elencate, comprese quelle vuote. Le modifiche ai rapidi dell'account potranno riempirle o svuotarle senza chiedere altre conferme.",
         "copy_notice": "La copia crea tasti manuali indipendenti. Alcuni profili richiedono di cancellarli direttamente sul telefono.",
@@ -3464,10 +3468,26 @@
     },
     "is_call_origin": {
       "name": "La chiamata proviene da",
-      "description": "Verifica la chiamata del trigger o il telefono selezionato.",
+      "description": "Per una chiamata interna scegli l’account autenticato in origine. Per una chiamata esterna scegli la linea di ingresso.",
       "fields": {
         "ingress": {
-          "name": "Provenienza"
+          "name": "Origine"
+        },
+        "original_caller_account": {
+          "name": "Account SIP autenticato all'origine",
+          "description": "Solo l'account SIP autenticato all'ingresso. Il numero presentato da un trunk non seleziona un account locale."
+        },
+        "trunk": {
+          "name": "Linea SIP"
+        }
+      }
+    },
+    "is_queue_exit_reason": {
+      "name": "Il motivo di uscita dalla coda corrisponde",
+      "description": "Limita l'azione al motivo per cui la coda ha inviato il chiamante a questo contatto Automazione.",
+      "fields": {
+        "queue_exit_reason": {
+          "name": "Motivo di uscita dalla coda"
         }
       }
     },

@@ -221,6 +221,7 @@ class VoipStackDashboardCard extends HTMLElement {
       : this._store.phones.has(owner.endpoint_id) && owner.can_control !== false);
     const endpoint = this.isConnected && this._store.ready && control ? owner.endpoint_id : "";
     const scope = this._accountDirectory.sync(this._hass, this._common.version, endpoint);
+    if (scope) scope.name = owner.name;
     if (!refresh && this._directoryScope === scope && this._quick === scope?.quick) return;
     const changed = this._directoryScope !== scope;
     if (changed) {
@@ -302,7 +303,7 @@ class VoipStackDashboardCard extends HTMLElement {
     }
     const scope = this._directoryScope;
     const key = JSON.stringify([this._epoch, this._store.revision, this._store.ready, this._store.error,
-      scope?.quick?.revision, scope?.busy, scope?.error,
+      scope?.quick?.revision, scope?.busy, !!scope?.undo, scope?.error,
       this._devicesRevision, this._config, this._ownerSnapshot, this._pending, this._error,
       voipStackEngine.active, voipStackEngine.callId, voipStackEngine.endpointId]);
     if (key === this._renderKey) return;
@@ -321,8 +322,8 @@ class VoipStackDashboardCard extends HTMLElement {
     const ordered = this._ordered;
     const sections = dashboardSections(this._store.phones, this._roster, this._config.device_id, ordered);
     e.sections.internals.section.hidden = !!ordered;
-    e.scroller.setAttribute("aria-label", ordered ? this._t("Quick contacts") :
-      `${this._t("Extensions")}, ${this._t("Quick contacts")}`);
+    e.scroller.setAttribute("aria-label", ordered ? this._t("Favorites") :
+      `${this._t("Extensions")}, ${this._t("Favorites")}`);
     this._ensurePhoneView();
     this._renderPhoneSurface();
     this._renderHeader(owner ? { ...owner, icon: sections.owner?.icon, metadata: sections.owner?.metadata } : null);
@@ -333,7 +334,12 @@ class VoipStackDashboardCard extends HTMLElement {
     for (const sectionName of ["internals", "contacts"]) {
       const values = sections[sectionName]; const section = e.sections[sectionName];
       const directory = sectionName === "contacts" && !!this._directory?.length;
-      section.heading.textContent = `${this._t(section.label)} (${values.length + Number(directory)})`;
+      section.heading.textContent = `${this._t(section.label)} (${values.length})`;
+      if (sectionName === "contacts") {
+        section.description.textContent = this._quick
+          ? this._t(this._quick.custom ? "Personal list" : "Default list")
+          : this._t("Saved numbers, groups and automations");
+      }
       section.empty.hidden = !!values.length || directory;
       let previous = null;
       if (directory) {
@@ -498,6 +504,7 @@ class VoipStackDashboardCard extends HTMLElement {
     tile.pickupLabel.textContent = this._t(eligible.length > 1 ? "Choose call" : "Pick up");
     tile.pickup.setAttribute("aria-label", `${tile.pickupLabel.textContent}: ${phone.duplicate_name ? identity : phone.name}`);
     const canCall = dashboardCanCall(owner, phone, this._store.ready && !this._pending);
+    tile.dial.hidden = !canCall;
     const description = [phone.owner ? this._t("Your phone") : "", tile.mail.hidden ? "" : mailLabel].filter(Boolean).join(". ");
     tile.main.setAttribute("aria-label", [identity, typeLabel,
       tile.statusCopy.textContent || this._t(state.summaryLabel), description,

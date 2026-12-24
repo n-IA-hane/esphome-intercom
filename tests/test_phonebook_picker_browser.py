@@ -67,6 +67,9 @@ def test_dashboard_only_quick_contacts_are_tiles_and_search_has_bounded_pages(da
     results = page.locator(".directory-person")
     results.first.wait_for()
     assert results.count() == 50
+    assert results.first.locator("ha-icon").count() == 0
+    assert results.nth(1).locator("ha-icon").get_attribute("icon") == "mdi:phone"
+    assert page.locator(".directory-number ha-icon").first.get_attribute("icon") == "mdi:phone"
     assert page.evaluate("queries") == [
         {"type": "voip_stack/phonebook/search", "query": "", "offset": 0, "limit": 50}]
     assert page.locator(".directory-list").evaluate("el=>el.scrollHeight>el.clientHeight")
@@ -187,8 +190,8 @@ def test_card_requires_confirmation_and_preserves_the_saved_quick_target(card_pa
     sip_directory(page)
     picker = page.locator(".destination-select")
     assert picker.locator("option").all_text_contents() == ["Phonebook…", "Choose a contact"]
-    assert picker.get_attribute("aria-label") == "Quick contacts"
-    assert page.locator(".destination-label").inner_text() == "Quick contacts"
+    assert picker.get_attribute("aria-label") == "Favorites"
+    assert page.locator(".destination-label").inner_text() == "Favorites"
     assert page.evaluate("card._getAccountTargetDevice()") is None
     assert page.evaluate("card._els.callBtn.disabled")
     page.evaluate("""() => {
@@ -488,8 +491,10 @@ def test_internal_phonebook_selection_needs_confirmation_and_is_revoked_on_remov
     assert picker.locator("option").all_text_contents() == [
         "Phonebook…", "Destination" if transfer else "Choose a contact"
     ]
-    assert picker.get_attribute("aria-label") == ("Destination" if transfer else "Quick contacts")
+    assert picker.get_attribute("aria-label") == ("Destination" if transfer else "Favorites")
     picker.select_option(index=0)
+    icon = page.locator(".directory-person").filter(has_text="Annunci ufficio").locator("ha-icon")
+    assert icon.get_attribute("icon") == ("mdi:arrow-right-bold" if transfer else "mdi:check")
     page.get_by_text("Annunci ufficio", exact=True).click()
     assert picker.input_value() == "7998"
     assert page.evaluate("calls.length + transfers.length") == 0
@@ -612,7 +617,7 @@ def test_dashboard_switches_account_directories_and_ignores_outdated_responses(d
     welcome = page.locator('[data-key="contact:entry708"]')
     announcements.wait_for()
     assert welcome.count() and not queue.count()
-    assert page.locator("#dashboard-contacts-heading").inner_text().startswith("Quick contacts")
+    assert page.locator("#dashboard-contacts-heading").inner_text().startswith("Favorites")
     assert page.evaluate("books") == ["studio"]
     page.locator(".directory-tile button").click()
     page.locator(".directory-person").filter(has_text="Annunci ufficio").click()
@@ -832,15 +837,15 @@ def test_dashboard_uses_monitored_esp_owner_for_account_directory(dashboard_page
 def test_quick_contact_caption_follows_the_profile_and_keeps_transfer_separate(card_page):
     page = card_page
     sip_directory(page)
-    for locale, caption in (("it", "Contatti rapidi"), ("de", "Kurzwahlkontakte"),
-                            ("fr", "Contacts rapides"), ("cs", "Rychlé kontakty"),
-                            ("pt-BR", "Contatos rápidos"), ("ar", "جهات الاتصال السريعة"),
-                            ("en", "Quick contacts")):
+    for locale, caption in (("it", "Preferiti"), ("de", "Favoriten"),
+                            ("fr", "Favoris"), ("cs", "Oblíbené"),
+                            ("pt-BR", "Favoritos"), ("ar", "المفضلة"),
+                            ("en", "Favorites")):
         page.evaluate("language => {card._hass.language=language; card._render()}", locale)
         assert page.locator(".destination-label").inner_text() == caption
         assert page.locator(".destination-select").get_attribute("aria-label") == caption
     page.evaluate("card._hass.language='it'; card._render()")
-    menu = page.get_by_role("combobox", name="Contatti rapidi", exact=True)
+    menu = page.get_by_role("combobox", name="Preferiti", exact=True)
     assert menu.locator("option").all_text_contents() == ["Rubrica…", "Scegli un contatto"]
     page.evaluate("startTransfer()")
     assert page.locator(".destination-label").inner_text() == "Destinazione"
@@ -870,7 +875,7 @@ def install_quick_contacts(page, *, dashboard=False, custom=False):
           endpoint_id:'kitchen',number:'',label:'102'},
       };
       window.writes=[]; window.requests=[]; window.watchers=[];
-      let counter=0;
+      let counter=0, undo;
       window.setList=(keys,custom=true)=>{
         window.quick={custom,revision:String(++counter),items:keys.map(key=>items[key])};
         watchers.filter(s=>s.active).forEach(s=>s.notify({revision:quick.revision}));
@@ -902,6 +907,8 @@ def install_quick_contacts(page, *, dashboard=False, custom=False):
         const {action,revision,keys}=request;
         if(revision!==quick.revision)throw {code:'phonebook_changed'};
         const previous=quick.items.map(row=>row.key);
+        if(action==='undo')setList(undo);
+        else undo=previous;
         if(action==='add')setList([...previous,...keys]);
         if(action==='remove')setList(previous.filter(key=>!keys.includes(key)));
         if(action==='replace')setList(keys);
@@ -924,13 +931,11 @@ def test_sip_phonebook_stars_explicit_numbers_and_keeps_dialing_separate(card_pa
     page.locator(".directory-person").filter(has_text="Alex").click()
     stars = page.locator(".directory-numbers .directory-star")
     expect(stars).to_have_count(2)
-    page.once("dialog", lambda dialog: dialog.dismiss())
+    expect(page.locator(".directory-context")).to_contain_text("Favorites of Ingresso · Default list")
+    expect(page.locator(".directory-context")).to_contain_text("New extensions will no longer be added automatically.")
+    expect(page.locator(".directory-number ha-icon").first).to_have_attribute("icon", "mdi:check")
     stars.last.click()
-    assert page.evaluate("writes") == []
-    messages = []
-    page.once("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
-    stars.last.click()
-    assert "share these quick contacts" in messages[0]
+    expect(page.locator(".directory-context")).to_contain_text("Favorites of Ingresso · Personal list")
     expect(stars.last).to_have_attribute("aria-pressed", "true")
     expect(stars.first).to_have_attribute("aria-pressed", "false")
     assert page.evaluate("calls") == []
@@ -947,6 +952,52 @@ def test_sip_phonebook_stars_explicit_numbers_and_keeps_dialing_separate(card_pa
     page.evaluate("startTransfer()")
     page.evaluate("card._els.callBtn.click()")
     assert page.evaluate("transfers[0].destination") == "222"
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_star_undo_restores_the_original_mode_and_order(card_page, custom):
+    from playwright.sync_api import expect
+
+    page = card_page
+    install_quick_contacts(page, custom=custom)
+    page.locator(".destination-select").select_option(label="Phonebook…")
+    page.locator(".directory-person").filter(has_text="Alex").click()
+    star = page.locator(".directory-numbers .directory-star").last
+    original = page.evaluate("quick.items")
+    star.click()
+    undo = page.get_by_role("button", name="Undo", exact=True)
+    undo.click()
+    expect(undo).to_be_hidden()
+    assert page.evaluate("quick.items") == original
+    assert page.evaluate("quick.custom") == custom
+    assert page.evaluate("writes.at(-1)") == {"type": "voip_stack/phonebook/set_quick", "endpoint_id": "desk",
+        "revision": "2", "action": "undo" if custom else "reset", "keys": []}
+    star.click()
+    undo.evaluate("el=>window.staleUndo=el")
+    page.evaluate("setList(['first'])")
+    expect(undo).to_be_hidden()
+    page.evaluate("staleUndo.click()")
+    assert page.evaluate("writes.length") == 3
+    assert page.evaluate("calls") == []
+
+
+def test_dashboard_star_undo_expires_without_changing_the_account(dashboard_page):
+    from playwright.sync_api import expect
+
+    page = dashboard_page
+    page.clock.install()
+    install_quick_contacts(page, dashboard=True, custom=True)
+    page.locator(".directory-tile button").click()
+    expect(page.locator(".directory-context")).to_contain_text("Favorites of Studio · Personal list")
+    page.locator(".directory-person").filter(has_text="Alex").click()
+    page.locator(".directory-star").first.click()
+    undo = page.get_by_role("button", name="Undo", exact=True)
+    undo.evaluate("el=>window.expiredUndo=el")
+    page.clock.fast_forward(21000)
+    expect(undo).to_be_hidden()
+    page.evaluate("expiredUndo.click()")
+    assert page.evaluate("writes.map(r=>r.action)") == ["remove"]
+    assert page.evaluate("calls") == []
 
 
 def test_quick_contact_settings_reorder_remove_browse_and_reset(card_page):
@@ -968,15 +1019,20 @@ def test_quick_contact_settings_reorder_remove_browse_and_reset(card_page):
     assert page.evaluate("writes") == []
     settings.get_by_role("button", name="Save", exact=True).click()
     assert page.evaluate("writes[0].keys") == ["first", "kitchen", "second"]
-    settings.get_by_role("button", name="Remove from quick dial · Alex · 111").click()
+    settings.get_by_role("button", name="Remove from favorites · Alex · 111").click()
     expect(labels).to_have_text(["Kitchen · 102", "Alex · 222"])
-    settings.get_by_role("button", name="Add to quick dial", exact=True).click()
+    settings.get_by_role("button", name="Add to favorites", exact=True).click()
     page.locator(".directory-person").filter(has_text="Alex").click()
     page.locator(".directory-numbers .directory-star").first.click()
     page.keyboard.press("Escape")
     expect(labels).to_have_text(["Kitchen · 102", "Alex · 222", "Alex · 111"])
+    messages = []
+    page.once("dialog", lambda dialog: (messages.append(dialog.message), dialog.dismiss()))
+    settings.get_by_role("button", name="Use default list").click()
+    assert "Favorites of Ingresso" in messages[0] and "Replace this list" in messages[0]
+    assert len(page.evaluate("writes")) == 3
     page.once("dialog", lambda dialog: dialog.accept())
-    settings.get_by_role("button", name="Use automatic quick contacts").click()
+    settings.get_by_role("button", name="Use default list").click()
     expect(labels).to_have_text(["Kitchen · 102"])
     assert page.evaluate("writes.map(r=>r.action)") == ["replace", "remove", "add", "reset"]
     assert page.evaluate("calls") == []
@@ -1076,7 +1132,7 @@ def test_unsaved_order_uses_original_revision_and_keeps_reset_immediate(card_pag
     assert page.evaluate("writes.map(r=>[r.action,r.revision])") == [["replace", "1"]]
     panel.get_by_role("button", name="Move up · Alex · 111").click()
     page.once("dialog", lambda dialog: dialog.accept())
-    panel.get_by_role("button", name="Use automatic quick contacts").click()
+    panel.get_by_role("button", name="Use default list").click()
     expect(panel.locator("li span")).to_have_text(["Kitchen · 102"])
     assert page.evaluate("writes.map(r=>[r.action,r.revision])") == [["replace", "1"], ["reset", "other"]]
 
@@ -1165,6 +1221,11 @@ def test_dashboard_personal_grid_retains_live_phone_and_reacts_to_other_clients(
     expect(page.locator(".section:visible")).to_have_count(1)
     expect(page.locator(".tile-name")).to_have_text(["Alex", "Kitchen", "Alex", "Phonebook"])
     expect(page.locator(".tile-extension").first).to_have_text("222")
+    expect(page.locator("#dashboard-contacts-heading")).to_have_text("Favorites (3)")
+    assert page.locator(".tile-dial").first.get_attribute("icon") == "mdi:phone"
+    assert not page.locator(".tile-dial").first.evaluate("icon=>icon.hidden")
+    assert page.locator(".directory-tile .tile-dial").count() == 0
+    assert page.locator('[data-key="endpoint:kitchen"] .tile-dial').evaluate("icon=>icon.hidden")
     page.locator(".tile-main").first.click()
     assert page.evaluate("calls") == [["studio", "222"]]
     kitchen = page.locator('[data-key="endpoint:kitchen"]')
@@ -1194,11 +1255,11 @@ def test_stale_quick_edit_reloads_instead_of_overwriting_another_client(card_pag
       quick={...quick, revision:'newer',items:quick.items.slice(1)};
       window.failSave='phonebook_changed';
     }""")
-    panel.get_by_role("button", name="Remove from quick dial · Alex · 111").click()
+    panel.get_by_role("button", name="Remove from favorites · Alex · 111").click()
     expect(panel.get_by_role("alert")).to_have_text("Contacts changed. Refresh and retry.")
     expect(panel.locator("li span")).to_have_text(["Kitchen · 102", "Alex · 111"])
     page.evaluate("window.failSave='unauthorized'")
-    panel.get_by_role("button", name="Remove from quick dial · Alex · 111").click()
+    panel.get_by_role("button", name="Remove from favorites · Alex · 111").click()
     expect(panel).to_be_hidden()
     assert page.evaluate("watchers.filter(s=>s.active).length") == 0
     assert page.evaluate("calls") == []

@@ -759,7 +759,7 @@
               }
             },
             "quick_contacts": {
-              "name": "Quick contacts",
+              "name": "Favorites",
               "data": {
                 "quick_order": "Order on cards and phones",
                 "quick_reset": "Restore the automatic list"
@@ -1313,6 +1313,7 @@
         "user": {
           "title": "Paging group",
           "data": {
+            "physical_phones": "Physical phones only",
             "two_way": "Two-way audio (intercom)",
             "name": "Name",
             "extension": "Extension",
@@ -1323,6 +1324,7 @@
           },
           "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",
           "data_description": {
+            "physical_phones": "For one-way announcements, leave account receivers empty and select managed desk phones. Each uses its first assigned line. Unverified phones are skipped. Apps and other clients stay silent.",
             "two_way": "For live calls, ask each recipient to answer. Only the caller hears replies. Recorded and text-to-speech announcements stay one-way.",
             "inherit_ringing_timeout": "Use each destination account and the stored PBX ringing setting. Turn off inheritance to store an explicit answer window, including 0 for unlimited.",
             "answer_timeout": "Per-recipient answer window when inheritance is disabled. Zero is unlimited; the separate maximum announcement duration still applies."
@@ -1456,8 +1458,8 @@
           "data": {
             "lines": "SIP lines",
             "keys": "Programmable keys",
-            "quick_action": "Quick contacts on this phone",
-            "quick_line": "Account for quick contacts and phonebook"
+            "quick_action": "Favorites on this phone",
+            "quick_line": "Account for favorites and phonebook"
           },
           "sections": {
             "line": {
@@ -1646,7 +1648,7 @@
         "phone_transcription_requires_voicemail": "Enable voicemail before turning on transcription.",
         "phone_transcription_unavailable": "Choose a working provider and language in Reconfigure > Voicemail transcription or check this mailbox's settings.",
         "invalid_account_person": "Choose a Home Assistant person or clear the field.",
-        "phone_quick_changed": "The phone or the account's quick contacts changed. Review the current positions again.",
+        "phone_quick_changed": "The phone or the account's favorites changed. Review the current positions again.",
         "phone_quick_unavailable": "The account or its phonebook is unavailable. Check the selected line and try again.",
         "phone_quick_reserved": "This position follows the account. Choose another position or personalize the keys first."
       },
@@ -2107,6 +2109,8 @@
     },
     "assist_phone_tools": {
       "options": {
+        "self_dnd": "Set Do Not Disturb for the caller (internal only)",
+        "availability": "Check phone availability (internal only)",
         "status": "Check this call",
         "transfer": "Transfer this call",
         "resume": "Cancel transfer and resume",
@@ -2141,7 +2145,7 @@
         "active": "Automatic keys",
         "manual": "Manual keys kept",
         "empty": "Empty",
-        "overflow": "Quick contacts that do not fit on this phone",
+        "overflow": "Favorites that do not fit on this phone",
         "conflicts": "Already assigned or incompatible",
         "follow_notice": "Home Assistant will manage all the listed automatic positions, including empty ones. Changes to this account can fill or clear those positions later without another prompt.",
         "copy_notice": "This creates independent manual keys. Depending on the profile, clearing them later may require editing the phone itself.",
@@ -3464,10 +3468,26 @@
     },
     "is_call_origin": {
       "name": "Call is from",
-      "description": "Check the triggering call or selected phone.",
+      "description": "Select the original authenticated account for internal calls or the incoming line for trunk calls.",
       "fields": {
         "ingress": {
           "name": "Origin"
+        },
+        "original_caller_account": {
+          "name": "Original authenticated SIP account",
+          "description": "Only the SIP account authenticated at entry. A number presented by a trunk cannot select a local account."
+        },
+        "trunk": {
+          "name": "SIP trunk"
+        }
+      }
+    },
+    "is_queue_exit_reason": {
+      "name": "Queue exit reason matches",
+      "description": "Match the exit that sent the caller from the queue to this Automation contact.",
+      "fields": {
+        "queue_exit_reason": {
+          "name": "Reason for leaving the queue"
         }
       }
     },

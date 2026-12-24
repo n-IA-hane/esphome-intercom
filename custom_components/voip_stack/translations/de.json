@@ -759,7 +759,7 @@
               }
             },
             "quick_contacts": {
-              "name": "Kurzwahl",
+              "name": "Favoriten",
               "data": {
                 "quick_order": "Reihenfolge auf Karten und Telefonen",
                 "quick_reset": "Automatische Liste wiederherstellen"
@@ -1313,6 +1313,7 @@
         "user": {
           "title": "Paging group",
           "data": {
+            "physical_phones": "Nur physische Telefone",
             "two_way": "Zwei-Wege-Audio (Gegensprechanlage)",
             "name": "Name",
             "extension": "Extension",
@@ -1323,6 +1324,7 @@
           },
           "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",
           "data_description": {
+            "physical_phones": "Für Durchsagen ohne Rückkanal die Kontenliste leer lassen und verwaltete Tischtelefone auswählen. Jedes nutzt die erste zugewiesene Leitung. Unbestätigte Telefone, Apps und andere Clients bleiben stumm.",
             "two_way": "Bei Live-Anrufen müssen die Empfänger den Anruf annehmen. Nur der Anrufer hört die Antworten. Aufzeichnungen und Sprachausgaben bleiben einseitig.",
             "inherit_ringing_timeout": "Use each destination account and the stored PBX ringing setting. Turn off inheritance to store an explicit answer window, including 0 for unlimited.",
             "answer_timeout": "Per-recipient answer window when inheritance is disabled. Zero is unlimited; the separate maximum announcement duration still applies."
@@ -1456,8 +1458,8 @@
           "data": {
             "lines": "SIP lines",
             "keys": "Programmable keys",
-            "quick_action": "Kurzwahl auf diesem Telefon",
-            "quick_line": "Konto für Kurzwahl und Telefonbuch"
+            "quick_action": "Favoriten auf diesem Telefon",
+            "quick_line": "Konto für Favoriten und Telefonbuch"
           },
           "sections": {
             "line": {
@@ -1484,7 +1486,7 @@
           },
           "data_description": {
             "keys": "Neue Tasten erscheinen am Ende der Liste. Tasten per Drag-and-drop an die gewünschte Position ziehen.",
-            "quick_action": "Leer lassen, um die Einrichtung beizubehalten. Beim Folgen werden freie Tasten bei Änderungen der Kurzwahl aktualisiert. Einmaliges Kopieren erstellt manuelle Tasten. Prüfe die Positionen vor dem Speichern.",
+            "quick_action": "Leer lassen, um die Einrichtung beizubehalten. Beim Folgen werden freie Tasten bei Änderungen der Favoriten aktualisiert. Einmaliges Kopieren erstellt manuelle Tasten. Prüfe die Positionen vor dem Speichern.",
             "quick_line": "Wähle eine eingerichtete Leitung. Auf kompatiblen Telefonen nutzt auch das LDAP-Telefonbuch das ausgewählte Konto. Manuelle Tasten behalten ihre Leitungen."
           }
         },
@@ -1646,7 +1648,7 @@
         "phone_transcription_requires_voicemail": "Aktiviere zuerst den Anrufbeantworter.",
         "phone_transcription_unavailable": "Wähle unter Neu konfigurieren > Transkription von Sprachnachrichten einen passenden Dienst und eine Sprache oder prüfe die Mailbox-Einstellungen.",
         "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld.",
-        "phone_quick_changed": "Das Telefon oder die Kurzwahl des Kontos hat sich geändert. Prüfe die Positionen erneut.",
+        "phone_quick_changed": "Das Telefon oder die Favoriten des Kontos hat sich geändert. Prüfe die Positionen erneut.",
         "phone_quick_unavailable": "Das Konto oder das Telefonbuch ist nicht verfügbar. Prüfe die gewählte Leitung und versuche es erneut.",
         "phone_quick_reserved": "Diese Position folgt dem Konto. Wähle eine andere Position oder passe zuerst die Tasten an."
       },
@@ -2107,6 +2109,8 @@
     },
     "assist_phone_tools": {
       "options": {
+        "self_dnd": "Nicht stören für den Anrufer einstellen (nur intern)",
+        "availability": "Erreichbarkeit des Telefons prüfen (nur intern)",
         "status": "Anrufstatus prüfen",
         "transfer": "Anruf vermitteln",
         "resume": "Vermittlung abbrechen und fortsetzen",
@@ -2141,13 +2145,13 @@
         "active": "Automatische Tasten",
         "manual": "Beibehaltene manuelle Tasten",
         "empty": "Leer",
-        "overflow": "Kurzwahlziele ohne freie Taste auf diesem Telefon",
+        "overflow": "Favoriten ohne freie Taste auf diesem Telefon",
         "conflicts": "Bereits belegt oder nicht kompatibel",
-        "follow_notice": "Home Assistant verwaltet alle aufgeführten automatischen Positionen, auch die leeren. Änderungen der Kurzwahl können diese Positionen später ohne weitere Bestätigung belegen oder leeren.",
+        "follow_notice": "Home Assistant verwaltet alle aufgeführten automatischen Positionen, auch die leeren. Änderungen der Favoriten können diese Positionen später ohne weitere Bestätigung belegen oder leeren.",
         "copy_notice": "Durch das Kopieren entstehen unabhängige manuelle Tasten. Je nach Profil musst du sie später direkt am Telefon löschen.",
         "personalize_notice": "Diese Tasten können bearbeitet werden und folgen Änderungen des Kontos nicht mehr.",
         "stop_notice": "Nur die gezeigten automatischen Positionen werden geleert. Manuelle Tasten bleiben erhalten.",
-        "restore_notice": "Die Kurzwahl des Kontos ersetzt die aufgeführten angepassten Positionen samt Änderungen. Leere Positionen können später automatisch belegt werden."
+        "restore_notice": "Die Favoriten des Kontos ersetzen die aufgeführten angepassten Positionen samt Änderungen. Leere Positionen können später automatisch belegt werden."
       }
     }
   },
@@ -3463,11 +3467,27 @@
       }
     },
     "is_call_origin": {
-      "name": "Anruf stammt von",
-      "description": "Prüft den auslösenden Anruf oder das ausgewählte Telefon.",
+      "name": "Anruf kommt von",
+      "description": "Für interne Anrufe das ursprünglich authentifizierte Konto auswählen, für externe Anrufe die eingehende Leitung.",
       "fields": {
         "ingress": {
           "name": "Herkunft"
+        },
+        "original_caller_account": {
+          "name": "Ursprünglich authentifiziertes SIP-Konto",
+          "description": "Nur das beim Eingang authentifizierte SIP-Konto. Die Nummer eines Trunks kann kein lokales Konto auswählen."
+        },
+        "trunk": {
+          "name": "SIP-Leitung"
+        }
+      }
+    },
+    "is_queue_exit_reason": {
+      "name": "Grund für das Verlassen der Warteschlange stimmt überein",
+      "description": "Den Grund auswählen, aus dem die Warteschlange den Anruf an diesen Automatisierungskontakt übergeben hat.",
+      "fields": {
+        "queue_exit_reason": {
+          "name": "Grund für das Verlassen der Warteschlange"
         }
       }
     },
