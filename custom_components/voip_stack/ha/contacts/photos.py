@@ -5,14 +5,15 @@
 
 """Contact photos: one small square JPEG file per photo, apart from the contact store.
 
-A photo is re-encoded before it is kept, so what is stored and served is always a
-256x256 baseline JPEG without metadata. Its file name is its content id, which the
+A photo is stored as a 256x256 baseline JPEG without metadata. A phone may request
+a smaller PNG derived from that JPEG. Its file name is its content id, which the
 contact references: the same picture is stored once, and a changed picture gets a
 new id (and URL), so clients can cache it forever.
 """
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Callable, Collection
 import hashlib
 import io
@@ -21,6 +22,7 @@ from pathlib import Path
 import shutil
 import stat
 import tempfile
+import threading
 import time
 
 from homeassistant.core import HomeAssistant
@@ -31,6 +33,8 @@ from ...pbx.contacts.vcard import MAX_PHOTO_INPUT
 
 PHOTO_SIZE = 256
 PHOTO_QUALITY = 85
+_PHONE_PNG_SIZE = 96
+_PHONE_PNG_CACHE_SIZE = 16
 # A larger picture is refused before it is decoded.
 MAX_PHOTO_PIXELS = 40_000_000
 # An unreferenced file younger than this survives a prune: an import preview
@@ -86,6 +90,8 @@ class PhotoStore:
         self.on_write: Callable[[], None] | None = None
         self.next_cleanup: float | None = None
         self.sources = None
+        self._phone_pngs: OrderedDict[str, bytes] = OrderedDict()
+        self._phone_png_lock = threading.Lock()
 
     def _path(self, pid: str) -> Path | None:
         return self.root / f"{pid}{_SUFFIX}" if valid_photo_id(pid) else None
@@ -150,6 +156,38 @@ class PhotoStore:
         except OSError:
             return None
 
+    def _read_phone_png(self, pid: str) -> bytes | None:
+        """Decode only this store's normalized JPEG. Never persist a second copy."""
+        jpeg = self._read(pid)
+        if not jpeg or photo_id(jpeg) != pid:
+            return None
+        # Some phones request the same image twice in parallel. Serialize only
+        # these small conversions in the executor, never the SIP or HA loop.
+        with self._phone_png_lock:
+            if pid in self._phone_pngs:
+                self._phone_pngs.move_to_end(pid)
+                return self._phone_pngs[pid]
+            data = self._encode_phone_png(jpeg)
+            if data is not None:
+                self._phone_pngs[pid] = data
+                if len(self._phone_pngs) > _PHONE_PNG_CACHE_SIZE:
+                    self._phone_pngs.popitem(last=False)
+            return data
+
+    @staticmethod
+    def _encode_phone_png(jpeg: bytes) -> bytes | None:
+        try:
+            with Image.open(io.BytesIO(jpeg), formats=("JPEG",)) as image:
+                if image.size != (PHOTO_SIZE, PHOTO_SIZE):
+                    return None
+                icon = image.resize((_PHONE_PNG_SIZE, _PHONE_PNG_SIZE), Image.Resampling.LANCZOS)
+                out = io.BytesIO()
+                # Pillow writes non-interlaced, 8-bit RGBA for this mode.
+                icon.convert("RGBA").save(out, format="PNG")
+                return out.getvalue()
+        except (OSError, ValueError, Image.DecompressionBombError):
+            return None
+
     def _prune(self, referenced: frozenset[str], min_age: float) -> tuple[int, float | None]:
         try:
             entries = list(os.scandir(self.root))
@@ -200,6 +238,10 @@ class PhotoStore:
 
     async def async_read(self, pid: str) -> bytes | None:
         return await self._hass.async_add_executor_job(self._read, pid)
+
+    async def async_read_phone_png(self, pid: str) -> bytes | None:
+        """Keep both file access and image processing off the event loop."""
+        return await self._hass.async_add_executor_job(self._read_phone_png, pid)
 
     async def async_prune(self, referenced: Collection[str], *, min_age: float = PRUNE_MIN_AGE) -> int:
         """Delete photo files no contact references; the number removed."""

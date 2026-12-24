@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from .voip_phase1_support import sip, sip_auth
+from .voip_phase1_support import sip, sip_auth, sip_client
 from custom_components.voip_stack.core.sdp_parser import parse_media_sections, section_rtpmap
 from custom_components.voip_stack.core.sip_invite_size import (
     DigestBudget,
@@ -45,7 +45,8 @@ MULTIMEDIA_SDP = (
 ).encode()
 
 
-def _request(body=MINIMAL_SDP, *, authorization=(), cseq=1, icon="", transport="UDP", answer="", alert=""):
+def _request(body=MINIMAL_SDP, *, authorization=(), cseq=1, icon="", transport="UDP", answer="", alert="",
+             caller_image_header=False):
     return InviteExchange.compose_request(
         request_uri="sip:003901234567@provider.example.org;user=phone",
         route_set=("<sip:proxy.example.org:5060;lr>",),
@@ -57,7 +58,7 @@ def _request(body=MINIMAL_SDP, *, authorization=(), cseq=1, icon="", transport="
         ),
         contact_uri="sip:line@192.0.2.10:5060;transport=udp;ob",
         body=body, transport=transport, via_sent_by=("192.0.2.10", 5060),
-        caller_icon=icon, answer_mode=answer, alert_info=alert,
+        caller_icon=icon, caller_image_header=caller_image_header, answer_mode=answer, alert_info=alert,
         local_name='Reception "North"', target_display_name="External number",
         authorization_headers=authorization,
     )
@@ -304,6 +305,21 @@ def test_retry_projection_preserves_udp_if_equivalent_compaction_fits(mtu, thres
     assert choose_invite_transport(raw, policy=InviteSizePolicy(), transport="UDP", reserved_bytes=1300) == "UDP"
 
 
+@pytest.mark.parametrize("options,field", [({}, "Call-Info"), ({"caller_image_header": True}, "Caller-Image")])
+def test_invite_client_selects_one_caller_image_header(options, field):
+    url = "https://ha.example.org/api/voip_stack/contact_photo/one/photo.jpg"
+    client = sip_client.SipCallClient(local_ip="192.0.2.10", local_name="Reception",
+        local_sip_port=5060, local_rtp_port=40000, caller_icon=url, **options)
+    client._pending_request_uri = client._pending_remote_uri = "sip:desk@192.0.2.11"
+    client._pending_contact_uri = client._pending_local_uri = "sip:reception@192.0.2.10"
+    client._pending_invite_body = MINIMAL_SDP
+    raw = client._build_pending_invite()
+    expected = url if field == "Caller-Image" else f"<{url}>;purpose=icon"
+    assert sip.parse_message(raw).header(field) == expected
+    assert raw.count(url.encode()) == 1
+    assert raw.endswith(MINIMAL_SDP)
+
+
 def test_registered_icon_preserves_automatic_answer_and_complete_media_offer():
     url = "https://ha.example.org/api/voip_stack/contact_photo/one/photo.jpg"
     plain = _request(answer="Auto")
@@ -344,3 +360,19 @@ def test_local_alert_is_optional_and_never_changes_auto_answer_or_udp_budget():
     for key in ("alert-autoanswer", "https://example.test/tone", "bad\r\nX-Header: extra"):
         with pytest.raises(ValueError, match="invalid_alert_info"):
             _request(alert=key)
+
+
+def test_caller_image_keeps_autoanswer_and_rejects_unsafe_or_oversized_hints():
+    url = "https://ha.example.org/photo.jpg"
+    image = f"Caller-Image: {url}\r\n".encode()
+    decorated = _request(answer="Auto", icon=url, caller_image_header=True)
+    assert image in decorated and decorated.replace(image, b"") == _request(answer="Auto")
+    assert b";answer-after=0" in decorated and b";purpose=icon" not in decorated
+    for invalid in ("", "file:///image", url + "\r\nX-Fake: extra", url + " ", url + ">", url + "è", url + "a" * 512):
+        assert _request(icon=invalid, caller_image_header=True) == _request()
+    full = MULTIMEDIA_SDP + b"a=x-description:" + b"A" * 250 + b"\r\n"
+    assert _request(body=full, icon=url, caller_image_header=True) == _request(body=full)
+    assert image in _request(body=full, icon=url, transport="TCP", caller_image_header=True)
+    auth = (("Authorization", "Digest " + "x" * 200),)
+    signed = _request(body=MULTIMEDIA_SDP, icon=url, caller_image_header=True, authorization=auth)
+    assert signed.endswith(MULTIMEDIA_SDP) and image not in signed

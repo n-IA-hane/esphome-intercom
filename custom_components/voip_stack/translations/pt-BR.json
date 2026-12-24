@@ -1695,7 +1695,7 @@
       "step": {
         "user": {
           "title": "Assistente telefônico",
-          "description": "Escolha a voz, o idioma e as instruções de cada ramal por meio de um pipeline do Home Assistant. Teste primeiro de um telefone interno.",
+          "description": "Atribua um ramal ao assistente e ligue de um telefone interno para testar. [Configurar uma recepção para chamadas externas](https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist)",
           "data": {
             "name": "Nome",
             "extension": "Ramal",
@@ -1708,11 +1708,11 @@
             "max_calls": "Chamadas simultâneas para este ramal"
           },
           "data_description": {
-            "extension": "Extensão numérica de 1 a 255 dígitos, exclusiva entre contas, contatos e grupos.",
-            "pipeline": "Pipeline do Assist usada para reconhecimento de fala, conversação e conversão de texto em fala nas chamadas telefônicas.",
-            "mode": "O assistente interno mantém as permissões do agente no Home Assistant. A recepção requer um pipeline específico sem intenções locais e apenas com a API VoIP Stack telephone only.",
-            "allow_external": "Somente uma recepção verificada pode atender chamadas de um tronco. O roteamento de entrada permanece inalterado.",
-            "advanced_call_context": "Quando desativado, o Assist começa a ouvir sem uma mensagem de texto inicial. Quando ativado, envia uma vez o nome e identificador do chamador, correspondência na agenda, origem e extensão chamada. Esses metadados não são confiáveis; uma correspondência na agenda não é autenticação.",
+            "extension": "Escolha um número livre, como 404. Disque esse número para falar com o assistente.",
+            "pipeline": "Escolha o assistente de voz do Home Assistant que vai atender. Para a recepção, crie outro assistente e desative o processamento local de comandos.",
+            "mode": "O assistente interno pode controlar os dispositivos que você autorizar. A recepção pode atender e transferir chamadas apenas para destinos permitidos. Ela não pode controlar dispositivos.",
+            "allow_external": "Permita que a recepção atenda chamadas externas. Nas configurações de chamadas recebidas, escolha quais serão encaminhadas para este ramal.",
+            "advanced_call_context": "Envie nome, número, contato encontrado, origem e ramal discado no início da chamada. Esses dados não comprovam a identidade. Desative para deixar quem ligou falar primeiro.",
             "destinations": "Escolha contas locais, grupos de toque ou filas. Autorize também os desvios e os destinos alternativos. Menus e números externos ficam excluídos."
           }
         }
@@ -1720,7 +1720,7 @@
       "error": {
         "invalid_assist_phone": "Verifique o nome, o número do ramal e a disponibilidade do pipeline do Assist.",
         "assist_external_requires_receptionist": "Para atender chamadas externas, use o modo de recepção apenas com funções telefônicas.",
-        "assist_receptionist_pipeline": "Escolha um pipeline dedicado do OpenAI ou Ollama com reconhecimento e síntese de voz. Use apenas VoIP Stack telephone only. Desative intenções locais, busca na web, interpretador de código e modelos dinâmicos.",
+        "assist_receptionist_pipeline": "Escolha um assistente dedicado com reconhecimento de fala e voz. No OpenAI ou Ollama, selecione apenas «VoIP Stack telephone only» nas APIs do Home Assistant. Desative o processamento local de comandos, a pesquisa na web e a execução de código. Use instruções em texto simples.",
         "invalid_assist_limit": "Insira um número inteiro de 1 a 16.",
         "assist_phone_conflict": "O nome ou ramal já pertence a outro destino.",
         "assist_transfer_targets": "Escolha pelo menos um destino existente antes de permitir transferências."

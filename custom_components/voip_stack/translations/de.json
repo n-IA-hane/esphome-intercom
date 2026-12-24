@@ -1695,7 +1695,7 @@
       "step": {
         "user": {
           "title": "Telefonassistent",
-          "description": "Wähle für jede Nebenstelle über eine Home Assistant-Pipeline eine eigene Stimme, Sprache und Anweisungen. Teste zuerst mit einem internen Telefon.",
+          "description": "Weisen Sie dem Assistenten eine Nebenstelle zu und rufen Sie ihn zum Test von einem internen Telefon aus an. [Empfang für externe Anrufe einrichten](https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist)",
           "data": {
             "name": "Name",
             "extension": "Nebenstelle",
@@ -1708,11 +1708,11 @@
             "max_calls": "Gleichzeitige Anrufe an diese Nebenstelle"
           },
           "data_description": {
-            "extension": "Numerische Nebenstelle mit 1 bis 255 Ziffern, eindeutig für Konten, Kontakte und Gruppen.",
-            "pipeline": "Assist-Pipeline für Spracherkennung, Konversation und Text-to-Speech bei Telefonanrufen.",
-            "mode": "Ein interner Assistent behält die Rechte seines Agenten in Home Assistant. Für den Empfang ist eine feste Pipeline ohne lokale Intents und nur mit der API VoIP Stack telephone only erforderlich.",
-            "allow_external": "Nur ein überprüfter Empfang kann Anrufe von einem Trunk annehmen. Die eingehende Anrufzuordnung bleibt unverändert.",
-            "advanced_call_context": "Wenn deaktiviert, beginnt Assist direkt zuzuhören, ohne eine einleitende Textnachricht. Wenn aktiviert, werden Anrufername und ID, Telefonbuchzuordnung, Herkunft und angerufene Nebenstelle einmal zu Beginn übermittelt. Diese Anrufdaten sind nicht vertrauenswürdig; eine Telefonbuchzuordnung ist keine Authentifizierung.",
+            "extension": "Wählen Sie eine freie Nummer, zum Beispiel 404. Rufen Sie sie an, um mit diesem Assistenten zu sprechen.",
+            "pipeline": "Wählen Sie den Sprachassistenten von Home Assistant aus, der antworten soll. Erstellen Sie für den Empfang einen eigenen Assistenten und deaktivieren Sie die lokale Befehlsverarbeitung.",
+            "mode": "Der interne Assistent kann freigegebene Geräte steuern. Der Empfang kann Anrufe bearbeiten und nur an erlaubte Ziele weiterleiten. Er kann keine Geräte steuern.",
+            "allow_external": "Erlauben Sie dem Empfang, externe Anrufe anzunehmen. Legen Sie bei den eingehenden Anrufen fest, welche diese Nebenstelle erreichen.",
+            "advanced_call_context": "Zu Beginn werden Name, Nummer, Telefonbucheintrag, Herkunft und gewählte Nebenstelle gesendet. Diese Angaben belegen keine Identität. Lassen Sie die Option aus, damit der Anrufer zuerst spricht.",
             "destinations": "Wähle lokale Konten, Rufgruppen oder Warteschlangen. Auch Weiterleitungen und Ausweichziele müssen erlaubt sein. Menüs und externe Nummern sind ausgeschlossen."
           }
         }
@@ -1720,7 +1720,7 @@
       "error": {
         "invalid_assist_phone": "Prüfe den Namen, die numerische Nebenstelle und die Verfügbarkeit der Assist-Pipeline.",
         "assist_external_requires_receptionist": "Wähle für externe Anrufe den Empfang mit reinen Telefonfunktionen.",
-        "assist_receptionist_pipeline": "Wähle eine eigene OpenAI- oder Ollama-Pipeline mit Spracherkennung und Sprachausgabe. Verwende nur VoIP Stack telephone only. Deaktiviere lokale Intents, Websuche, Code-Interpreter und dynamische Vorlagen.",
+        "assist_receptionist_pipeline": "Wählen Sie einen eigenen Assistenten mit Spracherkennung und Sprachausgabe. Wählen Sie in OpenAI oder Ollama als Home Assistant-API nur „VoIP Stack telephone only«. Deaktivieren Sie lokale Befehle, Websuche und Codeausführung. Schreiben Sie die Anweisungen als Klartext.",
         "invalid_assist_limit": "Gib eine ganze Zahl von 1 bis 16 ein.",
         "assist_phone_conflict": "Name oder Nebenstelle ist bereits einem anderen Ziel zugeordnet.",
         "assist_transfer_targets": "Wähle mindestens ein vorhandenes Ziel, bevor du Vermittlungen erlaubst."

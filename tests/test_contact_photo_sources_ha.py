@@ -257,8 +257,11 @@ async def test_sip_person_icon_requires_the_exact_linked_account_without_ldap(ha
     await hass.async_block_till_done()
     url = "http://pbx.example:8123" + photo_url(local, image_id("blue"))
     assert photo_http.person_photo_url(hass, identity) == url
+    assert photo_http.person_photo_url(hass, identity, png=True) == photo_http.phone_photo_url(
+        hass, local.runtime, image_id("blue"), png=True)
     for wrong in ("", "Alex", "292", "person.alex", phone_endpoint_id(other)):
         assert not photo_http.person_photo_url(hass, wrong)
+        assert not photo_http.person_photo_url(hass, wrong, png=True)
     local.store.update_settings(photo_folder="photos")
     assert photo_http.person_photo_url(hass, identity) == url
     await local.sources.wait()
@@ -399,3 +402,52 @@ async def test_cleanup_rechecks_young_orphans_without_another_edit(hass, local, 
         assert not path.exists() and not timers
     finally:
         close()
+
+
+async def test_caller_photo_follows_the_admitted_number_and_current_viewer(hass, local):
+    from types import SimpleNamespace
+    from custom_components.voip_stack.ha.composition.routing.incoming_offer import incoming_presentation
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteDecision
+    from .test_contact_book_directory_ha import MOM
+
+    first, second = sip_account_subentries(local.entry)[:2]
+    selected = phone_endpoint_id(first)
+    other = phone_endpoint_id(second)
+    contact = replace(manual("outside", "Customer", MOM), photo=image_id("red"), directory_only=True,
+                      visible_to=(first.subentry_id,), share_override="share")
+    local.store.upsert_manual([contact])
+    target = RouteDecision(RouteAction.FORWARD, target=selected)
+    def offer(number, name):
+        invite = SimpleNamespace(routing_caller=number, caller=name, received_via_trunk=True)
+        return incoming_presentation(hass, invite, "", target, None).caller_photo_ref
+
+    ref = offer(MOM, "Customer")
+    assert ref == ("manual", contact.id)
+    assert photo_http.offered_photo(hass, selected, ref) == contact.photo
+    assert not photo_http.offered_photo(hass, other, ref)
+    assert not photo_http.offered_photo(hass, "unknown", ref)
+    assert not offer("anonymous", "Anonymous")
+    assert not offer(MOM, "Wrong person")
+    local.store.upsert_manual([replace(contact, visible_to=(), share_override="hide")])
+    assert not photo_http.offered_photo(hass, selected, ref)
+    local.store.upsert_manual([replace(contact, visible_to=(), share_override="share"),
+                               replace(contact, id="duplicate", name="Another person")])
+    assert not offer(MOM, "Customer")
+
+
+async def test_linked_account_photo_without_a_second_number_obeys_extension_visibility(hass, local):
+    from types import SimpleNamespace
+    from custom_components.voip_stack.ha.composition.routing.incoming_offer import incoming_presentation
+    from custom_components.voip_stack.pbx.contacts.model import AccountLink
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteDecision
+    first, second = sip_account_subentries(local.entry)[:2]
+    source, viewer = phone_endpoint_id(first), phone_endpoint_id(second)
+    contact = replace(manual("linked", "Alex"), photo=image_id("red"),
+                      account_links=(AccountLink(local.entry.entry_id, first.subentry_id),))
+    local.store.upsert_manual([contact])
+    invite = SimpleNamespace(routing_caller=source, caller="Alex", received_via_trunk=False)
+    target = RouteDecision(RouteAction.FORWARD, target=viewer)
+    ref = incoming_presentation(hass, invite, source, target, None).caller_photo_ref
+    assert photo_http.offered_photo(hass, viewer, ref) == contact.photo
+    local.store.set_destination_visibility(first.subentry_id, "hidden")
+    assert not photo_http.offered_photo(hass, viewer, ref)

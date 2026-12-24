@@ -36,6 +36,7 @@ def incoming_presentation(hass, invite, source_endpoint_id, decision, queue_offe
         name = f"{name} - {label}" if group.get("caller_label_position") == "after" else f"{label} - {name}"
 
     contact = None
+    phone = None
     trunk = {}
     # A retained media source can carry caller details without SIP ingress.
     # Only an explicitly admitted trunk supplies a provider identity.
@@ -61,8 +62,15 @@ def incoming_presentation(hass, invite, source_endpoint_id, decision, queue_offe
             if phone is not None:
                 contact = runtime.contacts.contact_for_account(entry.entry_id, phone.subentry_id)
 
+    # Carry only the matched directory key. Each ringing account has its own visibility.
+    photo_ref = None
+    if contact and contact.enabled and contact.photo:
+        if phone and not contact.has_directory_target():
+            photo_ref = ("sip_account", phone.subentry_id)
+        else:
+            photo_ref = (contact.source_id, contact.id)
     for identity in (contact.ringtone_id if contact and contact.enabled else "",
                      group.get("ringtone_id"), trunk.get("ringtone_id")):
         if profile := ringtone_profile(entry, identity):
-            return IncomingPresentation(name, number, profile["media"], profile["alert_info"])
-    return IncomingPresentation(name, number)
+            return IncomingPresentation(name, number, profile["media"], profile["alert_info"], photo_ref)
+    return IncomingPresentation(name, number, caller_photo_ref=photo_ref)

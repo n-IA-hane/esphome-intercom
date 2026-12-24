@@ -30,6 +30,8 @@ from ...pbx.contacts.model import valid_photo_id
 _LOGGER = logging.getLogger(__name__)
 
 PHOTO_URL_PREFIX = "/api/voip_stack/contact_photo"
+# Preserve the full capability and content ID within a 127-byte IPv4 phone URL.
+_PHONE_PNG_PREFIX = "/api/vsip"
 # Prune unreferenced photo files this long after the last contact change.
 CLEANUP_DELAY = 60.0
 _HEADERS = {"X-Content-Type-Options": "nosniff"}
@@ -40,7 +42,7 @@ def photo_path(token: str, pid: str) -> str:
     return f"{PHOTO_URL_PREFIX}/{token}/{pid}.jpg"
 
 
-def phone_photo_url(hass: HomeAssistant, runtime: Any, pid: str) -> str:
+def phone_photo_url(hass: HomeAssistant, runtime: Any, pid: str, *, png: bool = False) -> str:
     """The absolute URL a phone fetches a photo from, or ``""`` when it cannot be built.
 
     The host is the one phones already reach Home Assistant at for SIP; the port
@@ -48,18 +50,46 @@ def phone_photo_url(hass: HomeAssistant, runtime: Any, pid: str) -> str:
     """
     api = hass.config.api
     store = getattr(runtime, "contacts", None)
-    if not pid or api is None or store is None:
+    if not valid_photo_id(pid) or api is None or store is None:
         return ""
     host = (getattr(runtime, "transport_config", None) or {}).get("advertise_host") or getattr(
         getattr(runtime, "directory", None), "advertise_host", "")
     if not host:
         return ""
+    token = store.photo_token(pid)
+    path = f"{_PHONE_PNG_PREFIX}/{token}/{pid}.png" if png else photo_path(token, pid)
     url = URL.build(scheme="https" if api.use_ssl else "http", host=str(host), port=int(api.port),
-                    path=photo_path(store.photo_token(pid), pid), encoded=False)
+                    path=path, encoded=False)
     return str(url)
 
 
-def person_photo_url(hass: HomeAssistant, endpoint_id: str) -> str:
+def offered_photo(hass, viewer_endpoint: str, reference: tuple[str, str]) -> str:
+    """Resolve the existing caller match against the answering account's current directory."""
+    from ..configuration.destination_visibility import viewer_id
+    from ..configuration.entry import config_entry
+    from .runtime import current_book
+
+    entry = config_entry(hass)
+    viewer = viewer_id(entry, viewer_endpoint)
+    if not viewer:
+        return ""
+    source, identity = reference
+    if source == "sip_account":
+        store = entry.runtime_data.contacts
+        contact = store.contact_for_account(entry.entry_id, identity)
+        viewers = store.destination_viewers(identity)
+        if (contact and contact.enabled and not contact.has_directory_target()
+                and store.destination_visibility(identity) != "hidden" and (not viewers or viewer in viewers)):
+            return contact.photo
+        return ""
+    book = current_book(entry)
+    if book is None:
+        return ""
+    keys = (reference, ("imported", identity)) if source == "manual" else (reference,)
+    return next((row.photo for _, row in book.listed_contacts(viewer, keys)), "")
+
+
+def person_photo_url(hass: HomeAssistant, endpoint_id: str, *, png: bool = False) -> str:
     """Return a ready SIP caller icon without file I/O or a directory lookup."""
     if not isinstance(endpoint_id, str) or not endpoint_id:
         return ""
@@ -73,7 +103,7 @@ def person_photo_url(hass: HomeAssistant, endpoint_id: str) -> str:
     if sources is None or not (pid := sources.sip_person_photo(endpoint_id)):
         return ""
     try:
-        return phone_photo_url(hass, runtime, pid)
+        return phone_photo_url(hass, runtime, pid, png=png)
     except (TypeError, ValueError):
         return ""
 
@@ -95,23 +125,26 @@ def _runtime_for_token(hass: HomeAssistant, token: str, pid: str) -> Any | None:
 
 class ContactPhotoView(HomeAssistantView):
     url = PHOTO_URL_PREFIX + "/{token}/{name}"
+    extra_urls = [_PHONE_PNG_PREFIX + "/{token}/{icon}"]
     name = "api:voip_stack:contact_photo"
     requires_auth = False
 
-    async def get(self, request, token: str, name: str) -> web.Response:
+    async def get(self, request, token: str, name: str = "", icon: str = "") -> web.Response:
         hass = request.app[KEY_HASS]
-        pid = name.removesuffix(".jpg") if name.endswith(".jpg") else ""
+        filename, suffix = (icon, ".png") if icon else (name, ".jpg")
+        pid = filename.removesuffix(suffix) if filename.endswith(suffix) else ""
         if not valid_photo_id(pid):
             return _not_found()
         runtime = _runtime_for_token(hass, token, pid)
         # Only a photo a contact of this entry uses: never a leftover or another entry's file.
         if runtime is None or pid not in runtime.contacts.photo_ids():
             return _not_found()
-        data = await runtime.contact_photos.async_read(pid)
+        photos = runtime.contact_photos
+        data = await (photos.async_read_phone_png(pid) if icon else photos.async_read(pid))
         if (data is None or _runtime_for_token(hass, token, pid) is not runtime
                 or pid not in runtime.contacts.photo_ids()):
             return _not_found()
-        return web.Response(body=data, content_type="image/jpeg", headers={
+        return web.Response(body=data, content_type="image/png" if icon else "image/jpeg", headers={
             **_HEADERS, "Cache-Control": "private, max-age=31536000, immutable"})
 
 

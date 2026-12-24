@@ -336,3 +336,65 @@ async def test_filtered_account_skips_its_own_contact_but_finds_an_unrelated_nam
     other = remote(ws.source_id, "other-reception", "RECEPTION", "+9613888888")
     ws.store.replace_partition(ws.source_id, [other])
     assert (await visible_account())["duplicate_of"] == other.id
+
+
+@pytest.mark.parametrize("selection", ["person.alex", "person.jamie", None])
+async def test_contact_person_is_an_editable_suggestion_only_for_the_new_account(ws, selection):
+    from homeassistant.helpers import entity_registry as er
+    from .support.ha_frontend import prepare_frontend_dependency
+
+    ws.hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(ws.hass)
+    registry = er.async_get(ws.hass)
+    alex = registry.async_get_or_create("person", "person", "alex-id", suggested_object_id="alex")
+    registry.async_get_or_create("person", "person", "jamie-id", suggested_object_id="jamie")
+    existing = account(ws, "desk", "401")
+    row = ws.entry.subentries[existing["subentry_id"]]
+    ws.hass.config_entries.async_update_subentry(ws.entry, row, data={**row.data, "person": "person.jamie"})
+    before = dict(row.data)
+    opened = ok(await ws.call("save", contact={"name": "Alex", "person": alex.entity_id,
+        "account_links": [existing]}, selected_person_id=alex.unique_id, create_account={"extension": "485"}))
+    manager = ws.hass.config_entries.subentries
+    form = await manager.async_configure(opened["flow_id"])
+    marker = next(key for key in form["data_schema"].schema if key.schema == "person")
+    assert marker.description["suggested_value"] == "person.alex"
+    fields = {"name": "Alex", "extension": "485", "username": "485", "password": SECRET}
+    if selection:
+        fields["person"] = selection
+    result = await manager.async_configure(opened["flow_id"], fields)
+    assert result["type"] == "create_entry"
+    created = next(record for record in ws.entry.subentries.values() if record.unique_id == "phone:485")
+    assert created.data.get("person") == selection
+    assert row.data == before
+    assert ws.store.person_for(opened["contact_id"]) == "person.alex"
+    assert ws.store.contact_for_account(ws.entry.entry_id, created.subentry_id).id == opened["contact_id"]
+
+
+@pytest.mark.parametrize("registry_person", [True, False])
+async def test_contact_person_cannot_be_replaced_during_account_creation(ws, registry_person):
+    from homeassistant.helpers import entity_registry as er
+    from .support.ha_frontend import prepare_frontend_dependency
+
+    ws.hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(ws.hass)
+    registry = er.async_get(ws.hass)
+    if registry_person:
+        registry.async_get_or_create("person", "person", "alex-id", suggested_object_id="alex")
+    ws.hass.states.async_set("person.alex", "home", {"id": "alex-id"})
+    before = set(ws.entry.subentries)
+    opened = ok(await ws.call("save", contact={"name": "Alex", "person": "person.alex"},
+        selected_person_id="alex-id", create_account={"extension": "485"}))
+    manager = ws.hass.config_entries.subentries
+    await manager.async_configure(opened["flow_id"])
+    ws.hass.states.async_remove("person.alex")
+    if registry_person:
+        registry.async_remove("person.alex")
+        registry.async_get_or_create("person", "person", "other-id", suggested_object_id="alex")
+    ws.hass.states.async_set("person.alex", "home", {"id": "other-id"})
+    # Clearing the suggested account person cannot authorize a different
+    # identity for the contact's independently selected photo source.
+    result = await manager.async_configure(opened["flow_id"], {
+        "name": "Alex", "extension": "485", "username": "485", "password": SECRET})
+    assert result["type"] == "abort" and result["reason"] == "account_changed"
+    assert set(ws.entry.subentries) == before
+    assert not ws.store.contacts("manual")

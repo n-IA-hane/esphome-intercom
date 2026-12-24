@@ -1695,7 +1695,7 @@
       "step": {
         "user": {
           "title": "Assistant téléphonique",
-          "description": "Choisissez la voix, la langue et les instructions de chaque poste via un pipeline Home Assistant. Testez d'abord depuis un poste interne.",
+          "description": "Attribuez un numéro de poste à votre assistant et appelez-le depuis un poste interne pour le tester. [Configurer un accueil pour les appels externes](https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist)",
           "data": {
             "name": "Nom",
             "extension": "Poste",
@@ -1708,11 +1708,11 @@
             "max_calls": "Appels simultanés vers ce poste"
           },
           "data_description": {
-            "extension": "Extension numérique de 1 à 255 chiffres, unique parmi les comptes, les contacts et les groupes.",
-            "pipeline": "Pipeline Assist utilisé pour la reconnaissance vocale, la conversation et la synthèse vocale lors des appels téléphoniques.",
-            "mode": "L'assistant interne conserve les droits de son agent dans Home Assistant. L'accueil exige un pipeline spécifique sans intentions locales et avec la seule API VoIP Stack telephone only.",
-            "allow_external": "Seul un accueil vérifié peut répondre aux appels d'un trunk. Le routage entrant reste inchangé.",
-            "advanced_call_context": "Si cette option est désactivée, Assist écoute l'appelant sans recevoir de message initial. Si elle est activée, VoIP Stack envoie une seule fois, à la connexion, le nom et l'identifiant de l'appelant, la correspondance dans l'annuaire, la source et l'extension appelée. Ces informations ne sont pas fiables. Une correspondance dans l'annuaire ne constitue pas une authentification.",
+            "extension": "Choisissez un numéro libre, par exemple le 404. Composez-le pour parler à cet assistant.",
+            "pipeline": "Choisissez l'assistant vocal Home Assistant qui répondra. Pour l'accueil, créez un assistant distinct et désactivez le traitement local des commandes.",
+            "mode": "L'assistant interne peut contrôler les appareils que vous lui autorisez. L'accueil peut gérer les appels et les transférer vers les seules destinations autorisées. Il ne peut pas contrôler vos appareils.",
+            "allow_external": "Autorisez l'accueil à répondre aux appels externes. Dans les réglages des appels entrants, choisissez les appels à envoyer à ce poste.",
+            "advanced_call_context": "Transmettez le nom, le numéro, la fiche trouvée, la provenance et le poste appelé en début d'appel. Ces données ne prouvent pas l'identité. Désactivez cette option pour laisser l'appelant parler en premier.",
             "destinations": "Choisissez des comptes locaux, des groupes de sonnerie ou des files d'attente. Les renvois et les destinations de secours doivent aussi être autorisés. Les menus et les numéros externes sont exclus."
           }
         }
@@ -1720,7 +1720,7 @@
       "error": {
         "invalid_assist_phone": "Vérifiez le nom, le numéro de poste et la disponibilité du pipeline Assist.",
         "assist_external_requires_receptionist": "Utilisez le mode accueil téléphonique pour répondre aux appels externes.",
-        "assist_receptionist_pipeline": "Choisissez un pipeline OpenAI ou Ollama dédié avec reconnaissance et synthèse vocales. Utilisez uniquement VoIP Stack telephone only. Désactivez les intentions locales, la recherche web, l'interpréteur de code et les modèles dynamiques.",
+        "assist_receptionist_pipeline": "Choisissez un assistant dédié avec reconnaissance et synthèse vocales. Dans OpenAI ou Ollama, sélectionnez uniquement « VoIP Stack telephone only » parmi les API Home Assistant. Désactivez le traitement local, la recherche web et l'exécution de code. Utilisez des instructions en texte brut.",
         "invalid_assist_limit": "Saisissez un entier de 1 à 16.",
         "assist_phone_conflict": "Le nom ou le poste appartient déjà à une autre destination.",
         "assist_transfer_targets": "Choisissez au moins une destination existante avant d'autoriser les transferts."

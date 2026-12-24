@@ -132,14 +132,17 @@ async def test_refer_screen_receives_only_the_retained_callers_picture(
 
 
 @pytest.mark.parametrize("screen_index", [0, 1])
+@pytest.mark.parametrize("managed", [False, True])
 async def test_shared_extension_sends_picture_only_to_the_opted_in_contact(
-    queue_lab, monkeypatch, screen_index
+    queue_lab, monkeypatch, screen_index, managed
 ):
-    """The traditional handset must answer even when a display shares its extension."""
+    """The two registrations share an account, never the image capability."""
     lab = queue_lab
     await prepare_paging(lab)
     picture = "http://pbx.example:8123/api/voip_stack/contact_photo/" + "B" * 43 + "/" + "9" * 40 + ".jpg"
-    monkeypatch.setattr(photo_http, "person_photo_url", lambda hass, source: picture)
+    from types import SimpleNamespace
+    png_url = "http://pbx.example:8123/api/vsip/" + "B" * 43 + "/" + "9" * 40 + ".png"
+    monkeypatch.setattr(photo_http, "person_photo_url", lambda hass, source, *, png=False: png_url if png else picture)
     for index, phone in enumerate(lab.phones):
         phone.auto_answer = False
         product = "ESPHome-VoIP-Stack Call-Info-Icon/1" if index == screen_index else "DeskPhone/1"
@@ -147,6 +150,9 @@ async def test_shared_extension_sends_picture_only_to_the_opted_in_contact(
     screen, desk = lab.phones[screen_index], lab.phones[1 - screen_index]
     row = next(item for item in sip_registrar(lab.hass).registered_roster_entries() if item.id == "bedroom0")
     assert len(row.sip_contacts.contacts()) == 2
+    if managed:
+        selected = next(c.lease for c in row.sip_contacts.contacts() if c.media.user_agent == "DeskPhone/1")
+        monkeypatch.setattr(lab.runtime, "physical_phones", SimpleNamespace(caller_image_png=lambda lease: lease == selected))
     lab.roster[next(i for i, current in enumerate(lab.roster) if current.id == row.id)] = row
     lab.runtime.directory.replace(lab.roster)
     caller, _ = await lab.caller()
@@ -158,6 +164,8 @@ async def test_shared_extension_sends_picture_only_to_the_opted_in_contact(
             await asyncio.wait_for(phone.invited.wait(), 2)
         assert screen.invites[0].header("Call-Info") == f"<{picture}>;purpose=icon"
         assert not desk.invites[0].header("Call-Info")
+        assert not screen.invites[0].header("Caller-Image")
+        assert desk.invites[0].header("Caller-Image") == (png_url if managed else "")
         assert b"L16/16000" in desk.invites[0].body
         desk.answer()
         assert await caller.wait_for_final(timeout=3) == "in_call"

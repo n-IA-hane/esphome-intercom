@@ -379,13 +379,18 @@ def test_direct_panel_load_can_finish_native_creation_without_lovelace():
             window.pending = req.contact;
             return {flow_id:'cold', contact_id:'profile'};
           };
-          panel.hass.localize = key => ({name:'Nome account',username:'Utente SIP',password:'Password SIP',
-              phone_alias_conflict:'Questo alias è già in uso.',
-              extension:'Interno'})[key.split('.').at(-1)];
+          panel.hass.loadBackendTranslation = async () => {
+            await Promise.resolve();
+            panel.hass = {...panel.hass,localize:key => ({
+              name:'Nome account',username:'Utente SIP',password:'Password SIP',
+              phone_alias_conflict:'Questo alias è già in uso.',extension:'Interno'
+            })[key.split('.').at(-1)]};
+          };
           const step={flow_id:'cold',type:'form',step_id:'sip_account',
               data_schema:[
                 {name:'name',selector:{text:{}},default:'Studio'},
                 {name:'extension',selector:{text:{}},default:'207'},
+                {name:'person',selector:{entity:{domain:'person'}},description:{suggested_value:'person.office'}},
                 {name:'username',selector:{text:{}},default:'207'},
                 {name:'password',selector:{text:{type:'password'}},default:crypto.randomUUID()},
               ]};
@@ -393,7 +398,7 @@ def test_direct_panel_load_can_finish_native_creation_without_lovelace():
             if(method==='GET')return step;
             if(method==='POST'){
               if(data.username==='taken')return {...step,errors:{base:'phone_alias_conflict'}};
-              submitted = data.username==='studio' && Boolean(data.password);
+              submitted = data.username==='studio' && Boolean(data.password) && data.person==='person.office';
               person = {...pending,id:'profile',account_links:[{entry_id:'pbx',subentry_id:'desk'}]};
               return {type:'create_entry'};
             }
@@ -1602,4 +1607,66 @@ def test_import_leaves_photos_out_when_the_file_stays_too_large():
         expect(page.get_by_text("Photos are left out")).to_be_visible()
         content = calls(page, "import_preview")[-1]["content"]
         assert "PHOTO" not in content and content.count("BEGIN:VCARD") == 80
+        browser.close()
+
+
+@pytest.mark.parametrize("language", ["en", "it", "fr", "de", "cs", "pt-BR", "ar"])
+def test_account_form_first_open_uses_loaded_native_translations(language):
+    """HA replaces hass while the cold subentry and selector catalogs load."""
+    import json
+    from playwright.sync_api import sync_playwright
+
+    translations = json.loads((ASSETS.parent / "translations" / f"{language}.json").read_text())
+    phone = translations["config_subentries"]["phone"]
+    step = phone["step"]["sip_account"]
+    section = step["sections"]["settings"]
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        linked_panel(page, language=language)
+        page.evaluate("""catalog => {
+          customElements.define('ha-form', class extends HTMLElement {});
+          const initial = panel.hass;
+          const localize = (key, values={}) => {
+            const text = key.split('.').reduce((result, part) => result?.[part], {component:{voip_stack:catalog}});
+            return text?.replace(/[{](\\w+)[}]/g, (_, tag) => values[tag]) || '';
+          };
+          initial.localize = () => '';
+          initial.loadBackendTranslation = async (category, domain) => {
+            if (domain !== 'voip_stack' || !['selector','config_subentries'].includes(category)) throw Error();
+            await Promise.resolve();
+            panel.hass = {...initial, localize};
+            return keyAndValues(category);
+          };
+          function keyAndValues(category) {
+            return (key, values) => key.startsWith('component.voip_stack.' + category + '.') ? localize(key, values) : '';
+          }
+          initial.callApi = async method => {
+            if(method==='DELETE')return {};
+            return {type:'form', flow_id:'office-test', step_id:'sip_account',handler:['pbx','phone'],
+              description_placeholders:{voicemail_delivery:'SalesMail',voicemail_contacts_url:'/voip-stack-contacts'},
+              data_schema:[{name:'name'}, {name:'extension'}, {name:'physical_bindings'},
+                {name:'settings',type:'expandable',schema:[{name:'voicemail_email_enabled'}]}]};
+          };
+          void panel.accountForm({entryId:'pbx', subentryId:'desk', accountLabel:'Office'});
+        }""", {"config_subentries": {"phone": phone}, "selector": translations["selector"]})
+        form = page.locator("dialog.account-dialog ha-form")
+        actual = form.evaluate("""form => {
+          const settings=form.schema[3], nested=settings.schema[0], options={path:[settings.name]};
+          return {labels:form.schema.map(field=>form.computeLabel(field)), helper:form.computeHelper(form.schema[1]),
+            section:form.computeHelper(settings), nested:form.computeLabel(nested,{},options),
+            note:form.computeHelper(nested,options), error:form.computeError('phone_alias_conflict'),
+            selector:form.localizeValue('phone_address.options.local'), current:form.hass===panel.hass};
+        }""")
+        assert actual == {
+            "labels": [step["data"][key] for key in ("name", "extension", "physical_bindings")] + [section["name"]],
+            "helper": step["data_description"]["extension"],
+            "section": section["description"],
+            "nested": section["data"]["voicemail_email_enabled"],
+            "note": section["data_description"]["voicemail_email_enabled"].format(
+                voicemail_delivery="SalesMail", voicemail_contacts_url="/voip-stack-contacts"),
+            "error": phone["error"]["phone_alias_conflict"],
+            "selector": translations["selector"]["phone_address"]["options"]["local"],
+            "current": True,
+        }
+        page.locator("dialog.account-dialog").press("Escape")
         browser.close()

@@ -59,6 +59,7 @@ async def _start_account(hass, entry, contact, person, extension):
     from dataclasses import replace
 
     from homeassistant.config_entries import SOURCE_USER
+    from homeassistant.helpers import entity_registry as er
 
     from ...pbx.contacts.legacy import roster_record_from_contact
     from ..configuration.config_validation import route_namespace_conflicts
@@ -69,9 +70,24 @@ async def _start_account(hass, entry, contact, person, extension):
     record = roster_record_from_contact(contact) if contact.has_route() else None
     store.check_manual(contact, person=person)
 
+    def person_identity():
+        # Keep the contact's original selection stable even if the account
+        # editor clears or changes its own Assigned person field.
+        if not person:
+            return None
+        if row := er.async_get(hass).async_get(person):
+            return ("registry", row.id, row.unique_id)
+        if state := hass.states.get(person):
+            return ("state", state.attributes.get("id") or state.context.id)
+        return None
+
+    selected = person_identity()
+    if person and selected is None:
+        raise ValueError("Select an existing Home Assistant person")
+
     def valid(username: str, account_extension: str) -> bool:
         if (getattr(getattr(entry, "runtime_data", None), "contacts", None) is not store
-                or store.revision != revision):
+                or store.revision != revision or person_identity() != selected):
             return False
         if record:
             try:
@@ -90,7 +106,7 @@ async def _start_account(hass, entry, contact, person, extension):
         link = AccountLink(entry.entry_id, subentry_id)
         store.upsert_manual([replace(contact, account_links=(*contact.account_links, link))], person=person)
 
-    draft = PendingAccountContact(contact.name, extension, valid, attach, email=contact.email)
+    draft = PendingAccountContact(contact.name, extension, valid, attach, email=contact.email, person=person or "")
     result = await hass.config_entries.subentries.async_init(
         (entry.entry_id, "phone"), context={"source": SOURCE_USER}, data={"contact_draft": draft},
     )

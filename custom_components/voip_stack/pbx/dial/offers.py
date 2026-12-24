@@ -159,6 +159,7 @@ class IncomingPresentation:
     caller_number: str
     ringtone_source: str = ""
     alert_info: str = ""
+    caller_photo_ref: tuple[str, str] | None = None
 
 
 class AccountOfferObserver(Protocol):

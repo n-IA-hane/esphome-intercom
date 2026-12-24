@@ -10,8 +10,8 @@ const { ensureNativeForm } = await import(`./voip-stack-form.js?v=${encodeURICom
 const FLOW = "config/config_entries/subentries/flow";
 const PREFIX = "component.voip_stack.config_subentries.phone.";
 
-function accountError(hass, step, code) {
-  return hass.localize?.(PREFIX + "error." + code, step.description_placeholders) || code;
+function accountError(localize, step, code) {
+  return localize(PREFIX + "error." + code, step.description_placeholders) || code;
 }
 
 function initialValues(schema) {
@@ -27,15 +27,17 @@ function initialValues(schema) {
 // A direct link can open Contacts before Lovelace registers ha-form. In
 // that case show only the native creation step's text selectors. Existing
 // settings stay in their HA editor and are never copied into a partial form.
-function accountTextFields(hass, step, data, t) {
+function accountTextFields(localize, step, data, t) {
   const form = document.createElement("fieldset");
-  form.data = {};
+  // The pending contact can suggest a person even before HA loads its
+  // entity selector. Keep that specific link when posting the creation step.
+  form.data = data.person ? {person: data.person} : {};
   const prefix = PREFIX + "step." + step.step_id + ".data.";
   for (const field of step.data_schema) {
     if (!field.selector?.text) continue;
     const label = document.createElement("label");
     label.className = "field";
-    label.textContent = hass.localize?.(prefix + field.name) || field.name;
+    label.textContent = localize(prefix + field.name, step.description_placeholders) || field.name;
     const control = document.createElement("input");
     const credential = field.selector.text.type === "password";
     control.type = credential ? "password" : "text";
@@ -56,7 +58,7 @@ function accountTextFields(hass, step, data, t) {
     if (step.errors?.[field.name]) {
       const error = document.createElement("span");
       error.className = "error";
-      error.textContent = accountError(hass, step, step.errors[field.name]);
+      error.textContent = accountError(localize, step, step.errors[field.name]);
       form.append(error);
     }
   }
@@ -64,10 +66,10 @@ function accountTextFields(hass, step, data, t) {
   return form;
 }
 
-function nativeForm(hass, step, data) {
+function nativeForm(hass, step, data, localize, selector) {
   const form = document.createElement("ha-form");
   const prefix = PREFIX + "step." + step.step_id + ".";
-  const translate = (key) => hass.localize?.(key, step.description_placeholders);
+  const translate = key => localize(key, step.description_placeholders);
   const fieldKey = (field, options, helper) => {
     if (field.type === "expandable") return prefix + "sections." + field.name + (helper ? ".description" : ".name");
     const section = options?.path?.[0];
@@ -84,8 +86,8 @@ function nativeForm(hass, step, data) {
     markdown.content = help;
     return markdown;
   };
-  form.computeError = code => accountError(hass, step, code);
-  form.localizeValue = (key, values) => hass.localize?.("component.voip_stack.selector." + key, values);
+  form.computeError = code => accountError(localize, step, code);
+  form.localizeValue = (key, values) => selector("component.voip_stack.selector." + key, values);
   form.error = step.errors;
   form.schema = step.data_schema;
   form.data = data;
@@ -143,6 +145,11 @@ export async function editAccount(panel, { entryId, subentryId, flowId, settings
     status.textContent = message;
     status.scrollIntoView({block: "nearest"});
   };
+  // HA replaces hass as translations load. The initial snapshot still owns
+  // the flow connection, but its localize function lacks the new catalogs.
+  let labels, selectors;
+  const localize = (key, values) => labels?.(key, values) || panel.hass.localize?.(key, values);
+  const selector = (key, values) => selectors?.(key, values) || panel.hass.localize?.(key, values);
   const render = step => {
     if (step.type === "create_entry" || (step.type === "abort" && step.reason === "reconfigure_successful")) {
       current = undefined;
@@ -156,7 +163,7 @@ export async function editAccount(panel, { entryId, subentryId, flowId, settings
       form?.remove();
       form = undefined;
       submit.disabled = true;
-      showError(hass.localize?.(PREFIX + "abort." + step.reason) || t("The account could not be saved."));
+      showError(localize(PREFIX + "abort." + step.reason, step.description_placeholders) || t("The account could not be saved."));
       return;
     }
     current = step.flow_id;
@@ -164,11 +171,13 @@ export async function editAccount(panel, { entryId, subentryId, flowId, settings
     // keeps the user's input, including a deliberately cleared password.
     const values = form?.data ?? initialValues(step.data_schema);
     form?.remove();
-    form = customElements.get("ha-form") ? nativeForm(hass, step, values) : accountTextFields(hass, step, values, t);
+    form = customElements.get("ha-form")
+      ? nativeForm(panel.hass, step, values, localize, selector)
+      : accountTextFields(localize, step, values, t);
     controls.before(form);
     status.textContent = "";
     submit.disabled = false;
-    if (step.errors?.base) showError(accountError(hass, step, step.errors.base));
+    if (step.errors?.base) showError(accountError(localize, step, step.errors.base));
   };
   dialog.oncancel = event => { if (saving) event.preventDefault(); };
   cancel.onclick = () => dialog.close();
@@ -192,10 +201,10 @@ export async function editAccount(panel, { entryId, subentryId, flowId, settings
   panel.accountDialog = dialog;
   dialog.showModal();
   try {
-    await Promise.all([
-      ensureNativeForm().catch(() => {}),
+    [labels, selectors] = await Promise.all([
       hass.loadBackendTranslation?.("config_subentries", "voip_stack"),
       hass.loadBackendTranslation?.("selector", "voip_stack"),
+      ensureNativeForm().catch(() => {}),
     ]);
     if (!live()) return done;
     if (!customElements.get("ha-form") && subentryId) {

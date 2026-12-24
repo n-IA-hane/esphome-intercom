@@ -108,8 +108,8 @@ show the minimum features for an LVGL call screen.
 | Both sources | `[voip, display, caller_images, directory, contact_photos]` |
 | Solid call colors, with the directory still available | `[voip, display, directory]` |
 
-With `caller_images`, choose an **Assigned person** with a local picture
-on the calling SIP account. The receiving phone advertises support for caller images when
+With `caller_images`, use a shared photo in **Contacts** or choose an
+**Assigned person** with a local picture on the calling SIP account. The receiving phone advertises support for caller images when
 it registers. VoIP Stack adds a
 [Call-Info icon](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.9)
 to the incoming call for that screen. When the packet would exceed 1,300 bytes,

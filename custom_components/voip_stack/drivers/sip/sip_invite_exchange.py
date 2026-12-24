@@ -58,7 +58,8 @@ class InviteExchange:
         remote_uri: str, dialog: sip.SipDialogIds, contact_uri: str,
         body: bytes, transport: str, via_sent_by: tuple[str, int],
         local_name: str, target_display_name: str, answer_mode: str = "",
-        max_forwards: int = 70, caller_icon: str = "", alert_info: str = "",
+        max_forwards: int = 70, caller_icon: str = "", caller_image_header: bool = False,
+        alert_info: str = "",
         authorization_headers: Iterable[tuple[str, str]] = (),
     ) -> bytes:
         """Compose current transaction facts without changing client or dialog state."""
@@ -95,7 +96,10 @@ class InviteExchange:
             hints.append(("Alert-Info", f"<http://127.0.0.1>;info={alert_key(alert_info)}"))
         if (caller_icon and len(caller_icon) <= 512 and caller_icon.startswith(("http://", "https://"))
                 and caller_icon.isascii() and all(32 < ord(c) < 127 and c not in '<>"' for c in caller_icon)):
-            hints.append(("Call-Info", f"<{caller_icon}>;purpose=icon"))
+            if caller_image_header:
+                hints.append(("Caller-Image", caller_icon))
+            else:
+                hints.append(("Call-Info", f"<{caller_icon}>;purpose=icon"))
         while hints:
             decorated = sip.build_request("INVITE", routing.request_uri, [*headers, *hints], body)
             if transport.upper() != "UDP" or len(decorated) <= SIP_UDP_SAFE_REQUEST_BYTES:

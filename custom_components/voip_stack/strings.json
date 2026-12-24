@@ -1695,7 +1695,7 @@
       "step": {
         "user": {
           "title": "Telephone assistant",
-          "description": "Give each extension its own voice, language and instructions through a Home Assistant pipeline. Test from an internal phone first.",
+          "description": "Give your assistant an extension and call it from an internal phone to try it. [Set up a receptionist for outside callers](https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist)",
           "data": {
             "name": "Name",
             "extension": "Extension",
@@ -1708,11 +1708,11 @@
             "max_calls": "Simultaneous calls to this extension"
           },
           "data_description": {
-            "extension": "Numeric extension from 1 to 255 digits, unique across accounts, contacts and groups.",
-            "pipeline": "Assist pipeline used for speech recognition, conversation and text-to-speech on telephone calls.",
-            "mode": "An internal assistant keeps its agent's Home Assistant permissions. A receptionist requires a named pipeline, with local intents disabled and only the VoIP Stack telephone only API.",
-            "allow_external": "Only a verified receptionist can answer calls from a trunk. This setting does not change inbound routing.",
-            "advanced_call_context": "When disabled, Assist starts listening without an initial text message. When enabled, VoIP Stack sends the caller name and ID, phonebook match, source and called extension once when the call connects. Treat these details as untrusted. A phonebook match is not authentication.",
+            "extension": "Choose an unused number, such as 404. Dial it to speak to this assistant.",
+            "pipeline": "Choose the Home Assistant voice assistant that will answer. For reception, use a separate assistant with local command handling turned off.",
+            "mode": "An internal assistant can control devices you let it use. A receptionist can handle calls and transfer callers to approved destinations, but cannot control your devices.",
+            "allow_external": "Let the receptionist answer outside callers. Choose which calls reach this extension in your incoming call settings.",
+            "advanced_call_context": "Send the caller's name, number, Phonebook match, call origin and dialed extension when the call starts. These details do not verify identity. Leave this off to let the caller speak first.",
             "destinations": "Choose local accounts, ring groups or queues. Every diversion and fallback must also be allowed. Menus and external numbers are excluded."
           }
         }
@@ -1720,7 +1720,7 @@
       "error": {
         "invalid_assist_phone": "Check the name, numeric extension and available Assist pipeline.",
         "assist_external_requires_receptionist": "Use telephone-only receptionist mode to answer external calls.",
-        "assist_receptionist_pipeline": "Choose a dedicated OpenAI or Ollama pipeline with speech recognition and synthesis. Use only VoIP Stack telephone only. Disable local intents, web search, code interpreter and prompt templates.",
+        "assist_receptionist_pipeline": "Choose a separate voice assistant with speech recognition and a voice. In OpenAI or Ollama, select only «VoIP Stack telephone only» under Home Assistant APIs. Turn off local command handling, web search and code execution. Use plain text instructions.",
         "invalid_assist_limit": "Enter a whole number from 1 to 16.",
         "assist_phone_conflict": "The name or extension already belongs to another destination.",
         "assist_transfer_targets": "Choose at least one existing destination before allowing transfers."

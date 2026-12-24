@@ -513,7 +513,7 @@ Otherwise, the PBX leaves music playing and returns a busy signal.
 | Who is calling? | Where to set the picture | What the receiving ESP needs |
 | --- | --- | --- |
 | Someone with a SIP account here | Edit the caller's SIP account and choose **Assigned person**. Home Assistant uses that person's profile picture. | `caller_images`, included in our LVGL phone profiles |
-| Someone in your address book | In **Contacts**, edit a manual contact. Upload a picture under **Photo** or choose **Photo from person**. | `directory` and `contact_photos` for LDAP lookup |
+| Someone in your address book | In **Contacts**, edit a manual contact. Upload a picture under **Photo** or choose **Photo from person**. | `caller_images` for a matched incoming call, or `directory` and `contact_photos` for LDAP lookup |
 
 An uploaded contact photo takes priority over **Photo from person**. If the
 call itself includes a picture, the phone uses it first. You can also use

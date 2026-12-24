@@ -71,33 +71,44 @@ class OutboundLegPolicy:
     trunk_id: str = ""
 
 
-def _incoming_icon(hass, member_entry, uri, invite, source_call_id: str, source_driver: LegDriver | None) -> str:
-    """Share a linked person's picture only with this registered screen."""
+def _incoming_icon(hass, member_entry, uri, invite, source_call_id, source_driver, offer):
+    """Choose one picture for the selected registration and the admitted caller."""
+    from ...runtime.entry import runtime_data
+    from ...contacts.photo_http import offered_photo, person_photo_url, phone_photo_url
+
     if member_entry is None or not member_entry.sip_contacts.registered:
-        return ""
+        return "", False
     contact = next((row for row in member_entry.sip_contacts.contacts()
                     if row.uri == uri and row.lease is not None), None)
-    if contact is None or "Call-Info-Icon/1" not in contact.media.user_agent.split():
-        return ""
-    # Caller ID is presentation data. Only an internal source already
-    # admitted to this call may publish the associated person.
-    from ...runtime.entry import sip_endpoint_runtime
-    from ...contacts.photo_http import person_photo_url
-
-    calls = sip_endpoint_runtime(hass)
+    runtime = runtime_data(hass)
+    if contact is None or runtime is None or runtime.sip is None:
+        return "", False
+    png = "Call-Info-Icon/1" not in contact.media.user_agent.split()
+    if png and not (runtime.physical_phones and runtime.physical_phones.caller_image_png(contact.lease)):
+        return "", False
     call_id = source_call_id or (source_driver.session.call_id if source_driver is not None
                                  else getattr(invite, "call_id", ""))
-    session = calls.get_session(call_id) if calls is not None and call_id else None
-    if (session is None or not session.live or session.routing_origin.inbound_trunk_id
-            or session.routing_origin.ingress == "trunk" or getattr(invite, "received_via_trunk", False)):
-        return ""
-    # During REFER the session still describes the old conversation until
-    # the new leg answers. The retained participant already owns this offer.
-    if source_driver is not None:
-        if source_driver.session is not session or not source_driver.current():
-            return ""
-        return person_photo_url(hass, source_driver.endpoint_id)
-    return person_photo_url(hass, session.participants.source_endpoint_id)
+    session = runtime.sip.get_session(call_id) if call_id else None
+    if session is None or not session.live:
+        return "", False
+    if source_driver is not None and (source_driver.session is not session or not source_driver.current()):
+        return "", False
+
+    trunk = (session.routing_origin.inbound_trunk_id or session.routing_origin.ingress == "trunk"
+             or getattr(invite, "received_via_trunk", False))
+    url = ""
+    if offer and offer.caller_photo_ref:
+        receiver = runtime.endpoints.by_username(contact.lease.account_username)
+        pid = offered_photo(hass, receiver.endpoint_id, offer.caller_photo_ref) if receiver else ""
+        if pid:
+            url = phone_photo_url(hass, runtime, pid, png=png)
+    if not url and not trunk:
+        # The retained participant owns the next offer during a transfer.
+        source = source_driver.endpoint_id if source_driver else session.participants.source_endpoint_id
+        url = person_photo_url(hass, source, png=True) if png else person_photo_url(hass, source)
+    if png and len(url) > 127:
+        return "", False
+    return url, png
 
 
 @dataclass(slots=True)
@@ -427,11 +438,12 @@ class EndpointDialer:
                     self.hass, identity_config, invite=invite, caller_user=caller_user,
                     caller_name=local_name, source_call_id=source_call_id,
                 )
+            icon, image_header = ("", False) if policy.use_trunk_flow else _incoming_icon(
+                self.hass, member_entry, uri, invite, source_call_id, source_driver, local_offer)
             client = SipCallClient(
                 incoming_display_name=local_offer.display_name if local_offer else "",
                 alert_info=local_offer.alert_info if local_offer else "",
-                caller_icon=("" if policy.use_trunk_flow else
-                             _incoming_icon(self.hass, member_entry, uri, invite, source_call_id, source_driver)),
+                caller_icon=icon, caller_image_header=image_header,
                 audio_profile=rtp_audio_profile,
                 compact_direct_udp_invite=explicit_udp_address_book_route(member_entry, uri, trunk=policy.use_trunk_flow),
                 audio_rtcp_min_interval=float(self.config["audio_rtcp_min_interval"]),

@@ -92,6 +92,7 @@ class PendingAccountContact:
     valid: Callable[[str, str], bool]
     attach: Callable[[str], None]
     email: str = ""
+    person: str = ""
 
 
 class PhoneSubentryFlowHandler(ConfigSubentryFlow):
@@ -248,6 +249,11 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         from ...pbx.plan.trunk_policy import external_call_denied
 
         self._initial_person = current.get("person")
+        suggested_person = self._initial_person
+        if self._pending_contact and not self._reconfigure and draft is None:
+            # HA omits a cleared suggestion. The contact remains independent
+            # and the new account stores only the submitted selection.
+            suggested_person = self._pending_contact.person
         # A registry removal can free the same entity ID for a different person.
         if self._person_entries is None:
             self._person_entries = {row.entity_id: row.id for row in er.async_get(self.hass).entities.values()
@@ -261,8 +267,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 CONF_PHONE_EXTENSION,
                 default=str(current.get(CONF_PHONE_EXTENSION) or ""),
             ): TextSelector(),
-            vol.Optional("person", description={"suggested_value": current["person"]}
-                         if current.get("person") else {}): EntitySelector({"domain": "person"}),
+            vol.Optional("person", description={"suggested_value": suggested_person}
+                         if suggested_person else {}): EntitySelector({"domain": "person"}),
             vol.Required(
                 CONF_PHONE_ENABLED,
                 default=bool(current.get(CONF_PHONE_ENABLED, True)),

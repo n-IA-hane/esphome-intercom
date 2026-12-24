@@ -201,7 +201,7 @@ async def test_local_provider_serves_only_its_pinned_phone_and_withdraws_on_unlo
 
     lab = phone_lab
     remove = async_register_phone_profiles(lab.hass, "desk_profiles", supplemental_bundle,
-                                          presentation={"demo/desk": frozenset({"explicit_idle"})})
+                                          presentation={"demo/desk": frozenset({"explicit_idle", "caller_image_png_96"})})
     assert registration_data(lab.hass).phone_profiles is None
     with pytest.raises(ValueError):
         async_register_phone_profiles(lab.hass, "desk_profiles", supplemental_bundle)
@@ -229,15 +229,33 @@ async def test_local_provider_serves_only_its_pinned_phone_and_withdraws_on_unlo
         contacts = [SipRegistration("first", "sip:first@192.0.2.90", "192.0.2.90", 5060, "UDP", float("inf"))]
         monkeypatch.setattr(lab.registrar, "registered_contacts", lambda username: contacts)
         address = ("192.0.2.90", 5060)
-        assert manager.dialog_presentation("first", address, "UDP") == {"explicit_idle"}
+        assert manager.dialog_presentation("first", address, "UDP") == {"explicit_idle", "caller_image_png_96"}
+        from custom_components.voip_stack.core.sip_contacts import ContactLease
+        from custom_components.voip_stack.ha.configuration.phone_enrollment import phone_enrollment_identity
+
+        registered = contacts[0]
+        lab.registrar.enabled = True
+        lease = ContactLease("first", registered.contact_uri, registered.capability_generation)
+        state = manager.states[identity]
+        assert not manager.caller_image_png(lease)
+        state.update(device_download_host=address[0], device_download_identity=phone_enrollment_identity(data))
+        assert manager.caller_image_png(lease)
+        assert not manager.caller_image_png(ContactLease("first", lease.uri, "stale"))
+        assert not manager.caller_image_png(ContactLease("first", "sip:first@192.0.2.91", lease.generation))
+        state.update(device_download_host="192.0.2.91")
+        assert not manager.caller_image_png(lease)
+        state.update(device_download_host=address[0])
         assert not manager.dialog_presentation("first", ("192.0.2.91", 5060), "UDP")
         assert not manager.dialog_presentation("first", ("192.0.2.90", 5061), "UDP")
         assert not manager.dialog_presentation("first", address, "TCP")
         assert not manager.dialog_presentation("other", address, "UDP")
         contacts.append(contacts[0])
+        assert not manager.caller_image_png(lease)
         assert not manager.dialog_presentation("first", address, "UDP")
         remove()
         assert identity not in manager.files
+        contacts.pop()
+        assert not manager.caller_image_png(lease)
         assert await manager.async_file(identity, token, filename) is None
         assert not manager.dialog_presentation("first", address, "UDP")
         assert lab.registrar.accounts["first"].enabled

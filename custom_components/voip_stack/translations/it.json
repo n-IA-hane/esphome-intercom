@@ -1695,7 +1695,7 @@
       "step": {
         "user": {
           "title": "Assistente telefonico",
-          "description": "Usa una pipeline di Home Assistant per scegliere voce, lingua e istruzioni di ogni interno. Prova prima da un telefono interno.",
+          "description": "Assegna un interno all'assistente e chiamalo da un telefono interno per provarlo. [Configura un receptionist per le chiamate esterne](https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist)",
           "data": {
             "name": "Nome",
             "extension": "Interno",
@@ -1708,11 +1708,11 @@
             "max_calls": "Chiamate simultanee a questo interno"
           },
           "data_description": {
-            "extension": "Interno numerico da 1 a 255 cifre, univoco tra account, contatti e gruppi.",
-            "pipeline": "Pipeline Assist usata per riconoscimento vocale, conversazione e sintesi vocale nelle chiamate.",
-            "mode": "L'assistente interno conserva i permessi del suo agente in Home Assistant. Il receptionist richiede una pipeline specifica, con gli intenti locali disabilitati e la sola API VoIP Stack telephone only.",
-            "allow_external": "Solo un receptionist verificato può rispondere alle chiamate da un trunk. Questa opzione lascia invariato l'instradamento in ingresso.",
-            "advanced_call_context": "Se disattivato, Assist parte in ascolto senza messaggi iniziali. Se attivato, invia una sola volta nome e ID del chiamante, corrispondenza in rubrica, provenienza e interno chiamato. Sono metadati non attendibili; la corrispondenza in rubrica non costituisce autenticazione.",
+            "extension": "Scegli un numero libero, ad esempio 404. Componilo per parlare con questo assistente.",
+            "pipeline": "Scegli quale assistente vocale di Home Assistant risponde. Per il receptionist creane uno dedicato e disattiva la gestione locale dei comandi.",
+            "mode": "L'assistente interno può controllare i dispositivi che gli hai autorizzato. Il receptionist può gestire le chiamate e trasferirle alle sole destinazioni consentite. Non può controllare i dispositivi di casa.",
+            "allow_external": "Permetti al receptionist di rispondere a chi chiama da fuori. Nelle impostazioni delle chiamate in ingresso scegli quali chiamate inviare a questo interno.",
+            "advanced_call_context": "A inizio chiamata invia nome, numero, contatto trovato in rubrica, provenienza e interno chiamato. Questi dati non provano chi stia chiamando. Lascia disattivato se vuoi che parli prima il chiamante.",
             "destinations": "Scegli account locali, gruppi di squillo o code. Autorizza anche le deviazioni e le destinazioni di riserva. Sono esclusi i menu e i numeri esterni."
           }
         }
@@ -1720,7 +1720,7 @@
       "error": {
         "invalid_assist_phone": "Controlla il nome, l'interno numerico e la disponibilità della pipeline Assist.",
         "assist_external_requires_receptionist": "Per rispondere alle chiamate esterne usa il receptionist con sole funzioni telefoniche.",
-        "assist_receptionist_pipeline": "Scegli una pipeline dedicata OpenAI o Ollama con riconoscimento e sintesi vocali. Seleziona solo VoIP Stack telephone only. Disabilita intenti locali, ricerca web, interprete di codice e modelli dinamici nelle istruzioni.",
+        "assist_receptionist_pipeline": "Scegli un assistente dedicato con riconoscimento vocale e una voce. In OpenAI o Ollama seleziona solo «VoIP Stack telephone only» tra le API di Home Assistant. Disattiva la gestione locale dei comandi, la ricerca web e l'esecuzione di codice. Scrivi le istruzioni in testo semplice.",
         "invalid_assist_limit": "Inserisci un numero intero da 1 a 16.",
         "assist_phone_conflict": "Il nome o l'interno appartiene già a un'altra destinazione.",
         "assist_transfer_targets": "Prima di consentire i trasferimenti scegli almeno una destinazione esistente."

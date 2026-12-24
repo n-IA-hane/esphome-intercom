@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
 # Public capability negotiation for optional local profile providers.
-DEVICE_DELIVERY_CAPABILITIES = frozenset({"compact_url", "sip_check_sync", "standby_registration"})
+DEVICE_DELIVERY_CAPABILITIES = frozenset({"compact_url", "sip_check_sync", "standby_registration", "caller_image_png_96"})
 
 
 def async_register_phone_profiles(
@@ -39,7 +39,7 @@ def async_register_phone_profiles(
     if not re.fullmatch(r"[a-z][a-z0-9_]*", domain) or domain in sources:
         raise ValueError("invalid_phone_profile_source")
     styles = {key: frozenset(values) for key, values in (presentation or {}).items()}
-    if any(flags - {"explicit_idle", "login_available"} for flags in styles.values()):
+    if any(flags - {"explicit_idle", "login_available", "caller_image_png_96"} for flags in styles.values()):
         raise ValueError("invalid_phone_presentation")
     source = LocalProfileSource(loader, deepcopy(dict(options or {})), styles)
     sources[domain] = source

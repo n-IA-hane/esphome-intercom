@@ -163,7 +163,10 @@ will reach this person.
 
 Select **Review phone login**. The account editor fills in **201** as the
 username and generates a password to use on the phone. You can edit either
-credential. Choose **Save** to create the account or **Cancel** to go back.
+credential. If you chose **Photo from person**, the new account starts with
+that person under **Assigned person**. You can change or clear the choice.
+Linking an existing account keeps its current person. Choose **Save** to
+create the account or **Cancel** to go back.
 
 <img src="images/contacts-new-account.png" width="390" alt="The three extension choices for Alex with Create a new extension selected and 201 as the number to dial">
 
@@ -590,8 +593,10 @@ Home Assistant keeps each photo as a 256 × 256 JPEG without metadata, in
 A photo that no contact uses any more is deleted after about an hour.
 Removing the integration deletes all of them.
 
-Shared contacts and SIP accounts reach phones with a link to their photo, see
-[LDAP phones](LDAP_PHONES.md#contact-photos).
+An incoming call can show the caller's photo on a supported screen.
+The phone downloads it from Home Assistant while ringing. The same saved
+photo works on different screens. You do not need to choose a file format
+or create another copy. [See how the phone receives the image](LDAP_PHONES.md#contact-photos).
 
 ## Existing services
 

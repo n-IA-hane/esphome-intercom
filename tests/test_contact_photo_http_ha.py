@@ -148,3 +148,171 @@ async def test_photo_link_cannot_be_reused_for_another_stored_contact(hass, phot
         numbers=(ContactNumber(raw="+15550101", preferred=True),))])
     assert (await get(hass, lab.token, f"{other}.jpg")).status == 404
     assert (await get(hass, lab.token, f"{lab.pid}.jpg")).status == 200
+
+
+async def test_phone_png_uses_the_registered_route_and_only_the_existing_jpeg(hass, photo_lab, monkeypatch):
+    import threading
+
+    from aiohttp import web
+    from aiohttp.test_utils import make_mocked_request
+    from homeassistant.components.http import ApiConfig
+    from yarl import URL
+
+    from custom_components.voip_stack.ha.contacts.photo_http import ContactPhotoView, phone_photo_url
+
+    lab = photo_lab
+    app = web.Application()
+    app[KEY_HASS] = hass
+    ContactPhotoView().register(hass, app, app.router)
+
+    async def fetch(url):
+        path = URL(url).path
+        match = await app.router.resolve(make_mocked_request("GET", path, app=app))
+        return await match.handler(make_mocked_request("GET", path, app=app, match_info=match))
+
+    hass.config.api = ApiConfig("192.0.2.10", "0.0.0.0", 8123, False)
+    lab.runtime.transport_config["advertise_host"] = "192.0.2.10"
+    original = await lab.photos.async_read(lab.pid)
+    calls = []
+    read = lab.photos._read
+    event_thread = threading.get_ident()
+
+    def observe(pid):
+        assert threading.get_ident() != event_thread
+        calls.append(pid)
+        return read(pid)
+
+    monkeypatch.setattr(lab.photos, "_read", observe)
+    url = phone_photo_url(hass, lab.runtime, lab.pid, png=True)
+    assert url == f"http://192.0.2.10:8123/api/vsip/{lab.token}/{lab.pid}.png"
+    assert not calls
+    assert (await fetch(phone_photo_url(hass, lab.runtime, lab.pid))).body == original
+    response = await fetch(url)
+    assert calls == [lab.pid, lab.pid]
+    assert response.status == 200 and response.content_type == "image/png"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["Cache-Control"] == "private, max-age=31536000, immutable"
+    # IHDR sample depth, color type, compression, filtering and interlace method.
+    assert response.body[24:29] == bytes((8, 6, 0, 0, 0))
+    with Image.open(io.BytesIO(response.body)) as image, Image.open(io.BytesIO(original)) as jpeg:
+        assert image.mode == "RGBA" and image.size == (96, 96)
+        assert image.tobytes() == jpeg.resize((96, 96), Image.Resampling.LANCZOS).convert("RGBA").tobytes()
+    assert [path.name for path in lab.photos.root.iterdir()] == [lab.pid + ".jpg"]
+    assert await lab.photos.async_read(lab.pid) == original
+
+    hass.config.api = ApiConfig("192.168.100.100", "0.0.0.0", 65535, True)
+    lab.runtime.transport_config["advertise_host"] = "192.168.100.100"
+    assert len(phone_photo_url(hass, lab.runtime, lab.pid, png=True).encode("ascii")) <= 127
+    assert not phone_photo_url(hass, lab.runtime, "../invalid", png=True)
+
+
+async def test_png_only_accepts_current_entry_capability_and_rechecks_after_conversion(hass, photo_lab, monkeypatch):
+    from custom_components.voip_stack.ha.contacts.photo_http import ContactPhotoView
+
+    lab = photo_lab
+    view = ContactPhotoView()
+    request = SimpleNamespace(app={KEY_HASS: hass})
+    name = lab.pid + ".png"
+    unused = await lab.photos.async_store(png("blue"))
+    other = await lab.photos.async_store(png("pink"))
+    lab.store.upsert_manual([Contact(
+        id="bob", source_id=MANUAL_SOURCE, name="Bob", photo=other,
+        numbers=(ContactNumber(raw="+15550101", preferred=True),))])
+    invalid = [
+        (lab.store.photo_token(other), name),
+        (lab.store.photo_token(unused), unused + ".png"),
+        (lab.token, other + ".png"),
+        (lab.token, "../" + name),
+        (lab.token, lab.pid + ".jpg"),
+        (lab.token, lab.pid + ".PNG"),
+        (lab.token, lab.pid),
+        (lab.token, name + ".png"),
+        ("", name),
+    ]
+    convert = lab.photos.async_read_phone_png
+    conversions = []
+
+    async def revoke_during_read(pid):
+        conversions.append(pid)
+        data = await convert(pid)
+        lab.store.remove_manual(["alice"])
+        return data
+
+    monkeypatch.setattr(lab.photos, "async_read_phone_png", revoke_during_read)
+    for token, icon in invalid:
+        denied = await view.get(request, token, icon=icon)
+        assert denied.status == 404 and denied.headers["Cache-Control"] == "no-store"
+    assert not conversions
+    assert (await view.get(request, lab.token, icon=name)).status == 404
+    assert conversions == [lab.pid]
+    lab.entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
+    assert (await view.get(request, lab.store.photo_token(other), icon=other + ".png")).status == 404
+    assert conversions == [lab.pid]
+
+
+async def test_phone_png_requires_the_original_content_addressed_photo(hass, photo_lab):
+    from custom_components.voip_stack.ha.contacts.photo_http import ContactPhotoView
+
+    lab = photo_lab
+    request = SimpleNamespace(app={KEY_HASS: hass})
+    path = lab.photos.root / (lab.pid + ".jpg")
+    assert (await ContactPhotoView().get(request, lab.token, icon=lab.pid + ".png")).status == 200
+    # A different valid JPEG must never be delivered under an old capability.
+    other = await lab.photos.async_store(png("blue"))
+    path.write_bytes(await lab.photos.async_read(other))
+    assert (await ContactPhotoView().get(request, lab.token, icon=lab.pid + ".png")).status == 404
+    path.unlink()
+    assert (await ContactPhotoView().get(request, lab.token, icon=lab.pid + ".png")).status == 404
+
+
+async def test_phone_png_reuses_conversion_only_for_the_same_active_photo(hass, photo_lab, monkeypatch):
+    import asyncio
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from custom_components.voip_stack.ha.contacts.photo_http import ContactPhotoView
+
+    lab = photo_lab
+    view = ContactPhotoView()
+    request = SimpleNamespace(app={KEY_HASS: hass})
+    encode = Mock(wraps=lab.photos._encode_phone_png)
+    monkeypatch.setattr(lab.photos, "_encode_phone_png", encode)
+
+    async def fetch(pid, token):
+        return await view.get(request, token, icon=pid + ".png")
+
+    first, second = await asyncio.gather(fetch(lab.pid, lab.token), fetch(lab.pid, lab.token))
+    again = await fetch(lab.pid, lab.token)
+    assert first.status == second.status == again.status == 200
+    assert first.body == second.body == again.body
+    assert encode.call_count == 1
+    assert (await fetch(lab.pid, "invalid")).status == 404
+
+    new = await lab.photos.async_store(png("blue"))
+    lab.store.upsert_manual([replace(lab.store.manual_contact("alice"), photo=new)])
+    assert (await fetch(lab.pid, lab.token)).status == 404
+    assert (await fetch(new, lab.token)).status == 404
+    updated = await fetch(new, lab.store.photo_token(new))
+    assert updated.status == 200 and updated.body != first.body
+    assert encode.call_count == 2
+    (lab.photos.root / (new + ".jpg")).unlink()
+    assert (await fetch(new, lab.store.photo_token(new))).status == 404
+    assert encode.call_count == 2
+
+
+async def test_phone_png_cache_evicts_the_least_recently_used_photo(photo_lab, monkeypatch):
+    from unittest.mock import Mock
+
+    from custom_components.voip_stack.ha.contacts import photos
+
+    store = photo_lab.photos
+    monkeypatch.setattr(photos, "_PHONE_PNG_CACHE_SIZE", 2)
+    encode = Mock(wraps=store._encode_phone_png)
+    monkeypatch.setattr(store, "_encode_phone_png", encode)
+    red = photo_lab.pid
+    blue, green = await store.async_store_many([png("blue"), png("green")])
+    for pid in (red, blue, red, green, red):
+        assert await store.async_read_phone_png(pid)
+    assert encode.call_count == 3
+    assert await store.async_read_phone_png(blue)
+    assert encode.call_count == 4

@@ -151,11 +151,24 @@ route a synced contact's name.
 
 ### Contact photos
 
-**Incoming calls on ESP displays.** When a SIP account has a linked Home
-Assistant person with a local picture, VoIP Stack sends a scoped JPEG link
-in the SIP `Call-Info` header with `purpose=icon`. This works independently
-of LDAP. The calling account's identity determines the link. A folder image
-or a contact with the same name never supplies the SIP icon.
+**Incoming calls.** The PBX sends a link while the phone rings. This
+works independently of LDAP. A contact photo must be visible to the
+receiving account. For an incoming trunk call, the directory match must
+agree with the admitted caller's name and number. Anonymous calls carry
+no photo. For an internal call, the caller's assigned Home Assistant
+person can supply the picture when there is no visible contact photo.
+
+An ESP screen advertising caller images receives a JPEG link through
+`Call-Info` with `purpose=icon`. A managed desk phone whose profile
+requests `caller_image_png_96` receives a single `Caller-Image` link
+instead. This requires a verified local registration for that device.
+The phone must be able to reach the Home Assistant HTTP server. If the
+link would make a UDP request too large, the call continues without it.
+
+Home Assistant produces the 96 by 96 PNG only when the phone requests
+it. Up to 16 recent conversions stay in memory. The original JPEG remains
+the only file. Replacing the photo changes the link. If the original
+was transparent, the stored JPEG already has a white background.
 
 **Optional directory photos.** Enable `contact_photos` on a supported ESP
 screen to use pictures from the LDAP directory as well. This includes

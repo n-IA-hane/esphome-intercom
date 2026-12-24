@@ -141,6 +141,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         codec_policy=None,
         peer_user_agent: str = "",
         caller_icon: str = "",
+        caller_image_header: bool = False,
         incoming_display_name: str = "",
         alert_info: str = "",
         include_dahua_pcm: bool | None = None,
@@ -229,6 +230,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self.match_received_codec = bool(match_received_codec)
         self.peer_user_agent = str(peer_user_agent or "").strip()
         self.caller_icon = caller_icon
+        self.caller_image_header = caller_image_header
         self.alert_info = alert_info
         self.include_dahua_pcm = (
             supports_dahua_pcm(self.peer_user_agent)

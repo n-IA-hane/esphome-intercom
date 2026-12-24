@@ -2,6 +2,13 @@
 
 ## 2027.1.0-dev
 
+### See who is calling
+
+A compatible desk phone can display a [caller photo](docs/LDAP_PHONES.md#contact-photos)
+while it rings. Phones sharing one extension can request different image
+formats. Add the picture once in **Contacts**. When you create an extension
+from a contact, the account editor suggests the person you chose for the photo.
+
 ### Hear the difference between ringing and waiting
 
 The [card and Dashboard](docs/USER_GUIDE.md#what-you-hear-when-you-call)

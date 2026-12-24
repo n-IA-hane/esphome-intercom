@@ -1695,7 +1695,7 @@
       "step": {
         "user": {
           "title": "Telefonní asistent",
-          "description": "Pomocí pipeline Home Assistant vyberte pro každou linku vlastní hlas, jazyk a pokyny. Nejprve proveďte zkoušku z interního telefonu.",
+          "description": "Přidělte asistentovi linku a vyzkoušejte ho zavoláním z interního telefonu. [Nastavení recepce pro externí hovory](https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist)",
           "data": {
             "name": "Název",
             "extension": "Linka",
@@ -1708,11 +1708,11 @@
             "max_calls": "Souběžné hovory na tuto linku"
           },
           "data_description": {
-            "extension": "Číselná klapka o délce 1 až 255 číslic, unikátní napříč účty, kontakty a skupinami.",
-            "pipeline": "Asistent (pipeline) použitý pro rozpoznávání řeči, konverzaci a převod textu na řeč při telefonních hovorech.",
-            "mode": "Interní asistent si ponechá oprávnění svého agenta v Home Assistant. Recepce vyžaduje konkrétní pipeline s vypnutými místními záměry a pouze s API VoIP Stack telephone only.",
-            "allow_external": "Hovory z trunku může přijímat pouze ověřená recepce. Směrování příchozích hovorů se nezmění.",
-            "advanced_call_context": "Pokud je tato možnost zakázána, Assist začne naslouchat bez úvodní textové zprávy. Pokud je povolena, odešle při spojení jméno a ID volajícího, shodu v telefonním seznamu, zdroj a volanou klapku. Jedná se o nedůvěryhodná metadata hovoru; shoda v telefonním seznamu neslouží jako autentizace.",
+            "extension": "Zvolte volné číslo, například 404. Vytočte ho, když chcete mluvit s tímto asistentem.",
+            "pipeline": "Vyberte hlasového asistenta Home Assistant, který bude odpovídat. Pro recepci vytvořte samostatného asistenta a vypněte místní zpracování příkazů.",
+            "mode": "Interní asistent může ovládat zařízení, která mu povolíte. Recepce může vyřizovat hovory a přepojovat pouze na povolené cíle. Nemůže ovládat zařízení.",
+            "allow_external": "Povolte recepci přijímat externí hovory. V nastavení příchozích hovorů vyberte, které hovory mají směřovat na tuto linku.",
+            "advanced_call_context": "Na začátku hovoru se odešle jméno, číslo, nalezený kontakt, původ hovoru a volaná linka. Tyto údaje neověřují totožnost. Pokud má první promluvit volající, nechte volbu vypnutou.",
             "destinations": "Vyberte místní účty, vyzváněcí skupiny nebo fronty. Povolte také přesměrování a náhradní cíle. Nabídky a externí čísla jsou vyloučeny."
           }
         }
@@ -1720,7 +1720,7 @@
       "error": {
         "invalid_assist_phone": "Zkontrolujte název, číslo linky a dostupnost pipeline Assist.",
         "assist_external_requires_receptionist": "Pro externí hovory použijte režim recepce pouze s telefonními funkcemi.",
-        "assist_receptionist_pipeline": "Vyberte samostatnou pipeline OpenAI nebo Ollama s rozpoznáváním a syntézou řeči. Použijte jen VoIP Stack telephone only. Vypněte místní záměry, vyhledávání na webu, interpret kódu a dynamické šablony.",
+        "assist_receptionist_pipeline": "Vyberte samostatného asistenta s rozpoznáváním a syntézou řeči. V OpenAI nebo Ollama vyberte z API Home Assistant pouze „VoIP Stack telephone only«. Vypněte místní zpracování příkazů, hledání na webu a spouštění kódu. Pokyny zadejte jako prostý text.",
         "invalid_assist_limit": "Zadejte celé číslo od 1 do 16.",
         "assist_phone_conflict": "Název nebo linka již patří jinému cíli.",
         "assist_transfer_targets": "Před povolením přepojení vyberte alespoň jeden existující cíl."

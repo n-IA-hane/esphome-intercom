@@ -2,10 +2,15 @@
 
 ## Assist answering a telephone call
 
-When someone calls the configured Assist extension, the selected conversation
-agent can receive tools bound to that particular call: inspect its state,
-transfer the caller, cancel a pending transfer and resume, or hang up. These
-are separate from the satellite commands below.
+Choose **Internal assistant** if you want to call from an extension and
+use your usual Home Assistant permissions. For example, you can ask for
+the lights to be turned off if the selected assistant controls them.
+
+Choose **Telephone-only receptionist** if customers will call in.
+The receptionist can check the current call, transfer it to an approved
+destination or hang up. It cannot turn off the lights or unlock the door.
+[Set up the receptionist](#set-up-a-telephone-only-receptionist) before
+routing outside calls to it.
 
 The tools do not ask the model for a Call-ID or choose a preferred phone.
 Their authority expires when the call generation, media owner or conversation
