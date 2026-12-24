@@ -33,6 +33,7 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
         self._candidate = None
         self._saved = False
         self._make_default = False
+        self._stage_only = False
 
     def _current_entry_data(self):
         return self._get_entry(), {**(self._current.data if self._current else {}), **self._draft}
@@ -66,6 +67,13 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
             else:
                 self._trunk_register = bool(user_input["trunk_register"])
                 self._make_default = bool(user_input.get("make_default", suggested_default))
+                self._stage_only = bool(user_input.get("configure_disabled"))
+                if self._stage_only:
+                    # An offline draft must never register, take over routing or stop a live line.
+                    if self._current is not None and self._current.data.get("trunk_enabled", True):
+                        return self.async_abort(reason="trunk_changed")
+                    self._make_default = bool(records and suggested_default and self._current is not None)
+                    return await self.async_step_trunk()
                 if not user_input.get("trunk_enabled", True):
                     # Disabling must not commit an unvalidated port or credentials from a failed draft.
                     saved = entry.subentries[self._current.subentry_id].data if self._current else {}
@@ -76,6 +84,8 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
             vol.Required("trunk_enabled", default=previous.get("trunk_enabled", True)): BooleanSelector(),
             vol.Required("trunk_register", default=previous.get("trunk_register", True)): BooleanSelector(),
             vol.Required("make_default", default=suggested_default): BooleanSelector(),
+            **({vol.Optional("configure_disabled", default=False): BooleanSelector()}
+               if self._current is None or not self._current.data.get("trunk_enabled", True) else {}),
         }))
 
     def _store_entry(self, data):
@@ -118,6 +128,11 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
             sip_port = transport_config(self.hass).get("sip_port", VOIP_STACK_SIP_PORT)
             validate_trunk_local_ports(configs, entry.data.get("sip_port", sip_port))
             old = sip_trunk(self.hass, self._identity)
+            if self._stage_only:
+                if old is not None or (self._current is not None and
+                        entry.subentries.get(self._current.subentry_id) is not self._current):
+                    return self.async_abort(reason="trunk_changed")
+                return self._store_entry({**data, "trunk_enabled": False})
             if old is not None and old.config == trunk_client_config(cfg):
                 # Saving unchanged signaling settings keeps the current client.
                 # Its registration or OPTIONS owner reports health independently.

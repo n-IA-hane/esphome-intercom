@@ -974,9 +974,11 @@
             "name": "Connection name",
             "trunk_enabled": "Enable this connection",
             "trunk_register": "Register with the provider",
+            "configure_disabled": "Save settings without connecting",
             "make_default": "Default outgoing connection"
           },
           "data_description": {
+            "configure_disabled": "Prepare a new or disabled line without contacting the provider. This keeps the line off and preserves the outgoing default, regardless of the switches above.",
             "make_default": "Use this connection for outgoing calls when no route selects another.",
             "name": "Name shown in Home Assistant for this provider or PBX connection.",
             "trunk_enabled": "Turn off to keep its settings without using the connection.",
@@ -1138,6 +1140,7 @@
         "trunk_number_plan_invalid": "Check the numbers, variable digit count and local destinations. Remove duplicates. Choose one destination or rejection for each exact number."
       },
       "abort": {
+        "trunk_changed": "This line is active or has changed. Reopen its settings.",
         "reconfigure_successful": "Trunk configuration updated."
       }
     },

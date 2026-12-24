@@ -974,9 +974,11 @@
             "name": "Verbindungsname",
             "trunk_enabled": "Verbindung aktivieren",
             "trunk_register": "Beim Anbieter registrieren",
+            "configure_disabled": "Ohne Verbindung einrichten",
             "make_default": "Standardverbindung für ausgehende Anrufe"
           },
           "data_description": {
+            "configure_disabled": "Die Leitung bleibt deaktiviert. Ohne Kontakt zum Anbieter bleibt die ausgehende Standardleitung unabhängig von den obigen Schaltern erhalten.",
             "make_default": "Diese Verbindung verwenden, wenn keine Regel eine andere für den ausgehenden Anruf auswählt.",
             "name": "Name dieser Anbieter- oder Telefonanlagenverbindung in Home Assistant.",
             "trunk_enabled": "Ausschalten, um die Einstellungen zu behalten, ohne die Verbindung zu verwenden.",
@@ -1138,6 +1140,7 @@
         "trunk_number_plan_invalid": "Prüfe Nummern, Stellen und interne Ziele. Entferne Duplikate. Wähle für jede einzelne Nummer ein Ziel oder lehne den Anruf ab."
       },
       "abort": {
+        "trunk_changed": "Die Leitung ist aktiv oder wurde geändert. Öffne die Konfiguration erneut.",
         "reconfigure_successful": "Trunk-Konfiguration aktualisiert."
       }
     },

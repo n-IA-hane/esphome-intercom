@@ -974,9 +974,11 @@
             "name": "Nom de la connexion",
             "trunk_enabled": "Activer cette connexion",
             "trunk_register": "S'inscrire auprès du fournisseur",
+            "configure_disabled": "Configurer sans se connecter",
             "make_default": "Connexion sortante par défaut"
           },
           "data_description": {
+            "configure_disabled": "Préparez la ligne sans contacter votre opérateur. La ligne reste désactivée et la ligne sortante par défaut ne change pas, quels que soient les choix ci-dessus.",
             "make_default": "Utiliser cette connexion pour les appels sortants lorsqu'aucune route n'en sélectionne une autre.",
             "name": "Name shown in Home Assistant for this provider or PBX connection.",
             "trunk_enabled": "Turn off to keep its settings without using the connection.",
@@ -1138,6 +1140,7 @@
         "trunk_number_plan_invalid": "Vérifiez les numéros, les chiffres et les destinations locales. Supprimez les doublons. Pour chaque numéro exact, choisissez une destination ou le refus de l'appel."
       },
       "abort": {
+        "trunk_changed": "La ligne est active ou a été modifiée. Rouvrez la configuration.",
         "reconfigure_successful": "Configuration du trunk mise à jour."
       }
     },

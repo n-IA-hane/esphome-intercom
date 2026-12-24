@@ -123,8 +123,14 @@ starts blank: leave it blank to keep the existing password, including any
 spaces. A new registered trunk still needs a password. A validation error opens
 the affected section so it can be corrected before saving.
 
-Turning **Enable this connection** off saves the disabled line from the first page;
-it does not open the connection-details step.
+**Moving from another PBX?** Choose **Save settings without connecting** on a new
+or disabled line. Enter the server, credentials, local port and incoming routes.
+Saving checks the form and keeps the line off. It sends no REGISTER or OPTIONS
+and leaves the outgoing default alone. When you are ready, reopen the line,
+enable it and save to test registration.
+
+Turning **Enable this connection** off by itself keeps the previous settings
+and stops the connection without opening the details page.
 
 <img src="images/pbx-trunk-details.png" width="580" alt="Native trunk draft with provider credentials and incoming destination above five closed settings sections"/>
 

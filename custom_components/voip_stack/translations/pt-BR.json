@@ -974,9 +974,11 @@
             "name": "Nome da conexão",
             "trunk_enabled": "Ativar conexão",
             "trunk_register": "Registrar no provedor",
+            "configure_disabled": "Configurar sem conectar",
             "make_default": "Conexão padrão de saída"
           },
           "data_description": {
+            "configure_disabled": "Prepare a linha sem contatar a operadora. A linha permanece desativada e a saída padrão não muda, independentemente das opções acima.",
             "make_default": "Use esta conexão para chamadas de saída quando nenhuma regra selecionar outra.",
             "name": "Nome exibido no Home Assistant para esta conexão com o provedor ou a central.",
             "trunk_enabled": "Desative para manter as configurações sem usar a conexão.",
@@ -1138,6 +1140,7 @@
         "trunk_number_plan_invalid": "Confira números, dígitos e destinos locais. Remova duplicatas. Para cada número exato, escolha um destino ou recuse a chamada."
       },
       "abort": {
+        "trunk_changed": "A linha está ativa ou foi alterada. Reabra as configurações.",
         "reconfigure_successful": "Configuração do tronco atualizada."
       }
     },

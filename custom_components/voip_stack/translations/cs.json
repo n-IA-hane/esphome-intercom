@@ -974,9 +974,11 @@
             "name": "Název připojení",
             "trunk_enabled": "Připojení zapnuto",
             "trunk_register": "Registrovat u poskytovatele",
+            "configure_disabled": "Nastavit bez připojení",
             "make_default": "Výchozí připojení pro odchozí hovory"
           },
           "data_description": {
+            "configure_disabled": "Nastavte linku bez kontaktování operátora. Bez ohledu na volby výše zůstane vypnutá a výchozí odchozí linka se nezmění.",
             "make_default": "Použije se, pokud žádné pravidlo nevybere pro odchozí hovor jiný trunk.",
             "name": "Název tohoto připojení k poskytovateli nebo ústředně v Home Assistantu.",
             "trunk_enabled": "Vypnutím zachováte nastavení bez používání připojení.",
@@ -1138,6 +1140,7 @@
         "trunk_number_plan_invalid": "Zkontrolujte čísla, délku a místní cíle. Odstraňte duplicity. Pro každé přesné číslo vyberte cíl nebo odmítnutí hovoru."
       },
       "abort": {
+        "trunk_changed": "Linka je aktivní nebo byla změněna. Znovu otevřete nastavení.",
         "reconfigure_successful": "Konfigurace trunku byla aktualizována."
       }
     },

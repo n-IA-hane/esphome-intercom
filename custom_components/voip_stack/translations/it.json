@@ -974,9 +974,11 @@
             "name": "Nome collegamento",
             "trunk_enabled": "Abilita collegamento",
             "trunk_register": "Registra presso il provider",
+            "configure_disabled": "Configura senza connetterti",
             "make_default": "Collegamento predefinito in uscita"
           },
           "data_description": {
+            "configure_disabled": "Prepara la linea senza contattare il gestore. La linea resta spenta e la linea di uscita predefinita non cambia, anche se hai attivato le opzioni sopra.",
             "make_default": "Usa questo collegamento per le chiamate in uscita quando nessuna regola ne sceglie un altro.",
             "name": "Nome mostrato in Home Assistant per questo provider o centralino.",
             "trunk_enabled": "Disattiva per conservare le impostazioni senza usare il collegamento.",
@@ -1138,6 +1140,7 @@
         "trunk_number_plan_invalid": "Controlla numeri, quantità di cifre e destinazioni locali. Rimuovi i duplicati. Per ogni numero esatto scegli una destinazione oppure il rifiuto."
       },
       "abort": {
+        "trunk_changed": "La linea è attiva o è stata modificata. Riapri la configurazione.",
         "reconfigure_successful": "Configurazione del trunk aggiornata."
       }
     },

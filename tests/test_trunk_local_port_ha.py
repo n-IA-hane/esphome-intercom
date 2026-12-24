@@ -165,3 +165,26 @@ async def test_phone_port_cannot_take_an_active_registration_port(hass, editor, 
         flow._finish_optional_features.assert_not_awaited()
     else:
         assert result["type"] == "ok"
+
+
+async def test_edit_disabled_line_without_contacting_its_provider(hass, editor):
+    entry = editor._get_entry()
+    saved = _saved_line(hass, entry, 5070, enabled=False)
+    editor._get_reconfigure_subentry = lambda: saved
+    form = await editor.async_step_reconfigure({"name": "Accounts", "trunk_register": True,
+                                               "trunk_enabled": False, "configure_disabled": True})
+    result = await editor.async_step_trunk(form["data_schema"](_values(trunk_local_port=5072)))
+    assert not result["trunk_enabled"] and result["trunk_local_port"] == 5072
+    assert result["trunk_register"] and "configure_disabled" not in result
+    trunk_flow.create_trunk_client.assert_not_called()
+    trunk_flow.async_advertise_host.assert_not_awaited()
+
+
+async def test_offline_edit_never_disables_a_live_line(hass, editor):
+    saved = _saved_line(hass, editor._get_entry(), 5070)
+    editor._get_reconfigure_subentry = lambda: saved
+    result = await editor.async_step_reconfigure({"name": "Accounts", "trunk_register": True,
+                                                 "configure_disabled": True})
+    assert result["reason"] == "trunk_changed"
+    trunk_flow.create_trunk_client.assert_not_called()
+    editor.async_update_and_abort.assert_not_called()
