@@ -199,3 +199,43 @@ async def test_direct_did_policy_and_fallback_reach_real_registered_peers(trunks
         media.close()
         for call_id in tuple(registry.sessions):
             await registry.terminate_call_wait(call_id, intent=legacy_intent_for(registry.terminate_call_wait, "local_hangup"))
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_exact_rejection_precedes_assigned_number_fallback_and_automation(trunks):
+    from .test_peer_trunk_ingress_ha import bind_peer, peer_client
+    from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
+
+    lab = trunks
+    bind_peer(lab)
+    lab.runtime.endpoints.update("bedroom1", extension="499")
+    lab.roster[:] = [replace(row, extension="499") if row.id == "bedroom1" else row for row in lab.roster]
+    lab.runtime.directory.replace(lab.roster)
+    lab.runtime.trunk_configs["remote"].update(
+        trunk_did_blocks=[{"prefix": "009900", "digits": 2, "extension_prefix": "4"}],
+        trunk_did_exceptions=[{"number": "00990099", "reject": True}],
+        trunk_did_prefix_rules=[{"prefix": "+123", "replacement": "009900"}],
+        trunk_did_unassigned="bedroom0", trunk_inbound_default_target="bedroom0",
+        automation_routing_enabled=True,
+    )
+    routes = []
+    detach = lab.hass.bus.async_listen(CALL_EVENT, lambda event: routes.append(event.data.get("event_type")))
+    try:
+        for target in ("00990099", "+12399"):
+            peer = peer_client("UDP")
+            peer.transport, peer.protocol = await lab.hass.loop.create_datagram_endpoint(
+                lambda: SipDatagramQueueProtocol(peer.queue), local_addr=("127.0.0.7", 0))
+            peer.local_sip_port = peer.transport.get_extra_info("sockname")[1]
+            try:
+                assert await peer.invite(target=target, remote_host="127.0.0.1",
+                    remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=4) == "sip_403"
+            finally:
+                await peer.close()
+        await lab.hass.async_block_till_done()
+        assert "route_requested" not in routes
+        assert not any(phone.invites for phone in lab.phones)
+        assert not lab.calls.sessions
+        assert not lab.runtime.rtp_port_pool.snapshot().used_ports
+    finally:
+        detach()

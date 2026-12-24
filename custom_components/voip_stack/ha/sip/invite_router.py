@@ -137,6 +137,9 @@ async def route_invite(
     from ...pbx.plan.inbound_numbers import match_number
     number_match = (match_number(_get_inbound_trunk_config(hass), invite.called_number, roster_entries)
                     if trunk_invite else None)
+    # A deliberate refusal ends admission before fallback, Replaces or route automations.
+    if number_match is not None and number_match.rejected:
+        return refuse_invite(TerminalReason.FORBIDDEN)
     direct_fallback_target = ""
     registry = _call_registry(hass)
     endpoint_registry = endpoint_directory(hass)

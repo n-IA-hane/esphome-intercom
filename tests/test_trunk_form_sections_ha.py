@@ -186,6 +186,10 @@ async def test_did_preview_routes_exact_and_unassigned_numbers_to_a_department_m
     {"trunk_did_blocks": [{"prefix": "000", "digits": 2}] * 2},
     {"trunk_did_blocks": [{"prefix": 1, "digits": 2}]},
     {"trunk_did_exceptions": [{"number": "00001", "destination": "trunk.other.123"}]},
+    {"trunk_did_exceptions": [{"number": "00001", "destination": "Desk", "reject": True}]},
+    {"trunk_did_exceptions": [{"number": "00001", "reject": False}]},
+    {"trunk_did_exceptions": [{"number": "00001", "reject": "true"}]},
+    {"trunk_did_exceptions": [{"number": "00001", "reject": True}, {"number": "00001", "destination": "Desk"}]},
     {"trunk_did_unassigned": "sip:service@example.org"},
 ])
 async def test_reject_ambiguous_or_invalid_number_plans(hass, change):
@@ -368,3 +372,21 @@ async def test_trunk_ringtone_reconfigure_removes_only_an_explicitly_cleared_cho
     result = flow._store_entry(credentials(**({"ringtone_id":submitted} if submitted is not None else {})))
     assert result.get("ringtone_id") == expected
     assert result["other_setting"] == "unchanged"
+
+
+async def test_exact_number_reject_round_trips_without_a_destination(hass, enable_custom_integrations):
+    flow = editor(hass)
+    flow.context = {"language": "it"}
+    rule = {"number": "00990099", "reject": True}
+    values = credentials(incoming={
+        "trunk_did_blocks": [{"prefix": "009900", "extension_prefix": "4", "digits": 2}],
+        "trunk_did_exceptions": [rule, {"number": "00990088", "destination": "Desk", "reject": False}],
+        "trunk_did_unassigned": "Reception",
+    })
+    form = await flow.async_step_trunk()
+    preview = await flow.async_step_trunk(form["data_schema"](values))
+    assert preview["step_id"] == "did_preview"
+    assert "`00990099` → Chiamata rifiutata" in preview["description_placeholders"]["preview"]
+    saved = await flow.async_step_did_preview({"choice": "save"})
+    assert saved["trunk_did_exceptions"] == [rule, {"number": "00990088", "destination": "Desk"}]
+    assert normalized_trunk_config(saved)["trunk_did_exceptions"] == saved["trunk_did_exceptions"]

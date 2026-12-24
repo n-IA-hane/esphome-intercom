@@ -119,6 +119,19 @@ The preview runs without registering a line or placing a call. Choose
 select **Submit**. A native routing automation can still override the initial
 decision. The original called number and incoming trunk remain available.
 
+### Reject calls to one number
+
+To reserve `00990099` while the rest of the block stays in service, add that
+number under **Exact incoming numbers**. Leave **Destination** empty and
+select **Reject call**. The preview shows **Call rejected**. Select **Save
+rules** to apply it.
+
+This rule applies only on the selected trunk, after prefix replacement.
+VoIP Stack returns SIP 403 before routing automations, the block or the
+fallback can send the call elsewhere. The rule still applies if you later
+assign extension `499`. Delete the exact rule to let the block handle that
+number again.
+
 ## Route a block with one ordinary HA automation
 
 Create a native **VoIP route requested** trigger. Select the incoming trunk to

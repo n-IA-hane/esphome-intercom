@@ -210,7 +210,7 @@
               "trunk_allowed_ips": "Endereços IP ou redes de origem para conexões sem registro nem autenticação por conta SIP. Faixas sem restrições são rejeitadas.",
               "automation_routing_enabled": "Ative apenas se as automações do Home Assistant devem escolher o destino das chamadas.",
               "trunk_did_blocks": "Os últimos dígitos completam o prefixo do ramal. Só tocam ramais atribuídos.",
-              "trunk_did_exceptions": "Esses números têm prioridade. Selecione um destino local.",
+              "trunk_did_exceptions": "Os números exatos têm prioridade sobre os blocos. Escolha um destino local ou deixe o campo em branco e selecione Recusar chamada.",
               "trunk_did_unassigned": "Destino quando não houver um único ramal. Deixe vazio para rejeitar.",
               "preview_dids": "Mostra as regras sem realizar uma chamada.",
               "ringtone_id": "Usado nas chamadas recebidas neste tronco quando não há toque atribuído a quem liga, ao grupo ou à fila."
@@ -628,7 +628,7 @@
       "invalid_account_person": "Escolha uma pessoa do Home Assistant ou limpe o campo.",
       "phone_mobile_missing": "Escolha um celular associado a esta conta em Contatos.",
       "phone_mail_recipient": "Ative o correio de voz e escolha um destinatário SMTP.",
-      "trunk_number_plan_invalid": "Confira números, dígitos e destinos locais. Remova duplicatas.",
+      "trunk_number_plan_invalid": "Confira números, dígitos e destinos locais. Remova duplicatas. Para cada número exato, escolha um destino ou recuse a chamada.",
       "invalid_assist_limit": "Insira um número inteiro de 1 a 16.",
       "phone_discovery_waiting": "O Home Assistant ainda não detectou este telefone após reiniciar. Aguarde um novo anúncio do telefone ou uma atualização do DHCP e tente novamente."
     },
@@ -1062,7 +1062,7 @@
                 "trunk_allowed_ips": "Endereços IP ou redes de origem para conexões sem registro nem autenticação por conta SIP. Faixas sem restrições são rejeitadas.",
                 "automation_routing_enabled": "Ative apenas se as automações do Home Assistant devem escolher o destino das chamadas.",
                 "trunk_did_blocks": "Os últimos dígitos completam o prefixo do ramal. Só tocam ramais atribuídos.",
-                "trunk_did_exceptions": "Esses números têm prioridade. Selecione um destino local.",
+                "trunk_did_exceptions": "Os números exatos têm prioridade sobre os blocos. Escolha um destino local ou deixe o campo em branco e selecione Recusar chamada.",
                 "trunk_did_unassigned": "Destino quando não houver um único ramal. Deixe vazio para rejeitar.",
                 "preview_dids": "Mostra as regras sem realizar uma chamada.",
                 "ringtone_id": "Usado nas chamadas recebidas neste tronco quando não há toque atribuído a quem liga, ao grupo ou à fila."
@@ -1135,7 +1135,7 @@
         "trunk_local_port_invalid": "Insira um número inteiro de 1 a 65535 ou 0 para a seleção automática.",
         "trunk_local_port_unsupported": "Uma porta local fixa exige registro por UDP sem uma conta SIP associada às chamadas recebidas. Para outras conexões, use 0.",
         "trunk_local_port_in_use": "Esta porta SIP já está em uso. Escolha uma porta livre, diferente das usadas pelos telefones e pelos outros troncos.",
-        "trunk_number_plan_invalid": "Confira números, dígitos e destinos locais. Remova duplicatas."
+        "trunk_number_plan_invalid": "Confira números, dígitos e destinos locais. Remova duplicatas. Para cada número exato, escolha um destino ou recuse a chamada."
       },
       "abort": {
         "reconfigure_successful": "Configuração do tronco atualizada."
@@ -2075,7 +2075,8 @@
         "unassigned": "Não atribuído",
         "offline": "Offline",
         "unavailable": "Indisponível",
-        "unchanged": "Roteamento normal"
+        "unchanged": "Roteamento normal",
+        "rejected": "Chamada recusada"
       }
     },
     "did_blocks": {
@@ -2098,6 +2099,9 @@
         },
         "destination": {
           "name": "Destino"
+        },
+        "reject": {
+          "name": "Recusar chamada"
         }
       }
     },

@@ -210,7 +210,7 @@
               "trunk_allowed_ips": "Indirizzi IP o reti di origine per collegamenti senza registrazione né autenticazione tramite account SIP. Gli intervalli senza restrizioni sono rifiutati.",
               "automation_routing_enabled": "Abilita solo se le regole di automazione di Home Assistant devono scegliere la destinazione in arrivo.",
               "trunk_did_blocks": "Le ultime cifre vengono aggiunte al prefisso interno. Squillano solo interni assegnati.",
-              "trunk_did_exceptions": "Questi numeri hanno la precedenza sui blocchi. Scegli una destinazione locale.",
+              "trunk_did_exceptions": "I numeri esatti hanno precedenza sui blocchi. Scegli una destinazione locale oppure lasciala vuota e seleziona Rifiuta chiamata.",
               "trunk_did_unassigned": "Se un blocco corrisponde ma manca un interno univoco, usa questa destinazione. Lascia vuoto per rifiutare la chiamata.",
               "preview_dids": "Mostra le regole della linea senza effettuare chiamate.",
               "ringtone_id": "Si usa per le chiamate in arrivo su questa linea se il chiamante, il gruppo e la coda non hanno una suoneria assegnata."
@@ -628,7 +628,7 @@
       "invalid_account_person": "Scegli una persona di Home Assistant o svuota il campo.",
       "phone_mobile_missing": "Scegli un cellulare associato a questo account in Contatti.",
       "phone_mail_recipient": "Abilita la segreteria e scegli un destinatario SMTP esistente.",
-      "trunk_number_plan_invalid": "Controlla numeri, quantità di cifre e destinazioni locali. Rimuovi i duplicati.",
+      "trunk_number_plan_invalid": "Controlla numeri, quantità di cifre e destinazioni locali. Rimuovi i duplicati. Per ogni numero esatto scegli una destinazione oppure il rifiuto.",
       "invalid_assist_limit": "Inserisci un numero intero da 1 a 16.",
       "phone_discovery_waiting": "Dopo il riavvio Home Assistant non ha ancora rilevato questo telefono. Attendi un nuovo annuncio del telefono o un aggiornamento DHCP e riprova."
     },
@@ -1062,7 +1062,7 @@
                 "trunk_allowed_ips": "Indirizzi IP o reti di origine per collegamenti senza registrazione né autenticazione tramite account SIP. Gli intervalli senza restrizioni sono rifiutati.",
                 "automation_routing_enabled": "Abilita solo se le regole di automazione di Home Assistant devono scegliere la destinazione in arrivo.",
                 "trunk_did_blocks": "Le ultime cifre vengono aggiunte al prefisso interno. Squillano solo interni assegnati.",
-                "trunk_did_exceptions": "Questi numeri hanno la precedenza sui blocchi. Scegli una destinazione locale.",
+                "trunk_did_exceptions": "I numeri esatti hanno precedenza sui blocchi. Scegli una destinazione locale oppure lasciala vuota e seleziona Rifiuta chiamata.",
                 "trunk_did_unassigned": "Se un blocco corrisponde ma manca un interno univoco, usa questa destinazione. Lascia vuoto per rifiutare la chiamata.",
                 "preview_dids": "Mostra le regole della linea senza effettuare chiamate.",
                 "ringtone_id": "Si usa per le chiamate in arrivo su questa linea se il chiamante, il gruppo e la coda non hanno una suoneria assegnata."
@@ -1135,7 +1135,7 @@
         "trunk_local_port_invalid": "Inserisci un numero intero da 1 a 65535 oppure 0 per la scelta automatica.",
         "trunk_local_port_unsupported": "Una porta locale fissa richiede la registrazione UDP senza un account SIP associato alle chiamate in ingresso. Per le altre connessioni imposta 0.",
         "trunk_local_port_in_use": "Questa porta SIP è già in uso. Scegli una porta libera, diversa da quelle dei telefoni e degli altri trunk.",
-        "trunk_number_plan_invalid": "Controlla numeri, quantità di cifre e destinazioni locali. Rimuovi i duplicati."
+        "trunk_number_plan_invalid": "Controlla numeri, quantità di cifre e destinazioni locali. Rimuovi i duplicati. Per ogni numero esatto scegli una destinazione oppure il rifiuto."
       },
       "abort": {
         "reconfigure_successful": "Configurazione del trunk aggiornata."
@@ -2075,7 +2075,8 @@
         "unassigned": "Non assegnato",
         "offline": "Offline",
         "unavailable": "Non disponibile",
-        "unchanged": "Instradamento normale"
+        "unchanged": "Instradamento normale",
+        "rejected": "Chiamata rifiutata"
       }
     },
     "did_blocks": {
@@ -2098,6 +2099,9 @@
         },
         "destination": {
           "name": "Destinazione"
+        },
+        "reject": {
+          "name": "Rifiuta chiamata"
         }
       }
     },

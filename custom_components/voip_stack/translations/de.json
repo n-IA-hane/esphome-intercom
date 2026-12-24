@@ -210,7 +210,7 @@
               "trunk_allowed_ips": "Quell-IP-Adressen oder Netze für Verbindungen ohne Registrierung oder SIP-Konto-Anmeldung. Uneingeschränkte Bereiche werden abgelehnt.",
               "automation_routing_enabled": "Nur aktivieren, wenn Home-Assistant-Automationen das Ziel eingehender Anrufe wählen sollen.",
               "trunk_did_blocks": "Die letzten Ziffern ergänzen die interne Vorwahl. Nur belegte Durchwahlen klingeln.",
-              "trunk_did_exceptions": "Diese Nummern haben Vorrang. Wähle ein internes Ziel.",
+              "trunk_did_exceptions": "Einzelne Nummern haben Vorrang vor Nummernblöcken. Wähle ein internes Ziel oder lasse das Feld leer und wähle Anruf ablehnen.",
               "trunk_did_unassigned": "Ziel bei fehlender eindeutiger Durchwahl. Leer lassen, um abzulehnen.",
               "preview_dids": "Zeigt die Regeln ohne Anruf.",
               "ringtone_id": "Gilt für eingehende Anrufe über diesen Trunk, wenn dem Anrufer, der Gruppe und der Warteschlange kein Klingelton zugewiesen ist."
@@ -628,7 +628,7 @@
       "invalid_account_person": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld.",
       "phone_mobile_missing": "Wähle eine verknüpfte Mobilnummer in Kontakte.",
       "phone_mail_recipient": "Aktiviere die Mailbox und wähle einen SMTP-Empfänger.",
-      "trunk_number_plan_invalid": "Prüfe Nummern, Stellen und interne Ziele. Entferne Duplikate.",
+      "trunk_number_plan_invalid": "Prüfe Nummern, Stellen und interne Ziele. Entferne Duplikate. Wähle für jede einzelne Nummer ein Ziel oder lehne den Anruf ab.",
       "invalid_assist_limit": "Gib eine ganze Zahl von 1 bis 16 ein.",
       "phone_discovery_waiting": "Home Assistant hat dieses Telefon seit dem Neustart noch nicht erkannt. Warten Sie auf eine neue Meldung des Telefons oder einen DHCP-Eintrag und versuchen Sie es erneut."
     },
@@ -1062,7 +1062,7 @@
                 "trunk_allowed_ips": "Quell-IP-Adressen oder Netze für Verbindungen ohne Registrierung oder SIP-Konto-Anmeldung. Uneingeschränkte Bereiche werden abgelehnt.",
                 "automation_routing_enabled": "Nur aktivieren, wenn Home-Assistant-Automationen das Ziel eingehender Anrufe wählen sollen.",
                 "trunk_did_blocks": "Die letzten Ziffern ergänzen die interne Vorwahl. Nur belegte Durchwahlen klingeln.",
-                "trunk_did_exceptions": "Diese Nummern haben Vorrang. Wähle ein internes Ziel.",
+                "trunk_did_exceptions": "Einzelne Nummern haben Vorrang vor Nummernblöcken. Wähle ein internes Ziel oder lasse das Feld leer und wähle Anruf ablehnen.",
                 "trunk_did_unassigned": "Ziel bei fehlender eindeutiger Durchwahl. Leer lassen, um abzulehnen.",
                 "preview_dids": "Zeigt die Regeln ohne Anruf.",
                 "ringtone_id": "Gilt für eingehende Anrufe über diesen Trunk, wenn dem Anrufer, der Gruppe und der Warteschlange kein Klingelton zugewiesen ist."
@@ -1135,7 +1135,7 @@
         "trunk_local_port_invalid": "Eine ganze Zahl von 1 bis 65535 oder 0 für die automatische Auswahl eingeben.",
         "trunk_local_port_unsupported": "Ein fester lokaler Port erfordert eine UDP-Registrierung ohne zugeordnetes SIP-Konto für eingehende Anrufe. Für andere Verbindungen 0 eingeben.",
         "trunk_local_port_in_use": "Dieser SIP-Port wird bereits verwendet. Einen freien Port wählen, der weder von Telefonen noch von anderen Trunks verwendet wird.",
-        "trunk_number_plan_invalid": "Prüfe Nummern, Stellen und interne Ziele. Entferne Duplikate."
+        "trunk_number_plan_invalid": "Prüfe Nummern, Stellen und interne Ziele. Entferne Duplikate. Wähle für jede einzelne Nummer ein Ziel oder lehne den Anruf ab."
       },
       "abort": {
         "reconfigure_successful": "Trunk-Konfiguration aktualisiert."
@@ -2075,7 +2075,8 @@
         "unassigned": "Nicht vergeben",
         "offline": "Offline",
         "unavailable": "Nicht verfügbar",
-        "unchanged": "Normale Weiterleitung"
+        "unchanged": "Normale Weiterleitung",
+        "rejected": "Anruf abgelehnt"
       }
     },
     "did_blocks": {
@@ -2098,6 +2099,9 @@
         },
         "destination": {
           "name": "Ziel"
+        },
+        "reject": {
+          "name": "Anruf ablehnen"
         }
       }
     },

@@ -210,7 +210,7 @@
               "trunk_allowed_ips": "Zdrojové IP adresy nebo sítě pro připojení bez registrace či ověření účtem SIP. Neomezené rozsahy jsou odmítnuty.",
               "automation_routing_enabled": "Zapněte pouze tehdy, mají-li cíl hovoru vybírat automatizace Home Assistantu.",
               "trunk_did_blocks": "K předvolbě se připojí poslední číslice. Zvoní jen přidělená linka.",
-              "trunk_did_exceptions": "Tato čísla mají přednost. Vyberte místní cíl.",
+              "trunk_did_exceptions": "Přesná čísla mají přednost před bloky. Vyberte místní cíl nebo ponechte pole prázdné a zvolte Odmítnout hovor.",
               "trunk_did_unassigned": "Cíl při chybějící lince. Prázdné pole odmítne hovor.",
               "preview_dids": "Zobrazí pravidla bez volání.",
               "ringtone_id": "Použije se pro příchozí hovory na této lince, pokud volající, skupina ani fronta nemají přiřazené vyzvánění."
@@ -628,7 +628,7 @@
       "invalid_account_person": "Vyberte osobu v Home Assistant nebo pole vymažte.",
       "phone_mobile_missing": "Vyberte v kontaktech mobilní číslo propojené s účtem.",
       "phone_mail_recipient": "Povolte hlasovou schránku a vyberte příjemce SMTP.",
-      "trunk_number_plan_invalid": "Zkontrolujte čísla, délku a místní cíle. Odstraňte duplicity.",
+      "trunk_number_plan_invalid": "Zkontrolujte čísla, délku a místní cíle. Odstraňte duplicity. Pro každé přesné číslo vyberte cíl nebo odmítnutí hovoru.",
       "invalid_assist_limit": "Zadejte celé číslo od 1 do 16.",
       "phone_discovery_waiting": "Home Assistant od restartu tento telefon zatím nezjistil. Počkejte na nové oznámení telefonu nebo aktualizaci DHCP a zkuste to znovu."
     },
@@ -1062,7 +1062,7 @@
                 "trunk_allowed_ips": "Zdrojové IP adresy nebo sítě pro připojení bez registrace či ověření účtem SIP. Neomezené rozsahy jsou odmítnuty.",
                 "automation_routing_enabled": "Zapněte pouze tehdy, mají-li cíl hovoru vybírat automatizace Home Assistantu.",
                 "trunk_did_blocks": "K předvolbě se připojí poslední číslice. Zvoní jen přidělená linka.",
-                "trunk_did_exceptions": "Tato čísla mají přednost. Vyberte místní cíl.",
+                "trunk_did_exceptions": "Přesná čísla mají přednost před bloky. Vyberte místní cíl nebo ponechte pole prázdné a zvolte Odmítnout hovor.",
                 "trunk_did_unassigned": "Cíl při chybějící lince. Prázdné pole odmítne hovor.",
                 "preview_dids": "Zobrazí pravidla bez volání.",
                 "ringtone_id": "Použije se pro příchozí hovory na této lince, pokud volající, skupina ani fronta nemají přiřazené vyzvánění."
@@ -1135,7 +1135,7 @@
         "trunk_local_port_invalid": "Zadejte celé číslo od 1 do 65535 nebo 0 pro automatickou volbu.",
         "trunk_local_port_unsupported": "Pevný místní port vyžaduje registraci přes UDP bez přiřazeného účtu SIP pro příchozí hovory. Pro ostatní připojení zadejte 0.",
         "trunk_local_port_in_use": "Tento port SIP se již používá. Zvolte volný port, který nepoužívají telefony ani jiné trunky.",
-        "trunk_number_plan_invalid": "Zkontrolujte čísla, délku a místní cíle. Odstraňte duplicity."
+        "trunk_number_plan_invalid": "Zkontrolujte čísla, délku a místní cíle. Odstraňte duplicity. Pro každé přesné číslo vyberte cíl nebo odmítnutí hovoru."
       },
       "abort": {
         "reconfigure_successful": "Konfigurace trunku byla aktualizována."
@@ -2075,7 +2075,8 @@
         "unassigned": "Nepřiděleno",
         "offline": "Offline",
         "unavailable": "Nedostupné",
-        "unchanged": "Běžné směrování"
+        "unchanged": "Běžné směrování",
+        "rejected": "Hovor odmítnut"
       }
     },
     "did_blocks": {
@@ -2098,6 +2099,9 @@
         },
         "destination": {
           "name": "Cíl"
+        },
+        "reject": {
+          "name": "Odmítnout hovor"
         }
       }
     },

@@ -30,7 +30,8 @@ def did_form_fields(existing, destinations=()):
         vol.Optional(EXACT, default=routes[EXACT]): ObjectSelector({
             "multiple": True, "translation_key": "did_exceptions", "fields": {
                 "number": {"selector": TextSelector(), "required": True},
-                "destination": {"selector": SelectSelector(choices), "required": True},
+                "destination": {"selector": SelectSelector(choices)},
+                "reject": {"selector": BooleanSelector()},
             }}),
         vol.Optional(BLOCKS, default=routes[BLOCKS]): ObjectSelector({
             "multiple": True, "translation_key": "did_blocks", "fields": {
@@ -57,7 +58,7 @@ def validate_did_form(user_input, existing):
     return {}
 
 
-def did_preview(data, entries, sample, *, resolve, mailboxes, unassigned, offline, unavailable, unchanged):
+def did_preview(data, entries, sample, *, resolve, mailboxes, unassigned, offline, unavailable, unchanged, rejected):
     """Render a small bounded preview using the same scoped matching rules as admission."""
     from ...pbx.plan.inbound_numbers import match_number
     from ...pbx.plan.directory import MailboxMode
@@ -84,6 +85,8 @@ def did_preview(data, entries, sample, *, resolve, mailboxes, unassigned, offlin
         match = match_number(data, number, entries)
         if match is None:
             target = unchanged
+        elif match.rejected:
+            target = rejected
         elif not match.destination:
             target = unassigned
         else:

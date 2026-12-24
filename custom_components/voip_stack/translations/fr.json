@@ -210,7 +210,7 @@
               "trunk_allowed_ips": "Source IP addresses or networks for incoming connections without registration or SIP-account authentication. Unrestricted ranges are rejected.",
               "automation_routing_enabled": "Enable only when Home Assistant automation rules should choose the incoming destination.",
               "trunk_did_blocks": "Les derniers chiffres complètent le préfixe interne. Seuls les postes attribués sonnent.",
-              "trunk_did_exceptions": "Ces numéros sont prioritaires. Choisissez une destination locale.",
+              "trunk_did_exceptions": "Les numéros exacts sont prioritaires sur les blocs. Choisissez une destination locale ou laissez ce champ vide et sélectionnez Refuser l'appel.",
               "trunk_did_unassigned": "Destination en l'absence de poste unique. Laissez vide pour refuser l'appel.",
               "preview_dids": "Affiche les règles de la ligne sans passer d'appel.",
               "ringtone_id": "Utilisée pour les appels reçus sur cette ligne si aucune sonnerie n'est attribuée à l'appelant, au groupe ou à la file d'attente."
@@ -628,7 +628,7 @@
       "invalid_account_person": "Choisissez une personne de Home Assistant ou effacez le champ.",
       "phone_mobile_missing": "Choisissez un numéro de portable associé à ce compte dans Contacts.",
       "phone_mail_recipient": "Activez la messagerie et choisissez un destinataire SMTP.",
-      "trunk_number_plan_invalid": "Vérifiez les numéros, les chiffres et les destinations locales. Supprimez les doublons.",
+      "trunk_number_plan_invalid": "Vérifiez les numéros, les chiffres et les destinations locales. Supprimez les doublons. Pour chaque numéro exact, choisissez une destination ou le refus de l'appel.",
       "invalid_assist_limit": "Saisissez un entier de 1 à 16.",
       "phone_discovery_waiting": "Home Assistant n'a pas encore détecté ce téléphone depuis le redémarrage. Attendez une annonce du téléphone ou une mise à jour DHCP puis réessayez."
     },
@@ -1062,7 +1062,7 @@
                 "trunk_allowed_ips": "Source IP addresses or networks for incoming connections without registration or SIP-account authentication. Unrestricted ranges are rejected.",
                 "automation_routing_enabled": "Enable only when Home Assistant automation rules should choose the incoming destination.",
                 "trunk_did_blocks": "Les derniers chiffres complètent le préfixe interne. Seuls les postes attribués sonnent.",
-                "trunk_did_exceptions": "Ces numéros sont prioritaires. Choisissez une destination locale.",
+                "trunk_did_exceptions": "Les numéros exacts sont prioritaires sur les blocs. Choisissez une destination locale ou laissez ce champ vide et sélectionnez Refuser l'appel.",
                 "trunk_did_unassigned": "Destination en l'absence de poste unique. Laissez vide pour refuser l'appel.",
                 "preview_dids": "Affiche les règles de la ligne sans passer d'appel.",
                 "ringtone_id": "Utilisée pour les appels reçus sur cette ligne si aucune sonnerie n'est attribuée à l'appelant, au groupe ou à la file d'attente."
@@ -1135,7 +1135,7 @@
         "trunk_local_port_invalid": "Saisissez un nombre entier de 1 à 65535 ou 0 pour une attribution automatique.",
         "trunk_local_port_unsupported": "Un port local fixe nécessite un enregistrement UDP sans compte SIP associé aux appels entrants. Pour les autres connexions, indiquez 0.",
         "trunk_local_port_in_use": "Ce port SIP est déjà utilisé. Choisissez un port libre, distinct de ceux des téléphones et des autres trunks.",
-        "trunk_number_plan_invalid": "Vérifiez les numéros, les chiffres et les destinations locales. Supprimez les doublons."
+        "trunk_number_plan_invalid": "Vérifiez les numéros, les chiffres et les destinations locales. Supprimez les doublons. Pour chaque numéro exact, choisissez une destination ou le refus de l'appel."
       },
       "abort": {
         "reconfigure_successful": "Configuration du trunk mise à jour."
@@ -2075,7 +2075,8 @@
         "unassigned": "Non attribué",
         "offline": "Hors ligne",
         "unavailable": "Indisponible",
-        "unchanged": "Routage normal"
+        "unchanged": "Routage normal",
+        "rejected": "Appel refusé"
       }
     },
     "did_blocks": {
@@ -2098,6 +2099,9 @@
         },
         "destination": {
           "name": "Destination"
+        },
+        "reject": {
+          "name": "Refuser l'appel"
         }
       }
     },

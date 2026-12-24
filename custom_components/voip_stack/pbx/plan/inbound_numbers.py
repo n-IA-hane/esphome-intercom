@@ -43,12 +43,16 @@ def number_plan(data: Mapping[str, Any]) -> dict[str, Any]:
 
     exact = {}
     for item in rows(EXACT, 512):
-        if set(item) != {"number", "destination"}:
-            raise ValueError("Enter both number and destination")
-        number = _number(item["number"])
+        reject = item.get("reject", False)
+        if set(item) - {"number", "destination", "reject"} or not isinstance(reject, bool):
+            raise ValueError("Invalid exact number rule")
+        number = _number(item.get("number"))
         if number in exact:
             raise ValueError("Duplicate incoming number")
-        exact[number] = _destination(item["destination"])
+        destination = _destination(item.get("destination"), optional=reject)
+        if reject and destination:
+            raise ValueError("Choose either a destination or rejection")
+        exact[number] = {"reject": True} if reject else {"destination": destination}
     blocks = {}
     for item in rows(BLOCKS, 64):
         if set(item) - {"prefix", "digits", "extension_prefix"}:
@@ -64,7 +68,7 @@ def number_plan(data: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError("Duplicate or oversized number block")
         blocks[prefix, digits] = start
     return {
-        EXACT: [{"number": number, "destination": dest} for number, dest in exact.items()],
+        EXACT: [{"number": number, **rule} for number, rule in exact.items()],
         BLOCKS: [{"prefix": prefix, "digits": digits, "extension_prefix": start}
                  for (prefix, digits), start in blocks.items()],
         UNASSIGNED: _destination(data.get(UNASSIGNED, ""), optional=True),
@@ -76,12 +80,15 @@ class NumberMatch:
     destination: str
     generated: bool = False
     unassigned: bool = False
+    rejected: bool = False
 
 
 def match_number(data: Mapping[str, Any], number: str, entries: Sequence[RosterEntry]) -> NumberMatch | None:
     """Keep the received DID intact. Never turn unassigned suffixes into outgoing calls."""
     for row in data.get(EXACT, ()):
         if number == row["number"]:
+            if row.get("reject") is True:
+                return NumberMatch("", rejected=True)
             return NumberMatch(row["destination"])
     selected = None
     for block in data.get(BLOCKS, ()):

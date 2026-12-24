@@ -517,6 +517,7 @@ class TrunkFormMixin:
         try:
             summary = did_preview(data, entries, sample, resolve=resolve, mailboxes=mailboxes,
                 unassigned=labels.get(prefix + "unassigned", "Unassigned"),
+                rejected=labels.get(prefix + "rejected", "Call rejected"),
                 offline=labels.get(prefix + "offline", "Offline"),
                 unavailable=labels.get(prefix + "unavailable", "Unavailable"),
                 unchanged=labels.get(prefix + "unchanged", "Normal routing"))

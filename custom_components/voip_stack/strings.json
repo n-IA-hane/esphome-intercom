@@ -210,7 +210,7 @@
               "trunk_allowed_ips": "Source IP addresses or networks for incoming connections without registration or SIP-account authentication. Unrestricted ranges are rejected.",
               "automation_routing_enabled": "Enable only when Home Assistant automation rules should choose the incoming destination.",
               "trunk_did_blocks": "Add the last digits to the extension prefix. Only an assigned extension will ring.",
-              "trunk_did_exceptions": "These numbers take priority over blocks. Select a local destination.",
+              "trunk_did_exceptions": "Exact numbers take priority over blocks. Choose a local destination or leave it empty and select Reject call.",
               "trunk_did_unassigned": "Used when a block matches but no unique extension exists. Leave empty to reject the call.",
               "preview_dids": "Preview the rules on this line without placing a call.",
               "ringtone_id": "Used for incoming calls on this trunk unless the caller, group or queue has a ringtone."
@@ -628,7 +628,7 @@
       "invalid_account_person": "Choose a Home Assistant person or clear the field.",
       "phone_mobile_missing": "Choose a mobile number linked to this account in Contacts.",
       "phone_mail_recipient": "Enable voicemail and select an existing SMTP recipient.",
-      "trunk_number_plan_invalid": "Check the numbers, variable digit count and local destinations. Remove duplicates.",
+      "trunk_number_plan_invalid": "Check the numbers, variable digit count and local destinations. Remove duplicates. Choose one destination or rejection for each exact number.",
       "invalid_assist_limit": "Enter a whole number from 1 to 16.",
       "phone_discovery_waiting": "Home Assistant has not seen this phone since restarting. Wait for a new announcement or DHCP record and try again."
     },
@@ -1062,7 +1062,7 @@
                 "trunk_allowed_ips": "Source IP addresses or networks for incoming connections without registration or SIP-account authentication. Unrestricted ranges are rejected.",
                 "automation_routing_enabled": "Enable only when Home Assistant automation rules should choose the incoming destination.",
                 "trunk_did_blocks": "Add the last digits to the extension prefix. Only an assigned extension will ring.",
-                "trunk_did_exceptions": "These numbers take priority over blocks. Select a local destination.",
+                "trunk_did_exceptions": "Exact numbers take priority over blocks. Choose a local destination or leave it empty and select Reject call.",
                 "trunk_did_unassigned": "Used when a block matches but no unique extension exists. Leave empty to reject the call.",
                 "preview_dids": "Preview the rules on this line without placing a call.",
                 "ringtone_id": "Used for incoming calls on this trunk unless the caller, group or queue has a ringtone."
@@ -1135,7 +1135,7 @@
         "trunk_local_port_invalid": "Enter a whole number from 1 to 65535 or use 0 for automatic assignment.",
         "trunk_local_port_unsupported": "A fixed local port requires UDP registration without an incoming SIP account. Set the port to 0 for other connections.",
         "trunk_local_port_in_use": "This SIP port is already in use. Choose a free port, different from those used by phones and other trunks.",
-        "trunk_number_plan_invalid": "Check the numbers, variable digit count and local destinations. Remove duplicates."
+        "trunk_number_plan_invalid": "Check the numbers, variable digit count and local destinations. Remove duplicates. Choose one destination or rejection for each exact number."
       },
       "abort": {
         "reconfigure_successful": "Trunk configuration updated."
@@ -2075,7 +2075,8 @@
         "unassigned": "Unassigned",
         "offline": "Offline",
         "unavailable": "Unavailable",
-        "unchanged": "Normal routing"
+        "unchanged": "Normal routing",
+        "rejected": "Call rejected"
       }
     },
     "did_blocks": {
@@ -2098,6 +2099,9 @@
         },
         "destination": {
           "name": "Destination"
+        },
+        "reject": {
+          "name": "Reject call"
         }
       }
     },
