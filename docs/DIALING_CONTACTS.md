@@ -17,9 +17,9 @@ to 50 contacts at a time.
 <img src="images/phonebook-picker.png" width="410" alt="The Dashboard phonebook shows the first page of 900 shared contacts with a search field and page controls">
 
 For example, searching for the library finds everyone who works there.
-Choose Amina to see her two numbers, then tap the one you need.
+Choose Paige Turner to see her two numbers, then tap the one you need.
 
-<img src="images/phonebook-numbers.png" width="410" alt="A search for Harbour shows four contacts at Harbour Library with Amina's two numbers expanded">
+<img src="images/phonebook-numbers.png" width="410" alt="A search for Harbour shows four contacts at Harbour Library with Paige's two numbers expanded">
 
 ## Call or transfer from a phone card
 
@@ -40,7 +40,7 @@ independent.
 
 ## Choose which contacts get shortcuts
 
-Suppose you call Amina at the library every morning and on a mobile during
+Suppose you call Paige at the library every morning and on a mobile during
 weekends. You can put both numbers on the same screen.
 
 1. Open **Phonebook** on the card or Dashboard. Check the account name and

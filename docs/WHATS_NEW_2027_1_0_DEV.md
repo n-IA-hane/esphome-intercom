@@ -20,20 +20,20 @@ that only administrators can browse. Both settings support caller ID.
 
 ## Give each account its own shortcuts
 
-In **Contacts**, the **Visibility** column tells you who can find Amina in
-the phonebook. The **Quick contacts** column tells you which extensions
+In **Contacts**, the **Visibility** column tells you who can find Paige in
+the phonebook. The **Favorites** column tells you which extensions
 have a button for her number. You can change one without changing the other.
 
 <img src="images/contacts-overview.png" width="760" alt="Contact categories and separate columns for visibility and shortcuts">
 
 On the SIP card or Dashboard, open **Phonebook** and tap the star beside
-Amina's mobile. Open the settings gear, choose **Quick contacts**, drag
+Paige's mobile. Open the settings gear, choose **Favorites**, drag
 the numbers into order and press **Save** once.
 
 <img src="images/quick-contacts-card.png" width="390" alt="Reorder a personal list, then save or cancel">
 
 Everyone who uses this SIP account shares its list. New extensions are
-searchable in the phonebook. Choose **Use automatic quick contacts** to
+searchable in the phonebook. Choose **Use default list** to
 return to a list that includes new extensions automatically.
 
 Compatible [desk phones](PHONE_PROVISIONING.md#follow-an-accounts-quick-contacts)
@@ -148,7 +148,7 @@ with existing Home Assistant automations.
 
 ## When the last operator goes home
 
-I like hold music. I draw the line at making someone listen until Monday.
+I like hold music, especially if it's gore metal. Even I wouldn't make someone listen until Monday.
 
 Create an enabled SIP account called **SalesMail**, give it extension
 **3000** and turn on **Voicemail**. Leave the phones unassigned. Choose a
