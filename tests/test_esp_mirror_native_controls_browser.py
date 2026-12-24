@@ -44,8 +44,8 @@ def test_shared_sip_account_mirror_calls_answers_and_hangs_up_on_its_esp(card_pa
       }
       await card._findEntityIds();card._render();
     }""", registered_host)
-    assert page.get_by_role("button", name="Contatto rapido precedente", exact=True).is_visible()
-    page.get_by_role("button", name="Contatto rapido successivo", exact=True).click()
+    assert page.get_by_role("button", name="Preferito precedente", exact=True).is_visible()
+    page.get_by_role("button", name="Preferito successivo", exact=True).click()
     assert page.evaluate("card._getDestination()") == "Casa"
     page.get_by_role("button", name="Chiama", exact=True).click()
     page.wait_for_function("!card._starting")

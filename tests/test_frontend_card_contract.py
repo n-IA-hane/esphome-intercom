@@ -696,11 +696,11 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn('statusRow.setAttribute("aria-live", "polite")', source)
         self.assertIn('err.setAttribute("role", "alert")', source)
         self.assertIn(
-            'prevBtn.setAttribute("aria-label", translate("Previous quick contact"))',
+            'prevBtn.setAttribute("aria-label", translate("Previous favorite"))',
             source,
         )
         self.assertIn(
-            'nextBtn.setAttribute("aria-label", translate("Next quick contact"))',
+            'nextBtn.setAttribute("aria-label", translate("Next favorite"))',
             source,
         )
         self.assertIn('els.keypadBtn.setAttribute("aria-expanded"', source)
