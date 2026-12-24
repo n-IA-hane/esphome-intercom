@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from .sip_peer_sockets import bind_media_pair
 from .socket_document_test_inputs import SocketBrowser, owned_sip_client_runtime
 from .browser_outbound_test_inputs import browser_outbound as browser_outbound
 
@@ -59,10 +60,9 @@ async def test_dahua_factory_sip_to_browser_accepts_receive_packetization(
     remote = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     remote.bind(("127.0.0.1", 0))
     remote.setblocking(False)
-    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    probe.bind(("127.0.0.1", 0))
-    local_port = probe.getsockname()[1]
-    probe.setblocking(False)
+    # Reserve both ports before the SIP transport chooses an ephemeral port.
+    media, control = bind_media_pair()
+    local_port = media.getsockname()[1]
     requests = []
 
     class Door(asyncio.DatagramProtocol):
@@ -92,7 +92,7 @@ async def test_dahua_factory_sip_to_browser_accepts_receive_packetization(
 
     transport, _ = await loop.create_datagram_endpoint(Door, local_addr=("127.0.0.1", 0))
     client = sip_client.SipCallClient(**await _factory_arguments(browser_outbound, local_port))
-    client.audio_rtp_socket, probe = probe, None
+    client.audio_rtp_socket, client.audio_rtcp_socket = media, control
     browser, sessions = SocketBrowser(), {}
     registry = None
     hass = SimpleNamespace(
@@ -164,8 +164,6 @@ async def test_dahua_factory_sip_to_browser_accepts_receive_packetization(
             assert [(right.timestamp - left.timestamp) & 0xFFFFFFFF
                     for left, right in zip(outgoing, outgoing[1:])] == [320] * 3
     finally:
-        if probe is not None:
-            probe.close()
         if registry is not None:
             await registry.shutdown()
             assert not registry.sessions
@@ -191,8 +189,9 @@ async def test_dahua_factory_sip_to_browser_accepts_receive_packetization(
                for row in caplog.records)
     assert client.dialog is None and client.transport is None and not sessions
     assert any(request.method == "BYE" for request in requests)
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reopened:
-        reopened.bind(("127.0.0.1", local_port))
+    for port in (local_port, local_port + 1):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reopened:
+            reopened.bind(("127.0.0.1", port))
 
 
 @pytest.mark.parametrize("encoding,rate,pt", [("L16", 16000, 96), ("PCMU", 8000, 0), ("PCM", 16000, 97)])
