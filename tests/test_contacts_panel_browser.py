@@ -163,6 +163,8 @@ def test_link_accounts_from_an_existing_phone_without_creating_a_second_account(
         expect(dialog.get_by_label("Name", exact=True)).to_have_value("Office")
         dialog.get_by_label("Link an existing account").select_option("home")
         expect(dialog.get_by_text("Living room · 202 · home", exact=True)).to_be_visible()
+        expect(dialog.get_by_label("Number", exact=True)).to_have_count(0)
+        dialog.get_by_role("button", name="Add number").click()
         dialog.get_by_label("Number", exact=True).fill("03333333")
         expect(dialog.get_by_label("Private number")).to_be_checked()
         assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth")

@@ -104,6 +104,10 @@ def test_editing_the_contact_address_retargets_enabled_delivery_at_save(contacts
     dialog = open_office(page, recipient="old@example.org")
     email = dialog.get_by_label("Email address")
     send = dialog.get_by_label("Send recordings by email")
+    expect(dialog.get_by_label("Enabled", exact=True)).to_have_count(0)
+    expect(dialog.get_by_label("Number", exact=True)).to_have_count(0)
+    expect(dialog.get_by_role("button", name="Add number")).to_be_visible()
+    expect(dialog.get_by_label("Link an existing account")).not_to_be_visible()
     expect(send).to_be_checked()
     expect(send).to_be_enabled()
     expect(dialog.locator(".mailbox input[type=radio]")).to_have_count(0)
@@ -201,6 +205,7 @@ def test_address_updates_all_enabled_mailboxes_with_independent_smtp_removal(con
     page.evaluate("""Object.assign(accounts[1].voicemail, {enabled:true, recipient:"home@example.org",
       has_recipient:true, can_remove:true, sender_id:"work"})""")
     dialog = open_office(page, recipient="desk@example.org")
+    dialog.locator("summary").filter(has_text="SIP accounts").click()
     dialog.get_by_label("Link an existing account").select_option("home")
     email = dialog.get_by_label("Email address")
     email.fill("both@example.org")
@@ -362,6 +367,7 @@ def test_failed_second_mailbox_retries_only_the_unsaved_change(contacts):
       };
     }""")
     dialog = open_office(page)
+    dialog.locator("summary").filter(has_text="SIP accounts").click()
     dialog.get_by_label("Link an existing account").select_option("home")
     dialog.get_by_label("Email address").fill("office@example.org")
     for group in dialog.locator(".mailbox").all():
@@ -423,6 +429,7 @@ def test_failed_retarget_reports_the_account_and_still_updates_other_mailboxes(c
       };
     }""")
     dialog = open_office(page, recipient="desk@example.org")
+    dialog.locator("summary").filter(has_text="SIP accounts").click()
     dialog.get_by_label("Link an existing account").select_option("home")
     dialog.get_by_label("Email address").fill("both@example.org")
     save = dialog.get_by_role("button", name="Save", exact=True)

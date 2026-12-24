@@ -168,7 +168,8 @@ credential. Choose **Save** to create the account or **Cancel** to go back.
 <img src="images/contacts-new-account.png" width="390" alt="The three extension choices for Alex with Create a new extension selected and 201 as the number to dial">
 
 You can also start on an existing SIP account. Choose **Contact details**
-beside the account and select a manual contact or **New contact**. A single
+beside the account. Expand **SIP accounts** to link an existing contact or
+choose **New contact**. Use **Add number** for an additional number. A single
 account can belong to one contact at a time. Use **Unlink from this contact** and save before
 moving it. Changing the account's username keeps the link. Deleting and
 recreating an account with the same login does not restore it.

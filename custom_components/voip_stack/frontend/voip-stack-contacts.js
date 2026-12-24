@@ -1574,7 +1574,7 @@ class ContactsPanel extends HTMLElement {
     }
     draft.accountMode = draft.links.length ? "link" : "contact";
     draft.accountExtension = "";
-    if (!draft.numbers.length || options?.mobile) this.addNumber();
+    if (options?.mobile || (!draft.numbers.length && !draft.links.length)) this.addNumber();
     this.editDialog.onclose = () => draft.photo.image?.close();
     this.renderEditor("");
     if (!this.editDialog.open) this.editDialog.showModal();
@@ -1889,7 +1889,7 @@ class ContactsPanel extends HTMLElement {
 
   contactSnapshot(draft) {
     return JSON.stringify([draft.name.trim(), draft.email.trim(), draft.organization.trim(), draft.extension.trim(), draft.sip_uris,
-      draft.categories, draft.enabled, draft.share_override, draft.person, draft.links, draft.visibility.quick,
+      draft.categories, draft.share_override, draft.person, draft.links, draft.visibility.quick,
       draft.visibility.mode, visibleTo(draft.visibility), draft.ringtone,
       draft.numbers.filter(n => n.raw.trim()).map(n => [n.raw.trim(), n.label, n.preferred, n.number_id, n.private])]);
   }
@@ -1944,7 +1944,6 @@ class ContactsPanel extends HTMLElement {
       type: "text", value: draft.categories.join(", "),
       oninput: () => { draft.categories = categories.value.split(",").map((c) => c.trim()).filter(Boolean); },
     });
-    const enabled = h("input", { type: "checkbox", checked: draft.enabled, onchange: () => { draft.enabled = enabled.checked; } });
     const privateOnly = h("p", {class: "muted", textContent:
       t("Only private numbers. Add a public number to show this contact in the phonebook.")});
     const disabledHelp = h("p", {class: "muted", textContent:
@@ -1999,7 +1998,6 @@ class ContactsPanel extends HTMLElement {
       for (const button of this.editDialog.querySelectorAll("[data-configure], .buttons .primary")) button.disabled = empty;
     });
     const sound = this.soundPicker(draft.ringtone, v => { draft.ringtone = v; });
-    const noNumber = h("p", {class: "muted", textContent: t("The extension belongs to the SIP account. Phonebook visibility here only applies to additional numbers.")});
     const unlinked = h("p", {class: "notice", role: "status"});
     const refreshQuick = () => {
       const blank = !draft.numbers.some(row => row.raw.trim()) && !draft.extension.trim() &&
@@ -2013,8 +2011,7 @@ class ContactsPanel extends HTMLElement {
       const onlyPrivate = !this.hasPublicNumber(draft) && draft.numbers.some(row => row.private && row.raw.trim());
       privateOnly.hidden = !draft.enabled || !onlyPrivate;
       disabledHelp.hidden = draft.enabled;
-      noNumber.hidden = !(blank && draft.links.length);
-      visibility.node.hidden = !noNumber.hidden;
+      visibility.node.hidden = blank && draft.accountMode !== "contact";
       visibility.refresh(!draft.enabled || onlyPrivate);
     };
     this.editDialog.onchange = refreshQuick;
@@ -2029,22 +2026,26 @@ class ContactsPanel extends HTMLElement {
     const mailboxAccounts = draft.links
       .map(link => draft.options?.accounts.find(row => row.subentry_id === link.subentry_id))
       .filter(row => row?.voicemail);
+    const accounts = this.accountFields(draft);
+    const compact = mailboxAccounts.length && draft.accountMode === "link" && !accounts.querySelector(".warn,.badge");
     this.editDialog.replaceChildren(
       h("h2", { id: "edit-title", textContent: title }),
       field(t("Name"), name),
       field(t("Email address"), email),
-      mailboxAccounts.length > 0 ? h("p", {class: "muted",
+      mailboxAccounts.length > 1 ? h("p", {class: "muted",
         textContent: t("Changing this private address updates email delivery for all checked mailboxes. Clearing it stops email delivery.")}) : "",
       ...mailboxAccounts.map(row => this.mailboxFields(draft, row)),
       h("fieldset", {}, h("legend", { textContent: t("Numbers") }), numbers,
         numbers.length > 1 ? h("p", {class: "muted", textContent: t("Choose a preferred number for quick calls. You can still pick another number in Phonebook.")}) : null,
-        draft.options ? h("p", {class: "muted", textContent: t("Private numbers can identify callers and forward calls. They are excluded from phone directories and exports.")}) : null,
+        draft.options && numbers.length ? h("p", {class: "muted", textContent: t("Private numbers can identify callers and forward calls. They are excluded from phone directories and exports.")}) : null,
         h("button", {
           type: "button", textContent: t("Add number"),
           onclick: () => { this.addNumber(); this.renderEditor(""); this.editDialog.querySelectorAll(".number-row input[type=text]").item(draft.numbers.length - 1)?.focus(); },
         })),
-      this.accountFields(draft) || "", unlinked,
-      visibility.node, noNumber, privateOnly, disabledHelp,
+      compact ? h("details", {class: "extra", open: !!draft.linksOpen,
+        ontoggle: event => { draft.linksOpen = event.target.open; }},
+        h("summary", {textContent: t("SIP accounts")}), accounts) : accounts || "", unlinked,
+      visibility.node, privateOnly, disabledHelp,
       ...(sound ? [field(t("Ringtone"), sound),
         h("p", {class: "muted", textContent: t("Use this sound when this person calls.")})] : []),
       h("details", {class: "extra", open: draft.moreOpen ?? (!draft.options || !!(draft.organization || draft.categories.length || draft.photo.url || draft.person)),
@@ -2058,7 +2059,6 @@ class ContactsPanel extends HTMLElement {
           ? "Optional. Assign a short number to call this contact or enter a SIP address. This does not create an account."
           : "Leave these two fields empty unless the contact needs a separate route. Set each account's extension in its own settings.")}),
         field(t("Extension"), extension), field(t("SIP URI"), sip)),
-      h("label", { class: "field inline" }, enabled, h("span", { textContent: t("Enabled") })),
       errorBox,
       h("div", { class: "buttons" },
         h("button", { type: "button", textContent: t("Cancel"), onclick: () => this.editDialog.close() }),
