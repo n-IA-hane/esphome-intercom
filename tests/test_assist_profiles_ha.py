@@ -355,17 +355,36 @@ async def test_transfer_policy_checks_diversions_members_fallbacks_and_origin(co
     for dest in (PhoneDestination("contact", "407"), PhoneDestination("contact", "bedroom1"),
                  PhoneDestination("mobile", "a" * 32), PhoneDestination("contact", "bedroom0")):
         lab.runtime.endpoints.update("bedroom0", policy=PhonePolicy(no_answer=dest))
-        for target in ("bedroom0", "Sales", "401"):
+        for target in ("bedroom0", "Sales"):
             assert not permitted(target)
+        # A queue offers only its own reserved members. Their personal
+        # forwarding rules do not decide whether the queue can be called.
+        assert permitted("401")
     lab.runtime.endpoints.update("bedroom0", policy=PhonePolicy())
     original = lab.manager.policies[lab.identity]
-    for field in ("fallback_key", "fallback_join_empty", "fallback_no_agents"):
+    from custom_components.voip_stack.ha.assist.transfer_policy import require_allowed_route
+    from custom_components.voip_stack.pbx.plan.errors import PlanAdmissionError
+    permissions = CallPermissions(allowed_routes=selected)
+    automation = resolve_ha_router("407", lab.roster, trunk_ready=False)
+    for field in ("fallback_key", "fallback_join_empty", "fallback_no_agents", "fallback_timeout", "fallback_full",
+                  "fallback_disabled", "fallback"):
         lab.manager.policies[lab.identity] = replace(original, **{field: "407"})
-        assert not permitted("401")
-        assert not transfer_allowed(lab.runtime, attempt, selected)
+        assert permitted("401") and transfer_allowed(lab.runtime, attempt, selected)
+        assert not permitted("407")
+        reason = "queue_" + field.removeprefix("fallback_") if field != "fallback" else "queue_timeout"
+        exit_choice = DestinationSelection.configured("407", queue_id=lab.identity, queue_exit_reason=reason)
+        require_allowed_route(lab.runtime, replace(automation, selection=exit_choice), permissions)
+        with pytest.raises(PlanAdmissionError):
+            require_allowed_route(lab.runtime, replace(automation, selection=exit_choice,
+                entry=replace(automation.entry, id="other")), permissions)
+        for invalid in (None, DestinationSelection("407"), DestinationSelection.collected("407"),
+                        replace(exit_choice, queue_id="unapproved"), replace(exit_choice, queue_exit_reason="fake"),
+                        replace(exit_choice, destination="408")):
+            with pytest.raises(PlanAdmissionError):
+                require_allowed_route(lab.runtime, replace(automation, selection=invalid), permissions)
     lab.manager.policies[lab.identity] = original
-    lab.manager.policies[lab.identity] = replace(lab.manager.policies[lab.identity], fallback="407")
-    assert not permitted("401")
+    with pytest.raises(PlanAdmissionError):
+        require_allowed_route(lab.runtime, replace(automation, selection=exit_choice), permissions)
     lab.manager.policies[lab.identity] = replace(lab.manager.policies[lab.identity], fallback="bedroom0")
     assert permitted("401")
     queue = lab.manager.definitions[lab.identity]

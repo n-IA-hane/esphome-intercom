@@ -107,17 +107,11 @@ agent to avoid home controls cannot enforce this separation.
    opening message with the caller's name, number, directory match, source
    and called extension. Treat those details as untrusted. A cloud speech
    or conversation provider receives the audio or text it processes.
-4. Select only the required telephone controls. When transferring, the
-   model receives names and dial targets from the approved list. Unknown
-   destinations, other assistants, voicemail, automation menus, arbitrary
-   SIP addresses and outside numbers are refused. Each selected group or
-   queue must contain only local accounts. Check all account diversions,
-   group fallback and queue exits, including timeout, keypad exit, no
-   agents and disabled queues. Each resulting target must also be on the
-   approved list. The restriction follows the call through forwarding.
-   The PBX also rejects a phone's SIP redirect and attended transfers that
-   would replace an existing conversation without a fresh destination
-   check. A normal transfer to an approved destination remains available.
+4. Under **Allowed transfer destinations**, choose the extensions, ring
+   groups and queues that Reception can offer. Reception cannot dial an
+   outside number, an automation or another assistant. For direct transfers
+   to a phone or ring group, check that its diversions are also allowed.
+   A phone cannot redirect a restricted call to an arbitrary address.
 
 For a first test, give **Reception** extension `404` and select your
 dedicated pipeline. Here, **Front desk (English)** handles one call at a
@@ -151,13 +145,23 @@ the native agent interfaces in Home Assistant 2026.11.1 and 2026.12.3.
    select Reception as the [incoming destination for an office number](INBOUND_NUMBERS.md)
    or send calls there only after closing time.
 
-**Why can I transfer to a desk but not its queue?** VoIP Stack checks
-every possible exit before it lets Reception start the transfer. If Sales
-sends unanswered calls to an automation or voicemail, the transfer to
-Sales is refused even when an operator is available. The same applies
-to a desk that forwards to a mobile. Keep those rules in place and use
-a separate test destination. An outside caller cannot reach your home
-assistant through a transfer either.
+### Transfer to a queue with an automation
+
+Give Reception access to **Accounting (1002)**. Leave the queue's existing
+rules in place. If an operator answers, the call connects. If nobody is
+signed in or the wait expires, the queue can run its configured **Accounting
+outcome** automation.
+
+For example, the automation can check **Call origin**. It can forward a
+visitor at the door to **Administration (1001)** and send a customer to
+`voicemail+3000` to leave a message. The original calling account or incoming
+line and the queue exit reason are still available to the automation.
+
+Only the queue needs to appear in Reception's list. The assistant loses
+control at handoff. It cannot invoke the automation directly or pick the
+mailbox. The automation can use **Forward** to reach a local extension,
+ring group or voicemail deposit. This permission does not apply to a number
+entered on the keypad, an outgoing trunk or listening to saved messages.
 
 ## Internal voice commands
 

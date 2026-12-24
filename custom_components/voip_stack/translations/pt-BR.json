@@ -1713,7 +1713,7 @@
             "mode": "O assistente interno pode controlar os dispositivos que você autorizar. A recepção pode atender e transferir chamadas apenas para destinos permitidos. Ela não pode controlar dispositivos.",
             "allow_external": "Permita que a recepção atenda chamadas externas. Nas configurações de chamadas recebidas, escolha quais serão encaminhadas para este ramal.",
             "advanced_call_context": "Envie nome, número, contato encontrado, origem e ramal discado no início da chamada. Esses dados não comprovam a identidade. Desative para deixar quem ligou falar primeiro.",
-            "destinations": "Escolha contas locais, grupos de toque ou filas. Autorize também os desvios e os destinos alternativos. Menus e números externos ficam excluídos."
+            "destinations": "Escolha os ramais, grupos de toque e filas que o assistente pode chamar. A fila pode encaminhar chamadas não atendidas para sua automação ou caixa postal."
           }
         }
       },

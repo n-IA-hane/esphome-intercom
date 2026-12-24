@@ -2,6 +2,13 @@
 
 ## 2027.1.0-dev
 
+### Transfer callers to a queue with an automation
+
+A receptionist can now transfer calls to an approved queue even if the
+queue uses an automation for unanswered calls. The queue keeps its
+[configured exits](docs/ASSIST_INTENTS.md#transfer-to-a-queue-with-an-automation).
+The assistant cannot call the automation directly.
+
 ### See who is calling
 
 A compatible desk phone can display a [caller photo](docs/LDAP_PHONES.md#contact-photos)

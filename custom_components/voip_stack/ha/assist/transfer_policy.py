@@ -9,7 +9,7 @@ from __future__ import annotations
 from ...pbx.account.phone_policy import DestinationKind
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.route_selection import DestinationSource
-from ...pbx.plan.directory import DirectoryService, GroupKind
+from ...pbx.plan.directory import DirectoryService, GroupKind, MailboxMode
 from ...pbx.plan.errors import PlanAdmissionError
 from ...pbx.plan.router import resolve_ha_router
 from ...pbx.plan.routing import RouteAction
@@ -45,7 +45,7 @@ def destination_choices(runtime):
 
 
 def transfer_allowed(runtime, decision, selected: frozenset[str]) -> bool:
-    """Check the resolved route, including every member and configured diversion."""
+    """Check direct choices and local membership. Queues own their exit policy."""
     if not selected or runtime.directory is None:
         return False
     entries = list(runtime.directory.snapshot())
@@ -106,17 +106,52 @@ def transfer_allowed(runtime, decision, selected: frozenset[str]) -> bool:
                 (member := runtime.endpoints.by_username(username)) is None or member.endpoint_id not in queue.members
                 for username in row.group.members)):
             return False
-        try:
-            policy = manager.policy(identity)
-        except (KeyError, ValueError):
-            return False
-        return (all(safe_member(runtime.endpoints.get(member), visited) for member in queue.members)
-                and all(safe_redirect(target, visited) for target in policy.fallback_destinations()))
+        # The assistant selects the queue. Its configured exits belong to
+        # the PBX and are checked only if that specific exit actually runs.
+        return all(runtime.endpoints.get(member) is not None for member in queue.members)
 
     return allowed(decision, frozenset())
 
 
+def _queue_handoff(runtime, decision, selected):
+    """Allow only an approved queue's own exit and its local HA continuation."""
+    from ..automation.call_filters import QUEUE_EXIT_REASONS
+
+    choice = decision.selection
+    row = decision.entry
+    if (not choice or not choice.queue_id or "queue:" + choice.queue_id not in selected
+            or not row or not row.enabled or decision.action is RouteAction.TRUNK):
+        return False
+    if choice.source is DestinationSource.CONFIGURATION:
+        if choice.queue_exit_reason not in QUEUE_EXIT_REASONS or runtime.queues is None:
+            return False
+        try:
+            policy = runtime.queues.policy(choice.queue_id)
+        except (KeyError, ValueError):
+            return False
+        if not choice.destination or policy.fallback_for(choice.queue_exit_reason) != choice.destination:
+            return False
+        if decision.action is RouteAction.AUTOMATION:
+            target = runtime.directory.resolve(choice.destination) if runtime.directory else None
+            return bool(target and target.id == row.id and target.service == row.service)
+    elif choice.source is not DestinationSource.QUEUE_AUTOMATION:
+        return False
+    if decision.action is RouteAction.VOICEMAIL:
+        return row.mailbox is not None and row.mailbox.mode is MailboxMode.DEPOSIT
+    key = destination_key(runtime, row)
+    if key.startswith("ring:"):
+        return (decision.action is RouteAction.GROUP and bool(row.group.members)
+                and all(runtime.endpoints.get(member) is not None for member in row.group.members))
+    if key.startswith("phone:"):
+        return (decision.action in (RouteAction.FORWARD, RouteAction.ANSWER_HA)
+                or (decision.action is RouteAction.GROUP and decision.account is not None
+                    and decision.account.endpoint_id == row.reference.endpoint_id))
+    return False
+
+
 def require_allowed_route(runtime, decision, permissions):
-    if permissions.allowed_routes is not None and not transfer_allowed(runtime, decision, permissions.allowed_routes):
+    selected = permissions.allowed_routes
+    if selected is not None and not (_queue_handoff(runtime, decision, selected)
+                                     or transfer_allowed(runtime, decision, selected)):
         raise PlanAdmissionError(TerminalReason.FORBIDDEN,
             "The destination is outside this call's permitted routes", code="destination_not_allowed")

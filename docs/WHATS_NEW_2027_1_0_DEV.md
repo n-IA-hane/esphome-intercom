@@ -217,6 +217,9 @@ In **VoIP Stack > Add telephone assistant**, give each role its own number.
 For example, dial **403** for your home assistant and **404** for Reception.
 [Try a call to Sales before routing outside calls](ASSIST_INTENTS.md#do-i-need-two-voice-assistants).
 
+A receptionist can now transfer callers to a queue that uses an automation
+when no one answers. [See how one queue handles customers and the doorbell](ASSIST_INTENTS.md#transfer-to-a-queue-with-an-automation).
+
 ## Set up a desk phone
 
 A desk phone can now keep the same provisioning URL at home and in the

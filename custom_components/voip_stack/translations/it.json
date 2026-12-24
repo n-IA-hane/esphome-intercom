@@ -1713,7 +1713,7 @@
             "mode": "L'assistente interno può controllare i dispositivi che gli hai autorizzato. Il receptionist può gestire le chiamate e trasferirle alle sole destinazioni consentite. Non può controllare i dispositivi di casa.",
             "allow_external": "Permetti al receptionist di rispondere a chi chiama da fuori. Nelle impostazioni delle chiamate in ingresso scegli quali chiamate inviare a questo interno.",
             "advanced_call_context": "A inizio chiamata invia nome, numero, contatto trovato in rubrica, provenienza e interno chiamato. Questi dati non provano chi stia chiamando. Lascia disattivato se vuoi che parli prima il chiamante.",
-            "destinations": "Scegli account locali, gruppi di squillo o code. Autorizza anche le deviazioni e le destinazioni di riserva. Sono esclusi i menu e i numeri esterni."
+            "destinations": "Scegli gli interni, i gruppi di squillo e le code che l'assistente può chiamare. Se nessuno risponde, la coda può inviare la chiamata alla propria automazione o segreteria."
           }
         }
       },

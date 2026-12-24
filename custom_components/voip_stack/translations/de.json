@@ -1713,7 +1713,7 @@
             "mode": "Der interne Assistent kann freigegebene Geräte steuern. Der Empfang kann Anrufe bearbeiten und nur an erlaubte Ziele weiterleiten. Er kann keine Geräte steuern.",
             "allow_external": "Erlauben Sie dem Empfang, externe Anrufe anzunehmen. Legen Sie bei den eingehenden Anrufen fest, welche diese Nebenstelle erreichen.",
             "advanced_call_context": "Zu Beginn werden Name, Nummer, Telefonbucheintrag, Herkunft und gewählte Nebenstelle gesendet. Diese Angaben belegen keine Identität. Lassen Sie die Option aus, damit der Anrufer zuerst spricht.",
-            "destinations": "Wähle lokale Konten, Rufgruppen oder Warteschlangen. Auch Weiterleitungen und Ausweichziele müssen erlaubt sein. Menüs und externe Nummern sind ausgeschlossen."
+            "destinations": "Wähle die Nebenstellen, Rufgruppen und Warteschlangen, die der Assistent anrufen darf. Eine Warteschlange kann unbeantwortete Anrufe an ihre Automatisierung oder Mailbox weiterleiten."
           }
         }
       },

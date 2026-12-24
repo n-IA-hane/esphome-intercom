@@ -1713,7 +1713,7 @@
             "mode": "L'assistant interne peut contrôler les appareils que vous lui autorisez. L'accueil peut gérer les appels et les transférer vers les seules destinations autorisées. Il ne peut pas contrôler vos appareils.",
             "allow_external": "Autorisez l'accueil à répondre aux appels externes. Dans les réglages des appels entrants, choisissez les appels à envoyer à ce poste.",
             "advanced_call_context": "Transmettez le nom, le numéro, la fiche trouvée, la provenance et le poste appelé en début d'appel. Ces données ne prouvent pas l'identité. Désactivez cette option pour laisser l'appelant parler en premier.",
-            "destinations": "Choisissez des comptes locaux, des groupes de sonnerie ou des files d'attente. Les renvois et les destinations de secours doivent aussi être autorisés. Les menus et les numéros externes sont exclus."
+            "destinations": "Choisissez les postes, groupes de sonnerie et files d'attente que l'assistant peut appeler. Une file peut envoyer les appels sans réponse à son automatisation ou à sa messagerie vocale."
           }
         }
       },

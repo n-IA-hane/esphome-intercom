@@ -1713,7 +1713,7 @@
             "mode": "An internal assistant can control devices you let it use. A receptionist can handle calls and transfer callers to approved destinations, but cannot control your devices.",
             "allow_external": "Let the receptionist answer outside callers. Choose which calls reach this extension in your incoming call settings.",
             "advanced_call_context": "Send the caller's name, number, Phonebook match, call origin and dialed extension when the call starts. These details do not verify identity. Leave this off to let the caller speak first.",
-            "destinations": "Choose local accounts, ring groups or queues. Every diversion and fallback must also be allowed. Menus and external numbers are excluded."
+            "destinations": "Choose the extensions, ring groups and queues the assistant can call. A queue can still send unanswered calls to its own automation or voicemail."
           }
         }
       },

@@ -1713,7 +1713,7 @@
             "mode": "Interní asistent může ovládat zařízení, která mu povolíte. Recepce může vyřizovat hovory a přepojovat pouze na povolené cíle. Nemůže ovládat zařízení.",
             "allow_external": "Povolte recepci přijímat externí hovory. V nastavení příchozích hovorů vyberte, které hovory mají směřovat na tuto linku.",
             "advanced_call_context": "Na začátku hovoru se odešle jméno, číslo, nalezený kontakt, původ hovoru a volaná linka. Tyto údaje neověřují totožnost. Pokud má první promluvit volající, nechte volbu vypnutou.",
-            "destinations": "Vyberte místní účty, vyzváněcí skupiny nebo fronty. Povolte také přesměrování a náhradní cíle. Nabídky a externí čísla jsou vyloučeny."
+            "destinations": "Vyberte linky, vyzváněcí skupiny a fronty, na které smí asistent volat. Fronta může nezodpovězené hovory předat své automatizaci nebo hlasové schránce."
           }
         }
       },

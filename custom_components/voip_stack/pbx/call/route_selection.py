@@ -15,6 +15,7 @@ from .termination import TerminationIntent
 
 class DestinationSource(StrEnum):
     ACTION = "action"
+    QUEUE_AUTOMATION = "queue_automation"
     CONFIGURATION = "configuration"
     KEYPAD = "keypad"
 
