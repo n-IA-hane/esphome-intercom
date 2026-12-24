@@ -180,9 +180,12 @@ def source_offer_direction(
     invite: SipInvite | ApplicationCallSource, *, source_leg: CallLeg | None,
 ) -> str:
     """Recover the last peer-authored direction on the admitted source after local hold."""
-    if invite.video_format is None:
+    # A local application may have answered with a zero video port. A
+    # retained inbound leg still has the peer's most recent offer, even
+    # before the next consumer allocates a video stream.
+    if invite.video_format is None and source_leg is None:
         return "inactive"
-    direction = invite.video_format.direction
+    direction = invite.video_format.direction if invite.video_format is not None else "inactive"
     if source_leg is not None:
         session = calls.get_session(calls.resolve_session_id(call_id))
         if (
@@ -202,7 +205,7 @@ def source_offer_direction(
             return direction
         owner = calls.get_leg_media(call_id, wire_id)
         client = sip_calls.sip_client_for(calls, wire_id)
-    if owner is None or owner.closed or owner.video is None:
+    if owner is None or owner.closed or (owner.video is None and invite.video_format is not None):
         return direction
     if client is not None:
         peer_offer = client.dialog.peer_offer_sdp if client.dialog is not None else None
@@ -212,7 +215,7 @@ def source_offer_direction(
     if not peer_offer:
         return direction
     offered = sdp.parse_video_sdp(peer_offer)
-    if offered is None or offered["connection_held"]:
+    if offered is None or not offered["media_port"] or offered["connection_held"]:
         return "inactive"
     return str(offered["direction"])
 

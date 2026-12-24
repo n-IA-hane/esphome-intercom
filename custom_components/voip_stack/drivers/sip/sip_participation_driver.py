@@ -368,6 +368,16 @@ class SipLegDriver(ParticipantDriver):
                     source_leg=self.leg,
                 ),
             )
+        elif self.client is None and self._admitted_video_formats:
+            # A menu or queue can answer audio only before it knows the
+            # recipient. Plan the next offer from the admitted UAS formats
+            # and current peer intent. Only a later re-INVITE can restore
+            # video on the source, so its accepted formats remain unchanged.
+            direction = self.ports.video_direction(
+                contract, call_id=self.session.call_id, source_leg=self.leg)
+            if direction != "inactive":
+                video_offer = RetainedVideoOffer(
+                    self._admitted_video_formats[0], self._admitted_video_formats[-1], direction)
         return SourceMediaCapabilities(
             (source.audio_leg.input_format,),
             (source.audio_leg.output_format,),

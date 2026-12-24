@@ -68,7 +68,7 @@ async def queue_lab(trunks, monkeypatch, hass_admin_user):
     lab.runtime.directory.replace(lab.roster)
     clients, sockets = [], []
 
-    async def caller(name="Source", address="127.0.0.2", *, authenticate=True, account_endpoint_id=None):
+    async def caller(name="Source", address="127.0.0.2", *, authenticate=True, account_endpoint_id=None, **media):
         account = None
         if authenticate:
             endpoint = lab.runtime.endpoints.by_username(name.lower())
@@ -82,7 +82,7 @@ async def queue_lab(trunks, monkeypatch, hass_admin_user):
         client = SipCallClient(local_ip=address, local_name=name, local_uri_user=name.lower(), local_sip_port=5060,
                                username=account.username if account is not None else "",
                                password=account.password if account is not None else "",
-                               local_rtp_port=audio.getsockname()[1], supported_formats=[AudioFormat(16000, "s16le", 1, 20)])
+                               local_rtp_port=audio.getsockname()[1], supported_formats=[AudioFormat(16000, "s16le", 1, 20)], **media)
         client.transport, client.protocol = await lab.hass.loop.create_datagram_endpoint(
             lambda: SipDatagramQueueProtocol(client.queue), local_addr=(address, 0))
         client.local_sip_port = client.transport.get_extra_info("sockname")[1]
