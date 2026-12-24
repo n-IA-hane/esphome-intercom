@@ -2113,7 +2113,7 @@
     },
     "assist_phone_tools": {
       "options": {
-        "self_dnd": "Régler Ne pas déranger pour l’appelant (interne uniquement)",
+        "self_dnd": "Régler Ne pas déranger pour l'appelant (interne uniquement)",
         "availability": "Vérifier la disponibilité du téléphone (interne uniquement)",
         "status": "Vérifier cet appel",
         "transfer": "Transférer cet appel",
@@ -3472,7 +3472,7 @@
     },
     "is_call_origin": {
       "name": "Appel en provenance de",
-      "description": "Choisir le compte authentifié à l’origine pour les appels internes ou la ligne entrante pour les appels externes.",
+      "description": "Choisir le compte authentifié à l'origine pour les appels internes ou la ligne entrante pour les appels externes.",
       "fields": {
         "ingress": {
           "name": "Origine"

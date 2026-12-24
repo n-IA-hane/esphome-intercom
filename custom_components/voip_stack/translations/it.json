@@ -762,7 +762,7 @@
               "name": "Preferiti",
               "data": {
                 "quick_order": "Ordine sulle card e sui telefoni",
-                "quick_reset": "Ripristina l’elenco predefinito"
+                "quick_reset": "Ripristina l'elenco predefinito"
               },
               "data_description": {
                 "quick_order": "Trascina per riordinare. Alla prima modifica salvi una lista personale. I nuovi interni compariranno solo in Rubrica.",
@@ -3472,7 +3472,7 @@
     },
     "is_call_origin": {
       "name": "La chiamata proviene da",
-      "description": "Per una chiamata interna scegli l’account autenticato in origine. Per una chiamata esterna scegli la linea di ingresso.",
+      "description": "Per una chiamata interna scegli l'account autenticato in origine. Per una chiamata esterna scegli la linea di ingresso.",
       "fields": {
         "ingress": {
           "name": "Origine"
