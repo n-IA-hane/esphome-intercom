@@ -4,13 +4,14 @@
 # https://github.com/sponsors/n-IA-hane
 
 """Assist tools bound to an existing call generation and trusted HA context."""
-from ...pbx.call.causes import TerminalReason
-
-
 import asyncio
 
 import probatio
 from homeassistant.helpers.llm import Tool
+
+from ...pbx.call.causes import TerminalReason
+from ..configuration.assist_profiles import CALL_TOOLS, INTERNAL_TOOLS
+from .account_commands import internal_caller, phone_availability, set_self_dnd
 
 
 def call_for_context(hass, context):
@@ -39,15 +40,23 @@ class CurrentCallTool(Tool):
     def __init__(self, session, application, action):
         self.call_id, self.generation = session.call_id, session.generation
         self.application, self.action = application, action
+        self.source_id = session.participants.source_endpoint_id
         self.name = {"status": "VoipCurrentCallStatus", "transfer": "VoipTransferCurrentCall",
+                     "self_dnd": "VoipSetCallerDnd", "availability": "VoipPhoneAvailability",
                      "hangup": "VoipHangupCurrentCall", "resume": "VoipResumeCurrentCall"}[action]
         self.description = {
+            "self_dnd": "Enable or disable Do Not Disturb only for the calling account, on explicit request.",
+            "availability": "Check a shared phone by name or extension. Phone status never proves physical presence.",
             "status": "Read the state and latest transfer result of this telephone conversation.",
-            "transfer": "Connect this caller to a configured internal phone, ring group or queue. If unanswered, keep the caller with Assist.",
+            "transfer": "Connect this caller to an internal phone, ring group or queue by name or extension. If unanswered, keep the caller with Assist.",
             "hangup": "End this telephone conversation when the caller asks to finish.",
             "resume": "Cancel this call's pending transfer and resume its Assist conversation.",
         }[action]
-        self.parameters = probatio.Schema({probatio.Required("destination"): str}) if action == "transfer" else probatio.Schema({})
+        self.parameters = probatio.Schema({
+            "transfer": {probatio.Required("destination"): str},
+            "availability": {probatio.Required("target"): str},
+            "self_dnd": {probatio.Required("enabled"): bool},
+        }.get(action, {}))
 
     def _current(self, hass, context):
         current = call_for_context(hass, context)
@@ -57,17 +66,27 @@ class CurrentCallTool(Tool):
         return session if session.call_id == self.call_id and session.generation == self.generation and application is self.application else None
 
     async def async_call(self, hass, tool_input, llm_context):
-        from ..runtime.entry import call_runtime_artifacts as call_registry
+        return await self.invoke(hass, tool_input.tool_args, llm_context)
+
+    async def invoke(self, hass, arguments, request):
+        """Use the same call authority for HA sentences and LLM tools."""
         from ..runtime.entry import call_runtime_artifacts, require_runtime_data
-        session = self._current(hass, llm_context.context)
+        session = self._current(hass, request.context)
         if session is None:
             return {"error": "call_context_expired"}
-        registry = call_registry(hass)
+        registry = call_runtime_artifacts(hass)
         application = self.application
         if application.profile is not None and self.action not in application.profile.tools:
             return {"error": "call_context_expired"}
+        if self.action in INTERNAL_TOOLS:
+            caller = internal_caller(hass, session, application)
+            if caller is None or caller.endpoint_id != self.source_id:
+                return {"error": "call_context_expired"}
+            if self.action == "self_dnd":
+                return await set_self_dnd(hass, request.context, caller.ha_device_id, arguments.get("enabled"))
+            return await phone_availability(hass, request, str(arguments.get("target") or "").strip())
         if agent := application.telephone_agent:
-            if not agent.accepts(llm_context):
+            if not agent.accepts(request):
                 return {"error": "call_context_expired"}
             try:
                 agent.verify(hass)
@@ -80,7 +99,7 @@ class CurrentCallTool(Tool):
             from ...pbx.call.termination import TerminationIntent
             registry.request_termination(self.call_id, TerminationIntent(TerminalReason.LOCAL_HANGUP, detail='assist_hangup'), generation=self.generation)
             return {"status": "ending"}
-        task = call_runtime_artifacts(hass).task_for(self.call_id, "forward")
+        task = registry.task_for(self.call_id, "forward")
         if self.action == "resume":
             if task is not None and not task.done():
                 task.cancel()
@@ -89,7 +108,7 @@ class CurrentCallTool(Tool):
                     and session.control.application is application else "unavailable"}
         if task is not None and not task.done():
             return {"error": "transfer_in_progress"}
-        destination = str(tool_input.tool_args.get("destination") or "").strip()
+        destination = str(arguments.get("destination") or "").strip()
         if not destination or len(destination) > 128:
             return {"error": "invalid_destination"}
         runtime = require_runtime_data(hass)
@@ -117,7 +136,7 @@ class CurrentCallTool(Tool):
             task = await route.forward(call_id=self.call_id, destination=destination, on_failure="resume",
                                        precondition=CallPrecondition.capture(session))
         except PlanAdmissionError:
-            if self._current(hass, llm_context.context) is None:
+            if self._current(hass, request.context) is None:
                 return {"error": "call_context_expired"}
             session.update_metadata(assist_transfer_result="destination_not_allowed")
             return {"error": "destination_not_allowed"}
@@ -145,9 +164,9 @@ def current_call_tools(hass, context, *, telephone_only=False):
     current = call_for_context(hass, context)
     if current is None:
         return []
-    from ..configuration.assist_profiles import CALL_TOOLS
     profile = current[1].profile
     if bool(profile and profile.receptionist) != telephone_only:
         return []
     return [CurrentCallTool(*current, action) for action in CALL_TOOLS
-            if profile is None or action in profile.tools]
+            if (profile is None or action in profile.tools)
+            and (action not in INTERNAL_TOOLS or (not telephone_only and internal_caller(hass, *current)))]

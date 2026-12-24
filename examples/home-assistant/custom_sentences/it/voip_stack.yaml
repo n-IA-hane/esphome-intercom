@@ -9,6 +9,7 @@ intents:
   VoipCall:
     data:
     - sentences:
+      - "chiama (l'interno|interno) {target}"
       - chiama {target}
       - chiama{target}
       slots:
@@ -38,6 +39,31 @@ intents:
       slots:
         voip_response: template
       response: default
+  VoipDndOn:
+    data:
+    - sentences:
+      - "attiva [il] non disturbare"
+      slots:
+        voip_response: template
+      response: default
+  VoipDndOff:
+    data:
+    - sentences:
+      - "disattiva [il] non disturbare"
+      slots:
+        voip_response: template
+      response: default
+  VoipAvailability:
+    data:
+    - sentences:
+      - "{target} è disponibile"
+      - "{target} è presente"
+      - "è disponibile {target}"
+      - "è presente {target}"
+      - "{target} è al telefono"
+      slots:
+        voip_response: template
+      response: default
 lists:
   target:
     wildcard: true
@@ -58,15 +84,29 @@ responses:
           "hangup_failed": "Non sono riuscito a riagganciare.",
           "answer_failed": "Non sono riuscito a rispondere alla chiamata.",
           "decline_failed": "Non sono riuscito a rifiutare la chiamata.",
+          "VoipDndOn": "Non disturbare attivato.",
+          "VoipDndOff": "Non disturbare disattivato.",
+          "dnd_failed": "Non riesco a modificare Non disturbare.",
+          "registered": "Il telefono di " ~ slots.target ~ " è registrato.",
+          "busy": "Il telefono di " ~ slots.target ~ " è occupato.",
+          "dnd": "Il telefono di " ~ slots.target ~ " ha Non disturbare attivo.",
+          "receiver": "Il telefono di " ~ slots.target ~ " può ricevere tramite Home Assistant.",
+          "offline": "Il telefono di " ~ slots.target ~ " è offline.",
           "VoipCall": "Chiamo " ~ slots.target ~ ".",
           "VoipHangup": "Va bene.",
           "VoipAnswer": "Rispondo.",
           "VoipDecline": "Rifiuto la chiamata."
         } %}
-        {{ messages.get(slots.error or slots.action, messages.call_failed) }}
+        {{ messages.get(slots.error or slots.phone_status or slots.action, messages.call_failed) }}
     VoipHangup:
       default: *voip_response
     VoipAnswer:
       default: *voip_response
     VoipDecline:
+      default: *voip_response
+    VoipDndOn:
+      default: *voip_response
+    VoipDndOff:
+      default: *voip_response
+    VoipAvailability:
       default: *voip_response

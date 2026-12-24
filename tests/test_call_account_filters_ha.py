@@ -148,3 +148,51 @@ async def test_original_account_filter_uses_ingress_not_the_current_transfer_par
     finally:
         for session in (original, successor):
             await calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(calls.terminate_call_wait, "done"))
+
+
+async def test_native_origin_conditions_use_admitted_identity_not_presented_425(phone_lab):
+    from homeassistant.helpers.condition import ConditionConfig
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.voip_stack.condition import async_get_conditions
+    from custom_components.voip_stack.ha.automation.automation_context import CallExecution, current_execution
+    from custom_components.voip_stack.pbx.call.session import CallToken
+
+    hass = phone_lab.hass
+    _, device = add_account(phone_lab, "425", extension="425")
+    line = dr.async_get(hass).async_get_or_create(
+        config_entry_id=phone_lab.entry.entry_id, identifiers={("voip_stack", "trunk:incoming")})
+    conditions = await async_get_conditions(hass)
+
+    async def create(key, **options):
+        kind = conditions[key]
+        validated = await kind.async_validate_config(hass, {"options": options})
+        return kind(hass, ConditionConfig(options=validated["options"]))
+
+    internal = await create("is_call_origin", ingress="extension", original_caller_account=device.id)
+    incoming = await create("is_call_origin", ingress="trunk", trunk=line.id)
+    generic = await create("is_call_origin", ingress="trunk")
+    timeout = await create("is_queue_exit_reason", queue_exit_reason="queue_timeout")
+    with pytest.raises(vol.Invalid):
+        await create("is_call_origin", ingress="trunk", original_caller_account=device.id)
+    with pytest.raises(vol.Invalid):
+        await create("is_call_origin", ingress="extension", trunk=line.id)
+    with pytest.raises(vol.Invalid):
+        await create("is_queue_exit_reason", queue_exit_reason="random")
+    assert not any(rule._async_check() for rule in (internal, incoming, generic, timeout))
+    execution = CallExecution(CallToken("test", 1), {"ingress": "trunk", "inbound_trunk_id": "incoming",
+        "caller_number": "425", "caller": "425", "source_account_username": "425",
+        "original_caller_account_username": "425"})
+    token = current_execution.set(execution)
+    try:
+        assert incoming._async_check() and generic._async_check()
+        assert not internal._async_check() and not timeout._async_check()
+        execution.snapshot["inbound_trunk_id"] = "other"
+        assert not incoming._async_check() and generic._async_check()
+        execution.snapshot = {"ingress": "extension", "caller_number": "425", "caller": "425"}
+        assert not internal._async_check()
+        execution.snapshot.update(original_caller_account_username="425", queue_exit_reason="queue_timeout")
+        assert internal._async_check() and timeout._async_check()
+        execution.active = False
+        assert not internal._async_check() and not timeout._async_check()
+    finally:
+        current_execution.reset(token)

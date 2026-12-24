@@ -113,3 +113,85 @@ async def test_transfer_result_after_hangup_does_not_mutate_ended_or_successor_c
         if not task.done():
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+def account_context(lab):
+    from custom_components.voip_stack.ha.assist.assist_intents import async_register_assist_intents
+    from custom_components.voip_stack.ha.configuration.assist_profiles import profile_for_entry
+    from custom_components.voip_stack.pbx.call.origin import CallOrigin
+
+    session, media, context = add_assist(lab)
+    media.profile = profile_for_entry(lab.hass, None)
+    session.update_participants(source_endpoint_id="bedroom0")
+    session.set_routing(origin=CallOrigin("extension", "extension", original_caller_account_username="bedroom0"))
+    async_register_assist_intents(lab.hass)
+    return session, media, context
+
+
+async def test_internal_assist_caller_dnd_is_authenticated_and_revocable(lab):
+    from custom_components.voip_stack.ha.assist.assist_call_tools import current_call_tools
+    from custom_components.voip_stack.ha.assist.assist_intents import async_unregister_assist_intents
+    from custom_components.voip_stack.ha.services.service_handlers import _handle_set_dnd_service
+
+    session, _, context = account_context(lab)
+    lab.hass.services.async_register("voip_stack", "set_dnd", _handle_set_dnd_service)
+    tools = current_call_tools(lab.hass, context.context)
+    dnd = next(tool for tool in tools if tool.name == "VoipSetCallerDnd")
+    with pytest.raises(Exception):
+        dnd.parameters({"enabled": True, "device_id": "device-bedroom1"})
+    for enabled in (True, False):
+        result = await dnd.async_call(lab.hass, ToolInput(dnd.name, {"enabled": enabled}), context)
+        assert result == {"dnd": enabled}
+        assert lab.runtime.endpoints.get("bedroom0").dnd is enabled
+        assert not lab.runtime.endpoints.get("bedroom1").dnd
+
+    session.update_participants(source_endpoint_id="bedroom1")
+    assert (await dnd.async_call(lab.hass, ToolInput(dnd.name, {"enabled": True}), context)) == {
+        "error": "call_context_expired"}
+    session.update_participants(source_endpoint_id="bedroom0")
+    async_unregister_assist_intents(lab.hass)
+    assert (await dnd.async_call(lab.hass, ToolInput(dnd.name, {"enabled": True}), context)) == {
+        "error": "call_context_expired"}
+
+
+async def test_phone_availability_uses_registration_and_account_not_location(lab):
+    from dataclasses import replace
+    from custom_components.voip_stack.ha.assist.assist_call_tools import current_call_tools
+
+    _, _, context = account_context(lab)
+    lookup = next(tool for tool in current_call_tools(lab.hass, context.context) if tool.action == "availability")
+    directory = lab.runtime.directory
+    row = directory.get("bedroom1")
+    row = replace(row, name="Marco", extension="205")
+    directory.replace([row])
+
+    async def check(name):
+        return await lookup.async_call(lab.hass, ToolInput(lookup.name, {"target": name}), context)
+
+    for name in ("Marco", "205"):
+        assert await check(name) == {"target": "Marco", "phone_status": "registered", "registered": True,
+                                     "busy": False, "dnd": False}
+    lab.runtime.endpoints.update("bedroom1", dnd=True)
+    assert (await check("Marco"))["phone_status"] == "dnd"
+    directory.replace([replace(row, metadata={**row.metadata, "directory_shared": False})])
+    assert await check("Marco") == {"error": "not_found"}
+
+
+async def test_telephone_only_or_external_context_never_gets_account_commands(lab):
+    from dataclasses import replace
+    from custom_components.voip_stack.ha.assist.assist_call_tools import current_call_tools
+    from custom_components.voip_stack.ha.configuration.assist_profiles import AssistProfile, INTERNAL_TOOLS
+    from custom_components.voip_stack.pbx.call.origin import CallPermissions
+
+    session, media, context = account_context(lab)
+    media.profile = replace(media.profile, receptionist=True)
+    for action in INTERNAL_TOOLS:
+        with pytest.raises(ValueError):
+            AssistProfile.from_data("public", {"mode": "receptionist", "name": "Reception", "extension": "404",
+                                              "tools": [action], "pipeline": "reception"})
+    assert not set(INTERNAL_TOOLS).intersection(
+        tool.action for tool in current_call_tools(lab.hass, context.context, telephone_only=True))
+    media.profile = replace(media.profile, receptionist=False)
+    session.set_routing(permissions=CallPermissions(external_participant=True))
+    assert not set(INTERNAL_TOOLS).intersection(
+        tool.action for tool in current_call_tools(lab.hass, context.context))

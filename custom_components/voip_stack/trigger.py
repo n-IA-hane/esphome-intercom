@@ -6,7 +6,7 @@
 """Native Home Assistant call triggers backed by canonical PBX events."""
 
 from __future__ import annotations
-from .ha.configuration.device_identifiers import device_identifier_values
+from .ha.automation.call_filters import QUEUE_EXIT_REASONS, trunk_selector_id, validate_call_selectors
 from .pbx.call.causes import TerminalReason
 
 
@@ -43,18 +43,6 @@ TRIGGER_EVENTS = {
 _LOGGER = logging.getLogger(__name__)
 
 
-def _trunk_selector_id(hass, value):
-    """Convert the native line device selector to its stable trunk identity."""
-    from homeassistant.helpers import device_registry as dr
-    device = dr.async_get(hass).async_get(str(value))
-    if device is None:
-        return value
-    identities = [identity.removeprefix("trunk:") for identity in device_identifier_values(device, "voip_stack")
-                  if identity.startswith("trunk:")]
-    if len(identities) != 1:
-        raise ValueError("Select a VoIP Stack SIP trunk")
-    return identities[0]
-
 OPTIONS_SCHEMA = vol.Schema(
     {
         vol.Optional("caller"): cv.string,
@@ -63,8 +51,7 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Optional("destination_entity"): cv.string,
         vol.Optional("caller_account"): cv.string,
         vol.Optional("original_caller_account"): cv.string,
-        vol.Optional("queue_exit_reason"): vol.In(["queue_join_empty", "queue_no_agents", "queue_timeout",
-                                                  "queue_key", "queue_disabled", "queue_full", "queue_removed"]),
+        vol.Optional("queue_exit_reason"): vol.In(QUEUE_EXIT_REASONS),
         vol.Optional("destination_account"): cv.string,
         vol.Optional("caller_number"): cv.string,
         vol.Optional("caller_extension"): cv.string,
@@ -101,12 +88,7 @@ class VoipCallTrigger(Trigger):
                 resolve_automation_contact_selection(hass, result["options"])
             except ValueError as error:
                 raise vol.Invalid(str(error)) from error
-        if result["options"].get("trunk"):
-            result["options"]["trunk"] = _trunk_selector_id(hass, result["options"]["trunk"])
-        from .ha.configuration.account_references import ha_account_username
-        for field in ("caller_account", "original_caller_account", "destination_account"):
-            if result["options"].get(field) and not ha_account_username(hass, result["options"][field]):
-                raise vol.Invalid("Select a configured SIP account device")
+        validate_call_selectors(hass, result["options"])
         for side in ("caller", "destination"):
             options = result["options"]
             mode = options.get(side + "_match", "exact")
@@ -128,7 +110,7 @@ class VoipCallTrigger(Trigger):
         self._kind = config.key.rsplit(".", 1)[-1]
         self._options = dict(config.options or {})
         if self._options.get("trunk"):
-            self._options["trunk"] = _trunk_selector_id(hass, self._options["trunk"])
+            self._options["trunk"] = trunk_selector_id(hass, self._options["trunk"])
 
     async def async_attach_runner(self, run_action, did_not_trigger=None):
         runs: set[asyncio.Task] = set()

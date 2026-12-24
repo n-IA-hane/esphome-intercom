@@ -11,6 +11,8 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.condition import Condition
 
 from .ha.automation.automation_context import current_execution
+from .ha.automation.automation_routing import matches_call
+from .ha.automation.call_filters import QUEUE_EXIT_REASONS, trunk_selector_id, validate_call_selectors
 from .ha.runtime.entry import call_runtime_artifacts as call_registry
 from .pbx.account.phone_endpoint import EndpointAvailability
 
@@ -50,26 +52,44 @@ class CallStateCondition(Condition):
         )
 
 
-class CallOriginCondition(Condition):
-    @classmethod
-    async def async_validate_config(cls, hass, config):
-        return vol.Schema(
-            {
-                vol.Required("options"): {
-                    vol.Required("ingress"): vol.In(["extension", "trunk"])
-                }
-            }
-        )(config)
+class _CallSnapshotCondition(Condition):
+    """Match only the snapshot bound to the current automation execution."""
 
     def __init__(self, hass, config):
         super().__init__(hass, config)
-        self._origin = config.options["ingress"]
+        self._options = dict(config.options)
+        if self._options.get("trunk"):
+            self._options["trunk"] = trunk_selector_id(hass, self._options["trunk"])
 
     def _async_check(self, **kwargs):
         execution = current_execution.get()
-        return (
-            execution is not None and execution.snapshot.get("ingress") == self._origin
-        )
+        return (execution is not None and execution.active
+                and matches_call(execution.snapshot, self._options, hass=self._hass))
+
+
+class CallOriginCondition(_CallSnapshotCondition):
+    @classmethod
+    async def async_validate_config(cls, hass, config):
+        result = vol.Schema({vol.Required("options"): {
+            vol.Required("ingress"): vol.In(["extension", "trunk"]),
+            vol.Optional("original_caller_account"): cv.string,
+            vol.Optional("trunk"): cv.string,
+        }})(config)
+        options = result["options"]
+        if options.get("original_caller_account") and options["ingress"] != "extension":
+            raise vol.Invalid("Select internal calls to filter by authenticated account")
+        if options.get("trunk") and options["ingress"] != "trunk":
+            raise vol.Invalid("Select trunk calls to filter by incoming line")
+        validate_call_selectors(hass, options)
+        return result
+
+
+class QueueExitReasonCondition(_CallSnapshotCondition):
+    @classmethod
+    async def async_validate_config(cls, hass, config):
+        return vol.Schema({vol.Required("options"): {
+            vol.Required("queue_exit_reason"): vol.In(QUEUE_EXIT_REASONS),
+        }})(config)
 
 
 class PhoneAvailableCondition(Condition):
@@ -102,6 +122,7 @@ async def async_get_conditions(hass):
     return {
         "is_call_state": CallStateCondition,
         "is_call_origin": CallOriginCondition,
+        "is_queue_exit_reason": QueueExitReasonCondition,
         "is_phone_available": PhoneAvailableCondition,
         "is_dtmf_result": DtmfResultCondition,
         "is_phone_state": PhoneStateCondition,

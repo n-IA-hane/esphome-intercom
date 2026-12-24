@@ -21,22 +21,22 @@ from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from custom_components.voip_stack.core import rtp, sdp
 from custom_components.voip_stack.core.audio_format import parse_audio_format_token
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
-from .test_queue_call_ha import queue_lab as queue_lab, lab as lab, trunks as trunks
+from .test_queue_call_ha import queue_lab as queue_lab, lab as lab, trunks as trunks, wait_for_bridge
 from .test_sip_capabilities_ha import wait_until
 
 pytestmark = pytest.mark.ha
 
 
-async def enter_assist(lab, monkeypatch):
+async def enter_assist(lab, monkeypatch, *, extension="403"):
     started = asyncio.Event()
     async def consume(conversation, _conversation_id):
         started.set()
         await asyncio.Event().wait()
     monkeypatch.setattr(assist_runtime.AssistConversation, "_run_audio_turn", consume)
     lab.runtime.assist_config.update(assist_name="Assistant", assist_pipeline="preferred")
-    lab.roster.append(RosterEntry("Assistant", extension="403", metadata={"virtual_endpoint": "assist_pipeline"}))
+    lab.roster.append(RosterEntry("Assistant", extension=extension, metadata={"virtual_endpoint": "assist_pipeline"}))
     client, audio = await lab.caller()
-    result = await client.invite(target="403", remote_host="127.0.0.1", remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
+    result = await client.invite(target=extension, remote_host="127.0.0.1", remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
     if result == "ringing":
         result = await client.wait_for_final(timeout=3)
     assert result == "in_call"
@@ -183,7 +183,6 @@ async def test_assist_transfer_tool_can_enter_queue_and_keep_the_original_call(q
     from homeassistant.helpers.llm import LLMContext, ToolInput
     from custom_components.voip_stack.ha.assist.assist_call_tools import current_call_tools
     from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
-    from .test_queue_call_ha import wait_for_bridge
     lab = queue_lab
     client, _audio = await enter_assist(lab, monkeypatch)
     call_id = client.dialog_ids.call_id
@@ -450,3 +449,58 @@ async def test_browser_assist_to_browser_keeps_the_original_socket_and_duplex_au
             await lab.calls.terminate_call_wait(session.call_id,
                 intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
         await drain_tasks(tasks)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("sentence", ["chiama Marco", "chiama interno 205"])
+async def test_authenticated_sip_call_to_assist_controls_only_caller_and_transfers_by_voice(
+    queue_lab, monkeypatch, tmp_path, sentence
+):
+    """Use HA sentence recognition and a real authenticated loopback SIP source."""
+    from dataclasses import replace
+    from pathlib import Path
+    from homeassistant.components.conversation.agent_manager import async_converse
+    from homeassistant.config_entries import ConfigSubentry
+    from homeassistant.setup import async_setup_component
+    from custom_components.voip_stack.ha.assist.assist_intents import async_register_assist_intents
+    from custom_components.voip_stack.ha.configuration.entry import config_entry
+    from custom_components.voip_stack.ha.services.service_handlers import _handle_set_dnd_service
+
+    lab = queue_lab
+    hass = lab.hass
+    hass.config.config_dir = str(tmp_path)
+    path = Path("custom_sentences/it/voip_stack.yaml")
+    (tmp_path / path).parent.mkdir(parents=True)
+    (tmp_path / path).write_text((Path(__file__).parents[1] / "examples/home-assistant" / path).read_text())
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(hass, "conversation", {})
+    async_register_assist_intents(hass)
+    hass.services.async_register("voip_stack", "set_dnd", _handle_set_dnd_service)
+    hass.config_entries.async_add_subentry(config_entry(hass), ConfigSubentry(
+        subentry_type="phone", title="Source", unique_id="phone:source",
+        data={"kind": "sip_account", "name": "Source", "username": "source", "extension": "601"}))
+    lab.runtime.endpoints.update("source", device_id="device-source")
+    lab.runtime.endpoints.update("bedroom0", name="Marco", extension="205")
+    lab.roster[:] = [replace(row, name="Marco", extension="205") if row.id == "bedroom0" else row
+                     for row in lab.roster]
+    lab.runtime.directory.replace(lab.roster)
+    client, _audio = await enter_assist(lab, monkeypatch, extension="1000")
+    call_id = client.dialog_ids.call_id
+    app = lab.calls.resource_for(call_id, "assist_application")
+    context = app.conversation.context
+    try:
+        for text, value in (("attiva non disturbare", True), ("disattiva non disturbare", False)):
+            response = await async_converse(hass, text, None, context, language="it")
+            assert response.response.as_dict()["response_type"] == "action_done", response.response.as_dict()
+            assert lab.runtime.endpoints.get("source").dnd is value
+            assert not lab.runtime.endpoints.get("bedroom0").dnd
+        response = await async_converse(hass, "Marco è presente", None, context, language="it")
+        assert "registrato" in response.response.speech["plain"]["speech"]
+        response = await async_converse(hass, sentence, None, context, language="it")
+        assert response.response.as_dict()["response_type"] == "action_done", response.response.as_dict()
+        await wait_for_bridge(lab, call_id)
+        assert len(lab.phones[0].invites) == 1 and not lab.phones[1].invites
+        assert app.conversation.detached
+    finally:
+        await client.terminate()
+        await wait_until(lambda: not lab.calls.sessions)

@@ -90,7 +90,17 @@ async def test_same_automation_contact_gets_the_exact_queue_exit_and_authenticat
     script = Script(lab.hass, [{"action": "voip_stack.wait_for_dtmf", "data": {"timeout": 3, "max_digits": 1}}],
                     "Queue exit", "automation", script_mode="parallel")
 
+    from homeassistant.helpers.condition import ConditionConfig
+    from custom_components.voip_stack.condition import CallOriginCondition, QueueExitReasonCondition
+
+    original = CallOriginCondition(lab.hass, ConditionConfig(
+        options={"ingress": "extension", "original_caller_account": device.id}))
+    line = CallOriginCondition(lab.hass, ConditionConfig(options={"ingress": "trunk", "trunk": "remote"}))
+    reason = QueueExitReasonCondition(lab.hass, ConditionConfig(options={"queue_exit_reason": "queue_" + exit_reason}))
+    checks = []
+
     def capture(payload, _description, context):
+        checks.append((original._async_check(), line._async_check(), reason._async_check()))
         snapshots.append(payload["call"])
         task = lab.hass.async_create_task(script.async_run({"trigger": payload}, context))
         tasks.append(task)
@@ -111,6 +121,7 @@ async def test_same_automation_contact_gets_the_exact_queue_exit_and_authenticat
             assert await caller.send_dtmf_info("9")
         await wait_until(lambda: bool(snapshots))
         event, = snapshots
+        assert checks == [(ingress == "extension", ingress == "trunk", True)]
         assert (event["call_id"], event["generation"]) == (call_id, session.generation)
         assert event["queue_id"] == lab.identity and event["queue_exit_reason"] == "queue_" + exit_reason
         assert event["ingress"] == ingress

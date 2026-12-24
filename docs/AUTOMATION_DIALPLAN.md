@@ -398,7 +398,8 @@ also offers conditions for the triggering call:
 | Condition in the editor | Use it for |
 | --- | --- |
 | Call is in a state | Check whether this call is still ringing or is connected |
-| Call is from | Choose a branch for local calls or calls from a trunk |
+| Call is from | Choose internal or trunk calls and optionally select the original authenticated SIP account or incoming line |
+| Queue exit reason matches | Branch on the reason a queue sent the caller to this Automation contact |
 | Phone is available | Check a named phone's availability, DND setting and whether it already has a call |
 | Caller keypad input matches | Choose a menu branch after Wait for keypad input |
 | Phone is in state | Read the selected phone's current state |
@@ -409,6 +410,22 @@ Caller, Destination and Call origin can usually be set directly in the trigger.
 Use a condition when you need to choose between actions inside an execution.
 For example, a **Choose** block can send local callers to reception and trunk
 callers to a greeting, without duplicating the whole automation.
+
+In **Call is from**, select an internal origin and the **Original authenticated
+SIP account** device for a trusted extension. A trunk caller displaying the
+same number cannot match that branch. For outside calls choose a trunk origin
+and optionally select its **SIP trunk** device. Both selectors follow the
+original ingress through an intervening menu.
+
+Use **Queue exit reason matches** in the same **Choose** block to distinguish
+a timeout from a keypad exit or an empty queue. A direct call to the menu has
+no queue exit reason. This example matches only the queue timeout branch.
+
+```yaml
+condition: voip_stack.is_queue_exit_reason
+options:
+  queue_exit_reason: queue_timeout
+```
 
 These condition snippets use the same native conditions as the visual editor.
 For example, check that the triggering call is connected before continuing:

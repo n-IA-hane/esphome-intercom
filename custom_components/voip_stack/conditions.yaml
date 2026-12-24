@@ -25,6 +25,33 @@ is_call_origin:
           - extension
           - trunk
           translation_key: call_ingress
+    original_caller_account:
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: SIP account
+    trunk:
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: SIP trunk
+is_queue_exit_reason:
+  fields:
+    queue_exit_reason:
+      required: true
+      selector:
+        select:
+          options:
+          - queue_join_empty
+          - queue_no_agents
+          - queue_timeout
+          - queue_key
+          - queue_disabled
+          - queue_full
+          - queue_removed
+          translation_key: queue_exit_reason
 is_phone_available:
   fields:
     phone:

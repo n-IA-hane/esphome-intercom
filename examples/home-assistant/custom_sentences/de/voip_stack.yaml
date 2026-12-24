@@ -9,6 +9,7 @@ intents:
   VoipCall:
     data:
     - sentences:
+      - "rufe nebenstelle {target} an"
       - rufe {target} an
       - '{target} anrufen'
       slots:
@@ -37,6 +38,27 @@ intents:
       slots:
         voip_response: template
       response: default
+  VoipDndOn:
+    data:
+    - sentences:
+      - "aktiviere nicht stören"
+      slots:
+        voip_response: template
+      response: default
+  VoipDndOff:
+    data:
+    - sentences:
+      - "deaktiviere nicht stören"
+      slots:
+        voip_response: template
+      response: default
+  VoipAvailability:
+    data:
+    - sentences:
+      - "ist {target} erreichbar"
+      slots:
+        voip_response: template
+      response: default
 lists:
   target:
     wildcard: true
@@ -57,15 +79,29 @@ responses:
           "hangup_failed": "Ich konnte den Anruf nicht beenden.",
           "answer_failed": "Ich konnte den Anruf nicht annehmen.",
           "decline_failed": "Ich konnte den Anruf nicht ablehnen.",
+          "VoipDndOn": "Nicht stören ist aktiviert.",
+          "VoipDndOff": "Nicht stören ist deaktiviert.",
+          "dnd_failed": "Nicht stören konnte nicht geändert werden.",
+          "registered": "Das Telefon von " ~ slots.target ~ " ist registriert.",
+          "busy": "Das Telefon von " ~ slots.target ~ " ist besetzt.",
+          "dnd": "Das Telefon von " ~ slots.target ~ " hat Nicht stören aktiviert.",
+          "receiver": "Das Telefon von " ~ slots.target ~ " kann Anrufe über Home Assistant empfangen.",
+          "offline": "Das Telefon von " ~ slots.target ~ " ist offline.",
           "VoipCall": "Ich rufe " ~ slots.target ~ " an.",
           "VoipHangup": "OK.",
           "VoipAnswer": "Ich nehme den Anruf an.",
           "VoipDecline": "Ich lehne den Anruf ab."
         } %}
-        {{ messages.get(slots.error or slots.action, messages.call_failed) }}
+        {{ messages.get(slots.error or slots.phone_status or slots.action, messages.call_failed) }}
     VoipHangup:
       default: *voip_response
     VoipAnswer:
       default: *voip_response
     VoipDecline:
+      default: *voip_response
+    VoipDndOn:
+      default: *voip_response
+    VoipDndOff:
+      default: *voip_response
+    VoipAvailability:
       default: *voip_response

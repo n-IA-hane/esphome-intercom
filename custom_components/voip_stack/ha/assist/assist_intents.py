@@ -27,7 +27,11 @@ INTENT_CALL = "VoipCall"
 INTENT_HANGUP = "VoipHangup"
 INTENT_ANSWER = "VoipAnswer"
 INTENT_DECLINE = "VoipDecline"
-INTENT_TYPES = (INTENT_CALL, INTENT_HANGUP, INTENT_ANSWER, INTENT_DECLINE)
+INTENT_DND_ON = "VoipDndOn"
+INTENT_DND_OFF = "VoipDndOff"
+INTENT_AVAILABILITY = "VoipAvailability"
+INTENT_TYPES = (INTENT_CALL, INTENT_HANGUP, INTENT_ANSWER, INTENT_DECLINE,
+                INTENT_DND_ON, INTENT_DND_OFF, INTENT_AVAILABILITY)
 
 
 @dataclass(frozen=True)
@@ -38,6 +42,7 @@ class ContactResolution:
     error: str = ""
     matches: tuple[str, ...] = ()
     source: str = "contact"
+    destination: str = ""
 
 
 @dataclass(frozen=True)
@@ -47,6 +52,7 @@ class ContactCandidate:
     canonical: str
     tokens: tuple[str, ...]
     source: str = "contact"
+    destination: str = ""
 
 
 def _slot_value(intent_obj: Intent, name: str) -> str:
@@ -91,9 +97,10 @@ def _resolve_contact_name(raw_name: str, contacts: list[ContactCandidate]) -> Co
         compact_set = {_compact_contact(token) for token in contact.tokens if str(token or "").strip()}
         if normalized not in token_set and compact not in compact_set:
             continue
-        if canonical in seen:
+        identity = contact.destination or canonical
+        if identity in seen:
             continue
-        seen.add(canonical)
+        seen.add(identity)
         matches.append(contact)
 
     if not matches:
@@ -101,11 +108,11 @@ def _resolve_contact_name(raw_name: str, contacts: list[ContactCandidate]) -> Co
     if len(matches) > 1:
         return ContactResolution(error="ambiguous", matches=tuple(item.canonical for item in matches))
     match = matches[0]
-    return ContactResolution(canonical=match.canonical, matches=(match.canonical,), source=match.source)
+    return ContactResolution(canonical=match.canonical, matches=(match.canonical,), source=match.source, destination=match.destination)
 
 
 def _response(
-    intent_obj: Intent, speech: str, *, target: str = "", error: str = ""
+    intent_obj: Intent, speech: str, *, target: str = "", error: str = "", phone_status: str = ""
 ) -> IntentResponse:
     """Opt in to HA response templates without breaking existing sentences."""
     response = intent_obj.create_response()
@@ -114,6 +121,7 @@ def _response(
             "target": target or _slot_value(intent_obj, "target"),
             "spoken_target": _slot_value(intent_obj, "target"),
             "error": error,
+            "phone_status": phone_status,
             "action": intent_obj.intent_type,
         })
         if error:
@@ -198,12 +206,21 @@ async def _phonebook_contacts(hass: HomeAssistant) -> list[ContactCandidate]:
     devices = await _voip_devices(hass)
     contacts: list[ContactCandidate] = []
 
+    from ..runtime.entry import runtime_data
+
+    runtime = runtime_data(hass)
+    directory = getattr(runtime, "directory", None)
+    entries = directory.snapshot() if directory is not None and not directory.closed else ()
+    listed_ids = {entry.reference.endpoint_id for entry in entries if entry.reference.endpoint_id}
     for device in devices:
+        if device.get("endpoint_id") in listed_ids:
+            continue  # Add hardware aliases only on the account's published row.
         name = str(device.get("name") or "").strip()
         if not name:
             continue
         tokens = [
             name,
+            str(device.get("extension") or ""),
             str(device.get("route_id") or ""),
             str(device.get("esphome_id") or ""),
         ]
@@ -211,23 +228,28 @@ async def _phonebook_contacts(hass: HomeAssistant) -> list[ContactCandidate]:
 
     from ...pbx.contacts.model import MANUAL_SOURCE
     from ..contacts.projection import remote_dial_target
-    from ..runtime.entry import runtime_data
 
-    runtime = runtime_data(hass)
-    directory = getattr(runtime, "directory", None)
     if directory is not None and not directory.closed:
-        for entry in directory.snapshot():
-            if not entry.enabled or not (entry.metadata or {}).get("directory_shared", True):
+        hardware = {device["endpoint_id"]: device for device in devices if device.get("endpoint_id")}
+        for entry in entries:
+            if (not entry.enabled or not directory.listing_current(entry) or entry.visible_to
+                    or not entry.metadata.get("directory_shared", True)):
                 continue
             canonical = entry.display_name
+            device = hardware.get(entry.reference.endpoint_id, {})
             tokens = [
                 entry.id,
                 entry.name,
                 entry.number,
+                entry.extension,
+                entry.account_username,
+                device.get("route_id", ""),
+                device.get("esphome_id", ""),
                 entry.address,
                 *_metadata_tokens(entry.metadata or {}),
             ]
-            contacts.append(ContactCandidate(canonical=canonical, tokens=tuple(tokens), source="phonebook"))
+            contacts.append(ContactCandidate(canonical=canonical, tokens=tuple(tokens), source="phonebook",
+                                             destination=entry.extension or entry.account_username))
         book = directory.contact_book
         for contact in book.shared() if book is not None else ():
             if contact.source_id == MANUAL_SOURCE:
@@ -240,14 +262,7 @@ async def _phonebook_contacts(hass: HomeAssistant) -> list[ContactCandidate]:
             contacts.append(ContactCandidate(
                 canonical=number, tokens=(contact.display_name(),), source="phonebook"))
 
-    out: list[ContactCandidate] = []
-    seen: set[str] = set()
-    for contact in contacts:
-        key = _compact_contact(contact.canonical)
-        if key and key not in seen:
-            seen.add(key)
-            out.append(contact)
-    return out
+    return contacts
 
 
 async def _resolve_area_contact(hass: HomeAssistant, raw_name: str) -> ContactResolution:
@@ -347,8 +362,78 @@ class _VoipIntentHandler(IntentHandler):
         return origin
 
 
+async def _telephone_command(intent_obj: Intent, action: str, **arguments):
+    """Use only the tools authorized for this live internal conversation."""
+    from .assist_call_tools import current_call_tools
+
+    tools = current_call_tools(intent_obj.hass, intent_obj.context)
+    for tool in tools:
+        if tool.action == action:
+            return await tool.invoke(intent_obj.hass, arguments, intent_obj)
+    return {"error": "unknown_origin"}
+
+
+class VoipDndOnIntentHandler(_VoipIntentHandler):
+    """Set an explicit value on this phone only, never on a named target."""
+
+    intent_type = INTENT_DND_ON
+    description = "Enable Do Not Disturb on this phone account only, on explicit request."
+    enabled = True
+
+    async def async_handle(self, intent_obj: Intent) -> IntentResponse:
+        from .account_commands import set_self_dnd
+
+        if not intent_obj.device_id:
+            result = await _telephone_command(intent_obj, "self_dnd", enabled=self.enabled)
+        else:
+            origin = await _origin_device(intent_obj)
+            if not origin or origin.get("device_id") != intent_obj.device_id:
+                return _response(intent_obj, "I cannot identify this phone.", error="unknown_origin")
+            result = await set_self_dnd(intent_obj.hass, intent_obj.context,
+                                        origin.get("account_device_id") or origin["device_id"], self.enabled)
+        if error := result.get("error"):
+            return _response(intent_obj, "I could not change Do Not Disturb.", error=error)
+        return _response(intent_obj, "Do Not Disturb is on." if self.enabled else "Do Not Disturb is off.")
+
+
+class VoipDndOffIntentHandler(VoipDndOnIntentHandler):
+    intent_type = INTENT_DND_OFF
+    description = "Disable Do Not Disturb on this phone account only, on explicit request."
+    enabled = False
+
+
+class VoipAvailabilityIntentHandler(_VoipIntentHandler):
+    """Never infer a person's location from the phone's registered contacts."""
+
+    intent_type = INTENT_AVAILABILITY
+    description = "Check a shared phone by name or extension. Phone status never proves physical presence."
+
+    @property
+    def slot_schema(self) -> dict:
+        return {"target": cv.string}
+
+    async def async_handle(self, intent_obj: Intent) -> IntentResponse:
+        from .account_commands import phone_availability
+
+        target = _slot_value(intent_obj, "target")
+        if not intent_obj.device_id:
+            result = await _telephone_command(intent_obj, "availability", target=target)
+        else:
+            origin = await self._require_origin(intent_obj)
+            if isinstance(origin, IntentResponse):
+                return origin
+            result = await phone_availability(intent_obj.hass, intent_obj, target)
+        if error := result.get("error"):
+            return _response(intent_obj, "I could not check that phone.", error=error)
+        state = result["phone_status"]
+        phrase = {"busy": "is busy", "dnd": "has Do Not Disturb on", "registered": "is registered",
+                  "receiver": "has a Home Assistant receiver", "offline": "is offline"}[state]
+        return _response(intent_obj, f"The phone for {result['target']} {phrase}.",
+                         target=result["target"], phone_status=state)
+
+
 class VoipCallIntentHandler(_VoipIntentHandler):
-    """Start an VoIP call from the satellite that heard the command."""
+    """Start a VoIP call from the satellite that heard the command."""
 
     intent_type = INTENT_CALL
     description = (
@@ -364,11 +449,14 @@ class VoipCallIntentHandler(_VoipIntentHandler):
         return {"target": cv.string}
 
     async def async_handle(self, intent_obj: Intent) -> IntentResponse:
-        origin = await self._require_origin(intent_obj)
-        if isinstance(origin, IntentResponse):
-            return origin
-
         spoken_target = _slot_value(intent_obj, "target")
+        origin = await _origin_device(intent_obj)
+        if origin is None:
+            result = await _telephone_command(intent_obj, "transfer", destination=spoken_target)
+            if result.get("status") == "connected":
+                return _response(intent_obj, f"Calling {spoken_target}.", target=spoken_target)
+            error = "unknown_origin" if result.get("error") == "unknown_origin" else "call_failed"
+            return _response(intent_obj, "I could not connect that call.", error=error)
         resolved = await _resolve_contact_or_area(intent_obj.hass, spoken_target)
         if resolved.error == "missing":
             _LOGGER.info("Assist VoIP call rejected: missing target source=%s", origin.get("name"))
@@ -429,7 +517,7 @@ class VoipCallIntentHandler(_VoipIntentHandler):
                     DOMAIN,
                     "call",
                     {
-                        "destination": resolved.canonical,
+                        "destination": resolved.destination or resolved.canonical,
                         "device_id": origin["device_id"],
                     },
                     blocking=True,
@@ -536,6 +624,9 @@ def async_register_assist_intents(hass: HomeAssistant) -> None:
         VoipHangupIntentHandler(),
         VoipAnswerIntentHandler(),
         VoipDeclineIntentHandler(),
+        VoipDndOnIntentHandler(),
+        VoipDndOffIntentHandler(),
+        VoipAvailabilityIntentHandler(),
     ):
         intent.async_register(hass, handler)
     registration_data(hass).assist_intents = True

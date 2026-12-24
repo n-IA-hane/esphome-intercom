@@ -238,3 +238,60 @@ async def test_service_errors_render_action_specific_response(hass, monkeypatch,
     result = await async_converse(hass, text, None, Context(), language="en")
     assert result.response.speech["plain"]["speech"] == expected
     assert result.response.as_dict()["response_type"] == "error"
+
+
+@pytest.mark.parametrize("language,on,off,query,word", [
+    ("it", "attiva non disturbare", "disattiva non disturbare", "Marco è presente", "occupato"),
+    ("en", "turn on do not disturb", "turn off do not disturb", "is Marco available", "busy"),
+    ("de", "aktiviere nicht stören", "deaktiviere nicht stören", "ist Marco erreichbar", "besetzt"),
+    ("cs", "zapni režim nerušit", "vypni režim nerušit", "je Marco k dispozici", "obsazený"),
+    ("fr", "active ne pas déranger", "désactive ne pas déranger", "est-ce que Marco est disponible", "occupé"),
+    ("ar", "فعل عدم الإزعاج", "أوقف عدم الإزعاج", "هل Marco متاح", "مشغول"),
+])
+async def test_localized_self_dnd_and_availability(
+    hass, monkeypatch, contact_directory, language, on, off, query, word
+):
+    from custom_components.voip_stack.ha.runtime.entry import runtime_data
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+
+    contact_directory([RosterEntry("desk-user", name="Marco", extension="205",
+                                   metadata={"endpoint_id": "account", "endpoint_kind": "sip_account"})])
+    runtime_data(hass).endpoints.register(PhoneEndpoint(
+        "account", "Marco", EndpointKind.SIP_ACCOUNT, username="desk-user", active_call_id="busy"))
+    _, records = await prepare(hass, monkeypatch, language)
+
+    async def record(call):
+        records.append(call)
+
+    hass.services.async_register("voip_stack", "set_dnd", record)
+    context = Context()
+    for sentence, enabled in ((on, True), (off, False)):
+        result = await async_converse(hass, sentence, None, context, language=language, device_id="desk")
+        assert result.response.speech["plain"]["speech"]
+        assert records[-1].data == {"device_id": "desk", "dnd": enabled}
+        assert records[-1].context is context
+    result = await async_converse(hass, query, None, context, language=language, device_id="desk")
+    assert word in result.response.speech["plain"]["speech"]
+    assert "Marco" in result.response.speech["plain"]["speech"]
+    assert len(records) == 2
+
+
+async def test_dnd_rejects_an_area_neighbor(hass, monkeypatch):
+    _, records = await prepare(hass, monkeypatch, "it")
+    result = await async_converse(hass, "attiva non disturbare", None, Context(), language="it", device_id="neighbor")
+    assert result.response.as_dict()["response_type"] == "error"
+    assert not records
+
+
+async def test_extension_is_dialed_and_device_aliases_survive(hass, contact_directory):
+    devices = contact_directory([
+        RosterEntry("kitchen", name="Spotpear", extension="011",
+                    metadata={"endpoint_id": "kitchen", "endpoint_kind": "sip_account"}),
+        RosterEntry("Alfonsa", extension="1000"),
+    ])
+    devices[0].update(endpoint_id="kitchen", route_id="worktop")
+    for target, expected in (("0 1 1", "011"), ("worktop", "011"), ("Spotpear", "011"),
+                             ("1000", "1000"), ("Alfonsa", "1000")):
+        result = await assist_intents._resolve_contact_or_area(hass, target)
+        assert not result.error
+        assert result.destination == expected
