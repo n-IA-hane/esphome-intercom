@@ -502,6 +502,7 @@
             "description": "Choose availability, browser answering, video and voicemail options.",
             "data": {
               "enabled": "Enable account",
+              "follow_presence": "Make this account unavailable when away",
               "dnd": "Do not disturb",
               "video_enabled": "Allow video calls",
               "auto_answer": "Answer automatically in browsers",
@@ -512,6 +513,7 @@
             },
             "data_description": {
               "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
+              "follow_presence": "When the linked person leaves the Home zone, new calls follow the offline rule. Phones stay registered. If presence is unknown, the usual rules apply.",
               "dnd": "Prevent this account from ringing for incoming calls.",
               "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
               "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
@@ -743,6 +745,7 @@
               "description": "Choose availability, browser answering, video and voicemail options.",
               "data": {
                 "enabled": "Enable account",
+                "follow_presence": "Make this account unavailable when away",
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
@@ -753,6 +756,7 @@
               },
               "data_description": {
                 "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
+                "follow_presence": "When the linked person leaves the Home zone, new calls follow the offline rule. Phones stay registered. If presence is unknown, the usual rules apply.",
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
@@ -853,6 +857,7 @@
               "description": "Choose availability, browser answering, video and voicemail options.",
               "data": {
                 "enabled": "Enable account",
+                "follow_presence": "Make this account unavailable when away",
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
@@ -863,6 +868,7 @@
               },
               "data_description": {
                 "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
+                "follow_presence": "When the linked person leaves the Home zone, new calls follow the offline rule. Phones stay registered. If presence is unknown, the usual rules apply.",
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
@@ -1579,6 +1585,7 @@
               "description": "Choose availability, browser answering, video and voicemail options.",
               "data": {
                 "enabled": "Enable account",
+                "follow_presence": "Make this account unavailable when away",
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
@@ -1589,6 +1596,7 @@
               },
               "data_description": {
                 "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
+                "follow_presence": "When the linked person leaves the Home zone, new calls follow the offline rule. Phones stay registered. If presence is unknown, the usual rules apply.",
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
@@ -1707,7 +1715,7 @@
             "mode": "An internal assistant can control devices you let it use. A receptionist can handle calls and transfer callers to approved destinations, but cannot control your devices.",
             "allow_external": "Let the receptionist answer outside callers. Choose which calls reach this extension in your incoming call settings.",
             "advanced_call_context": "Send the caller's name, number, Phonebook match, call origin and dialed extension when the call starts. These details do not verify identity. Leave this off to let the caller speak first.",
-            "tools": "To check presence, also enable it in Contacts for the person on each approved account. Being away does not stop calls. Callers can leave voicemail but cannot play recordings.",
+            "tools": "Phone availability and presence are separate checks. Each applies to all approved SIP accounts for this assistant. Presence uses the linked person's Home zone.",
             "destinations": "Choose extensions, ring groups and queues for transfers. Select each extension separately to let the receptionist check its status or transfer callers to its voicemail. A queue can still send unanswered calls to its own automation or voicemail."
           }
         }

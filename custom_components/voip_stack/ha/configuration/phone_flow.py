@@ -68,7 +68,7 @@ ACCOUNT_FORM_SECTIONS = {
     "membership": {CONF_PHONE_RING_GROUP, CONF_PHONE_QUEUES, CONF_PHONE_CONFERENCE_GROUP,
                    CONF_PHONE_CONFERENCE_RING},
     "identity": {"outbound_caller_id", "outbound_caller_name", "allow_external_calls", EXTERNAL_CALL_ALLOWED_NUMBERS},
-    "settings": {CONF_PHONE_ENABLED, CONF_PHONE_DND, CONF_PHONE_VIDEO_ENABLED,
+    "settings": {CONF_PHONE_ENABLED, "follow_presence", CONF_PHONE_DND, CONF_PHONE_VIDEO_ENABLED,
                  CONF_PHONE_AUTO_ANSWER, "voicemail_enabled", CONF_VOICEMAIL_TRANSCRIPTION_ENABLED,
                  "voicemail_email_enabled", "voicemail_email_sender"},
 }
@@ -144,7 +144,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         from .group_records import project_phone_memberships
         row = self._get_reconfigure_subentry()
         data = phone_subentry_data(row)
-        if person := account_identity(self._get_entry(), row)[0]:
+        if person := account_identity(self._get_entry(), row):
             data["person"] = person
         else:
             data.pop("person", None)
@@ -256,8 +256,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                        str(current.get(CONF_PHONE_USERNAME) or ""))
         from ...pbx.plan.trunk_policy import external_call_denied
 
-        if self._reconfigure:
-            contact = linked_contact(entry, self._get_reconfigure_subentry())
+        if account_ref:
+            contact = linked_contact(entry, entry.subentries.get(account_ref))
             self._initial_owner = contact.id if contact else ""
             others = [entry.subentries[link.subentry_id].title for link in contact.account_links
                       if link.subentry_id != account_ref and link.subentry_id in entry.subentries] if contact else []
@@ -286,6 +286,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 CONF_PHONE_ENABLED,
                 default=bool(current.get(CONF_PHONE_ENABLED, True)),
             ): BooleanSelector(),
+            vol.Optional("follow_presence", default=bool(current.get("follow_presence"))): BooleanSelector(),
             vol.Required(
                 CONF_PHONE_DND,
                 default=bool(current.get(CONF_PHONE_DND, False)),
@@ -594,6 +595,10 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 values.get(CONF_PHONE_VIDEO_ENABLED, True)
             ),
         }
+        if values.get("follow_presence"):
+            data["follow_presence"] = True
+        else:
+            data.pop("follow_presence", None)
         # HA omits an optional entity when its suggested value is cleared.
         # An untouched suggestion must not restore a renamed or removed person.
         if ("person" in user_input or CONF_PHONE_NAME in user_input) and (
@@ -906,7 +911,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             owner = linked_contact(self._get_entry(), current)
             if (owner.id if owner else "") != self._initial_owner:
                 return self.async_abort(reason="account_changed")
-            assigned = account_identity(self._get_entry(), current)[0] or None
+            assigned = account_identity(self._get_entry(), current) or None
             if assigned != self._initial_person and assigned != data.get("person"):
                 if data.get("person") != self._initial_person:
                     return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
@@ -925,7 +930,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                or physical_binding_snapshot(row) != line_snapshot.get(row.subentry_id) for row, _ in prepared):
             return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                         errors={"base": "invalid_phone_configuration"})
-        if (person := data.get("person")) and (current is None or person != account_identity(self._get_entry(), current)[0]):
+        if (person := data.get("person")) and (current is None or person != account_identity(self._get_entry(), current)):
             try:
                 self._validate_person(person)
             except ValueError:
@@ -947,13 +952,11 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 new_person = data.get("person", "")
                 if owner:
                     data.pop("person", None)
-                elif new_person != assigned:
-                    data.pop("allow_presence", None)
 
                 def check_identity():
                     entry = self._get_entry()
                     if (linked_contact(entry, current) is not owner or
-                            account_identity(entry, current)[0] != (assigned or "")):
+                            account_identity(entry, current) != (assigned or "")):
                         raise ValueError("account_changed")
 
                 try:

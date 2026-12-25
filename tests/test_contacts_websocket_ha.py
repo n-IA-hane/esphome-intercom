@@ -157,7 +157,7 @@ async def test_list_unifies_directory_and_native_contacts(hass, ws):
     listing = ok(await ws.call("list"))
     assert listing["total"] == len(listing["items"]) == 12
     panel = ok(await ws.call("list", include_quick=True, limit=1))
-    assert panel["categories"] == {"all": 12, "extensions": 7, "groups": 2, "automations": 1, "services": 2, "all_services": 5}
+    assert panel["categories"] == {"all": 12, "extensions": 7, "groups": 2, "automations": 1, "services": 2}
     groups = ok(await ws.call("list", include_quick=True, category="groups"))
     assert groups["categories"] == panel["categories"]
     services = ok(await ws.call("list", include_quick=True, category="all_services"))
@@ -166,7 +166,7 @@ async def test_list_unifies_directory_and_native_contacts(hass, ws):
     assert {item["kind"] for item in groups["items"]} == {"ring_group", "queue"}
     assert ok(await ws.call("export", format="json", category="groups"))["count"] == 2
     assert ok(await ws.call("list", include_quick=True, kind="queue"))["total"] == 1
-    assert ok(await ws.call("list", include_quick=True, query="Speaker"))["categories"] == {"all": 1, "services": 1, "all_services": 1}
+    assert ok(await ws.call("list", include_quick=True, query="Speaker"))["categories"] == {"all": 1, "services": 1}
     items = {item["display_name"]: item for item in listing["items"]}
     assert Counter(item["kind"] for item in items.values()) == {
         "sip_account": 7, "queue": 1, "ring_group": 1, "assist": 1, "media": 1, "automation": 1}

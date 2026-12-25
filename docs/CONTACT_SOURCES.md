@@ -170,8 +170,7 @@ line names, phone logins and forwarding rules stay separate. If the person
 on an account differs from the contact, review the choice before linking.
 Unlinking an account leaves it with its own assignment.
 
-An account such as Kitchen works without a contact. Changing only its person
-or presence permission leaves it that way. Add a phone number, an email
+An account such as Kitchen works without a contact. Changing only its person leaves it that way. Add a phone number, an email
 address or a custom photo to save contact details alongside the account.
 
 <img src="images/contacts-new-account.png" width="390" alt="The three extension choices for Alex with Create a new SIP account selected and 201 as the number to dial">
@@ -576,7 +575,7 @@ picture wins.
    configuration directory. Leave the field empty to disable it. Create the
    folder yourself and add JPEG, PNG or WebP files directly inside it.
 
-<img src="images/contact-photo-editor.png" width="390" alt="Raven's manual contact with a custom photo and a separate presence permission">
+<img src="images/contact-photo-editor.png" width="390" alt="Raven's manual contact with a custom photo and a linked Home Assistant person">
 
 For example, `292.jpg` matches extension `292` and `+3906123456.png` matches
 that number. Keep leading zeros. Numbers take precedence over a name such as

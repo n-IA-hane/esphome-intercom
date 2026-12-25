@@ -188,8 +188,17 @@ In **VoIP Stack > SIP accounts**, create or edit an account, choose
 **Home Assistant person** and save. You can assign a Home Assistant person
 without a photo or leave the field empty for a shared room phone.
 If several lines share a contact, they share this person. Check the other
-line names shown in the editor before you save. Clearing the person also
-removes permission for the receptionist to check presence.
+line names shown in the editor before you save. Clear the field to remove the assignment.
+
+**Make this account unavailable when away** is optional under **Account options**.
+If the linked person leaves the Home zone, new calls follow this account's
+offline rule. A call in progress continues. At home the line becomes available
+again if a phone or app can answer. A missing person or unknown state leaves
+normal availability in effect.
+
+For example, enable the option on Office and leave it off on Mobile. Both
+accounts can share Alex's picture while only Mobile rings when Alex is away.
+A softphone on the same account as Office follows Office's rule.
 
 <img src="images/sip-account-assigned-person.png" width="394" alt="Kitchen extension 203 is assigned to Raven and uses Kitchen ESP as a physical phone">
 

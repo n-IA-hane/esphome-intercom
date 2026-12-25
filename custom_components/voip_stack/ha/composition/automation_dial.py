@@ -221,14 +221,14 @@ async def _async_originate_application_call(
     resolver = replace(routes.resolver, local_ip=local_ip, sip_port=int(runtime.transport_config["sip_port"]),
         source_endpoint_id="", trunk_id="", incoming_trunk=False)
     dialer = replace(routes.dialer, local_ip=local_ip, config=runtime.transport_config, route_resolver=resolver)
-    def prepare(target, *, initial=False, contact=None, resolved_route=None):
-        if answer_mode:
-            from ...pbx.dial.preflight import endpoint_preflight_disposition
+    def prepare(target, resolution, *, initial=False, contact=None):
+        from ...pbx.dial.preflight import endpoint_preflight_disposition
 
-            endpoint = logical_endpoint_for_member(resolver.hass, target, peers, entries)
-            disposition = endpoint_preflight_disposition(endpoint, call_id=routing_call_id or "")
-            if disposition is not None:
-                raise ServiceValidationError(f"The paging destination is {disposition.value}")
+        endpoint = resolution.endpoint or logical_endpoint_for_member(resolver.hass, target, peers, entries)
+        disposition = endpoint_preflight_disposition(endpoint, call_id=routing_call_id or "")
+        if disposition is not None:
+            purpose = "paging" if answer_mode else "automation"
+            raise ServiceValidationError(f"The {purpose} destination is {disposition.value}")
         browser_legs = dialer.browser_legs_for_member(target, peers, entries)
         if browser_legs:
             browser_leg = browser_legs[0]
@@ -241,7 +241,7 @@ async def _async_originate_application_call(
         if contact is not None:
             from ...core.sip import parse_sip_uri
             uri = parse_sip_uri(contact.uri)
-        route = resolved_route or resolve_route(target, entries)
+        route = resolution.decision
         if route.reason is RouteReason.TRUNK_UNAVAILABLE:
             raise trunk_selection.unavailable_error()
         use_trunk = route.action is RouteAction.TRUNK
@@ -279,7 +279,7 @@ async def _async_originate_application_call(
         return candidate
 
     try:
-        attempt = prepare(destination, initial=True, resolved_route=resolved.decision)
+        attempt = prepare(destination, resolved, initial=True)
         attempt.selection = resolved.decision.selection or initial_route.selection
     except OSError as error:
         raise ServiceValidationError("The destination RTP port is unavailable") from error
@@ -340,7 +340,7 @@ async def _async_originate_application_call(
             if rerouted.failure is not None:
                 raise ServiceValidationError(f"Phone routing failed: {rerouted.failure.detail}")
             target = rerouted.decision.target or target
-            candidate = prepare(target, resolved_route=rerouted.decision)
+            candidate = prepare(target, rerouted)
             candidate.selection = rerouted.decision.selection
             candidate_id = candidate.client.dialog_ids.call_id
             try:

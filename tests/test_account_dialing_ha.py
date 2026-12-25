@@ -235,3 +235,36 @@ async def test_resolved_browser_endpoint_uses_the_shared_live_documents_without_
     connect_browser(runtime, managed.endpoint_id)
     managed_leg, = dialer.browser_legs_for_endpoint(managed, "managed")
     assert managed_leg.endpoint_id == managed.endpoint_id
+
+
+@pytest.mark.parametrize("with_policy", [True, False])
+async def test_registered_group_member_respects_account_availability_by_internal_id(account_registry, with_policy):
+    from custom_components.voip_stack.ha.composition.routing import group_candidates as groups
+    from custom_components.voip_stack.ha.composition.routing.live_account import _registered_entry
+    from tests.support.live_account import LiveAccountFixture
+
+    registered = LiveAccountFixture()
+    registrar = registered.registrar
+    row = _registered_entry(registrar, registered.row, registrar.registered_contacts("desk"))
+    registry, directory = account_registry
+    directory.register(PhoneEndpoint("phone", "Desk", EndpointKind.SIP_ACCOUNT, username="desk",
+                                     availability=EndpointAvailability.OFFLINE, presence_away=True))
+    runtime = groups.GroupCandidateRuntime(registry, directory, lambda *_: (), registered.prepare)
+
+    async def prepare():
+        result = groups.GroupCandidates()
+        await groups.async_prepare_account_candidates(result, runtime, call_id="incoming",
+            members=["phone"], peers=[], roster_entries=[row], local_name="Caller",
+            ring_policy=groups.RingPolicy() if with_policy else None)
+        return result
+
+    offline = await prepare()
+    registered.prepare.assert_not_called()
+    assert not offline.claims and not offline.attempts
+    if with_policy:
+        assert offline.preflight_failures[0][1:3] == ("phone", groups.DialDisposition.UNAVAILABLE)
+    assert registered.registrar.registered_contacts("desk") == (registered.binding,)
+    directory.update("phone", availability=EndpointAvailability.AVAILABLE, presence_away=False)
+    online = await prepare()
+    assert len(online.attempts) == 1
+    assert str(online.attempts[0].uri) == registered.binding.contact_uri

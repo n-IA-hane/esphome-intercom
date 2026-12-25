@@ -502,6 +502,7 @@
             "description": "Scegli disponibilità, risposta nei browser, video e segreteria.",
             "data": {
               "enabled": "Abilita account",
+              "follow_presence": "Disponibilità in base alla presenza",
               "dnd": "Non disturbare",
               "video_enabled": "Consenti videochiamate",
               "auto_answer": "Risposta automatica nei browser",
@@ -512,6 +513,7 @@
             },
             "data_description": {
               "enabled": "Consenti all'account di effettuare e ricevere chiamate. Disattivandolo, l'account e le sue impostazioni vengono conservati.",
+              "follow_presence": "Quando la persona associata esce dalla zona Casa, l'account risulta offline per le nuove chiamate e si applica la regola per l'indisponibilità. I telefoni restano registrati. Se la presenza è sconosciuta, valgono le regole normali.",
               "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
               "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
               "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
@@ -743,6 +745,7 @@
               "description": "Scegli disponibilità, risposta nei browser, video e segreteria.",
               "data": {
                 "enabled": "Abilita account",
+                "follow_presence": "Disponibilità in base alla presenza",
                 "dnd": "Non disturbare",
                 "video_enabled": "Consenti videochiamate",
                 "auto_answer": "Risposta automatica nei browser",
@@ -753,6 +756,7 @@
               },
               "data_description": {
                 "enabled": "Consenti all'account di effettuare e ricevere chiamate. Disattivandolo, l'account e le sue impostazioni vengono conservati.",
+                "follow_presence": "Quando la persona associata esce dalla zona Casa, l'account risulta offline per le nuove chiamate e si applica la regola per l'indisponibilità. I telefoni restano registrati. Se la presenza è sconosciuta, valgono le regole normali.",
                 "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
@@ -853,6 +857,7 @@
               "description": "Scegli disponibilità, risposta nei browser, video e segreteria.",
               "data": {
                 "enabled": "Abilita account",
+                "follow_presence": "Disponibilità in base alla presenza",
                 "dnd": "Non disturbare",
                 "video_enabled": "Consenti videochiamate",
                 "auto_answer": "Risposta automatica nei browser",
@@ -863,6 +868,7 @@
               },
               "data_description": {
                 "enabled": "Consenti all'account di effettuare e ricevere chiamate. Disattivandolo, l'account e le sue impostazioni vengono conservati.",
+                "follow_presence": "Quando la persona associata esce dalla zona Casa, l'account risulta offline per le nuove chiamate e si applica la regola per l'indisponibilità. I telefoni restano registrati. Se la presenza è sconosciuta, valgono le regole normali.",
                 "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
@@ -1579,6 +1585,7 @@
               "description": "Scegli disponibilità, risposta nei browser, video e segreteria.",
               "data": {
                 "enabled": "Abilita account",
+                "follow_presence": "Disponibilità in base alla presenza",
                 "dnd": "Non disturbare",
                 "video_enabled": "Consenti videochiamate",
                 "auto_answer": "Risposta automatica nei browser",
@@ -1589,6 +1596,7 @@
               },
               "data_description": {
                 "enabled": "Consenti all'account di effettuare e ricevere chiamate. Disattivandolo, l'account e le sue impostazioni vengono conservati.",
+                "follow_presence": "Quando la persona associata esce dalla zona Casa, l'account risulta offline per le nuove chiamate e si applica la regola per l'indisponibilità. I telefoni restano registrati. Se la presenza è sconosciuta, valgono le regole normali.",
                 "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
@@ -1707,7 +1715,7 @@
             "mode": "L'assistente interno può controllare i dispositivi che gli hai autorizzato. Il receptionist può gestire le chiamate e trasferirle alle sole destinazioni consentite. Non può controllare i dispositivi di casa.",
             "allow_external": "Permetti al receptionist di rispondere a chi chiama da fuori. Nelle impostazioni delle chiamate in ingresso scegli quali chiamate inviare a questo interno.",
             "advanced_call_context": "A inizio chiamata invia nome, numero, contatto trovato in rubrica, provenienza e interno chiamato. Questi dati non provano chi stia chiamando. Lascia disattivato se vuoi che parli prima il chiamante.",
-            "tools": "Per consultare la presenza, abilitala anche in Contatti per la persona associata a ciascun account autorizzato. Chi è fuori casa può comunque ricevere chiamate. Il chiamante può lasciare messaggi in segreteria senza poter ascoltare le registrazioni.",
+            "tools": "Disponibilità telefonica e presenza della persona sono due verifiche indipendenti. Ciascuna vale per tutti gli account SIP autorizzati per questo assistente. La presenza si basa sulla zona Casa.",
             "destinations": "Scegli gli interni, i gruppi di squillo e le code per i trasferimenti. Seleziona ogni interno singolarmente per consentire al receptionist di verificarne lo stato o trasferire la chiamata alla sua segreteria. Se nessuno risponde, la coda può inviare la chiamata alla propria automazione o segreteria."
           }
         }

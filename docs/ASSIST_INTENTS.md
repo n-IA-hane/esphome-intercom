@@ -136,18 +136,18 @@ a queue alone gives no access to its members' status or personal mailboxes.
 | **Check the person's presence** | Read the Home Assistant person assigned to the SIP account. The assistant gets only present, away or unknown. |
 | **Transfer to voicemail** | Let a caller record a message in an enabled mailbox without ringing the phone. The assistant cannot play messages, enter a PIN or manage the mailbox. |
 
-**Presence checks are off by default**, including for existing accounts.
-Open **Contacts**, choose the person and enable **Allow the receptionist
-to check presence**. For a shared contact, the choice applies to all linked
-lines. Changing the person clears that permission. The receptionist also
-needs the presence tool and permission to reach that specific account.
+Choose **Check phone availability** and **Check the person's presence**
+independently in each receptionist's **Call controls**. Each tool applies
+to all SIP accounts in that assistant's approved destinations. Contacts
+supplies the linked person. The receptionist uses presence for routing
+and must keep the person's whereabouts private.
 
 Present means inside this installation's Home zone. At work, verify that
-the zone represents the office. Without permission, a reliable state or an
-enabled account, the result is unknown. The receptionist uses presence for
-routing and must keep the person's whereabouts private. Someone away from
-the office can still answer on a softphone. Ringing, registration, Do Not
-Disturb and queue membership stay unchanged.
+the zone represents the office. If the person is missing, their state is
+unknown or the account is disabled, presence is unknown. A person away
+from the office can still answer on a softphone. Only the optional
+[account setting](USER_GUIDE.md#assign-a-person-to-a-sip-account) makes
+a line unavailable when its owner leaves.
 
 For general voicemail, give the shared account a recognizable name and
 enable its [mailbox](VOICEMAIL.md#receive-voicemail-by-email). In the

@@ -98,8 +98,6 @@ const messages = [
   "Transcribe new messages",
   "Home Assistant person", "Automatic (from {name})", "Automatic (from the photo folder)",
   "Automatic (no photo)", "Custom", "Change file", "Remove the uploaded photo when you save?",
-  "Allow the receptionist to check presence",
-  "The receptionist can use presence to handle calls. Your location stays private and registered phones still ring.",
   "Use {name} for all linked SIP accounts? This replaces their previous person assignments.",
   "Services", "Labels (comma separated)", "In default favorites", "Call destinations",
   "SIP accounts",

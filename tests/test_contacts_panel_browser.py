@@ -171,6 +171,7 @@ def test_link_accounts_from_an_existing_phone_without_creating_a_second_account(
         dialog.get_by_role("button", name="Save", exact=True).click()
         expect(dialog).to_have_count(0)
         saved, = calls(page, "save")
+        assert saved["previous_identities"] == {"desk": "", "home": ""}
         assert saved["contact"]["account_links"] == [
             {"entry_id": "pbx", "subentry_id": identity} for identity in ("desk", "home")
         ]
@@ -1395,22 +1396,27 @@ def test_list_shows_photo_thumbnail():
         browser.close()
 
 
-def test_standalone_account_identity_and_presence_do_not_create_a_manual_card():
+@pytest.mark.parametrize("selected", ["person.two", ""])
+def test_standalone_account_identity_does_not_create_a_manual_card(selected):
     from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as runner:
         browser, page = open_panel(runner)
         linked_panel(page)
-        page.evaluate("""() => {
+        page.evaluate("""async () => {
+            accounts[0].name = 'Casa';
+            handlers.list = async () => ({total:1,items:[{...fixtures.desk, name:'Casa', display_name:'Casa',
+              kind:'sip_account', subentry_id:'desk', source_id:'directory'}]});
             panel.hass.states = {
               'person.one': {attributes: {friendly_name: 'Alex', id: 'one'}},
               'person.two': {attributes: {friendly_name: 'Kim', id: 'two', entity_picture: '/local/kim.jpg'}},
             };
-            Object.assign(accounts[0], {person:'person.one', allow_presence:true,
+            Object.assign(accounts[0], {person:'person.one',
               photo_source:'folder', photo_url:'/folder.jpg'});
+            await panel.loadList();
         }""")
         expect(page.get_by_role("listitem").get_by_role("link")).to_have_count(0)
-        page.get_by_role("button", name="Contact details · Office").click()
+        page.get_by_role("button", name="Contact details · Casa").click()
         edit = page.get_by_role("dialog")
         expect(edit.get_by_label("SIP URI")).to_have_count(0)
         expect(edit.locator(".identity .photo")).to_have_count(1)
@@ -1418,58 +1424,76 @@ def test_standalone_account_identity_and_presence_do_not_create_a_manual_card():
         expect(edit.locator(".photo")).to_have_attribute("src", "/folder.jpg")
         person = edit.get_by_label("Home Assistant person")
         expect(person).to_have_value("person.one")
-        presence = edit.get_by_label("Allow the receptionist to check presence")
-        expect(presence).to_be_checked()
-        person.select_option("")
-        expect(presence).to_have_count(0)
-        person.select_option("person.two")
-        expect(presence).not_to_be_checked()
-        expect(edit.locator(".photo-mode option:checked")).to_have_text("Automatic (from Kim)")
-        expect(edit.locator(".photo")).to_have_attribute("src", "/local/kim.jpg")
+        for width in (320, 390, 1024):
+            page.set_viewport_size({"width":width, "height":820})
+            preview = edit.locator(".identity .photo").bounding_box()
+            name = edit.get_by_label("Name", exact=True).bounding_box()
+            selector = person.bounding_box()
+            photo = edit.locator(".photo-mode").bounding_box()
+            email = edit.get_by_label("Email address", exact=True).bounding_box()
+            assert name["x"] == selector["x"] > preview["x"]
+            assert selector["y"] + selector["height"] <= preview["y"] + preview["height"] + 1
+            assert photo["y"] >= preview["y"] + preview["height"]
+            assert photo["x"] == email["x"] == preview["x"]
+            assert edit.evaluate("node => node.scrollWidth <= node.clientWidth")
+        expect(edit.locator(".identity input[type=checkbox]")).to_have_count(0)
+        person.select_option(selected)
+        expect(edit.locator(".identity input[type=checkbox]")).to_have_count(0)
+        if selected:
+            expect(edit.locator(".photo-mode option:checked")).to_have_text("Automatic (from Kim)")
+            expect(edit.locator(".photo")).to_have_attribute("src", "/local/kim.jpg")
+        else:
+            expect(edit.locator(".photo")).to_have_attribute("src", "/folder.jpg")
         assert edit.evaluate("node => node.scrollWidth <= node.clientWidth")
         edit.get_by_role("button", name="Save", exact=True).click()
         expect(edit).to_have_count(0)
         request, = calls(page, "save")
         assert request["identity_account_id"] == "desk" and request["identity_only"]
-        assert request["previous_identities"] == {"desk": ["person.one", True]}
-        assert request["previous_person"] == "person.one" and request["previous_allow_presence"]
-        assert request["contact"]["person"] == "person.two" and not request["contact"]["allow_presence"]
-        assert request["selected_person_id"] == "two"
+        assert request["previous_identities"] == {"desk": "person.one"}
+        assert request["previous_person"] == "person.one"
+        assert request["contact"]["person"] == selected
+        assert "allow_presence" not in request["contact"] and "previous_allow_presence" not in request
+        if selected:
+            assert request["selected_person_id"] == "two"
+        else:
+            assert "selected_person_id" not in request
         assert not calls(page, "set_photo")
         browser.close()
 
 
-def test_linking_accounts_with_different_people_requires_confirmation():
+@pytest.mark.parametrize("other_person", ["person.one", "person.two"])
+def test_linking_accounts_requires_confirmation_only_for_different_people(other_person):
     from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as runner:
         browser, page = open_panel(runner)
         linked_panel(page)
-        page.evaluate("""() => {
+        page.evaluate("""other => {
             panel.hass.states = {
               'person.one': {attributes: {friendly_name: 'Alex', id: 'one'}},
               'person.two': {attributes: {friendly_name: 'Kim', id: 'two'}},
             };
             accounts[0].person = 'person.one';
-            accounts[1].person = 'person.two';
-        }""")
+            accounts[1].person = other;
+        }""", other_person)
         page.get_by_role("button", name="Contact details · Office").click()
         edit = page.get_by_role("dialog", name="Contact details · 201")
         edit.get_by_label("Link an existing account").select_option("home")
-        edit.get_by_label("Allow the receptionist to check presence").check()
         save = edit.get_by_role("button", name="Save", exact=True)
         save.click()
-        confirm = page.get_by_role("dialog", name="Please confirm")
-        expect(confirm).to_contain_text("Use Alex for all linked SIP accounts?")
-        confirm.get_by_role("button", name="Cancel").click()
-        assert not calls(page, "save")
-        save.click()
-        confirm.get_by_role("button", name="Continue").click()
+        conflict = other_person != "person.one"
+        if conflict:
+            confirm = page.get_by_role("dialog", name="Please confirm")
+            expect(confirm).to_contain_text("Use Alex for all linked SIP accounts?")
+            confirm.get_by_role("button", name="Cancel").click()
+            assert not calls(page, "save")
+            save.click()
+            confirm.get_by_role("button", name="Continue").click()
         expect(edit).to_have_count(0)
         request, = calls(page, "save")
         assert request["identity_account_id"] == "desk" and "identity_only" not in request
-        assert request["contact"]["allow_presence"] and request["confirm_person_change"]
-        assert request["previous_identities"] == {"desk": ["person.one", False], "home": ["person.two", False]}
+        assert request.get("confirm_person_change", False) is conflict
+        assert request["previous_identities"] == {"desk": "person.one", "home": other_person}
         browser.close()
 
 
@@ -1545,6 +1569,9 @@ def test_stale_person_save_keeps_the_editor_open_and_skips_photo_changes():
 
 
 def test_editor_uploads_cropped_photo():
+    import io
+
+    from PIL import Image
     from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as runner:
@@ -1555,13 +1582,21 @@ def test_editor_uploads_cropped_photo():
         dialog = page.get_by_role("dialog")
         with page.expect_file_chooser(timeout=3000) as picker:
             dialog.get_by_role("combobox", name="Photo", exact=True).select_option("custom")
+        face = Image.new("RGB", (800, 600), "red")
+        face.paste("lime", (250, 150, 550, 450))
+        data = io.BytesIO()
+        face.save(data, format="PNG")
         picker.value.set_files(
-            files=[{"name": "face.png", "mimeType": "image/png", "buffer": image_bytes((800, 600))}])
+            files=[{"name": "face.png", "mimeType": "image/png", "buffer": data.getvalue()}])
         expect(dialog.get_by_role("button", name="Change file")).to_be_visible()
         expect(dialog.locator(".identity .photo")).to_have_count(1)
         expect(dialog.get_by_role("img", name="Photo preview")).to_be_visible()
+        expect(dialog.get_by_role("slider")).to_have_count(1)
+        preview = dialog.locator(".identity canvas")
+        sample = "el => Array.from(el.getContext('2d').getImageData(10,10,1,1).data)"
+        assert preview.evaluate(sample) == [255, 0, 0, 255]
         dialog.get_by_label("Zoom").fill("2")
-        dialog.get_by_label("Horizontal position").fill("1")
+        assert preview.evaluate(sample) == [0, 255, 0, 255]
         assert calls(page, "set_photo") == []  # nothing is uploaded before Save
         dialog.get_by_role("button", name="Save").click()
         page.wait_for_function("requests.some(r => r.type.endsWith('/set_photo'))")
@@ -1573,6 +1608,7 @@ def test_editor_uploads_cropped_photo():
         assert request["contact_id"] == "pizza"
         photo = decoded_image(request["data"])
         assert photo.format == "JPEG" and photo.width == photo.height <= 512
+        assert photo.getchannel("G").getextrema()[0] > 245
         assert photo.width == 300  # zoom 2 on the 600 px short side, never scaled up
         browser.close()
 

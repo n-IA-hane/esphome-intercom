@@ -1076,36 +1076,36 @@
     "presentation": "Fictional contacts, linked lines and voicemail settings. No changes were made to a live installation.",
     "processing": "Original browser screenshots at 2x pixel density.",
     "source_sha256": {
-      "voip-stack-contacts.js": "cd2e1372861f19973acd3fd5cb70dd1bf3af4226642a0c3c83add8c7909009b6",
-      "voip-stack-i18n.js": "7d7a9af6059175110da55a50360917316635b2f0238afd80763a8af7c120516d"
+      "voip-stack-contacts.js": "b31b02da4075fdf26402ac02348185a966b98eca2eeb89bff041d884926d00a5",
+      "voip-stack-i18n.js": "a40b97690f8ae93573005adbc27113effcc6a8e92f5b32399ca0a596540ce78d"
     },
     "files": [
       {
         "path": "docs/images/contact-photo-editor.png",
         "dimensions": [
           1048,
-          3052
+          2532
         ],
-        "bytes": 335572,
-        "sha256": "c1b0db99ca0af8495afdbd0072a118c441e3bf225177bfce767f03e103538dc1"
+        "bytes": 307108,
+        "sha256": "dbbad2ccd47f71063144c09640036e09b7189b53b807b838d38c8c4eefa947cc"
       },
       {
         "path": "docs/images/contacts-linked-accounts.png",
         "dimensions": [
           1048,
-          2676
+          2444
         ],
-        "bytes": 251881,
-        "sha256": "3cfc63d66dcf76626b3d498f018a65cfd07591bdaa4a296bcd28dcf88ae64745"
+        "bytes": 215743,
+        "sha256": "7d77b4b96258b87b8ff1f77e4b149ce82c09f47dfc400e2ee2af7601931b1eb0"
       },
       {
         "path": "docs/images/contacts-new-account.png",
         "dimensions": [
           1048,
-          2224
+          2192
         ],
-        "bytes": 190303,
-        "sha256": "a36730a605d414dea774f404a513a8cb8c5126f2099ab56b79f6413cccf629d4"
+        "bytes": 189886,
+        "sha256": "294ba69413939ef5f88b21dbb17e3dfc14a0069326dd701b5d05d57b0ce8a071"
       },
       {
         "path": "docs/images/contacts-overview.png",
@@ -1129,10 +1129,10 @@
         "path": "docs/images/contacts-voicemail-email.png",
         "dimensions": [
           1048,
-          1640
+          1608
         ],
-        "bytes": 119000,
-        "sha256": "2256146afd8c90bdfc1f06cfde0cef95569a6b3024e776ed700aa84a02bea357"
+        "bytes": 118501,
+        "sha256": "3782d256fe50545075b55b12c25036c94428ba2fd40565700cdd5962fa8f6626"
       }
     ]
   }

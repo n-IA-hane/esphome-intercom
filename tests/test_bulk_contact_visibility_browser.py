@@ -68,7 +68,7 @@ def test_full_category_counts_separate_controls_and_bulk_actions_on_mobile_and_d
               const queue = {...fixtures.desk, kind: "queue", source_id: "directory", directory_visibility: "book"};
               const groups = req.category === "all_services" || req.kind === "queue";
               return {visibility_revision: "current", quick_revision: "revision",
-                categories: {all: 904, phonebook: 903, groups: 1, all_services: 1}, kinds: groups ? {queue: 1} : {address_book: 903, queue: 1},
+                categories: {all: 904, phonebook: 903, groups: 1}, kinds: groups ? {queue: 1} : {address_book: 903, queue: 1},
                 quick_accounts: [{subentry_id: "a", name: "John"}, {subentry_id: "b", name: "Alex"}],
                 address_book_count: groups ? 0 : 903, items: groups ? [queue] : [book],
                 total: groups ? 1 : req.category ? 903 : 904};
@@ -80,6 +80,7 @@ def test_full_category_counts_separate_controls_and_bulk_actions_on_mobile_and_d
         categories = page.locator(".category-filters")
         expect(categories.get_by_role("button")).to_have_count(3)
         expect(categories.locator('[data-category="phonebook"] span')).to_have_text("903")
+        expect(categories.locator('[data-category="all_services"] span')).to_have_text("1")
         expect(categories.locator('[data-category="automations"]')).to_have_count(0)
         row = page.locator('li[data-id="pizza"]')
         expect(row.locator(".contact-visibility button")).to_have_text("John, Alex")

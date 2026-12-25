@@ -50,8 +50,12 @@ top. Linked accounts share the same person. **Automatic** uses the person's
 local photo, then the photo folder, then initials. Choose **Custom** to upload
 a different directory photo.
 
-Presence checks start off for everyone, including accounts from earlier
-previews. To let reception check a person, see [receptionist permissions](ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist).
+Want your desk line to go offline when you leave while your mobile account
+still rings? Enable **Make this account unavailable when away** under
+**Account options** on the desk line. It uses the linked person's Home zone.
+New calls follow the offline rule and current calls continue. The option
+starts off. Each [receptionist](ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist)
+has separate controls for phone availability and physical presence.
 
 ## Give each account its own favorites
 

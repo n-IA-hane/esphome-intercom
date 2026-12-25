@@ -502,6 +502,7 @@
             "description": "Escolha disponibilidade, atendimento no navegador, vídeo e correio de voz.",
             "data": {
               "enabled": "Ativar conta",
+              "follow_presence": "Deixar esta conta indisponível durante ausências",
               "dnd": "Não perturbe",
               "video_enabled": "Permitir videochamadas",
               "auto_answer": "Atender automaticamente no navegador",
@@ -512,6 +513,7 @@
             },
             "data_description": {
               "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
+              "follow_presence": "Quando a pessoa vinculada sair da zona Casa, novas chamadas seguirão a regra de indisponibilidade. Os telefones continuam registrados. Se a presença for desconhecida, valem as regras normais.",
               "dnd": "Impedir que esta conta toque ao receber chamadas.",
               "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
               "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
@@ -743,6 +745,7 @@
               "description": "Escolha disponibilidade, atendimento no navegador, vídeo e correio de voz.",
               "data": {
                 "enabled": "Ativar conta",
+                "follow_presence": "Deixar esta conta indisponível durante ausências",
                 "dnd": "Não perturbe",
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
@@ -753,6 +756,7 @@
               },
               "data_description": {
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
+                "follow_presence": "Quando a pessoa vinculada sair da zona Casa, novas chamadas seguirão a regra de indisponibilidade. Os telefones continuam registrados. Se a presença for desconhecida, valem as regras normais.",
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
@@ -853,6 +857,7 @@
               "description": "Escolha disponibilidade, atendimento no navegador, vídeo e correio de voz.",
               "data": {
                 "enabled": "Ativar conta",
+                "follow_presence": "Deixar esta conta indisponível durante ausências",
                 "dnd": "Não perturbe",
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
@@ -863,6 +868,7 @@
               },
               "data_description": {
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
+                "follow_presence": "Quando a pessoa vinculada sair da zona Casa, novas chamadas seguirão a regra de indisponibilidade. Os telefones continuam registrados. Se a presença for desconhecida, valem as regras normais.",
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
@@ -1579,6 +1585,7 @@
               "description": "Escolha disponibilidade, atendimento no navegador, vídeo e correio de voz.",
               "data": {
                 "enabled": "Ativar conta",
+                "follow_presence": "Deixar esta conta indisponível durante ausências",
                 "dnd": "Não perturbe",
                 "video_enabled": "Permitir videochamadas",
                 "auto_answer": "Atender automaticamente no navegador",
@@ -1589,6 +1596,7 @@
               },
               "data_description": {
                 "enabled": "Permitir que esta conta faça e receba chamadas. Ao desativar, a conta e suas configurações são mantidas.",
+                "follow_presence": "Quando a pessoa vinculada sair da zona Casa, novas chamadas seguirão a regra de indisponibilidade. Os telefones continuam registrados. Se a presença for desconhecida, valem as regras normais.",
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
@@ -1707,7 +1715,7 @@
             "mode": "O assistente interno pode controlar os dispositivos que você autorizar. A recepção pode atender e transferir chamadas apenas para destinos permitidos. Ela não pode controlar dispositivos.",
             "allow_external": "Permita que a recepção atenda chamadas externas. Nas configurações de chamadas recebidas, escolha quais serão encaminhadas para este ramal.",
             "advanced_call_context": "Envie nome, número, contato encontrado, origem e ramal discado no início da chamada. Esses dados não comprovam a identidade. Desative para deixar quem ligou falar primeiro.",
-            "tools": "Para consultar a presença, ative essa opção também em Contatos para a pessoa de cada conta autorizada. É possível receber chamadas fora de casa. Quem liga pode deixar recados, mas não ouvir as gravações.",
+            "tools": "Disponibilidade do telefone e presença são consultas independentes para todas as contas SIP autorizadas deste assistente. A presença considera a zona Casa.",
             "destinations": "Escolha os ramais, grupos de toque e filas para transferências. Selecione cada ramal separadamente para permitir que a recepção consulte seu estado ou transfira chamadas para sua caixa postal. A fila pode encaminhar chamadas não atendidas para sua automação ou caixa postal."
           }
         }

@@ -92,26 +92,19 @@ def linked_contact(entry, row):
     return None
 
 
-def account_identity(entry, row) -> tuple[str, bool]:
-    """Resolve the person and consent from their one current owner."""
+def account_identity(entry, row) -> str:
+    """Resolve the assigned person from its one current owner."""
     if contact := linked_contact(entry, row):
-        store = entry.runtime_data.contacts
-        return store.person_for(contact.id), store.presence_allowed(contact.id)
-    return row.data.get("person") or "", bool(row.data.get("allow_presence"))
+        return entry.runtime_data.contacts.person_for(contact.id)
+    return row.data.get("person") or ""
 
 
-def route_account_identity(entry, row, data, *, allow_presence=None):
+def route_account_identity(entry, row, data):
     """Move a validated account edit to its contact before storing the account."""
     person = data.get("person") or ""
     if contact := linked_contact(entry, row):
-        entry.runtime_data.contacts.upsert_manual([contact], person=person, allow_presence=allow_presence)
+        entry.runtime_data.contacts.upsert_manual([contact], person=person)
         data.pop("person", None)
-        data.pop("allow_presence", None)
-    elif person and (allow_presence if allow_presence is not None else
-                     person == row.data.get("person") and row.data.get("allow_presence")):
-        data["allow_presence"] = True
-    else:
-        data.pop("allow_presence", None)
 
 
 def update_person_references(hass, entry: ConfigEntry, previous: str, replacement: str | None) -> None:
@@ -124,7 +117,6 @@ def update_person_references(hass, entry: ConfigEntry, previous: str, replacemen
             data["person"] = replacement
         else:
             data.pop("person")
-            data.pop("allow_presence", None)
         hass.config_entries.async_update_subentry(entry, row, data=data)
 
 

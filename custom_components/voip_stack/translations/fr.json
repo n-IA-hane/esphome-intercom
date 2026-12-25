@@ -502,6 +502,7 @@
             "description": "Choose availability, browser answering, video and voicemail options.",
             "data": {
               "enabled": "Enable account",
+              "follow_presence": "Rendre ce compte indisponible en cas d'absence",
               "dnd": "Do not disturb",
               "video_enabled": "Allow video calls",
               "auto_answer": "Answer automatically in browsers",
@@ -512,6 +513,7 @@
             },
             "data_description": {
               "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
+              "follow_presence": "Quand la personne associée quitte la zone Domicile, les nouveaux appels suivent la règle hors ligne. Les téléphones restent enregistrés. Si la présence est inconnue, les règles habituelles s'appliquent.",
               "dnd": "Prevent this account from ringing for incoming calls.",
               "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
               "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
@@ -743,6 +745,7 @@
               "description": "Choose availability, browser answering, video and voicemail options.",
               "data": {
                 "enabled": "Enable account",
+                "follow_presence": "Rendre ce compte indisponible en cas d'absence",
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
@@ -753,6 +756,7 @@
               },
               "data_description": {
                 "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
+                "follow_presence": "Quand la personne associée quitte la zone Domicile, les nouveaux appels suivent la règle hors ligne. Les téléphones restent enregistrés. Si la présence est inconnue, les règles habituelles s'appliquent.",
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
@@ -853,6 +857,7 @@
               "description": "Choose availability, browser answering, video and voicemail options.",
               "data": {
                 "enabled": "Enable account",
+                "follow_presence": "Rendre ce compte indisponible en cas d'absence",
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
@@ -863,6 +868,7 @@
               },
               "data_description": {
                 "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
+                "follow_presence": "Quand la personne associée quitte la zone Domicile, les nouveaux appels suivent la règle hors ligne. Les téléphones restent enregistrés. Si la présence est inconnue, les règles habituelles s'appliquent.",
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
@@ -1518,6 +1524,7 @@
               "description": "Choose availability, browser answering, video and voicemail options.",
               "data": {
                 "enabled": "Enable account",
+                "follow_presence": "Rendre ce compte indisponible en cas d'absence",
                 "dnd": "Do not disturb",
                 "video_enabled": "Allow video calls",
                 "auto_answer": "Answer automatically in browsers",
@@ -1528,6 +1535,7 @@
               },
               "data_description": {
                 "enabled": "Allow this account to make and receive calls. Turning it off keeps the account and its settings.",
+                "follow_presence": "Quand la personne associée quitte la zone Domicile, les nouveaux appels suivent la règle hors ligne. Les téléphones restent enregistrés. Si la présence est inconnue, les règles habituelles s'appliquent.",
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
@@ -1707,7 +1715,7 @@
             "mode": "L'assistant interne peut contrôler les appareils que vous lui autorisez. L'accueil peut gérer les appels et les transférer vers les seules destinations autorisées. Il ne peut pas contrôler vos appareils.",
             "allow_external": "Autorisez l'accueil à répondre aux appels externes. Dans les réglages des appels entrants, choisissez les appels à envoyer à ce poste.",
             "advanced_call_context": "Transmettez le nom, le numéro, la fiche trouvée, la provenance et le poste appelé en début d'appel. Ces données ne prouvent pas l'identité. Désactivez cette option pour laisser l'appelant parler en premier.",
-            "tools": "Pour vérifier la présence, autorisez-la aussi dans Contacts pour la personne de chaque compte approuvé. Les appels restent possibles en cas d'absence. Les appelants peuvent laisser un message sans pouvoir écouter les enregistrements.",
+            "tools": "La disponibilité et la présence sont deux contrôles indépendants pour tous les comptes SIP autorisés de cet assistant. La présence utilise la zone Domicile.",
             "destinations": "Choisissez les postes, groupes de sonnerie et files d'attente pour les transferts. Sélectionnez chaque poste individuellement pour autoriser l'accueil à vérifier son état ou à transférer les appels vers sa messagerie vocale. Une file peut envoyer les appels sans réponse à son automatisation ou à sa messagerie vocale."
           }
         }

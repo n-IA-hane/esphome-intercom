@@ -138,6 +138,7 @@ class PhoneEndpoint:
 
     # Managed ESPHome phones keep their hardware device as the transport owner.
     account_device_id: str = ""
+    presence_away: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "queues", normalize_phone_queues(self.queues))

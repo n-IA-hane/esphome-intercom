@@ -120,15 +120,11 @@ export function utf8Size(text) {
   return new TextEncoder().encode(text).length;
 }
 
-const unit = (value) => Math.max(-1, Math.min(1, Number(value) || 0));
-
-// The square part of `image` to keep: `zoom` 1 is the largest centered square,
-// `offsetX`/`offsetY` move it from -1 (left/top edge) to 1 (right/bottom edge).
-// The result is at most `size` pixels a side and never scaled up.
-export function cropSquare(image, { zoom = 1, offsetX = 0, offsetY = 0, size = PHOTO_SIDE } = {}) {
+// Keep the largest centered square at zoom 1 and never scale up.
+export function cropSquare(image, { zoom = 1, size = PHOTO_SIDE } = {}) {
   const side = Math.min(image.width, image.height) / Math.max(1, Number(zoom) || 1);
-  const x = ((image.width - side) / 2) * (1 + unit(offsetX));
-  const y = ((image.height - side) / 2) * (1 + unit(offsetY));
+  const x = (image.width - side) / 2;
+  const y = (image.height - side) / 2;
   const out = Math.max(1, Math.round(Math.min(size, side)));
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = out;
@@ -455,7 +451,11 @@ class ContactsPanel extends HTMLElement {
         this.selected.clear();
       }
       this.visibilityRevision = result.visibility_revision;
-      this.categories = result.categories;
+      const counts = result.categories;
+      this.categories = counts && {
+        ...counts,
+        all_services: counts.all_services ?? ((counts.groups ?? 0) + (counts.automations ?? 0) + (counts.services ?? 0)),
+      };
       this.kinds = result.kinds;
       this.addressBookCount = result.address_book_count;
       this.quickRevision = result.quick_revision;
@@ -1547,13 +1547,11 @@ class ContactsPanel extends HTMLElement {
     // A photo change is sent with set_photo only when the contact is saved.
     const identity = item || options?.selected;
     this.draft.person = identity?.person || "";
-    this.draft.allowPresence = Boolean(identity?.person && identity.allow_presence);
-    this.draft.previousAllowPresence = this.draft.allowPresence;
     this.draft.previousPerson = this.draft.person;
     this.draft.selectedPersonId = this._hass?.states?.[this.draft.person]?.attributes?.id;
     this.draft.photo = { url: identity?.photo_url || "", source: identity?.photo_source,
       uploaded: identity?.photo_source === "custom" || Boolean(item?.photo),
-      image: null, zoom: 1, x: 0, y: 0, remove: false, error: "" };
+      image: null, zoom: 1, remove: false, error: "" };
     const draft = this.draft;
     draft.options = options;
     draft.email = item?.email || "";
@@ -1566,7 +1564,7 @@ class ContactsPanel extends HTMLElement {
     draft.links = [...(item?.account_links || [])];
     draft.previousLinks = [...draft.links];
     draft.accountIdentities = new Map(options?.accounts.map(row =>
-      [row.subentry_id, [row.person || "", Boolean(row.allow_presence)]]));
+      [row.subentry_id, row.person || ""]));
     draft.previousMobile = new Set(draft.numbers.filter(n => n.label === "cell" && n.number_id).map(n => n.number_id));
 
     draft.identityAccount = !item && options?.selected?.subentry_id;
@@ -1599,7 +1597,6 @@ class ContactsPanel extends HTMLElement {
       .find(row => row?.person);
     draft.person = owner?.person || "";
     draft.selectedPersonId = this._hass?.states?.[draft.person]?.attributes?.id;
-    draft.allowPresence = Boolean(owner?.allow_presence);
   }
 
   async pickPhoto(file) {
@@ -1616,7 +1613,7 @@ class ContactsPanel extends HTMLElement {
     }
     if (this.draft?.photo !== photo || !this.editDialog.open) return image.close();
     photo.image?.close();
-    Object.assign(photo, { image, zoom: 1, x: 0, y: 0, remove: false, error: "" });
+    Object.assign(photo, { image, zoom: 1, remove: false, error: "" });
     this.renderEditor("");
   }
 
@@ -1639,22 +1636,18 @@ class ContactsPanel extends HTMLElement {
       : t(folderUrl ? "Automatic (from the photo folder)" : "Automatic (no photo)");
     const url = custom ? photo.url : personUrl || folderUrl;
     let preview;
-    const sliders = [];
+    let zoom = null;
     if (photo.image) {
       const canvas = h("canvas", { class: "photo", role: "img", "aria-label": t("Photo preview"), width: PREVIEW_SIDE, height: PREVIEW_SIDE });
       const draw = () => canvas.getContext("2d").drawImage(
-        cropSquare(photo.image, { zoom: photo.zoom, offsetX: photo.x, offsetY: photo.y }), 0, 0, PREVIEW_SIDE, PREVIEW_SIDE);
-      const slider = (label, key, min, max) => {
-        const input = h("input", {
-          type: "range", min, max, step: 0.01, value: photo[key], "aria-label": t(label),
-          oninput: () => { photo[key] = Number(input.value); draw(); },
-        });
-        return h("label", { class: "field" }, h("span", { textContent: t(label) }), input);
-      };
+        cropSquare(photo.image, { zoom: photo.zoom }), 0, 0, PREVIEW_SIDE, PREVIEW_SIDE);
+      const input = h("input", {
+        type: "range", min: 1, max: 4, step: 0.01, value: photo.zoom,
+        oninput: () => { photo.zoom = Number(input.value); draw(); },
+      });
+      zoom = h("label", { class: "field" }, h("span", { textContent: t("Zoom") }), input);
       draw();
       preview = canvas;
-      sliders.push(slider("Zoom", "zoom", 1, 4), slider("Horizontal position", "x", -1, 1),
-        slider("Vertical position", "y", -1, 1));
     } else if (url) {
       preview = h("img", { class: "photo", src: url, alt: t("Photo preview") });
     } else {
@@ -1684,7 +1677,6 @@ class ContactsPanel extends HTMLElement {
       draft.identityEdited = true;
       draft.person = person.value;
       draft.selectedPersonId = states[person.value]?.attributes?.id;
-      draft.allowPresence = false;
       this.renderEditor("");
       this.editDialog.querySelector(".person").focus();
     } },
@@ -1694,20 +1686,14 @@ class ContactsPanel extends HTMLElement {
         return h("option", { value: id, textContent: label ? `${label} (${id})` : id });
       }));
     person.value = this.draft.person;
-    const presence = draft.person ? h("div", {},
-      h("label", {class: "choice"}, h("input", {type: "checkbox", checked: draft.allowPresence,
-        "aria-describedby": "presence-help", onchange: event => {
-          draft.identityEdited = true;
-          draft.allowPresence = event.target.checked;
-        }}), t("Allow the receptionist to check presence")),
-      h("p", {class: "muted", id: "presence-help",
-        textContent: t("The receptionist can use presence to handle calls. Your location stays private and registered phones still ring.")})) : null;
-    return h("div", {class: "identity"}, preview,
-      h("div", {class: "photo-field"}, nameField,
-        h("label", {class: "field"}, t("Home Assistant person"), person), presence,
-        h("label", {class: "field"}, t("Photo"), mode), file,
-        custom ? h("button", {type: "button", textContent: t("Change file"), onclick: () => file.click()}) : null,
-        sliders, photo.error ? h("p", {role: "alert", class: "error", textContent: photo.error}) : null));
+    return h("div", {class: "identity"},
+      h("div", {class: "identity-top"},
+        h("div", {class: "photo-frame"}, preview),
+        h("div", {class: "identity-fields"}, nameField,
+          h("label", {class: "field"}, t("Home Assistant person"), person))),
+      h("label", {class: "field"}, t("Photo"), mode), file,
+      custom ? h("button", {type: "button", textContent: t("Change file"), onclick: () => file.click()}) : null,
+      zoom, photo.error ? h("p", {role: "alert", class: "error", textContent: photo.error}) : null);
   }
 
   initials(name) {
@@ -1948,7 +1934,7 @@ class ContactsPanel extends HTMLElement {
 
   contactSnapshot(draft, includeIdentity = true) {
     return JSON.stringify([draft.name.trim(), draft.email.trim(), draft.organization.trim(), draft.extension.trim(), draft.sip_uris,
-      draft.categories, draft.share_override, includeIdentity && draft.person, includeIdentity && draft.allowPresence,
+      draft.categories, draft.share_override, includeIdentity && draft.person,
       draft.links, draft.visibility.quick,
       draft.visibility.mode, visibleTo(draft.visibility), draft.ringtone,
       draft.numbers.filter(n => n.raw.trim()).map(n => [n.raw.trim(), n.label, n.preferred, n.number_id, n.private])]);
@@ -2184,7 +2170,6 @@ class ContactsPanel extends HTMLElement {
       name: draft.name.trim(),
       email: draft.email.trim(),
       person: draft.person,
-      allow_presence: draft.allowPresence,
       organization: draft.organization.trim(),
       numbers: draft.numbers
         .filter((n) => n.raw.trim())
@@ -2208,7 +2193,7 @@ class ContactsPanel extends HTMLElement {
     const added = draft.links.map(link => link.subentry_id)
       .filter(id => !draft.previousLinks.some(old => old.subentry_id === id));
     const previous = Object.fromEntries(added.map(id => [id, draft.accountIdentities.get(id)]));
-    const conflict = added.some(id => previous[id]?.[0] && previous[id][0] !== draft.person &&
+    const conflict = added.some(id => previous[id] && previous[id] !== draft.person &&
       (!standalone || id !== draft.identityAccount || draft.links.length > 1));
     if (conflict) {
       const message = draft.person ? this.fmt(
@@ -2224,8 +2209,7 @@ class ContactsPanel extends HTMLElement {
         ...(standalone ? {identity_account_id: draft.identityAccount} : {}),
         ...(identityOnly ? {identity_only: true} : {}),
         ...(conflict ? {confirm_person_change: true} : {}),
-        ...(draft.id || standalone ? {previous_person: draft.previousPerson,
-          previous_allow_presence: draft.previousAllowPresence} : {}),
+        ...(draft.id || standalone ? {previous_person: draft.previousPerson} : {}),
         ...(draft.revision ? {previous_revision: draft.revision} : {}),
         ...(draft.selectedPersonId ? { selected_person_id: draft.selectedPersonId } : {}),
         ...(draft.accountMode === "create" ? {create_account: {extension: draft.accountExtension.trim()}} : {}),
@@ -2257,7 +2241,6 @@ class ContactsPanel extends HTMLElement {
     draft.revision = saved?.revision;
     if (saved?.numbers) draft.numbers = saved.numbers;
     draft.previousPerson = contact.person;
-    draft.previousAllowPresence = contact.allow_presence;
     draft.previousLinks = [...draft.links];
     // Pending edits retain their own baseline until each account is saved.
     draft.savedEmail = contact.email;
@@ -2265,7 +2248,7 @@ class ContactsPanel extends HTMLElement {
     const photo = draft.photo;
     if (photo.image || photo.remove) {
       const data = photo.image
-        ? jpegBase64(cropSquare(photo.image, { zoom: photo.zoom, offsetX: photo.x, offsetY: photo.y }))
+        ? jpegBase64(cropSquare(photo.image, { zoom: photo.zoom }))
         : null;
       try {
         await this.call("set_photo", { contact_id: draft.id, data });
@@ -2968,14 +2951,17 @@ const STYLE = `
   .list { list-style:none; margin:8px 0; padding:0 }
   .row { display:flex; gap:12px; align-items:center; padding:10px 0; border-bottom:1px solid var(--divider-color, #888) }
   .avatar { width:40px; height:40px; border-radius:50%; object-fit:cover; flex:none }
-  .identity { display:grid; grid-template-columns:clamp(64px,24%,120px) minmax(0,1fr); align-items:start; gap:12px }
-  .photo { width:100%; height:auto; aspect-ratio:1; border-radius:12px; object-fit:cover; margin-top:10px }
+  .identity-top { display:grid; grid-template-columns:min(34%,8.5rem) minmax(0,1fr); gap:12px; margin-block:8px }
+  .identity-fields { display:grid; gap:8px; min-width:0 }
+  .identity-fields .field { margin:0; min-width:0; overflow-wrap:anywhere }
+  .photo-frame { position:relative }
+  .photo { position:absolute; inset:0; width:100%; height:100%; border-radius:12px; object-fit:contain }
   .initials {
     display:grid; place-items:center; box-sizing:border-box; font-size:1.6rem; font-weight:500;
     background:color-mix(in srgb,var(--primary-color,#039be5) 14%,var(--card-background-color,Canvas));
     border:1px solid color-mix(in srgb,var(--primary-color,#039be5) 32%,transparent);
   }
-  .photo-field .field :is(input, select) { width:100%; min-width:0; box-sizing:border-box }
+  .identity .field :is(input, select) { width:100%; min-width:0; box-sizing:border-box }
   .row .main { flex:1; display:flex; flex-direction:column; gap:4px; min-width:0; overflow-wrap:anywhere }
   .row .actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center }
   .contact-grid {
@@ -3088,9 +3074,6 @@ const STYLE = `
     th:nth-child(2) { width:36% }
   }
   @media (max-width:32rem) {
-    .identity { row-gap:0 }
-    .photo-field { display:contents }
-    .photo-field > :not(:first-child) { grid-column:1/-1 }
     .number-row { flex-wrap:wrap }
     .number-row input[type=text] { flex-basis:100% }
   }

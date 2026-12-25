@@ -502,6 +502,7 @@
             "description": "Nastavte dostupnost, přijímání v prohlížeči, video a hlasovou schránku.",
             "data": {
               "enabled": "Povolit účet",
+              "follow_presence": "Nedostupnost při nepřítomnosti",
               "dnd": "Nerušit",
               "video_enabled": "Povolit videohovory",
               "auto_answer": "Automaticky přijímat v prohlížeči",
@@ -512,6 +513,7 @@
             },
             "data_description": {
               "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
+              "follow_presence": "Když přiřazená osoba opustí zónu Domov, nové hovory se řídí pravidlem pro nedostupnost. Telefony zůstanou přihlášené. Při neznámé přítomnosti platí běžná pravidla.",
               "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
               "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
               "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
@@ -743,6 +745,7 @@
               "description": "Nastavte dostupnost, přijímání v prohlížeči, video a hlasovou schránku.",
               "data": {
                 "enabled": "Povolit účet",
+                "follow_presence": "Nedostupnost při nepřítomnosti",
                 "dnd": "Nerušit",
                 "video_enabled": "Povolit videohovory",
                 "auto_answer": "Automaticky přijímat v prohlížeči",
@@ -753,6 +756,7 @@
               },
               "data_description": {
                 "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
+                "follow_presence": "Když přiřazená osoba opustí zónu Domov, nové hovory se řídí pravidlem pro nedostupnost. Telefony zůstanou přihlášené. Při neznámé přítomnosti platí běžná pravidla.",
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
@@ -853,6 +857,7 @@
               "description": "Nastavte dostupnost, přijímání v prohlížeči, video a hlasovou schránku.",
               "data": {
                 "enabled": "Povolit účet",
+                "follow_presence": "Nedostupnost při nepřítomnosti",
                 "dnd": "Nerušit",
                 "video_enabled": "Povolit videohovory",
                 "auto_answer": "Automaticky přijímat v prohlížeči",
@@ -863,6 +868,7 @@
               },
               "data_description": {
                 "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
+                "follow_presence": "Když přiřazená osoba opustí zónu Domov, nové hovory se řídí pravidlem pro nedostupnost. Telefony zůstanou přihlášené. Při neznámé přítomnosti platí běžná pravidla.",
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
@@ -1579,6 +1585,7 @@
               "description": "Nastavte dostupnost, přijímání v prohlížeči, video a hlasovou schránku.",
               "data": {
                 "enabled": "Povolit účet",
+                "follow_presence": "Nedostupnost při nepřítomnosti",
                 "dnd": "Nerušit",
                 "video_enabled": "Povolit videohovory",
                 "auto_answer": "Automaticky přijímat v prohlížeči",
@@ -1589,6 +1596,7 @@
               },
               "data_description": {
                 "enabled": "Povolit účtu volat a přijímat hovory. Při vypnutí zůstane účet i jeho nastavení zachováno.",
+                "follow_presence": "Když přiřazená osoba opustí zónu Domov, nové hovory se řídí pravidlem pro nedostupnost. Telefony zůstanou přihlášené. Při neznámé přítomnosti platí běžná pravidla.",
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
@@ -1707,7 +1715,7 @@
             "mode": "Interní asistent může ovládat zařízení, která mu povolíte. Recepce může vyřizovat hovory a přepojovat pouze na povolené cíle. Nemůže ovládat zařízení.",
             "allow_external": "Povolte recepci přijímat externí hovory. V nastavení příchozích hovorů vyberte, které hovory mají směřovat na tuto linku.",
             "advanced_call_context": "Na začátku hovoru se odešle jméno, číslo, nalezený kontakt, původ hovoru a volaná linka. Tyto údaje neověřují totožnost. Pokud má první promluvit volající, nechte volbu vypnutou.",
-            "tools": "Kontrolu přítomnosti povolte také v Kontaktech u osoby přiřazené ke každému schválenému účtu. Hovory lze přijímat i mimo domov. Volající mohou zanechat zprávu, ale nemohou přehrávat nahrávky.",
+            "tools": "Dostupnost telefonu a přítomnost osoby lze ověřovat nezávisle pro všechny povolené SIP účty tohoto asistenta. Přítomnost vychází ze zóny Domov.",
             "destinations": "Vyberte linky, vyzváněcí skupiny a fronty pro přepojování. Každou linku vyberte zvlášť, aby recepce mohla zjistit její stav nebo přepojit hovor do její hlasové schránky. Fronta může nezodpovězené hovory předat své automatizaci nebo hlasové schránce."
           }
         }

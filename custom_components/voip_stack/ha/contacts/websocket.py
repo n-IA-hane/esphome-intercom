@@ -88,7 +88,7 @@ _OVERRIDES = ("inherit", "share", "hide")
 
 _CONTACT_KEYS = frozenset({
     "id", "name", "organization", "email", "numbers", "sip_uris", "extension",
-    "categories", "share_override", "enabled", "person", "allow_presence", "account_links", "quick_dial", "ringtone_id", "visible_to",
+    "categories", "share_override", "enabled", "person", "account_links", "quick_dial", "ringtone_id", "visible_to",
 })
 # Fields the list returns. A client may send an edited list item straight back.
 # ``photo`` is echoed but never taken from a save: only ``set_photo`` attaches a photo.
@@ -124,7 +124,6 @@ class ContactCommandPorts:
     accounts: Callable[[Any], dict[str, dict[str, Any]]]
     account_key: Callable
     save_identity: Callable
-    validate_person: Callable
     start_account: Callable
     mailbox_options: Callable
     set_voicemail: Callable
@@ -343,7 +342,7 @@ def _contact_item(runtime, contact: Contact, *, photo_key: tuple[str, str] | Non
     store = runtime.contacts
     person = store.person_for(contact.id) if contact.source_id == MANUAL_SOURCE else ""
     return {**contact.to_dict(), **_photo_fields(runtime, photo_key or (contact.source_id, contact.id), contact.photo),
-            **({"person": person, "allow_presence": store.presence_allowed(contact.id)} if person else {}),
+            **({"person": person} if person else {}),
             **({"revision": store.revision} if contact.source_id == MANUAL_SOURCE else {})}
 
 
@@ -381,7 +380,7 @@ def _item(entry, runtime, row: _Row, duplicate_of: str, accounts, active) -> dic
         item["editor_title"] = owner.title
         if row.subentry_id in accounts and accounts[row.subentry_id].get("person"):
             account = accounts[row.subentry_id]
-            item.update(person=account["person"], allow_presence=account["allow_presence"])
+            item["person"] = account["person"]
         if owner.subentry_type in _DESTINATION_TYPES:
             item["directory_visibility"] = runtime.contacts.destination_visibility(row.subentry_id)
             if viewers := runtime.contacts.destination_viewers(row.subentry_id):
@@ -656,8 +655,6 @@ def _panel_matches(hass, entry, runtime, filters, rows, accounts, *, counts=None
     displayed = [row for row in matched if row.subentry_id not in grouped] if grouped else matched
     if counts is not None:
         counts["categories"] = {"all": len(displayed), **Counter(row.category for row in displayed)}
-        counts["categories"]["all_services"] = sum(counts["categories"].get(key, 0)
-                                                    for key in ("automations", "groups", "services"))
         counts["kinds"] = dict(Counter(row.kind for row in matched if in_category(row)))
     # An explicit type filter can still reach a linked account's own editor.
     if "kind" in filters:
@@ -878,9 +875,7 @@ async def websocket_create_destination(hass, connection, msg, entry, runtime):
 
 def _person_changed(hass, msg, previous, person) -> bool:
     """Compare the original assignment and HA's selected person id only for this save."""
-    if "previous_person" in msg and previous[0] != msg["previous_person"]:
-        return True
-    if "previous_allow_presence" in msg and previous[1] != msg["previous_allow_presence"]:
+    if "previous_person" in msg and previous != msg["previous_person"]:
         return True
     if "selected_person_id" not in msg:
         return False
@@ -894,11 +889,10 @@ def _person_changed(hass, msg, previous, person) -> bool:
 
 @_command({
     vol.Required("contact"): dict,
-    vol.Optional("previous_identities"): {str: vol.ExactSequence([str, bool])},
+    vol.Optional("previous_identities"): {str: str},
     vol.Optional("identity_account_id"): str,
     vol.Optional("identity_only"): bool,
     vol.Optional("confirm_person_change"): bool,
-    vol.Optional("previous_allow_presence"): bool,
     vol.Optional("previous_person"): str,
     vol.Optional("selected_person_id"): str,
     vol.Optional("previous_revision"): str,
@@ -966,18 +960,15 @@ async def websocket_save(hass, connection, msg, entry, runtime):
     try:
         def identity(key):
             account = accounts[key]
-            return account.get("person", ""), account.get("allow_presence", False)
+            return account.get("person", "")
 
         for key, expected in msg.get("previous_identities", {}).items():
-            if key not in accounts or identity(key) != tuple(expected):
+            if key not in accounts or identity(key) != expected:
                 raise _Changed("The account changed. Reopen it.")
 
         person = _text(raw.get("person"), "person") if "person" in raw else None
-        allowed = raw.get("allow_presence")
-        if allowed is not None and (not isinstance(allowed, bool) or person is None):
-            raise _Invalid("Select a person before sharing presence")
         selected = msg.get("identity_account_id")
-        original = (store.person_for(wanted), store.presence_allowed(wanted))
+        original = store.person_for(wanted)
         if selected:
             if (previous or selected not in accounts or accounts[selected].get("contact_id")
                     or not any(link.subentry_id == selected for link in links)):
@@ -989,30 +980,28 @@ async def websocket_save(hass, connection, msg, entry, runtime):
         if msg.get("identity_only"):
             if not selected or creating or person is None or len(links) != 1:
                 raise _Invalid("Choose one SIP account")
-            consent = _ports(hass).save_identity(hass, entry, row, person, allowed)
+            _ports(hass).save_identity(hass, entry, row, person)
             connection.send_result(msg["id"], {"contact": {"id": "", "name": row.title, "person": person,
-                "allow_presence": consent, "account_links": [links[0].to_dict()]}})
+                "account_links": [links[0].to_dict()]}})
             return
         for link in links:
             if link.subentry_id == selected or (previous and link in previous.account_links):
                 continue
-            other, consent = identity(link.subentry_id)
+            other = identity(link.subentry_id)
             if not other:
                 continue
-            if not (person or original[0]) and not msg.get("confirm_person_change"):
-                person, allowed = other, consent
-            elif (person or original[0]) != other and not msg.get("confirm_person_change"):
+            if not (person or original) and not msg.get("confirm_person_change"):
+                person = other
+            elif (person or original) != other and not msg.get("confirm_person_change"):
                 raise _Changed("Choose which person the linked accounts should share.")
-        if allowed:
-            _ports(hass).validate_person(hass, person)
         if creating:
             extension = _text(msg["create_account"]["extension"], "extension", limit=64, required=True)
             if not extension.isascii() or not extension.isdigit():
                 raise _Invalid("Enter a numeric extension for the SIP account.")
-            flow_id = await _ports(hass).start_account(hass, entry, contact, person, extension, allowed)
+            flow_id = await _ports(hass).start_account(hass, entry, contact, person, extension)
             connection.send_result(msg["id"], {"flow_id": flow_id, "contact_id": contact.id})
             return
-        store.upsert_manual([contact], person=person, allow_presence=allowed)
+        store.upsert_manual([contact], person=person)
     except _Changed as err:
         connection.send_error(msg["id"], "contact_changed", str(err))
         return

@@ -293,16 +293,18 @@ async def async_prepare_account_candidates(
             if runtime.logical_endpoint_for_member is not None
             else None
         )
+        # Persisted membership may resolve by internal ID only in Contact expansion.
+        # All targets here belong to the same member, even with multiple bindings.
+        if targets and targets[0].endpoint_id and runtime.endpoint_registry is not None:
+            logical_endpoint = runtime.endpoint_registry.get(targets[0].endpoint_id) or logical_endpoint
         logical_endpoint_id = str(
             getattr(logical_endpoint, "endpoint_id", "") or ""
         ).strip()
         if detailed_preflight and source_endpoint_id and logical_endpoint_id == source_endpoint_id:
             continue
-        if detailed_preflight:
-            disposition = endpoint_preflight_disposition(
-                logical_endpoint, call_id=call_id
-            )
-            if disposition is not None:
+        disposition = endpoint_preflight_disposition(logical_endpoint, call_id=call_id)
+        if disposition is not None:
+            if detailed_preflight:
                 result.preflight_failures.append(
                     _preflight_failure(
                         member_order,
@@ -311,7 +313,7 @@ async def async_prepare_account_candidates(
                         member_tier,
                     )
                 )
-                continue
+            continue
 
         targets = targets or (None,)
         for contact_order, target in enumerate(targets):

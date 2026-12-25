@@ -348,3 +348,47 @@ async def test_shared_identity_through_native_form_and_services(people):
     await create(lab, replace=True, person="")
     assert store.person_for("member") == ""
     await store.async_flush()
+
+
+async def test_follow_presence_is_per_line_and_reacts_to_linked_contact_changes(people):
+    from types import SimpleNamespace
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+    from custom_components.voip_stack.ha.directory.account_runtime import watch_account_presence
+    from custom_components.voip_stack.pbx.contacts.model import AccountLink, Contact, MANUAL_SOURCE
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointAvailability
+
+    lab = people
+    lab.runtime.ha_bindings = SimpleNamespace(has_popup_binding=lambda key: True)
+    await create(lab, person="person.raven")
+    await action(lab, "create_account", username="mobile", display_name="Mobile")
+    desk, mobile = sip_account_subentries(lab.entry)
+    store = lab.runtime.contacts = ContactStore(lab.hass, lab.entry.entry_id)
+    await store.async_load()
+    contact = Contact(id="member", source_id=MANUAL_SOURCE, name="Member", account_links=tuple(
+        AccountLink(lab.entry.entry_id, row.subentry_id) for row in (desk, mobile)))
+    store.upsert_manual([contact])
+    watch_account_presence(lab.hass, lab.entry)
+    form = await editor(lab, desk)
+    fields = form["data_schema"]({"person": "person.raven"})
+    assert not fields["follow_presence"]
+    fields["follow_presence"] = True
+    result = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], fields)
+    assert result["reason"] == "reconfigure_successful"
+    await lab.hass.async_block_till_done()
+    assert desk.data["follow_presence"] and not mobile.data.get("follow_presence")
+    endpoint = lab.runtime.endpoints.require
+    for state, away in (("not_home", True), ("Office", True), ("home", False),
+                        ("unavailable", False), ("unknown", False), ("not_home", True)):
+        lab.hass.states.async_set("person.raven", state)
+        await lab.hass.async_block_till_done()
+        assert endpoint("desk").presence_away is away
+        assert endpoint("desk").availability == (EndpointAvailability.OFFLINE if away else EndpointAvailability.AVAILABLE)
+        assert endpoint("mobile").availability == EndpointAvailability.AVAILABLE
+    store.upsert_manual([contact], person="")
+    assert not endpoint("desk").presence_away
+    store.upsert_manual([contact], person="person.ember")
+    assert endpoint("desk").presence_away
+    lab.hass.states.async_set("person.ember", "home")
+    await lab.hass.async_block_till_done()
+    assert endpoint("desk").availability == EndpointAvailability.AVAILABLE
+    await store.async_flush()

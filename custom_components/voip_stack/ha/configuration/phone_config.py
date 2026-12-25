@@ -679,6 +679,7 @@ def sync_registry_from_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
                 entity_ids=previous.entity_ids,
                 availability=availability,
                 active_call_id=previous.active_call_id,
+                presence_away=previous.presence_away,
             )
         registry.upsert(_project_hardware_entity_ids(hass, candidate))
     for endpoint in tuple(registry.endpoints):
@@ -703,7 +704,7 @@ def sync_registry_from_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
                         presence, runtime.browser_phone_states, removed.endpoint_id
                     )
     from ..runtime.account_availability import project_account_availability
-    project_account_availability(runtime, {phone_endpoint_id(row): row.data for row in subentries})
+    project_account_availability(hass, entry, subentries)
 
 
 def sip_account_dicts_from_subentries(entry: ConfigEntry) -> list[dict[str, Any]]:
@@ -719,7 +720,7 @@ def sip_account_dicts_from_subentries(entry: ConfigEntry) -> list[dict[str, Any]
             {
                 "username": data.get(CONF_PHONE_USERNAME, ""),
                 "display_name": data.get(CONF_PHONE_NAME, subentry.title),
-                **({"person": person} if (person := account_identity(entry, subentry)[0]) else {}),
+                **({"person": person} if (person := account_identity(entry, subentry)) else {}),
                 "password": data.get(CONF_PHONE_PASSWORD, ""),
                 "enabled": bool(data.get(CONF_PHONE_ENABLED, True)),
                 "allow_external_calls": not external_call_denied(entry.data, phone_endpoint_id(subentry)),
@@ -913,7 +914,7 @@ def replace_sip_account_subentries(
             ):
                 if key in previous.data:
                     data[key] = previous.data[key]
-        current_person = account_identity(entry, previous)[0] if previous else None
+        current_person = account_identity(entry, previous) if previous else None
         _apply_account_person(hass, data, raw, current=current_person)
         if previous and "person" in raw:
             if current_person != (data.get("person") or ""):
@@ -978,7 +979,7 @@ def update_phone_subentry(
     if CONF_PHONE_USERNAME in updates and updates[CONF_PHONE_USERNAME] != subentry.data.get(CONF_PHONE_USERNAME):
         raise ValueError("Change the SIP account identity through the native account configuration")
     data.update(updates)
-    _apply_account_person(hass, data, updates, current=account_identity(entry, subentry)[0])
+    _apply_account_person(hass, data, updates, current=account_identity(entry, subentry))
     if CONF_PHONE_QUEUES in updates:
         data[CONF_PHONE_QUEUES] = list(normalize_phone_queues(updates[CONF_PHONE_QUEUES]))
     if CONF_PHONE_POLICY in updates:
@@ -997,7 +998,7 @@ def update_phone_subentry(
             apply_membership_updates(hass, entry, {endpoint_id: memberships})
         data.pop(CONF_PHONE_QUEUES, None)
         data.pop(CONF_PHONE_RING_GROUP, None)
-    person_changed = "person" in updates and account_identity(entry, subentry)[0] != (data.get("person") or "")
+    person_changed = "person" in updates and account_identity(entry, subentry) != (data.get("person") or "")
     if "person" in updates:
         route_account_identity(entry, subentry, data)
     stored = phone_subentry_storage_data(subentry, data)

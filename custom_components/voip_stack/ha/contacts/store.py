@@ -79,7 +79,6 @@ class ContactStore:
         self._sync_state: dict[str, dict[str, str]] = {}
         self._settings: dict[str, Any] = {}
         self._people: dict[str, str] = {}
-        self._presence: set[str] = set()
         self._fallback_photos: dict[tuple[str, str], str] = {}
         self._subscribers: list[Callable[[], None]] = []
         self._loaded = False
@@ -104,7 +103,6 @@ class ContactStore:
         self._sync_state = {}
         self._settings = {}
         self._people = {}
-        self._presence.clear()
         self._fallback_photos = {}
         self._owners = {}
         if isinstance(data, Mapping):
@@ -125,8 +123,6 @@ class ContactStore:
             if isinstance(people, Mapping):
                 self._people = {key: value for key, value in people.items() if key in self._manual
                                 and isinstance(value, str) and _PERSON.fullmatch(value)}
-            if isinstance(data.get("allow_presence"), list):
-                self._presence = {key for key in data["allow_presence"] if isinstance(key, str) and key in self._people}
             overrides = data.get("overrides")
             if isinstance(overrides, Mapping):
                 self._overrides = {
@@ -239,7 +235,6 @@ class ContactStore:
             **({"hidden_book_destinations": sorted(self._hidden_books)} if self._hidden_books else {}),
             "sync_state": {k: dict(v) for k, v in self._sync_state.items()},
             "settings": dict(self._settings),
-            **({"allow_presence": sorted(self._presence)} if self._presence else {}),
             **({"people": dict(self._people)} if self._people else {}),
         }
 
@@ -281,7 +276,6 @@ class ContactStore:
         self._hidden_books.clear()
         self._destination_viewers = {}
         self._people, self._fallback_photos = {}, {}
-        self._presence.clear()
         self._linked = {}
 
     def subscribe(self, callback: Callable[[], None]) -> Callable[[], None]:
@@ -325,16 +319,9 @@ class ContactStore:
     def person_for(self, identity: str) -> str:
         return self._people.get(identity, "")
 
-    def presence_allowed(self, identity: str) -> bool:
-        return identity in self._people and identity in self._presence
-
-    def _set_person(self, identity, person, allowed):
-        if not person or allowed is False or self.person_for(identity) != person:
-            self._presence.discard(identity)
+    def _set_person(self, identity, person):
         if person:
             self._people[identity] = person
-            if allowed:
-                self._presence.add(identity)
         else:
             self._people.pop(identity, None)
 
@@ -352,7 +339,7 @@ class ContactStore:
             if len(people) > 1:
                 _LOGGER.warning("Conflicting SIP identities on contact %s, review its account links", contact.id)
                 continue
-            self._set_person(contact.id, people.pop(), None)
+            self._set_person(contact.id, people.pop())
             clear.extend((row, row.data.get("person")) for row in rows)
         if clear:
             await self._store.async_save(self._snapshot())
@@ -363,17 +350,14 @@ class ContactStore:
                 if entry.subentries.get(row.subentry_id) is not row or row.data.get("person") != original:
                     raise ValueError("Account changed during contact migration")
             for row, _ in clear:
-                self._write_account_person(entry, row, "", False)
+                self._write_account_person(entry, row, "")
                 _LOGGER.info("Moved person for SIP account %s to its contact", row.subentry_id)
 
-    def _write_account_person(self, entry, row, person, allowed):
+    def _write_account_person(self, entry, row, person):
         data = dict(row.data)
         data.pop("person", None)
-        data.pop("allow_presence", None)
         if person:
             data["person"] = person
-            if allowed:
-                data["allow_presence"] = True
         if data != row.data:
             self._hass.config_entries.async_update_subentry(entry, row, data=data)
 
@@ -386,7 +370,7 @@ class ContactStore:
             return
         for link, previous in self._linked.items():
             if link not in links and (row := entry.subentries.get(link.subentry_id)):
-                self._write_account_person(entry, row, self.person_for(previous), self.presence_allowed(previous))
+                self._write_account_person(entry, row, self.person_for(previous))
         for link, owner in links.items():
             if self._linked.get(link) == owner:
                 continue
@@ -394,8 +378,8 @@ class ContactStore:
             if not row:
                 continue
             if owner != edited and not self.person_for(owner) and row.data.get("person"):
-                self._set_person(owner, row.data["person"], row.data.get("allow_presence", False))
-            self._write_account_person(entry, row, "", False)
+                self._set_person(owner, row.data["person"])
+            self._write_account_person(entry, row, "")
 
     def update_person_references(self, previous: str, replacement: str | None) -> None:
         """Follow HA registry renames and release permanently removed people."""
@@ -407,7 +391,6 @@ class ContactStore:
                 self._people[key] = replacement
             else:
                 del self._people[key]
-                self._presence.discard(key)
         self._changed()
 
     def fallback_photo(self, source: str, identity: str) -> str:
@@ -625,7 +608,7 @@ class ContactStore:
             raise ValueError("Select one Home Assistant person")
         self._index_links({**self._manual, contact.id: contact})
 
-    def upsert_manual(self, contacts: Iterable[Contact], *, person: str | None = None, allow_presence: bool | None = None) -> None:
+    def upsert_manual(self, contacts: Iterable[Contact], *, person: str | None = None) -> None:
         self._require_manual()
         incoming = self._unique(contacts)
         previous = {k: self._manual[k] for k in incoming if k in self._manual}
@@ -635,15 +618,14 @@ class ContactStore:
             if len(incoming) != 1 or (person and not _PERSON.fullmatch(person)):
                 raise ValueError("Select one Home Assistant person")
             edited = next(iter(incoming))
-            identity_changed = (person != self.person_for(edited) or
-                (allow_presence is not None and allow_presence != self.presence_allowed(edited)))
+            identity_changed = person != self.person_for(edited)
         if not identity_changed and all(k in previous and c.to_dict() == previous[k].to_dict()
                                         for k, c in incoming.items()):
             return
         linked = self._index_links({**self._manual, **incoming})
         self._move_people(linked, edited)
         if edited is not None:
-            self._set_person(edited, person, allow_presence)
+            self._set_person(edited, person)
         self.quick.manual_changed(previous, incoming)
         self._manual.update(incoming)
         self._linked = linked
@@ -657,7 +639,6 @@ class ContactStore:
         self.quick.manual_changed(self._manual, incoming)
         self._manual = incoming
         self._people = {key: value for key, value in self._people.items() if preserve_people and key in self._manual}
-        self._presence.intersection_update(self._people)
         self._damaged_manual = _VALID
         self._changed()
 
@@ -673,7 +654,6 @@ class ContactStore:
                 for link in contact.account_links:
                     self._linked.pop(link, None)
                 self._people.pop(contact_id, None)
-                self._presence.discard(contact_id)
                 removed += 1
         if removed:
             self._changed()

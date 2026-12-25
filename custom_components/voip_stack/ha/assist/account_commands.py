@@ -13,7 +13,9 @@ from homeassistant.exceptions import HomeAssistantError
 from ...pbx.account.phone_endpoint import EndpointAvailability, PhoneEndpoint
 from ...pbx.call.origin import CallPermissions
 from ...pbx.plan.roster import RosterError
-from ..configuration.account_records import is_sip_account, phone_subentry_by_endpoint_id, validate_account_person
+from ..configuration.account_records import (
+    account_identity, is_sip_account, phone_subentry_by_endpoint_id, validate_account_person,
+)
 from ..configuration.const import DOMAIN
 from ..configuration.entry import config_entry
 from ..directory.account_runtime import account_has_ha_receiver
@@ -90,6 +92,8 @@ def _phone_status(hass, endpoint):
         status = "dnd"
     elif endpoint.active_call_id:
         status = "busy"
+    elif endpoint.presence_away:
+        status = "offline"
     elif registered:
         status = "registered"
     elif account_has_ha_receiver(hass, endpoint.endpoint_id):
@@ -127,10 +131,7 @@ def receptionist_presence(hass, endpoint):
     account = _current_account(hass, endpoint)
     if account is not None and endpoint.availability is not EndpointAvailability.UNAVAILABLE:
         try:
-            from ..configuration.account_records import account_identity
-            person, allowed = account_identity(config_entry(hass), account)
-            if not allowed:
-                return {"presence": "unknown"}
+            person = account_identity(config_entry(hass), account)
             person = validate_account_person(hass, person)
         except ValueError:
             person = ""

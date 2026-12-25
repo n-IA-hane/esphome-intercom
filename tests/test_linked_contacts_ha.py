@@ -409,39 +409,39 @@ async def test_standalone_identity_shared_link_unlink_and_rename(ws):
     home = account(ws, "home", "", "Home")
     second = account(ws, "other", "422", "Work")
     row, work = (ws.entry.subentries[key["subentry_id"]] for key in (home, second))
-    ws.hass.config_entries.async_update_subentry(ws.entry, row, data={**row.data, "person": "person.dan"})
+    ws.hass.config_entries.async_update_subentry(ws.entry, row, data={**row.data, "person": "person.jo"})
     opened = ok(await ws.call("accounts", subentry_id=row.subentry_id))
     assert opened["contact"] is None
     target = next(x for x in opened["accounts"] if x["subentry_id"] == row.subentry_id)
-    assert target["person"] == "person.dan" and not target["allow_presence"]
-    details = {"name": "Home", "person": "person.dan", "allow_presence": True, "account_links": [home]}
+    assert target["person"] == "person.jo" and "allow_presence" not in target
+    details = {"name": "Home", "person": "person.dan", "account_links": [home]}
     options = dict(identity_account_id=row.subentry_id, identity_only=True,
-                   previous_person="person.dan", previous_allow_presence=False)
+                   previous_person="person.jo")
     assert not ok(await ws.call("save", contact=details, **options))["contact"]["id"]
     assert ws.store.contact_for_account(**home) is None
     failed(await ws.call("save", contact=details, **options), "contact_changed")
-    assert account_identity(ws.entry, row) == ("person.dan", True)
+    assert account_identity(ws.entry, row) == "person.dan"
     shared = ok(await ws.call("save", contact={**details, "account_links": [home,second]},
                       identity_account_id=row.subentry_id, previous_person="person.dan"))["contact"]
-    assert account_identity(ws.entry, work) == ("person.dan", True)
+    assert account_identity(ws.entry, work) == "person.dan"
     assert "person" not in row.data
     update_phone_subentry(ws.hass, ws.entry, "other", {"person": "person.jo"})
-    assert account_identity(ws.entry, row) == ("person.jo", False)
+    assert account_identity(ws.entry, row) == "person.jo"
     assert "person" not in work.data
     assert all(x["person"] == "person.jo" for x in sip_account_dicts_from_subentries(ws.entry)
                if x["username"] in ("home", "other"))
     update_phone_subentry(ws.hass, ws.entry, "home", {"person": ""})
-    assert account_identity(ws.entry, work) == ("", False)
+    assert account_identity(ws.entry, work) == ""
     saved = ok(await ws.call("save", contact={"id":shared["id"], "name":"Dan", "person":"person.dan",
-        "allow_presence":True, "account_links":[home,second]}))["contact"]
+        "account_links":[home,second]}))["contact"]
     ok(await ws.call("save", contact={"id":saved["id"], "name":"Dan","account_links":[home]}))
-    assert work.data["person"] == "person.dan" and work.data["allow_presence"]
+    assert work.data["person"] == "person.dan"
     ok(await ws.call("delete", ids=[shared["id"]]))
-    assert row.data["person"] == "person.dan" and row.data["allow_presence"]
+    assert row.data["person"] == "person.dan"
 
 
 @pytest.mark.parametrize("old", ["", "person.jo", "person.dan"])
-async def test_migrate_person_to_linked_contact_once_and_keep_consent_off(ws, old):
+async def test_migrate_person_to_linked_contact_once(ws, old):
     from custom_components.voip_stack.ha.contacts.store import ContactStore
 
     link = account(ws, "home", "410", "Home")
@@ -454,7 +454,6 @@ async def test_migrate_person_to_linked_contact_once_and_keep_consent_off(ws, ol
     await restored.async_load()
     await restored.async_adopt_people(ws.entry)
     assert restored.person_for(contact["id"]) == "person.dan"
-    assert not restored.presence_allowed(contact["id"])
 
 
 async def test_migration_write_failure_keeps_sip_person(ws, monkeypatch):
@@ -471,23 +470,23 @@ async def test_migration_write_failure_keeps_sip_person(ws, monkeypatch):
     assert row.data["person"] == "person.dan"
 
 
-async def test_new_link_does_not_restore_revoked_presence_from_open_editor(ws):
+async def test_new_link_does_not_restore_stale_person_from_open_editor(ws):
     link = account(ws, "home", "410", "Home")
     row = ws.entry.subentries[link["subentry_id"]]
     ws.hass.states.async_set("person.dan", "home")
     ws.hass.config_entries.async_update_subentry(ws.entry, row, data={**row.data, "person": "person.dan"})
-    details = {"name":"Home","account_links":[link],"person":"person.dan","allow_presence":True}
+    details = {"name":"Home","account_links":[link],"person":"person.dan"}
     failed(await ws.call("save", contact=details, confirm_person_change=True,
-        previous_identities={row.subentry_id:["person.dan",True]}), "contact_changed")
+        previous_identities={row.subentry_id:"person.jo"}), "contact_changed")
     assert ws.store.contact_for_account(**link) is None
-    assert "allow_presence" not in row.data
+    assert row.data["person"] == "person.dan"
     saved = ok(await ws.call("save", contact=details,
-        previous_identities={row.subentry_id:["person.dan",False]}))["contact"]
-    assert ws.store.presence_allowed(saved["id"])
+        previous_identities={row.subentry_id:"person.dan"}))["contact"]
+    assert ws.store.person_for(saved["id"]) == "person.dan"
     await ws.store.async_flush()
     await ws.store.async_load()
-    assert ws.store.presence_allowed(saved["id"])
+    assert ws.store.person_for(saved["id"]) == "person.dan"
     ws.store.update_person_references("person.dan", "person.renamed")
-    assert ws.store.presence_allowed(saved["id"])
+    assert ws.store.person_for(saved["id"]) == "person.renamed"
     ws.store.update_person_references("person.renamed", None)
-    assert not ws.store.presence_allowed(saved["id"])
+    assert ws.store.person_for(saved["id"]) == ""

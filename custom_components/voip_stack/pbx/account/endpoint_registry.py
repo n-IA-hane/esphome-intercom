@@ -31,6 +31,7 @@ class EndpointChanges(TypedDict, total=False):
     account_device_id: str
     entity_ids: frozenset[str]
     availability: EndpointAvailability
+    presence_away: bool
     capabilities: frozenset[str]
     dnd: bool
     auto_answer: bool

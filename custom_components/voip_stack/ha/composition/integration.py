@@ -279,7 +279,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     def photo_accounts():
         for row in sip_account_subentries(entry):
             yield phone_endpoint_id(row), {
-                "person": account_identity(entry, row)[0], "enabled": row.data.get("enabled", True),
+                "person": account_identity(entry, row), "enabled": row.data.get("enabled", True),
                 "name": row.data.get("name"), "extension": row.data.get("extension"),
                 "username": row.data.get("username"),
             }
@@ -324,7 +324,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
             f"Failed to bind SIP port {cfg['sip_port']}. Another SIP "
             "endpoint may already be listening on that port."
         )
-    from ..directory.account_runtime import recompute_account_availability
+    from ..directory.account_runtime import recompute_account_availability, watch_account_presence
     from ..web.ha_bindings import HaCardBindings
 
     def bindings_changed(identities):
@@ -342,6 +342,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     entry.runtime_data.ha_bindings = HaCardBindings(hass, entry, entry.runtime_data, bindings_changed)
     await entry.runtime_data.ha_bindings.async_start()
     recompute_account_availability(hass)
+    watch_account_presence(hass, entry)
     bindings_changed(frozenset())
     await _async_start_sip_trunk(hass)
     from .paging_runtime import async_setup_paging
