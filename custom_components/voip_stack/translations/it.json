@@ -769,12 +769,10 @@
             "quick_contacts": {
               "name": "Preferiti",
               "data": {
-                "quick_order": "Ordine sulle card e sui telefoni",
-                "quick_reset": "Ripristina preferiti"
+                "quick_order": "Ordine sulle card e sui telefoni"
               },
               "data_description": {
-                "quick_order": "Trascina per riordinare. Continuerai a vedere i nuovi preferiti comuni.",
-                "quick_reset": "Ripristina le stelle e l’ordine dei preferiti comuni per questo account."
+                "quick_order": "Trascina per riordinare. Continuerai a vedere i nuovi preferiti comuni."
               }
             }
           }
@@ -1474,6 +1472,7 @@
           "data": {
             "lines": "Linee SIP",
             "keys": "Tasti programmabili",
+            "inherit_favorites": "Eredita i preferiti dell’account",
             "quick_action": "Rapidi su questo telefono",
             "quick_line": "Account per rapidi e rubrica"
           },
@@ -1502,6 +1501,7 @@
           },
           "data_description": {
             "keys": "I nuovi tasti si aggiungono in fondo alla lista. Trascina i tasti per cambiarne l'ordine.",
+            "inherit_favorites": "Compila i tasti liberi nello stesso ordine della card SIP e della Dashboard. Le modifiche successive aggiornano i tasti automaticamente. Controlla la disposizione prima di salvare.",
             "quick_action": "Lascia vuoto per mantenere la configurazione. Segui aggiorna i tasti disponibili quando cambiano i rapidi dell'account. Copia una volta crea tasti manuali. Controlla le posizioni prima di salvare.",
             "quick_line": "Scegli una linea configurata. Se segui un account, anche la rubrica LDAP usa quell'account sui telefoni compatibili. I tasti manuali mantengono le proprie linee."
           }

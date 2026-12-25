@@ -771,21 +771,25 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         entry = self._get_entry()
         self._quick_lines = {row["slot"]: owner for row in self._draft.get("lines", ())
                              if (owner := viewer_id(entry, row["endpoint_id"]))}
-        if not self._quick_lines:
+        inherit = actions == ["follow"]
+        if not self._quick_lines and not inherit:
             return schema, ""
         fields = {}
-        if actions:
+        if inherit:
+            fields[vol.Optional("inherit_favorites", default=False)] = BooleanSelector()
+        elif actions:
             fields[vol.Optional("quick_action")] = SelectSelector({
                 "options": actions, "mode": "dropdown", "translation_key": "physical_phone_quick_action"})
         previous = self._draft.get("quick_keys") or {}
-        self._quick_primary = previous.get("line", next(iter(self._quick_lines)))
+        self._quick_primary = previous.get("line", next(iter(self._quick_lines), ""))
         options = [{"value": slot, "label": f"{entry.subentries[owner].title} · {slot}"}
                    for slot, owner in self._quick_lines.items()]
         if len(options) > 1 and not following(self._draft):
             field = vol.Optional("quick_line", description={"suggested_value": self._quick_primary})
             if not ldap:
-                field = visible_optional("quick_line", description=field.description,
-                    visible={"field": "quick_action", "operator": "in", "value": ["follow", "copy", "restore"]})
+                visible = ({"field": "inherit_favorites", "operator": "in", "value": [True]} if inherit else
+                           {"field": "quick_action", "operator": "in", "value": ["copy", "restore"]})
+                field = visible_optional("quick_line", description=field.description, visible=visible)
             fields[field] = SelectSelector({"options": options, "mode": "dropdown"})
         summary = ""
         if selected := following(self._draft):
@@ -798,6 +802,11 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 summary = f"**{self._quick_label('active')} · {name}**\n" + self._layout_text(selected, layout, [])
             except ValueError:
                 summary = self._option_label("physical_phone_accounts", "unavailable")
+        if inherit:
+            # Put the account controls immediately above the editable manual keys.
+            manual = {k: v for k, v in schema.schema.items() if k.schema in {"key", "keys"}}
+            lines = {k: v for k, v in schema.schema.items() if k not in manual}
+            return vol.Schema({**lines, **fields, **manual}), summary
         return schema.extend(fields), summary
 
     def _review_quick(self, data, user_input, confirmation):
@@ -856,6 +865,16 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                         self._draft["quick_keys"] = {**selection, "slots": copied}
                     else:
                         self._draft["quick_keys"] = {**selection, "mode": "directory", "slots": []}
+                if user_input.get("inherit_favorites"):
+                    # Resolve the current submission, including a first assignment
+                    # or a replacement of the only line on this phone.
+                    self._quick_lines = {row["slot"]: owner for row in lines
+                                         if (owner := viewer_id(self._get_entry(), row["endpoint_id"]))}
+                    if not self._quick_lines:
+                        raise ValueError("phone_quick_unavailable")
+                    if self._quick_primary not in self._quick_lines:
+                        self._quick_primary = next(iter(self._quick_lines))
+                    user_input = {**user_input, "quick_action": "follow"}
                 selected_line = user_input.get("quick_line")
                 if selected_line and not user_input.get("quick_action") and selected_line != self._quick_primary:
                     if selected_line not in self._quick_lines or following(self._draft):

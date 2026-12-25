@@ -74,7 +74,7 @@ ACCOUNT_FORM_SECTIONS = {
 }
 
 
-_ACCOUNT_WITH_QUICK_CONTACTS = {**ACCOUNT_FORM_SECTIONS, "quick_contacts": {"quick_order", "quick_reset"}}
+_ACCOUNT_WITH_QUICK_CONTACTS = {**ACCOUNT_FORM_SECTIONS, "quick_contacts": {"quick_order"}}
 
 
 def _mailbox_snapshot(data):
@@ -443,8 +443,6 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                     "read_only": not by_label, "fields": {"target": {"required": True,
                         "selector": SelectSelector({"options": list(by_label), "custom_value": True, "mode": "dropdown"})}}
                 })
-                if view["custom"]:
-                    fields[vol.Optional("quick_reset", default=False)] = BooleanSelector()
         sections = _ACCOUNT_WITH_QUICK_CONTACTS if self._initial_quick is not None else ACCOUNT_FORM_SECTIONS
         return SectionedSchema(vol.Schema(fields), sections,
             errors=errors, error_key="phone_policy_invalid")
@@ -1115,9 +1113,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 revision, original, by_label = self._initial_quick
                 values = user_input.get("quick_contacts", user_input)
                 rows = values.get("quick_order", original)
-                if values.get("quick_reset"):
-                    quick = revision, "reset", []
-                elif rows != original:
+                if rows != original:
                     keys = [by_label.get(row["target"]) for row in rows
                             if isinstance(row, dict) and isinstance(row.get("target"), str)]
                     if len(keys) != len(rows) or not all(isinstance(k, str) for k in keys) or len(set(keys)) != len(keys):

@@ -769,12 +769,10 @@
             "quick_contacts": {
               "name": "Favoris",
               "data": {
-                "quick_order": "Ordre sur les cartes et les téléphones",
-                "quick_reset": "Réinitialiser les favoris"
+                "quick_order": "Ordre sur les cartes et les téléphones"
               },
               "data_description": {
-                "quick_order": "Faites glisser pour réorganiser. Les nouveaux favoris partagés apparaîtront toujours.",
-                "quick_reset": "Rétablit les étoiles et l’ordre des favoris partagés pour ce compte."
+                "quick_order": "Faites glisser pour réorganiser. Les nouveaux favoris partagés apparaîtront toujours."
               }
             }
           }
@@ -1413,6 +1411,7 @@
           "data": {
             "lines": "SIP lines",
             "keys": "Programmable keys",
+            "inherit_favorites": "Reprendre les favoris du compte",
             "quick_action": "Favoris sur ce téléphone",
             "quick_line": "Compte pour les favoris et le répertoire"
           },
@@ -1441,6 +1440,7 @@
           },
           "data_description": {
             "keys": "New keys go at the end of the list. Drag keys to change their order.",
+            "inherit_favorites": "Les touches libres suivent l’ordre de la carte SIP et du tableau de bord. Les changements sont automatiques. Vérifiez la disposition avant de sauvegarder.",
             "quick_action": "Laissez vide pour conserver la configuration. Suivre met à jour les touches disponibles quand les favoris changent. Copier une fois crée des touches manuelles. Vérifiez les positions avant d'enregistrer.",
             "quick_line": "Choisissez une ligne configurée. Sur les téléphones compatibles, le répertoire LDAP utilise aussi le compte suivi. Les touches manuelles conservent leurs lignes."
           }

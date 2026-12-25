@@ -768,7 +768,7 @@ async def test_quick_assignments_change_only_the_chosen_account(hass, ws, monkey
     assert row["key"] not in ws.store.quick.get(first.subentry_id)
 
 
-async def test_native_quick_order_and_reset_use_the_live_account(hass, ws):
+async def test_native_quick_order_preserves_stars_without_reset(hass, ws):
     from custom_components.voip_stack.pbx.contacts.model import Contact, ContactNumber
 
     prepare_flows(ws)
@@ -810,9 +810,10 @@ async def test_native_quick_order_and_reset_use_the_live_account(hass, ws):
     assert "quick_order" not in first.data and "quick_contacts" not in first.data
     form = await open_editor()
     assert form["data_schema"]({})["quick_order"] == [{"target": label} for label in labels]
-    result = await flows.async_configure(form["flow_id"], {"quick_contacts": {"quick_reset": True}})
+    assert "quick_reset" not in form["data_schema"]({})
+    result = await flows.async_configure(form["flow_id"], {"quick_contacts": {}})
     assert result.get("reason") == "reconfigure_successful"
-    assert ws.store.quick.get(first.subentry_id) is None
+    assert ws.store.quick.get(first.subentry_id) == tuple(keys)
 
 
 async def test_quick_references_follow_edits_but_never_a_replacement(hass, ws):

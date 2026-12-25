@@ -166,13 +166,10 @@ export class AccountDirectory {
     this.changed();
   }
 
-  async changeQuick(hass, scope, action, keys, t, undo = false) {
+  async changeQuick(hass, scope, action, keys, t) {
     if (scope !== this.scope || scope.busy || scope.refresh) return;
     const previous = scope.quick;
     const deadline = Date.now() + 20000;
-    if (action === "reset" && !undo && !window.confirm(favoritesTitle(scope, t) + "\n" +
-        t("All phones on this SIP account share these favorites.") + "\n" +
-        t("Reset all stars and the order for this account to shared favorites?"))) return;
     scope.busy = true;
     scope.error = "";
     this.changed();
@@ -187,7 +184,7 @@ export class AccountDirectory {
         // Leave time for the return trip inside the server's 30-second window.
         const undo = () => {
           if (scope.undo === undo && scope.quick === quick && Date.now() < deadline) {
-            void this.changeQuick(hass, scope, previous.custom ? "undo" : "reset", [], t, true);
+            void this.changeQuick(hass, scope, previous.custom ? "undo" : "reset", [], t);
           }
         };
         if (Date.now() < deadline) {
@@ -266,9 +263,6 @@ export function renderQuickContacts(panel, account, t, browse) {
     const note = element("p", "", t("All phones on this SIP account share these favorites."));
     const add = element("button", "", t("Add to favorites"));
     add.onclick = browse;
-    const reset = element("button", "", t("Reset favorites"));
-    reset.hidden = !quick.custom;
-    reset.onclick = () => account.changeQuick("reset", [], t);
     const error = element("p");
     error.setAttribute("role", "alert");
     const list = element("ol");
@@ -278,7 +272,7 @@ export function renderQuickContacts(panel, account, t, browse) {
     changes.append(cancel, save);
     changes.hidden = true;
     const notice = favoritesNotice(account, t);
-    panel.replaceChildren(summary, note, notice, add, error, list, changes, reset);
+    panel.replaceChildren(summary, note, notice, add, error, list, changes);
     panel.ontoggle = () => {
       if (!panel.open || list.childElementCount) return;
       // Reorder only the displayed rows. Dialing continues to use the last

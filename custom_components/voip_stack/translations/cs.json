@@ -769,12 +769,10 @@
             "quick_contacts": {
               "name": "Oblíbené",
               "data": {
-                "quick_order": "Pořadí na kartách a telefonech",
-                "quick_reset": "Obnovit oblíbené"
+                "quick_order": "Pořadí na kartách a telefonech"
               },
               "data_description": {
-                "quick_order": "Přetažením změníte pořadí. Nové sdílené oblíbené se budou nadále zobrazovat.",
-                "quick_reset": "Obnoví pro tento účet sdílené hvězdičky a pořadí."
+                "quick_order": "Přetažením změníte pořadí. Nové sdílené oblíbené se budou nadále zobrazovat."
               }
             }
           }
@@ -1474,6 +1472,7 @@
           "data": {
             "lines": "SIP lines",
             "keys": "Programmable keys",
+            "inherit_favorites": "Převzít oblíbené položky účtu",
             "quick_action": "Oblíbené na tomto telefonu",
             "quick_line": "Účet pro oblíbené a telefonní seznam"
           },
@@ -1502,6 +1501,7 @@
           },
           "data_description": {
             "keys": "Nová tlačítka se přidají na konec seznamu. Přetažením tlačítek můžete změnit jejich pořadí.",
+            "inherit_favorites": "Volná tlačítka se vyplní ve stejném pořadí jako na kartě SIP a na nástěnce. Změny se projeví automaticky. Před uložením zkontrolujte rozložení.",
             "quick_action": "Chcete-li zachovat nastavení, ponechte pole prázdné. Při sledování se dostupná tlačítka aktualizují podle rychlých kontaktů účtu. Jednorázová kopie vytvoří ručně nastavená tlačítka. Před uložením zkontrolujte pozice.",
             "quick_line": "Vyberte nastavenou linku. Na podporovaných telefonech používá sledovaný účet také telefonní seznam LDAP. Ručně nastavená tlačítka si ponechají své linky."
           }

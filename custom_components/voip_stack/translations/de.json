@@ -769,12 +769,10 @@
             "quick_contacts": {
               "name": "Favoriten",
               "data": {
-                "quick_order": "Reihenfolge auf Karten und Telefonen",
-                "quick_reset": "Favoriten zurücksetzen"
+                "quick_order": "Reihenfolge auf Karten und Telefonen"
               },
               "data_description": {
-                "quick_order": "Zum Sortieren ziehen. Neue gemeinsame Favoriten erscheinen weiterhin.",
-                "quick_reset": "Gemeinsame Sterne und Reihenfolge für dieses Konto wiederherstellen."
+                "quick_order": "Zum Sortieren ziehen. Neue gemeinsame Favoriten erscheinen weiterhin."
               }
             }
           }
@@ -1474,6 +1472,7 @@
           "data": {
             "lines": "SIP lines",
             "keys": "Programmable keys",
+            "inherit_favorites": "Favoriten des Kontos übernehmen",
             "quick_action": "Favoriten auf diesem Telefon",
             "quick_line": "Konto für Favoriten und Telefonbuch"
           },
@@ -1502,6 +1501,7 @@
           },
           "data_description": {
             "keys": "Neue Tasten erscheinen am Ende der Liste. Tasten per Drag-and-drop an die gewünschte Position ziehen.",
+            "inherit_favorites": "Freie Tasten folgen der Reihenfolge auf SIP-Karte und Dashboard. Änderungen werden automatisch übernommen. Belegung vor dem Speichern prüfen.",
             "quick_action": "Leer lassen, um die Einrichtung beizubehalten. Beim Folgen werden freie Tasten bei Änderungen der Favoriten aktualisiert. Einmaliges Kopieren erstellt manuelle Tasten. Prüfe die Positionen vor dem Speichern.",
             "quick_line": "Wähle eine eingerichtete Leitung. Auf kompatiblen Telefonen nutzt auch das LDAP-Telefonbuch das ausgewählte Konto. Manuelle Tasten behalten ihre Leitungen."
           }

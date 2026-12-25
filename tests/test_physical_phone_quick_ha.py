@@ -78,7 +78,11 @@ async def quick_desk(physical_flow):
 async def review(state, action="follow", line="2"):
     form = await reconfigure(state, "bindings")
     values = form["data_schema"]({})
-    values.update(quick_action=action)
+    if action == "follow" and "inherit_favorites" in values:
+        assert list(values).index("inherit_favorites") < list(values).index("keys")
+        values.update(inherit_favorites=True)
+    else:
+        values.update(quick_action=action)
     if line:
         values["quick_line"] = line
     preview = await submit(state, form, values)
@@ -318,3 +322,17 @@ async def test_manual_layout_can_select_a_phonebook_line_without_copying_keys(qu
     reopened = await reconfigure(state, "bindings")
     fields = {k.schema: k for k in reopened["data_schema"].schema}
     assert fields["quick_line"].description["suggested_value"] == "2"
+
+
+async def test_inherit_keys_in_same_submission_as_first_line(quick_desk):
+    state = quick_desk
+    form = await reconfigure(state, "bindings")
+    assert (await submit(state, form, {"lines": [], "keys": []}))["reason"] == "reconfigure_successful"
+    form = await reconfigure(state, "bindings")
+    assert form["data_schema"]({})["inherit_favorites"] is False
+    values = {"lines": [{"slot": "1", "endpoint_id": "482"}], "keys": [], "inherit_favorites": True}
+    preview = await submit(state, form, values)
+    assert preview["step_id"] == "quick_preview"
+    assert "Front desk" in preview["description_placeholders"]["layout"]
+    await confirm(state, preview)
+    assert physical_record(state).data["quick_keys"]["account"] == state.second

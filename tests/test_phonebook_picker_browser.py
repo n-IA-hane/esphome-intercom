@@ -1000,7 +1000,7 @@ def test_dashboard_star_undo_expires_without_changing_the_account(dashboard_page
     assert page.evaluate("calls") == []
 
 
-def test_quick_contact_settings_reorder_remove_browse_and_reset(card_page):
+def test_quick_contact_settings_reorder_remove_browse_without_reset(card_page):
     from playwright.sync_api import expect
 
     page = card_page
@@ -1026,15 +1026,8 @@ def test_quick_contact_settings_reorder_remove_browse_and_reset(card_page):
     page.locator(".directory-numbers .directory-star").first.click()
     page.keyboard.press("Escape")
     expect(labels).to_have_text(["Kitchen · 102", "Alex · 222", "Alex · 111"])
-    messages = []
-    page.once("dialog", lambda dialog: (messages.append(dialog.message), dialog.dismiss()))
-    settings.get_by_role("button", name="Reset favorites").click()
-    assert "Favorites of Ingresso" in messages[0] and "Reset all stars and the order" in messages[0]
-    assert len(page.evaluate("writes")) == 3
-    page.once("dialog", lambda dialog: dialog.accept())
-    settings.get_by_role("button", name="Reset favorites").click()
-    expect(labels).to_have_text(["Kitchen · 102"])
-    assert page.evaluate("writes.map(r=>r.action)") == ["replace", "remove", "add", "reset"]
+    expect(settings.get_by_role("button", name="Reset favorites")).to_have_count(0)
+    assert page.evaluate("writes.map(r=>r.action)") == ["replace", "remove", "add"]
     assert page.evaluate("calls") == []
 
 
@@ -1115,7 +1108,7 @@ def test_quick_order_cancel_undo_conflict_and_revocation_discard_unsaved_moves(c
     assert page.evaluate("writes") == []
 
 
-def test_unsaved_order_uses_original_revision_and_keeps_reset_immediate(card_page):
+def test_unsaved_order_uses_original_revision_and_allows_cancel(card_page):
     from playwright.sync_api import expect
 
     page = card_page
@@ -1131,10 +1124,9 @@ def test_unsaved_order_uses_original_revision_and_keeps_reset_immediate(card_pag
     expect(panel.locator("li span")).to_have_text(["Kitchen · 102", "Alex · 111"])
     assert page.evaluate("writes.map(r=>[r.action,r.revision])") == [["replace", "1"]]
     panel.get_by_role("button", name="Move up · Alex · 111").click()
-    page.once("dialog", lambda dialog: dialog.accept())
-    panel.get_by_role("button", name="Reset favorites").click()
-    expect(panel.locator("li span")).to_have_text(["Kitchen · 102"])
-    assert page.evaluate("writes.map(r=>[r.action,r.revision])") == [["replace", "1"], ["reset", "other"]]
+    panel.get_by_role("button", name="Cancel", exact=True).click()
+    expect(panel.locator("li span")).to_have_text(["Kitchen · 102", "Alex · 111"])
+    assert page.evaluate("writes.map(r=>[r.action,r.revision])") == [["replace", "1"]]
 
 
 def test_dashboard_embedded_order_changes_only_after_one_save(dashboard_page):
@@ -1146,6 +1138,7 @@ def test_dashboard_embedded_order_changes_only_after_one_save(dashboard_page):
     page.locator(".header-tools .options").click()
     panel = page.locator("voip-stack-card .quick-contacts")
     panel.locator("summary").click()
+    expect(panel.get_by_role("button", name="Reset favorites")).to_have_count(0)
     panel.get_by_role("button", name="Move down · Alex · 222").click()
     panel.get_by_role("button", name="Move up · Alex · 111").click()
     assert page.evaluate("writes") == []

@@ -210,8 +210,7 @@ The optional popup presents an existing SIP account over other HA views.
 
 Open **Phonebook** on a card and select the star beside a number to add it
 to **Favorites**. The star changes just that number for the current SIP
-account. New shared favorites still appear. **Settings > Favorites >
-Reset favorites** restores the shared stars and order for this account.
+account. New shared favorites still appear.
 
 The Dashboard, SIP account card and updated ESP display use the same order.
 [Compatible desk phones](docs/PHONE_PROVISIONING.md#follow-an-accounts-favorites)

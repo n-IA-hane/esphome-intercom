@@ -84,9 +84,6 @@ Everyone using this SIP account sees the change. Remove the courier from
 one of six accounts and **Contacts** shows **5 of 6**. A new shared
 favorite still appears on all six eligible accounts.
 
-To restore all shared stars and their order for this account, open
-**Settings > Favorites**, choose **Reset favorites** and confirm.
-
 Compatible [desk phones](PHONE_PROVISIONING.md#follow-an-accounts-favorites)
 can follow the same list. Check the positions in the preview before you
 confirm. A mobile number gets a speed-dial key. An extension gets a

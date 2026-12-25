@@ -769,12 +769,10 @@
             "quick_contacts": {
               "name": "Favorites",
               "data": {
-                "quick_order": "Order on cards and phones",
-                "quick_reset": "Reset favorites"
+                "quick_order": "Order on cards and phones"
               },
               "data_description": {
-                "quick_order": "Drag to reorder. New shared favorites still appear.",
-                "quick_reset": "Restore the shared stars and order for this account."
+                "quick_order": "Drag to reorder. New shared favorites still appear."
               }
             }
           }
@@ -1474,6 +1472,7 @@
           "data": {
             "lines": "SIP lines",
             "keys": "Programmable keys",
+            "inherit_favorites": "Inherit account favorites",
             "quick_action": "Favorites on this phone",
             "quick_line": "Account for favorites and phonebook"
           },
@@ -1502,6 +1501,7 @@
           },
           "data_description": {
             "keys": "New keys go at the end of the list. Drag keys to change their order.",
+            "inherit_favorites": "Fill free keys in the same order as the SIP card and Dashboard. Later changes update the keys automatically. Review the layout before saving.",
             "quick_action": "Leave empty to keep the current setup. Follow updates the available keys when the account changes. Copy once creates manual keys. Review the positions before saving.",
             "quick_line": "Use one configured line. If the phone supports an LDAP phonebook, following uses the same account for it. Manual keys keep their own lines."
           }

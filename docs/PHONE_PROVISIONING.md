@@ -199,8 +199,8 @@ If Alex and Sam share one desk phone, choose which account supplies the
 buttons. The phone uses a single layout. Picking a different outgoing line
 leaves those buttons in place.
 
-1. Open the physical phone and its programmable keys. Choose **Follow this
-   account** and the line whose [Favorites](DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts)
+1. Open the physical phone’s **Lines and programmable keys**. Enable **Inherit account
+   favorites** and choose the line whose [Favorites](DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts)
    you want to use. On a multiline phone with LDAP you can also choose
    the phonebook account and leave the keys manual. Moving that line to
    another slot keeps the chosen account.

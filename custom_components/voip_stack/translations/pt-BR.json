@@ -769,12 +769,10 @@
             "quick_contacts": {
               "name": "Favoritos",
               "data": {
-                "quick_order": "Ordem nos cartões e telefones",
-                "quick_reset": "Redefinir favoritos"
+                "quick_order": "Ordem nos cartões e telefones"
               },
               "data_description": {
-                "quick_order": "Arraste para reordenar. Novos favoritos compartilhados continuarão aparecendo.",
-                "quick_reset": "Restaurar as estrelas e a ordem dos favoritos compartilhados para esta conta."
+                "quick_order": "Arraste para reordenar. Novos favoritos compartilhados continuarão aparecendo."
               }
             }
           }
@@ -1474,6 +1472,7 @@
           "data": {
             "lines": "SIP lines",
             "keys": "Programmable keys",
+            "inherit_favorites": "Herdar favoritos da conta",
             "quick_action": "Favoritos neste telefone",
             "quick_line": "Conta para favoritos e agenda"
           },
@@ -1502,6 +1501,7 @@
           },
           "data_description": {
             "keys": "Novas teclas aparecem no fim da lista. Arraste as teclas para mudar a ordem.",
+            "inherit_favorites": "Preencha as teclas livres na ordem do cartão SIP e do painel. As alterações são automáticas. Confira a disposição antes de salvar.",
             "quick_action": "Deixe em branco para manter a configuração. Seguir atualiza as teclas disponíveis quando os favoritos mudam. Copiar uma vez cria teclas manuais. Confira as posições antes de salvar.",
             "quick_line": "Escolha uma linha configurada. Nos telefones compatíveis, a agenda LDAP também usa a conta seguida. As teclas manuais mantêm suas linhas."
           }

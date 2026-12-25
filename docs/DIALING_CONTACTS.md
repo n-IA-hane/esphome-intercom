@@ -94,8 +94,7 @@ alone. Other accounts keep their stars. When an administrator adds a
 shared favorite for a different number, it appears on your account too.
 
 **What if I remove every number?** Favorites stays empty until you add
-a number or a new shared favorite appears. Choose **Reset favorites**
-and confirm to restore the shared stars and order for this account.
+a number or a new shared favorite appears.
 Temporarily hidden numbers return when visible again.
 
 **Who can see a number?** Administrators set that in
