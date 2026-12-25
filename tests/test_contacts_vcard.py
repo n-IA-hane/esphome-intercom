@@ -215,7 +215,8 @@ def _folded(text: str, width: int = 74) -> str:
     return "\r\n ".join(text[i : i + width] for i in range(0, len(text), width))
 
 
-def test_vcard_photo_base64_v3_and_data_uri_v4():
+@pytest.mark.parametrize("header", [";base64,", r"\;base64\,", r";base64\,"])
+def test_vcard_photo_base64_v3_and_data_uri_v4(header):
     import base64
 
     b64 = base64.b64encode(PHOTO_BYTES).decode()
@@ -226,7 +227,7 @@ def test_vcard_photo_base64_v3_and_data_uri_v4():
     )
     v4 = (
         "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Bob Example\r\nTEL:456\r\n"
-        + _folded(f"PHOTO:data:image/jpeg;base64,{b64}")
+        + _folded(f"PHOTO:data:image/jpeg{header}{b64}")
         + "\r\nEND:VCARD\r\n"
     )
     cards, errors = parse_vcards(v3 + v4)

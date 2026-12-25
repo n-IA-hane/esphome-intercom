@@ -270,7 +270,8 @@ def _photo(prop: _Prop) -> bytes:
     encodings = {e.lower() for e in prop.params.get("ENCODING", [])}
     if value.lower().startswith("data:"):
         header, comma, value = value.partition(",")
-        if not comma or not header.lower().endswith(";base64"):
+        # Some CardDAV servers escape the comma in a data URI as vCard text.
+        if not comma or not header.removesuffix("\\").lower().endswith(";base64"):
             return b""
     elif not encodings & {"b", "base64"}:
         return b""

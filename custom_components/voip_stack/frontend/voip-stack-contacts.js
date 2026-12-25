@@ -152,7 +152,8 @@ function inlinePhoto(line) {
   let value = line.slice(colon + 1).trim();
   if (/^data:/i.test(value)) {
     const comma = value.indexOf(",");
-    if (comma < 0 || !/;base64$/i.test(value.slice(0, comma))) return "";
+    // CardDAV exports may escape the comma after the encoding marker.
+    if (comma < 0 || !/;base64\\?$/i.test(value.slice(0, comma))) return "";
     value = value.slice(comma + 1);
   } else if (!/;ENCODING=(?:b|base64)(?:[;:]|$)/i.test(params + ":")) {
     return "";

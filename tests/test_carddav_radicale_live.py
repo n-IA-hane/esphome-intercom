@@ -69,5 +69,19 @@ async def test_radicale_create_sync_delete():
             assert second.full is False
             assert second.upserts == ()
             assert second.removed_uids == ("live-b",)
+
+            # Radicale serializes the separators in a v4 inline photo as escaped text.
+            updated = ("BEGIN:VCARD\r\nVERSION:4.0\r\nUID:live-a\r\nFN:Renée\r\n"
+                       "TEL;TYPE=work;VALUE=uri:tel:+15550203\r\nTEL;TYPE=cell;VALUE=uri:tel:+15550201\r\n"
+                       "EMAIL:test@example.org\r\nPHOTO:data:image/jpeg;base64,/9j/2Q==\r\nEND:VCARD\r\n")
+            assert await dav("PUT", book + "a.vcf", updated, vc) in (200, 204)
+            third = await adapter.async_fetch(second.state)
+            assert not third.full and not third.removed_uids
+            changed, = third.upserts
+            assert (changed.uid, changed.name, changed.email) == ("live-a", "Renée", "test@example.org")
+            assert changed.photo == b"\xff\xd8\xff\xd9"
+            assert [(n.raw, n.label) for n in changed.numbers] == [("+15550203", "work"), ("+15550201", "cell")]
+            unchanged = await adapter.async_fetch(third.state)
+            assert not unchanged.upserts and not unchanged.removed_uids
         finally:
             assert await dav("DELETE", book) in (200, 204)

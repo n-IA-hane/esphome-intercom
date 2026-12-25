@@ -1687,7 +1687,8 @@ def test_editor_refuses_a_file_that_is_not_an_image():
         browser.close()
 
 
-def test_import_keeps_shrunk_vcard_photo():
+@pytest.mark.parametrize("header", [";base64,", r"\;base64\,"])
+def test_import_keeps_shrunk_vcard_photo(header):
     import base64
 
     from playwright.sync_api import expect, sync_playwright
@@ -1697,7 +1698,7 @@ def test_import_keeps_shrunk_vcard_photo():
     vcf = ("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Anna\r\nTEL:+391111\r\n"
            f"PHOTO;ENCODING=b;TYPE=PNG:{folded}\r\nLOGO;ENCODING=b;TYPE=PNG:{photo[:400]}\r\nEND:VCARD\r\n"
            "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Bruno\r\nTEL:+392222\r\n"
-           f"PHOTO:data:image/png;base64,{base64.b64encode(image_bytes((40, 80))).decode()}\r\n"
+           f"PHOTO:data:image/png{header}{base64.b64encode(image_bytes((40, 80))).decode()}\r\n"
            "END:VCARD\r\n")
     assert len(vcf.encode()) > 3 * 1024 * 1024
     with sync_playwright() as runner:
