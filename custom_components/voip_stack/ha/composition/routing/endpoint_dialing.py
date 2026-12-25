@@ -74,7 +74,6 @@ class OutboundLegPolicy:
 def _incoming_icon(hass, member_entry, uri, invite, source_call_id, source_driver, offer):
     """Choose one picture for the selected registration and the admitted caller."""
     from ...runtime.entry import runtime_data
-    from ...contacts.photo_http import offered_photo, person_photo_url, phone_photo_url
 
     if member_entry is None or not member_entry.sip_contacts.registered:
         return "", False
@@ -93,6 +92,8 @@ def _incoming_icon(hass, member_entry, uri, invite, source_call_id, source_drive
         return "", False
     if source_driver is not None and (source_driver.session is not session or not source_driver.current()):
         return "", False
+
+    from ...contacts.photo_http import offered_photo, person_photo_url, phone_photo_url
 
     trunk = (session.routing_origin.inbound_trunk_id or session.routing_origin.ingress == "trunk"
              or getattr(invite, "received_via_trunk", False))
