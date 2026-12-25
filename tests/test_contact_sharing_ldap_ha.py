@@ -638,3 +638,25 @@ async def test_long_optional_categories_do_not_drop_a_dialable_contact(make_serv
     server = await make_server(directory)
     rows = contacts_only(await query(server, "desk", attributes=("*",)))
     assert [attrs["cn"][0] for _, attrs in rows] == ["Mum"]
+
+
+@pytest.mark.parametrize("preferred", ["visible", "private", "missing", "ambiguous"])
+async def test_esp_preferred_number_is_explicit_public_and_unique(make_server, preferred):
+    from dataclasses import replace
+    from custom_components.voip_stack.pbx.contacts.model import ContactNumber
+
+    record = replace(contact("src", "test", "Desk Contact"), numbers=(
+        ContactNumber("03111111", label="work", preferred=preferred == "ambiguous"),
+        ContactNumber("03222222", label="cell", preferred=preferred in {"visible", "ambiguous"}),
+        ContactNumber("03333333", label="home", preferred=preferred == "private", private=True)))
+    server = await make_server(make_directory(0, book_of([record], src="all")))
+    attrs = ("cn", "telephoneNumber", "voipSipAccount", "voipNumberLabel", "voipPreferredNumber")
+    rows = await query(server, "desk", attributes=attrs)
+    entry, = [v for _, v in rows if v.get("cn") == ("Desk Contact",)]
+    assert "03333333" not in repr(rows)
+    assert set(entry["voipnumberlabel"]) == {"work 03111111", "cell 03222222"}
+    if preferred == "visible":
+        assert entry["voippreferrednumber"] == ("03222222",)
+    else:
+        assert "voippreferrednumber" not in entry
+    assert "voippreferrednumber" not in repr(await query(server, "desk"))

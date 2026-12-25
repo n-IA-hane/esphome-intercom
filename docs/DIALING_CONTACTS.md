@@ -17,10 +17,23 @@ private mobile number never appears in this menu. A favorite always calls
 the specific line or number you starred. An offline account can still
 forward calls or take a message.
 
-On a compatible ESP with updated firmware, open the full phonebook and
-tap a contact. You can also use the next, previous and call controls in
-the open phonebook. Desk phones display the numbers supported by their
-[LDAP client](LDAP_PHONES.md).
+### On an ESP phone
+
+Open the full phonebook. With one visible number, tap to call it.
+With several numbers, a star marks the preferred number from **Contacts**.
+Tap to call that number, or hold the row to choose a different one. If
+there is no visible preferred number, tapping opens the choices. Releasing
+a long press does not place a call. With physical controls, use next,
+previous and call to choose from the open list.
+
+The star in the full ESP phonebook indicates which number a tap will call.
+Your **Favorites** still dial the exact destination saved for the selected
+line. BLF pickup stays on the monitored extension. Update both the ESP
+firmware and VoIP Stack in Home Assistant for preferred numbers.
+
+Standard [LDAP desk phones](LDAP_PHONES.md) keep separate rows for the
+account and the contact so that both remain reachable on a single-number
+display.
 
 ## Call from the dashboard
 

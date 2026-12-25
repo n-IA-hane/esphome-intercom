@@ -148,13 +148,14 @@ A shared synced contact is a record under `ou=contact`:
 A client dials the number or URI, never the name. Home Assistant does not
 route a synced contact's name.
 
-When a desk phone can see both a manual contact and its linked SIP account,
-a directory search returns one entry under the contact's name. Dialable
-extensions come first in `telephoneNumber`. A phone requesting `mobile`
-receives cell numbers there. A phone requesting only `telephoneNumber`
-receives all numbers together. Accounts without extensions add no digits.
+Standard LDAP searches keep SIP accounts and linked contacts on separate
+rows. This keeps both numbers reachable on desk phones that display only the
+first telephone number. Clients that request `voipSipAccount` explicitly
+receive grouped entries.
 
-The ESP phonebook requests `voipSipAccount` and `voipNumberLabel`.
+The ESP phonebook requests `voipSipAccount`, `voipNumberLabel` and
+`voipPreferredNumber`. The last attribute is present only for a single
+preferred number among the visible choices. It never contains a private number.
 Each account value carries its percent-encoded SIP username followed by
 an optional space and extension. Each labeled number carries the type
 (`cell`, `home`, `work`, `fax` or `other`), a space and the dialable number.

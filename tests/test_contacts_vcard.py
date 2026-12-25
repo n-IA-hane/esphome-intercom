@@ -277,3 +277,15 @@ def test_cards_to_contacts_uses_photo_for():
     assert [c.photo for c in with_photos] == ["b" * 40, ""]
     assert seen == ["u1", "u2"]
     assert [c.photo for c in cards_to_contacts(cards, source_id="ab1", region="LB")] == ["", ""]
+
+
+@pytest.mark.parametrize(("ranks", "expected"), [
+    (("PREF=10", "PREF=2"), [False, True]),
+    (("TYPE=pref", "TYPE=work"), [True, False]),
+    (("PREF=1", "PREF=1"), [False, False]),
+    (("PREF=0", "PREF=101"), [False, False]),
+])
+def test_one_touch_dial_only_uses_an_unambiguous_preferred_tel(ranks, expected):
+    cards, errors = parse_vcards(f"BEGIN:VCARD\nVERSION:4.0\nFN:Test\nTEL;{ranks[0]}:123\nTEL;{ranks[1]}:456\nEND:VCARD\n")
+    assert not errors
+    assert [n.preferred for n in cards[0].numbers] == expected

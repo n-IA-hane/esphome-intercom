@@ -36,7 +36,7 @@ DEFAULT_BASE_DN = "ou=phonebook,dc=voip"
 _CATEGORIES = ("esphome", "sip_account", "browser", "contact", "automation", "group", "service")
 _ALIASES = {"commonname": "cn", "surname": "sn", "userid": "uid", "2.5.4.3": "cn", "2.5.4.20": "telephonenumber"}
 _KNOWN = {"objectclass", "uid", "cn", "sn", "givenname", "displayname", "telephonenumber", "mobile", "homephone",
-          "voipsipaccount", "voipnumberlabel", "voipquickdialposition", "labeleduri", "ou", "description", "businesscategory", "supportedldapversion", "namingcontexts",
+          "voipsipaccount", "voipnumberlabel", "voippreferrednumber", "voipquickdialposition", "labeleduri", "ou", "description", "businesscategory", "supportedldapversion", "namingcontexts",
           "supportedcontrol", "supportedextension", "supportedsaslmechanisms"}
 _OPERATIONAL = {"supportedldapversion", "namingcontexts", "supportedcontrol", "supportedextension", "supportedsaslmechanisms"}
 _RESPONSES = {"modifyRequest": "modifyResponse", "addRequest": "addResponse", "delRequest": "delResponse",
@@ -375,7 +375,10 @@ class LdapDirectoryServer:
                 else:
                     dn = f"uid={ldap_contact_uid(contact)},ou=contact,{self.base_dn}"
                 if dn and contact.numbers:
-                    self._labels[dn] = number_labels(contact)
+                    # Only explicit, public preferences may cause a one-touch call.
+                    choices = {dialable(n.raw) for n in contact.numbers if n.preferred and not n.private}
+                    preferred = choices.pop().encode() if len(choices) == 1 else b""
+                    self._labels[dn] = number_labels(contact), preferred
         self._directory_records = tuple(records)
         self._record_generation = key if current else None
         self.record_faults = faults
@@ -383,7 +386,7 @@ class LdapDirectoryServer:
             self.fault_callback(generation, faults)
         return faults
 
-    def browse_records(self, viewer, *, esp=False, own="", labels=False, mobile=True):
+    def browse_records(self, viewer, *, own="", labels=False):
         """Join only visible records, before filtering or paging. Never group favorites."""
         rows = list(self.ranked_records(viewer))
         visible = {dn for dn, _, _ in rows}
@@ -404,31 +407,22 @@ class LdapDirectoryServer:
                 continue
             data = attrs.copy()
             numbers = attrs.get("telephonenumber", ())
-            kinds = self._labels.get(dn, {})
-            if esp:
-                routes = [(account["uid"][0], account.get("telephonenumber", (b"",))[0])
-                          for _, account, endpoint in group if not own or own != endpoint]
-                labeled = [(number.encode(), kinds[number].encode()) for value in numbers
-                           if (number := dialable(value.decode())) in kinds] if labels else []
-                if not _esp_choices_fit(routes, labeled):
-                    # Keep accounts individually reachable and retain the primary URI.
-                    merged[dn] = {**attrs, "telephonenumber": numbers[:16]} if numbers else attrs
-                    continue
-                if labeled:
-                    data["voipnumberlabel"] = tuple(label + b" " + number for number, label in labeled)
-                if routes:
-                    data["voipsipaccount"] = tuple(
-                        (quote(user, safe="").encode() + b" " + extension).rstrip() for user, extension in routes)
-            elif group:
-                extensions = tuple(n for _, account, _ in group for n in account.get("telephonenumber", ()))
-                phones = tuple(n for n in numbers if mobile and kinds.get(dialable(n.decode())) == "cell")
-                if phones:
-                    data["mobile"] = phones
-                other = tuple(dict.fromkeys((*extensions, *(n for n in numbers if n not in phones))))
-                if other:
-                    data["telephonenumber"] = other
-                elif phones:
-                    data.pop("telephonenumber", None)
+            kinds, preferred = self._labels.get(dn, ({}, b""))
+            routes = [(account["uid"][0], account.get("telephonenumber", (b"",))[0])
+                      for _, account, endpoint in group if not own or own != endpoint]
+            labeled = [(number.encode(), kinds[number].encode()) for value in numbers
+                       if (number := dialable(value.decode())) in kinds] if labels else []
+            if not _esp_choices_fit(routes, labeled):
+                # Keep accounts individually reachable and retain the primary URI.
+                merged[dn] = {**attrs, "telephonenumber": numbers[:16]} if numbers else attrs
+                continue
+            if labeled:
+                data["voipnumberlabel"] = tuple(label + b" " + number for number, label in labeled)
+                if preferred and any(number == preferred for number, _ in labeled):
+                    data["voippreferrednumber"] = (preferred,)
+            if routes:
+                data["voipsipaccount"] = tuple(
+                    (quote(user, safe="").encode() + b" " + extension).rstrip() for user, extension in routes)
             try:
                 self._check_bounds(dn, data)
             except ValueError:
@@ -855,9 +849,10 @@ class _Connection:
         requested = {_attribute(attr) for attr in request.attributes}
         if reserve is not None:
             rows = self.server.ranked_records(viewer, quick_only=True, ordered=ordered)
-        elif "voipsipaccount" in requested or (not self._esp_view and "voipquickdialposition" not in requested):
-            rows = self.server.browse_records(viewer, esp="voipsipaccount" in requested, own=self.endpoint_id,
-                labels="voipnumberlabel" in requested, mobile=not requested or bool(requested & {"*", "mobile"}))
+        elif "voipsipaccount" in requested:
+            # Standard desk phones may show only the first value of telephoneNumber.
+            # Only clients requesting the grouped routes can safely hide the original rows.
+            rows = self.server.browse_records(viewer, own=self.endpoint_id, labels="voipnumberlabel" in requested)
         else:
             rows = self.server.ranked_records(viewer)
         # RFC 2696 bounds each page. The client's LDAP sizeLimit applies

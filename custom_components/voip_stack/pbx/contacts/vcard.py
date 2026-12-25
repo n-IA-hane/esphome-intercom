@@ -185,7 +185,7 @@ def _import_email(value: str) -> str:
         return ""
 
 
-def _email_preference(prop: _Prop) -> int:
+def _preference_rank(prop: _Prop) -> int:
     """vCard 3 marks the preferred address by type. Version 4 ranks it from 1 to 100."""
     if any(t.lower() == "pref" for t in prop.params.get("TYPE", ())):
         return 1
@@ -322,6 +322,7 @@ def _build_card(props: list[_Prop]) -> ParsedCard:
     fn = family = given = org = uid = kind = extension = ""
     email = ""
     email_rank = 102
+    number_rank, preferred_index = 101, None
     voip_reference = voip_kind = ""
     numbers: list[ContactNumber] = []
     sources = _pid_sources(props)
@@ -349,7 +350,7 @@ def _build_card(props: list[_Prop]) -> ParsedCard:
         elif name == "ORG":
             org = _unescape(_split_unescaped(prop.value, ";")[0]).strip()
         elif name == "EMAIL":
-            rank = _email_preference(prop)
+            rank = _preference_rank(prop)
             if rank < email_rank and (address := _import_email(_unescape(prop.value))):
                 email, email_rank = address, rank
         elif name == VCARD_KIND:
@@ -367,9 +368,13 @@ def _build_card(props: list[_Prop]) -> ParsedCard:
             if not raw or not _has_digit(raw):
                 continue
             types = [t for v in prop.params.get("TYPE", []) for t in v.split(",")]
-            preferred = any(t.lower() == "pref" for t in types) or "PREF" in prop.params
+            rank = _preference_rank(prop)
+            if rank < number_rank:
+                number_rank, preferred_index = rank, len(numbers)
+            elif rank == number_rank:
+                preferred_index = None
             label = labels.get(prop.group) or _label(types)
-            numbers.append(ContactNumber(raw=raw, label=label, preferred=preferred,
+            numbers.append(ContactNumber(raw=raw, label=label,
                                          pids=_tel_pids(prop, sources) if sources else ()))
         elif name == "IMPP":
             value = prop.value.strip()
@@ -394,6 +399,8 @@ def _build_card(props: list[_Prop]) -> ParsedCard:
             if value:
                 members.append(value)
     name = fn or " ".join(p for p in (given, family) if p)
+    if preferred_index is not None:
+        numbers[preferred_index] = replace(numbers[preferred_index], preferred=True)
     nums = tuple(numbers)
     enabled, override = _sharing(
         voip_kind, voip_reference,

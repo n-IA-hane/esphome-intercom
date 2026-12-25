@@ -535,7 +535,7 @@ def test_esp_linked_account_overflow_keeps_separate_ldap_records():
     directory = PhoneDirectory([person, *phones])
     server = LdapDirectoryServer(directory, lambda *_: None)
     def browse():
-        return [attrs for _, attrs, _ in server.browse_records("", esp=True, labels=True) if "cn" in attrs]
+        return [attrs for _, attrs, _ in server.browse_records("", labels=True) if "cn" in attrs]
     assert len(browse()) == 18
     directory.replace([person, *phones[:16]])
     grouped, = browse()
