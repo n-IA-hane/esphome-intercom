@@ -146,7 +146,7 @@ async def test_grandstream_pnp_file_and_dhcp_directory_serve_same_xml(phone_lab,
     try:
         url = await manager.async_provisioning_url(data, method="pnp")
         setup = await manager.async_setup_urls(data)
-        assert set(setup) == {"provisioning_url"}
+        assert setup["local_provisioning_url"] == setup["provisioning_url"]
         directory = setup["provisioning_url"]
         assert directory.endswith("/")
         direct = data["mac"] + ".xml"

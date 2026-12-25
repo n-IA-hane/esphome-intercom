@@ -374,11 +374,11 @@ Switch-to-switch uplinks need their normal Spanning Tree behavior.
 
 ### DHCP and manual provisioning
 
-Open **Phone settings and model** for the physical phone. Under **Home
-Assistant URL**, choose the address the handset can reach. VoIP Stack uses
-Home Assistant's native `get_url` helper to select the internal or external
-address for that phone. Leaving the choice unset preserves the previous
-shared provisioning address or automatic selection.
+Select **Open provisioning** after saving a desk phone or **Visit** on its
+device page. When both links are available, you can copy either one without
+editing the phone in Home Assistant. Set an HTTPS Internet URL in
+**Settings > System > Network** for the private link. PnP and DHCP use the
+shared phone address or Home Assistant's local address.
 
 The examples below use a profile that requests a MAC address followed by
 `.cfg`. Your model may request an XML file, a different filename or a
@@ -386,17 +386,16 @@ directory. Copy the address shown for each delivery method, including any
 filename or trailing slash. For example, the Fanvil X3U Pro appends
 its own MAC filename. Leave the final slash on the server URL.
 
-* **Use local address** gives the phone a path such as `/api/voip/<mac>.cfg`
+* **Copy local URL** gives the phone a path such as `/api/voip/<mac>.cfg`
   without a token. The handset must connect directly to Home Assistant on
   the same LAN. The source IP must match the phone's configured **Host** or,
   if left blank, a unique DHCP match for its MAC address. A proxy or a
   browser on another computer cannot perform this check for the handset.
   Use HTTPS when possible. Older phones need **Allow HTTP on a trusted local
   network** to use an internal HTTP address.
-* **Use internet address** gives the phone a private HTTPS link such as
-  `https://pbx.example.org/api/voip/<token>/<mac>.cfg`. Only this choice
-  enables the short link with the phone's existing 43-character token and
-  no phone ID. The token grants access to configuration files and must
+* **Copy Internet URL** gives the phone a private HTTPS link such as
+  `https://pbx.example.org/api/voip/<token>/<mac>.cfg`. This link includes the phone's
+  43-character token. The token grants access to configuration files and must
   remain private. It is separate from Home Assistant access tokens.
 
 The same Internet link works on the LAN and over the Internet if the phone
@@ -419,16 +418,15 @@ If multicast does not reach HA, use the handset's supported provisioning
 option on the existing DHCP server. Limit a device-specific URL to the
 corresponding phone. HA does not change the router.
 
-After adding a phone, choose **Open provisioning** in the confirmation.
-For an existing phone, reopen its configuration and choose the same link,
-or select **Visit** on its HA device page. On the admin page, select
-**Copy provisioning URL**. Paste it directly into the phone's provisioning
-server field. For Snom 360 the link already includes the XML filename.
+Paste the copied URL directly into the phone's provisioning server field. For Snom 360 the link already includes the XML filename.
 When the model needs a different URL for DHCP, the same page also shows that
 address. Neither link appears in the device registry or entity history.
 
 Automations with administrative access can read the same addresses through
 `voip_stack.get_phone_provisioning_state` with `include_url: true`.
+The response includes each available link in `local_provisioning_url` and
+`internet_provisioning_url`. Existing automations can keep using `provisioning_url`.
+SIP registration and audio still require separate network connectivity.
 
 `voip_stack.provision_phone` queues preparation and can explicitly retry an
 eligible application request. Preparation and application wait while current or

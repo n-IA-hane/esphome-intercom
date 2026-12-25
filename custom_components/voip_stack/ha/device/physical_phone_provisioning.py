@@ -24,7 +24,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from ..configuration.physical_phone import (
     _declared_slots, provisioning_base_url, validate_slot_removal,
-    PHYSICAL_LINE_TRANSPORTS,
+    CONF_PHONE_PROVISIONING, PHYSICAL_LINE_TRANSPORTS,
     PHONE_PROVISIONING_CHANGED, PHONE_PROVISIONING_PATH,
     physical_phone_records,
     provisioning_enabled,
@@ -44,6 +44,17 @@ from ..runtime.phone_profile_catalog import profile_selector
 _LEGACY_SNOM_SETTINGS = frozenset({
     "snom/300", "snom/320", "snom/360", "snom/3xx", "snom/720", "snom/7xx", "snom/820", "snom/8xx",
 })
+
+
+_ADDRESS_ERRORS = {"phone_provisioning_url_invalid", "phone_provisioning_url_unavailable",
+                   "phone_provisioning_url_too_long"}
+
+
+def _local_phone(entry, phone):
+    """Use the shared phone LAN override or HA's internal address, never its external fallback."""
+    shared = entry.data.get(CONF_PHONE_PROVISIONING, {}).get("base_url")
+    address = "" if shared and phone.get("provisioning_address") != "local" else "local"
+    return {**phone, "provisioning_address": address}
 
 
 def _phone_root(hass, entry, phone):
@@ -149,6 +160,7 @@ class PreparedPhoneFiles:
     dependencies: RenderDependencies
     profile: dict
     files: dict[str, bytes]
+    templates: dict[str, str]
 
 
 class PhysicalPhoneProvisioner:
@@ -186,11 +198,30 @@ class PhysicalPhoneProvisioner:
     async def async_setup_urls(self, phone):
         """Resolve both administrative setup methods against one profile revision."""
         profile = await self._async_delivery_profile(phone)
-        manual = _delivery_url(self.hass, self.entry, phone, profile, "manual")
-        dhcp = _delivery_url(self.hass, self.entry, phone, profile, "dhcp")
-        result = {"provisioning_url": manual}
-        if dhcp != manual:
-            result["dhcp_provisioning_url"] = dhcp
+        local = _local_phone(self.entry, phone)
+        external = getattr(self.hass.config, "external_url", None)
+        result = {}
+        try:
+            manual = _delivery_url(self.hass, self.entry, local, profile, "manual")
+            dhcp = _delivery_url(self.hass, self.entry, local, profile, "dhcp")
+        except ValueError as err:
+            if not external or str(err) not in _ADDRESS_ERRORS:
+                raise
+        else:
+            result["local_provisioning_url"] = manual
+            if dhcp != manual:
+                result["dhcp_provisioning_url"] = dhcp
+        if external:
+            try:
+                result["internet_provisioning_url"] = _delivery_url(
+                    self.hass, self.entry, {**phone, "provisioning_address": "internet"}, profile, "manual")
+            except ValueError as err:
+                if not result or str(err) not in _ADDRESS_ERRORS:
+                    raise
+        # Keep the original service field for existing automations.
+        preferred = "internet" if phone.get("provisioning_address") == "internet" else "local"
+        result["provisioning_url"] = (result.get(preferred + "_provisioning_url")
+                                      or result.get("local_provisioning_url") or result["internet_provisioning_url"])
         return result
 
     async def async_provisioning_url(self, phone, *, method="manual"):
@@ -206,6 +237,8 @@ class PhysicalPhoneProvisioner:
             profile = prepared.profile
         else:
             profile = await self._async_delivery_profile(phone)
+        if method in ("pnp", "dhcp"):
+            phone = _local_phone(self.entry, phone)
         return _delivery_url(self.hass, self.entry, phone, profile, method)
 
     def owned(self):
@@ -601,7 +634,7 @@ class PhysicalPhoneProvisioner:
                 try:
                     async with asyncio.timeout(25), session:
                         result = await async_apply_fanvil(session, origin, phone, prepared.profile,
-                            phone_provisioning_url(self.hass, self.entry, phone), still_current=current,
+                            phone_provisioning_url(self.hass, self.entry, _local_phone(self.entry, phone)), still_current=current,
                             on_dispatch=dispatch)
                 finally:
                     session.detach()
@@ -880,12 +913,12 @@ class PhysicalPhoneProvisioner:
                 "name_filter": "(|(cn=%)(givenName=%)(sn=%))",
                 "number_filter": "(|(telephonenumber=%)(mobile=%))",
                 "name_attributes": "cn", "number_attributes": "telephonenumber mobile"}
-        provisioning = {"url": _delivery_url(self.hass, self.entry, phone, profile, "manual")
-                        if "provision" in caps.get("functions", ()) else ""}
-        if provisioning["url"] and phone.get("catalog_origin"):
-            # Extension services retain the original per-device URL.
-            provisioning["service_url"] = (_phone_root(self.hass, self.entry, phone)
-                + phone["phone_id"] + "/" + phone["provisioning_token"] + "/")
+        try:
+            provisioning = self._provisioning_links(_local_phone(self.entry, phone), profile)
+        except ValueError as err:
+            if str(err) not in _ADDRESS_ERRORS:
+                raise
+            provisioning = self._provisioning_links({**phone, "provisioning_address": "internet"}, profile)
         if standby:
             if not host or (phone.get("host") and not self.sync.unique(phone, phone["host"])):
                 raise ValueError("phone_apply_target_unverified")
@@ -896,6 +929,16 @@ class PhysicalPhoneProvisioner:
                              "time_zone": time_zone},
                 "lines": lines, "keys": keys,
                 "directory": directory, "provisioning": provisioning}
+
+    def _provisioning_links(self, phone, profile):
+        caps = profile["capabilities"]
+        provisioning = {"url": _delivery_url(self.hass, self.entry, phone, profile, "manual")
+                        if "provision" in caps.get("functions", ()) else ""}
+        if provisioning["url"] and phone.get("catalog_origin"):
+            # Extension services retain the original per-device URL.
+            provisioning["service_url"] = (_phone_root(self.hass, self.entry, phone)
+                + phone["phone_id"] + "/" + phone["provisioning_token"] + "/")
+        return provisioning
 
     async def async_prepare(self, phone):
         # SUBSCRIBE and the reconciliation worker share one rendering and storage owner.
@@ -989,7 +1032,7 @@ class PhysicalPhoneProvisioner:
                 files["cfg" + filename] = files[filename]
                 formats["cfg" + filename] = formats[filename]
             self.sync.reconcile(phone, profile)
-            self.files[identity] = PreparedPhoneFiles(dependencies, deepcopy(profile), files)
+            self.files[identity] = PreparedPhoneFiles(dependencies, deepcopy(profile), files, templates)
             state.update(state="unassigned" if not phone["lines"] else "downloaded" if state.get("downloaded_revision") == revision else "ready",
                          desired_revision=revision, error="", profile_id=phone["profile_id"],
                          language_code=context["physical"]["language_code"],
@@ -1006,7 +1049,7 @@ class PhysicalPhoneProvisioner:
                     state["managed_slots"] = previous_footprint
                 await self._persist_fields(identity, "managed_slots")
 
-    async def async_file(self, identity, token, filename, *, peer_host="", local_file=False, secure=False):
+    async def async_file(self, identity, token, filename, *, peer_host="", local_file=False, secure=False, internet_file=False):
         if not self.owned():
             return None
         phone = physical_phone_records(self.entry).get(identity)
@@ -1021,8 +1064,8 @@ class PhysicalPhoneProvisioner:
         from .physical_phone_enrollment import async_same_phone_lan
         from ..configuration.phone_enrollment import phone_dhcp_host
 
-        internet = phone.get("provisioning_address") == "internet"
-        if internet and (local_file or not secure):
+        internet = internet_file or (not local_file and phone.get("provisioning_address") == "internet")
+        if internet and not secure:
             return None
         managed = sync_capability(phone, prepared.profile)
         # A bearer token authorizes file delivery only. It cannot grant a
@@ -1040,8 +1083,26 @@ class PhysicalPhoneProvisioner:
         if require_lan and not device_download:
             return None
         try:
-            current, _context = await self._capture(phone, prepared.profile,
+            current, context = await self._capture(phone, prepared.profile,
                                                    profile_digest=prepared.dependencies.profile)
+            files = prepared.files
+            if internet or local_file:
+                source = {**phone, "provisioning_address": "internet"} if internet else _local_phone(self.entry, phone)
+                try:
+                    links = self._provisioning_links(source, prepared.profile)
+                    if internet and not links["url"]:
+                        _delivery_url(self.hass, self.entry, source, prepared.profile, "manual")
+                except ValueError:
+                    return None
+                # Phones that store the next AutoP URL must stay on the same route.
+                if any(context["provisioning"].get(k) != v for k, v in links.items()):
+                    context["provisioning"].update(links)
+                    files, _ = await self.hass.async_add_executor_job(
+                        render_phone_bundle, prepared.profile, prepared.templates, context)
+                    if links != self._provisioning_links(source, prepared.profile):
+                        return None
+                    current, _ = await self._capture(phone, prepared.profile,
+                                                     profile_digest=prepared.dependencies.profile)
         except Exception:
             self.schedule({identity})
             return None
@@ -1050,7 +1111,7 @@ class PhysicalPhoneProvisioner:
                 or current != prepared.dependencies or self.busy(phone)):
             self.schedule({identity})
             return None
-        data = prepared.files.get(filename)
+        data = files.get(filename)
         if data is None:
             return None
         state = self.states.setdefault(identity, {})

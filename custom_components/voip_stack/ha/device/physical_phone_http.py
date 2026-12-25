@@ -19,7 +19,7 @@ class PhysicalPhoneView(HomeAssistantView):
     name = "api:voip_stack:phone_provisioning"
     requires_auth = False
 
-    async def get(self, request, phone_id, token, filename, *, local_file=False):
+    async def get(self, request, phone_id, token, filename, *, local_file=False, internet_file=False):
         from ...core.utilities.profile_path import safe_profile_path
         runtime = runtime_data(request.app[KEY_HASS])
         manager = runtime.physical_phones if runtime is not None else None
@@ -37,6 +37,8 @@ class PhysicalPhoneView(HomeAssistantView):
         options = {}
         if local_file:
             options["local_file"] = True
+        if internet_file:
+            options["internet_file"] = True
         if getattr(request, "secure", False):
             options["secure"] = True
         value = await manager.async_file(phone_id, token, filename, peer_host=peer[0] if peer else "", **options)
@@ -75,12 +77,10 @@ class PhoneFileView(HomeAssistantView):
             if len(matches) != 1:
                 return denied
             identity, phone = matches[0]
-            if phone.get("provisioning_address") != "internet":
-                return denied
             path = _filename(manager, identity, phone, tail)
             if not path:
                 return denied
-            return await PhysicalPhoneView().get(request, identity, head, path)
+            return await PhysicalPhoneView().get(request, identity, head, path, internet_file=True)
         if any(key in request.headers for key in ("Forwarded", "X-Forwarded-For", "X-Real-IP", "X-Forwarded-Proto")):
             return denied
         peer = request.transport.get_extra_info("peername") if request.transport else None
@@ -88,8 +88,6 @@ class PhoneFileView(HomeAssistantView):
             return denied
         candidates = []
         for identity, phone in phones.items():
-            if phone.get("provisioning_address") == "internet":
-                continue
             path = _filename(manager, identity, phone, filename)
             if not path or phone["mac"] not in path:
                 continue

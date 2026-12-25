@@ -421,7 +421,7 @@ async def test_internet_profile_moves_between_networks_without_lan_bypass(desk):
     lab = desk
     lab.hass.config.external_url = "https://phones.example.org"
     lab.hass.config.internal_url = "https://inside.example.org"
-    await edit(lab, provisioning_address="internet")
+    assert "provisioning_address" not in lab.data
     token = lab.data["provisioning_token"]
     path = token + "/" + MAC + ".cfg"
     view = PhoneFileView()
@@ -430,11 +430,15 @@ async def test_internet_profile_moves_between_networks_without_lan_bypass(desk):
         return SimpleNamespace(app={KEY_HASS: lab.hass}, headers=headers, secure=secure,
             transport=SimpleNamespace(get_extra_info=lambda key: (host, 8000)))
 
-    url = (await lab.manager.async_setup_urls(lab.data))["provisioning_url"]
+    urls = await lab.manager.async_setup_urls(lab.data)
+    url = urls["internet_provisioning_url"]
+    local = urls["local_provisioning_url"]
+    assert local == urls["provisioning_url"] and token not in local
     assert url == "https://phones.example.org/api/voip/" + path
     assert len(url.encode()) < 127 and len(token) == 43
     for host in (HOST, "203.0.113.11"):
-        assert (await view.get(request(host), MAC + ".cfg")).status == 404
+        if host != HOST:
+            assert (await view.get(request(host), MAC + ".cfg")).status == 404
         assert (await view.get(request(host, False), path)).status == 404
         assert (await view.get(request(host), "x" + path[1:] if token[0] != "x" else "y" + path[1:])).status == 404
         assert (await view.get(request(host), token + "/000000000000.cfg")).status == 404
@@ -443,8 +447,34 @@ async def test_internet_profile_moves_between_networks_without_lan_bypass(desk):
     assert response.status == 200 and response.headers["Cache-Control"] == "no-store"
     assert not lab.state.get("device_download_host") and not lab.state.get("sync_binding")
     assert (await view.get(request(HOST), path)).body == response.body
-    await edit(lab, provisioning_address="local")
+    assert url.encode() in response.body
+    lab.leases.append(SimpleNamespace(ip=HOST, macaddress=MAC, hostname=MAC))
+    direct = await view.get(request(HOST), MAC + ".cfg")
+    assert direct.status == 200 and local.encode() in direct.body and token.encode() not in direct.body
+    assert (await view.get(request(HOST), path)).body == response.body
+    lab.leases.clear()
+    lab.hass.config.external_url = None
+    assert "internet_provisioning_url" not in await lab.manager.async_setup_urls(lab.data)
     assert (await view.get(request(HOST), path)).status == 404
     assert (await view.get(request(HOST), MAC + ".cfg")).status == 404
     lab.leases.append(SimpleNamespace(ip=HOST, macaddress=MAC, hostname=MAC))
     assert (await view.get(request(HOST), MAC + ".cfg")).status == 200
+
+
+async def test_existing_remote_phone_keeps_both_routes_and_automatic_setup_local(desk):
+    lab = desk
+    lab.hass.config.external_url = "https://remote.example.org"
+    await edit(lab, provisioning_address="internet")
+    urls = await lab.manager.async_setup_urls(lab.data)
+    assert urls["provisioning_url"] == urls["internet_provisioning_url"]
+    assert urls["local_provisioning_url"] == "https://phones.example.org/api/voip/" + MAC + ".cfg"
+    for method in ("dhcp", "pnp"):
+        assert lab.data["provisioning_token"] not in await lab.manager.async_provisioning_url(lab.data, method=method)
+    lab.hass.config.external_url = "https://updated.example.org"
+    changed = await lab.manager.async_setup_urls(lab.data)
+    assert changed["internet_provisioning_url"] == urls["internet_provisioning_url"].replace("remote.", "updated.")
+    for invalid in ("http://remote.example.org", "https://" + "a" * 60 + ".example.org"):
+        lab.hass.config.external_url = invalid
+        result = await lab.manager.async_setup_urls(lab.data)
+        assert "internet_provisioning_url" not in result
+        assert result["provisioning_url"] == urls["local_provisioning_url"]

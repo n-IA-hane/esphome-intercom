@@ -15,21 +15,25 @@ class PhoneProvisioningPanel extends HTMLElement {
       <style>
         :host { display:block; padding:24px; color:var(--primary-text-color) }
         main { max-width:42rem; margin:auto }
+        section { margin-top:16px }
         input { box-sizing:border-box; width:100%; padding:10px; margin:8px 0; font:inherit }
         button { min-height:44px; padding:0 16px; font:inherit; cursor:pointer }
       </style>
       <main>
         <h1></h1>
-        <label><span></span><input type="text" readonly dir="ltr" autocomplete="off"></label>
-        <button type="button" disabled></button>
+        <div id="urls"></div>
         <button type="button" hidden disabled></button>
+        <p id="internet-note" hidden></p>
         <label hidden><span></span><input type="text" readonly dir="ltr" autocomplete="off"></label>
         <p role="status"></p>
       </main>`;
-    this.input = this.shadowRoot.querySelector("input");
+    this.rotate = this.shadowRoot.querySelector("button");
+    this.local = this.addUrl("Local provisioning URL", "Copy local URL");
+    this.internet = this.addUrl("Internet provisioning URL", "Copy Internet URL");
+    this.legacy = this.addUrl("Provisioning URL", "Copy provisioning URL");
+    this.internetNote = this.shadowRoot.querySelector("#internet-note");
     this.dhcpLabel = this.shadowRoot.querySelector("label[hidden]");
     this.dhcpInput = this.dhcpLabel.querySelector("input");
-    [this.copy, this.rotate] = this.shadowRoot.querySelectorAll("button");
     this.rotate.onclick = () => {
       if (this.rotate.disabled || this.rotate.hidden) return;
       if (window.confirm(this.translate("Regenerate the token? The old URL will stop working immediately."))) {
@@ -37,8 +41,19 @@ class PhoneProvisioningPanel extends HTMLElement {
       }
     };
     this.message = this.shadowRoot.querySelector('[role="status"]');
-    this.copy.onclick = async () => {
-      const url = this.input.value;
+  }
+
+  addUrl(label, action) {
+    const section = document.createElement("section");
+    section.hidden = true;
+    section.innerHTML = `
+      <label><span></span><input type="text" readonly dir="ltr" autocomplete="off"></label>
+      <button type="button" disabled></button>`;
+    this.shadowRoot.querySelector("#urls").append(section);
+    const input = section.querySelector("input");
+    const copy = section.querySelector("button");
+    copy.onclick = async () => {
+      const url = input.value;
       const request = this.request;
       if (!url) return;
       try {
@@ -47,10 +62,20 @@ class PhoneProvisioningPanel extends HTMLElement {
         this.message.textContent = this.translate("URL copied");
       } catch {
         if (request !== this.request) return;
-        this.input.focus();
-        this.input.select();
+        input.focus();
+        input.select();
         this.message.textContent = this.translate("Copy the selected address.");
       }
+    };
+    return {
+      translate: () => {
+        section.querySelector("span").textContent = this.translate(label);
+        copy.textContent = this.translate(action);
+      },
+      setUrl(url) {
+        input.value = url || "";
+        section.hidden = copy.disabled = !url;
+      },
     };
   }
 
@@ -82,8 +107,8 @@ class PhoneProvisioningPanel extends HTMLElement {
     catch { id = ""; }
     const connection = this._hass.connection;
     this.shadowRoot.querySelector("h1").textContent = this.translate("Phone provisioning");
-    this.shadowRoot.querySelector("label span").textContent = this.translate("Provisioning URL");
-    this.copy.textContent = this.translate("Copy provisioning URL");
+    for (const row of [this.local, this.internet, this.legacy]) row.translate();
+    this.internetNote.textContent = this.translate("The Internet URL also works on the local network if the phone can reach the domain.");
     this.dhcpLabel.querySelector("span").textContent = this.translate("DHCP provisioning URL");
     this.rotate.textContent = this.translate("Regenerate token");
     if (!rotate && id === this.phone && connection === this.connection) return;
@@ -111,14 +136,19 @@ class PhoneProvisioningPanel extends HTMLElement {
         service_data: { phone_id: id, include_url: true }, return_response: true,
       });
       if (request !== this.request) return;
-      this.input.value = response.provisioning_url;
+      const { local_provisioning_url: local, internet_provisioning_url: internet } = response;
+      const legacy = !local && !internet && response.provisioning_url;
+      this.local.setUrl(local);
+      this.internet.setUrl(internet);
+      this.legacy.setUrl(legacy);
+      this.internetNote.hidden = !internet;
       if (response.dhcp_provisioning_url) {
         this.dhcpInput.value = response.dhcp_provisioning_url;
         this.dhcpLabel.hidden = false;
       }
-      this.copy.disabled = !this.input.value;
-      this.rotate.hidden = this.rotate.disabled = !response.token_protected;
-      this.message.textContent = rotationMessage;
+      this.rotate.hidden = this.rotate.disabled = !(internet || (legacy && response.token_protected));
+      this.message.textContent = local || internet || legacy
+        ? rotationMessage : this.translate("Provisioning URL unavailable");
     } catch {
       if (request === this.request) {
         this.message.textContent = [rotationMessage, this.translate("Provisioning URL unavailable")].filter(Boolean).join(" ");
@@ -127,10 +157,10 @@ class PhoneProvisioningPanel extends HTMLElement {
   }
 
   clearUrls() {
-    this.input.value = "";
+    for (const row of [this.local, this.internet, this.legacy]) row.setUrl("");
+    this.internetNote.hidden = true;
     this.dhcpInput.value = "";
     this.dhcpLabel.hidden = true;
-    this.copy.disabled = true;
     this.rotate.hidden = this.rotate.disabled = true;
     this.message.textContent = "";
   }

@@ -35,7 +35,7 @@ from ..runtime.entry import phone_profile_catalog
 from ..runtime.phone_profile_catalog import profile_selector
 from .physical_phone import (
     KEY_FUNCTIONS, PHYSICAL_LINE_TRANSPORTS, PHYSICAL_PHONE_SUBENTRY_TYPE, physical_phone_records,
-    provisioning_base_url, provisioning_enabled, discovery_enabled, draft_physical_subentry, physical_phone_data, physical_phone_id, physical_phone_model,
+    provisioning_enabled, discovery_enabled, draft_physical_subentry, physical_phone_data, physical_phone_id, physical_phone_model,
     matches_announced_model, phone_candidate_name, canonical_physical_keys, reorder_physical_keys, provisioning_panel_route,
     apply_account_bindings,
 )
@@ -46,7 +46,7 @@ from .physical_phone_validation import (
 CREATE_ACCOUNT = "__create_account__"
 _IDENTITY_FIELDS = frozenset({
     "name", "mac", "profile_id", "host", "area_id", "person",
-    "follow_ha_language", "enabled", "provisioning_address",
+    "follow_ha_language", "enabled",
 })
 _PROFILE_FIELDS = {"mac", "profile_id", "catalog_origin", "catalog_revision", "catalog_commit"}
 _EDITABLE_IDENTITY = _IDENTITY_FIELDS | _PROFILE_FIELDS | {"admin_username", "admin_password", "language", "catalog_model"}
@@ -347,12 +347,6 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 caps = self._profile["capabilities"]
                 if not 1 <= int(caps["max_lines"]) <= 64:
                     raise ValueError("invalid_phone_profile")
-                address = self._draft.get("provisioning_address")
-                if address:
-                    try:
-                        provisioning_base_url(self.hass, self._get_entry(), address=address)
-                    except ValueError:
-                        raise ValueError("invalid_phone_address") from None
                 host = str(self._draft.get("host") or "")
                 if len(host) > 253 or any(ord(char) <= 32 or char in "/\\@?#" for char in host):
                     raise ValueError("invalid_phone_host")
@@ -395,10 +389,6 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             vol.Required("mac", default=values.get("mac", "")): TextSelector(),
             vol.Required("profile_id", **({"default": default_profile} if default_profile else {})):
                 SelectSelector({"options": choices}),
-            vol.Optional("provisioning_address", **(
-                {"default": values["provisioning_address"]} if values.get("provisioning_address") else {}
-            )): SelectSelector({"options": ["local", "internet"], "mode": "dropdown",
-                                "translation_key": "phone_address"}),
             vol.Optional("advanced"): section(vol.Schema({
                 vol.Optional("host", default=values.get("host", "")): TextSelector(),
                 vol.Optional("admin_username", default=values.get("admin_username", "")): TextSelector(),

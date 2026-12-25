@@ -223,11 +223,11 @@ when no one answers. [See how one queue handles customers and the doorbell](ASSI
 
 ## Set up a desk phone
 
-A desk phone can now keep the same provisioning URL at home and in the
-office. In **Phone settings and model**, set **Home Assistant URL** to
-**Use internet address**. Both networks must reach the same HTTPS address.
-For a phone that stays on the Home Assistant LAN, choose **Use local address**
-to let it fetch its MAC file directly from its verified IP without a token.
+Select **Open provisioning** after saving a desk phone or **Visit** on its
+device page. When both links are available, you can copy either one without
+editing the phone in Home Assistant. Set an HTTPS Internet URL in
+**Settings > System > Network** for the private link. PnP and DHCP use the
+shared phone address or Home Assistant's local address.
 
 For a model that requests a MAC-based configuration file, the two links look like this.
 
@@ -236,7 +236,7 @@ For a model that requests a MAC-based configuration file, the two links look lik
 | Local | `https://ha.lan/api/voip/001122334455.cfg` |
 | Internet | `https://pbx.example.org/api/voip/<token>/001122334455.cfg` |
 
-Internet mode disables the token-free link. The same private URL works on
+The private Internet URL also works on
 the LAN if the phone can resolve the domain, validate its certificate and
 reach the complete path. Check split DNS or NAT loopback if it only works
 away from the office. A reverse proxy must preserve the path and forward
@@ -244,10 +244,8 @@ the original HTTPS scheme to Home Assistant as a trusted proxy. Exclude
 these links from logs and caches. **Regenerate token** revokes the old
 link immediately. Copy the new URL to the phone after rotating it.
 
-Save the phone, select **Open provisioning**, then **Copy provisioning URL**.
-Use the full address shown for your model. Existing phones inherit the
-previous address settings until you choose an address. Saved links under
-`/api/voip/` with a phone ID and token still work.
+Use the full address shown for your model. SIP registration and audio
+need their own network connectivity. [Read the provisioning guide](PHONE_PROVISIONING.md#dhcp-and-manual-provisioning).
 
 A separate integration can now add models to the existing provisioning
 editor. The built-in catalog remains available. A profile describes what

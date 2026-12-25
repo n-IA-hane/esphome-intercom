@@ -352,7 +352,6 @@
         "data": {
           "name": "Nome",
           "mac": "Indirizzo MAC",
-          "provisioning_address": "URL di Home Assistant",
           "profile_id": "Modello del telefono",
           "update_profile": "Aggiorna le istruzioni di configurazione per questo modello",
           "account_id": "Altro account SIP",
@@ -577,7 +576,6 @@
       "mailbox_removal_failed": "Impossibile eliminare la casella. Ripristina l'accesso alla cartella dei media e riprova.",
       "invalid_phone_mac": "Inserisci dodici cifre esadecimali del MAC, con due punti o trattini facoltativi.",
       "invalid_phone_profile": "Scegli un profilo supportato e inserisci un nome.",
-      "invalid_phone_address": "Controlla l'indirizzo scelto in Impostazioni > Sistema > Rete e le impostazioni HTTP del provisioning.",
       "invalid_phone_host": "Inserisci soltanto un nome host o un indirizzo IP.",
       "invalid_phone_person": "Seleziona una entità persona.",
       "invalid_phone_bindings": "Controlla le posizioni di linee e tasti e i relativi riferimenti.",
@@ -1428,7 +1426,6 @@
           "data": {
             "name": "Nome",
             "mac": "Indirizzo MAC",
-            "provisioning_address": "URL di Home Assistant",
             "profile_id": "Modello del telefono",
             "update_profile": "Aggiorna le istruzioni di configurazione per questo modello",
             "account_id": "Altro account SIP",
@@ -1630,7 +1627,6 @@
         "mailbox_removal_failed": "Impossibile eliminare la casella. Ripristina l'accesso alla cartella dei media e riprova.",
         "invalid_phone_mac": "Inserisci dodici cifre esadecimali del MAC, con due punti o trattini facoltativi.",
         "invalid_phone_profile": "Scegli un profilo supportato e inserisci un nome.",
-        "invalid_phone_address": "Controlla l'indirizzo scelto in Impostazioni > Sistema > Rete e le impostazioni HTTP del provisioning.",
         "invalid_phone_host": "Inserisci soltanto un nome host o un indirizzo IP.",
         "invalid_phone_person": "Seleziona una entità persona.",
         "invalid_phone_bindings": "Controlla le posizioni di linee e tasti e i relativi riferimenti.",
@@ -1767,12 +1763,6 @@
     }
   },
   "selector": {
-    "phone_address": {
-      "options": {
-        "local": "Usa indirizzo locale",
-        "internet": "Usa indirizzo Internet"
-      }
-    },
     "call_ingress": {
       "options": {
         "extension": "Chiamata locale",

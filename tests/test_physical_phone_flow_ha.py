@@ -309,7 +309,7 @@ async def test_two_phone_editors_keep_the_other_pages_changes(physical_flow, req
         assert record.data["keys"][0]["label"] == "Latest edit"
         return
     user = await reconfigure(state, "user")
-    changes = identity(profile_id=record.data["profile_id"], name="Updated desk", provisioning_address="internet")
+    changes = identity(profile_id=record.data["profile_id"], name="Updated desk")
     if last == "profile":
         changes["profile_id"] = "fanvil/h2u-v2"
         assert (await submit(state, user, changes))["reason"] == "reconfigure_successful"
@@ -326,7 +326,7 @@ async def test_two_phone_editors_keep_the_other_pages_changes(physical_flow, req
         **record.data, "provisioning_token": "rotated", "pnp_enrollment": {"issued": 10}})
     assert (await submit(state, *pages[1]))["reason"] == "reconfigure_successful"
     assert record.title == record.data["name"] == "Updated desk"
-    assert record.data["provisioning_address"] == "internet"
+    assert record.data["provisioning_address"] == "local"
     assert record.data["keys"][0]["label"] == "Office BLF"
     assert record.data["provisioning_token"] == "rotated"
     assert record.data["pnp_enrollment"] == {"issued": 10}
@@ -1465,32 +1465,15 @@ async def test_single_position_queue_choice_is_scoped_to_queue_devices(physical_
     assert keys[0]["dial_target"] == "700" and keys[0]["subscription_target"] == ""
 
 
-async def test_phone_address_choice_follows_ha_network(physical_flow):
-    from custom_components.voip_stack.ha.device.physical_phone_provisioning import phone_provisioning_url
-
+async def test_phone_addresses_need_no_per_phone_selection(physical_flow):
     state = physical_flow
-    hass, entry = state.lab.hass, state.lab.entry
-    hass.config.external_url = "https://outside.example.org"
-    hass.config.internal_url = "https://inside.example.org:8123"
     form = await start(state)
-    fields = {k.schema: v for k, v in form["data_schema"].schema.items()}
-    select = fields["provisioning_address"].serialize()["selector"]["select"]
-    assert select["options"] == ["local", "internet"]
-    result = await submit(state, form, identity(provisioning_address="internet"))
+    assert "provisioning_address" not in {k.schema for k in form["data_schema"].schema}
+    result = await submit(state, form, identity())
     assert result["reason"] == "phone_configured"
-    saved = physical_phone_data(physical_record(state))
-    assert saved["provisioning_address"] == "internet"
-    assert phone_provisioning_url(hass, entry, saved) == "https://outside.example.org/api/voip/" + saved["provisioning_token"] + "/"
-    hass.config.external_url = "https://updated.example.org"
-    assert phone_provisioning_url(hass, entry, saved) == "https://updated.example.org/api/voip/" + saved["provisioning_token"] + "/"
+    assert "provisioning_address" not in physical_phone_data(physical_record(state))
     form = await reconfigure(state, "user")
-    hass.config.external_url = None
-    rejected = await submit(state, form, identity(provisioning_address="internet"))
-    assert rejected["errors"]["base"] == "invalid_phone_address"
-    result = await submit(state, rejected, identity(provisioning_address="local"))
-    assert result["reason"] == "reconfigure_successful"
-    saved = physical_phone_data(physical_record(state))
-    assert phone_provisioning_url(hass, entry, saved) == "https://inside.example.org:8123/api/voip/"
+    assert "provisioning_address" not in {k.schema for k in form["data_schema"].schema}
 
 
 async def test_phone_address_local_auto_uses_ha_api(physical_flow):

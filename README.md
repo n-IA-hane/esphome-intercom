@@ -560,18 +560,19 @@ HA and ESP phones. SIP signaling supports UDP and TCP.
 
 ### Provision a desk phone at the office or at home
 
-In **Phone settings and model**, choose **Home Assistant URL** for each
-[managed phone](docs/PHONE_PROVISIONING.md#dhcp-and-manual-provisioning).
-VoIP Stack uses the addresses in **Settings > System > Network**.
+Select **Open provisioning** after saving a [desk phone](docs/PHONE_PROVISIONING.md#dhcp-and-manual-provisioning) or **Visit** on its
+device page. When both links are available, you can copy either one without
+editing the phone in Home Assistant. Set an HTTPS Internet URL in
+**Settings > System > Network** for the private link. PnP and DHCP use the
+shared phone address or Home Assistant's local address.
 
 | Phone location | Select | Example for a MAC-based profile |
 | --- | --- | --- |
-| Same LAN as Home Assistant | **Use local address** | `https://ha.lan/api/voip/001122334455.cfg` |
-| Remote or moving between networks | **Use internet address** | `https://pbx.example.org/api/voip/<token>/001122334455.cfg` |
+| Same LAN as Home Assistant | **Copy local URL** | `https://ha.lan/api/voip/001122334455.cfg` |
+| Remote or moving between networks | **Copy Internet URL** | `https://pbx.example.org/api/voip/<token>/001122334455.cfg` |
 
 The short local link needs a direct connection and an IP verified against
-the configured host or a unique DHCP lease. Internet mode disables that
-link. Copy the full private HTTPS URL with its token once and keep it when
+the configured host or a unique DHCP lease. Copy the full private HTTPS URL with its token once and keep it when
 you bring the phone back. Both networks must resolve the domain, accept the
 certificate and reach the complete path. With a reverse proxy, preserve
 the path and original HTTPS scheme. Configure trusted proxies in Home
