@@ -201,7 +201,7 @@ def normalize_physical_phone(data, *, previous=None):
         key["label"] = str(key.get("label") or "").strip()
         if len(key["target"]) > 512 or len(key["label"]) > 100:
             raise ValueError("invalid_phone_key")
-    person = str(data.get("person") or "")
+    person = str(data.get("person", old.get("person")) or "")
     if person and not re.fullmatch(r"person\.[a-z0-9_]+", person):
         raise ValueError("invalid_phone_person")
     admin_username = str(data.get("admin_username", old.get("admin_username", "")) or "").strip()

@@ -853,6 +853,8 @@ async def test_receptionist_checks_only_selected_accounts_without_general_assist
         for target in ("bedroom1", "person.staff", "401", "Sales", "*97", "voicemail+3000", "unknown"):
             for action in tools:
                 assert await check(action, target) == {"error": "destination_not_allowed"}
+        assert await check("presence", "bedroom0") == {"presence": "unknown"}
+        lab.hass.config_entries.async_update_subentry(lab.entry, row, data={**row.data, "allow_presence": True})
         assert await check("presence", "bedroom0") == {"presence": "away"}
         lab.hass.states.async_set(person, "home")
         assert await check("presence", "bedroom0") == {"presence": "present"}

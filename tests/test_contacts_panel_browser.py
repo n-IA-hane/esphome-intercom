@@ -216,10 +216,10 @@ def test_switching_away_from_a_new_extension_never_creates_an_account(link):
         edit = page.get_by_role("dialog", name="Add contact")
         edit.get_by_label("Name", exact=True).fill("Alex")
         edit.get_by_label("Number", exact=True).fill("020000000")
-        choices = edit.get_by_role("group", name="Phone extension", exact=True)
+        choices = edit.get_by_role("group", name="SIP accounts", exact=True)
         only = choices.get_by_role("radio", name="Address book only", exact=True)
-        existing = choices.get_by_role("radio", name="Use an existing extension", exact=True)
-        create = choices.get_by_role("radio", name="Create a new extension", exact=True)
+        existing = choices.get_by_role("radio", name="Use an existing SIP account", exact=True)
+        create = choices.get_by_role("radio", name="Create a new SIP account", exact=True)
         expect(only).to_be_checked()
         expect(existing).to_be_visible()
         create.check()
@@ -280,7 +280,7 @@ def test_contact_account_form_uses_only_the_native_subentry_api_and_can_cancel()
         page.get_by_role("button", name="Add contact").click()
         edit = page.get_by_role("dialog", name="Add contact")
         edit.get_by_label("Name", exact=True).fill("Office")
-        edit.get_by_role("radio", name="Create a new extension", exact=True).check()
+        edit.get_by_role("radio", name="Create a new SIP account", exact=True).check()
         expect(edit.get_by_text("Enter the number people will dial to call this person, for example 418.")).to_be_visible()
         extension = edit.get_by_label("Extension number", exact=True)
         extension.fill("451")
@@ -408,10 +408,10 @@ def test_direct_panel_load_can_finish_native_creation_without_lovelace():
         page.get_by_role("button", name="Aggiungi contatto").click()
         edit = page.get_by_role("dialog", name="Aggiungi contatto")
         edit.get_by_label("Nome", exact=True).fill("Studio")
-        choices = edit.get_by_role("group", name="Interno telefonico", exact=True)
+        choices = edit.get_by_role("group", name="Account SIP", exact=True)
         expect(choices.get_by_role("radio", name="Solo rubrica", exact=True)).to_be_checked()
-        expect(choices.get_by_role("radio", name="Collega un interno esistente", exact=True)).to_be_visible()
-        choices.get_by_role("radio", name="Crea un nuovo interno", exact=True).check()
+        expect(choices.get_by_role("radio", name="Collega un account SIP esistente", exact=True)).to_be_visible()
+        choices.get_by_role("radio", name="Crea un nuovo account SIP", exact=True).check()
         edit.get_by_label("Numero interno", exact=True).fill("207")
         expect(edit.get_by_text("Per chiamare questa persona, componi 207.")).to_be_visible()
         expect(edit.get_by_label("Nascondi questo numero in rubrica e nei file esportati")).to_be_checked()
@@ -583,7 +583,7 @@ def test_directory_owners_and_extension_filters_on_a_narrow_screen():
         types = page.get_by_role("combobox", name="Contact type")
         types.select_option("sip_account")
         search = page.get_by_role("searchbox")
-        expect(search).to_have_attribute("placeholder", "Search by name, extension, number, email or category")
+        expect(search).to_have_attribute("placeholder", "Search by name, extension, number, email or label")
         search.fill("0021")
         expect(rows).to_have_count(1)
         expect(rows.first).to_contain_text("Extension 0021")
@@ -691,7 +691,8 @@ def test_internal_only_esp_directory_counts_and_filters_in_italian():
         mount(page, "it")
         panel = page.get_by_role("tabpanel")
         expect(panel.get_by_role("listitem")).to_have_count(12)
-        expect(panel.get_by_role("listitem").get_by_text("Visibile in rubrica", exact=True)).to_have_count(12)
+        expect(panel.get_by_role("listitem").get_by_text("Visibile in rubrica", exact=True)).to_have_count(0)
+        expect(panel.locator(".contact-visibility")).to_have_count(12)
         panel.get_by_text("Dove vedo i contatti?").click()
         expect(panel).to_contain_text("12 destinazioni interne · 44 posti disponibili per i contatti della rubrica")
         expect(panel).not_to_contain_text("0 di 0")
@@ -1394,6 +1395,84 @@ def test_list_shows_photo_thumbnail():
         browser.close()
 
 
+def test_standalone_account_identity_and_presence_do_not_create_a_manual_card():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        linked_panel(page)
+        page.evaluate("""() => {
+            panel.hass.states = {
+              'person.one': {attributes: {friendly_name: 'Alex', id: 'one'}},
+              'person.two': {attributes: {friendly_name: 'Kim', id: 'two', entity_picture: '/local/kim.jpg'}},
+            };
+            Object.assign(accounts[0], {person:'person.one', allow_presence:true,
+              photo_source:'folder', photo_url:'/folder.jpg'});
+        }""")
+        expect(page.get_by_role("listitem").get_by_role("link")).to_have_count(0)
+        page.get_by_role("button", name="Contact details · Office").click()
+        edit = page.get_by_role("dialog")
+        expect(edit.get_by_label("SIP URI")).to_have_count(0)
+        expect(edit.locator(".identity .photo")).to_have_count(1)
+        expect(edit.locator(".photo-mode option:checked")).to_have_text("Automatic (from the photo folder)")
+        expect(edit.locator(".photo")).to_have_attribute("src", "/folder.jpg")
+        person = edit.get_by_label("Home Assistant person")
+        expect(person).to_have_value("person.one")
+        presence = edit.get_by_label("Allow the receptionist to check presence")
+        expect(presence).to_be_checked()
+        person.select_option("")
+        expect(presence).to_have_count(0)
+        person.select_option("person.two")
+        expect(presence).not_to_be_checked()
+        expect(edit.locator(".photo-mode option:checked")).to_have_text("Automatic (from Kim)")
+        expect(edit.locator(".photo")).to_have_attribute("src", "/local/kim.jpg")
+        assert edit.evaluate("node => node.scrollWidth <= node.clientWidth")
+        edit.get_by_role("button", name="Save", exact=True).click()
+        expect(edit).to_have_count(0)
+        request, = calls(page, "save")
+        assert request["identity_account_id"] == "desk" and request["identity_only"]
+        assert request["previous_identities"] == {"desk": ["person.one", True]}
+        assert request["previous_person"] == "person.one" and request["previous_allow_presence"]
+        assert request["contact"]["person"] == "person.two" and not request["contact"]["allow_presence"]
+        assert request["selected_person_id"] == "two"
+        assert not calls(page, "set_photo")
+        browser.close()
+
+
+def test_linking_accounts_with_different_people_requires_confirmation():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        linked_panel(page)
+        page.evaluate("""() => {
+            panel.hass.states = {
+              'person.one': {attributes: {friendly_name: 'Alex', id: 'one'}},
+              'person.two': {attributes: {friendly_name: 'Kim', id: 'two'}},
+            };
+            accounts[0].person = 'person.one';
+            accounts[1].person = 'person.two';
+        }""")
+        page.get_by_role("button", name="Contact details · Office").click()
+        edit = page.get_by_role("dialog", name="Contact details · 201")
+        edit.get_by_label("Link an existing account").select_option("home")
+        edit.get_by_label("Allow the receptionist to check presence").check()
+        save = edit.get_by_role("button", name="Save", exact=True)
+        save.click()
+        confirm = page.get_by_role("dialog", name="Please confirm")
+        expect(confirm).to_contain_text("Use Alex for all linked SIP accounts?")
+        confirm.get_by_role("button", name="Cancel").click()
+        assert not calls(page, "save")
+        save.click()
+        confirm.get_by_role("button", name="Continue").click()
+        expect(edit).to_have_count(0)
+        request, = calls(page, "save")
+        assert request["identity_account_id"] == "desk" and "identity_only" not in request
+        assert request["contact"]["allow_presence"] and request["confirm_person_change"]
+        assert request["previous_identities"] == {"desk": ["person.one", False], "home": ["person.two", False]}
+        browser.close()
+
+
 def test_link_person_by_entity_and_set_local_photo_folder():
     from playwright.sync_api import expect, sync_playwright
 
@@ -1410,7 +1489,7 @@ def test_link_person_by_entity_and_set_local_photo_folder():
         mount(page)
         page.evaluate("""() => { panel.hass.states = {
             'person.one': {attributes: {friendly_name: 'Alex', id: 'one'}},
-            'person.two': {attributes: {friendly_name: 'Alex', id: 'two'}},
+            'person.two': {attributes: {friendly_name: 'Alex', id: 'two', entity_picture: 'https://example.test/portrait'}},
             'switch.other': {attributes: {friendly_name: 'Other'}}
         }; }""")
         expect(page.get_by_role("listitem").filter(has_text="Desk")).to_contain_text("Media player")
@@ -1418,11 +1497,13 @@ def test_link_person_by_entity_and_set_local_photo_folder():
         expect(panel).to_contain_text("ESP phone directory · 2 internal destinations · 62 slots available for address book contacts")
         page.get_by_role("listitem").filter(has_text="Pizza").get_by_role("button", name="Edit").click()
         dialog = page.get_by_role("dialog")
-        people = dialog.get_by_label("Photo from person")
+        people = dialog.get_by_label("Home Assistant person")
         expect(people).to_have_value("person.one")
         expect(people.locator("option")).to_have_count(3)
         expect(dialog.get_by_role("button", name="Remove photo")).to_have_count(0)
         people.select_option("person.two")
+        expect(dialog.locator(".photo-mode option:checked")).to_have_text("Automatic (no photo)")
+        expect(dialog.locator(".initials")).to_have_text("P")
         dialog.get_by_role("button", name="Save").click()
         page.wait_for_function("requests.some(r => r.type.endsWith('/save'))")
         request = calls(page, "save")[0]
@@ -1452,9 +1533,10 @@ def test_stale_person_save_keeps_the_editor_open_and_skips_photo_changes():
         page.evaluate("""() => { panel.hass.states = {'person.one': { attributes: { id: 'original' } }}; }""")
         page.get_by_role("listitem").filter(has_text="Pizza").get_by_role("button", name="Edit").click()
         dialog = page.get_by_role("dialog")
-        dialog.get_by_label("Photo from person").select_option("person.one")
+        dialog.get_by_label("Home Assistant person").select_option("person.one")
         page.evaluate("""() => { panel.hass.states = {'person.one': { attributes: { id: 'replacement' } }}; }""")
-        dialog.get_by_role("button", name="Remove photo").click()
+        dialog.get_by_role("combobox", name="Photo", exact=True).select_option("automatic")
+        page.get_by_role("dialog", name="Please confirm").get_by_role("button", name="Remove photo").click()
         dialog.get_by_role("button", name="Save").click()
         expect(dialog.get_by_role("alert")).to_contain_text("Reopen the editor")
         assert calls(page, "save")[0]["selected_person_id"] == "original"
@@ -1471,8 +1553,12 @@ def test_editor_uploads_cropped_photo():
         mount(page)
         page.get_by_role("listitem").filter(has_text="Pizza").get_by_role("button", name="Edit").click()
         dialog = page.get_by_role("dialog")
-        dialog.get_by_label("Choose photo").set_input_files(
+        with page.expect_file_chooser(timeout=3000) as picker:
+            dialog.get_by_role("combobox", name="Photo", exact=True).select_option("custom")
+        picker.value.set_files(
             files=[{"name": "face.png", "mimeType": "image/png", "buffer": image_bytes((800, 600))}])
+        expect(dialog.get_by_role("button", name="Change file")).to_be_visible()
+        expect(dialog.locator(".identity .photo")).to_have_count(1)
         expect(dialog.get_by_role("img", name="Photo preview")).to_be_visible()
         dialog.get_by_label("Zoom").fill("2")
         dialog.get_by_label("Horizontal position").fill("1")
@@ -1525,13 +1611,22 @@ def test_editor_removes_photo_only_on_save():
         rows.filter(has_text="Pizza").get_by_role("button", name="Edit").click()
         dialog = page.get_by_role("dialog")
         expect(dialog.get_by_role("img", name="Photo preview")).to_be_visible()
-        dialog.get_by_role("button", name="Remove photo").click()
+        dialog.get_by_role("combobox", name="Photo", exact=True).select_option("automatic")
+        page.get_by_role("dialog", name="Please confirm").get_by_role("button", name="Cancel").click()
+        expect(dialog.locator(".photo-mode")).to_have_value("custom")
+        expect(dialog.get_by_role("img", name="Photo preview")).to_be_visible()
+        dialog.get_by_role("combobox", name="Photo", exact=True).select_option("automatic")
+        page.get_by_role("dialog", name="Please confirm").get_by_role("button", name="Remove photo").click()
         expect(dialog.get_by_role("img", name="Photo preview")).to_have_count(0)
+        expect(dialog.locator(".initials")).to_have_text("P")
+        dialog.get_by_label("Name", exact=True).fill("Alex Green")
+        expect(dialog.locator(".initials")).to_have_text("AG")
         dialog.get_by_role("button", name="Cancel").click()
         assert calls(page, "set_photo") == []
 
         rows.filter(has_text="Pizza").get_by_role("button", name="Edit").click()
-        dialog.get_by_role("button", name="Remove photo").click()
+        dialog.get_by_role("combobox", name="Photo", exact=True).select_option("automatic")
+        page.get_by_role("dialog", name="Please confirm").get_by_role("button", name="Remove photo").click()
         dialog.get_by_role("button", name="Save").click()
         page.wait_for_function("requests.some(r => r.type.endsWith('/set_photo'))")
         assert calls(page, "set_photo") == [
@@ -1643,9 +1738,10 @@ def test_account_form_first_open_uses_loaded_native_translations(language):
           initial.callApi = async method => {
             if(method==='DELETE')return {};
             return {type:'form', flow_id:'office-test', step_id:'sip_account',handler:['pbx','phone'],
-              description_placeholders:{voicemail_delivery:'SalesMail',voicemail_contacts_url:'/voip-stack-contacts'},
+              description_placeholders:{voicemail_delivery:'SalesMail',voicemail_contacts_url:'/voip-stack-contacts',
+                shared_identity:'Office, Studio'},
               data_schema:[{name:'name'}, {name:'extension'}, {name:'physical_bindings'},
-                {name:'settings',type:'expandable',schema:[{name:'voicemail_email_enabled'}]}]};
+                {name:'settings',type:'expandable',schema:[{name:'voicemail_email_enabled'}]}, {name:'person'}]};
           };
           void panel.accountForm({entryId:'pbx', subentryId:'desk', accountLabel:'Office'});
         }""", {"config_subentries": {"phone": phone}, "selector": translations["selector"]})
@@ -1654,18 +1750,22 @@ def test_account_form_first_open_uses_loaded_native_translations(language):
           const settings=form.schema[3], nested=settings.schema[0], options={path:[settings.name]};
           return {labels:form.schema.map(field=>form.computeLabel(field)), helper:form.computeHelper(form.schema[1]),
             section:form.computeHelper(settings), nested:form.computeLabel(nested,{},options),
+            sharing:form.computeHelper(form.schema[4]),
             note:form.computeHelper(nested,options), error:form.computeError('phone_alias_conflict'),
-            selector:form.localizeValue('phone_address.options.local'), current:form.hass===panel.hass};
+            selector:form.localizeValue('phone_route.options.voicemail'), current:form.hass===panel.hass};
         }""")
+        assert "Office, Studio" in actual["sharing"]
         assert actual == {
-            "labels": [step["data"][key] for key in ("name", "extension", "physical_bindings")] + [section["name"]],
+            "labels": [step["data"][key] for key in ("name", "extension", "physical_bindings")]
+            + [section["name"], step["data"]["person"]],
+            "sharing": step["data_description"]["person"].format(shared_identity="Office, Studio"),
             "helper": step["data_description"]["extension"],
             "section": section["description"],
             "nested": section["data"]["voicemail_email_enabled"],
             "note": section["data_description"]["voicemail_email_enabled"].format(
                 voicemail_delivery="SalesMail", voicemail_contacts_url="/voip-stack-contacts"),
             "error": phone["error"]["phone_alias_conflict"],
-            "selector": translations["selector"]["phone_address"]["options"]["local"],
+            "selector": translations["selector"]["phone_route"]["options"]["voicemail"],
             "current": True,
         }
         page.locator("dialog.account-dialog").press("Escape")

@@ -127,7 +127,11 @@ def receptionist_presence(hass, endpoint):
     account = _current_account(hass, endpoint)
     if account is not None and endpoint.availability is not EndpointAvailability.UNAVAILABLE:
         try:
-            person = validate_account_person(hass, account.data.get("person"))
+            from ..configuration.account_records import account_identity
+            person, allowed = account_identity(config_entry(hass), account)
+            if not allowed:
+                return {"presence": "unknown"}
+            person = validate_account_person(hass, person)
         except ValueError:
             person = ""
         state = hass.states.get(person) if person else None

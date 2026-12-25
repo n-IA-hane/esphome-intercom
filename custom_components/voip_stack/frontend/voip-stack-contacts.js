@@ -54,7 +54,7 @@ function selectionKey(item) {
 const CONTACT_TYPES = {
   address_book: "Address book contact",
   sip_account: "SIP account",
-  native: "Integration contact",
+  native: "Call destination",
   sip_device: "SIP device",
   automation: "Automation",
   media: "Media player",
@@ -76,7 +76,7 @@ function icon(name) {
 }
 const CATEGORY_LABELS = {
   all: "All", phonebook: "Phonebook", extensions: "Extensions",
-  automations: "Automations", groups: "Groups and queues", services: "Other services",
+  all_services: "Services",
 };
 const EXPORT_FORMATS = {
   json: { name: "VoIP Stack JSON", mime: "application/json" },
@@ -574,7 +574,7 @@ class ContactsPanel extends HTMLElement {
     const t = (text) => this.translate(text);
     this.searchInput = h("input", {class: "contact-search",
       type: "search", role: "searchbox", "aria-label": t("Search contacts"), maxlength: 200,
-      title: t("Search by name, extension, number, email or category"), value: this.query, autocomplete: "off",
+      title: t("Search by name, extension, number, email or label"), value: this.query, autocomplete: "off",
       oninput: () => {
         this.query = this.searchInput.value.trim();
         this.changeFilters(SEARCH_DELAY);
@@ -583,7 +583,6 @@ class ContactsPanel extends HTMLElement {
     this.kindSelect = h("select", {
       "aria-label": t("Contact type"), onchange: () => {
         this.kindFilter = this.kindSelect.value;
-        this.categoryFilter = "";
         this.changeFilters();
       },
     },
@@ -634,7 +633,7 @@ class ContactsPanel extends HTMLElement {
         h("p", {textContent: t("Save a name and number to recognize callers and find them in the phonebook.")}),
         h("p", {textContent: t("Open VoIP Stack to set up phones, forwarding, groups or a doorbell.")}),
         h("p", {textContent: t("Choose who can find each entry in the phonebook. Hiding a destination keeps it active for direct dialing by number or name.")}),
-        h("p", {textContent: t(this.quickRevision ? "Applies to accounts using the automatic list. Personal lists keep their order." : "Call without opening Phonebook. Use the Dashboard tile, the call menu or the quick list on an ESP phone.")}),
+        h("p", {textContent: t(this.quickRevision ? "Applies to accounts using the automatic list. Personal lists keep their order." : "Call without opening Phonebook. Use the Dashboard tile, the call menu or Favorites on an ESP phone.")}),
         h("p", {textContent: t("Hidden contacts still identify callers. Only administrators can browse them here.")}),
         h("strong", {textContent: t("ESP phone storage")}), this.espLine,
         h("p", {textContent: t("The estimate uses 64 slots per ESP phone. This limit only affects the phone's directory. The PBX keeps all contacts.")})),
@@ -656,7 +655,7 @@ class ContactsPanel extends HTMLElement {
       ["", t("All sources")],
       [MANUAL, t("Manual")],
       ["internal", t("Internal destinations")],
-      [SUBENTRY, t("Integration contacts")],
+      [SUBENTRY, t("Call destinations")],
       ...(this.sourcesData?.sources || []).map((source) => [source.id, source.title || source.id]),
     ];
     // Keep an active filter visible even if the source disappears on refresh.
@@ -679,7 +678,7 @@ class ContactsPanel extends HTMLElement {
       .map(([id, label]) => {
         const category = id === "all" ? "" : id;
         return h("button", {type: "button", "data-category": id,
-          "aria-pressed": String(!this.kindFilter && this.categoryFilter === category),
+          "aria-pressed": String(this.categoryFilter === category),
           onclick: () => {
             this.categoryFilter = category;
             this.kindFilter = this.kindSelect.value = "";
@@ -822,9 +821,6 @@ class ContactsPanel extends HTMLElement {
       badges.push(h("span", { class: "badge", textContent: this.sourceLabel(item) }));
       if (!manual) badges.push(h("span", { class: "badge", textContent: t("Synced") }));
     }
-    if (!manual && !configurable && item.enabled) badges.push(h("span", { class: item.shared ? "badge ok" : "badge",
-      title: managed ? t("Visibility is fixed for this destination.") : null,
-      textContent: t(item.shared ? "Visible in the phonebook" : "Hidden from the phonebook") }));
     if (!item.enabled) badges.push(h("span", { class: "badge", textContent: t("Disabled") }));
     if (item.duplicate_of) badges.push(h("span", { class: "badge warn", textContent: t("Duplicate") }));
     if (item.shared && !managed && leftOut.has(item.id)) badges.push(h("span", { class: "badge warn", textContent: t("Not on ESP handsets") }));
@@ -854,8 +850,7 @@ class ContactsPanel extends HTMLElement {
         "aria-label": `${t("Contact details")} · ${name}`,
         onclick: () => this.openAccountContact(item.subentry_id),
       }, icon("account-edit-outline")));
-    }
-    if (hasEditor) {
+    } else if (hasEditor) {
       const href = item.editor_title ? `${INTEGRATION_URL}?search=${encodeURIComponent(item.editor_title)}` : INTEGRATION_URL;
       const label = t("Edit in VoIP Stack");
       actions.push(h("a", {
@@ -863,8 +858,7 @@ class ContactsPanel extends HTMLElement {
       }, icon("cog-outline")));
     } else if (!managed) {
       if (item.enabled && !configurable && !this.accountOnly(item)) {
-        if (manual && !this.hasPublicNumber(item)) badges.push(h("span", {class: "badge", textContent: t("Hidden from the phonebook")}));
-        else if (this.sourcesData) visibility = this.shareSelect(item, name);
+        if (this.sourcesData && (!manual || this.hasPublicNumber(item))) visibility = this.shareSelect(item, name);
       }
       if (!manual && this.sourcesData?.entry_id) {
         const sound = this.soundPicker(item.ringtone_id, value => this.updateVisibility([item], {ringtone_id: value}));
@@ -895,7 +889,7 @@ class ContactsPanel extends HTMLElement {
         visibility || (this.accountOnly(item) ? "" : t(item.shared ? "Everyone" : "Nobody"))),
       h("div", {class: "contact-quick"}, h("small", {textContent: t("Favorites")}),
         quick || (this.accountOnly(item) ? "" : t(!item.assignments && item.shared && item.quick_dial !== false
-          ? "Quick dial" : "Nobody"))),
+          ? "In default favorites" : "Nobody"))),
       actions.length ? h("div", { class: "actions" }, actions) : null);
   }
 
@@ -909,7 +903,7 @@ class ContactsPanel extends HTMLElement {
       : t(AUDIENCE[state.mode]);
     const hidden = state.mode === "hide" || (state.mode === "inherit" && !item.shared);
     const detail = item.assignments ? "" : hidden ? state.destination ? t("Direct dialing only") : ""
-      : t(state.quick ? "Quick dial" : "Phonebook only");
+      : t(state.quick ? "In default favorites" : "Phonebook only");
     const status = state.mode === "inherit" && item.assignments ? t(hidden ? "Nobody" : "Everyone")
       : [audience, detail].filter(Boolean).join(" · ");
     return h("button", {
@@ -990,7 +984,7 @@ class ContactsPanel extends HTMLElement {
     });
     dialog.append(h("h2", {id: "bulk-title", textContent: t("Change phonebook visibility")}),
       fields.node, futureLabel,
-      h("p", {class: "muted", textContent: t("Quick contact settings stay the same. Private numbers and restricted entries stay protected.")}),
+      h("p", {class: "muted", textContent: t("Favorites stay the same. Private numbers and restricted entries stay protected.")}),
       h("div", {class: "buttons"},
         h("button", {type: "button", textContent: t("Cancel"), onclick: () => dialog.close()}), review));
     dialog.onclose = () => {
@@ -1551,10 +1545,14 @@ class ContactsPanel extends HTMLElement {
         extension: "", sip_uris: [], categories: [], enabled: true, share_override: "inherit",
       };
     // A photo change is sent with set_photo only when the contact is saved.
-    this.draft.person = item?.person || "";
+    const identity = item || options?.selected;
+    this.draft.person = identity?.person || "";
+    this.draft.allowPresence = Boolean(identity?.person && identity.allow_presence);
+    this.draft.previousAllowPresence = this.draft.allowPresence;
     this.draft.previousPerson = this.draft.person;
     this.draft.selectedPersonId = this._hass?.states?.[this.draft.person]?.attributes?.id;
-    this.draft.photo = { url: item?.photo_url || "", uploaded: Boolean(item?.photo),
+    this.draft.photo = { url: identity?.photo_url || "", source: identity?.photo_source,
+      uploaded: identity?.photo_source === "custom" || Boolean(item?.photo),
       image: null, zoom: 1, x: 0, y: 0, remove: false, error: "" };
     const draft = this.draft;
     draft.options = options;
@@ -1567,13 +1565,22 @@ class ContactsPanel extends HTMLElement {
     draft.revision = item?.revision;
     draft.links = [...(item?.account_links || [])];
     draft.previousLinks = [...draft.links];
+    draft.accountIdentities = new Map(options?.accounts.map(row =>
+      [row.subentry_id, [row.person || "", Boolean(row.allow_presence)]]));
     draft.previousMobile = new Set(draft.numbers.filter(n => n.label === "cell" && n.number_id).map(n => n.number_id));
-    draft.original = this.contactSnapshot(draft);
+
+    draft.identityAccount = !item && options?.selected?.subentry_id;
+    if (!draft.identityAccount) draft.original = this.contactSnapshot(draft);
     if (options?.selected && !draft.links.some(link => link.subentry_id === options.selected.subentry_id)) {
       draft.links.push({entry_id: options.entry_id, subentry_id: options.selected.subentry_id});
     }
     draft.accountMode = draft.links.length ? "link" : "contact";
     draft.accountExtension = "";
+    if (draft.identityAccount) {
+      draft.original = this.contactSnapshot(draft);
+      draft.originalDetails = this.contactSnapshot(draft, false);
+    }
+    this.inheritIdentity(draft);
     if (options?.mobile || (!draft.numbers.length && !draft.links.length)) this.addNumber();
     this.editDialog.onclose = () => draft.photo.image?.close();
     this.renderEditor("");
@@ -1586,6 +1593,15 @@ class ContactsPanel extends HTMLElement {
     draft.numbers.push({raw: "", label: "cell", preferred: !draft.numbers.length, private: draft.accountMode !== "contact"});
   }
 
+  inheritIdentity(draft) {
+    if (draft.identityEdited || draft.previousPerson) return;
+    const owner = draft.links.map(link => draft.options?.accounts.find(row => row.subentry_id === link.subentry_id))
+      .find(row => row?.person);
+    draft.person = owner?.person || "";
+    draft.selectedPersonId = this._hass?.states?.[draft.person]?.attributes?.id;
+    draft.allowPresence = Boolean(owner?.allow_presence);
+  }
+
   async pickPhoto(file) {
     const photo = this.draft?.photo;
     if (!photo || !file) return;
@@ -1593,19 +1609,37 @@ class ContactsPanel extends HTMLElement {
     try {
       image = await readImage(file);
     } catch {
+      if (this.draft?.photo !== photo || !this.editDialog.open) return;
       photo.error = this.translate("The file could not be read as an image.");
       this.renderEditor("");
       return;
     }
+    if (this.draft?.photo !== photo || !this.editDialog.open) return image.close();
     photo.image?.close();
     Object.assign(photo, { image, zoom: 1, x: 0, y: 0, remove: false, error: "" });
     this.renderEditor("");
   }
 
-  photoField() {
+  identityHeader(nameField) {
     const t = (text) => this.translate(text);
-    const photo = this.draft.photo;
-    const parts = [];
+    const draft = this.draft;
+    const photo = draft.photo;
+    const states = this._hass?.states || {};
+    const attributes = states[draft.person]?.attributes;
+    // Match the server's local photo sources. Never fetch a remote portrait while editing.
+    const picture = attributes?.entity_picture;
+    const localPicture = typeof picture === "string" &&
+      (picture.startsWith("/api/image/serve/") || picture.startsWith("/local/")) ? picture : "";
+    const personUrl = draft.person === draft.previousPerson && !photo.uploaded
+      ? (photo.source === "person" ? photo.url : "") : localPicture;
+    const folderUrl = photo.source === "folder" ? photo.url : "";
+    const custom = !!photo.image || (photo.uploaded && !photo.remove);
+    const automatic = personUrl
+      ? this.fmt("Automatic (from {name})", {name: attributes?.friendly_name || draft.person})
+      : t(folderUrl ? "Automatic (from the photo folder)" : "Automatic (no photo)");
+    const url = custom ? photo.url : personUrl || folderUrl;
+    let preview;
+    const sliders = [];
     if (photo.image) {
       const canvas = h("canvas", { class: "photo", role: "img", "aria-label": t("Photo preview"), width: PREVIEW_SIDE, height: PREVIEW_SIDE });
       const draw = () => canvas.getContext("2d").drawImage(
@@ -1618,32 +1652,41 @@ class ContactsPanel extends HTMLElement {
         return h("label", { class: "field" }, h("span", { textContent: t(label) }), input);
       };
       draw();
-      parts.push(canvas, slider("Zoom", "zoom", 1, 4), slider("Horizontal position", "x", -1, 1),
+      preview = canvas;
+      sliders.push(slider("Zoom", "zoom", 1, 4), slider("Horizontal position", "x", -1, 1),
         slider("Vertical position", "y", -1, 1));
-    } else if (photo.url) {
-      parts.push(h("img", { class: "photo", src: photo.url, alt: t("Photo preview") }));
+    } else if (url) {
+      preview = h("img", { class: "photo", src: url, alt: t("Photo preview") });
+    } else {
+      preview = h("div", {class: "photo initials", "aria-hidden": true, textContent: this.initials(draft.name)});
     }
-    const input = h("input", {
-      type: "file", accept: "image/*", "aria-label": t("Choose photo"),
-      onchange: () => this.pickPhoto(input.files?.[0]),
-    });
-    parts.push(input);
-    if (photo.image || (photo.url && photo.uploaded)) {
-      parts.push(h("button", {
-        type: "button", textContent: t("Remove photo"),
-        onclick: () => {
-          photo.image?.close();
-          Object.assign(photo, { image: null, url: "", remove: photo.uploaded, error: "" });
-          this.renderEditor("");
-        },
-      }));
-    }
-    const states = this._hass?.states || {};
+    const file = h("input", {type: "file", hidden: true, accept: "image/*", "aria-label": t("Choose photo"),
+      onchange: () => this.pickPhoto(file.files[0])});
+    const mode = h("select", {class: "photo-mode", onchange: async () => {
+      if (mode.value === "custom") {
+        mode.value = "automatic";
+        file.click();
+        return;
+      }
+      mode.value = "custom";
+      if (photo.uploaded && !await this.confirm(t("Remove the uploaded photo when you save?"), t("Remove photo"), true)) return;
+      if (this.draft !== draft || !this.editDialog.open) return;
+      photo.image?.close();
+      Object.assign(photo, {image: null, remove: photo.uploaded, error: ""});
+      this.renderEditor("");
+      this.editDialog.querySelector(".photo-mode").focus();
+    }}, h("option", {value: "automatic", textContent: automatic}),
+      h("option", {value: "custom", textContent: t("Custom")}));
+    mode.value = custom ? "custom" : "automatic";
     const ids = Object.keys(states).filter((key) => key.startsWith("person.")).sort();
     if (this.draft.person && !ids.includes(this.draft.person)) ids.push(this.draft.person);
-    const person = h("select", { onchange: () => {
-      this.draft.person = person.value;
-      this.draft.selectedPersonId = states[person.value]?.attributes?.id;
+    const person = h("select", {class: "person", onchange: () => {
+      draft.identityEdited = true;
+      draft.person = person.value;
+      draft.selectedPersonId = states[person.value]?.attributes?.id;
+      draft.allowPresence = false;
+      this.renderEditor("");
+      this.editDialog.querySelector(".person").focus();
     } },
       h("option", { value: "", textContent: t("No person linked") }),
       ids.map((id) => {
@@ -1651,9 +1694,24 @@ class ContactsPanel extends HTMLElement {
         return h("option", { value: id, textContent: label ? `${label} (${id})` : id });
       }));
     person.value = this.draft.person;
-    parts.push(h("label", { class: "field" }, h("span", { textContent: t("Photo from person") }), person));
-    if (photo.error) parts.push(h("p", { role: "alert", class: "error", textContent: photo.error }));
-    return h("fieldset", { class: "photo-field" }, h("legend", { textContent: t("Photo") }), parts);
+    const presence = draft.person ? h("div", {},
+      h("label", {class: "choice"}, h("input", {type: "checkbox", checked: draft.allowPresence,
+        "aria-describedby": "presence-help", onchange: event => {
+          draft.identityEdited = true;
+          draft.allowPresence = event.target.checked;
+        }}), t("Allow the receptionist to check presence")),
+      h("p", {class: "muted", id: "presence-help",
+        textContent: t("The receptionist can use presence to handle calls. Your location stays private and registered phones still ring.")})) : null;
+    return h("div", {class: "identity"}, preview,
+      h("div", {class: "photo-field"}, nameField,
+        h("label", {class: "field"}, t("Home Assistant person"), person), presence,
+        h("label", {class: "field"}, t("Photo"), mode), file,
+        custom ? h("button", {type: "button", textContent: t("Change file"), onclick: () => file.click()}) : null,
+        sliders, photo.error ? h("p", {role: "alert", class: "error", textContent: photo.error}) : null));
+  }
+
+  initials(name) {
+    return name.trim().split(/\s+/).slice(0, 2).map(part => [...part][0]).join("").toUpperCase() || "?";
   }
 
   mailboxFields(draft, row) {
@@ -1817,8 +1875,8 @@ class ContactsPanel extends HTMLElement {
     if (!links.length || draft.accountMode === "create") {
       body.push(h("div", {class: "account-mode"},
         !links.length && mode("contact", "Address book only"),
-        mode("link", "Use an existing extension"),
-        mode("create", "Create a new extension")));
+        mode("link", "Use an existing SIP account"),
+        mode("create", "Create a new SIP account")));
     }
     const mobileIds = new Set(draft.numbers.filter(n => n.label === "cell" && n.raw.trim()).map(n => n.number_id));
     for (const link of links) {
@@ -1838,6 +1896,7 @@ class ContactsPanel extends HTMLElement {
             onclick: () => {
               draft.mailboxes.delete(link.subentry_id);
               draft.links = links.filter(value => value !== link);
+              this.inheritIdentity(draft);
               if (!draft.links.length) draft.accountMode = "contact";
               this.renderEditor("");
             }}))));
@@ -1849,6 +1908,7 @@ class ContactsPanel extends HTMLElement {
         const select = h("select", {onchange: () => {
           if (!select.value) return;
           links.push({entry_id: options.entry_id, subentry_id: select.value});
+          this.inheritIdentity(draft);
           this.renderEditor("");
           this.editDialog.querySelector(".linked-account:last-of-type button")?.focus();
         }}, h("option", {value: "", textContent: t("Choose a SIP account")}),
@@ -1858,7 +1918,7 @@ class ContactsPanel extends HTMLElement {
       } else if (!links.length) {
         body.push(h("p", {class: "muted", textContent: t("No unlinked SIP accounts are available.")}));
       }
-      if (links.length) body.push(h("button", {type: "button", textContent: t("Create a new extension"), onclick: () => {
+      if (links.length) body.push(h("button", {type: "button", textContent: t("Create a new SIP account"), onclick: () => {
         draft.accountMode = "create";
         this.renderEditor("");
         this.editDialog.querySelector(".new-extension")?.focus();
@@ -1881,21 +1941,21 @@ class ContactsPanel extends HTMLElement {
     const help = draft.accountMode === "create" ? ""
       : links.length ? "Set up phones and forwarding in the SIP account. Unlinking keeps the account."
       : draft.accountMode === "contact" ? "Save the contact without creating a phone account."
-      : "Choose the extension that belongs to this person. Linking it keeps the existing phone settings.";
-    return h("fieldset", {class: "accounts"}, h("legend", {textContent: t(links.length
-      ? "SIP accounts" : "Phone extension")}), body,
+      : "Choose the SIP account that belongs to this person. Linking it keeps the existing phone settings.";
+    return h("fieldset", {class: "accounts"}, h("legend", {textContent: t("SIP accounts")}), body,
       help ? h("p", {class: "muted", textContent: t(help)}) : null);
   }
 
-  contactSnapshot(draft) {
+  contactSnapshot(draft, includeIdentity = true) {
     return JSON.stringify([draft.name.trim(), draft.email.trim(), draft.organization.trim(), draft.extension.trim(), draft.sip_uris,
-      draft.categories, draft.share_override, draft.person, draft.links, draft.visibility.quick,
+      draft.categories, draft.share_override, includeIdentity && draft.person, includeIdentity && draft.allowPresence,
+      draft.links, draft.visibility.quick,
       draft.visibility.mode, visibleTo(draft.visibility), draft.ringtone,
       draft.numbers.filter(n => n.raw.trim()).map(n => [n.raw.trim(), n.label, n.preferred, n.number_id, n.private])]);
   }
 
   contactChanged(draft) {
-    return !draft.id || !!draft.photo.image || draft.photo.remove || draft.original !== this.contactSnapshot(draft)
+    return (!draft.id && !draft.identityAccount) || !!draft.photo.image || draft.photo.remove || draft.original !== this.contactSnapshot(draft)
       || this.mailboxChanges(draft).length > 0;
   }
 
@@ -1924,7 +1984,11 @@ class ContactsPanel extends HTMLElement {
     const draft = this.draft;
     if (!draft) return;
     const field = (label, control) => h("label", { class: "field" }, h("span", { textContent: label }), control);
-    const name = h("input", { type: "text", value: draft.name, oninput: () => { draft.name = name.value; } });
+    const name = h("input", { type: "text", value: draft.name, oninput: () => {
+      draft.name = name.value;
+      const preview = this.editDialog.querySelector(".initials");
+      if (preview) preview.textContent = this.initials(name.value);
+    } });
     const email = h("input", {type: "email", dir: "ltr", autocomplete: "off", maxlength: "254", value: draft.email,
       oninput: () => {
         draft.email = email.value;
@@ -2030,13 +2094,12 @@ class ContactsPanel extends HTMLElement {
     const compact = mailboxAccounts.length && draft.accountMode === "link" && !accounts.querySelector(".warn,.badge");
     this.editDialog.replaceChildren(
       h("h2", { id: "edit-title", textContent: title }),
-      field(t("Name"), name),
+      this.identityHeader(field(t("Name"), name)),
       field(t("Email address"), email),
       mailboxAccounts.length > 1 ? h("p", {class: "muted",
         textContent: t("Changing this private address updates email delivery for all checked mailboxes. Clearing it stops email delivery.")}) : "",
-      ...mailboxAccounts.map(row => this.mailboxFields(draft, row)),
       h("fieldset", {}, h("legend", { textContent: t("Numbers") }), numbers,
-        numbers.length > 1 ? h("p", {class: "muted", textContent: t("Choose a preferred number for quick calls. You can still pick another number in Phonebook.")}) : null,
+        numbers.length > 1 ? h("p", {class: "muted", textContent: t("Choose a preferred number for Favorites. You can still pick another number in Phonebook.")}) : null,
         draft.options && numbers.length ? h("p", {class: "muted", textContent: t("The PBX still shows the caller's name and number on incoming calls. You can still forward calls to a hidden mobile.")}) : null,
         h("button", {
           type: "button", textContent: t("Add number"),
@@ -2045,20 +2108,22 @@ class ContactsPanel extends HTMLElement {
       compact ? h("details", {class: "extra", open: !!draft.linksOpen,
         ontoggle: event => { draft.linksOpen = event.target.open; }},
         h("summary", {textContent: t("SIP accounts")}), accounts) : accounts || "", unlinked,
+      ...mailboxAccounts.map(row => this.mailboxFields(draft, row)),
       visibility.node, privateOnly, disabledHelp,
-      ...(sound ? [field(t("Ringtone"), sound),
-        h("p", {class: "muted", textContent: t("Use this sound when this person calls.")})] : []),
-      h("details", {class: "extra", open: draft.moreOpen ?? (!draft.options || !!(draft.organization || draft.categories.length || draft.photo.url || draft.person)),
+      h("details", {class: "extra", open: draft.moreOpen ?? (!draft.options || !!(draft.organization || draft.categories.length || draft.ringtone)),
         ontoggle: event => { draft.moreOpen = event.target.open; }},
         h("summary", {textContent: t("More contact details")}),
-        field(t("Organization"), organization), field(t("Categories (comma separated)"), categories), this.photoField()),
-      h("details", {class: "extra", open: draft.routeOpen ?? !!(extension.value || sip.value),
+        field(t("Organization"), organization), field(t("Labels (comma separated)"), categories),
+        ...(sound ? [field(t("Ringtone"), sound),
+          h("p", {class: "muted", textContent: t("Use this sound when this person calls.")})] : []),
+        (draft.links.length || draft.accountMode === "create") && !extension.value && !sip.value ? null :
+        h("details", {class: "extra", open: draft.routeOpen ?? !!(extension.value || sip.value),
         ontoggle: event => { draft.routeOpen = event.target.open; }},
         h("summary", {textContent: t("Short number or SIP address")}),
         h("p", {class: "muted", textContent: t(draft.accountMode === "contact"
           ? "Optional. Assign a short number to call this contact or enter a SIP address. This does not create an account."
           : "Leave these two fields empty unless the contact needs a separate route. Set each account's extension in its own settings.")}),
-        field(t("Extension"), extension), field(t("SIP URI"), sip)),
+        field(t("Extension"), extension), field(t("SIP URI"), sip))),
       errorBox,
       h("div", { class: "buttons" },
         h("button", { type: "button", textContent: t("Cancel"), onclick: () => this.editDialog.close() }),
@@ -2119,6 +2184,7 @@ class ContactsPanel extends HTMLElement {
       name: draft.name.trim(),
       email: draft.email.trim(),
       person: draft.person,
+      allow_presence: draft.allowPresence,
       organization: draft.organization.trim(),
       numbers: draft.numbers
         .filter((n) => n.raw.trim())
@@ -2134,10 +2200,32 @@ class ContactsPanel extends HTMLElement {
       ...(draft.options ? {account_links: draft.links, quick_dial: draft.visibility.quick, ringtone_id: draft.ringtone} : {}),
     };
     if (draft.id) contact.id = draft.id;
+    const standalone = draft.identityAccount && !draft.id &&
+      draft.links.some(link => link.subentry_id === draft.identityAccount);
+    const identityOnly = standalone && draft.accountMode === "link" && !draft.photo.image &&
+      draft.originalDetails === this.contactSnapshot(draft, false) && !this.mailboxChanges(draft).length;
+    // Only newly linked accounts can transfer an independently edited identity.
+    const added = draft.links.map(link => link.subentry_id)
+      .filter(id => !draft.previousLinks.some(old => old.subentry_id === id));
+    const previous = Object.fromEntries(added.map(id => [id, draft.accountIdentities.get(id)]));
+    const conflict = added.some(id => previous[id]?.[0] && previous[id][0] !== draft.person &&
+      (!standalone || id !== draft.identityAccount || draft.links.length > 1));
+    if (conflict) {
+      const message = draft.person ? this.fmt(
+        "Use {name} for all linked SIP accounts? This replaces their previous person assignments.",
+        {name: this._hass?.states?.[draft.person]?.attributes?.friendly_name || draft.person})
+        : this.translate("Remove person assignments from all linked SIP accounts?");
+      if (!await this.confirm(message, this.translate("Continue")) || !live()) return;
+    }
     let saved;
     try {
       const result = await this.call("save", { contact,
-        ...(draft.id ? { previous_person: draft.previousPerson } : {}),
+        ...(added.length ? {previous_identities: previous} : {}),
+        ...(standalone ? {identity_account_id: draft.identityAccount} : {}),
+        ...(identityOnly ? {identity_only: true} : {}),
+        ...(conflict ? {confirm_person_change: true} : {}),
+        ...(draft.id || standalone ? {previous_person: draft.previousPerson,
+          previous_allow_presence: draft.previousAllowPresence} : {}),
         ...(draft.revision ? {previous_revision: draft.revision} : {}),
         ...(draft.selectedPersonId ? { selected_person_id: draft.selectedPersonId } : {}),
         ...(draft.accountMode === "create" ? {create_account: {extension: draft.accountExtension.trim()}} : {}),
@@ -2169,6 +2257,8 @@ class ContactsPanel extends HTMLElement {
     draft.revision = saved?.revision;
     if (saved?.numbers) draft.numbers = saved.numbers;
     draft.previousPerson = contact.person;
+    draft.previousAllowPresence = contact.allow_presence;
+    draft.previousLinks = [...draft.links];
     // Pending edits retain their own baseline until each account is saved.
     draft.savedEmail = contact.email;
     if (!await this.saveMailboxes(draft, live)) return;
@@ -2355,7 +2445,7 @@ class ContactsPanel extends HTMLElement {
       this.imp.quick = quick.checked;
       quickHelp.hidden = !visible.checked;
       quickHelp.textContent = t(quick.checked
-        ? "Each new contact gets its own Dashboard tile and a place in the call menu and ESP quick list."
+        ? "Each new contact gets its own Dashboard tile and a place in the call menu and ESP favorites."
         : "Leave this off to find contacts in Phonebook without adding a Dashboard tile for each one.");
     };
     visible.onchange = quick.onchange = update;
@@ -2377,7 +2467,7 @@ class ContactsPanel extends HTMLElement {
     const parts = [h("h2", {textContent:t("Preview")}),
       h("p", { "aria-live": "polite", textContent: this.fmt(summary, counts) })];
     if (this.imp.mode === "merge" && counts.matches) {
-      parts.push(h("p", {class:"muted", textContent:t("Matches use the contact ID or the same name and phone number. Existing contacts keep their visibility, quick dial settings, private numbers and account links.")}));
+      parts.push(h("p", {class:"muted", textContent:t("Matches use the contact ID or the same name and phone number. Existing contacts keep their visibility, favorites, private numbers and account links.")}));
     }
     if (preview.visibility_options && report.importable && (counts.new || this.imp.mode === "replace")) {
       parts.push(this.importVisibility());
@@ -2878,8 +2968,14 @@ const STYLE = `
   .list { list-style:none; margin:8px 0; padding:0 }
   .row { display:flex; gap:12px; align-items:center; padding:10px 0; border-bottom:1px solid var(--divider-color, #888) }
   .avatar { width:40px; height:40px; border-radius:50%; object-fit:cover; flex:none }
-  .photo { width:160px; height:160px; border-radius:8px; object-fit:cover; display:block }
-  .photo-field { display:flex; flex-direction:column; gap:6px; align-items:flex-start }
+  .identity { display:grid; grid-template-columns:clamp(64px,24%,120px) minmax(0,1fr); align-items:start; gap:12px }
+  .photo { width:100%; height:auto; aspect-ratio:1; border-radius:12px; object-fit:cover; margin-top:10px }
+  .initials {
+    display:grid; place-items:center; box-sizing:border-box; font-size:1.6rem; font-weight:500;
+    background:color-mix(in srgb,var(--primary-color,#039be5) 14%,var(--card-background-color,Canvas));
+    border:1px solid color-mix(in srgb,var(--primary-color,#039be5) 32%,transparent);
+  }
+  .photo-field .field :is(input, select) { width:100%; min-width:0; box-sizing:border-box }
   .row .main { flex:1; display:flex; flex-direction:column; gap:4px; min-width:0; overflow-wrap:anywhere }
   .row .actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center }
   .contact-grid {
@@ -2992,6 +3088,9 @@ const STYLE = `
     th:nth-child(2) { width:36% }
   }
   @media (max-width:32rem) {
+    .identity { row-gap:0 }
+    .photo-field { display:contents }
+    .photo-field > :not(:first-child) { grid-column:1/-1 }
     .number-row { flex-wrap:wrap }
     .number-row input[type=text] { flex-basis:100% }
   }

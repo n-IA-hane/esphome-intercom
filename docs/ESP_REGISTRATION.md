@@ -92,7 +92,7 @@ You can answer while the picture loads. Video takes priority.
 If no picture is available, the usual background color stays in place.
 
 For example, to see Raven when she calls the kitchen, open **Raven's SIP
-account** in VoIP Stack and choose Raven under **Assigned person**. On the
+account** in VoIP Stack and choose Raven under **Home Assistant person**. On the
 kitchen phone, enable **Receive caller images**. Assigning Raven to the
 kitchen phone instead would show her picture when the kitchen calls out.
 
@@ -109,7 +109,7 @@ show the minimum features for an LVGL call screen.
 | Solid call colors, with the directory still available | `[voip, display, directory]` |
 
 With `caller_images`, use a shared photo in **Contacts** or choose an
-**Assigned person** with a local picture on the calling SIP account. The receiving phone advertises support for caller images when
+**Home Assistant person** with a local picture on the calling SIP account. The receiving phone advertises support for caller images when
 it registers. VoIP Stack adds a
 [Call-Info icon](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.9)
 to the incoming call for that screen. When the packet would exceed 1,300 bytes,

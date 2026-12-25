@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from ...pbx.contacts.model import AccountLink
 from ...pbx.plan.roster import parse_roster_json
 from ..configuration.account_records import (
-    sip_account_subentries,
+    account_identity, phone_endpoint_id, route_account_identity, sip_account_subentries, validate_account_person,
 )
 from ..configuration.contact_rules import bulk_namespace_conflicts
 from ..configuration.contact_config import contact_subentries, contact_subentry_identity
@@ -42,19 +42,34 @@ def _accounts(entry, *, usage=True) -> dict[str, dict[str, Any]]:
     result = {}
     for row in sip_account_subentries(entry):
         contact = store.contact_for_account(entry.entry_id, row.subentry_id)
+        person, allowed = account_identity(entry, row)
         result[row.subentry_id] = {
             "entry_id": entry.entry_id, "subentry_id": row.subentry_id,
             "name": str(row.data.get("name") or row.title),
             "username": str(row.data.get("username") or ""),
             "extension": str(row.data.get("extension") or ""),
             "enabled": bool(row.data.get("enabled", True)),
+            **({"person": person, "allow_presence": allowed} if person else {}),
             **({"usage": mobile_route_usage(entry, row.subentry_id)} if usage else {}),
             **({"contact_id": contact.id, "contact_name": contact.display_name()} if contact else {}),
         }
     return result
 
 
-async def _start_account(hass, entry, contact, person, extension):
+def _save_identity(hass, entry, row, person, allowed):
+    validate_account_person(hass, person, current=row.data.get("person"))
+    data = dict(row.data)
+    if person:
+        data["person"] = person
+    else:
+        data.pop("person", None)
+    route_account_identity(entry, row, data, allow_presence=allowed)
+    if data != row.data:
+        hass.config_entries.async_update_subentry(entry, row, data=data)
+    return bool(data.get("allow_presence"))
+
+
+async def _start_account(hass, entry, contact, person, extension, allow_presence=None):
     """Stage a contact until HA accepts a new phone through its normal account editor."""
     from dataclasses import replace
 
@@ -71,8 +86,7 @@ async def _start_account(hass, entry, contact, person, extension):
     store.check_manual(contact, person=person)
 
     def person_identity():
-        # Keep the contact's original selection stable even if the account
-        # editor clears or changes its own Assigned person field.
+        # Reject replacement of the initially selected entity while the editor is open.
         if not person:
             return None
         if row := er.async_get(hass).async_get(person):
@@ -82,6 +96,8 @@ async def _start_account(hass, entry, contact, person, extension):
         return None
 
     selected = person_identity()
+    initial_links = {link.subentry_id: account_identity(entry, entry.subentries[link.subentry_id])
+                     for link in contact.account_links if link.subentry_id in entry.subentries}
     if person and selected is None:
         raise ValueError("Select an existing Home Assistant person")
 
@@ -100,11 +116,14 @@ async def _start_account(hass, entry, contact, person, extension):
             ):
                 return False
         current = _accounts(entry, usage=False)
-        return all(link.subentry_id in current for link in contact.account_links)
+        return all(link.subentry_id in current and
+                   account_identity(entry, entry.subentries[link.subentry_id]) == initial_links.get(link.subentry_id)
+                   for link in contact.account_links)
 
-    def attach(subentry_id: str) -> None:
+    def attach(subentry_id: str, selected_person: str) -> None:
         link = AccountLink(entry.entry_id, subentry_id)
-        store.upsert_manual([replace(contact, account_links=(*contact.account_links, link))], person=person)
+        store.upsert_manual([replace(contact, account_links=(*contact.account_links, link))], person=selected_person,
+                            allow_presence=allow_presence if selected_person == person else False)
 
     draft = PendingAccountContact(contact.name, extension, valid, attach, email=contact.email, person=person or "")
     result = await hass.config_entries.subentries.async_init(
@@ -165,6 +184,7 @@ def async_register_contact_websocket(hass: HomeAssistant) -> None:
             bulk_check_namespace=_bulk_check_namespace, prepare_group_release=_prepare_group_release,
             directory_uri=directory_uri, directory_owners=destination_owners,
             check_destination=check_destination, prepare_destination=prepare_destination,
+            account_key=phone_endpoint_id, save_identity=_save_identity, validate_person=validate_account_person,
             accounts=_accounts, assign_quick=assign_quick, save_quick=save_quick, start_account=_start_account, ringtones=ringtone_options,
             mailbox_options=async_mailbox_options, set_voicemail=async_set_voicemail,
             remove_recipient=async_remove_recipient,

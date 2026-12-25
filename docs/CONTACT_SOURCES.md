@@ -20,7 +20,7 @@ to find someone to call. **Favorites** keeps the numbers you use most on hand.
 If Alex also has an extension, [link it to the contact](#link-sip-accounts-to-one-contact).
 Change Alex's mobile number here. Decide when to call it in the SIP account.
 
-Choose **Extensions**, **Automations** or **Groups and queues** to narrow
+Choose **Phonebook**, **Extensions** or **Services** to narrow
 the list. The totals cover every matching page. Open **Filters** to narrow
 the results by type, source or visibility.
 
@@ -51,7 +51,7 @@ are added, shared and limited. For the wire formats, see the
 | SIP account | One identity for the phones and apps using it | The SIP account editor |
 | Ring group, conference, paging group or queue | Its group configuration | The group or queue editor |
 | Assist | The configured Assist destination | VoIP Stack settings |
-| Integration contact | A native contact subentry | The integration page or `add_contact` |
+| Call destination | A native contact subentry | The integration page or `add_contact` |
 | Media player | A native destination for a media player | The integration page |
 | Panel contact | Private store | The Contacts panel, including imported contacts |
 | Synced contact | A cache per source | Your CardDAV server |
@@ -81,7 +81,7 @@ any of them from a desk phone, and keep only the courier on speed dial.
    there are several, then select the star beside the account that needs it
    and save.
 3. On [VoIP Dashboard or the phone card](DIALING_CONTACTS.md), that account
-   now has a shortcut for the courier. Open **Phonebook** for any other customer.
+   now has the courier in **Favorites**. Open **Phonebook** for any other customer.
 
 <img src="images/contact-import-visibility.png" width="390" alt="New contacts are searchable without adding individual shortcuts">
 
@@ -92,7 +92,7 @@ beside Announcements. Under **Who can find this in Phonebook?**, choose
 **Only selected accounts**, then add Alex and Sam.
 
 Select **Include in default favorites** and save. Alex uses the default
-list and gets the shortcut. Sam has a personal list. Open the star beside
+list and gets the favorite. Sam has a personal list. Open the star beside
 Announcements, select Sam and save to add it to Sam's list too.
 
 <img src="images/contacts-visibility.png" width="390" alt="Alex and Sam can find Announcements. Alex has a favorite through the default list. Sam has a personal list.">
@@ -153,23 +153,28 @@ evening. Keep both accounts and put Alex's mobile number in one place. A
 change to that number then follows every rule that uses it.
 
 Open **Contacts** as an administrator. Choose **Add contact**, or select
-**Edit** on a manual contact. Under **Phone extension**, choose how people
+**Edit** on a manual contact. Under **SIP accounts**, choose how people
 will reach this person.
 
 | Choice | What happens |
 | --- | --- |
 | **Address book only** | Save the contact's details. You can add a phone account later. |
-| **Use an existing extension** | Choose Office, then link Home as well if needed. Both accounts keep their existing settings. |
-| **Create a new extension** | Enter an unused number, such as **201**. People will dial **201** to call Alex. |
+| **Use an existing SIP account** | Choose Office, then link Home as well if needed. Both accounts keep their existing settings. |
+| **Create a new SIP account** | Enter an unused number, such as **201**. People will dial **201** to call Alex. |
 
 Select **Review phone login**. The account editor fills in **201** as the
 username and generates a password to use on the phone. You can edit either
-credential. If you chose **Photo from person**, the new account starts with
-that person under **Assigned person**. You can change or clear the choice.
-Linking an existing account keeps its current person. Choose **Save** to
-create the account or **Cancel** to go back.
+credential. **Home Assistant person** belongs to the contact. Choosing a
+different person changes the identity for every linked SIP account. The
+line names, phone logins and forwarding rules stay separate. If the person
+on an account differs from the contact, review the choice before linking.
+Unlinking an account leaves it with its own assignment.
 
-<img src="images/contacts-new-account.png" width="390" alt="The three extension choices for Alex with Create a new extension selected and 201 as the number to dial">
+An account such as Kitchen works without a contact. Changing only its person
+or presence permission leaves it that way. Add a phone number, an email
+address or a custom photo to save contact details alongside the account.
+
+<img src="images/contacts-new-account.png" width="390" alt="The three extension choices for Alex with Create a new SIP account selected and 201 as the number to dial">
 
 You can also start on an existing SIP account. Choose **Contact details**
 beside the account. Expand **SIP accounts** to link an existing contact or
@@ -407,20 +412,14 @@ The panel is in the sidebar for administrators. It has three tabs.
 
 **Contacts**
 
-- Search by name, extension, number or category. Combine type, source and
-  sharing filters. **Internal destinations** includes native contacts such
-  as media players and automations as well as SIP accounts, groups and services.
-  Searching and filtering cover every page.
-- **Add contact** and **Edit** work on panel contacts with photo, name, numbers
-  with a label and a preferred flag, extension, SIP address, categories,
-  visibility and favorites. Open **More contact details** for the photo,
-  organization and categories.
-- Select several manual contacts and use **Delete selected**.
-- Edit synced contacts on the source server. For SIP accounts use
-  [**Contact details**](#link-sip-accounts-to-one-contact). **Set up a phone or
-  service** and **Edit in VoIP Stack** link to the integration page.
-- Badges show the source, whether the contact is shared, disabled contacts, and
-  duplicates. A contact with a photo shows it next to the name.
+- Use **All**, **Phonebook**, **Extensions** or **Services** to narrow the list.
+  Open **Filters** for the type, source and sharing options.
+- Open a contact to see the picture, person and numbers together. Under
+  **SIP accounts**, open the settings for a specific line to change its
+  phones, forwarding or voicemail. **More contact details** holds the
+  organization and labels.
+- Select several contacts for bulk actions. Edit synced contacts on their
+  source server. Service settings open in the integration.
 
 ### Export contacts
 
@@ -557,7 +556,7 @@ document for service calls.
 ## Contact photos
 
 On an incoming call to a supported ESP display, VoIP Stack sends the picture
-of the **person linked to the calling SIP account**. Choose **Assigned person**
+of the **person linked to the calling SIP account**. Choose **Home Assistant person**
 in that account's editor. The picture link travels with the SIP call, even
 without LDAP or the optional `contact_photos` feature. If the person's picture
 is unavailable, the call carries no picture link. A matching name, phone
@@ -566,19 +565,18 @@ number or folder image cannot supply this link.
 For the Contacts panel and the optional LDAP photos, the first available
 picture wins.
 
-1. **Contact photo.** For a manual contact, use **Choose photo** in the panel.
-   Zoom and move the crop, then save. An imported or synced vCard can supply
-   an embedded photo. A synced contact follows its address book.
-2. **Home Assistant person.** Use **Photo from person** for a manual contact
-   or **Assigned person** for a SIP account. Choose the person whose picture
-   you want to show. Home Assistant can supply an uploaded picture or a
-   `/local/` image. Two people with the same name can use different photos.
+1. **Custom** uses your uploaded file. Crop it in the preview and save.
+   Switching back to **Automatic** removes the upload after confirmation.
+   A synced contact uses the picture supplied by its source.
+2. **Automatic** tries the linked Home Assistant person's local picture first.
+   It can use an uploaded picture or a `/local/` image. If no picture is
+   available in either source, the editor shows initials.
 3. **Local photo folder.** In **Contacts > Sources > Settings**, enter a folder
    name such as `photos` to use `voip_stack/photos/` inside the Home Assistant
    configuration directory. Leave the field empty to disable it. Create the
    folder yourself and add JPEG, PNG or WebP files directly inside it.
 
-<img src="images/contact-photo-editor.png" width="390" alt="Raven's manual contact with a cropped portrait and the optional Photo from person field">
+<img src="images/contact-photo-editor.png" width="390" alt="Raven's manual contact with a custom photo and a separate presence permission">
 
 For example, `292.jpg` matches extension `292` and `+3906123456.png` matches
 that number. Keep leading zeros. Numbers take precedence over a name such as

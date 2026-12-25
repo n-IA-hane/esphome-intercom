@@ -119,6 +119,10 @@ class ContactPhotoSources:
         if self._task is None:
             self.refresh(force=True)
 
+    def origin(self, key):
+        photo = self._resolved.get(key)
+        return ("person" if photo.from_person else "folder") if photo else ""
+
     def sip_person_photo(self, endpoint_id: str) -> str:
         """Only the current SIP account's explicit person can supply a call icon."""
         key = ("sip_account", endpoint_id)

@@ -164,7 +164,7 @@ def test_legacy_delivery_is_preserved_until_explicit_toggle(contacts):
     assert page.evaluate("accounts[0].voicemail.recipient") == "imported@example.org"
 
 
-def test_italian_voicemail_checkboxes_follow_email_and_precede_numbers(contacts):
+def test_italian_voicemail_checkboxes_follow_email_numbers_and_sip_accounts(contacts):
     from playwright.sync_api import expect
 
     page = contacts
@@ -185,10 +185,12 @@ def test_italian_voicemail_checkboxes_follow_email_and_precede_numbers(contacts)
     expect(mailbox.get_by_role("checkbox")).to_have_count(3)
     expect(mailbox.get_by_role("radio")).to_have_count(0)
     numbers = dialog.get_by_role("group", name="Numeri", exact=True)
-    assert email.bounding_box()["y"] + email.bounding_box()["height"] <= mailbox.bounding_box()["y"]
+    accounts = dialog.locator("summary").filter(has_text="Account SIP")
+    assert email.bounding_box()["y"] + email.bounding_box()["height"] <= numbers.bounding_box()["y"]
     assert send.bounding_box()["y"] < transcribe.bounding_box()["y"]
     assert send.bounding_box()["x"] == transcribe.bounding_box()["x"]
-    assert mailbox.bounding_box()["y"] + mailbox.bounding_box()["height"] <= numbers.bounding_box()["y"]
+    assert numbers.bounding_box()["y"] + numbers.bounding_box()["height"] <= accounts.bounding_box()["y"]
+    assert accounts.bounding_box()["y"] + accounts.bounding_box()["height"] <= mailbox.bounding_box()["y"]
     assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth")
     assert not calls(page, "save") and not calls(page, "set_voicemail")
     dialog.get_by_role("button", name="Salva", exact=True).click()

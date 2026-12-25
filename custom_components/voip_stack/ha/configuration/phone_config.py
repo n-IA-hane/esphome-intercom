@@ -52,7 +52,7 @@ from ...pbx.account.membership import normalize_phone_queues
 from .account_records import (
     CONF_PHONE_ENDPOINT_ID, PHONE_SUBENTRY_TYPE, PhoneIdentityConflict, PhoneRouteConflict,
     phone_endpoint_id, phone_subentries, phone_subentry_data, phone_subentry_storage_data, phone_subentry_by_endpoint_id,
-    validate_account_person,
+    validate_account_person, account_identity, route_account_identity,
 )
 CONF_PHONE_KIND = "kind"
 CONF_PHONE_NAME = "name"
@@ -719,7 +719,7 @@ def sip_account_dicts_from_subentries(entry: ConfigEntry) -> list[dict[str, Any]
             {
                 "username": data.get(CONF_PHONE_USERNAME, ""),
                 "display_name": data.get(CONF_PHONE_NAME, subentry.title),
-                **({"person": data["person"]} if data.get("person") else {}),
+                **({"person": person} if (person := account_identity(entry, subentry)[0]) else {}),
                 "password": data.get(CONF_PHONE_PASSWORD, ""),
                 "enabled": bool(data.get(CONF_PHONE_ENABLED, True)),
                 "allow_external_calls": not external_call_denied(entry.data, phone_endpoint_id(subentry)),
@@ -874,6 +874,7 @@ def replace_sip_account_subentries(
     current_accounts = {str(raw['username']).casefold(): sip_account_phone_data(raw)
                         for raw in sip_account_dicts_from_subentries(entry)}
     wanted: dict[str, dict[str, Any]] = {}
+    person_updates = set()
     for raw in raw_accounts:
         data = sip_account_phone_data(raw)
         username = str(data[CONF_PHONE_USERNAME]).casefold()
@@ -912,7 +913,14 @@ def replace_sip_account_subentries(
             ):
                 if key in previous.data:
                     data[key] = previous.data[key]
-        _apply_account_person(hass, data, raw, current=previous.data.get("person") if previous else None)
+        current_person = account_identity(entry, previous)[0] if previous else None
+        _apply_account_person(hass, data, raw, current=current_person)
+        if previous and "person" in raw:
+            if current_person != (data.get("person") or ""):
+                person_updates.add(username)
+            elif "person" not in previous.data:
+                # The service list contains inherited identities. Never persist an echoed value.
+                data.pop("person", None)
         wanted[username] = data
 
     validate_sip_account_namespace(entry, wanted.values())
@@ -937,6 +945,8 @@ def replace_sip_account_subentries(
                   if not owned_membership or key not in {CONF_PHONE_RING_GROUP, CONF_PHONE_QUEUES}}
         title = (str(data[CONF_PHONE_NAME]) if subentry.title in {"", subentry.data.get(CONF_PHONE_NAME)}
                  else subentry.title)
+        if username in person_updates:
+            route_account_identity(entry, subentry, stored)
         hass.config_entries.async_update_subentry(entry=entry, subentry=subentry,
             data=phone_subentry_storage_data(subentry, stored), title=title)
     for username, subentry in existing.items():
@@ -968,7 +978,7 @@ def update_phone_subentry(
     if CONF_PHONE_USERNAME in updates and updates[CONF_PHONE_USERNAME] != subentry.data.get(CONF_PHONE_USERNAME):
         raise ValueError("Change the SIP account identity through the native account configuration")
     data.update(updates)
-    _apply_account_person(hass, data, updates, current=subentry.data.get("person"))
+    _apply_account_person(hass, data, updates, current=account_identity(entry, subentry)[0])
     if CONF_PHONE_QUEUES in updates:
         data[CONF_PHONE_QUEUES] = list(normalize_phone_queues(updates[CONF_PHONE_QUEUES]))
     if CONF_PHONE_POLICY in updates:
@@ -987,6 +997,9 @@ def update_phone_subentry(
             apply_membership_updates(hass, entry, {endpoint_id: memberships})
         data.pop(CONF_PHONE_QUEUES, None)
         data.pop(CONF_PHONE_RING_GROUP, None)
+    person_changed = "person" in updates and account_identity(entry, subentry)[0] != (data.get("person") or "")
+    if "person" in updates:
+        route_account_identity(entry, subentry, data)
     stored = phone_subentry_storage_data(subentry, data)
     runtime = getattr(entry, "runtime_data", None)
     endpoint = runtime.endpoints.get(endpoint_id) if runtime is not None else None
@@ -1007,7 +1020,7 @@ def update_phone_subentry(
         runtime.endpoints.update(endpoint_id, send_video=stored[CONF_PHONE_SEND_VIDEO])
     else:
         sync_registry_from_entry(hass, entry)
-    return changed
+    return changed or person_changed
 
 
 def update_phone_policy(

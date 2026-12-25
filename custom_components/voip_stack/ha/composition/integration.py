@@ -239,6 +239,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     entry.runtime_data.contacts = contact_store
     from ..configuration.destination_visibility import prune_directory_accounts
     prune_directory_accounts(entry)
+    await contact_store.async_adopt_people(entry)
     # A reload must not lose a pending debounced write.
     entry.async_on_unload(contact_store.async_flush)
     from ..contacts.photo_http import ContactPhotoView
@@ -273,10 +274,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     await sync_manager.async_start()
     from ..contacts.runtime import async_attach_contacts
     from ..contacts.photo_sources import ContactPhotoSources
-    from ..configuration.account_records import sip_account_subentries
+    from ..configuration.account_records import account_identity, sip_account_subentries
 
     def photo_accounts():
-        return ((phone_endpoint_id(row), row.data) for row in sip_account_subentries(entry))
+        for row in sip_account_subentries(entry):
+            yield phone_endpoint_id(row), {
+                "person": account_identity(entry, row)[0], "enabled": row.data.get("enabled", True),
+                "name": row.data.get("name"), "extension": row.data.get("extension"),
+                "username": row.data.get("username"),
+            }
 
     ContactPhotoSources(hass, entry, entry.runtime_data, photo_accounts).attach()
     async_attach_contacts(hass, entry, entry.runtime_data)

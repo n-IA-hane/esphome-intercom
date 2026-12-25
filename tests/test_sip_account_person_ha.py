@@ -286,7 +286,7 @@ async def test_native_action_and_form_labels_match_in_every_supported_language(p
         for service in ("create_account", "set_account_settings"):
             assert services[f"component.voip_stack.services.{service}.fields.person.name"] == label
         if language == "it":
-            assert label == "Persona assegnata"
+            assert label == "Persona Home Assistant"
 
 
 async def test_person_assignment_follows_registry_rename_and_clears_on_permanent_removal(people):
@@ -314,3 +314,37 @@ async def test_person_assignment_follows_registry_rename_and_clears_on_permanent
         assert row.data == saved
     finally:
         await book.async_close()
+
+
+async def test_shared_identity_through_native_form_and_services(people):
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+    from custom_components.voip_stack.pbx.contacts.model import AccountLink, Contact, MANUAL_SOURCE
+
+    lab = people
+    await create(lab, person="person.raven")
+    await action(lab, "create_account", username="hall", display_name="Hall")
+    desk, hall = sip_account_subentries(lab.entry)
+    store = lab.runtime.contacts = ContactStore(lab.hass, lab.entry.entry_id)
+    await store.async_load()
+    contact = Contact(id="member", source_id=MANUAL_SOURCE, name="Member", account_links=tuple(
+        AccountLink(lab.entry.entry_id, row.subentry_id) for row in (desk,hall)))
+    store.upsert_manual([contact])
+    assert store.person_for("member") == "person.raven"
+    assert all("person" not in row.data for row in (desk,hall))
+    form = await editor(lab, desk)
+    assert "Hall" in form["description_placeholders"]["shared_identity"]
+    marker = next(key for key in form["data_schema"].schema if key.schema == "person")
+    assert marker.description["suggested_value"] == "person.raven"
+    fields = form["data_schema"]({"person": "person.ember"})
+    result = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], fields)
+    assert result["reason"] == "reconfigure_successful"
+    assert store.person_for("member") == "person.ember"
+    assert all("person" not in row.data for row in (desk,hall))
+    assert {a["person"] for a in (await action(lab,"list_accounts"))["accounts"]} == {"person.ember"}
+    await action(lab, "set_account_settings", device_id=account_device(lab), person="")
+    assert store.person_for("member") == ""
+    await create(lab, replace=True, person="person.ember")
+    assert store.person_for("member") == "person.ember"
+    await create(lab, replace=True, person="")
+    assert store.person_for("member") == ""
+    await store.async_flush()

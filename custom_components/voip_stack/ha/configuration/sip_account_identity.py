@@ -441,16 +441,16 @@ def account_identity_migration_plan(hass, entry, *, account_updates=None, stored
                                         tuple(invalid_managed.items()), tuple(inputs.pending_esphome), activate_registrar)
 
 
-async def async_migrate_account_identities(hass, entry, *, account_updates=None, physical_bindings=()):
+async def async_migrate_account_identities(hass, entry, *, account_updates=None, physical_bindings=(), check_identity=None):
     """Stage identity changes before invoking storage adapters or native writes."""
     from ...core.task_cleanup import run_cleanup
 
     return await run_cleanup(lambda: _async_migrate_account_identities(hass, entry,
-        account_updates=account_updates, physical_bindings=physical_bindings),
+        account_updates=account_updates, physical_bindings=physical_bindings, check_identity=check_identity),
         name="voip-account-identity-migration")
 
 
-async def _async_migrate_account_identities(hass, entry, *, account_updates=None, physical_bindings=()):
+async def _async_migrate_account_identities(hass, entry, *, account_updates=None, physical_bindings=(), check_identity=None):
     """Finish the owned batch or all of its rollback before a caller can leave."""
     from homeassistant.helpers.storage import Store
     from ..runtime.archive_quarantine import quarantined_archive_records
@@ -494,6 +494,8 @@ async def _async_migrate_account_identities(hass, entry, *, account_updates=None
         for resource in resources:
             if isinstance(resource, _PreparedQueueRebind):
                 resource.apply_runtime()
+        if check_identity is not None:
+            check_identity()
         plan.commit()
     except BaseException as error:
         failures = []

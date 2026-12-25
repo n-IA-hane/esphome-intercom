@@ -66,12 +66,12 @@ def test_internal_destination_visibility_follows_the_server_in_all_languages():
             assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
             page.keyboard.press("Escape")
         assert not calls(page, "set_destination_visibility")
-        expect(row).to_contain_text("Numero del centralino")
+        expect(row).to_contain_text("Destinazione di chiamata")
         expect(row).to_contain_text("7998")
         expect(row.get_by_text("Visibile in rubrica", exact=True)).to_have_count(0)
         other = page.locator('li[data-id="desk"]')
         expect(other.locator(".visibility-button")).to_have_count(0)
-        expect(other).to_contain_text("Visibile in rubrica")
+        expect(other.locator(".contact-visibility")).to_contain_text("Tutti")
         expect(page.locator(".guide")).to_contain_text("digitando il numero o il nome")
         expect(button).to_contain_text("Tutti")
         previous = "quick"
@@ -88,7 +88,7 @@ def test_internal_destination_visibility_follows_the_server_in_all_languages():
                 quick.set_checked(value == "quick")
             dialog.get_by_role("button", name="Salva").click()
             page.wait_for_function("v => panel.items[0].directory_visibility === v", arg=value)
-            expect(button).to_contain_text({"quick":"Contatto rapido","book":"Solo in rubrica",
+            expect(button).to_contain_text({"quick":"Nei preferiti predefiniti","book":"Solo in rubrica",
                                             "hidden":"Solo composizione diretta"}[value])
             assert calls(page, "set_destination_visibility")[-1] == {
                 "type": "voip_stack/contacts/set_destination_visibility", "subentry_id": "office-id",
@@ -331,7 +331,7 @@ def test_guided_migration_opens_an_editable_suggestion_without_linking_automatic
         pick_json(page, content=json.dumps(anna()).encode())
         page.get_by_role("button", name="Import", exact=True).click()
         page.get_by_role("button", name="Review account").click()
-        expect(dialog.get_by_role("radio", name="Create a new extension", exact=True)).to_be_checked()
+        expect(dialog.get_by_role("radio", name="Create a new SIP account", exact=True)).to_be_checked()
         extension = dialog.get_by_label("Extension number", exact=True)
         expect(extension).to_have_value("418")
         expect(dialog.get_by_text("Dial 418 to call this person.")).to_be_visible()

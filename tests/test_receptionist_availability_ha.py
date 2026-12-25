@@ -56,6 +56,8 @@ async def test_presence_returns_one_coarse_value_for_the_assigned_person(phone_l
             "latitude": 51.2, "longitude": 3.4, "user_id": "private-user", "friendly_name": "Private Name"})
     row, _ = add_account(lab, "office", extension="403", person="person.assigned")
     endpoint = lab.runtime.endpoints.require("office")
+    assert commands.receptionist_presence(lab.hass, endpoint) == {"presence": "unknown"}
+    lab.hass.config_entries.async_update_subentry(lab.entry, row, data={**row.data, "allow_presence": True})
     assert commands.receptionist_presence(lab.hass, endpoint) == {"presence": presence}
     assert commands.receptionist_availability(lab.hass, endpoint) == {"phone_status": "offline"}
     lab.hass.config_entries.async_update_subentry(lab.entry, row, data={**row.data, "person": ""})
@@ -68,6 +70,8 @@ async def test_no_lookup_by_name_number_or_stale_endpoint(phone_lab):
     lab.hass.states.async_set("sensor.private", "home")
     row, _ = add_account(lab, "office", extension="403", person="person.office")
     endpoint = lab.runtime.endpoints.require("office")
+    assert commands.receptionist_presence(lab.hass, endpoint) == {"presence": "unknown"}
+    lab.hass.config_entries.async_update_subentry(lab.entry, row, data={**row.data, "allow_presence": True})
     assert commands.receptionist_presence(lab.hass, endpoint) == {"presence": "present"}
     for invalid in ("office", "403", "person.office", None, replace(endpoint)):
         assert commands.receptionist_presence(lab.hass, invalid) == {"presence": "unknown"}

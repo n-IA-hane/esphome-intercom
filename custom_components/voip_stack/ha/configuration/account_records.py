@@ -85,6 +85,35 @@ def validate_account_person(hass, value, *, current=None) -> str:
     return value
 
 
+def linked_contact(entry, row):
+    store = getattr(getattr(entry, "runtime_data", None), "contacts", None)
+    if store is not None and getattr(row, "subentry_id", None):
+        return store.contact_for_account(entry.entry_id, row.subentry_id)
+    return None
+
+
+def account_identity(entry, row) -> tuple[str, bool]:
+    """Resolve the person and consent from their one current owner."""
+    if contact := linked_contact(entry, row):
+        store = entry.runtime_data.contacts
+        return store.person_for(contact.id), store.presence_allowed(contact.id)
+    return row.data.get("person") or "", bool(row.data.get("allow_presence"))
+
+
+def route_account_identity(entry, row, data, *, allow_presence=None):
+    """Move a validated account edit to its contact before storing the account."""
+    person = data.get("person") or ""
+    if contact := linked_contact(entry, row):
+        entry.runtime_data.contacts.upsert_manual([contact], person=person, allow_presence=allow_presence)
+        data.pop("person", None)
+        data.pop("allow_presence", None)
+    elif person and (allow_presence if allow_presence is not None else
+                     person == row.data.get("person") and row.data.get("allow_presence")):
+        data["allow_presence"] = True
+    else:
+        data.pop("allow_presence", None)
+
+
 def update_person_references(hass, entry: ConfigEntry, previous: str, replacement: str | None) -> None:
     """Keep SIP assignments on entity rename and drop them on permanent removal."""
     for row in sip_account_subentries(entry):
@@ -95,6 +124,7 @@ def update_person_references(hass, entry: ConfigEntry, previous: str, replacemen
             data["person"] = replacement
         else:
             data.pop("person")
+            data.pop("allow_presence", None)
         hass.config_entries.async_update_subentry(entry, row, data=data)
 
 

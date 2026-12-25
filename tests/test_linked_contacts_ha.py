@@ -339,7 +339,7 @@ async def test_filtered_account_skips_its_own_contact_but_finds_an_unrelated_nam
 
 
 @pytest.mark.parametrize("selection", ["person.alex", "person.jamie", None])
-async def test_contact_person_is_an_editable_suggestion_only_for_the_new_account(ws, selection):
+async def test_new_account_commits_one_shared_person(ws, selection):
     from homeassistant.helpers import entity_registry as er
     from .support.ha_frontend import prepare_frontend_dependency
 
@@ -351,8 +351,9 @@ async def test_contact_person_is_an_editable_suggestion_only_for_the_new_account
     existing = account(ws, "desk", "401")
     row = ws.entry.subentries[existing["subentry_id"]]
     ws.hass.config_entries.async_update_subentry(ws.entry, row, data={**row.data, "person": "person.jamie"})
-    before = dict(row.data)
-    opened = ok(await ws.call("save", contact={"name": "Alex", "person": alex.entity_id,
+    failed(await ws.call("save", contact={"name": "Alex", "person": alex.entity_id,
+        "account_links": [existing]}), "contact_changed")
+    opened = ok(await ws.call("save", confirm_person_change=True, contact={"name": "Alex", "person": alex.entity_id,
         "account_links": [existing]}, selected_person_id=alex.unique_id, create_account={"extension": "485"}))
     manager = ws.hass.config_entries.subentries
     form = await manager.async_configure(opened["flow_id"])
@@ -364,9 +365,8 @@ async def test_contact_person_is_an_editable_suggestion_only_for_the_new_account
     result = await manager.async_configure(opened["flow_id"], fields)
     assert result["type"] == "create_entry"
     created = next(record for record in ws.entry.subentries.values() if record.unique_id == "phone:485")
-    assert created.data.get("person") == selection
-    assert row.data == before
-    assert ws.store.person_for(opened["contact_id"]) == "person.alex"
+    assert "person" not in created.data and "person" not in row.data
+    assert ws.store.person_for(opened["contact_id"]) == (selection or "")
     assert ws.store.contact_for_account(ws.entry.entry_id, created.subentry_id).id == opened["contact_id"]
 
 
@@ -398,3 +398,96 @@ async def test_contact_person_cannot_be_replaced_during_account_creation(ws, reg
     assert result["type"] == "abort" and result["reason"] == "account_changed"
     assert set(ws.entry.subentries) == before
     assert not ws.store.contacts("manual")
+
+async def test_standalone_identity_shared_link_unlink_and_rename(ws):
+    from custom_components.voip_stack.ha.configuration.account_records import account_identity
+    from custom_components.voip_stack.ha.configuration.phone_config import (
+        update_phone_subentry, sip_account_dicts_from_subentries,
+    )
+    ws.hass.states.async_set("person.dan", "home")
+    ws.hass.states.async_set("person.jo", "not_home")
+    home = account(ws, "home", "", "Home")
+    second = account(ws, "other", "422", "Work")
+    row, work = (ws.entry.subentries[key["subentry_id"]] for key in (home, second))
+    ws.hass.config_entries.async_update_subentry(ws.entry, row, data={**row.data, "person": "person.dan"})
+    opened = ok(await ws.call("accounts", subentry_id=row.subentry_id))
+    assert opened["contact"] is None
+    target = next(x for x in opened["accounts"] if x["subentry_id"] == row.subentry_id)
+    assert target["person"] == "person.dan" and not target["allow_presence"]
+    details = {"name": "Home", "person": "person.dan", "allow_presence": True, "account_links": [home]}
+    options = dict(identity_account_id=row.subentry_id, identity_only=True,
+                   previous_person="person.dan", previous_allow_presence=False)
+    assert not ok(await ws.call("save", contact=details, **options))["contact"]["id"]
+    assert ws.store.contact_for_account(**home) is None
+    failed(await ws.call("save", contact=details, **options), "contact_changed")
+    assert account_identity(ws.entry, row) == ("person.dan", True)
+    shared = ok(await ws.call("save", contact={**details, "account_links": [home,second]},
+                      identity_account_id=row.subentry_id, previous_person="person.dan"))["contact"]
+    assert account_identity(ws.entry, work) == ("person.dan", True)
+    assert "person" not in row.data
+    update_phone_subentry(ws.hass, ws.entry, "other", {"person": "person.jo"})
+    assert account_identity(ws.entry, row) == ("person.jo", False)
+    assert "person" not in work.data
+    assert all(x["person"] == "person.jo" for x in sip_account_dicts_from_subentries(ws.entry)
+               if x["username"] in ("home", "other"))
+    update_phone_subentry(ws.hass, ws.entry, "home", {"person": ""})
+    assert account_identity(ws.entry, work) == ("", False)
+    saved = ok(await ws.call("save", contact={"id":shared["id"], "name":"Dan", "person":"person.dan",
+        "allow_presence":True, "account_links":[home,second]}))["contact"]
+    ok(await ws.call("save", contact={"id":saved["id"], "name":"Dan","account_links":[home]}))
+    assert work.data["person"] == "person.dan" and work.data["allow_presence"]
+    ok(await ws.call("delete", ids=[shared["id"]]))
+    assert row.data["person"] == "person.dan" and row.data["allow_presence"]
+
+
+@pytest.mark.parametrize("old", ["", "person.jo", "person.dan"])
+async def test_migrate_person_to_linked_contact_once_and_keep_consent_off(ws, old):
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+
+    link = account(ws, "home", "410", "Home")
+    contact = ok(await ws.call("save", contact={"name":"Home", "account_links":[link], "person":old}))["contact"]
+    row = ws.entry.subentries[link["subentry_id"]]
+    ws.hass.config_entries.async_update_subentry(ws.entry, row, data={**row.data, "person":"person.dan"})
+    await ws.store.async_adopt_people(ws.entry)
+    assert "person" not in row.data
+    restored = ContactStore(ws.hass, ws.entry.entry_id)
+    await restored.async_load()
+    await restored.async_adopt_people(ws.entry)
+    assert restored.person_for(contact["id"]) == "person.dan"
+    assert not restored.presence_allowed(contact["id"])
+
+
+async def test_migration_write_failure_keeps_sip_person(ws, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    link = account(ws, "home", "410", "Home")
+    ok(await ws.call("save", contact={"name":"Home", "account_links":[link]}))
+    await ws.store.async_flush()
+    row = ws.entry.subentries[link["subentry_id"]]
+    ws.hass.config_entries.async_update_subentry(ws.entry, row, data={**row.data, "person":"person.dan"})
+    monkeypatch.setattr(type(ws.store._store), "async_save", AsyncMock())
+    with pytest.raises(ValueError, match="could not be saved"):
+        await ws.store.async_adopt_people(ws.entry)
+    assert row.data["person"] == "person.dan"
+
+
+async def test_new_link_does_not_restore_revoked_presence_from_open_editor(ws):
+    link = account(ws, "home", "410", "Home")
+    row = ws.entry.subentries[link["subentry_id"]]
+    ws.hass.states.async_set("person.dan", "home")
+    ws.hass.config_entries.async_update_subentry(ws.entry, row, data={**row.data, "person": "person.dan"})
+    details = {"name":"Home","account_links":[link],"person":"person.dan","allow_presence":True}
+    failed(await ws.call("save", contact=details, confirm_person_change=True,
+        previous_identities={row.subentry_id:["person.dan",True]}), "contact_changed")
+    assert ws.store.contact_for_account(**link) is None
+    assert "allow_presence" not in row.data
+    saved = ok(await ws.call("save", contact=details,
+        previous_identities={row.subentry_id:["person.dan",False]}))["contact"]
+    assert ws.store.presence_allowed(saved["id"])
+    await ws.store.async_flush()
+    await ws.store.async_load()
+    assert ws.store.presence_allowed(saved["id"])
+    ws.store.update_person_references("person.dan", "person.renamed")
+    assert ws.store.presence_allowed(saved["id"])
+    ws.store.update_person_references("person.renamed", None)
+    assert not ws.store.presence_allowed(saved["id"])

@@ -96,10 +96,16 @@ const messages = [
   "Send recordings by email",
   "Enter a valid email address.",
   "Transcribe new messages",
-  "Phone extension",
+  "Home Assistant person", "Automatic (from {name})", "Automatic (from the photo folder)",
+  "Automatic (no photo)", "Custom", "Change file", "Remove the uploaded photo when you save?",
+  "Allow the receptionist to check presence",
+  "The receptionist can use presence to handle calls. Your location stays private and registered phones still ring.",
+  "Use {name} for all linked SIP accounts? This replaces their previous person assignments.",
+  "Services", "Labels (comma separated)", "In default favorites", "Call destinations",
+  "SIP accounts",
   "Address book only",
-  "Use an existing extension",
-  "Create a new extension",
+  "Use an existing SIP account",
+  "Create a new SIP account",
   "Extension number",
   "Enter the number people will dial to call this person, for example 418.",
   "Dial {number} to call this person.",
@@ -126,8 +132,8 @@ const messages = [
   "Set up speech recognition and a language in VoIP Stack before enabling transcription.",
   "Check voicemail settings in VoIP Stack and try again.",
   "1 contact", "Exported 1 contact.", "Import without 1 conflicting contact", "Skipped 1 conflicting contact",
-  "Search by name, extension, number, email or category", "All types", "Address book contact",
-  "Integration contact", "Paging group", "Call queue", "Assist", "Service", "Group",
+  "Search by name, extension, number, email or label", "All types", "Address book contact",
+  "Call destination", "Paging group", "Call queue", "Assist", "Service", "Group",
   "Internal destinations", "Read-only", "Synced",
   "ESP phone directory · {internal} internal destinations · {shown} of {total} shared address book contacts fit",
   "ESP phone directory · {internal} internal destinations · {budget} slots available for address book contacts",
@@ -157,7 +163,7 @@ for (const [language, expected] of Object.entries(locales)) {
   for (const source of messages) {
     const translated = translate(source);
     // These labels have identical spelling in French and English.
-    if (language === "fr-FR" && ["1 contact", "Assist", "Service"].includes(source)) {
+    if (language === "fr-FR" && ["1 contact", "Assist", "Service", "Services"].includes(source)) {
       assert.equal(translated, source);
     } else {
       assert.notEqual(translated, source, language + " " + source);

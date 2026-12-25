@@ -966,24 +966,6 @@
     },
     "files": [
       {
-        "path": "docs/images/contacts-overview.png",
-        "dimensions": [
-          2080,
-          2490
-        ],
-        "bytes": 340495,
-        "sha256": "46e1ce1b2aca86c3af82d01e3b4699d5ca17df9fa283a09db7d082e9ffc0c15f"
-      },
-      {
-        "path": "docs/images/contacts-search.png",
-        "dimensions": [
-          840,
-          1446
-        ],
-        "bytes": 104865,
-        "sha256": "bd99faa06ae1317043d0581f9c19f0349905704288eec3fd276084dec49a25a4"
-      },
-      {
         "path": "docs/images/contacts-visibility.png",
         "dimensions": [
           792,
@@ -1010,6 +992,26 @@
         "bytes": 64510,
         "sha256": "152f9c1bbf6885a9b2c2a79d5cbb28ae31a947aacd26541925f09167bafcc045"
       }
+    ],
+    "historical_superseded_files": [
+      {
+        "path": "docs/images/contacts-overview.png",
+        "dimensions": [
+          2080,
+          2490
+        ],
+        "bytes": 340495,
+        "sha256": "46e1ce1b2aca86c3af82d01e3b4699d5ca17df9fa283a09db7d082e9ffc0c15f"
+      },
+      {
+        "path": "docs/images/contacts-search.png",
+        "dimensions": [
+          840,
+          1446
+        ],
+        "bytes": 104865,
+        "sha256": "bd99faa06ae1317043d0581f9c19f0349905704288eec3fd276084dec49a25a4"
+      }
     ]
   },
   "contacts_voicemail_email": {
@@ -1022,7 +1024,8 @@
       "voip-stack-contacts.js": "8d604dc08d12e036a29d0d0baf5adc0853f7553427a666a98068cb88031d6726",
       "voip-stack-i18n.js": "2214fd7d7791366428089247c6f79bfb235472fe82868d56526359e2360f3dec"
     },
-    "files": [
+    "files": [],
+    "historical_superseded_files": [
       {
         "path": "docs/images/contacts-voicemail-email.png",
         "dimensions": [
@@ -1044,7 +1047,8 @@
       "voip-stack-contacts.js": "8c7f3b7e3812fa2290ac10fc8307f0d841b35bd358ba04b217c0e6aa41b6742f",
       "voip-stack-i18n.js": "74cf2b0c7a91ff2e4d877a4aefa9fc3430420e5d72569d5589d993cbc4646cd4"
     },
-    "files": [
+    "files": [],
+    "historical_superseded_files": [
       {
         "path": "docs/images/contacts-new-account.png",
         "dimensions": [
@@ -1062,6 +1066,73 @@
         ],
         "bytes": 199485,
         "sha256": "0bfda5f5a6c5b7eb88d9b430668ae274bb69c2de5d68c10e388f9f219bf02ea2"
+      }
+    ]
+  },
+  "contact_identities": {
+    "captured_on": "2026-12-25",
+    "theme": "Frosted Glass Dark",
+    "source": "Chromium with the Contacts panel and simulated Home Assistant API responses.",
+    "presentation": "Fictional contacts, linked lines and voicemail settings. No changes were made to a live installation.",
+    "processing": "Original browser screenshots at 2x pixel density.",
+    "source_sha256": {
+      "voip-stack-contacts.js": "cd2e1372861f19973acd3fd5cb70dd1bf3af4226642a0c3c83add8c7909009b6",
+      "voip-stack-i18n.js": "7d7a9af6059175110da55a50360917316635b2f0238afd80763a8af7c120516d"
+    },
+    "files": [
+      {
+        "path": "docs/images/contact-photo-editor.png",
+        "dimensions": [
+          1048,
+          3052
+        ],
+        "bytes": 335572,
+        "sha256": "c1b0db99ca0af8495afdbd0072a118c441e3bf225177bfce767f03e103538dc1"
+      },
+      {
+        "path": "docs/images/contacts-linked-accounts.png",
+        "dimensions": [
+          1048,
+          2676
+        ],
+        "bytes": 251881,
+        "sha256": "3cfc63d66dcf76626b3d498f018a65cfd07591bdaa4a296bcd28dcf88ae64745"
+      },
+      {
+        "path": "docs/images/contacts-new-account.png",
+        "dimensions": [
+          1048,
+          2224
+        ],
+        "bytes": 190303,
+        "sha256": "a36730a605d414dea774f404a513a8cb8c5126f2099ab56b79f6413cccf629d4"
+      },
+      {
+        "path": "docs/images/contacts-overview.png",
+        "dimensions": [
+          2240,
+          2472
+        ],
+        "bytes": 2038716,
+        "sha256": "8ad9029cf2a2c48d1566f3e50e9a5f428a23c431d81d202c3960c3ea26c5e7d4"
+      },
+      {
+        "path": "docs/images/contacts-search.png",
+        "dimensions": [
+          856,
+          1412
+        ],
+        "bytes": 561109,
+        "sha256": "75ad77b9854aae4637aa36f6700054521ac284b8fa304c7878d494a4f723a7e1"
+      },
+      {
+        "path": "docs/images/contacts-voicemail-email.png",
+        "dimensions": [
+          1048,
+          1640
+        ],
+        "bytes": 119000,
+        "sha256": "2256146afd8c90bdfc1f06cfde0cef95569a6b3024e776ed700aa84a02bea357"
       }
     ]
   }

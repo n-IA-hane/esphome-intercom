@@ -17,7 +17,7 @@ from homeassistant.config_entries import ConfigSubentry, ConfigSubentryFlow, SOU
 from homeassistant.data_entry_flow import Optional as visible_optional, section
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.helpers.selector import (
-    AreaSelector, BooleanSelector, EntitySelector, ObjectSelector,
+    AreaSelector, BooleanSelector, ObjectSelector,
     SelectSelector, TextSelector, TextSelectorConfig, TextSelectorType,
 )
 
@@ -45,7 +45,7 @@ from .physical_phone_validation import (
 
 CREATE_ACCOUNT = "__create_account__"
 _IDENTITY_FIELDS = frozenset({
-    "name", "mac", "profile_id", "host", "area_id", "person",
+    "name", "mac", "profile_id", "host", "area_id",
     "follow_ha_language", "enabled",
 })
 _PROFILE_FIELDS = {"mac", "profile_id", "catalog_origin", "catalog_revision", "catalog_commit"}
@@ -304,7 +304,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 if not isinstance(advanced, dict):
                     return self.async_show_form(step_id="user", errors={"base": "invalid_phone_host"}, last_step=False)
                 self._draft["host"] = advanced.get("host", self._draft.get("host", ""))
-                self._draft.update({key: advanced[key] for key in ("area_id", "person", "follow_ha_language", "enabled") if key in advanced})
+                self._draft.update({key: advanced[key] for key in ("area_id", "follow_ha_language", "enabled") if key in advanced})
                 if "admin_username" in advanced:
                     self._draft["admin_username"] = advanced["admin_username"]
                 if advanced.get("admin_password"):
@@ -395,7 +395,6 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 visible_optional("admin_password", visible={"field": "admin_username", "operator": "not_eq", "value": ""}):
                     TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
                 vol.Optional("area_id", **({"default": values["area_id"]} if values.get("area_id") else {})): AreaSelector(),
-                vol.Optional("person", **({"default": values["person"]} if values.get("person") else {})): EntitySelector({"domain": "person"}),
                 vol.Required("follow_ha_language", default=values.get("follow_ha_language", True)): BooleanSelector(),
                 vol.Required("enabled", default=values.get("enabled", True)): BooleanSelector(),
             }), {"collapsed": True}),

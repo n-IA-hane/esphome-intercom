@@ -23,7 +23,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 from .config_validation import entry_route_mappings as _entry_route_mappings
-from .account_records import validate_account_person
+from .account_records import account_identity, linked_contact, route_account_identity, validate_account_person
 from .mailbox_config import CONF_VOICEMAIL_TRANSCRIPTION_ENABLED, INITIAL_MAILBOX_MAX_SECONDS, account_mailbox_settings
 from .codec_settings import without_codec_preferences
 from .managed_phones import CONF_ESPHOME_ENROLLMENTS, EXTRA_LINE, MANAGED_ACCOUNT_ID, bound_handset
@@ -90,7 +90,7 @@ class PendingAccountContact:
     name: str
     extension: str
     valid: Callable[[str, str], bool]
-    attach: Callable[[str], None]
+    attach: Callable[[str, str], None]
     email: str = ""
     person: str = ""
 
@@ -119,6 +119,9 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     _initial_desk_bindings = None
     _initial_esp_binding: str | None = None
     _initial_person: str | None = None
+    _initial_owner: str = ""
+    _new_person: str = ""
+    _sharing_note: str = ""
     _person_entries: dict[str, str] | None = None
     _companion_options = None
     _allow_external_calls: bool | None = None
@@ -140,7 +143,12 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             return {}
         from .group_records import project_phone_memberships
         row = self._get_reconfigure_subentry()
-        return project_phone_memberships(self._get_entry(), phone_endpoint_id(row), phone_subentry_data(row))
+        data = phone_subentry_data(row)
+        if person := account_identity(self._get_entry(), row)[0]:
+            data["person"] = person
+        else:
+            data.pop("person", None)
+        return project_phone_memberships(self._get_entry(), phone_endpoint_id(row), data)
 
     def _validate_person(self, value, *, current=None) -> str:
         person = validate_account_person(self.hass, value, current=current)
@@ -248,11 +256,16 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                        str(current.get(CONF_PHONE_USERNAME) or ""))
         from ...pbx.plan.trunk_policy import external_call_denied
 
+        if self._reconfigure:
+            contact = linked_contact(entry, self._get_reconfigure_subentry())
+            self._initial_owner = contact.id if contact else ""
+            others = [entry.subentries[link.subentry_id].title for link in contact.account_links
+                      if link.subentry_id != account_ref and link.subentry_id in entry.subentries] if contact else []
+            self._sharing_note = (translated.get(f"component.{DOMAIN}.selector.phone_route.options.shared_identity",
+                                                "Identity shared with") + " " + ", ".join(others)) if others else ""
         self._initial_person = current.get("person")
         suggested_person = self._initial_person
         if self._pending_contact and not self._reconfigure and draft is None:
-            # HA omits a cleared suggestion. The contact remains independent
-            # and the new account stores only the submitted selection.
             suggested_person = self._pending_contact.person
         # A registry removal can free the same entity ID for a different person.
         if self._person_entries is None:
@@ -890,7 +903,10 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                                             errors={"base": "phone_forward_loop" if str(error) == 'phone_forward_loop' else "phone_alias_conflict"})
             current = self._get_reconfigure_subentry()
             # An entity rename or another editor may have changed the assignment during I/O.
-            assigned = current.data.get("person")
+            owner = linked_contact(self._get_entry(), current)
+            if (owner.id if owner else "") != self._initial_owner:
+                return self.async_abort(reason="account_changed")
+            assigned = account_identity(self._get_entry(), current)[0] or None
             if assigned != self._initial_person and assigned != data.get("person"):
                 if data.get("person") != self._initial_person:
                     return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
@@ -909,7 +925,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                or physical_binding_snapshot(row) != line_snapshot.get(row.subentry_id) for row, _ in prepared):
             return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                         errors={"base": "invalid_phone_configuration"})
-        if (person := data.get("person")) and (current is None or person != current.data.get("person")):
+        if (person := data.get("person")) and (current is None or person != account_identity(self._get_entry(), current)[0]):
             try:
                 self._validate_person(person)
             except ValueError:
@@ -928,12 +944,31 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
 
                 if quick is not None:
                     quick_version = self._get_entry().runtime_data.contacts.quick.revision(current.subentry_id)
+                new_person = data.get("person", "")
+                if owner:
+                    data.pop("person", None)
+                elif new_person != assigned:
+                    data.pop("allow_presence", None)
+
+                def check_identity():
+                    entry = self._get_entry()
+                    if (linked_contact(entry, current) is not owner or
+                            account_identity(entry, current)[0] != (assigned or "")):
+                        raise ValueError("account_changed")
+
                 try:
                     await async_migrate_account_identities(self.hass, self._get_entry(),
-                        account_updates={current.subentry_id: data}, physical_bindings=prepared)
-                except ValueError:
+                        account_updates={current.subentry_id: data}, physical_bindings=prepared, check_identity=check_identity)
+                except ValueError as err:
+                    if str(err) == "account_changed":
+                        return self.async_abort(reason="account_changed")
                     return self._account_form(step_id="sip_account", data_schema=await self._common_schema(),
                                                 errors={"base": "phone_alias_conflict"})
+                if owner and new_person != (assigned or ""):
+                    store = self._get_entry().runtime_data.contacts
+                    if linked_contact(self._get_entry(), current) is not owner or store.person_for(owner.id) != (assigned or ""):
+                        return self.async_abort(reason="account_changed")
+                    store.upsert_manual([owner], person=new_person)
                 if quick is not None:
                     if self._get_entry().runtime_data.contacts.quick.revision(current.subentry_id) != quick_version:
                         return self.async_abort(reason="account_changed")
@@ -960,6 +995,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             return self.async_abort(reason="account_changed")
         apply_memberships(data[CONF_PHONE_ENDPOINT_ID])
         if self._reconfigure:
+            route_account_identity(self._get_entry(), current, data)
             result = self.async_update_and_abort(
                 self._get_entry(),
                 self._get_reconfigure_subentry(),
@@ -976,6 +1012,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         apply_account_bindings(self.hass, self._get_entry(), prepared)
         # The provisioner sees a new ESP binding only once HA admits the subentry.
         # Physical bindings refer to the canonical username, never a draft ID.
+        if self._pending_contact:
+            self._new_person = data.pop("person", "")
         draft = draft_phone_subentry(data, previous=self._account_draft, title=str(data[CONF_PHONE_NAME]))
         if data.get(CONF_PHONE_ENABLED, True):
             from .registration_policy import async_enable_registrar_for_new_account
@@ -1004,7 +1042,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 return
             if row is not None and row.subentry_type == "phone":
                 if self._pending_contact:
-                    self._pending_contact.attach(row.subentry_id)
+                    self._pending_contact.attach(row.subentry_id, self._new_person)
                     self._pending_contact = None
                 if allowed is None:
                     return
@@ -1040,6 +1078,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             "voicemail_contacts_url": "/voip-stack-contacts?" + urlencode(
                 {key: value for key, value in query.items() if key != "mobile"}),
             "voicemail_delivery": self._mail_description,
+            "shared_identity": self._sharing_note,
         })
 
     async def async_step_user(self, user_input=None):
