@@ -921,3 +921,87 @@ async def test_quick_groups_without_extensions_show_only_names_in_the_native_pic
         context={"source": "reconfigure", "subentry_id": owner.subentry_id})
     assert form["data_schema"]({})["quick_order"] == [{"target": name} for name in names]
     hass.config_entries.subentries.async_abort(form["flow_id"])
+
+
+async def test_linked_directory_routes_before_paging_and_after_authorization(hass, ws, hass_ws_client):
+    from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
+
+    websocket_api.async_register_command(hass, websocket_search)
+    client = await hass_ws_client(hass)
+    viewer, _ = add_account(ws, "reception", extension="420")
+    phone, _ = add_account(ws, "studio", extension="418")
+    other, _ = add_account(ws, "desk")
+    ws.runtime.endpoints.update("reception", entity_ids=("event.test_reception",))
+    contact = ok(await ws.call("save", contact={"name": "Daniele", "share_override": "share",
+        "account_links": [{"entry_id": ws.entry.entry_id, "subentry_id": p.subentry_id} for p in (phone, other)],
+        "numbers": [{"raw": "+12025550101", "label": "cell", "private": False},
+                    {"raw": "+12025550102", "label": "work", "private": True}]}))["contact"]
+    snapshot = await async_refresh_directory(hass, peers=[])
+    published = ws.runtime.phonebook._published_rows(snapshot)
+    before = json.loads(dump_roster_json(snapshot))["contacts"]
+    after = json.loads(dump_roster_json(published))["contacts"]
+    assert "+12025550102" not in str(after)
+    for row in after:
+        if row["id"] in {"studio", "desk"}:
+            assert row["metadata"].pop("linked_contact_id") == contact["id"]
+    assert after == before
+
+    for term in ("Daniele", "studio", "418", "desk", "5550101"):
+        page = ok(await search(client, endpoint_id="reception", include_quick=True, query=term, limit=1))
+        assert page["total"] == 1
+        person, = page["items"]
+        assert person["name"] == "Daniele"
+        assert person["metadata"]["number_labels"] == {"+12025550101": "cell"}
+        accounts = person["metadata"]["linked_accounts"]
+        assert {a["id"] for a in accounts} == {"studio", "desk"}
+        assert len({a["quick_choices"][0]["key"] for a in [person, *accounts]}) == 3
+        assert "+12025550102" not in str(page) and phone.subentry_id not in str(page)
+    directory = ws.runtime.directory
+    from .test_contact_sharing_ldap_ha import query
+
+    async def authenticate(username, password):
+        return username if username == "reception" and password == b"fixture-only-password" else None
+
+    server = LdapDirectoryServer(directory, authenticate, contact_book=lambda: directory.contact_book)
+    await server.async_start("127.0.0.1", 0)
+    try:
+        async def read(*extra):
+            rows = await query(server, "reception", managed=False, attributes=("cn", "telephoneNumber", *extra))
+            return {row["cn"][0]: row for _, row in rows}
+
+        wire = await read("voipSipAccount", "voipNumberLabel")
+        assert set(wire["Daniele"]["voipsipaccount"]) == {"studio 418", "desk"}
+        assert wire["Daniele"]["voipnumberlabel"] == ("cell +12025550101",)
+        assert not {"studio", "desk"}.intersection(wire)
+        assert (await read("mobile"))["Daniele"]["mobile"] == ("+12025550101",)
+        assert (await read())["Daniele"]["telephonenumber"] == ("418", "+12025550101")
+        quick = await read("voipQuickDialPosition")
+        assert {"Daniele", "studio", "desk"}.issubset(quick)
+        assert "voipsipaccount" not in str(quick)
+    finally:
+        await server.async_close()
+
+    def browse(**kwargs):
+        return {attrs["cn"][0]: attrs for _, attrs, _ in server.browse_records("", **kwargs) if "cn" in attrs}
+    desk = browse()
+    assert desk[b"Daniele"]["telephonenumber"] == (b"418",)
+    assert desk[b"Daniele"]["mobile"] == (b"+12025550101",)
+    assert b"studio" not in desk and b"desk" not in desk
+    esp = browse(esp=True, labels=True)
+    assert set(esp[b"Daniele"]["voipsipaccount"]) == {b"studio 418", b"desk"}
+    assert esp[b"Daniele"]["voipnumberlabel"] == (b"cell +12025550101",)
+    assert browse(esp=True, own="studio")[b"Daniele"]["voipsipaccount"] == (b"desk",)
+    contact["visible_to"] = [viewer.subentry_id]
+    contact = ok(await ws.call("save", contact=contact))["contact"]
+    snapshot = await async_refresh_directory(hass, peers=[])
+    public = dump_roster_json(ws.runtime.phonebook._published_rows(snapshot))
+    assert "linked_contact_id" not in public and "+12025550101" not in public
+    assert b"Daniele" not in browse() and b"studio" in browse()
+    assert any("voipsipaccount" in attrs for _, attrs, _ in server.browse_records(viewer.subentry_id, esp=True))
+    contact["numbers"][0]["private"] = True
+    ok(await ws.call("save", contact=contact))
+    await async_refresh_directory(hass, peers=[])
+    page = ok(await search(client, endpoint_id="reception", include_quick=True, query="418"))
+    row, = page["items"]
+    assert row["id"] == "studio" and "linked_accounts" not in row["metadata"]

@@ -179,11 +179,16 @@ def compose_directory_entries(hass, peers, registered):
             identity = row.reference.endpoint_id or f"contact:{row.id}"
         # Listing preferences never remove a route from the PBX.
         viewers = ()
+        linked_contact_id = ""
         if metadata.get("contact_source") and visibility:
             contact = runtime.contacts.manual_contact(row.id)
             if contact and contact.share_override == "share" and contact.has_directory_target():
                 viewers = contact.visible_to
         elif owners and (owner := destination_owner(row, owners)):
+            if kind == "sip_account":
+                linked = runtime.contacts.contact_for_account(entry.entry_id, owner)
+                if linked:
+                    linked_contact_id = linked.id
             mode = visibility(owner)
             metadata["directory_destination"] = True
             viewers = runtime.contacts.destination_viewers(owner)
@@ -195,6 +200,7 @@ def compose_directory_entries(hass, peers, registered):
         listing = metadata.get("directory_destination") or metadata.get("contact_source")
         revision = runtime.contacts.revision if visibility and listing else ""
         result.append(replace(row, metadata=metadata, reference=reference, visible_to=viewers, listing_revision=revision,
+            linked_contact_id=linked_contact_id,
             account_username=row.id if kind in {"esphome", "browser", LEGACY_ACCOUNT_CARD_MODE, "sip_account"} else ""))
     return result
 

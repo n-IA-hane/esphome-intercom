@@ -94,7 +94,7 @@ class PhoneListView : public Component {
   void refresh() { this->order_dirty_ = true; this->refresh_(); }
   void request_refresh() { if (!this->is_failed()) this->enable_loop_soon_any_context(); }
 #ifdef USE_LDAP_DIRECTORY_BROWSE
-  void set_directory(ldap_directory::LdapDirectory *directory) { this->directory_ = directory; }
+  void set_directory(ldap_directory::LdapDirectory *directory);
   void request_directory_refresh();
   bool select_directory(std::string_view id, uint8_t action, std::string_view scope);
 #else
@@ -137,6 +137,10 @@ class PhoneListView : public Component {
   void paint_(Slot &slot, uint32_t index);
 #ifdef USE_LDAP_DIRECTORY_BROWSE
   ldap_directory::LdapDirectory *directory_{nullptr};
+  uint8_t choice_row_{UINT8_MAX}, focus_{UINT8_MAX};
+  bool navigate_(int step);
+  uint32_t directory_rows_() const;
+  void render_directory_(uint32_t index, RowData &row) const;
   bool quick_header_{false}, browsing_{false}, reset_scroll_{false};
 #endif
   lv_obj_t *parent_{nullptr}, *spacer_{nullptr}, *screen_{nullptr}, *empty_{nullptr};

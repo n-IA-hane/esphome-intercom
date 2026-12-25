@@ -4,6 +4,24 @@ You can keep 900 numbers in the shared phonebook and give just a few people
 their own buttons. Open **Phonebook** to find anyone else. VoIP Stack shows up
 to 50 contacts at a time.
 
+## One person with several numbers
+
+When you can see both a contact and their SIP accounts, the phonebook
+shows one row. For example, Alex can have an office line, a softphone
+without an extension and a mobile number. Tap Alex to choose a line or
+number. The SIP accounts come first. The card calls the SIP username
+even if a shorter extension is displayed.
+
+If only one destination is visible, tapping Alex calls it directly. A
+private mobile number never appears in this menu. A favorite always calls
+the specific line or number you starred. An offline account can still
+forward calls or take a message.
+
+On a compatible ESP with updated firmware, open the full phonebook and
+tap a contact. You can also use the next, previous and call controls in
+the open phonebook. Desk phones display the numbers supported by their
+[LDAP client](LDAP_PHONES.md).
+
 ## Call from the dashboard
 
 1. Set **Calling phone** to the phone you want to use.

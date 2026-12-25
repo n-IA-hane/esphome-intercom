@@ -64,6 +64,13 @@ def is_publishable(contact: Contact) -> bool:
     return publishable_target(contact) is not None
 
 
+def number_labels(contact: Contact) -> dict[str, str]:
+    """Labels only for dialable public numbers, with the first duplicate winning."""
+    choices = {"cell", "home", "work", "fax", "other"}
+    return {value: n.label if n.label in choices else "other" for n in reversed(contact.numbers)
+            if not n.private and (value := dialable(n.raw))}
+
+
 def remote_numbers(contact: Contact) -> tuple[str, ...]:
     """Dialable numbers, the preferred one first, without duplicates."""
     preferred = contact.preferred_number()

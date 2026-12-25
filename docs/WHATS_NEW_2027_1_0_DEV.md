@@ -39,7 +39,21 @@ that only administrators can browse. Both settings support caller ID.
 
 <img src="images/contact-import-visibility.png" width="390" alt="Shared contacts are searchable and Favorites start off for new imports">
 
-## Give each account its own shortcuts
+## One person with several numbers
+
+Open **Phonebook** on the account card or Dashboard. If Alex has a desk
+line and a mobile, tap Alex to choose between them. If you can only see the
+desk line, one tap calls it. Each favorite still calls one specific number.
+
+In **Contacts**, the picture and **Home Assistant person** now appear at the
+top. Linked accounts share the same person. **Automatic** uses the person's
+local photo, then the photo folder, then initials. Choose **Custom** to upload
+a different directory photo.
+
+Presence checks start off for everyone, including accounts from earlier
+previews. To let reception check a person, see [receptionist permissions](ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist).
+
+## Give each account its own favorites
 
 In **Contacts**, the **Phonebook** column tells you who can find the courier in
 the phonebook. The **Favorites** column tells you which extensions
@@ -80,9 +94,9 @@ Phone keys for a queue on 1002 now use `queuelogin+1002` and
 ## Send missed calls to a mobile
 
 Alex has one desk phone on **201**. In **Contacts**, add Alex or edit the
-existing contact. Select **Use an existing extension** and choose **Office (201)**.
+existing contact. Select **Use an existing SIP account** and choose **Office (201)**.
 
-Starting from scratch? Choose **Create a new extension**, enter the number
+Starting from scratch? Choose **Create a new SIP account**, enter the number
 people will dial and select **Review phone login**. Check the username and
 password for the phone, then save. For an outside number with no phone
 account, choose **Address book only**.

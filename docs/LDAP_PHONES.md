@@ -102,8 +102,8 @@ DSE.
 Each published entry includes `uid`, `cn` and `ou`. `telephoneNumber` contains
 the configured extension and/or external number when present. A manual contact
 with several numbers lists its extension, then its preferred number, then its
-other numbers. The other numbers are for display and caller ID only; they are
-not routing aliases. `labeledURI` provides the canonical SIP address through HA.
+other numbers. Clients can offer each visible number separately. Additional numbers do
+not become routing aliases. `labeledURI` provides the canonical SIP address through HA.
 A contact with a photo adds a second `labeledURI` value, see
 [Contact photos](#contact-photos). A contact's categories are listed in
 `businessCategory`.
@@ -138,9 +138,8 @@ A shared synced contact is a record under `ou=contact`:
 - `uid` is a generated 21-character identifier that starts with `c`, not the
   name, so it stays within firmware limits. It is stable for that contact.
 - `cn` and `displayName` hold the display name.
-- `telephoneNumber` is multi-valued, with the **preferred number first**. ESP
-  firmware reads only the first value, so keep the number you want dialed first
-  on the server. Other clients can offer every value.
+- `telephoneNumber` is multi-valued, with the **preferred number first**.
+  Older ESP firmware uses the first number.
 - `labeledURI` is the preferred number routed through Home Assistant as a SIP
   URI. A contact with no number has its own SIP address instead.
 - `businessCategory` holds the contact's categories, if it has any. A search
@@ -148,6 +147,20 @@ A shared synced contact is a record under `ou=contact`:
 
 A client dials the number or URI, never the name. Home Assistant does not
 route a synced contact's name.
+
+When a desk phone can see both a manual contact and its linked SIP account,
+a directory search returns one entry under the contact's name. Dialable
+extensions come first in `telephoneNumber`. A phone requesting `mobile`
+receives cell numbers there. A phone requesting only `telephoneNumber`
+receives all numbers together. Accounts without extensions add no digits.
+
+The ESP phonebook requests `voipSipAccount` and `voipNumberLabel`.
+Each account value carries its percent-encoded SIP username followed by
+an optional space and extension. Each labeled number carries the type
+(`cell`, `home`, `work`, `fax` or `other`), a space and the dialable number.
+The selected account is excluded from its own choices. If a combined entry
+exceeds the firmware choice budget, the server keeps separate entries.
+Quick lists still offer direct dialing for each shortcut.
 
 ### Contact photos
 

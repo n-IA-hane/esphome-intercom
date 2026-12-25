@@ -193,8 +193,15 @@ the [searchable phonebook](DIALING_CONTACTS.md). The automatic list excludes
 it. A missing flag preserves the existing shortcut. An account can choose
 any of its visible numbers in a personal list. Private choices and their
 order never enter the shared sensor. The managed ESP view can return
-`voipQuickDialPosition` for those choices. Ordinary LDAP searches keep
-their existing contents and ordering.
+`voipQuickDialPosition` for those choices.
+
+A linked SIP account and its visible manual contact keep their separate
+roster entries. When both entries are public, the account can include
+`metadata.linked_contact_id` with the contact's roster `id`. Older readers
+can ignore this field. The account card and Dashboard group the routes
+before paging search results, including contacts visible only to the
+selected account. The SIP route uses the username even when an extension
+is displayed. Each favorite still calls one specific route.
 
 The sensor keeps its existing entity ID, unique ID, count state and `roster_json`
 attribute. Its diagnostic `phonebook` attribute uses six fields per entry:

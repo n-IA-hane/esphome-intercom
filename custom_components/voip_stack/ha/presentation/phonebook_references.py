@@ -38,6 +38,15 @@ def _reference_keys(rows, book, viewer):
 
 def visible_references(published, rows, book, viewer="", *, codes=MailboxCodes()):
     """Detach group members and routing metadata only at the publication boundary."""
+    # Resolve links only against rows actually being delivered to this audience.
+    from ...pbx.contacts.model import MANUAL_SOURCE
+
+    listed = {row.id for row in published if row.enabled and row.metadata.get("contact_source") == MANUAL_SOURCE}
+    published = [
+        replace(row, metadata={**row.metadata, "linked_contact_id": row.linked_contact_id})
+        if row.enabled and row.linked_contact_id and row.linked_contact_id in listed else row
+        for row in published
+    ]
     hidden = _reference_keys(rows, book, viewer)
     if not hidden:
         return published

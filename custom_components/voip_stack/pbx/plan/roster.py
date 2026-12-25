@@ -65,6 +65,7 @@ class RosterEntry:
     application_timeout: float | None = field(default=None, kw_only=True)
     # Private projection only. Never serialize account IDs into a public roster.
     visible_to: tuple[str, ...] = field(default=(), kw_only=True, repr=False)
+    linked_contact_id: str = field(default="", kw_only=True, repr=False)
     listing_revision: str = field(default="", kw_only=True, repr=False, compare=False)
 
     def __post_init__(self) -> None:

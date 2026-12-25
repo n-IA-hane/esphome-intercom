@@ -62,6 +62,15 @@ class LdapDirectory {
   size_t count=0;
   std::string scope, selected;
   std::function<void()> changed;
+  std::function<bool(int)> navigate;
+  void set_navigation(std::function<bool(int)> fn) { navigate=fn; }
+  struct Choice { std::string_view user, label; bool account; };
+  size_t choice_count(size_t row) const { return row==1 ? 2 : 0; }
+  Choice choice(size_t row,size_t option) const {
+    assert(row==1 && option<2);
+    return option ? Choice{"+39001","cell",false} : Choice{"Daniele","418",true};
+  }
+  size_t dialed=SIZE_MAX;
   std::array<Person,2> people{{{"Zulu","412","back"},{"Ada","413","next"}}};
   bool browse_available() const { return available; }
   bool browsing() const { return open; }
@@ -81,7 +90,8 @@ class LdapDirectory {
   void browse_close() { open=busy=false; count=0; scope.clear(); changed(); }
   void browse_previous() { assert(page==1); start(0); }
   void browse_next() { assert(page==0); start(1); }
-  void browse_call(std::string_view id, std::string_view account) {
+  void browse_call(std::string_view id, std::string_view account, size_t option=SIZE_MAX) {
+    dialed=option;
     assert(!busy && !error && account==scope);
     ++calls; selected=id; browse_close();
   }
@@ -158,6 +168,14 @@ assert(group_reads==reads);
 tap(0);assert(label(0)=="Phonebook" && label(1)=="Quick 100");
 tap(0);directory.complete(2);paint();tap(1);
 assert(directory.calls==1 && directory.selected=="back" && !directory.open);
+assert(!directory.navigate(1));
+tap(0);directory.complete(2);paint();tap(2);
+assert(directory.calls==1 && label(0)=="Ada" && label(1)=="Daniele (418)" && label(2)=="+39001");
+tap(0);assert(label(2)=="Ada");tap(2);tap(1);
+assert(directory.calls==2 && directory.selected=="next" && directory.dialed==0);
+tap(0);directory.complete(2);paint();
+for(int step:{-1,-1,0,1,0}) {assert(directory.navigate(step));paint();}
+assert(directory.calls==3 && directory.selected=="next" && directory.dialed==1);
 assert(phone.calls==1 && phone.pickups==1);
 tap(0);
 lv_screen_load(id(blank_page)->obj);lv_refr_now(nullptr);

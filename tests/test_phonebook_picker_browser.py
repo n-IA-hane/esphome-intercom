@@ -1349,3 +1349,90 @@ def test_group_favorites_hide_internal_ids_in_card_and_settings(card_page):
     page.evaluate("card._els.callBtn.click()")
     page.wait_for_function("calls.length===1 && !card._starting")
     assert page.evaluate("calls") == ["RG Casa"]
+
+
+@pytest.mark.parametrize("dashboard", [False, True])
+def test_linked_phonebook_routes_keep_their_own_dial_target_and_star(request, dashboard):
+    page = request.getfixturevalue("dashboard_page" if dashboard else "card_page")
+    install_quick_contacts(page, dashboard=dashboard)
+    page.evaluate("""dashboard => {
+      const client=dashboard?hass:card._hass;
+      const send=client.callWS;
+      client.callWS=async request=>{
+        const reply=await send(request);
+        if (!request.type.endsWith('/search')) return reply;
+        const [person,account]=reply.items;
+        person.metadata.linked_accounts=[account];
+        person.metadata.number_labels={"111":"cell","222":"work"};
+        return {total:1,items:[person]};
+      };
+    }""", dashboard)
+    if dashboard:
+        page.locator(".directory-tile button").click()
+    else:
+        page.locator(".destination-select").select_option(label="Phonebook…")
+    page.locator(".directory-person").filter(has_text="Alex").click()
+    assert page.locator(".directory-person").count() == 1
+    options = page.locator(".directory-number")
+    assert options.all_text_contents() == ["Kitchen (102)", "Mobile · 111", "Work · 222"]
+    stars = page.locator(".directory-numbers .directory-star")
+    assert stars.first.get_attribute("aria-pressed") == "true"
+    assert stars.last.get_attribute("aria-pressed") == "false"
+    assert page.evaluate("calls") == []
+    options.first.click()
+    if not dashboard:
+        page.evaluate("card._els.callBtn.click()")
+    page.wait_for_function("calls.length===1")
+    assert page.evaluate("calls") == ([["studio", "kitchen"]] if dashboard else ["kitchen"])
+
+
+def test_dashboard_second_account_without_extension_and_single_remaining_route(dashboard_page):
+    page = dashboard_page
+    install_quick_contacts(page, dashboard=True)
+    page.evaluate("""() => {
+      const first={id:"kitchen", name:"Kitchen", extension:"102",
+        metadata:{endpoint_kind:"sip_account", username:"kitchen", endpoint_id:"kitchen"}};
+      const next={id:"lab", name:"Study",
+        metadata:{endpoint_kind:"sip_account", username:"lab", endpoint_id:"lab"}};
+      const person={id:"alex", name:"Alex", number:"111", metadata:{contact_source:"manual"}};
+      const send=hass.callWS;
+      hass.callWS=async request=>{
+        if (!request.type.endsWith("/search")) return send(request);
+        const row=window.hiddenNumbers ? {...next, metadata:{contact_source:"internal"}} :
+          {...person, metadata:{...person.metadata, linked_accounts:[first,next]}};
+        return {total:1,items:[row]};
+      };
+      window.changeAudience=()=>{
+        window.hiddenNumbers=true;
+        installBook("A",[next]);
+      };
+      installBook("A",[person,first,next]);
+    }""")
+    page.locator(".directory-tile button").click()
+    page.locator(".directory-person").filter(has_text="Alex").click()
+    options = page.locator(".directory-number")
+    assert options.all_text_contents() == ["Kitchen (102)", "Study", "111"]
+    options.nth(1).click()
+    assert page.evaluate("calls") == [["studio", "lab"]]
+    page.evaluate("changeAudience()")
+    page.locator(".directory-tile button").click()
+    page.locator(".directory-person").filter(has_text="Study").click()
+    assert page.evaluate("calls") == [["studio", "lab"], ["studio", "lab"]]
+
+
+def test_standalone_phonebook_groups_public_rows_and_searches_both_routes(phonebook):
+    page = phonebook
+    page.evaluate("""async () => {
+      hass.states["sensor.team"]=sensor([
+        {id:"alex",name:"Alex",number:"111",metadata:{contact_source:"manual"}},
+        {id:"lab",name:"Office",extension:"418",
+          metadata:{endpoint_kind:"sip_account",username:"lab",linked_contact_id:"alex"}}
+      ]);
+      await mount({entity:"sensor.team"});
+    }""")
+    for term in ("", "418", "lab", "111"):
+        page.get_by_role("searchbox").fill(term)
+        assert page.get_by_role("listitem").count() == 1
+        assert page.locator(".contact-name").inner_text() == "Alex"
+        assert "Office (418)" in page.get_by_role("listitem").inner_text()
+        assert page.locator(".details a").get_attribute("href") == "tel:111"

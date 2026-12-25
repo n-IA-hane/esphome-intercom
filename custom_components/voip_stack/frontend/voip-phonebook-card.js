@@ -12,7 +12,7 @@ const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIC
 const { publicDisplayName, publicDisplayAddress } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { installWheelScrollHandoff } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
-const { AccountDirectory, localPhonebookPage, contactNumbers, telephoneAddress, dialableExtension, phonebookControls, phonebookStyles, openPhonebook, stillListed, inPhonebook, phonebookFields, renderQuickContacts } =
+const { AccountDirectory, accountLabel, groupPhonebook, localPhonebookPage, contactNumbers, telephoneAddress, dialableExtension, phonebookControls, phonebookStyles, openPhonebook, stillListed, inPhonebook, phonebookFields, renderQuickContacts } =
   await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 export { AccountDirectory, openPhonebook, stillListed, dialableExtension, inPhonebook, renderQuickContacts };
 
@@ -106,6 +106,11 @@ class VoipPhonebookView extends HTMLElement {
 
     const details = document.createElement("div");
     details.className = "details";
+    for (const account of contact.metadata?.linked_accounts || []) {
+      const route = document.createElement("div");
+      route.textContent = "↳ " + accountLabel(account);
+      details.appendChild(route);
+    }
     const dialExtension = dialableExtension(contact);
     if (dialExtension) {
       const extension = document.createElement("div");
@@ -260,7 +265,7 @@ class VoipPhonebookView extends HTMLElement {
     list.tabIndex = 0;
     const t = text => voipStackTranslate(this._hass, text);
     const show = (query, offset) => {
-      const page = controls ? localPhonebookPage(contacts, query, offset) : {items:contacts};
+      const page = controls ? localPhonebookPage(contacts, query, offset) : {items:groupPhonebook(contacts)};
       list.replaceChildren();
       if (!page.items.length) {
         const empty = document.createElement("div");

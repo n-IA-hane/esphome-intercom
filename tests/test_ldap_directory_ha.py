@@ -525,3 +525,18 @@ def test_unknown_v2_service_keeps_its_metadata_and_generic_ldap_category():
     assert attributes["ou"] == (b"service",) and ",ou=service," in dn
     saved, = parse_roster_json(dump_roster_json([row]))
     assert saved.metadata == metadata
+
+
+def test_esp_linked_account_overflow_keeps_separate_ldap_records():
+    person = RosterEntry("alex", name="Alex", number="555111", metadata={"contact_source": "manual"})
+    phones = [RosterEntry(f"desk{i}", name=f"Desk {i}", account_username=f"desk{i}",
+                          metadata={"endpoint_kind": "sip_account", "endpoint_id": f"desk{i}", "account_id": "ha"},
+                          linked_contact_id="alex") for i in range(17)]
+    directory = PhoneDirectory([person, *phones])
+    server = LdapDirectoryServer(directory, lambda *_: None)
+    def browse():
+        return [attrs for _, attrs, _ in server.browse_records("", esp=True, labels=True) if "cn" in attrs]
+    assert len(browse()) == 18
+    directory.replace([person, *phones[:16]])
+    grouped, = browse()
+    assert len(grouped["voipsipaccount"]) == 16

@@ -382,7 +382,8 @@ export function dialableExtension(row) {
 
 export function phonebookFields(row) {
   return [row.id, publicDisplayName(row), row.extension, dialableExtension(row), contactNumbers(row),
-    row.metadata?.organization, row.metadata?.categories, row.sip_uri];
+    row.metadata?.organization, row.metadata?.categories, row.sip_uri, row.metadata?.linked_contact_id,
+    publicDialTarget(row)];
 }
 
 // The sensor can retain formatting from an imported file. Search returns
@@ -420,13 +421,36 @@ export function stillListed(rows, choice) {
   return destinations(row).some(value => routeKey(value) === routeKey(address));
 }
 
+export function groupPhonebook(rows) {
+  const people = new Map(rows.filter(row => row.enabled !== false && row.metadata?.contact_source === "manual")
+    .map(row => [row.id, []]));
+  const visible = rows.filter(row => {
+    const accounts = people.get(row.metadata?.linked_contact_id);
+    if (!accounts || !isPhone(row) || row.enabled === false) return true;
+    accounts.push(row);
+    return false;
+  });
+  return visible.map(row => {
+    const accounts = people.get(row.id);
+    return accounts?.length ? {...row, metadata:{...row.metadata, linked_accounts:accounts}} : row;
+  });
+}
+
+export function accountLabel(row) {
+  const name = publicDisplayAddress(publicDisplayName(row));
+  return row.extension ? name + " (" + row.extension + ")" : name;
+}
+
 export function localPhonebookPage(rows, query, offset) {
+  rows = groupPhonebook(rows);
   const text = query.trim().toLowerCase();
   const digits = text.replace(/\D/g, "");
   const matches = text ? rows.filter(row => {
     const meta = row.metadata || {};
     const values = [publicDisplayName(row), meta.organization, ...(Array.isArray(meta.categories) ? meta.categories : []),
-      row.extension, ...contactNumbers(row), row.sip_uri].map(publicDisplayAddress);
+      row.extension, ...contactNumbers(row), row.sip_uri,
+      ...(meta.linked_accounts || []).flatMap(a => [publicDisplayName(a), publicDialTarget(a), a.extension])
+    ].map(publicDisplayAddress);
     return values.some(value => value.toLowerCase().includes(text) ||
       (digits && value.replace(/\D/g, "").includes(digits)));
   }) : rows;
@@ -576,18 +600,32 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
   };
 
   function append(row, request, choices) {
-    const options = destinations(row);
+    const options = [];
+    for (const link of row.metadata?.linked_accounts || []) {
+      const source = allowed.get(link.id);
+      if (!source || !isPhone(source) || source.enabled === false ||
+          String(source.extension || "") !== String(link.extension || "")) continue;
+      const address = publicDialTarget(source);
+      if (address) options.push({source, address, choices:link.quick_choices, text:accountLabel(source)});
+    }
+    const labels = {cell:"Mobile", home:"Home", work:"Work", fax:"Fax", other:"Other"};
+    for (const address of destinations(row)) {
+      const kind = row.metadata?.number_labels?.[address];
+      const prefix = Object.hasOwn(labels, kind) ? t(labels[kind]) + " · " : "";
+      const text = prefix + publicDisplayAddress(address);
+      options.push({source:row, address, choices, text});
+    }
     if (!options.length || row.enabled === false) return;
     const entry = element("div", "directory-entry");
     const button = element("button", "directory-person");
     const copy = element("span", "directory-copy");
     const name = publicDisplayAddress(publicDisplayName(row));
     copy.append(element("strong", "", name));
-    const label = options.map(publicDisplayAddress).join(" · ");
+    const label = options.map(option => option.text).join(" · ");
     const detail = [row.metadata?.organization, label !== name && label].filter(Boolean).join(" · ");
     if (detail) copy.append(element("small", "", detail));
     button.append(copy);
-    function optionLine(control, address) {
+    function optionLine(control, {source, address, choices}) {
       if (!choose) control.disabled = true;
       else {
         const icon = element("ha-icon");
@@ -595,8 +633,8 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
         icon.setAttribute("icon", direct ? "mdi:phone" : transfer ? "mdi:arrow-right-bold" : "mdi:check");
         control.append(icon);
       }
-      const choice = account?.quick && choices?.find(item => isInternal(row) ||
-        (item.number ? routeKey(item.number) === routeKey(address) : address === (dialableExtension(row) || row.sip_uri)));
+      const choice = account?.quick && choices?.find(item => isInternal(source) ||
+        (item.number ? routeKey(item.number) === routeKey(address) : address === (dialableExtension(source) || source.sip_uri)));
       if (!choice) return control;
       const line = element("div", "directory-option");
       const star = element("button", "directory-star");
@@ -611,17 +649,17 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
     }
     if (options.length === 1) {
       entry.append(optionLine(button, options[0]));
-      button.onclick = () => select(row, options[0], request);
+      button.onclick = () => select(options[0].source, options[0].address, request);
     } else {
       entry.append(button);
       const numbers = element("div", "directory-numbers");
       numbers.setAttribute("role", "group");
       numbers.setAttribute("aria-label", t("Choose a number"));
       numbers.hidden = true;
-      for (const address of options) {
-        const option = element("button", "directory-number", publicDisplayAddress(address));
-        option.onclick = () => select(row, address, request);
-        numbers.append(optionLine(option, address));
+      for (const route of options) {
+        const option = element("button", "directory-number", route.text);
+        option.onclick = () => select(route.source, route.address, request);
+        numbers.append(optionLine(option, route));
       }
       button.setAttribute("aria-expanded", "false");
       button.onclick = () => {

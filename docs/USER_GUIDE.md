@@ -185,9 +185,11 @@ a conversation, [park the call and pick it up](#parking-and-picking-up-calls).
 #### Assign a person to a SIP account
 
 In **VoIP Stack > SIP accounts**, create or edit an account, choose
-**Assigned person** and save. You can assign a Home Assistant person
+**Home Assistant person** and save. You can assign a Home Assistant person
 without a photo or leave the field empty for a shared room phone.
-Clear the field and save to remove the assignment.
+If several lines share a contact, they share this person. Check the other
+line names shown in the editor before you save. Clearing the person also
+removes permission for the receptionist to check presence.
 
 <img src="images/sip-account-assigned-person.png" width="394" alt="Kitchen extension 203 is assigned to Raven and uses Kitchen ESP as a physical phone">
 
@@ -445,10 +447,15 @@ only accepts direct SIP calls, add its SIP address as a contact for calls
 
 ## Contacts and directories
 
-Open **Contacts** in the Home Assistant sidebar as an administrator to see
-the whole phonebook. Search by name, extension, number or category. Use the
-type filter to see only SIP accounts, queues, media players or another kind
-of destination. **Edit in VoIP Stack** takes you to the owner's settings.
+Open **Contacts** in the Home Assistant sidebar as an administrator.
+Choose **Phonebook**, **Extensions** or **Services**, or search across **All**.
+Use **Filters** for a specific type such as queues. Open **Contact details**
+to edit an account's identity and reach its line settings.
+
+The account card and Dashboard group a person's visible numbers with their
+linked SIP accounts. Tap once to call a single destination. With several
+choices, select the line or number to dial. A star always saves the exact
+destination, so tapping a favorite calls it immediately.
 
 <img src="images/contacts-overview.png" width="760" alt="The Contacts panel lists a speaker, an automation, a queue, a ring group, Assist and a SIP account">
 
@@ -512,10 +519,10 @@ Otherwise, the PBX leaves music playing and returns a busy signal.
 
 | Who is calling? | Where to set the picture | What the receiving ESP needs |
 | --- | --- | --- |
-| Someone with a SIP account here | Edit the caller's SIP account and choose **Assigned person**. Home Assistant uses that person's profile picture. | `caller_images`, included in our LVGL phone profiles |
-| Someone in your address book | In **Contacts**, edit a manual contact. Upload a picture under **Photo** or choose **Photo from person**. | `caller_images` for a matched incoming call, or `directory` and `contact_photos` for LDAP lookup |
+| Someone with a SIP account here | Edit the caller's SIP account and choose **Home Assistant person**. Home Assistant uses that person's profile picture. | `caller_images`, included in our LVGL phone profiles |
+| Someone in your address book | In **Contacts**, edit a manual contact. Upload a picture under **Photo** or choose **Home Assistant person**. | `caller_images` for a matched incoming call, or `directory` and `contact_photos` for LDAP lookup |
 
-An uploaded contact photo takes priority over **Photo from person**. If the
+An uploaded contact photo takes priority over **Home Assistant person**. If the
 call itself includes a picture, the phone uses it first. You can also use
 [photos from vCards, CardDAV or a local folder](CONTACT_SOURCES.md#contact-photos).
 

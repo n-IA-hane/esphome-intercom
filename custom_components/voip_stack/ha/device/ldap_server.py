@@ -15,6 +15,7 @@ import logging
 import secrets
 import ssl
 import unicodedata
+from urllib.parse import quote
 
 from ldap3.core.exceptions import LDAPInvalidDnError
 from ldap3.utils.dn import escape_rdn
@@ -35,7 +36,7 @@ DEFAULT_BASE_DN = "ou=phonebook,dc=voip"
 _CATEGORIES = ("esphome", "sip_account", "browser", "contact", "automation", "group", "service")
 _ALIASES = {"commonname": "cn", "surname": "sn", "userid": "uid", "2.5.4.3": "cn", "2.5.4.20": "telephonenumber"}
 _KNOWN = {"objectclass", "uid", "cn", "sn", "givenname", "displayname", "telephonenumber", "mobile", "homephone",
-          "voipquickdialposition", "labeleduri", "ou", "description", "businesscategory", "supportedldapversion", "namingcontexts",
+          "voipsipaccount", "voipnumberlabel", "voipquickdialposition", "labeleduri", "ou", "description", "businesscategory", "supportedldapversion", "namingcontexts",
           "supportedcontrol", "supportedextension", "supportedsaslmechanisms"}
 _OPERATIONAL = {"supportedldapversion", "namingcontexts", "supportedcontrol", "supportedextension", "supportedsaslmechanisms"}
 _RESPONSES = {"modifyRequest": "modifyResponse", "addRequest": "addResponse", "delRequest": "delResponse",
@@ -130,6 +131,18 @@ def matches(filter: codec.Filter, attributes: dict[str, tuple[bytes, ...]]) -> b
     if assertion is None:
         return None
     return any(_normal(value, attribute, exact) == assertion for value in values)
+
+
+def _esp_choices_fit(accounts, numbers):
+    """Match the two bounded attributes and the firmware's packed choice buffer."""
+    if len(accounts) > 16 or len(numbers) > 16:
+        return False
+    size = 0
+    for target, label in (*accounts, *numbers):
+        if not target or len(target) > 128 or len(label) > 64:
+            return False
+        size += 3 + len(target) + len(label)
+    return size <= 1024
 
 
 class LdapDirectoryServer:
@@ -326,6 +339,9 @@ class LdapDirectoryServer:
 
         book = self.contact_book() if self.contact_book is not None else None
         records, faults = [], {}
+        self._links = {}
+        self._contact_dns = {}
+        self._labels = {}
         for entry in self.directory.snapshot():
             if not self.directory.listing_current(entry):
                 current = False
@@ -340,20 +356,88 @@ class LdapDirectoryServer:
             if record is None:
                 continue
             rank = None
+            if entry.linked_contact_id:
+                self._links[record[0]] = (entry.linked_contact_id, entry.reference.endpoint_id)
             if is_ranked_row(entry):
+                self._contact_dns[entry.id] = record[0]
                 rank = book.share_rank(entry.id) if book is not None else None
                 if rank is None:
                     rank = _UNRANKED
             records.append((*record, rank, entry.visible_to, entry.metadata.get("quick_dial", True),
                             (bool(entry.metadata.get("contact_source")), entry.id)))
         if book is not None:
+            from ..contacts.projection import number_labels
+
             records.extend(self._remote_records(book))
+            for contact, _ in book.directory_contacts():
+                if contact.source_id == MANUAL_SOURCE:
+                    dn = self._contact_dns.get(contact.id)
+                else:
+                    dn = f"uid={ldap_contact_uid(contact)},ou=contact,{self.base_dn}"
+                if dn and contact.numbers:
+                    self._labels[dn] = number_labels(contact)
         self._directory_records = tuple(records)
         self._record_generation = key if current else None
         self.record_faults = faults
         if self.fault_callback is not None:
             self.fault_callback(generation, faults)
         return faults
+
+    def browse_records(self, viewer, *, esp=False, own="", labels=False, mobile=True):
+        """Join only visible records, before filtering or paging. Never group favorites."""
+        rows = list(self.ranked_records(viewer))
+        visible = {dn for dn, _, _ in rows}
+        accounts = {}
+        for dn, attrs, _ in rows:
+            if dn not in self._links:
+                continue
+            contact, endpoint = self._links[dn]
+            target = self._contact_dns.get(contact)
+            if target in visible:
+                accounts.setdefault(target, []).append((dn, attrs, endpoint))
+
+        merged = {}
+        omitted = set()
+        for dn, attrs, _ in rows:
+            group = accounts.get(dn, ())
+            if not group and not (labels and dn in self._labels):
+                continue
+            data = attrs.copy()
+            numbers = attrs.get("telephonenumber", ())
+            kinds = self._labels.get(dn, {})
+            if esp:
+                routes = [(account["uid"][0], account.get("telephonenumber", (b"",))[0])
+                          for _, account, endpoint in group if not own or own != endpoint]
+                labeled = [(number.encode(), kinds[number].encode()) for value in numbers
+                           if (number := dialable(value.decode())) in kinds] if labels else []
+                if not _esp_choices_fit(routes, labeled):
+                    # Keep accounts individually reachable and retain the primary URI.
+                    merged[dn] = {**attrs, "telephonenumber": numbers[:16]} if numbers else attrs
+                    continue
+                if labeled:
+                    data["voipnumberlabel"] = tuple(label + b" " + number for number, label in labeled)
+                if routes:
+                    data["voipsipaccount"] = tuple(
+                        (quote(user, safe="").encode() + b" " + extension).rstrip() for user, extension in routes)
+            elif group:
+                extensions = tuple(n for _, account, _ in group for n in account.get("telephonenumber", ()))
+                phones = tuple(n for n in numbers if mobile and kinds.get(dialable(n.decode())) == "cell")
+                if phones:
+                    data["mobile"] = phones
+                other = tuple(dict.fromkeys((*extensions, *(n for n in numbers if n not in phones))))
+                if other:
+                    data["telephonenumber"] = other
+                elif phones:
+                    data.pop("telephonenumber", None)
+            try:
+                self._check_bounds(dn, data)
+            except ValueError:
+                continue  # Keep both original records when a combined entry would exceed LDAP limits.
+            merged[dn] = data
+            omitted.update(key for key, _, _ in group)
+        for dn, attrs, rank in rows:
+            if dn not in omitted:
+                yield dn, merged.get(dn, attrs), rank
 
     def _remote_records(self, book):
         """Shared remote contacts, in share order. A bad one is skipped, never a fault."""
@@ -768,7 +852,14 @@ class _Connection:
         base = parse_name_key(request.base_dn)
         ordered = (self.server.quick_for(viewer)
                    if viewer and reserve is not None and self.server.quick_for else None)
-        rows = self.server.ranked_records(viewer, quick_only=reserve is not None, ordered=ordered)
+        requested = {_attribute(attr) for attr in request.attributes}
+        if reserve is not None:
+            rows = self.server.ranked_records(viewer, quick_only=True, ordered=ordered)
+        elif "voipsipaccount" in requested or (not self._esp_view and "voipquickdialposition" not in requested):
+            rows = self.server.browse_records(viewer, esp="voipsipaccount" in requested, own=self.endpoint_id,
+                labels="voipnumberlabel" in requested, mobile=not requested or bool(requested & {"*", "mobile"}))
+        else:
+            rows = self.server.ranked_records(viewer)
         # RFC 2696 bounds each page. The client's LDAP sizeLimit applies
         # across the entire search, including entries sent on earlier pages.
         page_limit = self.server.limits.results

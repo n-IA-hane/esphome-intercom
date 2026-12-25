@@ -15,7 +15,7 @@ from ...pbx.plan.roster import parse_roster_json, roster_contacts
 from ..configuration.destination_visibility import viewer_id
 from ..configuration.entry import config_entry
 from ..configuration.quick_contacts import QUICK_CHANGED, choices, prepare_quick, quick_view, save_quick
-from ..contacts.projection import publishable_target, remote_dial_target, remote_numbers, remote_roster_entry
+from ..contacts.projection import number_labels, publishable_target, remote_dial_target, remote_numbers, remote_roster_entry
 from ..runtime.entity_identity import shared_entity_ids
 from ..runtime.entry import runtime_data
 from ..presentation.phonebook_references import visible_references
@@ -28,10 +28,24 @@ def directory_page(book, query, offset, limit, viewer="", destinations=(), selec
     total = 0
     personal = book.personal(viewer)
     merge = bool(personal or destinations)
+    needle = query.strip().casefold()
+
+    def matches(row, uri=""):
+        return not needle or any(needle in f.casefold() for f in
+                                 (row.display_name, row.extension, row.number, uri, row.account_username) if f)
+
+    # Only join accounts the viewer may see. Do this before search and pagination
+    # so a hit on either name or any one number offers all public routes.
+    links = {}
+    grouped = set()
+    for row in destinations:
+        if row.linked_contact_id and row.addressing.managed_account and row.metadata.get("directory_destination"):
+            links.setdefault(row.linked_contact_id, []).append(row)
     for contact in chain(book.alphabetical(), personal):
-        if query and not contact_matches(contact, query):
-            continue
         manual = contact.source_id == MANUAL_SOURCE
+        accounts = links.get(contact.id, ()) if manual else ()
+        if query and not contact_matches(contact, query) and not any(map(matches, accounts)):
+            continue
         target = remote_dial_target(contact) if manual else publishable_target(contact)
         if target is None:
             continue
@@ -43,19 +57,19 @@ def directory_page(book, query, offset, limit, viewer="", destinations=(), selec
         extension = contact.extension if manual and (uri or not number) else ""
         if not (number or uri or extension):
             continue
+        if accounts:
+            grouped.add(contact.id)
         total += 1
         if not merge and (total <= offset or len(candidates) >= limit):
             continue
         identity = contact.id if manual else ldap_contact_uid(contact)
         candidates.append((contact.display_name(), identity, contact, number, uri, extension))
     if merge:
-        needle = query.strip().casefold()
         for row in destinations:
-            if not row.metadata.get("directory_destination"):
+            if not row.metadata.get("directory_destination") or row.linked_contact_id in grouped:
                 continue
             uri = next(portable_sip_uris([row.sip_uri]), "") if row.sip_uri and not row.addressing.managed_account else ""
-            fields = (row.display_name, row.extension, row.number, uri)
-            if query and not any(needle in f.casefold() for f in fields if f):
+            if not matches(row, uri):
                 continue
             candidates.append((row.display_name, row.id, row, row.number, uri, row.extension))
         candidates.sort(key=lambda item: (item[0].casefold(), item[1]))
@@ -71,6 +85,10 @@ def directory_page(book, query, offset, limit, viewer="", destinations=(), selec
             metadata = {"contact_source": record.source_id, "quick_dial": record.quick_dial,
                         "contact_numbers": list(remote_numbers(record)), "organization": record.organization,
                         "categories": sorted(record.categories)}
+            if record.numbers:
+                metadata["number_labels"] = number_labels(record)
+            if identity in grouped and record.source_id == MANUAL_SOURCE:
+                metadata["linked_accounts"] = [{"id": a.id, "extension": a.extension} for a in links[identity]]
         else:
             metadata = {"contact_source": "internal", "quick_dial": record.metadata.get("quick_dial", True)}
         items.append({"id": identity, "name": name, "extension": extension,
@@ -173,6 +191,8 @@ async def websocket_search(hass, connection, msg):
             options.setdefault(item["id"], []).append({k: item[k] for k in ("key", "number", "label")})
         for item in result["items"]:
             item["quick_choices"] = options.get(item["id"], [])
+            for account in item["metadata"].get("linked_accounts", ()):
+                account["quick_choices"] = options.get(account["id"], [])
     connection.send_result(msg["id"], result)
 
 
