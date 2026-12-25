@@ -466,9 +466,3 @@ output:
 - platform: ledc
   pin: GPIO5
   id: backlight_pwm
-
-packages:
-  battery_policy: !include
-    file: ${ '../features/battery_saver/dimming.yaml' if _fw_battery_saver else '../features/shared/absent.yaml' }
-    vars:
-      battery_touch_id: my_touchscreen

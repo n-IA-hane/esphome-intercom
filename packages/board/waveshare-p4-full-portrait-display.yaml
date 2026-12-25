@@ -40,9 +40,3 @@ output:
   pin: ${display_backlight_pin}
   inverted: false
   frequency: 1000Hz
-
-packages:
-  battery_policy: !include
-    file: ${ '../features/battery_saver/dimming.yaml' if _fw_battery_saver else '../features/shared/absent.yaml' }
-    vars:
-      battery_touch_id: main_touch

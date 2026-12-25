@@ -286,7 +286,7 @@ packages:
   settings_sync: !include '../../../lvgl/lvgl_settings_p4_unified_boot.yaml'
   artwork: ${ _p4_artwork if _fw_sendspin else {} }
   timers: ${ _p4_timers if _fw_timers else {} }
-  playback: ${ _p4_player if _fw_playback and _fw_battery_saver else {} }
+  playback: ${ _p4_player if _fw_playback else {} }
   phone_hooks: ${ _p4_phone_hooks if _fw_voip else {} }
   phone_lifecycle: ${ _p4_phone_lifecycle if _fw_voip else {} }
 defaults:
@@ -306,14 +306,14 @@ defaults:
             lambda: !lambda |-
               return ${ 'id(phone).is_idle()' if _fw_voip else 'true' };
           then:
-          - script.execute: backlight_timer
+          - script.execute: screen_activity
       on_play:
-      - script.execute: backlight_timer
+      - script.execute: screen_activity
       on_pause:
-      - script.execute: backlight_timer
+      - script.execute: screen_activity
       on_idle:
       - delay: 200ms
-      - script.execute: backlight_timer
+      - script.execute: screen_activity
   _p4_boot_200_0:
   - lambda: !lambda |-
       id(peer_name) = id(phone).get_current_destination();
@@ -381,8 +381,6 @@ defaults:
     lv_obj_set_width(id(call_ended_reason_label), layout[RIGHT_TEXT_W]);
   _p4_render_0:
   - script.execute: runtime_project_ui_phase
-  _p4_render_1:
-  - script.execute: backlight_timer
   _p4_render_2:
   - if:
       condition:
@@ -875,7 +873,7 @@ defaults:
     - script.execute: set_idle_or_mute_phase
     - script.execute: draw_display
   - id: !extend 'render_ui_state'
-    then: ${ _p4_render_0 + (_p4_render_1 if _fw_battery_saver else []) + _p4_render_2 + (_p4_render_3 if _fw_voip else []) + _p4_render_4 }
+    then: ${ _p4_render_0 + _p4_render_2 + (_p4_render_3 if _fw_voip else []) + _p4_render_4 }
   - id: !extend 'ui_tts_started'
     then:
     - lambda: !lambda |-
@@ -902,7 +900,6 @@ defaults:
         id(runtime_response_text_ready) = !t.empty();
         // TTS can take over a visible Sendspin cover before the phase changes.
         id(sync_avatar).execute();
-        ${ 'if (id(battery_saver).state) { id(backlight_timer).stop(); id(backlight_pwm).set_level(1.0f); }' if _fw_battery_saver else '' }
     - if:
         condition:
           lambda: !lambda |-
@@ -1151,7 +1148,6 @@ defaults:
     - script.stop: ai_animation_loop
     - lambda: !lambda |-
         id(idle_anim).pause();
-        ${ 'id(backlight_timer).execute();' if _fw_battery_saver else '' }
         id(peer_name) = id(phone).get_active_peer_name();
     - lvgl.label.update:
         id: call_ringing_out_status_label
@@ -1160,7 +1156,6 @@ defaults:
   - id: !extend 'ui_call_dest_ringing'
     then:
     - lambda: !lambda |-
-        ${ 'id(backlight_timer).execute();' if _fw_battery_saver else '' }
         id(peer_name) = id(phone).get_active_peer_name();
     - lvgl.label.update:
         id: call_ringing_out_peer_label

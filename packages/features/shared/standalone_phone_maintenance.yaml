@@ -24,3 +24,4 @@ packages:
   answer_sound: ${ _phone_answer_sound if _fw_feedback else {} }
   lifecycle: !include 'maintenance.yaml'
   state: !include 'ota_state.yaml'
+  idle: !include ${ '../presentation/screen_timeout.yaml' if _fw_lvgl else 'absent.yaml' }

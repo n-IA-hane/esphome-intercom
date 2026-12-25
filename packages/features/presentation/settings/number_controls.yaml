@@ -52,3 +52,27 @@ voip: !include
     label_id: ui_voip_gain_value_label
     slider_id: ui_voip_gain_slider
     sync_id: settings_sync_voip_gain
+screen_dim_percent: !include
+  file: number_control.yaml
+  vars:
+    number_id: screen_dim_percent
+    control_label: Reduce brightness by
+    label_id: ui_screen_dim_percent_label
+    slider_id: ui_screen_dim_percent_slider
+    sync_id: settings_sync_screen_dim_percent
+screen_dim_after: !include
+  file: number_control.yaml
+  vars:
+    number_id: screen_dim_after
+    control_label: Dim after (0 = never)
+    label_id: ui_screen_dim_after_label
+    slider_id: ui_screen_dim_after_slider
+    sync_id: settings_sync_screen_dim_after
+screen_timeout: !include
+  file: number_control.yaml
+  vars:
+    number_id: screen_timeout
+    control_label: Screen off (0 = never)
+    label_id: ui_screen_timeout_label
+    slider_id: ui_screen_timeout_slider
+    sync_id: settings_sync_screen_timeout

@@ -543,14 +543,14 @@ defaults:
       align: TOP_MID
       y: 90%
       text: ''
-      text_color: 16777215
+      text_color: 0xA8A8A8
       text_font: font_clock
   - label:
       id: top_battery_label
       align: TOP_MID
       y: 82%
       text: ''
-      text_color: 16777215
+      text_color: 0xA8A8A8
       text_font: font_clock
   _round_phone_pages:
   - id: call_idle_page

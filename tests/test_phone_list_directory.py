@@ -70,6 +70,8 @@ class LdapDirectory {
     assert(row==1 && option<2);
     return option ? Choice{"+39001","cell",false} : Choice{"Daniele","418",true};
   }
+  size_t preferred=SIZE_MAX;
+  size_t preferred_choice(size_t row) const { return row==1 ? preferred : SIZE_MAX; }
   size_t dialed=SIZE_MAX;
   std::array<Person,2> people{{{"Zulu","412","back"},{"Ada","413","next"}}};
   bool browse_available() const { return available; }
@@ -131,12 +133,16 @@ auto press=[&](unsigned i) {
   input.press((box.x1+box.x2)/2,(box.y1+box.y2)/2);
 };
 auto tap=[&](unsigned i){ press(i); input.release();paint(); };
+auto hold=[&](unsigned i){ press(i); input.pump(850); input.release();paint(); };
+auto field=[&](unsigned i,unsigned j){ return std::string(lv_label_get_text(lv_obj_get_child(slot(i),j))); };
 paint();
 assert(label(0)=="Quick 100");
 directory.available=true;
 directory.changed();paint();
 assert(label(0)=="Phonebook" && label(1)=="Quick 100");
 assert(lv_obj_get_child_count(id(rows))==10);
+hold(1);hold(2);
+assert(phone.calls==0 && phone.pickups==0);
 tap(1);tap(2);
 assert(phone.calls==1 && phone.pickups==1);
 lv_obj_scroll_to_y(id(rows),LV_COORD_MAX,LV_ANIM_OFF); paint();
@@ -154,6 +160,7 @@ const auto reads=group_reads;
 assert(label(0)=="Quick dial" && label(1)=="Loading...");
 tap(1);assert(directory.calls==0);
 directory.complete(2);paint();
+assert(field(2,2)=="Choose a number");
 assert(label(1)=="Zulu" && label(2)=="Ada" && label(3)=="Next page");
 press(1);
 directory.browse_next(); directory.complete(2); paint();
@@ -176,6 +183,18 @@ assert(directory.calls==2 && directory.selected=="next" && directory.dialed==0);
 tap(0);directory.complete(2);paint();
 for(int step:{-1,-1,0,1,0}) {assert(directory.navigate(step));paint();}
 assert(directory.calls==3 && directory.selected=="next" && directory.dialed==1);
+directory.preferred=1;
+tap(0);directory.complete(2);paint();
+assert(field(2,0)=="\U000F04CE" && field(2,2)=="+39001" && field(2,3)=="\U000F0142");
+hold(1);assert(directory.calls==3 && label(2)=="Ada");
+tap(2);assert(directory.calls==4 && directory.dialed==1 && !directory.open);
+tap(0);directory.complete(2);paint();
+hold(2);assert(directory.calls==4 && label(0)=="Ada" && field(2,0)=="\U000F04CE");
+tap(1);assert(directory.calls==5 && directory.dialed==0 && !directory.open);
+tap(0);directory.complete(2);paint();
+for(int step:{-1,-1,0}) {assert(directory.navigate(step));paint();}
+assert(directory.calls==5 && label(0)=="Ada");
+tap(2);assert(directory.calls==6 && directory.dialed==1);
 assert(phone.calls==1 && phone.pickups==1);
 tap(0);
 lv_screen_load(id(blank_page)->obj);lv_refr_now(nullptr);

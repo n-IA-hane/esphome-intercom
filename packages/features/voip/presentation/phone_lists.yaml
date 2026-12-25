@@ -29,6 +29,7 @@ defaults:
           then:
             - lambda: id(contacts_list_view).set_directory(id(phone_directory));
   _contacts_browse_glyphs:
+    - "\U000F04CE"
     - "\U000F0141"
     - "\U000F0142"
   _contacts_order_quick: |-

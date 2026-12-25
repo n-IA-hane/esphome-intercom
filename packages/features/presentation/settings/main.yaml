@@ -226,7 +226,7 @@ substitutions:
           + (_settings_voice_section if _settings_voice_widgets else [])
           + (_settings_voip_section + _settings_accounts_section if _fw_voip else [])
           + (_settings_sendspin_section if _fw_sendspin else [])
-          + (_settings_power_section if _fw_battery_saver | default(false) else []) }
+          + _settings_power_section }
 packages:
   audio_video: !include audio_video.yaml
   voip: !include ${ 'voip.yaml' if _fw_voip else '../../shared/absent.yaml' }

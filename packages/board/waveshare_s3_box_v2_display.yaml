@@ -4,22 +4,6 @@
 # https://github.com/sponsors/n-IA-hane
 
 # Waveshare V2 LCD, touchscreen and backlight wiring.
-# Follow completed light transitions even for temporary unpublished levels.
-# Touch may request light through the existing policy, never resume LVGL alone.
-lvgl:
-  resume_on_input: false
-esphome:
-  build_flags:
-    - -DUSE_LVGL_BACKLIGHT_BLANK
-  on_boot:
-    - priority: -250
-      then:
-        - lambda: |-
-            auto sync = []() {
-              id(ota_display).set_screen_on(id(backlight).current_values.is_on());
-            };
-            id(backlight).add_target_state_reached_callback(sync);
-            sync();
 display:
 - platform: mipi_spi
   bus_mode: quad

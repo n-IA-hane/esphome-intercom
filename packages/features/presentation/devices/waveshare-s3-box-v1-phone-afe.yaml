@@ -82,7 +82,7 @@ defaults:
   _v1_call_page:
     id: call_page
     bg_color: 0
-    widgets: ${ _call_controls + (_legacy_saver.widgets if _fw_battery_saver else []) }
+    widgets: ${ _call_controls }
   _v1_options_swipe:
       - if:
           condition:
@@ -144,11 +144,6 @@ defaults:
     file: ../settings/v1_caller_images.yaml
     vars:
       row_y: 120
-  _legacy_saver: !include
-    file: ../settings/legacy_battery_saver.yaml
-    vars:
-      row_align: TOP_MID
-      row_y: 73
   _call_controls:
     - label:
         align: TOP_MID
@@ -207,5 +202,4 @@ packages:
     vars:
       _photo_labels: [call_peer_label]
   caller_image_options: ${ _v1_caller_images.package if _v1_has_images else {} }
-  battery_saver_widget: ${ _legacy_saver.package if _fw_battery_saver else {} }
   visibility: !include '../visibility.yaml'

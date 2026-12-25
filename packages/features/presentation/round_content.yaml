@@ -15,7 +15,7 @@ script:
 - id: !extend 'ui_va_end'
   then:
   - script.stop: reply_pagination_timer
-  - lambda: ${_round_display_activity}
+  - script.execute: screen_activity
   - text_sensor.template.publish:
       id: text_request
       state: ''

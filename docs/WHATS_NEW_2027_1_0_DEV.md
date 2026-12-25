@@ -57,6 +57,17 @@ New calls follow the offline rule and current calls continue. The option
 starts off. Each [receptionist](ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist)
 has separate controls for phone availability and physical presence.
 
+## ESP phonebook and screen timeout
+
+Tap the starred number in the full ESP phonebook to call it. Hold the
+contact to choose another number. Without a preferred number, a tap opens
+the choices. [See how the phonebook handles several numbers](DIALING_CONTACTS.md#on-an-esp-phone).
+
+The clock and status icons use a softer gray. Set how much to dim after
+inactivity and when to turn the screen off. Both delays start at zero.
+[Set the two screen timers](../packages/README.md#screen-dimming-and-timeout)
+after updating your ESP firmware.
+
 ## Give each account its own favorites
 
 In **Contacts**, the **Phonebook** column tells you who can find the courier in

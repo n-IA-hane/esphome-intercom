@@ -1,0 +1,152 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+# Use LVGL's own input clock and the same black system layer as manual off.
+defaults:
+  _screen_light: ${ firmware_ota_light | default('backlight') }
+  _screen_key:
+    binary_sensor:
+      - id: !extend '${ firmware_primary_button_id | default("main_button") }'
+        on_press:
+          - script.execute: screen_wake
+  _screen_phone:
+    voip_stack:
+      on_ringing:
+        - script.execute: screen_activity
+      on_calling:
+        - script.execute: screen_activity
+      on_in_call:
+        - script.execute: screen_activity
+      on_idle:
+        - script.execute: screen_activity
+  _screen_voice:
+    runtime_controller:
+      policies:
+        va_state:
+          on_change:
+            - script.execute: screen_activity
+packages:
+  screen_key: ${ _screen_key if firmware_screen_button | default(true) else {} }
+  screen_phone: ${ _screen_phone if _fw_voip else {} }
+  screen_voice: ${ _screen_voice if _fw_voice else {} }
+
+number:
+  - platform: template
+    name: Screen timeout
+    id: screen_timeout
+    icon: mdi:monitor-off
+    entity_category: config
+    unit_of_measurement: s
+    mode: box
+    min_value: 0
+    max_value: 3600
+    step: 1
+    initial_value: 0
+    restore_value: true
+    optimistic: true
+  - platform: template
+    name: Screen dim delay
+    id: screen_dim_after
+    icon: mdi:brightness-6
+    entity_category: config
+    unit_of_measurement: s
+    mode: box
+    min_value: 0
+    max_value: 3600
+    step: 1
+    initial_value: 0
+    restore_value: true
+    optimistic: true
+  - platform: template
+    name: Screen brightness reduction
+    id: screen_dim_percent
+    icon: mdi:brightness-percent
+    entity_category: config
+    unit_of_measurement: "%"
+    mode: box
+    min_value: 1
+    max_value: 99
+    step: 1
+    initial_value: 50
+    restore_value: true
+    optimistic: true
+
+lvgl:
+  id: screen_lvgl
+  resume_on_input: false
+
+# Consume the entire first touch while paused. Only release may resume LVGL.
+touchscreen:
+  - id: !extend '${ firmware_screen_touch | default("touch") }'
+    on_touch:
+      - lambda: if (!id(screen_lvgl).is_paused()) id(screen_activity).execute();
+    on_release:
+      - script.execute: screen_wake
+
+script:
+  # Only direct physical input overrides a manual light-off request.
+  - id: screen_wake
+    then:
+      - lambda: |-
+          if (!id(g_ota_in_progress) && !id(${_screen_light}).remote_values.is_on())
+            id(${_screen_light}).turn_on().set_transition_length(0).perform();
+          id(screen_activity).execute();
+  - id: screen_activity
+    then:
+      - lambda: |-
+          auto *display = id(screen_lvgl).get_disp();
+          if (!display || id(g_ota_in_progress)) return;
+          lv_display_trigger_activity(display);
+          auto &light = *id(${_screen_light});
+          if (!light.remote_values.is_on() || light.is_transformer_active()) return;
+          if (!light.current_values.is_on() ||
+              light.current_values.get_brightness() != light.remote_values.get_brightness())
+            light.turn_on().set_transition_length(0).set_publish(false).set_save(false).perform();
+
+esphome:
+  build_flags:
+    - -DUSE_LVGL_BACKLIGHT_BLANK
+  on_boot:
+    - priority: -250
+      then:
+        - lambda: |-
+            auto sync = []() {
+              id(ota_display).set_screen_on(id(${_screen_light}).current_values.is_on());
+            };
+            id(${_screen_light}).add_target_state_reached_callback(sync);
+            sync();
+        - lambda: |-
+            auto reset = [](float) { id(screen_activity).execute(); };
+            id(screen_timeout).add_on_state_callback(reset);
+            id(screen_dim_after).add_on_state_callback(reset);
+            id(screen_dim_percent).add_on_state_callback(reset);
+            id(${_screen_light}).add_remote_values_callback([]() {
+              lv_display_trigger_activity(id(screen_lvgl).get_disp());
+            });
+            id(screen_lvgl).add_on_idle_callback([](uint32_t idle_ms) {
+              const float off = id(screen_timeout).state;
+              const float dim = id(screen_dim_after).state;
+              if (!(off > 0 || dim > 0) || id(g_ota_in_progress)) return;
+              auto &light = *id(${_screen_light});
+              if (!light.remote_values.is_on() || light.is_transformer_active()) return;
+              if (${ 'id(phone).is_active()' if _fw_voip else 'false' } ||
+                  ${ 'id(g_va_state) != 0 || id(va).is_running()' if _fw_voice else 'false' }) {
+                id(screen_activity).execute();
+                return;
+              }
+              if (off > 0 && idle_ms >= off * 1000) {
+                light.turn_off().set_transition_length(0).set_publish(false).set_save(false).perform();
+                return;
+              }
+              if (!(dim > 0 && idle_ms >= dim * 1000)) return;
+              // Always reduce from the user's target, never from the preceding dimmed level.
+              const float requested = light.remote_values.get_brightness();
+              const float reduced = requested * (1.0f - id(screen_dim_percent).state / 100.0f);
+              // Keep at least one 14-bit PWM step after gamma correction, without brightening.
+              const float floor = light.gamma_uncorrect_lut(1.0f / 16383.0f);
+              const float target = std::min(requested, std::max(floor, reduced));
+              if (light.current_values.get_brightness() != target)
+                light.turn_on().set_brightness(target).set_transition_length(0).set_publish(false).set_save(false).perform();
+            });

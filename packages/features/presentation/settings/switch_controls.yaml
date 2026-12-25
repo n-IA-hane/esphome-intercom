@@ -75,13 +75,6 @@ video: !include
     control_label: Send video
     widget_id: ui_video_send_sw
     sync_id: settings_sync_video_send
-battery_saver: !include
-  file: switch_control.yaml
-  vars:
-    switch_id: battery_saver
-    control_label: Battery saver
-    widget_id: ui_battery_saver_sw
-    sync_id: settings_sync_battery_saver
 wake_word_sound: !include
   file: switch_control.yaml
   vars:

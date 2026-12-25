@@ -29,7 +29,6 @@ packages:
   maintenance: !include '../features/shared/standalone_phone_maintenance.yaml'
 substitutions:
   _fw_battery_saver: ${ 'battery_saver' in firmware_features and 'display' in firmware_features and 'voip' in firmware_features }
-  _battery_saver_enabled: ${ 'id(battery_saver).state' if _fw_battery_saver else 'false' }
   _v2_afe: false
   _v2_average: ${ (mic_mix | lower) == 'average' }
   v2_compiler_optimization: PERF

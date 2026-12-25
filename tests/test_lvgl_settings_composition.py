@@ -95,7 +95,7 @@ def test_round_bootstrap_preserves_settings_registry_and_owner_callbacks(scene, 
     assert "id(g_settings_pages).clear();" in actions
     assert "id(g_settings_pages).push_back(id(settings_continuous_page)->obj);" in actions
     assert "backlight_timer" not in actions
-    assert "apply_battery_saver" in text([entry for entry in boot if entry["priority"] == -200])
+    assert "screen_dim_after" in text(boot)
     assert "init_in_progress" in actions
     lifecycle = [entry for entry in boot if entry["priority"] == 700]
     assert len(lifecycle) == 1
@@ -105,9 +105,6 @@ def test_round_bootstrap_preserves_settings_registry_and_owner_callbacks(scene, 
     assert any("delay" in action for action in lifecycle[0]["then"])
     assert any(entry["priority"] == -100 for entry in boot)
     registrations = [entry for entry in boot if entry["priority"] == -200 and "settings_sync_widgets" in text(entry)]
-    battery = [entry for entry in boot if entry["priority"] == -200 and "apply_battery_saver" in text(entry)]
-    assert len(battery) == 1
-    assert "id(battery_saver).add_on_state_callback" in text(battery[0])
     assert len(registrations) == 1
     for marker in ("master_volume", "LV_EVENT_SCREEN_LOADED", "settings_sync_widgets"):
         assert marker in text(registrations[0])
@@ -132,7 +129,9 @@ def test_settings_match_compiled_capabilities(scene, variant):
     assert ("ns_switch" in ids) is mono_afe
     assert ("agc_switch" in ids) is mono_afe
     owners = {
-        "ui_battery_saver_sw": ("battery_saver" in scene_features(scene, variant), "battery_saver"),
+        "ui_screen_timeout_slider": (True, "screen_timeout"),
+        "ui_screen_dim_after_slider": (True, "screen_dim_after"),
+        "ui_screen_dim_percent_slider": (True, "screen_dim_percent"),
         "ui_auto_answer_sw": (has_voip, "auto_answer_switch"),
         "ui_dnd_sw": (has_voip, "dnd_switch"),
         "ui_receive_caller_images_sw": (has_images, "receive_caller_images"),
@@ -168,8 +167,7 @@ def test_settings_match_compiled_capabilities(scene, variant):
         expected.extend([("voip", "voip", "VoIP"), ("accounts", "accounts", "SIP accounts")])
     if has_sendspin:
         expected.append(("sendspin", "sendspin", "Sendspin"))
-    if "battery_saver" in features:
-        expected.append(("power", "power", "Power"))
+    expected.append(("power", "power", "Power"))
     assert_sections(controls, expected)
     wrapper = controls["settings_page_wrapper"]
     header = controls["settings_page_header"]
@@ -251,7 +249,7 @@ def assert_sections(controls, expected):
                 assert button == "voice"
             elif name.startswith("ui_sendspin"):
                 assert button == "sendspin"
-            elif name.startswith("ui_battery"):
+            elif name.startswith("ui_screen_"):
                 assert button == "power"
             else:
                 assert button == "audio"

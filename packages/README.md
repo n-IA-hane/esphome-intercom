@@ -181,32 +181,31 @@ its limit. Lower **Master Volume** and press **Start** again. The test sounds
 use a separate mixer input, so turning down the media player alone may leave
 them just as loud. Wait for both sounds and **Calibrated**.
 
-## Battery saver
+## Screen dimming and timeout
 
-The supplied Waveshare P4, Waveshare 1.85-inch and Spotpear Ball V2 display
-recipes include `battery_saver` in `firmware_features`. It starts enabled on
-first use. Open **Options > Power > Battery saver** on the panel or change the same
-switch in Home Assistant. The V1 telephone with a single screen places the
-switch on that screen. ESPHome remembers the selection across restarts.
+Open **Options > Power** on a display with the full Options page, or use
+the device's configuration controls in Home Assistant. The panel and HA
+share the same settings. The device remembers them after a restart.
 
-Turning the switch off cancels the idle timer and hides the battery icon.
-Manual backlight control and speaker mute remain available. On panels with a
-battery gauge the voltage sensors remain available to Home Assistant.
-P4 profiles dim in two stages and do not estimate a battery percentage.
+| Action | Home Assistant settings | Example |
+| --- | --- | --- |
+| Dim the screen | **Screen brightness reduction** and **Screen dim delay** | Reduce by 30% after 30 seconds. A brightness of 80% becomes 56%. |
+| Turn off the screen | **Screen timeout** | Turn off after 120 seconds of inactivity. |
 
-On the Waveshare 1.85C Box V2 FULL and phone profiles, turning the backlight
-off also clears the LCD to black, including the Wi-Fi and Home Assistant
-indicators, then pauses LVGL. Turning it back on redraws the current page.
-A touch that wakes the panel from automatic standby does not press the
-underlying control. With automatic dimming disabled or omitted, use the
-manual backlight control to turn the panel back on. OTA progress temporarily
-replaces a blank screen. An interrupted update restores the backlight state.
+Both timers count from the last interaction. Set either delay to **0** to
+disable that action. Both start at zero. If the timeout comes first, the
+screen goes straight to black. The reduction applies once to your chosen
+brightness. For exact times, enter seconds in Home Assistant.
 
-For a fixed installation, remove just `battery_saver` from the feature list
-and rebuild. This omits the switch, its widget, automatic dimming, battery
-sensors and battery icons. Keep `display` for the rest of the interface.
-For example, a standalone display phone can use
-`firmware_features: [voip, directory, blf, mwi, display]`.
+Automatic standby clears the whole screen to black, including the clock
+and network indicators, pauses LVGL and turns off the backlight. The first
+wake touch does not activate the control beneath it. Calls and Assist wake
+an automatically blanked screen and keep it awake while active. Manually
+turning off the backlight keeps it off until you wake it yourself.
+
+The former **Battery saver** switch has been retired. On boards with an ADC,
+the `battery_saver` build flag still includes the existing battery telemetry.
+The screen timers work independently of the flag and of battery voltage.
 
 ## On-device Options
 
@@ -220,7 +219,7 @@ section to switch. Only the controls included in your build appear.
 | **VoIP** | Set auto answer, the auto-answer sound, Do not disturb, caller images, outgoing video, camera quality and microphone gain for calls. |
 | **SIP accounts** | [Check registrations and choose the outgoing line](../docs/ESP_REGISTRATION.md#check-each-line-on-the-screen). The phone can receive calls on one line while another is offline. |
 | **Sendspin** | Read the pairing code and confirm or cancel pairing. |
-| **Power** | Turn battery saver on or off. |
+| **Power** | Set the dimming percentage and the two independent idle times. |
 
 On Spotpear Ball V2 and Waveshare Box V2 **FULL**, swipe up through **Assist**,
 **Contacts** and **Dialer** to reach **Options**. Swipe down to go back.

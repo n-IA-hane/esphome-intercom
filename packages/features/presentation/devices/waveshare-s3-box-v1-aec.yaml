@@ -176,7 +176,6 @@ script:
       // TTS can take over a visible Sendspin cover before the phase changes.
       id(sync_avatar).execute();
   - script.stop: reply_pagination_timer
-  - lambda: ${_round_display_hold}
   - if:
       condition:
         lambda: !lambda |-
@@ -338,12 +337,12 @@ defaults:
     media_player:
     - id: !extend 'speaker_media_player'
       on_play:
-      - lambda: ${_round_display_activity}
+      - script.execute: screen_activity
       on_pause:
-      - lambda: ${_round_display_activity}
+      - script.execute: screen_activity
       on_idle:
       - delay: 200ms
-      - lambda: ${_round_display_activity}
+      - script.execute: screen_activity
   _v1_boot_fallback_0:
   - globals.set:
       id: init_in_progress
@@ -365,7 +364,7 @@ defaults:
       id(g_settings_pages).clear();
       id(g_settings_pages).push_back(id(settings_continuous_page)->obj);
   _v1_boot_4:
-  - lambda: ${_round_display_activity}
+  - script.execute: screen_activity
   _v1_boot_5:
   - micro_wake_word.stop: null
   _v1_boot_6:
@@ -954,14 +953,14 @@ defaults:
       align: TOP_MID
       y: 90%
       text: ''
-      text_color: 16777215
+      text_color: 0xA8A8A8
       text_font: font_clock
   - label:
       id: top_battery_label
       align: TOP_MID
       y: 82%
       text: ''
-      text_color: 16777215
+      text_color: 0xA8A8A8
       text_font: font_clock
   _v1_timer_overlay:
   - obj:
@@ -1144,8 +1143,7 @@ defaults:
   _v1_timer_geometry_3: lv_obj_set_width(id(timer_bar), ym[2] - 4);
   _v1_render_0:
   - script.execute: runtime_project_ui_phase
-  _v1_render_1:
-  - lambda: ${_round_display_activity}
+  _v1_render_1: []
   _v1_render_2:
   - if:
       condition:
@@ -1218,7 +1216,6 @@ switch:
 touchscreen:
 - id: !extend 'touch'
   on_touch:
-  - lambda: ${_round_display_activity}
   - if:
       condition:
         runtime_controller.is_active:

@@ -58,7 +58,9 @@ def test_standalone_round_options_share_controls_without_assist_or_playback(boar
         ("ui_aec_sw", "aec_switch"), ("ui_aec_mode_dd", "aec_mode_select"),
         ("ui_auto_answer_sw", "auto_answer_switch"), ("ui_auto_answer_sound_sw", "auto_answer_sound"),
         ("ui_dnd_sw", "dnd_switch"), ("ui_receive_caller_images_sw", "receive_caller_images"),
-        ("ui_battery_saver_sw", "battery_saver"),
+        ("ui_screen_dim_after_slider", "screen_dim_after"),
+        ("ui_screen_dim_percent_slider", "screen_dim_percent"),
+        ("ui_screen_timeout_slider", "screen_timeout"),
     ):
         event = "on_release" if widget.endswith("_slider") else "on_change"
         assert owner in text(controls[widget][event])
@@ -70,9 +72,9 @@ def test_v1_full_preserves_its_direct_swipe_from_assist_to_contacts_or_options(w
     settings = {} if with_phone else {"firmware_features": ("voice", "wake_word", "display")}
     device = profile("experimental/waveshare-s3-touch-lcd-1.85c/"
                      "waveshare-s3-touch-lcd-1.85c-box-full-afe.yaml", **settings)
-    sections = {"audio", "voice"}
+    sections = {"audio", "voice", "power"}
     if with_phone:
-        sections.update(("voip", "accounts", "sendspin", "power"))
+        sections.update(("voip", "accounts", "sendspin"))
     options = options_page(device, sections)
     assert int(by_id(options, "settings_audio_button")["width"]) == 255
     assert "ui_wake_word_sw" in text(by_id(options, "settings_voice_controls"))

@@ -46,7 +46,11 @@ struct Scene {
       ++static_cast<Scene *>(lv_display_get_user_data(d))->flushes;
       lv_display_flush_ready(d);
     });
+#if LVGL_VERSION_MINOR >= 6
+    lv_obj_set_scrollable(lv_display_get_screen_active(display), false);
+#else
     lv_obj_remove_flag(lv_display_get_screen_active(display), LV_OBJ_FLAG_SCROLLABLE);
+#endif
     button = lv_button_create(lv_display_get_screen_active(display));
     lv_obj_remove_style_all(button);
     lv_obj_set_pos(button, 40, 60);
@@ -175,7 +179,12 @@ int main(int argc, char **argv) {
     Scene s(360,360);
     auto *list=lv_obj_create(lv_display_get_screen_active(s.display));
     lv_obj_set_pos(list,150,20); lv_obj_set_size(list,180,280);
-    lv_obj_set_scroll_dir(list,LV_DIR_VER); lv_obj_remove_flag(list,LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_set_scroll_dir(list,LV_DIR_VER);
+#if LVGL_VERSION_MINOR >= 6
+    lv_obj_set_scroll_elastic(list, false);
+#else
+    lv_obj_remove_flag(list,LV_OBJ_FLAG_SCROLL_ELASTIC);
+#endif
     auto *content=lv_obj_create(list); lv_obj_set_size(content,120,800);
     lv_obj_set_pos(content,0,0); lv_obj_update_layout(list); s.pump(40);
     assert(lv_obj_get_scroll_y(list)==0);
@@ -240,5 +249,5 @@ int main(int argc, char **argv) {
                 virtual_count,virtual_bytes,reference_count,reference_bytes);
     assert(virtual_count==reference_count && virtual_bytes==reference_bytes);
   } else { assert(false); }
-  std::printf("PASS real_lvgl_9_5 %s\n",mode.c_str());
+  std::printf("PASS real_lvgl_%d_%d %s\n", lv_version_major(), lv_version_minor(), mode.c_str());
 }

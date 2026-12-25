@@ -158,7 +158,6 @@ script:
       // TTS can take over a visible Sendspin cover before the phase changes.
       id(sync_avatar).execute();
   - script.stop: reply_pagination_timer
-  - lambda: ${_round_display_hold}
   - if:
       condition:
         lambda: return id(current_mode) == 0 && id(ui_state) == ${ui_state_va_replying};
@@ -237,12 +236,12 @@ defaults:
     media_player:
     - id: !extend 'speaker_media_player'
       on_play:
-      - lambda: ${_round_display_activity}
+      - script.execute: screen_activity
       on_pause:
-      - lambda: ${_round_display_activity}
+      - script.execute: screen_activity
       on_idle:
       - delay: 200ms
-      - lambda: ${_round_display_activity}
+      - script.execute: screen_activity
   _round_draw_base:
   - lambda: !lambda |-
       // Determine target page
@@ -353,14 +352,11 @@ defaults:
         binary_sensor.is_on: is_idle_screen
       then:
       - script.execute: update_idle_labels
-  _round_touch_common:
-  - lambda: ${_round_display_activity}
   _round_phone_ui: !include '../voip/presentation/round.yaml'
   _round_timer_ui: !include '../timers/presentation/round.yaml'
   _round_artwork: !include '../../media_player/sendspin_artwork.yaml'
   _round_render_before_phone:
   - script.execute: runtime_project_ui_phase
-  - lambda: ${_round_display_activity}
   - if:
       condition:
         lambda: return id(ui_state) == ${ui_state_va_listening};
@@ -376,7 +372,7 @@ defaults:
   - script.execute: draw_display
 touchscreen:
 - id: !extend 'touch'
-  on_touch: ${ _round_touch_common + (_round_touch_timer if _round_has_timers else []) }
+  on_touch: ${ _round_touch_timer if _round_has_timers else [] }
 substitutions:
   _round_has_phone: ${ _fw_display and _fw_voip }
   _round_has_timers: ${ _fw_display and _fw_timers }

@@ -15,8 +15,9 @@ namespace {
 
 // Quick calls and BLF pickup use 0 and 1. An LDAP id can equal a label or
 // navigation key, so identity alone must never choose the action.
-enum BrowseAction : uint8_t { OPEN_BOOK = 2, CLOSE_BOOK, PREVIOUS_PAGE, NEXT_PAGE, RETRY_PAGE, CALL_ENTRY, BACK_TO_PAGE, FIRST_CHOICE };
+enum BrowseAction : uint8_t { OPEN_BOOK = 2, CLOSE_BOOK, PREVIOUS_PAGE, NEXT_PAGE, RETRY_PAGE, CALL_ENTRY, CALL_PREFERRED, SHOW_CHOICES, BACK_TO_PAGE, FIRST_CHOICE };
 constexpr auto BOOK_ICON = "\U000F011C";
+constexpr auto STAR_ICON = "\U000F04CE";
 constexpr auto LEFT_ICON = "\U000F0141";
 constexpr auto RIGHT_ICON = "\U000F0142";
 
@@ -71,8 +72,20 @@ void render_directory(const ldap_directory::LdapDirectory &directory, uint32_t i
     row.action = CALL_ENTRY;
     row.set_id(contact->stable_id());
     row.set_name(contact->name);
-    row.set_detail(contact->number);
     row.set_leading(BOOK_ICON);
+    if (directory.choice_count(index) > 1) {
+      const auto preferred = directory.preferred_choice(index);
+      row.set_trailing(RIGHT_ICON);
+      if (preferred != SIZE_MAX) {
+        row.action = CALL_PREFERRED;
+        row.set_leading(STAR_ICON);
+        row.set_detail(directory.choice(index, preferred).user);
+      } else {
+        row.set_detail("Choose a number");
+      }
+    } else {
+      row.set_detail(contact->number);
+    }
   }
 }
 
@@ -108,7 +121,7 @@ void PhoneListView::render_directory_(uint32_t index, RowData &row) const {
   }
   const auto choice = directory.choice(this->choice_row_, index - 1);
   row.action = FIRST_CHOICE + index - 1;
-  row.set_leading(BOOK_ICON);
+  row.set_leading(directory.preferred_choice(this->choice_row_) == index - 1 ? STAR_ICON : BOOK_ICON);
   row.set_name(choice.user);
   if (choice.account && !choice.label.empty()) {
     row.set_name(std::string(choice.user) + " (" + std::string(choice.label) + ")");
@@ -128,6 +141,8 @@ bool PhoneListView::navigate_(int step) {
   } else {
     RowData row;
     this->render_directory_(this->focus_, row);
+    // Hardware navigation has no long press. Keep every destination reachable.
+    if (row.action == CALL_PREFERRED) row.action = SHOW_CHOICES;
     if (row.enabled && row.id[0]) this->select_directory(row.id.data(), row.action, row.scope.data());
   }
   return true;
@@ -168,11 +183,15 @@ bool PhoneListView::select_directory(std::string_view id, uint8_t action, std::s
     if (action == RETRY_PAGE && directory->browse_error()) directory->browse_open();
     else if (action == PREVIOUS_PAGE && directory->browse_has_previous()) directory->browse_previous();
     else if (action == NEXT_PAGE && directory->browse_has_next()) directory->browse_next();
-    else if (action == CALL_ENTRY && !directory->browse_error()) {
+    else if ((action == CALL_ENTRY || action == CALL_PREFERRED || action == SHOW_CHOICES) && !directory->browse_error()) {
       for (size_t i = 0; i < directory->browse_count(); ++i) {
         if (directory->browse_contact(i)->stable_id() != id) continue;
-        if (directory->choice_count(i) < 2) directory->browse_call(id, scope);
-        else {
+        const auto preferred = directory->preferred_choice(i);
+        if (directory->choice_count(i) < 2) {
+          if (action == CALL_ENTRY) directory->browse_call(id, scope);
+        } else if (action == CALL_PREFERRED && preferred != SIZE_MAX) {
+          directory->browse_call(id, scope, preferred);
+        } else {
           this->choice_row_ = i;
           this->focus_ = 1;
           this->reset_scroll_ = true;
@@ -226,6 +245,9 @@ void PhoneListView::setup() {
     lv_obj_add_event_cb(slot.button, row_event_, LV_EVENT_PRESSING, &slot);
     lv_obj_add_event_cb(slot.button, row_event_, LV_EVENT_PRESS_LOST, &slot);
     lv_obj_add_event_cb(slot.button, row_event_, LV_EVENT_SHORT_CLICKED, &slot);
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+    lv_obj_add_event_cb(slot.button, row_event_, LV_EVENT_LONG_PRESSED, &slot);
+#endif
     slot.leading = lv_label_create(slot.button);
     slot.name = lv_label_create(slot.button);
     slot.detail = lv_label_create(slot.button);
@@ -487,12 +509,20 @@ void PhoneListView::row_event_(lv_event_t *event) {
       slot.press_armed = false;
   } else if (code == LV_EVENT_PRESS_LOST) {
     slot.press_armed = false;
-  } else if (code == LV_EVENT_SHORT_CLICKED) {
+  } else if (code == LV_EVENT_SHORT_CLICKED || code == LV_EVENT_LONG_PRESSED) {
     const bool select = slot.press_armed && slot.row.enabled && slot.row.id[0] &&
                         slot.pressed_generation == slot.generation;
     slot.press_armed = false;
     // Trigger arguments own the validated row before any action can repaint it.
-    if (select) slot.owner->selected_.trigger(slot.row.id.data(), slot.row.action, slot.row.scope.data());
+    if (!select) return;
+    auto action = slot.row.action;
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+    if (code == LV_EVENT_LONG_PRESSED) {
+      if (action != CALL_ENTRY && action != CALL_PREFERRED) return;
+      action = SHOW_CHOICES;
+    }
+#endif
+    slot.owner->selected_.trigger(slot.row.id.data(), action, slot.row.scope.data());
   }
 }
 

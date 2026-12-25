@@ -5,10 +5,9 @@
 
 # Clock and network status also belong on mains-powered displays.
 defaults:
-  _round_standby_sensor: usb_connected
   _round_charge_hint: id(usb_connected).state
   _round_battery_icon: |-
-    if (${_battery_saver_enabled} && id(battery_percentage).has_state() && std::isfinite(id(battery_percentage).state)) {
+    if (id(battery_percentage).has_state() && std::isfinite(id(battery_percentage).state)) {
       const bool charging = ${_round_charge_hint};
       const float bat = std::round(id(battery_percentage).state);
       if (bat < 10) ret = charging ? "\U000F089F" : "\U000F008E";
@@ -23,14 +22,6 @@ defaults:
       else if (bat < 100) ret = charging ? "\U000F008B" : "\U000F0082";
       else ret = "\U000F0079";
     }
-substitutions:
-  _round_display_activity: ${ 'id(backlight_timer).execute();' if _fw_battery_saver else '' }
-  _round_display_hold: ${ 'if (id(battery_saver).state) { id(backlight_timer).stop(); id(backlight).turn_on().set_brightness(1.0f).set_publish(false).set_save(false).perform(); }' if _fw_battery_saver else '' }
-packages:
-  battery: !include
-    file: ${ 'round_battery.yaml' if _fw_battery_saver else '../shared/absent.yaml' }
-    vars:
-      _round_standby_sensor: ${_round_standby_sensor}
 script:
   - id: update_idle_labels
     then:

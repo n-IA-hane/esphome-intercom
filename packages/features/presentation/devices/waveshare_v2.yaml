@@ -11,7 +11,6 @@ packages:
   status_labels: !include
     file: ../round_status.yaml
     vars:
-      _round_standby_sensor: battery_above_standby_threshold
       _round_charge_hint: 'false'  # No charge-status GPIO on V2.
 
 defaults:

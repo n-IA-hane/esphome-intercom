@@ -5,3 +5,4 @@
 
 packages:
   runtime: !include 'display_runtime.yaml'
+  idle: !include ${ 'screen_timeout.yaml' if _fw_lvgl else '../shared/absent.yaml' }

@@ -191,10 +191,10 @@ Each supplied profile includes one complete device package. Edit its existing
 Sendspin, timers and the hardware options offered by that profile. The matching
 callbacks, controls and presentation follow that selection.
 
-The Waveshare 1.85-inch, P4 and Spotpear Ball V2 display recipes include
-[`battery_saver`](../packages/README.md#battery-saver). Switch it off in
-**Options** for a temporary change, or remove it from `firmware_features`
-to compile a fixed-power firmware without the battery controls and sensors.
+The Waveshare 1.85-inch, P4 and Spotpear Ball V2 display recipes have
+[independent dimming and screen-off timers](../packages/README.md#screen-dimming-and-timeout).
+Set the times in Home Assistant or under **Options > Power** on supported
+displays. A delay of zero disables that action.
 
 See the [package guide](../packages/README.md) for the feature table, dependencies,
 examples and migration of older includes. These firmware choices do not gate
