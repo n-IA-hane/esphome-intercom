@@ -215,6 +215,8 @@ class PhoneSync:
         saved.update(current=user, endpoint=saved.pop("pending_endpoint", ""), host=saved.pop("pending_host"),
                      flow=_flow_id(contact), registered_revision=saved.get("revision"))
         saved.pop("pending", None)
+        state.update(device_download_host=contact.source_host, device_download_revision=saved["registered_revision"],
+                     device_download_identity=phone_enrollment_identity(phone))
         if previous == desk_name(phone) and previous != user:
             self.forget(phone["phone_id"])
         elif previous_flow and previous and (previous != user or moved):

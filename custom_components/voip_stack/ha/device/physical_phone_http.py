@@ -32,9 +32,14 @@ class PhysicalPhoneView(HomeAssistantView):
         # Only a direct connection can tie a download to a handset on its LAN.
         transport = getattr(request, "transport", None)
         peer = transport.get_extra_info("peername") if transport else None
-        if any(header in getattr(request, "headers", {}) for header in ("Forwarded", "X-Forwarded-For", "X-Real-IP")):
-            peer = None
         options = {}
+        if any(header in getattr(request, "headers", {}) for header in ("Forwarded", "X-Forwarded-For", "X-Real-IP")):
+            # Only HA can validate the proxy chain. A proxied HTTPS request
+            # can suggest a LAN address for a later REGISTER, never enroll a device.
+            remote = getattr(request, "remote", None)
+            if internet_file and peer and remote and remote != peer[0]:
+                options["proxy_candidate"] = remote
+            peer = None
         if local_file:
             options["local_file"] = True
         if internet_file:

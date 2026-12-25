@@ -1049,7 +1049,8 @@ class PhysicalPhoneProvisioner:
                     state["managed_slots"] = previous_footprint
                 await self._persist_fields(identity, "managed_slots")
 
-    async def async_file(self, identity, token, filename, *, peer_host="", local_file=False, secure=False, internet_file=False):
+    async def async_file(self, identity, token, filename, *, peer_host="", local_file=False, secure=False, internet_file=False,
+                         proxy_candidate=""):
         if not self.owned():
             return None
         phone = physical_phone_records(self.entry).get(identity)
@@ -1082,6 +1083,14 @@ class PhysicalPhoneProvisioner:
                 pass
         if require_lan and not device_download:
             return None
+        candidate = ""
+        if (internet_file and managed and not peer_host and proxy_candidate
+                and self.sync.authorized_host(phone, proxy_candidate)):
+            try:
+                if await async_same_phone_lan(self.hass, proxy_candidate, proxy_candidate):
+                    candidate = proxy_candidate
+            except (HomeAssistantError, OSError, ValueError):
+                pass
         try:
             current, context = await self._capture(phone, prepared.profile,
                                                    profile_digest=prepared.dependencies.profile)
@@ -1120,6 +1129,10 @@ class PhysicalPhoneProvisioner:
             # the one-time PnP grant or publishing a downloaded revision.
             if not self.sync.downloaded(phone, state, peer_host):
                 return None
+        elif candidate:
+            # No direct-download grant. Only an authenticated registration
+            # matching this host, handset model and MAC can finish the sync.
+            self.sync.downloaded(phone, state, candidate)
         elif local_file and not self.sync.authorized_host(phone, peer_host):
             return None
         if phone.get("pnp_enrollment") and (not internet or device_download):

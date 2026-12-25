@@ -478,3 +478,35 @@ async def test_existing_remote_phone_keeps_both_routes_and_automatic_setup_local
         result = await lab.manager.async_setup_urls(lab.data)
         assert "internet_provisioning_url" not in result
         assert result["provisioning_url"] == urls["local_provisioning_url"]
+
+
+async def test_https_proxy_only_proposes_verified_lan_handset_after_registration(desk):
+    from custom_components.voip_stack.ha.device.physical_phone_http import PhoneFileView
+
+    lab = desk
+    lab.hass.config.external_url = "https://phones.example.org"
+    path = lab.data["provisioning_token"] + "/" + MAC + ".cfg"
+    view = PhoneFileView()
+    proxy = "192.168.10.2"
+    request = SimpleNamespace(app={KEY_HASS:lab.hass}, secure=True, remote=proxy,
+        headers={"X-Forwarded-For": HOST},
+        transport=SimpleNamespace(get_extra_info=lambda key: (proxy, 443)))
+    assert (await view.get(request, path)).status == 200
+    assert not lab.state.get("sync_binding")
+    request.remote = "203.0.113.1"
+    assert (await view.get(request, path)).status == 200
+    assert not lab.state.get("sync_binding")
+    request.remote = HOST
+    assert (await view.get(request, MAC + ".cfg")).status == 404
+    response = await view.get(request, path)
+    assert response.status == 200
+    body = ElementTree.fromstring(response.body)
+    credentials = (body.findtext("account"), body.findtext("secret"))
+    assert lab.state["sync_binding"]["pending_host"] == HOST
+    assert not lab.state.get("device_download_host")
+    assert not lab.notify
+    await register(lab, credentials)
+    assert lab.state["apply_status"] == "registered"
+    assert lab.state["device_download_host"] == HOST
+    await edit(lab, lines=LINE)
+    assert len(lab.notify) == 1 and lab.notify[0][1] == (HOST, 5062)
