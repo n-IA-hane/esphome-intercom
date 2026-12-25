@@ -99,7 +99,7 @@ const messages = [
   "Home Assistant person", "Automatic (from {name})", "Automatic (from the photo folder)",
   "Automatic (no photo)", "Custom", "Change file", "Remove the uploaded photo when you save?",
   "Use {name} for all linked SIP accounts? This replaces their previous person assignments.",
-  "Services", "Labels (comma separated)", "In default favorites", "Call destinations",
+  "Services", "Labels (comma separated)", "In shared favorites", "Call destinations",
   "SIP accounts",
   "Address book only",
   "Use an existing SIP account",

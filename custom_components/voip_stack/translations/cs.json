@@ -770,11 +770,11 @@
               "name": "Oblíbené",
               "data": {
                 "quick_order": "Pořadí na kartách a telefonech",
-                "quick_reset": "Obnovit automatický seznam"
+                "quick_reset": "Obnovit oblíbené"
               },
               "data_description": {
-                "quick_order": "Přetažením změníte pořadí. První změna uloží osobní seznam. Nové linky pak budou pouze v telefonním seznamu.",
-                "quick_reset": "Smazat osobní seznam a používat automatický seznam včetně nových linek."
+                "quick_order": "Přetažením změníte pořadí. Nové sdílené oblíbené se budou nadále zobrazovat.",
+                "quick_reset": "Obnoví pro tento účet sdílené hvězdičky a pořadí."
               }
             }
           }

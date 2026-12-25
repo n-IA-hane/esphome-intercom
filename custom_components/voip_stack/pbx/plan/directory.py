@@ -30,6 +30,7 @@ class MailboxDestination:
 
     mode: MailboxMode
     endpoint_id: str = ""
+    selection: str = ""
 
     @classmethod
     def from_record(cls, record: Mapping[str, object]) -> MailboxDestination | None:

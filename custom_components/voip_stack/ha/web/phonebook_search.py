@@ -216,7 +216,7 @@ async def websocket_set_quick(hass, connection, msg):
         return
     try:
         lists = runtime_data(hass).contacts.quick
-        previous = lists.get(viewer)
+        previous = lists.layout(viewer)
         client = (connection.user.id, id(connection))
         if msg["action"] == "undo":
             if msg["keys"] or quick_view(hass, viewer)["revision"] != msg["revision"]:
@@ -236,7 +236,7 @@ async def websocket_set_quick(hass, connection, msg):
 
 @websocket_api.websocket_command({
     vol.Required("type"): "voip_stack/phonebook/watch_quick",
-    vol.Required("endpoint_id"): _ENDPOINT,
+    vol.Optional("endpoint_id"): _ENDPOINT,
 })
 @websocket_api.async_response
 async def websocket_watch_quick(hass, connection, msg):
@@ -244,14 +244,23 @@ async def websocket_watch_quick(hass, connection, msg):
     from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
     require_websocket_authenticated(connection)
-    viewer = _viewer(hass, connection, msg["endpoint_id"])
-    if not viewer:
+    endpoint = msg.get("endpoint_id")
+    viewer = _viewer(hass, connection, endpoint) if endpoint else None
+    if not viewer and (endpoint or not connection.user.is_admin):
         connection.send_error(msg["id"], "unauthorized", "Phonebook access is required")
+        return
+    if runtime_data(hass) is None:
+        connection.send_error(msg["id"], "not_loaded", "The phonebook is unavailable")
         return
 
     @callback
     def changed(owner):
-        if owner == viewer and viewer == _viewer(hass, connection, msg["endpoint_id"]):
+        if viewer is None:
+            runtime = runtime_data(hass)
+            if runtime and connection.user.is_admin:
+                store = runtime.contacts
+                connection.send_event(msg["id"], {"revision": store.quick_revision})
+        elif owner == viewer and viewer == _viewer(hass, connection, endpoint):
             connection.send_event(msg["id"], {"revision": quick_view(hass, viewer)["revision"]})
 
     connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, QUICK_CHANGED, changed)

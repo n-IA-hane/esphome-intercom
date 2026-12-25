@@ -770,11 +770,11 @@
               "name": "Favoriten",
               "data": {
                 "quick_order": "Reihenfolge auf Karten und Telefonen",
-                "quick_reset": "Automatische Liste wiederherstellen"
+                "quick_reset": "Favoriten zurücksetzen"
               },
               "data_description": {
-                "quick_order": "Zum Sortieren ziehen. Die erste Änderung speichert eine eigene Liste. Neue Nebenstellen erscheinen dann nur im Telefonbuch.",
-                "quick_reset": "Die eigene Liste löschen und die automatische Liste inklusive neuer Nebenstellen verwenden."
+                "quick_order": "Zum Sortieren ziehen. Neue gemeinsame Favoriten erscheinen weiterhin.",
+                "quick_reset": "Gemeinsame Sterne und Reihenfolge für dieses Konto wiederherstellen."
               }
             }
           }

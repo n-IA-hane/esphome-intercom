@@ -189,9 +189,9 @@ not shared never appears in `roster_json`, `phonebook` or the count, because any
 Home Assistant user can read sensor state.
 
 A shared address book entry with `metadata.quick_dial` set to `false` stays in
-the [searchable phonebook](DIALING_CONTACTS.md). The automatic list excludes
-it. A missing flag preserves the existing shortcut. An account can choose
-any of its visible numbers in a personal list. Private choices and their
+the [searchable phonebook](DIALING_CONTACTS.md). Shared favorites exclude
+it. A missing flag preserves the existing shortcut. An account can add
+or remove individual visible numbers. Those choices and the account's
 order never enter the shared sensor. The managed ESP view can return
 `voipQuickDialPosition` for those choices.
 

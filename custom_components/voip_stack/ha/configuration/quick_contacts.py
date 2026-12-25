@@ -8,7 +8,7 @@ from ...pbx.contacts.portable import portable_sip_uris
 from ...pbx.plan.directory_aliases import directory_account_id
 from ...pbx.plan.phone_directory import directory_destination_kind
 from ..contacts.panel_directory import destination_owner
-from ..contacts.quick import card_key, destination_key, recipients, token
+from ..contacts.quick import QuickLayout, card_key, destination_key, recipients, token
 from .account_records import is_sip_account
 from .destination_visibility import destination_owners
 from .entry import config_entry
@@ -63,15 +63,32 @@ def quick_view(hass, viewer, *, catalog=None):
         return {"custom": False, "items": [], "revision": ""}
     runtime = entry.runtime_data
     store = runtime.contacts
-    saved = store.quick.get(viewer)
     if catalog is None:
         catalog = {row["key"]: row for row in choices(entry, viewer)}
-    if saved is not None:
-        items = [catalog[k] for k in saved if k in catalog]
+    defaults = [r["key"] for r in sorted((row for row in catalog.values() if row["automatic"]), key=_order)]
+    saved = store.quick.layout(viewer)
+    if viewer in store.quick.legacy:
+        keys = saved.order
     else:
-        items = sorted((row for row in catalog.values() if row["automatic"]), key=_order)
+        keys = saved.resolve(defaults) if saved else defaults
+    items = [catalog[k] for k in keys if k in catalog]
     revision = token(viewer, store.revision, store.quick.revision(viewer), *(r["key"] for r in items))
     return {"custom": saved is not None, "revision": revision, "items": items}
+
+
+def _ordered(keys, defaults):
+    """Preserve old slots, including temporarily hidden destinations."""
+    return QuickLayout(tuple(keys), frozenset(keys).difference(defaults), frozenset(defaults).difference(keys), True)
+
+
+def migrate_quick(entry):
+    """Convert each previous full list once the live directory has been assembled."""
+    store = entry.runtime_data.contacts
+    for viewer in tuple(store.quick.legacy):
+        account = entry.subentries.get(viewer)
+        if account and is_sip_account(account) and account.data.get("enabled", True):
+            defaults = {row["key"] for row in choices(entry, viewer) if row["automatic"]}
+            store.save_quick(viewer, _ordered(store.quick.get(viewer), defaults))
 
 
 def prepare_quick(hass, viewer, revision, action, keys):
@@ -83,22 +100,40 @@ def prepare_quick(hass, viewer, revision, action, keys):
         raise ValueError("phonebook_changed")
     if action == "reset":
         return None
-    store = entry.runtime_data.contacts
-    saved = store.quick.get(viewer)
-    current = list(saved) if saved is not None else [row["key"] for row in view["items"]]
-    if action == "add":
-        return tuple(dict.fromkeys([*current, *keys]))
-    if action == "remove":
-        return tuple(key for key in current if key not in keys)
+    layout = entry.runtime_data.contacts.quick.layout(viewer) or QuickLayout()
+    defaults = {k for k, row in catalog.items() if row["automatic"]}
+    targets = set(keys)
+    if action in ("add", "remove"):
+        selected = {r["key"] for r in view["items"]}
+        targets = targets - selected if action == "add" else targets & selected
+        if not targets:
+            return entry.runtime_data.contacts.quick.layout(viewer)
+        added = layout.added - targets
+        excluded = layout.excluded - targets
+        order = [k for k in layout.order if k not in targets]
+        if action == "add":
+            added |= targets - defaults
+            order.extend(k for k in keys if k in targets and (layout.ordered or k in added))
+        else:
+            excluded |= targets & defaults
+        if not (layout.ordered or added or excluded):
+            return None
+        return QuickLayout(tuple(order), added, excluded, layout.ordered)
     keys = list(keys)
-    for index, key in enumerate(current):
+    for index, key in enumerate(layout.order):
         if key not in catalog:
             keys.insert(index, key)
-    return tuple(keys)
+    # A reorder must not implicitly star a global item or unstar a hidden one.
+    added = (layout.added | (targets - defaults)).intersection(keys)
+    excluded = (layout.excluded | defaults) - targets
+    return QuickLayout(tuple(keys), added, excluded, True)
 
 
 def save_quick(hass, viewer, keys):
-    runtime = config_entry(hass).runtime_data
+    entry = config_entry(hass)
+    runtime = entry.runtime_data
+    if isinstance(keys, tuple) and runtime.directory is not None:
+        keys = _ordered(keys, {r["key"] for r in choices(entry, viewer) if r["automatic"]})
     if not runtime.contacts.save_quick(viewer, keys):
         return
     async_dispatcher_send(hass, QUICK_CHANGED, viewer)

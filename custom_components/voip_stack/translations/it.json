@@ -770,11 +770,11 @@
               "name": "Preferiti",
               "data": {
                 "quick_order": "Ordine sulle card e sui telefoni",
-                "quick_reset": "Ripristina l'elenco predefinito"
+                "quick_reset": "Ripristina preferiti"
               },
               "data_description": {
-                "quick_order": "Trascina per riordinare. Alla prima modifica salvi una lista personale. I nuovi interni compariranno solo in Rubrica.",
-                "quick_reset": "Elimina la lista personale e torna ai preferiti predefiniti, compresi i nuovi interni."
+                "quick_order": "Trascina per riordinare. Continuerai a vedere i nuovi preferiti comuni.",
+                "quick_reset": "Ripristina le stelle e l’ordine dei preferiti comuni per questo account."
               }
             }
           }

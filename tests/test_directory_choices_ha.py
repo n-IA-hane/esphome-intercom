@@ -852,7 +852,7 @@ async def test_quick_references_follow_edits_but_never_a_replacement(hass, ws):
 
 
 @pytest.mark.parametrize("upgrade", [False, True])
-async def test_home_defaults_remain_automatic_until_the_first_personal_edit(hass, ws, upgrade):
+async def test_home_defaults_follow_new_entries_after_personal_edits(hass, ws, upgrade):
     from custom_components.voip_stack.ha.configuration.quick_contacts import quick_view, save_quick
     from custom_components.voip_stack.ha.contacts.store import ContactStore
     from .test_contacts_websocket_ha import row
@@ -886,7 +886,7 @@ async def test_home_defaults_remain_automatic_until_the_first_personal_edit(hass
     add_account(ws, "garage", name="Garage", extension="104")
     await async_refresh_directory(hass, peers=[])
     assert current.quick.generation == generation
-    assert [r["name"] for r in quick_view(hass, first.subentry_id)["items"]] == ["Gate"]
+    assert [r["name"] for r in quick_view(hass, first.subentry_id)["items"]] == ["Gate", "Garage"]
     assert "Garage" in {r["name"] for r in quick_view(hass, second.subentry_id)["items"]}
     save_quick(hass, first.subentry_id, None)
     assert "Garage" in {r["name"] for r in quick_view(hass, first.subentry_id)["items"]}
@@ -1007,3 +1007,82 @@ async def test_linked_directory_routes_before_paging_and_after_authorization(has
     page = ok(await search(client, endpoint_id="reception", include_quick=True, query="418"))
     row, = page["items"]
     assert row["id"] == "studio" and "linked_accounts" not in row["metadata"]
+
+
+async def test_quick_one_exception_still_follows_shared_changes(hass, ws, hass_ws_client, hass_read_only_access_token):
+    from custom_components.voip_stack.ha.configuration.quick_contacts import quick_view
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+    from custom_components.voip_stack.ha.web.phonebook_search import websocket_watch_quick
+
+    accounts = [add_account(ws, f"line{i}", extension=str(501 + i))[0].subentry_id for i in range(6)]
+    viewer = accounts[0]
+    ok(await ws.call("save", contact={"name": "Reception", "share_override": "share", "visible_to": accounts,
+                                     "quick_dial": True, "numbers": [{"raw": "+12025550122"}]}))
+    await async_refresh_directory(hass, peers=[])
+
+    async def listing():
+        reply = ok(await ws.call("list", include_quick=True, query="Reception"))
+        return reply["items"][0]["assignments"][0], reply["quick_revision"]
+
+    row, revision = await listing()
+    assert row["eligible"] == row["selected"] == sorted(accounts)
+    websocket_api.async_register_command(hass, websocket_watch_quick)
+    admin = await hass_ws_client(hass)
+    visitor = await hass_ws_client(hass, hass_read_only_access_token)
+    for client in (visitor, admin):
+        await client.send_json_auto_id({"type": "voip_stack/phonebook/watch_quick"})
+    failed(await visitor.receive_json(), "unauthorized")
+    ok(await admin.receive_json())
+    assert (await admin.receive_json())["event"] == {"revision": revision}
+    ok(await ws.call("assign_quick", key=row["key"], revision=revision, add=[], remove=[viewer]))
+    row, revision = await listing()
+    assert (await admin.receive_json())["event"] == {"revision": revision}
+    assert row["selected"] == sorted(accounts[1:]) and len(row["eligible"]) == 6
+    assert row["key"] not in {r["key"] for r in quick_view(hass, viewer)["items"]}
+    assert ws.store.quick.get(viewer) == ()
+    await ws.store.async_flush()
+    restored = ContactStore(hass, ws.entry.entry_id)
+    await restored.async_load()
+    assert restored.quick.viewers(row["key"], True, set(accounts)) == sorted(accounts[1:])
+    ok(await ws.call("save", contact={"name": "Supplier", "share_override": "share",
+                                     "quick_dial": True, "numbers": [{"raw": "+12025550123"}]}))
+    await async_refresh_directory(hass, peers=[])
+    names = {r["name"] for r in quick_view(hass, viewer)["items"]}
+    assert "Supplier" in names and "Reception" not in names
+    row, revision = await listing()
+    ok(await ws.call("assign_quick", key=row["key"], revision=revision, add=[viewer], remove=[]))
+    assert ws.store.quick.get(viewer) is None
+    assert (await listing())[0]["selected"] == sorted(accounts)
+
+
+async def test_legacy_quick_order_and_empty_list_follow_new_defaults(hass, ws):
+    from custom_components.voip_stack.ha.configuration.quick_contacts import quick_view
+    from custom_components.voip_stack.ha.contacts.quick import QuickLists
+
+    viewer, empty, desk, door = [add_account(ws, key, extension=str(601 + i))[0].subentry_id
+                                 for i, key in enumerate(("office", "empty", "desk", "door"))]
+    await async_refresh_directory(hass, peers=[])
+    keys = {r["name"]: r["key"] for r in quick_view(hass, viewer)["items"]}
+    order = [keys["door"], keys["desk"]]
+    ws.store.quick = QuickLists({viewer: order, empty: []})
+    await async_refresh_directory(hass, peers=[])
+    assert not ws.store.quick.legacy
+    assert [r["key"] for r in quick_view(hass, viewer)["items"]] == order
+    assert not quick_view(hass, empty)["items"]
+    add_account(ws, "garage", extension="605")
+    await async_refresh_directory(hass, peers=[])
+    assert [r["name"] for r in quick_view(hass, viewer)["items"]] == ["door", "desk", "garage"]
+    assert [r["name"] for r in quick_view(hass, empty)["items"]] == ["garage"]
+    ws.store.set_destination_visibility(desk, "book", ())
+    await async_refresh_directory(hass, peers=[])
+    assert [r["name"] for r in quick_view(hass, viewer)["items"]] == ["door", "garage"]
+
+
+async def test_unmanaged_directory_service_cannot_create_phantom_stars(ws):
+    from custom_components.voip_stack.ha.contacts.panel_directory import DIRECTORY_SOURCE, PanelRow
+    from custom_components.voip_stack.ha.contacts.websocket import _assignments
+    from custom_components.voip_stack.pbx.contacts.model import Contact
+
+    service = Contact(id="reception", source_id=DIRECTORY_SOURCE, name="Reception",
+                      sip_uris=("sip:reception@example.org",))
+    assert _assignments(ws.store, PanelRow(service, "assist", True), {"desk"}) == []

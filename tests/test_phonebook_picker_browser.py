@@ -931,11 +931,11 @@ def test_sip_phonebook_stars_explicit_numbers_and_keeps_dialing_separate(card_pa
     page.locator(".directory-person").filter(has_text="Alex").click()
     stars = page.locator(".directory-numbers .directory-star")
     expect(stars).to_have_count(2)
-    expect(page.locator(".directory-context")).to_contain_text("Favorites of Ingresso · Default list")
-    expect(page.locator(".directory-context")).to_contain_text("New extensions will no longer be added automatically.")
+    expect(page.locator(".directory-context strong")).to_have_text("Favorites of Ingresso")
+    expect(page.locator(".directory-context")).to_contain_text("Each star changes only this number for that account.")
     expect(page.locator(".directory-number ha-icon").first).to_have_attribute("icon", "mdi:check")
     stars.last.click()
-    expect(page.locator(".directory-context")).to_contain_text("Favorites of Ingresso · Personal list")
+    expect(page.locator(".directory-context strong")).to_have_text("Favorites of Ingresso")
     expect(stars.last).to_have_attribute("aria-pressed", "true")
     expect(stars.first).to_have_attribute("aria-pressed", "false")
     assert page.evaluate("calls") == []
@@ -988,7 +988,7 @@ def test_dashboard_star_undo_expires_without_changing_the_account(dashboard_page
     page.clock.install()
     install_quick_contacts(page, dashboard=True, custom=True)
     page.locator(".directory-tile button").click()
-    expect(page.locator(".directory-context")).to_contain_text("Favorites of Studio · Personal list")
+    expect(page.locator(".directory-context strong")).to_have_text("Favorites of Studio")
     page.locator(".directory-person").filter(has_text="Alex").click()
     page.locator(".directory-star").first.click()
     undo = page.get_by_role("button", name="Undo", exact=True)
@@ -1028,11 +1028,11 @@ def test_quick_contact_settings_reorder_remove_browse_and_reset(card_page):
     expect(labels).to_have_text(["Kitchen · 102", "Alex · 222", "Alex · 111"])
     messages = []
     page.once("dialog", lambda dialog: (messages.append(dialog.message), dialog.dismiss()))
-    settings.get_by_role("button", name="Use default list").click()
-    assert "Favorites of Ingresso" in messages[0] and "Replace this list" in messages[0]
+    settings.get_by_role("button", name="Reset favorites").click()
+    assert "Favorites of Ingresso" in messages[0] and "Reset all stars and the order" in messages[0]
     assert len(page.evaluate("writes")) == 3
     page.once("dialog", lambda dialog: dialog.accept())
-    settings.get_by_role("button", name="Use default list").click()
+    settings.get_by_role("button", name="Reset favorites").click()
     expect(labels).to_have_text(["Kitchen · 102"])
     assert page.evaluate("writes.map(r=>r.action)") == ["replace", "remove", "add", "reset"]
     assert page.evaluate("calls") == []
@@ -1132,7 +1132,7 @@ def test_unsaved_order_uses_original_revision_and_keeps_reset_immediate(card_pag
     assert page.evaluate("writes.map(r=>[r.action,r.revision])") == [["replace", "1"]]
     panel.get_by_role("button", name="Move up · Alex · 111").click()
     page.once("dialog", lambda dialog: dialog.accept())
-    panel.get_by_role("button", name="Use default list").click()
+    panel.get_by_role("button", name="Reset favorites").click()
     expect(panel.locator("li span")).to_have_text(["Kitchen · 102"])
     assert page.evaluate("writes.map(r=>[r.action,r.revision])") == [["replace", "1"], ["reset", "other"]]
 
@@ -1160,7 +1160,7 @@ def test_dashboard_embedded_order_changes_only_after_one_save(dashboard_page):
     assert page.evaluate("watchers.length") == 1
 
 
-def test_automatic_quick_order_becomes_personal_only_when_saved(card_page):
+def test_account_order_changes_only_when_saved(card_page):
     from playwright.sync_api import expect
 
     page = card_page
@@ -1171,7 +1171,7 @@ def test_automatic_quick_order_becomes_personal_only_when_saved(card_page):
     panel.locator("summary").click()
     move = panel.get_by_role("button", name="Move down · Alex · 111")
     move.click()
-    expect(panel).to_contain_text("The first change creates a personal list")
+    expect(panel).to_contain_text("Each star changes only this number for that account.")
     assert page.evaluate("!card._directoryScope.quick.custom && !writes.length")
     panel.get_by_role("button", name="Cancel", exact=True).click()
     assert page.evaluate("!card._directoryScope.quick.custom && !writes.length")
@@ -1213,7 +1213,7 @@ def test_narrow_quick_contacts_keep_the_number_readable_above_the_actions(card_p
     assert page.evaluate("writes") == []
 
 
-def test_dashboard_personal_grid_retains_live_phone_and_reacts_to_other_clients(dashboard_page):
+def test_dashboard_account_grid_retains_live_phone_and_reacts_to_other_clients(dashboard_page):
     from playwright.sync_api import expect
 
     page = dashboard_page
@@ -1222,6 +1222,8 @@ def test_dashboard_personal_grid_retains_live_phone_and_reacts_to_other_clients(
     expect(page.locator(".tile-name")).to_have_text(["Alex", "Kitchen", "Alex", "Phonebook"])
     expect(page.locator(".tile-extension").first).to_have_text("222")
     expect(page.locator("#dashboard-contacts-heading")).to_have_text("Favorites (3)")
+    description = page.locator("#dashboard-contacts-heading + .section-description")
+    expect(description).to_have_text("Saved numbers, groups and automations")
     assert page.locator(".tile-dial").first.get_attribute("icon") == "mdi:phone"
     assert not page.locator(".tile-dial").first.evaluate("icon=>icon.hidden")
     assert page.locator(".directory-tile .tile-dial").count() == 0
@@ -1238,6 +1240,7 @@ def test_dashboard_personal_grid_retains_live_phone_and_reacts_to_other_clients(
     expect(page.locator(".tile-name")).to_have_text(["Phonebook"])
     page.evaluate("setList(['kitchen'],false)")
     expect(page.locator(".section:visible")).to_have_count(2)
+    expect(description).to_have_text("Saved numbers, groups and automations")
     assert page.evaluate("watchers.length") == 1
     page.evaluate("card.remove()")
     assert page.evaluate("watchers.filter(s=>s.active).length") == 0

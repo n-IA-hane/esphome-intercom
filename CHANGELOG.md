@@ -43,9 +43,9 @@ number preview distinguishes offline extensions from unassigned numbers.
 
 Administrators can open [Contacts](docs/CONTACT_SOURCES.md) in the Home Assistant
 sidebar to manage numbers and visibility. Open **Phonebook** on a card to
-call or transfer. Star a number to create a personal [Favorites](docs/DIALING_CONTACTS.md)
-list for that account. New extensions stay in Phonebook. Choose **Use default list**
-to include new extensions automatically again. Reloading Contacts now keeps
+call or transfer. Star a number to change it for one account. Other shared
+[Favorites](docs/DIALING_CONTACTS.md) keep updating. Contacts shows the
+new count as soon as the star changes. Reloading Contacts now keeps
 the directory available.
 
 ### Hear who is calling and see which team they need

@@ -1368,9 +1368,10 @@ async def test_feature_code_does_not_shadow_plain_numeric_extension(mailbox_lab)
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize(("digits_transport", "message_format"), [("info", "wav"), ("rtp", "wav"), ("info", "opus")])
-@pytest.mark.parametrize("other_mailbox", [False, True, "extension", "login"])
+@pytest.mark.parametrize(("other_mailbox", "selected"), [(False, True), (False, False), (True, False),
+                                                       ("extension", False), ("login", False)])
 @pytest.mark.parametrize("mailbox_id", ["source", "esphome:fixture-device"])
-async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_path, monkeypatch, caplog, digits_transport, other_mailbox, mailbox_id, message_format):
+async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_path, monkeypatch, caplog, digits_transport, other_mailbox, mailbox_id, message_format, selected):
     import math
     import socket
     from homeassistant.components import tts
@@ -1454,6 +1455,9 @@ async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_pat
                     await lab.hass.loop.sock_sendto(audio, raw, (client.dialog.remote_rtp_host, client.dialog.remote_rtp_port))
     try:
         target = {False: "*97", True: f"mailbox.{mailbox_id}", "extension": "mailbox+101", "login": "*72"}[other_mailbox]
+        if selected:
+            from custom_components.voip_stack.pbx.plan.mailbox_address import message_selector
+            target += "*" + message_selector(messages[0]["id"])
         result = await client.invite(target=target, remote_host="127.0.0.1",
                                      remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
         if result == "ringing":
@@ -1481,9 +1485,10 @@ async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_pat
                             angle = 2 * math.pi * frequency / 16000
                             return abs(sum(sample * complex(math.cos(angle*i), math.sin(angle*i))
                                            for i, sample in enumerate(samples))) / len(samples)
-                        assert amplitude(2200) > max(1000, 5 * amplitude(1100))
+                        expected, other = (1100, 2200) if selected else (2200, 1100)
+                        assert amplitude(expected) > max(1000, 5 * amplitude(other))
                     else:
-                        assert set(samples) == {2200}
+                        assert set(samples) == {1100 if selected else 2200}
                     break
         if not other_mailbox:
             assert not any("PIN" in text for text in spoken)

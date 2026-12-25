@@ -122,6 +122,7 @@ def resolve_mailbox_route(hass, target: str, entries, *, source_endpoint_id=""):
     if runtime is None:
         return None
     mode, selector = address
+    selection = selector if mode == "own" else ""
     if mode == "own":
         selector = source_endpoint_id
     endpoint = runtime.endpoints.resolve(selector) if selector else None
@@ -130,7 +131,7 @@ def resolve_mailbox_route(hass, target: str, entries, *, source_endpoint_id=""):
     if mode == "access" and endpoint is None:
         return RouteDecision(RouteAction.REJECT, target=raw, reason=RouteReason.ROUTE_NOT_FOUND)
     entry = RosterEntry(raw, name=mailbox_display_name(endpoint),
-                        mailbox=MailboxDestination(MailboxMode(mode), endpoint.endpoint_id if endpoint else ""))
+                        mailbox=MailboxDestination(MailboxMode(mode), endpoint.endpoint_id if endpoint else "", selection))
     return RouteDecision(RouteAction.VOICEMAIL, target=raw, entry=entry, reason=RouteReason.EXPLICIT_ROUTE)
 
 

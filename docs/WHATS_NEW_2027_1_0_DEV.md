@@ -68,7 +68,7 @@ inactivity and when to turn the screen off. Both delays start at zero.
 [Set the two screen timers](../packages/README.md#screen-dimming-and-timeout)
 after updating your ESP firmware.
 
-## Give each account its own favorites
+## Change one favorite for one account
 
 In **Contacts**, the **Phonebook** column tells you who can find the courier in
 the phonebook. The **Favorites** column tells you which extensions
@@ -80,14 +80,12 @@ On the SIP card or Dashboard, open **Phonebook** and tap the star beside
 Paige Turner's mobile. Open the settings gear, choose **Favorites**, drag
 the numbers into order and press **Save** once.
 
-<img src="images/quick-contacts-card.png" width="390" alt="Reorder a personal list, then save or cancel">
+Everyone using this SIP account sees the change. Remove the courier from
+one of six accounts and **Contacts** shows **5 of 6**. A new shared
+favorite still appears on all six eligible accounts.
 
-The first change saves a personal copy for this account. Everyone who uses it
-shares the same Favorites. New extensions no longer appear automatically.
-Find them in **Phonebook** and select the star to add them.
-
-To go back, open **Settings > Favorites**, choose **Use default list** and
-confirm. Removing every number leaves an empty personal list.
+To restore all shared stars and their order for this account, open
+**Settings > Favorites**, choose **Reset favorites** and confirm.
 
 Compatible [desk phones](PHONE_PROVISIONING.md#follow-an-accounts-favorites)
 can follow the same list. Check the positions in the preview before you

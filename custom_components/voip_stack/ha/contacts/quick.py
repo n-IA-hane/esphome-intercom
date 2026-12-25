@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import secrets
 from time import monotonic
@@ -58,20 +58,54 @@ def recipients(owner, contact):
                    sip_uri="", extension="", number=value)
 
 
+@dataclass(frozen=True, slots=True)
+class QuickLayout:
+    """Only explicit additions and exclusions change membership. Order is independent."""
+
+    order: tuple[str, ...] = ()
+    added: frozenset[str] = frozenset()
+    excluded: frozenset[str] = frozenset()
+    ordered: bool = False
+
+    @property
+    def references(self):
+        return self.excluded.union(self.order)
+
+    def filter(self, keep):
+        order = tuple(k for k in self.order if keep(k))
+        return QuickLayout(order, self.added.intersection(order),
+                           frozenset(k for k in self.excluded if keep(k)), self.ordered)
+
+    def resolve(self, defaults):
+        inherited = [k for k in defaults if k not in self.excluded]
+        if not self.ordered:
+            return dict.fromkeys((*inherited, *self.order))
+        selected = self.added.union(inherited)
+        return dict.fromkeys([k for k in self.order if k in selected] + inherited)
+
+
 class QuickLists:
-    """Missing means automatic. An empty tuple is a deliberately empty layout."""
+    """Account exceptions indexed by stable destination and phone number references."""
 
     def __init__(self, data=None, pids=None):
         self.generation = secrets.token_hex(12)
         self._lists = {}
+        self.legacy = set()
         self._undo = {}
         self._revision = {}
         self._index = defaultdict(set)
         self._pids = {}
         if isinstance(data, Mapping):
-            for viewer, keys in data.items():
-                if isinstance(keys, list) and all(isinstance(k, str) for k in keys):
-                    self.set(viewer, tuple(dict.fromkeys(keys)))
+            for viewer, row in data.items():
+                if isinstance(row, list) and all(isinstance(k, str) for k in row):
+                    self.set(viewer, tuple(dict.fromkeys(row)))
+                elif isinstance(row, Mapping):
+                    fields = [row.get(k, []) for k in ("order", "added", "excluded")]
+                    if not all(isinstance(keys, list) and all(isinstance(k, str) for k in keys) for keys in fields):
+                        continue
+                    order, added, excluded = fields
+                    self.set(viewer, QuickLayout(tuple(dict.fromkeys(order)), frozenset(added).intersection(order),
+                                                 frozenset(excluded).difference(order), bool(row.get("ordered"))))
         if isinstance(pids, Mapping):
             for key, aliases in pids.items():
                 if key in self._index and isinstance(aliases, list) and all(isinstance(p, str) for p in aliases):
@@ -79,7 +113,10 @@ class QuickLists:
                     self._pids.setdefault(card, {})[suffix] = tuple(aliases)
 
     def snapshot(self):
-        return {viewer: list(keys) for viewer, keys in self._lists.items()}
+        return {viewer: list(row.order) if viewer in self.legacy else {
+            "order": list(row.order), "added": sorted(row.added),
+            "excluded": sorted(row.excluded), "ordered": row.ordered,
+        } for viewer, row in self._lists.items()}
 
     def selected_pids(self):
         return {f"{card}.{suffix}": list(aliases) for card, choices in self._pids.items()
@@ -137,17 +174,23 @@ class QuickLists:
     def revision(self, viewer):
         return self._revision.get(viewer, "")
 
-    def get(self, viewer):
+    def layout(self, viewer):
         return self._lists.get(viewer)
+
+    def get(self, viewer):
+        layout = self.layout(viewer)
+        return layout.order if layout else None
 
     def viewers(self, key, automatic, allowed):
         """Use the reverse index for a row, without building each account's layout."""
-        users = self._index.get(key, set()) & allowed
         if automatic:
-            users.update(allowed - self._lists.keys())
-        return sorted(users)
+            return sorted(allowed.difference(v for v in self._index.get(key, ()) if key in self._lists[v].excluded))
+        return sorted(allowed.intersection(self.personal_viewers(key)))
 
     def personal_viewers(self, key):
+        return tuple(v for v in self._index.get(key, ()) if key in self._lists[v].added)
+
+    def referencing(self, key):
         return tuple(self._index.get(key, ()))
 
     def remember_change(self, viewer, client, revision, previous):
@@ -161,23 +204,28 @@ class QuickLists:
         return saved[3]
 
     def set(self, viewer, keys):
-        previous = self.get(viewer)
-        if previous == keys:
+        previous = self.layout(viewer)
+        legacy = isinstance(keys, tuple)
+        layout = QuickLayout(keys, frozenset(keys), ordered=True) if legacy else keys
+        if previous == layout and legacy == (viewer in self.legacy):
             return False
         self._undo.pop(viewer, None)
-        for key in previous or ():
+        self.legacy.discard(viewer)
+        if legacy:
+            self.legacy.add(viewer)
+        old = previous.references if previous else set()
+        new = layout.references if layout else set()
+        if layout is None:
+            del self._lists[viewer]
+        else:
+            self._lists[viewer] = layout
+        for key in new - old:
+            self._index[key].add(viewer)
+        for key in old - new:
             users = self._index[key]
             users.discard(viewer)
             if not users:
                 del self._index[key]
-        if keys is None:
-            del self._lists[viewer]
-        else:
-            self._lists[viewer] = keys
-            for key in keys:
-                self._index[key].add(viewer)
-        for key in previous or ():
-            if key not in self._index:
                 card, _, suffix = key.rpartition(".")
                 if card in self._pids:
                     self._pids[card].pop(suffix, None)
@@ -188,13 +236,14 @@ class QuickLists:
 
     def prune(self, keep, accounts=None):
         changed = False
-        for viewer, keys in tuple(self._lists.items()):
+        for viewer, layout in tuple(self._lists.items()):
             if accounts is not None and viewer not in accounts:
                 self.set(viewer, None)
                 self._revision.pop(viewer, None)
                 changed = True
             else:
-                changed |= self.set(viewer, tuple(key for key in keys if keep(key)))
+                filtered = layout.filter(keep)
+                changed |= self.set(viewer, filtered.order if viewer in self.legacy else filtered)
         return changed
 
     def manual_changed(self, previous, current):

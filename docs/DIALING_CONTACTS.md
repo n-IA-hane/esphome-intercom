@@ -74,12 +74,11 @@ independent.
 Suppose you call Paige at the library every morning and on a mobile during
 weekends. You can put both numbers on the same screen.
 
-1. Open **Phonebook** on the card or Dashboard. Check the account name and
-   whether it uses the **Default list** or a **Personal list**. Tap the star
-   beside a number to add or remove it immediately. The contact stays in
-   the phonebook. Tap **Undo** within 20 seconds to restore the previous
-   order or, on the first change, return to the default list. **Undo**
-   disappears if someone else changes the list.
+1. Open **Phonebook** on the card or Dashboard. Check the account name.
+   Tap the star beside a number to add or remove it immediately. The
+   contact stays in the phonebook. Tap **Undo** within 20 seconds to
+   reverse the change. **Undo** disappears if someone else changes
+   the favorites.
 2. Open the settings gear and expand **Favorites**. Drag the numbers
    into order or use the up and down arrows. Select **Save** once when you
    are done. **Cancel** restores the saved order. An administrator can also edit
@@ -87,20 +86,17 @@ weekends. You can put both numbers on the same screen.
 3. Look at the Dashboard. The first entry is the first tile. Your other cards
    on this account use the same order, subject to their display filters.
 
-<img src="images/quick-contacts-phonebook.png" width="390" alt="A star next to each number adds it to favorites">
-<img src="images/quick-contacts-card.png" width="390" alt="Favorites in the SIP account card settings">
 <img src="images/quick-contacts-dashboard.png" width="760" alt="The Dashboard shows favorites in the selected order">
 
-**What happens the first time I change the list?** Until then, the account
-uses the default list. Your first change saves the current list for that
-account. New extensions will still be searchable, but they will no longer
-appear automatically as buttons. Everyone sharing this account sees the
-change. Another account on the same phone keeps its own choices.
+**Who sees my changes?** Everyone sharing this SIP account sees your
+stars and their order. Removing Paige's mobile leaves her work number
+alone. Other accounts keep their stars. When an administrator adds a
+shared favorite for a different number, it appears on your account too.
 
-**What if I remove every number?** The list stays empty. Choose
-**Use default list** and confirm to discard your personal list and go back
-to the current defaults. If an administrator temporarily hides a number,
-it disappears from your list and returns in its old place when visible again.
+**What if I remove every number?** Favorites stays empty until you add
+a number or a new shared favorite appears. Choose **Reset favorites**
+and confirm to restore the shared stars and order for this account.
+Temporarily hidden numbers return when visible again.
 
 **Who can see a number?** Administrators set that in
 [Contacts](CONTACT_SOURCES.md#give-two-extensions-a-shortcut).

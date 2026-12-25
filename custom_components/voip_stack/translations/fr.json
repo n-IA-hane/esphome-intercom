@@ -770,11 +770,11 @@
               "name": "Favoris",
               "data": {
                 "quick_order": "Ordre sur les cartes et les téléphones",
-                "quick_reset": "Rétablir la liste automatique"
+                "quick_reset": "Réinitialiser les favoris"
               },
               "data_description": {
-                "quick_order": "Faites glisser pour réorganiser. La première modification crée une liste personnelle. Les nouveaux postes apparaîtront uniquement dans l'annuaire.",
-                "quick_reset": "Supprimer la liste personnelle et utiliser la liste automatique, nouveaux postes inclus."
+                "quick_order": "Faites glisser pour réorganiser. Les nouveaux favoris partagés apparaîtront toujours.",
+                "quick_reset": "Rétablit les étoiles et l’ordre des favoris partagés pour ce compte."
               }
             }
           }

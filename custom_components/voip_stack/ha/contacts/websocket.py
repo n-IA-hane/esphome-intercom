@@ -349,7 +349,8 @@ def _contact_item(runtime, contact: Contact, *, photo_key: tuple[str, str] | Non
 def _assignments(store, row, active):
     """Use one reverse index, never a roster resolution per account on a page."""
     contact = row.contact
-    if not contact.enabled:
+    # A runtime service without a destination owner is absent from the handset choices.
+    if not contact.enabled or (contact.source_id == DIRECTORY_SOURCE and not row.subentry_id):
         return []
     if row.subentry_id:
         mode = store.destination_visibility(row.subentry_id)
@@ -697,7 +698,7 @@ async def websocket_list(hass, connection, msg, entry, runtime):
         **counts,
         **({"quick_accounts": [{"subentry_id": k, "name": a["name"], "extension": a["extension"],
                             "automatic": store.quick.get(k) is None} for k, a in accounts.items() if k in active],
-        "quick_revision": token(store.revision, store.quick.generation),
+        "quick_revision": store.quick_revision,
         "visibility_revision": _visibility_revision(entry, runtime),
         "revision": store.revision} if active is not None else {}),
         "total": len(matched),
@@ -709,7 +710,7 @@ async def websocket_remove_all_quick(hass, connection, msg, entry, runtime):
     """Remove just this address from defaults and explicit lists, including hidden slots."""
     store = runtime.contacts
     key = msg["key"]
-    if msg["revision"] != token(store.revision, store.quick.generation):
+    if msg["revision"] != store.quick_revision:
         connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
         return
     active = {k for k, a in _ports(hass).accounts(entry, usage=False).items() if a["enabled"]}
@@ -724,8 +725,8 @@ async def websocket_remove_all_quick(hass, connection, msg, entry, runtime):
             store.set_destination_visibility(row.subentry_id, "book", store.destination_viewers(row.subentry_id))
         else:
             store.set_presentation([(row.contact.source_id, row.contact.id)], quick_dial=False, ringtone_id=None)
-    for viewer in store.quick.personal_viewers(key):
-        order = tuple(k for k in store.quick.get(viewer) if k != key)
+    for viewer in store.quick.referencing(key):
+        order = store.quick.layout(viewer).filter(lambda k: k != key)
         _ports(hass).save_quick(hass, viewer, order)
     if runtime.phonebook is not None and choice["automatic"]:
         await runtime.phonebook.async_refresh()
@@ -737,7 +738,7 @@ async def websocket_remove_all_quick(hass, connection, msg, entry, runtime):
 async def websocket_assign_quick(hass, connection, msg, entry, runtime):
     store = runtime.contacts
     try:
-        if msg["revision"] != token(store.revision, store.quick.generation):
+        if msg["revision"] != store.quick_revision:
             raise ValueError
         _ports(hass).assign_quick(hass, msg["key"], set(msg["add"]), set(msg["remove"]))
     except ValueError:

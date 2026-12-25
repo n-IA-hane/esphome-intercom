@@ -770,11 +770,11 @@
               "name": "Favorites",
               "data": {
                 "quick_order": "Order on cards and phones",
-                "quick_reset": "Restore the automatic list"
+                "quick_reset": "Reset favorites"
               },
               "data_description": {
-                "quick_order": "Drag to reorder. The first edit saves a personal list. New extensions will then only appear in Phonebook.",
-                "quick_reset": "Discard the personal order and use the current automatic list, including future extensions."
+                "quick_order": "Drag to reorder. New shared favorites still appear.",
+                "quick_reset": "Restore the shared stars and order for this account."
               }
             }
           }

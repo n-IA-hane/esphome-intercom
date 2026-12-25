@@ -41,6 +41,13 @@ class MailboxCodes:
                 raise ValueError("invalid_mailbox_codes")
 
 
+def message_selector(identity: str) -> str:
+    """Stable keypad reference scoped to the caller's own mailbox."""
+    from hashlib import blake2s
+
+    return str(int.from_bytes(blake2s(identity.encode(), digest_size=6).digest())).zfill(15)
+
+
 def parse_mailbox_address(target: object, codes: MailboxCodes = MailboxCodes()) -> tuple[str, str] | None:
     raw = str(target or "").strip()
     lower = raw.casefold()
@@ -48,6 +55,10 @@ def parse_mailbox_address(target: object, codes: MailboxCodes = MailboxCodes()) 
         return None
     if lower in {codes.own, "mailbox"}:
         return "own", ""
+    if codes.own and raw.startswith(codes.own + "*"):
+        selection = raw[len(codes.own) + 1:]
+        if re.fullmatch(r"[0-9]{15}", selection):
+            return "own", selection
     if lower == codes.login:
         return "login", ""
     for prefix, mode in (("mailbox.", "access"), ("mailbox+", "access"),

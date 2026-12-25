@@ -88,7 +88,7 @@ def test_internal_destination_visibility_follows_the_server_in_all_languages():
                 quick.set_checked(value == "quick")
             dialog.get_by_role("button", name="Salva").click()
             page.wait_for_function("v => panel.items[0].directory_visibility === v", arg=value)
-            expect(button).to_contain_text({"quick":"Nei preferiti predefiniti","book":"Solo in rubrica",
+            expect(button).to_contain_text({"quick":"Nei preferiti comuni","book":"Solo in rubrica",
                                             "hidden":"Solo composizione diretta"}[value])
             assert calls(page, "set_destination_visibility")[-1] == {
                 "type": "voip_stack/contacts/set_destination_visibility", "subentry_id": "office-id",
@@ -676,14 +676,14 @@ def test_quick_assignment_is_per_number_and_distinct_from_visibility():
           await panel.loadList();
         }""")
         row = page.locator('li[data-id="office"]')
-        expect(row.locator(".quick-button")).to_have_text("1 di 2")
+        expect(row.locator(".quick-button")).to_have_text("1 su 2")
         row.get_by_title("Gestisci assegnazioni").click()
         dialog = page.get_by_role("dialog")
         dialog.locator(".favorites select").select_option("cell")
         dialog.get_by_role("checkbox", name="Office · 401").check()
         expect(dialog.locator(".visibility select").first).to_be_disabled()
         expect(dialog.locator(".favorites select")).to_be_disabled()
-        expect(dialog.get_by_role("status")).to_contain_text("lista personale")
+        expect(dialog.get_by_role("status")).to_contain_text("1 su 2 · Ogni stella modifica solo questo numero")
         assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
         dialog.get_by_role("button", name="Salva", exact=True).click()
         expect(dialog).to_have_count(0)
@@ -726,8 +726,8 @@ def test_shared_visibility_and_favorites_dialog_reviews_global_removal_per_numbe
         dialog = page.locator("dialog[open]").filter(has=page.locator(".favorites"))
         favorites = dialog.locator(".favorites")
         expect(favorites.get_by_role("checkbox")).to_have_count(2)
-        expect(favorites).to_contain_text("Default list")
-        expect(favorites).to_contain_text("Personal list")
+        expect(favorites).not_to_contain_text("Default list")
+        expect(favorites).not_to_contain_text("Personal list")
         default = dialog.locator(".visibility input[type=checkbox]")
         default.uncheck()
         expect(favorites.locator("select")).to_be_disabled()
@@ -737,13 +737,13 @@ def test_shared_visibility_and_favorites_dialog_reviews_global_removal_per_numbe
         remove.click()
         confirm = page.get_by_role("dialog", name="Please confirm")
         expect(confirm).to_contain_text("1234")
-        expect(confirm).to_contain_text("default list")
+        expect(confirm).to_contain_text("everyone’s favorites")
         confirm.get_by_role("button", name="Cancel").click()
         assert not calls(page, "remove_all_quick")
         favorites.locator("select").select_option("work")
         remove.click()
         expect(confirm).to_contain_text("5678")
-        expect(confirm).to_contain_text("3 personal lists")
+        expect(confirm).to_contain_text("including hidden entries")
         expect(confirm).not_to_contain_text("default list")
         confirm.locator(".danger").click()
         expect(dialog).to_have_count(0)
@@ -759,4 +759,62 @@ def test_shared_visibility_and_favorites_dialog_reviews_global_removal_per_numbe
         expect(favorites.get_by_role("checkbox").last).not_to_be_checked()
         expect(default).to_be_checked()
         assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+        browser.close()
+
+
+def test_contact_star_count_updates_from_card_and_previews_one_number_before_save():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.set_default_timeout(4000)
+        page.evaluate("""() => {
+          const base = hass;
+          const sources = handlers.sources;
+          handlers.sources = async () => ({...await sources(), entry_id: "pbx"});
+          window.hass = language => ({...base(language), connection: {
+            subscribeMessage: async (cb, request) => {
+              window.subscription = request;
+              window.notify = cb;
+              cb({revision:"rev1"});
+              return () => { window.stopped = true; };
+            },
+          }});
+          const eligible = ["a","b","c","d","e","f"];
+          window.selected = eligible;
+          window.revision = "rev1";
+          handlers.list = async () => ({total:1, quick_revision:revision,
+            quick_accounts:eligible.map(id => ({subentry_id:id, name:"Desk "+id, extension:id})),
+            items:[{...fixtures.pizza, quick_dial:true, assignments:[
+              {key:"work", label:"1234", automatic:true, eligible, selected}]}]});
+          handlers.assign_quick = async req => {
+            window.selected = selected.filter(id => !req.remove.includes(id));
+            window.revision = "rev3";
+            notify({revision});
+            return {updated:true};
+          };
+        }""")
+        mount(page, "it")
+        row = page.locator('li[data-id="pizza"] .quick-button')
+        expect(row).to_have_text("6 su 6")
+        assert page.evaluate("subscription") == {"type": "voip_stack/phonebook/watch_quick"}
+        page.evaluate("() => { selected = selected.slice(0,5); revision = 'rev2'; notify({revision}); }")
+        expect(row).to_have_text("5 su 6")
+        row.click()
+        dialog = page.get_by_role("dialog")
+        stars = dialog.locator(".favorites")
+        expect(dialog).to_contain_text("Includi nei preferiti comuni")
+        expect(dialog).to_contain_text("Le scelte di ciascun account per questi numeri hanno la precedenza")
+        expect(stars.get_by_role("status")).to_contain_text("5 su 6")
+        stars.get_by_role("checkbox").first.uncheck()
+        expect(stars.get_by_role("status")).to_contain_text("4 su 6")
+        dialog.get_by_role("button", name="Salva", exact=True).click()
+        expect(row).to_have_text("4 su 6")
+        assert calls(page, "assign_quick") == [{
+            "type": "voip_stack/contacts/assign_quick", "revision": "rev2",
+            "key": "work", "add": [], "remove": ["a"],
+        }]
+        assert not calls(page, "set_contact_visibility")
+        page.evaluate("panel.remove()")
+        assert page.evaluate("stopped")
         browser.close()

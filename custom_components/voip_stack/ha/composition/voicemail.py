@@ -104,7 +104,7 @@ async def prepare_voicemail_application(hass, request):
 
 async def start_voicemail_application(hass, session, invite, endpoint, local_ip, *,
                                       previous=None, local_source=None, skip_greeting=False,
-                                      mode="deposit", caller_endpoint_id="", source_driver=None, membership_change=None):
+                                      mode="deposit", selection="", caller_endpoint_id="", source_driver=None, membership_change=None):
     """Acquire one current session and attach its mailbox deposit application."""
     registry = session.state_runtime
     session.ensure_live()
@@ -152,7 +152,7 @@ async def start_voicemail_application(hass, session, invite, endpoint, local_ip,
             resolve_service_timeout(hass, key) for key in ("voicemail_menu_setup_timeout",
                 "ivr_prompt_timeout", "ivr_digit_timeout", "ivr_interdigit_timeout")))
         def factory(call):
-            return VoicemailMenu(call, services, identity, caller_endpoint_id, policy_settings)
+            return VoicemailMenu(call, services, identity, caller_endpoint_id, policy_settings, selection=selection)
     voicemail = attach_application_policy("voicemail", factory,
         hass, session, invite, RosterEntry(identity or "mailbox", name=label), local_ip,
         previous=previous, local_source=local_source, source_driver=source_driver,
@@ -200,6 +200,7 @@ async def enter_voicemail_application(hass, request, local_ip):
     application = await start_voicemail_application(hass, request.session,
         request.source, mailbox, local_ip, previous=request.previous,
         local_source=request.participant, mode=mode,
+        selection=decision.entry.mailbox.selection if mode == "own" else "",
         caller_endpoint_id=request.source_endpoint_id, source_driver=request.source_driver,
         membership_change=request.membership_change)
     return ApplicationResult.accepted(application)

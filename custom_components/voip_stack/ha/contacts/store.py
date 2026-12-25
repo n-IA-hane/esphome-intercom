@@ -24,7 +24,7 @@ from typing import Any
 from homeassistant.helpers.storage import Store
 import phonenumbers
 
-from .quick import QuickLists, destination_key, source_prefix
+from .quick import QuickLists, destination_key, source_prefix, token
 from ...pbx.contacts.book import DEFAULT_ESP_RESERVE
 from ...pbx.contacts.model import MANUAL_SOURCE, AccountLink, Contact, ShareOverride
 
@@ -242,6 +242,11 @@ class ContactStore:
     def revision(self) -> str:
         """Invalidate pending import previews on edits, sync changes or a reload."""
         return self._revision
+
+    @property
+    def quick_revision(self) -> str:
+        """One revision for the panel, subscriptions and assignment checks."""
+        return token(self.revision, self.quick.generation)
 
     def save_quick(self, viewer, keys) -> bool:
         self._require_loaded()

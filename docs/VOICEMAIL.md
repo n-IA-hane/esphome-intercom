@@ -4,6 +4,12 @@ A mailbox belongs to a phone, not to a dashboard card. SIP phones and browser cl
 call the same voicemail application. The card displays message
 metadata; listening and deleting use the ordinary call and keypad commands.
 
+A visual voicemail client can dial the own-mailbox code followed by `*`
+and the 15-digit selector supplied for a message. The PBX looks up the
+selection in the calling account's mailbox after authorization. A new
+arrival cannot change the selected message. Missing or ambiguous selections
+stop playback. Dial the own-mailbox code alone to start with the latest message.
+
 ## Give each department its own inbox
 
 The front desk can send callers to Sales without ringing a phone. Create a

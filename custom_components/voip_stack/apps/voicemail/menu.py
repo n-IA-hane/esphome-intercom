@@ -18,6 +18,7 @@ from . import MailboxServices
 from ...core.audio_format import AudioFormat, PcmFormat
 from ...core.media_archive import ArchiveError, MediaArchive
 from ...pbx.input.call_ivr import CallIVR
+from ...pbx.plan.mailbox_address import message_selector
 from ...pbx.application import ApplicationCall
 from ...pbx.call.activity import CallActivityKind
 from ...pbx.call.causes import TerminalReason
@@ -47,6 +48,7 @@ class VoicemailMenu:
     ivr: CallIVR | None = None
     message_ids: tuple[str, ...] = ()
     ready: asyncio.Event = field(default_factory=asyncio.Event)
+    selection: str = ""
 
     def _menu(self) -> CallIVR:
         if self.ivr is None:
@@ -146,11 +148,18 @@ class VoicemailMenu:
             messages = self.message_ids = tuple(entry["id"] for entry in archive.list(self.mailbox_id))
             self.ready.set()
             self.call.record(CallActivityKind.VOICEMAIL_MENU_READY, activity_account=self.mailbox_id)
-            if not messages:
+            selected, play = 0, True
+            if self.selection:
+                matches = [i for i, key in enumerate(messages) if message_selector(key) == self.selection]
+                if len(matches) != 1:
+                    await self.say("missing")
+                    return
+                selected = matches[0]
+            elif not messages:
                 await self.say("empty")
                 return
-            await self.say("count", count=len(messages))
-            selected, play = 0, True
+            else:
+                await self.say("count", count=len(messages))
             while self.call.current:
                 if play:
                     await self._play_message(archive, messages[selected], selected + 1)

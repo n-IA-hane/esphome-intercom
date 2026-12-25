@@ -335,11 +335,6 @@ class VoipStackDashboardCard extends HTMLElement {
       const values = sections[sectionName]; const section = e.sections[sectionName];
       const directory = sectionName === "contacts" && !!this._directory?.length;
       section.heading.textContent = `${this._t(section.label)} (${values.length})`;
-      if (sectionName === "contacts") {
-        section.description.textContent = this._quick
-          ? this._t(this._quick.custom ? "Personal list" : "Default list")
-          : this._t("Saved numbers, groups and automations");
-      }
       section.empty.hidden = !!values.length || directory;
       let previous = null;
       if (directory) {

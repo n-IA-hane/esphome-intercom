@@ -3,7 +3,7 @@
 // Your support helps me maintain this project and build new ones.
 // https://github.com/sponsors/n-IA-hane
 
-/** The shared directory is read-only. Favorites belong to one account. */
+/** Account stars and ordering refine the shared favorites. */
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 const { publicDialTarget, publicDisplayName, publicDisplayAddress } =
   await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
@@ -172,7 +172,7 @@ export class AccountDirectory {
     const deadline = Date.now() + 20000;
     if (action === "reset" && !undo && !window.confirm(favoritesTitle(scope, t) + "\n" +
         t("All phones on this SIP account share these favorites.") + "\n" +
-        t("Replace this list with the default list?"))) return;
+        t("Reset all stars and the order for this account to shared favorites?"))) return;
     scope.busy = true;
     scope.error = "";
     this.changed();
@@ -225,20 +225,19 @@ function element(tag, className = "", text) {
 }
 
 function favoritesTitle(account, t) {
-  const title = account.name ? t("Favorites of {name}").replace("{name}", () => account.name) : t("Favorites");
-  return title + " · " + t(account.quick.custom ? "Personal list" : "Default list");
+  return account.name ? t("Favorites of {name}").replace("{name}", () => account.name) : t("Favorites");
 }
 
 function favoritesNotice(account, t) {
   const notice = element("div", "favorites-notice");
   notice.setAttribute("role", "status");
-  if (!account.quick.custom) {
-    notice.textContent = t("The first change creates a personal list. New extensions will no longer be added automatically.");
-  } else if (account.undo) {
+  if (account.undo) {
     const undo = element("button", "", t("Undo"));
     undo.onclick = account.undo;
     undo.disabled = !!account.busy;
     notice.append(t("Favorites updated."), " ", undo);
+  } else {
+    notice.textContent = t("Each star changes only this number for that account.");
   }
   return notice;
 }
@@ -267,7 +266,7 @@ export function renderQuickContacts(panel, account, t, browse) {
     const note = element("p", "", t("All phones on this SIP account share these favorites."));
     const add = element("button", "", t("Add to favorites"));
     add.onclick = browse;
-    const reset = element("button", "", t("Use default list"));
+    const reset = element("button", "", t("Reset favorites"));
     reset.hidden = !quick.custom;
     reset.onclick = () => account.changeQuick("reset", [], t);
     const error = element("p");
@@ -361,7 +360,6 @@ export function renderQuickContacts(panel, account, t, browse) {
     };
     if (panel.open) panel.ontoggle();
   }
-  panel.querySelector(".favorites-notice").hidden = quick.custom && !account.undo;
   panel.inert = !!account.busy;
   panel.querySelector("[role=alert]").textContent = account.error ? t(account.error) : "";
 }

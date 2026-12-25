@@ -91,11 +91,10 @@ Only Alex and Sam should find **Announcements (7998)**. Select the eye
 beside Announcements. Under **Who can find this in Phonebook?**, choose
 **Only selected accounts**, then add Alex and Sam.
 
-Select **Include in default favorites** and save. Alex uses the default
-list and gets the favorite. Sam has a personal list. Open the star beside
-Announcements, select Sam and save to add it to Sam's list too.
-
-<img src="images/contacts-visibility.png" width="390" alt="Alex and Sam can find Announcements. Alex has a favorite through the default list. Sam has a personal list.">
+Select **Include in shared favorites** and save. Both accounts now have
+the shortcut unless someone has already cleared its star on that account.
+Select the star beside Announcements to check the count and change either
+account's selection.
 
 - **Everyone** adds the entry to the common phonebook.
 - **Only selected accounts** limits it to the accounts you choose. To
@@ -107,22 +106,21 @@ Announcements, select Sam and save to add it to Sam's list too.
 
 The eye and the star open the same window. Under **Who has this in their
 favorites?**, a filled star means that account already has the selected
-number. In the example, Sam has the courier on speed dial. Selecting Alex
-creates a personal list for Alex. Future additions to the default list
-will no longer appear automatically for Alex.
+number. Clear the courier's star for Sam. If all six eligible accounts
+had this number, the count in the window changes to **5 of 6**. Save to
+update the row in Contacts. When Sam changes the same star from a card,
+the open Contacts panel updates the count automatically.
 
-<img src="images/quick-contacts-assign.png" width="390" alt="Sam has a favorite for the courier. Alex uses the default list.">
-
-To remove one shortcut, clear that account's star and save. To remove the
-number everywhere, choose **Remove from everyone's favorites**. Check the
-number and the count of personal lists before confirming. The count includes
-saved shortcuts currently hidden by visibility rules. If the number is on
-the default list, the confirmation includes that list too. Other numbers
-and phonebook visibility stay unchanged.
+Only this number changes for Sam. New shared favorites still appear.
+**Include in shared favorites** changes the shared setting for the
+number shown beside it. Each account's explicit choice for that number
+takes precedence. To remove the number everywhere, choose **Remove from
+everyone's favorites** and confirm. This also clears hidden shortcuts
+for that number. Other numbers and phonebook visibility stay unchanged.
 
 You can also select all matching results, including pages you haven't opened.
 Use the selection to change visibility, include or exclude a group of
-numbers in default favorites, or set a ringtone. Review the
+numbers in shared favorites, or set a ringtone. Review the
 affected count and exclusions before applying a change. When
 editing an entire address book, **Also apply to new contacts in this address
 book** changes the default for future entries in that source.
@@ -399,9 +397,9 @@ slot. The central directory can hold many more contacts.
 
 Change **ESP static contact reserve** in **Sources** if you need more or
 less room for contacts in the firmware. The default is 8, adjustable from
-0 to 56. The automatic list keeps internal destinations first, followed by
-contacts added here and synced contacts in source priority order. A personal
-list uses the order you chose, including outside numbers. Each selected
+0 to 56. Shared favorites put internal destinations first, followed by
+contacts added here and synced contacts in source priority order. If you
+reorder favorites on an account, its phones use that order. Each selected
 number takes one place. When there is no space
 for more shortcuts, use **Phonebook** to browse the remaining numbers.
 

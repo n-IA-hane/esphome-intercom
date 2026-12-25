@@ -863,22 +863,24 @@ class EspHomeProvisioner:
             self._contact_digests.clear()
 
         def signature(owner):
-            # Keep two digests per line, never a copy of the book. Reordering
-            # changes only the revision, including during an outstanding RPC.
+            # Reordering changes only the revision. The book generation invalidates shared defaults.
             revision = quick.revision(owner) if quick else ""
-            keys = quick.get(owner) if quick else None
+            layout = quick.layout(owner) if quick else None
             selected = shared = membership = None
-            if keys is None:
+            if layout is None:
                 if "" not in self._contact_digests:
                     self._contact_digests[""] = (None, shared_set_signature(book, reserve))
                 shared = self._contact_digests[""][1]
                 if not owner or not book or not book.has_personal_contacts():
                     return owner, shared, revision
             else:
-                selected = {key for key in keys if key.startswith("c")}
-                membership = token(*sorted(selected))
+                membership = token(*sorted(layout.added), "", *sorted(layout.excluded))
             cached = self._contact_digests.get(owner)
             if cached is None or cached[0] != membership:
+                if layout is not None:
+                    from ..configuration.quick_contacts import quick_view
+
+                    selected = {r["key"] for r in quick_view(self.hass, owner)["items"] if r["key"].startswith("c")}
                 digest = shared_set_signature(book, reserve, owner, selected=selected, shared=shared)
                 self._contact_digests[owner] = cached = membership, digest
             return owner, cached[1], revision

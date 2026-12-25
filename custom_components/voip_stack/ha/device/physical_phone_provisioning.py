@@ -936,6 +936,15 @@ class PhysicalPhoneProvisioner:
                         if "provision" in caps.get("functions", ()) else ""}
         if provisioning["url"] and phone.get("catalog_origin"):
             # Extension services retain the original per-device URL.
+            from ...pbx.plan.mailbox_address import MailboxCodes
+            provisioning["mailbox_code"] = MailboxCodes.from_data(self.entry.data).own
+            # LAN-only XML services authenticate the direct peer even after HTTPS provisioning.
+            try:
+                local = _phone_root(self.hass, self.entry, _local_phone(self.entry, phone))
+            except ValueError:
+                local = ""
+            provisioning["local_service_url"] = (local + phone["phone_id"] + "/"
+                + phone["provisioning_token"] + "/" if local else "")
             provisioning["service_url"] = (_phone_root(self.hass, self.entry, phone)
                 + phone["phone_id"] + "/" + phone["provisioning_token"] + "/")
         return provisioning

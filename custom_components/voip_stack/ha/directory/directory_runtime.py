@@ -237,6 +237,12 @@ async def async_refresh_directory(hass, *, peers=None, registered=None, prepare_
         return None
     directory.advertise_host = host
     directory.replace(entries, refresh_generation=generation)
+    store = getattr(runtime, "contacts", None)
+    if book is not None and store and store.quick.legacy:
+        from ..configuration.entry import config_entry
+        from ..configuration.quick_contacts import migrate_quick
+
+        migrate_quick(config_entry(hass))
     return directory.snapshot()
 
 
