@@ -329,29 +329,42 @@ class ContactStore:
         """Persist contact ownership before retiring old account assignments."""
         if not self.manual_readable:
             return
+        revision = self.revision
+        proposed = dict(self._people)
         clear = []
         for contact in self._manual.values():
             rows = [row for link in contact.account_links
                     if (row := entry.subentries.get(link.subentry_id)) and row.data.get("person")]
             if not rows:
                 continue
-            people = {row.data["person"] for row in rows}
-            if len(people) > 1:
-                _LOGGER.warning("Conflicting SIP identities on contact %s, review its account links", contact.id)
+            person = rows[0].data["person"]
+            if (not isinstance(person, str) or not _PERSON.fullmatch(person)
+                    or any(row.data["person"] != person for row in rows)):
+                _LOGGER.warning("Review SIP person assignments on contact %s", contact.id)
                 continue
-            self._set_person(contact.id, people.pop())
-            clear.extend((row, row.data.get("person")) for row in rows)
-        if clear:
-            await self._store.async_save(self._snapshot())
+            proposed[contact.id] = person
+            clear.extend((row, person) for row in rows)
+        if not clear:
+            return
+        try:
+            await self._store.async_save({**self._snapshot(), "people": proposed})
             actual = await self._store.async_load()
-            if not actual or actual.get("people") != self._people:
-                raise ValueError("Contact identities could not be saved")
-            for row, original in clear:
-                if entry.subentries.get(row.subentry_id) is not row or row.data.get("person") != original:
-                    raise ValueError("Account changed during contact migration")
+            if not actual or actual.get("people") != proposed:
+                _LOGGER.warning("Could not verify contact identities, keeping SIP assignments")
+                return
+            if self.revision != revision or any(
+                entry.subentries.get(row.subentry_id) is not row or row.data.get("person") != original
+                for row, original in clear
+            ):
+                _LOGGER.warning("Assignments changed during contact migration, keeping current identities")
+                self._changed()
+                return
+            self._people = proposed
             for row, _ in clear:
                 self._write_account_person(entry, row, "")
                 _LOGGER.info("Moved person for SIP account %s to its contact", row.subentry_id)
+        except Exception:
+            _LOGGER.exception("Could not finish contact migration, keeping remaining SIP assignments")
 
     def _write_account_person(self, entry, row, person):
         data = dict(row.data)
@@ -370,7 +383,8 @@ class ContactStore:
             return
         for link, previous in self._linked.items():
             if link not in links and (row := entry.subentries.get(link.subentry_id)):
-                self._write_account_person(entry, row, self.person_for(previous))
+                if not row.data.get("person"):
+                    self._write_account_person(entry, row, self.person_for(previous))
         for link, owner in links.items():
             if self._linked.get(link) == owner:
                 continue
@@ -608,7 +622,9 @@ class ContactStore:
             raise ValueError("Select one Home Assistant person")
         self._index_links({**self._manual, contact.id: contact})
 
-    def upsert_manual(self, contacts: Iterable[Contact], *, person: str | None = None) -> None:
+    def upsert_manual(
+        self, contacts: Iterable[Contact], *, person: str | None = None, resolve_assignments: bool = False,
+    ) -> None:
         self._require_manual()
         incoming = self._unique(contacts)
         previous = {k: self._manual[k] for k in incoming if k in self._manual}
@@ -618,14 +634,19 @@ class ContactStore:
             if len(incoming) != 1 or (person and not _PERSON.fullmatch(person)):
                 raise ValueError("Select one Home Assistant person")
             edited = next(iter(incoming))
-            identity_changed = person != self.person_for(edited)
+            identity_changed = resolve_assignments or person != self.person_for(edited)
         if not identity_changed and all(k in previous and c.to_dict() == previous[k].to_dict()
                                         for k, c in incoming.items()):
             return
         linked = self._index_links({**self._manual, **incoming})
         self._move_people(linked, edited)
-        if edited is not None:
+        if identity_changed:
             self._set_person(edited, person)
+            # A new shared assignment supersedes any unresolved SIP assignments.
+            if entry := self._hass.config_entries.async_get_entry(self._entry_id):
+                for link in incoming[edited].account_links:
+                    if (row := entry.subentries.get(link.subentry_id)) and row.data.get("person"):
+                        self._write_account_person(entry, row, "")
         self.quick.manual_changed(previous, incoming)
         self._manual.update(incoming)
         self._linked = linked

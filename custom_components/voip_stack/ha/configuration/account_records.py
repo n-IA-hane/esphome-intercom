@@ -94,16 +94,23 @@ def linked_contact(entry, row):
 
 def account_identity(entry, row) -> str:
     """Resolve the assigned person from its one current owner."""
+    # An explicit SIP assignment remains authoritative until migration succeeds.
+    if person := row.data.get("person"):
+        return person
     if contact := linked_contact(entry, row):
         return entry.runtime_data.contacts.person_for(contact.id)
-    return row.data.get("person") or ""
+    return ""
 
 
 def route_account_identity(entry, row, data):
     """Move a validated account edit to its contact before storing the account."""
     person = data.get("person") or ""
     if contact := linked_contact(entry, row):
-        entry.runtime_data.contacts.upsert_manual([contact], person=person)
+        if row.data.get("person") and row.data["person"] == person:
+            return
+        entry.runtime_data.contacts.upsert_manual(
+            [contact], person=person, resolve_assignments=bool(row.data.get("person")),
+        )
         data.pop("person", None)
 
 

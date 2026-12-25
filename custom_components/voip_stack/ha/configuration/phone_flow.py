@@ -950,13 +950,15 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 if quick is not None:
                     quick_version = self._get_entry().runtime_data.contacts.quick.revision(current.subentry_id)
                 new_person = data.get("person", "")
-                if owner:
+                owner_person = self._get_entry().runtime_data.contacts.person_for(owner.id) if owner else ""
+                if owner and (not current.data.get("person") or new_person != assigned):
                     data.pop("person", None)
 
                 def check_identity():
                     entry = self._get_entry()
                     if (linked_contact(entry, current) is not owner or
-                            account_identity(entry, current) != (assigned or "")):
+                            account_identity(entry, current) != (assigned or "") or
+                            (owner and entry.runtime_data.contacts.person_for(owner.id) != owner_person)):
                         raise ValueError("account_changed")
 
                 try:
@@ -969,9 +971,9 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                                                 errors={"base": "phone_alias_conflict"})
                 if owner and new_person != (assigned or ""):
                     store = self._get_entry().runtime_data.contacts
-                    if linked_contact(self._get_entry(), current) is not owner or store.person_for(owner.id) != (assigned or ""):
+                    if linked_contact(self._get_entry(), current) is not owner or store.person_for(owner.id) != owner_person:
                         return self.async_abort(reason="account_changed")
-                    store.upsert_manual([owner], person=new_person)
+                    store.upsert_manual([owner], person=new_person, resolve_assignments=True)
                 if quick is not None:
                     if self._get_entry().runtime_data.contacts.quick.revision(current.subentry_id) != quick_version:
                         return self.async_abort(reason="account_changed")

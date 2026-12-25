@@ -456,7 +456,9 @@ async def test_migrate_person_to_linked_contact_once(ws, old):
     assert restored.person_for(contact["id"]) == "person.dan"
 
 
-async def test_migration_write_failure_keeps_sip_person(ws, monkeypatch):
+@pytest.mark.parametrize("failure", [None, OSError("write failed")])
+async def test_migration_write_failure_keeps_sip_person(ws, monkeypatch, failure):
+    from custom_components.voip_stack.ha.configuration.account_records import account_identity
     from unittest.mock import AsyncMock
 
     link = account(ws, "home", "410", "Home")
@@ -464,10 +466,41 @@ async def test_migration_write_failure_keeps_sip_person(ws, monkeypatch):
     await ws.store.async_flush()
     row = ws.entry.subentries[link["subentry_id"]]
     ws.hass.config_entries.async_update_subentry(ws.entry, row, data={**row.data, "person":"person.dan"})
-    monkeypatch.setattr(type(ws.store._store), "async_save", AsyncMock())
-    with pytest.raises(ValueError, match="could not be saved"):
+    with monkeypatch.context() as patch:
+        patch.setattr(type(ws.store._store), "async_save", AsyncMock(side_effect=failure))
         await ws.store.async_adopt_people(ws.entry)
     assert row.data["person"] == "person.dan"
+    assert account_identity(ws.entry, row) == "person.dan"
+    contact = ws.store.contact_for_account(**link)
+    assert not ws.store.person_for(contact.id)
+    ws.store.remove_manual([contact.id])
+    assert account_identity(ws.entry, row) == "person.dan"
+
+
+@pytest.mark.parametrize("replacement", ["person.alex", ""])
+async def test_conflicting_account_assignments_survive_until_shared_person_changes(ws, replacement):
+    from custom_components.voip_stack.ha.configuration.account_records import account_identity
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+
+    links = [account(ws, "home", "410", "Home"), account(ws, "work", "411", "Work")]
+    saved = ok(await ws.call("save", contact={"name": "Office", "account_links": links}))["contact"]
+    rows = [ws.entry.subentries[link["subentry_id"]] for link in links]
+    people = ["person.jo", "person.dan"]
+    for row, person in zip(rows, people, strict=True):
+        ws.hass.states.async_set(person, "home")
+        ws.hass.config_entries.async_update_subentry(ws.entry, row, data={**row.data, "person": person})
+    await ws.store.async_adopt_people(ws.entry)
+    assert [account_identity(ws.entry, row) for row in rows] == people
+    ok(await ws.call("save", contact={"id": saved["id"], "name": "New office", "person": "", "account_links": links}))
+    update_phone_subentry(ws.hass, ws.entry, "home", {"person": "person.jo"})
+    assert [account_identity(ws.entry, row) for row in rows] == people
+    ws.hass.states.async_set("person.alex", "home")
+    update_phone_subentry(ws.hass, ws.entry, "home", {"person": replacement})
+    assert all("person" not in row.data for row in rows)
+    await ws.store.async_flush()
+    await ws.store.async_load()
+    await ws.store.async_adopt_people(ws.entry)
+    assert all(account_identity(ws.entry, row) == replacement for row in rows)
 
 
 async def test_new_link_does_not_restore_stale_person_from_open_editor(ws):
