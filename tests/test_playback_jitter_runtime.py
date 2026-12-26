@@ -12,7 +12,7 @@ pytestmark = pytest.mark.js_runtime
 
 @pytest.mark.parametrize('source_rate,context_rate,channels', [
     (16000, 48000, 1), (24000, 48000, 1), (32000, 48000, 1),
-    (48000, 44100, 1), (16000, 48000, 2),
+    (48000, 44100, 1), (16000, 48000, 2), (48000, 48000, 1), (48000, 48000, 2),
 ])
 def test_measured_jitter_preserves_tone_and_continuity(tmp_path, source_rate, context_rate, channels):
     trace = json.loads((ROOT / 'tests/fixtures/audio/arrival-jitter.json').read_text())

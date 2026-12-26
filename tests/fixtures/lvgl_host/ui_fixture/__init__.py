@@ -7,10 +7,12 @@ DEPENDENCIES = ["host"]
 ui_fixture_ns = cg.esphome_ns.namespace("ui_fixture")
 UiPhone = ui_fixture_ns.class_("UiPhone")
 UiRuntime = ui_fixture_ns.class_("UiRuntime")
+UiVoiceAssistant = ui_fixture_ns.class_("UiVoiceAssistant")
 UiVideo = ui_fixture_ns.class_("UiVideo")
 UiIdleAnimation = ui_fixture_ns.class_("UiIdleAnimation")
 CONFIG_SCHEMA = cv.Schema({cv.Optional("idle_animation_id"): cv.declare_id(UiIdleAnimation),
                          cv.Optional("phone_id"): cv.declare_id(UiPhone),
+                         cv.Optional("voice_assistant_id"): cv.declare_id(UiVoiceAssistant),
                          cv.Optional("runtime_id"): cv.declare_id(UiRuntime),
                          cv.Optional("video_id"): cv.declare_id(UiVideo)})
 
@@ -40,6 +42,8 @@ async def to_code(config):
         cg.new_Pvariable(config["idle_animation_id"])
     if "phone_id" in config:
         cg.new_Pvariable(config["phone_id"])
+    if "voice_assistant_id" in config:
+        cg.new_Pvariable(config["voice_assistant_id"])
     if "runtime_id" in config:
         cg.new_Pvariable(config["runtime_id"])
     if "video_id" in config:

@@ -92,7 +92,11 @@ int main(){
 
 
 def test_round_call_owner_prioritizes_ringing_and_keeps_a_connected_keypad(tmp_path):
-    defaults = yaml_util.load_yaml(ROOT / ROUND)['defaults']
+    from tests.test_lvgl_settings_composition import expanded_scene
+
+    # Resolve the selected Assist provider and UI state constants before
+    # compiling the actual round selector, including its early return.
+    route = expanded_scene("spot240", "full")["substitutions"]
     run_cpp(tmp_path, r'''
 #include <cassert>
 #define id(x) x
@@ -101,15 +105,21 @@ struct Phone{int state=0;bool is_active(){return state!=0;}bool is_ringing(){ret
 bool settings_active=false,voip_dialer_active=false;int current_mode=1;
 struct Page{int *obj;};int a,b,c,d,e;Page p1{&a},p2{&b},p3{&c},p4{&d},p5{&e};
 Page *call_ringing_in_page=&p1,*call_ringing_out_page=&p2,*call_in_call_page=&p3,*call_dialer_page=&p4,*call_idle_page=&p5;
-int *route(){STATE int *target=nullptr;if(false){}ROUTE return target;}
+struct Voice {bool running=false;bool is_running()const{return running;}bool is_continuous()const{return false;}}va;
+int ui_state=CALL_PHASE,reply;Page p6{&reply};Page *replying_page=&p6;
+int *lv_disp_get_scr_act(void*){return &reply;}
+int *route(){STATE int *target=nullptr;[&](){if(false){}ROUTE}();return target;}
 int main(){
  phone.state=3;voip_dialer_active=true;assert(route()==&d&&voip_dialer_active);
+ va.running=true;assert(route()==nullptr&&voip_dialer_active);
  phone.state=1;assert(route()==&a&&!voip_dialer_active);
+ va.running=false;
  phone.state=2;voip_dialer_active=true;assert(route()==&b&&!voip_dialer_active);
  phone.state=0;voip_dialer_active=true;assert(route()==&d);
  phone.state=3;voip_dialer_active=false;assert(route()==&c);
 }
-'''.replace('STATE', str(defaults['_round_phone_state'])).replace('ROUTE', str(defaults['_round_phone_active_route'])))
+'''.replace('CALL_PHASE', str(route['ui_state_call_in_call']))
+       .replace('STATE', str(route['_round_phone_state'])).replace('ROUTE', str(route['_round_phone_active_route'])))
 
 
 def test_empty_idle_backspace_refreshes_only_the_editable_buffer(tmp_path):

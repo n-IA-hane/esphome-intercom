@@ -106,6 +106,14 @@ class UiVideo {
   bool has_remote_frame() const { return this->remote_frame; }
 };
 
+class UiVoiceAssistant {
+ public:
+  bool running{false};
+  bool continuous{false};
+  bool is_running() const { return this->running; }
+  bool is_continuous() const { return this->continuous; }
+};
+
 class UiRuntime {
  public:
   bool timer_ringing{false};

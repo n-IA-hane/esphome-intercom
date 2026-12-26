@@ -629,6 +629,8 @@ def make_host_config(config, page_id, width, height, build_parent, pointer=False
             host["script"].append(item)
         elif owner == "phone":
             host["ui_fixture"]["phone_id"] = owner
+        elif pointer and find_id(config, "voice_assistant", owner):
+            host["ui_fixture"]["voice_assistant_id"] = owner
         elif pointer and owner == "runtime":
             host["ui_fixture"]["runtime_id"] = owner
         elif pointer and (find_id(config, "esp_video_renderer", owner) or find_id(config, "p4_video_renderer", owner)):
