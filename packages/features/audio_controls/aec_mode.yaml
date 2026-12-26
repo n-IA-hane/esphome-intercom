@@ -75,13 +75,18 @@ select:
       - logger.log: 'AEC mode select: skipping during boot'
       else:
       - if:
-          condition:
-            or: ${ ([_fw_aec_voice_busy] if _fw_voice else []) + ([_fw_aec_phone_busy] if _fw_voip else []) + [_fw_aec_no_busy]
-              }
+          condition: ${ _fw_aec_voice_busy if _fw_voice else _fw_aec_no_busy }
           then:
           - logger.log:
               level: WARN
-              format: Cannot switch AEC mode during active VA/VoIP
-          else: ${ (_fw_aec_stop_wake_word if _fw_wake_word else []) + _fw_aec_change + (_fw_aec_resume_wake_word
-            if _fw_wake_word else []) }
+              format: Cannot switch AEC mode while Voice Assistant is running
+          else:
+          - if:
+              condition: ${ _fw_aec_phone_busy if _fw_voip else _fw_aec_no_busy }
+              then:
+              - esp_aec.set_mode:
+                  id: aec_processor
+                  mode: !lambda return x;
+              else: ${ (_fw_aec_stop_wake_word if _fw_wake_word else []) + _fw_aec_change + (_fw_aec_resume_wake_word
+                if _fw_wake_word else []) }
   - lambda: id(aec_mode_select).publish_state(id(aec_processor).get_mode_name());

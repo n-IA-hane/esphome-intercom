@@ -93,9 +93,9 @@ select:
         not:
           voip_stack.is_idle: null
       then:
-      - logger.log:
-          level: WARN
-          format: Cannot switch AEC mode during active VoIP call
+      - esp_aec.set_mode:
+          id: aec_processor
+          mode: !lambda return x;
       else:
       - logger.log:
           format: Switching AEC mode to %s

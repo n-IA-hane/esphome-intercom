@@ -243,8 +243,9 @@ leave the I2S sample rate and microphone processing unchanged.
 
 **Master volume** affects the whole speaker, including calls.
 **Playback volume** affects music and announcements. Under **Audio**, the
-**Processing** controls depend on your firmware. The phone can restrict
-mode changes while Assist or a call is active.
+**Processing** controls depend on your firmware. You can switch **AEC Mode** during a VoIP call. The microphone may go
+briefly quiet while processing restarts. Wait for the selector to show the
+applied mode before changing it again. Finish any active Assist request first.
 
 Maintained FULL AEC/AFE profiles start in **SR HIGH** (`sr_high_perf`) and offer
 **SR LOW** (`sr_low_cost`). FD modes remain available in the separate VoIP-only

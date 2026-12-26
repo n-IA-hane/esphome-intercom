@@ -14,7 +14,7 @@ from esphome import yaml_util
 from esphome.core import Lambda
 import yaml
 
-from tests.native_profile import PackageLoader
+from tests.native_profile import PackageLoader, by_id, profile
 
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
@@ -36,12 +36,20 @@ def _hardware_boundary(value):
         return value
     if "esp_audio_stack.is_idle" in value:
         return {"lambda": Lambda("return id(audio_idle);")}
+    if "voice_assistant.is_running" in value:
+        return {"lambda": Lambda('return std::strcmp(std::getenv("AEC_TEARDOWN"),"assist")==0;')}
     if "voip_stack.is_idle" in value:
+        return {"lambda": Lambda('return !id(in_call);')}
+    if "lambda" in value and "init_in_progress" in value["lambda"]:
+        return {"lambda": Lambda("return false;")}
+    if "switch.is_off" in value:
         return {"lambda": Lambda("return true;")}
+    if any(key.startswith(("micro_wake_word.", "script.execute")) for key in value):
+        return {"lambda": Lambda("id(unsafe_reconfigure) |= id(in_call);")}
     if "esp_audio_stack.stop" in value:
-        return {"lambda": Lambda("id(stop_requested)=true; id(audio_idle)=false; id(stopped_at)=millis();")}
+        return {"lambda": Lambda("id(unsafe_reconfigure) |= id(in_call); id(stop_requested)=true; id(audio_idle)=false; id(stopped_at)=millis();")}
     if "esp_aec.set_mode" in value:
-        return {"lambda": Lambda("id(unsafe_reconfigure) |= !id(audio_idle); ++id(reconfigurations);")}
+        return {"lambda": Lambda("id(unsafe_reconfigure) |= !id(in_call) && !id(audio_idle); ++id(reconfigurations);")}
     if "esp_audio_stack.start" in value:
         return {"lambda": Lambda("++id(start_requests); id(audio_idle)=false; id(stop_requested)=false;")}
     if "logger.log" in value or "lambda" in value:
@@ -55,8 +63,9 @@ def aec_control_binary(tmp_path_factory):
     controls = []
     for index, relative in enumerate(PACKAGES):
         document = yaml.load((ROOT / "packages" / relative).read_text(), Loader=PackageLoader)
-        actions = (document["defaults"]["_fw_aec_change"] if "_fw_aec_change" in document.get("defaults", {})
-                   else document["select"][0]["set_action"])
+        if relative == "features/audio_controls/aec_mode.yaml":
+            document = profile("full-experience/single-bus/generic-s3-full-aec.yaml")
+        actions = by_id(document["select"], "aec_mode_select")["set_action"]
         controls.append({"platform": "template", "id": f"control_{index}",
                          "name": f"Control {index}", "optimistic": False,
                          "options": ["mode-a", "mode-b"], "set_action": _hardware_boundary(actions)})
@@ -66,24 +75,29 @@ def aec_control_binary(tmp_path_factory):
     ) + "}"
     check = r'''
 const bool stalled=std::strcmp(std::getenv("AEC_TEARDOWN"),"stalled")==0;
+const bool assist=std::strcmp(std::getenv("AEC_TEARDOWN"),"assist")==0;
 const int requests=std::atoi(std::getenv("AEC_REQUESTS"));
 std::printf("unsafe=%d reconfigurations=%d start_requests=%d idle=%d\n",
  int(id(unsafe_reconfigure)),id(reconfigurations),id(start_requests),int(id(audio_idle)));
-std::exit(!id(unsafe_reconfigure) && id(reconfigurations)==(stalled?0:1) &&
-          id(start_requests)==requests ? 0 : 42);
+std::exit(!id(unsafe_reconfigure) && id(reconfigurations)==((stalled || assist)?0:1) &&
+          id(start_requests)==(id(in_call)?0:requests) ? 0 : 42);
 '''
     document = {
         "esphome": {"name": "aec-controls-host", "build_path": str(work / "build"),
                     "includes": ["<cstdio>", "<cstdlib>", "<cstring>"],
                     "on_boot": {"priority": -100, "then": [
-                        {"lambda": Lambda("const size_t index=0;" + dispatch)},
+                        {"lambda": Lambda('id(in_call)=std::strcmp(std::getenv("AEC_TEARDOWN"),"call")==0 || '
+                                          'std::strcmp(std::getenv("AEC_TEARDOWN"),"assist")==0;'
+                                          "const size_t index=0;" + dispatch)},
+                        {"if": {"condition": {"lambda": Lambda("return id(in_call);")},
+                                "then": [{"lambda": Lambda(check)}]}},
                         {"delay": "20ms"},
                         {"lambda": Lambda('if(std::atoi(std::getenv("AEC_REQUESTS"))==2){'
                                           "const size_t index=1;" + dispatch + "}")},
                         {"delay": "2500ms"}, {"lambda": Lambda(check)}]}},
         "host": {}, "logger": {"level": "ERROR", "boot_log_level": "ERROR"},
         "globals": [{"id": name, "type": kind, "initial_value": initial} for name, kind, initial in (
-            ("audio_idle", "bool", "false"), ("stop_requested", "bool", "false"),
+            ("in_call", "bool", "false"), ("audio_idle", "bool", "false"), ("stop_requested", "bool", "false"),
             ("stopped_at", "uint32_t", "0"), ("unsafe_reconfigure", "bool", "false"),
             ("reconfigurations", "int", "0"), ("start_requests", "int", "0"))],
         "select": controls,
@@ -113,3 +127,15 @@ def test_aec_reconfiguration_waits_for_teardown_and_skips_it_after_timeout(aec_c
                                  "AEC_REQUESTS": str(requests)},
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("package", range(len(PACKAGES)), ids=[Path(path).stem for path in PACKAGES])
+@pytest.mark.timeout(180)
+def test_standalone_aec_changes_in_call_without_stopping_audio(aec_control_binary, package):
+    scenarios = ["call", "assist"] if PACKAGES[package].endswith("/aec_mode.yaml") else ["call"]
+    for scenario in scenarios:
+        result = subprocess.run([str(aec_control_binary)],
+                                env={**os.environ, "AEC_CONTROL": str(package), "AEC_TEARDOWN": scenario,
+                                     "AEC_REQUESTS": "1"},
+                                capture_output=True, text=True, timeout=5)
+        assert result.returncode == 0, result.stdout + result.stderr

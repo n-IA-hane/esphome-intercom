@@ -610,6 +610,14 @@ For ESP debug:
 - keep volumes low for automated tests, but do not set them to zero when
   validating real audio paths.
 
+To check **AEC Mode** during a call, change the preset in each direction and
+confirm that both peers still receive audio. A brief gap can occur while the
+processor switches. VoIP keeps the shared audio stack running. The selector
+shows the applied mode after the processor finishes, including after rollback.
+On AFE devices, wait for that update before making another selection. Voice
+Assistant blocks changes while it is running. After hangup, check that wake
+word detection resumes according to the mute setting.
+
 For AFE or I2S lifecycle work, keep the production hot path event-driven:
 
 - Espressif's AFE manager owns the feed/fetch workers;

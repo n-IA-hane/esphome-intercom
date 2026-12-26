@@ -3,7 +3,7 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-# Reconfigure the one AFE owner after selected consumers are quiescent.
+# During calls the AFE worker drains processing while VoIP keeps the shared audio stack.
 defaults:
   afe_mode_options: ${ afe_mode_options | default(["sr_low_cost", "sr_high_perf"]) }
   afe_initial_mode: ${ afe_initial_mode | default("sr_high_perf") }
@@ -26,20 +26,30 @@ defaults:
   _fw_mode_restart_audio:
   - esp_audio_stack.start: {}
   - delay: 300ms
-  _fw_mode_change:
+  _fw_mode_stop_audio:
   - esp_audio_stack.stop: {}
   - wait_until:
       condition:
         esp_audio_stack.is_idle: {}
       timeout: 2s
+  _fw_mode_apply:
   - esp_afe.set_mode:
       id: afe_processor
       mode: !lambda |-
-        return x;
+        return requested_mode;
   - wait_until:
       condition:
         lambda: return id(afe_processor).is_reconfigure_idle();
       timeout: 20s
+  _fw_mode_live_result:
+  - if:
+      condition:
+        lambda: return !id(afe_processor).is_reconfigure_idle() || !id(afe_processor).get_last_reconfigure_ok();
+      then:
+      - logger.log:
+          level: WARN
+          format: AFE mode change during call failed or timed out
+  _fw_mode_idle_result:
   - if:
       condition:
         lambda: return id(afe_processor).is_reconfigure_idle() && id(afe_processor).get_last_reconfigure_ok();
@@ -74,17 +84,32 @@ select:
   optimistic: false
   restore_value: ${afe_mode_restore_value}
   set_action:
+  - script.execute:
+      id: apply_afe_mode
+      requested_mode: !lambda return x;
+script:
+- id: apply_afe_mode
+  mode: single
+  parameters:
+    requested_mode: string
+  then:
   - if:
       condition:
-        lambda: return !id(init_in_progress) && x != id(afe_processor).get_mode_name();
+        lambda: return !id(init_in_progress) && id(afe_processor).is_reconfigure_idle() && requested_mode != id(afe_processor).get_mode_name();
       then:
       - if:
-          condition:
-            or: ${ ([_fw_voice_busy] if _fw_voice else []) + ([_fw_phone_busy] if _fw_voip else []) + [_fw_no_busy]
-              }
+          condition: ${ _fw_voice_busy if _fw_voice else _fw_no_busy }
           then:
           - logger.log:
               level: WARN
-              format: Cannot switch AEC mode during active VA/VoIP
-          else: ${ (_fw_mode_stop_wake_word if _fw_wake_word else []) + _fw_mode_change }
+              format: Cannot switch AEC mode while Voice Assistant is running
+          else:
+          - if:
+              condition: ${ _fw_phone_busy if _fw_voip else _fw_no_busy }
+              then: ${ _fw_mode_apply + _fw_mode_live_result }
+              else: ${ (_fw_mode_stop_wake_word if _fw_wake_word else []) + _fw_mode_stop_audio + _fw_mode_apply + _fw_mode_idle_result }
+  # Even after a timeout the worker owns the mode until commit or rollback.
+  - wait_until:
+      condition:
+        lambda: return id(afe_processor).is_reconfigure_idle();
   - lambda: id(aec_mode_select).publish_state(id(afe_processor).get_mode_name());
