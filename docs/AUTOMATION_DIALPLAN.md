@@ -842,6 +842,16 @@ the configured destination transparently.
 
 ### Route to reception during office hours
 
+In the automation editor, select the VoIP destination request trigger.
+Filter **Call origin** to incoming trunk calls. Add a time condition for
+Monday through Friday, 08:30 to 18:00. Choose **Select inbound destination**
+and select **Reception**. Save, then call inside and outside that time window.
+
+For a single office phone that can go offline, enable **Use the original
+destination if offline** or choose a specific fallback destination. Leave both
+empty to keep the current failure behavior. This is a pre-ring check. Use
+the account's busy and no-answer rules for calls that reach the phone.
+
 This automation affects only calls entering from the provider/PBX trunk. During
 office hours it selects `Reception`; outside those hours it performs no action,
 so the trunk's configured fallback continues normally:
@@ -1621,14 +1631,15 @@ actions:
 For a simple menu, use the normal automation editor from start to finish:
 
 1. Choose **VoIP call received**, with `Welcome` as its Automation contact.
-2. Add **Speak to the caller** and enter the greeting.
-3. Add **Wait for keypad input**. Its default collects the entered sequence until a three-second pause.
+2. Add **Wait for keypad input**. In the prompt section, select a speech
+   provider and enter the greeting. The first key interrupts the greeting.
+3. Set **Maximum digits** to 1 for an immediate choice.
 4. Add **Choose**. For the first option, select **Caller keypad input matches**,
    choose **Input collection completed**, and enter `1` under **Expected digits**.
 5. Add **Forward call** to that option and select `Home`.
 6. Add another option for digit `2`, forwarding to `Support`.
 
-A pause completes the choice. Leave response variables empty: the native
+Leave response variables empty. The native
 condition reads this execution's complete keypad result. No template is needed.
 The same configuration in YAML contains no templates:
 
@@ -1640,12 +1651,11 @@ triggers:
     options:
       destination: Welcome
 actions:
-  - action: voip_stack.tts_say
-    data:
-      tts_entity_id: tts.piper
-      message: "Welcome. Press one for Home or two for Support, then pause."
   - action: voip_stack.wait_for_dtmf
     data:
+      tts_entity_id: tts.piper
+      message: "Welcome. Press one for Home or two for Support."
+      max_digits: 1
       timeout: 15
   - choose:
       - conditions:

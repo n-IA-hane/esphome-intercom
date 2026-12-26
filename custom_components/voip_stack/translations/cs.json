@@ -2216,7 +2216,8 @@
       "reserved_rtp_ports": "Rezervované RTP porty",
       "runtime_tasks": "Běžící úlohy (tasks)",
       "active_media_owners": "Aktivní vlastníci médií prohlížeče",
-      "media_workers": "Aktivní pracovníci médií"
+      "media_workers": "Aktivní pracovníci médií",
+      "sip_public_address": "Veřejná adresa SIP"
     }
   },
   "issues": {

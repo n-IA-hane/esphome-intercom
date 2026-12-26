@@ -1808,7 +1808,7 @@
     "dtmf_result": {
       "options": {
         "received": "Cifre ricevute",
-        "timeout": "Nessuna risposta entro il tempo scelto",
+        "timeout": "Tempo di raccolta scaduto",
         "completed": "Raccolta delle cifre completata"
       }
     },
@@ -1984,10 +1984,10 @@
     },
     "call_match": {
       "options": {
-        "exact": "Exact value",
-        "prefix": "Starts with",
-        "range": "Numeric range",
-        "pattern": "Regular expression"
+        "exact": "Valore esatto",
+        "prefix": "Inizia con",
+        "range": "Intervallo numerico",
+        "pattern": "Espressione regolare"
       }
     },
     "trunk_caller_id_policy": {
@@ -2216,7 +2216,8 @@
       "reserved_rtp_ports": "Porte RTP riservate",
       "runtime_tasks": "Task runtime",
       "active_media_owners": "Proprietari media browser attivi",
-      "media_workers": "Worker media attivi"
+      "media_workers": "Worker media attivi",
+      "sip_public_address": "Indirizzo pubblico telefoni SIP"
     }
   },
   "issues": {
@@ -2865,15 +2866,15 @@
   "triggers": {
     "call_started": {
       "name": "Chiamata VoIP avviata",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "description": "Si attiva quando inizia una chiamata in entrata o in uscita.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi chiama",
+          "description": "Filtra per nome, numero o interno di chi chiama. Il confronto iniziale è esatto."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi riceve",
+          "description": "Filtra per nome, numero o interno di chi riceve. Il confronto iniziale è esatto."
         },
         "ingress": {
           "name": "Provenienza della chiamata",
@@ -2896,58 +2897,58 @@
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Account di chi chiama",
           "description": "Seleziona l'account SIP che avvia la chiamata."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Account di chi riceve",
           "description": "Seleziona l'account SIP che riceve la chiamata."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Numero di chi chiama",
+          "description": "Lascia vuoto per qualsiasi numero di origine."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Interno di chi chiama",
+          "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Numero chiamato",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Interno di destinazione",
           "description": "Confronta l'interno di destinazione configurato o l'indirizzo chiamato originale conservato dal trunk in ingresso."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto del chiamante",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto della destinazione",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero del chiamante",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero di destinazione",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         }
       }
     },
     "call_received": {
       "name": "Chiamata VoIP ricevuta",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "description": "Gestisci una chiamata in arrivo, riproduci un saluto o raccogli cifre. Per scegliere dove far squillare usa la richiesta di destinazione.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi chiama",
+          "description": "Filtra per nome, numero o interno di chi chiama. Il confronto iniziale è esatto."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi riceve",
+          "description": "Filtra per nome, numero o interno di chi riceve. Il confronto iniziale è esatto."
         },
         "ingress": {
           "name": "Provenienza della chiamata",
@@ -2970,44 +2971,44 @@
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Account di chi chiama",
           "description": "Seleziona l'account SIP che avvia la chiamata."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Account di chi riceve",
           "description": "Seleziona l'account SIP che riceve la chiamata."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Numero di chi chiama",
+          "description": "Lascia vuoto per qualsiasi numero di origine."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Interno di chi chiama",
+          "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Numero chiamato",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Interno di destinazione",
           "description": "Confronta l'interno di destinazione configurato o l'indirizzo chiamato originale conservato dal trunk in ingresso."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto del chiamante",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto della destinazione",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero del chiamante",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero di destinazione",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         },
         "destination_device": {
           "name": "Dispositivo contatto Automazione",
@@ -3029,15 +3030,15 @@
     },
     "route_requested": {
       "name": "Destinazione della chiamata VoIP da scegliere",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "description": "Scegli dove far squillare prima della chiamata. Usa Seleziona destinazione della chiamata in ingresso con condizioni di orario e giorno.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi chiama",
+          "description": "Filtra per nome, numero o interno di chi chiama. Il confronto iniziale è esatto."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi riceve",
+          "description": "Filtra per nome, numero o interno di chi riceve. Il confronto iniziale è esatto."
         },
         "ingress": {
           "name": "Provenienza della chiamata",
@@ -3060,44 +3061,44 @@
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Account di chi chiama",
           "description": "Seleziona l'account SIP che avvia la chiamata."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Account di chi riceve",
           "description": "Seleziona l'account SIP che riceve la chiamata."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Numero di chi chiama",
+          "description": "Lascia vuoto per qualsiasi numero di origine."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Interno di chi chiama",
+          "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Numero chiamato",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Interno di destinazione",
           "description": "Confronta l'interno di destinazione configurato o l'indirizzo chiamato originale conservato dal trunk in ingresso."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto del chiamante",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto della destinazione",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero del chiamante",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero di destinazione",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         },
         "priority": {
           "name": "Priorità di instradamento",
@@ -3107,15 +3108,15 @@
     },
     "call_connected": {
       "name": "Chiamata VoIP connessa",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "description": "Si attiva alla risposta. Puoi interrompere l'avviso del citofono o avviare un'azione durante la chiamata.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi chiama",
+          "description": "Filtra per nome, numero o interno di chi chiama. Il confronto iniziale è esatto."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi riceve",
+          "description": "Filtra per nome, numero o interno di chi riceve. Il confronto iniziale è esatto."
         },
         "ingress": {
           "name": "Provenienza della chiamata",
@@ -3138,58 +3139,58 @@
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Account di chi chiama",
           "description": "Seleziona l'account SIP che avvia la chiamata."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Account di chi riceve",
           "description": "Seleziona l'account SIP che riceve la chiamata."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Numero di chi chiama",
+          "description": "Lascia vuoto per qualsiasi numero di origine."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Interno di chi chiama",
+          "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Numero chiamato",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Interno di destinazione",
           "description": "Confronta l'interno di destinazione configurato o l'indirizzo chiamato originale conservato dal trunk in ingresso."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto del chiamante",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto della destinazione",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero del chiamante",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero di destinazione",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         }
       }
     },
     "call_ended": {
       "name": "Chiamata VoIP terminata",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "description": "Si attiva al termine della chiamata. Puoi filtrare per esito o motivo della chiusura.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi chiama",
+          "description": "Filtra per nome, numero o interno di chi chiama. Il confronto iniziale è esatto."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi riceve",
+          "description": "Filtra per nome, numero o interno di chi riceve. Il confronto iniziale è esatto."
         },
         "ingress": {
           "name": "Provenienza della chiamata",
@@ -3220,58 +3221,58 @@
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Account di chi chiama",
           "description": "Seleziona l'account SIP che avvia la chiamata."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Account di chi riceve",
           "description": "Seleziona l'account SIP che riceve la chiamata."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Numero di chi chiama",
+          "description": "Lascia vuoto per qualsiasi numero di origine."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Interno di chi chiama",
+          "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Numero chiamato",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Interno di destinazione",
           "description": "Confronta l'interno di destinazione configurato o l'indirizzo chiamato originale conservato dal trunk in ingresso."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto del chiamante",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto della destinazione",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero del chiamante",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero di destinazione",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         }
       }
     },
     "dtmf_received": {
-      "name": "Tasto ricevuto nella chiamata VoIP",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "name": "Tasto ricevuto dal tastierino VoIP (DTMF)",
+      "description": "Si attiva per ogni cifra premuta sul tastierino (DTMF) durante la chiamata. Puoi scegliere il tasto e chi lo ha premuto.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi chiama",
+          "description": "Filtra per nome, numero o interno di chi chiama. Il confronto iniziale è esatto."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi riceve",
+          "description": "Filtra per nome, numero o interno di chi riceve. Il confronto iniziale è esatto."
         },
         "ingress": {
           "name": "Provenienza della chiamata",
@@ -3302,58 +3303,58 @@
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Account di chi chiama",
           "description": "Seleziona l'account SIP che avvia la chiamata."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Account di chi riceve",
           "description": "Seleziona l'account SIP che riceve la chiamata."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Numero di chi chiama",
+          "description": "Lascia vuoto per qualsiasi numero di origine."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Interno di chi chiama",
+          "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Numero chiamato",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Interno di destinazione",
           "description": "Confronta l'interno di destinazione configurato o l'indirizzo chiamato originale conservato dal trunk in ingresso."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto del chiamante",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto della destinazione",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero del chiamante",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero di destinazione",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         }
       }
     },
     "call_unanswered": {
       "name": "Chiamata VoIP senza risposta",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "description": "Si attiva quando nessuno risponde. Puoi filtrare in base al tempo di squillo.",
       "fields": {
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi chiama",
+          "description": "Filtra per nome, numero o interno di chi chiama. Il confronto iniziale è esatto."
         },
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi riceve",
+          "description": "Filtra per nome, numero o interno di chi riceve. Il confronto iniziale è esatto."
         },
         "ingress": {
           "name": "Provenienza della chiamata",
@@ -3380,44 +3381,44 @@
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Account di chi chiama",
           "description": "Seleziona l'account SIP che avvia la chiamata."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Account di chi riceve",
           "description": "Seleziona l'account SIP che riceve la chiamata."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Numero di chi chiama",
+          "description": "Lascia vuoto per qualsiasi numero di origine."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Interno di chi chiama",
+          "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Numero chiamato",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Interno di destinazione",
           "description": "Confronta l'interno di destinazione configurato o l'indirizzo chiamato originale conservato dal trunk in ingresso."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto del chiamante",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto della destinazione",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero del chiamante",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero di destinazione",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         }
       }
     },
@@ -3457,52 +3458,52 @@
       "name": "Chiamata recuperata",
       "fields": {
         "destination": {
-          "name": "Destination name or alias",
-          "description": "Match an existing destination name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi riceve",
+          "description": "Filtra per nome, numero o interno di chi riceve. Il confronto iniziale è esatto."
         },
         "caller_account": {
-          "name": "Caller account",
+          "name": "Account di chi chiama",
           "description": "Seleziona l'account SIP che avvia la chiamata."
         },
         "destination_account": {
-          "name": "Receiving account",
+          "name": "Account di chi riceve",
           "description": "Seleziona l'account SIP che riceve la chiamata."
         },
         "caller_number": {
-          "name": "Caller telephone number",
-          "description": "Match the caller number. Leave empty for every telephone number."
+          "name": "Numero di chi chiama",
+          "description": "Lascia vuoto per qualsiasi numero di origine."
         },
         "caller_extension": {
-          "name": "Caller extension",
-          "description": "Match the configured extension of the calling account."
+          "name": "Interno di chi chiama",
+          "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Called telephone number",
+          "name": "Numero chiamato",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
-          "name": "Destination extension",
+          "name": "Interno di destinazione",
           "description": "Confronta l'interno di destinazione configurato o l'indirizzo chiamato originale conservato dal trunk in ingresso."
         },
         "caller_match": {
-          "name": "Caller value matching",
-          "description": "Applies to caller number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto del chiamante",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "destination_match": {
-          "name": "Destination value matching",
-          "description": "Applies to destination number, extension or name filters. Account selection always matches the selected account."
+          "name": "Confronto della destinazione",
+          "description": "Applica il confronto a nome, numero o interno. La scelta di un account resta esatta."
         },
         "caller_range_end": {
-          "name": "Last caller number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero del chiamante",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         },
         "destination_range_end": {
-          "name": "Last destination number in range",
-          "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+          "name": "Ultimo numero di destinazione",
+          "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         },
         "caller": {
-          "name": "Caller name or alias",
-          "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+          "name": "Nome o alias di chi chiama",
+          "description": "Filtra per nome, numero o interno di chi chiama. Il confronto iniziale è esatto."
         },
         "inbound_trunk_id": {
           "name": "Trunk ricevente",
@@ -3513,7 +3514,7 @@
           "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
         }
       },
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically."
+      "description": "Si attiva quando un altro telefono risponde al posto del destinatario. Puoi filtrare per destinatario o per chi risponde."
     }
   },
   "conditions": {
@@ -3562,7 +3563,7 @@
     },
     "is_dtmf_result": {
       "name": "Il chiamante ha risposto con la tastiera",
-      "description": "Controlla il risultato dell'ultima azione Attendi tasti di questa esecuzione.",
+      "description": "Per un menu a un tasto imposta una sola cifra in Attendi tasti. Scegli Raccolta delle cifre completata per controllare anche le cifre presenti allo scadere del tempo.",
       "fields": {
         "status": {
           "name": "Risultato"
@@ -4233,7 +4234,7 @@
         },
         "fallback_destination": {
           "name": "Destinazione di riserva se il telefono è offline",
-          "description": "Per le chiamate SIP in ingresso, prova questa destinazione se il telefono scelto è offline prima dello squillo. Disattiva l’opzione per la destinazione originale."
+          "description": "Per le chiamate SIP in ingresso, prova questa destinazione se il telefono scelto è offline prima dello squillo. Disattiva l'opzione per la destinazione originale."
         },
         "ringing_timeout": {
           "name": "Durata squillo predefinita",

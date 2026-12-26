@@ -2216,7 +2216,8 @@
       "reserved_rtp_ports": "Ports RTP réservés",
       "runtime_tasks": "Tâches d'exécution",
       "active_media_owners": "Détenteurs de médias navigateur actifs",
-      "media_workers": "Processus média actifs"
+      "media_workers": "Processus média actifs",
+      "sip_public_address": "Adresse SIP publique"
     }
   },
   "issues": {
@@ -4233,7 +4234,7 @@
         },
         "fallback_destination": {
           "name": "Destination de secours si le téléphone est hors ligne",
-          "description": "Pour les appels SIP entrants, essayez cette destination si le téléphone choisi est hors ligne avant la sonnerie. Désactivez l’option de destination initiale."
+          "description": "Pour les appels SIP entrants, essayez cette destination si le téléphone choisi est hors ligne avant la sonnerie. Désactivez l'option de destination initiale."
         },
         "ringing_timeout": {
           "name": "Default ringing time",

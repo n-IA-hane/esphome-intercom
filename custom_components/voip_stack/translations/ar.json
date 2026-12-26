@@ -2216,7 +2216,8 @@
       "reserved_rtp_ports": "منافذ RTP المحجوزة",
       "runtime_tasks": "مهام وقت التشغيل",
       "active_media_owners": "مالكو وسائط المتصفح النشطون",
-      "media_workers": "عمليات معالجة الوسائط النشطة"
+      "media_workers": "عمليات معالجة الوسائط النشطة",
+      "sip_public_address": "عنوان SIP العام"
     }
   },
   "issues": {

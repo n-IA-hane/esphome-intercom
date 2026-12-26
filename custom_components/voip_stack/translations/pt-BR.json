@@ -2216,7 +2216,8 @@
       "reserved_rtp_ports": "Portas RTP reservadas",
       "runtime_tasks": "Tarefas em execução",
       "active_media_owners": "Proprietários de mídia ativos no navegador",
-      "media_workers": "Workers de mídia ativos"
+      "media_workers": "Workers de mídia ativos",
+      "sip_public_address": "Endereço SIP público"
     }
   },
   "issues": {

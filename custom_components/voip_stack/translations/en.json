@@ -2216,7 +2216,8 @@
       "reserved_rtp_ports": "Reserved RTP ports",
       "runtime_tasks": "Runtime tasks",
       "active_media_owners": "Active browser media owners",
-      "media_workers": "Active media workers"
+      "media_workers": "Active media workers",
+      "sip_public_address": "Public SIP address"
     }
   },
   "issues": {
@@ -2865,7 +2866,7 @@
   "triggers": {
     "call_started": {
       "name": "VoIP call started",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "description": "Runs when a new call starts. Use this to observe call setup in either direction.",
       "fields": {
         "caller": {
           "name": "Caller name or alias",
@@ -2939,7 +2940,7 @@
     },
     "call_received": {
       "name": "VoIP call received",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "description": "Handle an incoming call, play a greeting or collect keypad input. For initial routing, use the destination request trigger.",
       "fields": {
         "caller": {
           "name": "Caller name or alias",
@@ -3029,7 +3030,7 @@
     },
     "route_requested": {
       "name": "VoIP call destination requested",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "description": "Choose where the call should ring before dialing starts. Use the Select inbound destination action with time or weekday conditions.",
       "fields": {
         "caller": {
           "name": "Caller name or alias",
@@ -3107,7 +3108,7 @@
     },
     "call_connected": {
       "name": "VoIP call connected",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "description": "Runs when the call is answered. Use it to stop a doorbell alert or start an in-call action.",
       "fields": {
         "caller": {
           "name": "Caller name or alias",
@@ -3181,7 +3182,7 @@
     },
     "call_ended": {
       "name": "VoIP call ended",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "description": "Runs when the call ends. Filter by outcome or hangup reason.",
       "fields": {
         "caller": {
           "name": "Caller name or alias",
@@ -3263,7 +3264,7 @@
     },
     "dtmf_received": {
       "name": "VoIP call keypad digit received",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "description": "Runs for each keypad digit (DTMF) during a call. Filter by digit and the side that pressed it.",
       "fields": {
         "caller": {
           "name": "Caller name or alias",
@@ -3345,7 +3346,7 @@
     },
     "call_unanswered": {
       "name": "VoIP call unanswered",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "description": "Runs when a call goes unanswered. Filter by the time spent ringing.",
       "fields": {
         "caller": {
           "name": "Caller name or alias",
@@ -3513,7 +3514,7 @@
           "description": "Trunk used to place the call. Leave empty for all."
         }
       },
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically."
+      "description": "Runs when another phone picks up a ringing call. Filter by the original destination or answering account."
     }
   },
   "conditions": {
@@ -3562,7 +3563,7 @@
     },
     "is_dtmf_result": {
       "name": "Caller keypad input matches",
-      "description": "Check the result of the last Wait for keypad input action in this execution.",
+      "description": "For a one-key menu set the maximum to one digit in Wait for keypad input. Choose completed to check digits collected even when the timer expires.",
       "fields": {
         "status": {
           "name": "Result"
