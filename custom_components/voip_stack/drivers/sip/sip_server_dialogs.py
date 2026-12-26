@@ -420,7 +420,7 @@ class SipServerDialogs:
                 cseq=follow_up.cseq,
                 branch=sip.make_branch(),
             )
-            contact_uri = self._contact_for_request(request, transport=self.signaling_transport)
+            contact_uri = self._contact_for_request(request, transport=self.signaling_transport, addr=addr)
             headers = sip.dialog_headers(
                 request_uri=routing.request_uri,
                 local_uri=local_uri,
@@ -464,7 +464,7 @@ class SipServerDialogs:
 
         def use_transport(endpoint):
             nonlocal headers, raw, contact_uri
-            contact_uri = endpoint._contact_for_request(request, transport=endpoint.signaling_transport)
+            contact_uri = endpoint._contact_for_request(request, transport=endpoint.signaling_transport, addr=addr)
             transport_headers = sip.dialog_headers(request_uri=routing.request_uri,
                 local_uri=local_uri, remote_uri=remote_uri, dialog=ids,
                 method=follow_up.method, contact_uri=contact_uri, transport=endpoint.signaling_transport)
@@ -600,7 +600,7 @@ class SipServerDialogs:
                     remote_uri=remote_uri,
                     remote_target_uri=remote_target,
                     route_set=dialog.route_set,
-                    contact_uri=local_uri,
+                    contact_uri=self._contact_for_request(dialog.request, transport=dialog.transport),
                     transport=dialog.transport,
                 )
                 if dialog.transport == "UDP":
@@ -621,7 +621,7 @@ class SipServerDialogs:
                     remote_uri=remote_uri,
                     dialog=ids,
                     method="ACK",
-                    contact_uri=local_uri,
+                    contact_uri=self._contact_for_request(dialog.request, transport=dialog.transport),
                     transport=dialog.transport,
                 )
                 headers.extend(
@@ -998,7 +998,7 @@ class SipServerDialogs:
     async def _answer_dialog_offer(self, request, addr, request_cseq, call_id, dialog, refreshed_remote_target, updated_invite, result) -> None:
         status = int(result.status)
         reason = str(result.reason)
-        answer_sdp = str(result.answer_sdp or "")
+        answer_sdp = self._local_description(dialog, str(result.answer_sdp or ""))
         rollback = result.rollback
         updated_invite = result.media_contract or updated_invite
         if 200 <= status < 300 and answer_sdp:

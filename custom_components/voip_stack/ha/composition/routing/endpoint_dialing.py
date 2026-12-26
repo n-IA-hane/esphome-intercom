@@ -131,6 +131,29 @@ class EndpointDialer:
     route_resolver: EndpointRouteResolver
     sip_uri_transport: Callable[..., str]
     enable_reused_tcp_connection: Callable[..., bool]
+    advertised_ip: Callable[[str, str], str] | None = None
+
+    def _advertised_ip(self, entry, uri) -> str | None:
+        """Choose the public address from the selected registration, never its advertised Contact."""
+        if self.advertised_ip is None or entry is None or not entry.sip_contacts.registered:
+            return None
+        from ...runtime.entry import sip_registrar
+
+        registrar = sip_registrar(self.hass)
+        if registrar is None:
+            return None
+        contact = next((row for row in entry.sip_contacts.contacts() if str(row.uri) == str(uri)), None)
+        if contact is None or contact.transport not in {"udp", "tcp"}:
+            return None
+        binding = next((row for row in registrar.registered_contacts(entry.sip_contacts.account_username)
+                        if row.contact_uri == str(uri) and row.transport.lower() == contact.transport
+                        and (contact.lease is None or row.capability_generation == contact.lease.generation)), None)
+        if binding is None:
+            return None
+        address = self.advertised_ip(self.local_ip, binding.source_host)
+        if not address:
+            raise PlanAdmissionError(TerminalReason.UNAVAILABLE, "Public SIP address unavailable")
+        return address
 
     def sip_uri_for_member(
         self,
@@ -461,6 +484,7 @@ class EndpointDialer:
                 call_id=outgoing_call_id,
                 codec_policy=codec_policy,
                 local_ip=self.local_ip,
+                advertised_ip=None if policy.use_trunk_flow else self._advertised_ip(member_entry, uri),
                 local_name=identity.name if identity is not None else local_name,
                 local_uri_user=str(identity_config.get("trunk_username") or caller_user),
                 local_identity_uri=(identity.uri if identity is not None

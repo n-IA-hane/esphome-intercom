@@ -47,7 +47,12 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
         else frozenset()
     )
     media = runtime.media if runtime is not None else None
+    remote = "disabled"
+    if runtime is not None and runtime.transport_config.get("sip_remote_phones"):
+        policy = runtime.services.get("sip_remote_address")
+        remote = "ready" if policy and policy.ready else "unavailable"
     return {
+        "sip_public_address": remote,
         "sip_udp_ready": bool(getattr(endpoint, "udp_server", None)),
         "sip_tcp_ready": bool(getattr(endpoint, "tcp_server", None)),
         "advertise_host": (

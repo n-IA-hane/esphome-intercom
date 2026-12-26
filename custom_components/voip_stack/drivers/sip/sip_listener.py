@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from ...core.media import negotiator as media_negotiator
+from ...core.media_address import advertise_local_sdp
 
 from .sip_server_state import (
     ApplicationRequestRouter as ApplicationRequestRouter,
@@ -114,6 +115,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         codec_policy=None,
         invite_identity_resolver=None,
         invite_authorizer: InviteAuthorizer | None = None,
+        advertised_ip: Callable[[str, str], str] | None = None,
         on_terminated: TerminateHandler | None = None,
         on_register: RegisterHandler | None = None,
         on_info: InfoHandler | None = None,
@@ -146,6 +148,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         self.codec_policy = codec_policy or CodecPolicy()
         self.invite_identity_resolver = invite_identity_resolver
         self.invite_authorizer = invite_authorizer
+        self.advertised_ip = advertised_ip
         self.on_terminated = on_terminated
         self.on_register = on_register
         self.on_info = on_info
@@ -376,11 +379,25 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         target = sip.parse_sip_uri(value)
         return self.request_router.resolve_local_target(target) if self.request_router is not None else target
 
-    def _contact_for_request(self, request, *, transport):
+    def _address_for_peer(self, addr):
+        if self.advertised_ip is None or self.trusted_trunk or self.flow_trunk_id:
+            return self.local_ip
+        return self.advertised_ip(self.local_ip, str(addr[0]))
+
+    def _local_description(self, owner, body):
+        return advertise_local_sdp(body, self.local_ip, owner.advertised_ip if owner else "")
+
+    def _contact_for_request(self, request, *, transport, addr=None):
+        call_id = request.header("Call-ID")
+        owner = self.active_dialogs.get(call_id) or self.pending_invites.get(call_id) or self.completed_invites.get(call_id)
+        host = (owner.advertised_ip or self.local_ip) if owner else (
+            self._address_for_peer(addr) if addr is not None else self.local_ip)
+        if not host:
+            return ""
         if self.request_router is not None:
-            return self.request_router.local_contact_uri(request, self.local_ip, self.local_sip_port,
+            return self.request_router.local_contact_uri(request, host, self.local_sip_port,
                                                          transport, flow_trunk_id=self.flow_trunk_id)
-        return _response_contact_uri(request, local_ip=self.local_ip, local_sip_port=self.local_sip_port, transport=transport)
+        return _response_contact_uri(request, local_ip=host, local_sip_port=self.local_sip_port, transport=transport)
 
     def _known_control(self, request, addr):
         if self.request_router is not None and self.request_router.known_control(request, addr, self.signaling_transport):
@@ -637,7 +654,10 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         """Run an out-of-dialog request on a specific contact's existing flow."""
         ids = sip.SipDialogIds(call_id=sip.make_call_id(method.lower()), local_tag=sip.make_tag(),
             remote_tag="", cseq=1, branch=sip.make_branch())
-        local_uri = str(sip.SipUri("voip-stack", self.local_ip, self.local_sip_port))
+        address = self._address_for_peer(addr)
+        if not address:
+            return None
+        local_uri = str(sip.SipUri("voip-stack", address, self.local_sip_port))
         request_headers = sip.dialog_headers(request_uri=uri, local_uri=local_uri, remote_uri=recipient_uri or uri,
             dialog=ids, method=method, contact_uri=local_uri, transport=self.signaling_transport)
         if method == "MESSAGE":
@@ -782,7 +802,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
             request,
             status,
             reason,
-            contact_uri=self._contact_for_request(request, transport=self.signaling_transport),
+            contact_uri=self._contact_for_request(request, transport=self.signaling_transport, addr=addr),
             to_tag=to_tag,
             top_via=_response_via_header(request, addr),
             body=body,
@@ -924,7 +944,11 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
     def _handle_options(self, request, addr) -> None:
         # RFC 3261 11.2 defaults an absent Accept to application/sdp.
         # Capability descriptions use zero ports and never reserve media.
-        body = media_negotiator.build_offer_directional(self.local_ip, self.local_ip, 0,
+        address = self._address_for_peer(addr)
+        if not address:
+            self._send_response(request, addr, 503, "Service Unavailable")
+            return
+        body = media_negotiator.build_offer_directional(address, address, 0,
             self.supported_send_formats, self.supported_recv_formats,
             include_common_codecs=True, codec_policy=self.codec_policy,
             local_capabilities=HA_AUDIO_CAPABILITIES) if accepts_capability_sdp(request) else ""
@@ -1071,6 +1095,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
 
     def _send_pending_progress(self, call_id, pending, status, reason, *, answer_sdp="", decline_reason="") -> bool:
         """Publish one progress response through the pending INVITE owner."""
+        answer_sdp = self._local_description(pending, answer_sdp)
         rewritten = (sdp.rewrite_sdp_origin(answer_sdp, pending.local_sdp_session_id,
             pending.local_sdp_session_version) if answer_sdp else "")
         if pending.status == int(status) and pending.reason == str(reason) and pending.answer_sdp == rewritten:
@@ -1360,6 +1385,7 @@ class SipUdpServer:
         codec_policy=None,
         invite_identity_resolver=None,
         invite_authorizer: InviteAuthorizer | None = None,
+        advertised_ip: Callable[[str, str], str] | None = None,
         on_terminated: TerminateHandler | None = None,
         on_register: RegisterHandler | None = None,
         on_info: InfoHandler | None = None,
@@ -1384,6 +1410,7 @@ class SipUdpServer:
         self.codec_policy = codec_policy
         self.invite_identity_resolver = invite_identity_resolver
         self.invite_authorizer = invite_authorizer
+        self.advertised_ip = advertised_ip
         self.on_terminated = on_terminated
         self.on_register = on_register
         self.on_info = on_info
@@ -1420,6 +1447,7 @@ class SipUdpServer:
                     codec_policy=self.codec_policy,
                     invite_identity_resolver=self.invite_identity_resolver,
                     invite_authorizer=self.invite_authorizer,
+                    advertised_ip=self.advertised_ip,
                     on_terminated=self.on_terminated,
                     on_register=self.on_register,
                     on_info=self.on_info,
@@ -1510,6 +1538,7 @@ class SipTcpServer(_OwnedSipTcpServer):
         codec_policy=None,
         invite_identity_resolver=None,
         invite_authorizer: InviteAuthorizer | None = None,
+        advertised_ip: Callable[[str, str], str] | None = None,
         on_terminated: TerminateHandler | None = None,
         on_register: RegisterHandler | None = None,
         on_info: InfoHandler | None = None,
@@ -1541,6 +1570,7 @@ class SipTcpServer(_OwnedSipTcpServer):
             codec_policy=codec_policy,
             invite_identity_resolver=invite_identity_resolver,
             invite_authorizer=invite_authorizer,
+            advertised_ip=advertised_ip,
             on_terminated=on_terminated,
             on_register=on_register,
             on_info=on_info,

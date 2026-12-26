@@ -322,6 +322,41 @@ See [managed phones](PHONE_PROVISIONING.md), [routing](PHONE_ROUTING.md) and
 
 <a id="companion-phone-on-android"></a>
 
+## SIP phones over the Internet
+
+A desk phone can ring at home while a softphone on mobile data rings for
+the same extension. Both use the same SIP account. Each registered phone
+gets a return address for its own network.
+
+1. Open the VoIP Stack settings and enable **SIP phones over the Internet**.
+   By default the PBX takes the hostname from the external Home Assistant URL.
+   The web port and URL path are ignored. Keep the local advertised address
+   reachable on the LAN.
+2. If the external URL points to a web proxy, use **Public address for external
+   SIP phones** under Advanced to enter a DNS name that reaches the SIP router.
+   A dynamic DNS name works. A public IPv4 literal also works.
+3. If that hostname resolves to a private address at home, choose a DNS
+   server that gives the public answer for this lookup. The other Home
+   Assistant lookups keep using the system resolver.
+4. The private IPv4 networks are local by default. Add any other routed
+   local networks as IPv4 CIDRs if phones on them can reach the local address.
+5. Check the router and firewall for the configured SIP transport and media
+   ports. Keep port numbers unchanged. For example, with SIP 5060 and RTP
+   base 40000, allow the required SIP transport on 5060 and UDP 40000 through
+   40401 for the media base and relay pairs. A web proxy alone cannot carry
+   these SIP calls. This setting never changes firewall rules or enables
+   encryption. Prefer a VPN when direct access is unsuitable.
+
+Test from mobile data with Wi-Fi off. Call in both directions, talk on both
+ends, add video, then hang up and repeat. Registration alone tests signaling.
+If the public DNS record expires during an outage, new external calls need
+a valid answer again. LAN calls continue independently. A public IP change
+can interrupt calls already in progress. Carrier-grade NAT may require a
+VPN or a provider offering inbound connectivity.
+
+This setting is initially off. Trunks retain their own media policies.
+The Internet provisioning URL downloads phone settings separately.
+
 ## Android calls with Companion
 
 Sign in to the same Home Assistant server in [Companion Phone](https://github.com/n-IA-hane/companion-phone).

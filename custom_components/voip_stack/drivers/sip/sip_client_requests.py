@@ -88,7 +88,7 @@ class SipDialogRequests:
                                 route_set=usage.route_set if usage else dialog.route_set,
                                 contact_uri=self._pending_contact_uri or (usage.local_uri if usage else dialog.local_uri),
                                 transport=self.signaling_transport,
-                                via_sent_by=(self.local_ip, self.local_sip_port),
+                                via_sent_by=(self.advertised_ip, self.local_sip_port),
                                 local_display_name=self.local_name if local_display_name is None else local_display_name,
                                 remote_display_name=self._dialog_remote_display_name,
                                 extra_headers=(*extra_headers, *authorization.items()),

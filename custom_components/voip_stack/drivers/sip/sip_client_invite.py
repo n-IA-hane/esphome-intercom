@@ -50,7 +50,7 @@ class SipInviteTransactions:
             contact_uri=self._pending_contact_uri,
             body=self._pending_invite_body,
             transport=self.signaling_transport,
-            via_sent_by=(self.local_ip, self.local_sip_port),
+            via_sent_by=(self.advertised_ip, self.local_sip_port),
             local_name=self.local_name,
             alert_info=self.alert_info,
             target_display_name=self._pending_target_display,
@@ -288,7 +288,7 @@ class SipInviteTransactions:
                 route_set=route_set,
                 contact_uri=self._pending_contact_uri or local_uri,
                 transport=self.signaling_transport,
-                via_sent_by=(self.local_ip, self.local_sip_port),
+                via_sent_by=(self.advertised_ip, self.local_sip_port),
                 local_display_name=self.local_name,
                 remote_display_name=self._pending_target_display,
                 extra_headers=(
@@ -494,7 +494,7 @@ class SipInviteTransactions:
 
 
     def _initial_contact_uri(self) -> str:
-        return str(sip.SipUri(self.local_uri_user, self.local_ip, self.local_sip_port,
+        return str(sip.SipUri(self.local_uri_user, self.advertised_ip, self.local_sip_port,
                               params=(("transport", self.signaling_transport.lower()),)))
 
 
@@ -558,7 +558,7 @@ class SipInviteTransactions:
 
 
     def _render_initial_offer(self, plan) -> str:
-        offer = media_negotiator.render_offer(plan, self.local_ip, self.media_ip, self.local_rtp_port,
+        offer = media_negotiator.render_offer(plan, self.advertised_ip, self.media_ip, self.local_rtp_port,
             audio_direction=self._pending_audio_direction, audio_rtcp=self.audio_rtcp_min_interval > 0,
             video_port=self.local_video_rtp_port, video_formats=self.video_formats,
             video_direction=self.video_direction, codec_policy=self.codec_policy)
@@ -1077,7 +1077,7 @@ class SipInviteTransactions:
             method="ACK",
             contact_uri=self._pending_contact_uri or local_uri,
             transport=self.signaling_transport,
-            via_sent_by=(self.local_ip, self.local_sip_port),
+            via_sent_by=(self.advertised_ip, self.local_sip_port),
             local_display_name=self.local_name,
             remote_display_name=sip.name_addr_display_name(msg.header("To")),
         )
@@ -1139,7 +1139,7 @@ class SipInviteTransactions:
             method="CANCEL",
             contact_uri=self._pending_contact_uri or self._pending_local_uri,
             transport=self.signaling_transport,
-            via_sent_by=(self.local_ip, self.local_sip_port),
+            via_sent_by=(self.advertised_ip, self.local_sip_port),
             local_display_name=self.local_name,
             remote_display_name=self._pending_target_display,
         )

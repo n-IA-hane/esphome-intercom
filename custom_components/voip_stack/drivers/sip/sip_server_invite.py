@@ -46,6 +46,7 @@ class SipIncomingInvites:
         pending = self.pending_invites.get(call_id)
         if current_journal() is None or pending is None or pending.sent_sdp:
             raise RuntimeError("The initial answer is no longer an unpublished proposal")
+        answer_sdp = self._local_description(pending, answer_sdp)
         preserve(pending, "media_contract", "answer_sdp")
         if not self._stage_answer_contract(pending, answer_sdp, media_contract):
             raise ValueError("The proposed initial answer differs from its media contract")
@@ -194,6 +195,7 @@ class SipIncomingInvites:
             to_tag=pending.to_tag,
             cseq=_cseq_number(request.header("CSeq")) + 1,
             transport=pending.transport,
+            advertised_ip=pending.advertised_ip,
             authenticated_flow=(self.transaction_flow(addr)
                 if pending.transport == "TCP" and signaling_invite.authenticated_username
                 and self.transaction_flow is not None else None),
@@ -435,7 +437,7 @@ class SipIncomingInvites:
             200,
             "OK",
             body=(
-                prack_result.answer_sdp.encode()
+                self._local_description(pending, prack_result.answer_sdp).encode()
                 if prack_result is not None and prack_result.answer_sdp
                 else b""
             ),
@@ -587,6 +589,13 @@ class SipIncomingInvites:
             return
         to_tag = sip.make_tag()
         pending = _PendingInvite(request, addr, to_tag, self.signaling_transport, codec_policy=signaling_invite.codec_policy, identity=signaling_invite)
+        # Select the address from the authenticated signaling flow, never a
+        # Contact, Via or SDP host. Keep it through retransmissions and refreshes.
+        if signaling_invite.authenticated_username and not signaling_invite.received_via_trunk:
+            pending.advertised_ip = self._address_for_peer(addr)
+            if not pending.advertised_ip:
+                self._send_response(request, addr, 503, "Service Unavailable", to_tag=to_tag)
+                return
         self.pending_invites[call_id] = pending
         self._send_response(request, addr, 100, "Trying")
         delayed_plan: UasDelayedOfferPlan | None = None
@@ -721,7 +730,7 @@ class SipIncomingInvites:
             to_tag = result.to_tag or pending.to_tag
             answer_sdp = (
                 sdp.rewrite_sdp_origin(
-                    result.answer_sdp,
+                    self._local_description(pending, result.answer_sdp),
                     pending.local_sdp_session_id,
                     pending.local_sdp_session_version,
                 )
@@ -893,7 +902,7 @@ class SipIncomingInvites:
         self._cancel_pending_expiry(pending)
         if answer_sdp:
             answer_sdp = sdp.rewrite_sdp_origin(
-                answer_sdp,
+                self._local_description(pending, answer_sdp),
                 pending.local_sdp_session_id,
                 pending.local_sdp_session_version,
             )

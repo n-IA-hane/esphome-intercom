@@ -337,6 +337,7 @@ class _PendingInvite:
     addr: tuple[str, int]
     to_tag: str
     transport: str
+    advertised_ip: str = field(default="", kw_only=True)
     status: int = 100
     reason: str = "Trying"
     answer_sdp: str = ""
@@ -412,6 +413,7 @@ class _ActiveDialog(DialogSignalingState):
     to_tag: str
     cseq: int
     transport: str
+    advertised_ip: str = field(default="", kw_only=True)
     status: int = 200
     reason: str = "OK"
     answer_sdp: str = ""

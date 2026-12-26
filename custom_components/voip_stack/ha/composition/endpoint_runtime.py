@@ -203,7 +203,16 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
             closer=application_methods.stop,
         )
 
+        remote_address = None
+        if cfg.get("sip_remote_phones"):
+            from ..sip.remote_address import RemoteAddress
+
+            remote_address = RemoteAddress(hass, cfg)
+            services.attach("sip_remote_address", remote_address, closer=remote_address.async_close)
+            remote_address.start()
+
         endpoint_dialer = EndpointDialer(
+            advertised_ip=remote_address,
             hass=hass,
             local_ip=local_ip,
             config=cfg,
@@ -221,6 +230,7 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
         endpoint_termination = EndpointTerminationHandler(hass)
         supported_formats = list(HA_SIP_PCM_FORMATS)
         endpoint = SipEndpointManager(
+            advertised_ip=remote_address,
             host="0.0.0.0",
             port=int(cfg["sip_port"]),
             local_ip=local_ip,

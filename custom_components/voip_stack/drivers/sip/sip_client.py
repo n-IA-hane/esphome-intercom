@@ -118,6 +118,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         *,
         local_ip: str,
         local_name: str,
+        advertised_ip: str | None = None,
         max_forwards: int = 70,
         local_uri_user: str = "",
         local_identity_uri: str = "",
@@ -164,8 +165,11 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
     ) -> None:
         if call_id is not None and (not call_id or any(ord(char) < 33 or ord(char) == 127 for char in call_id)):
             raise ValueError("Call-ID must be a nonempty SIP header value without whitespace")
+        # Signaling and SDP belong to this dialog. Never rebind the shared
+        # listener or its RTP sockets to a router's public address.
         self.local_ip = local_ip
-        self.media_ip = local_ip
+        self.advertised_ip = advertised_ip or local_ip
+        self.media_ip = self.advertised_ip
         self.media_endpoints = {}
         self.prepare_media: Callable[[str], Awaitable[None]] | None = None
         self.media_socket_provider = None
@@ -1611,7 +1615,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 else "inactive"
             )
             answer = local_offer_sdp or sdp.build_answer_directional(
-                self.local_ip,
+                self.advertised_ip,
                 self.media_ip,
                 self.local_rtp_port,
                 selected.send,
@@ -1849,7 +1853,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             audio_rtcp = self.audio_rtcp_min_interval > 0
 
         answer = sdp.build_answer_directional(
-            self.local_ip, self.media_ip, updated.local_rtp_port, updated.send_format, updated.recv_format,
+            self.advertised_ip, self.media_ip, updated.local_rtp_port, updated.send_format, updated.recv_format,
             recv_formats=updated.recv_formats, send_formats=updated.send_formats,
             audio_rtcp=audio_rtcp, dtmf_direction=updated.dtmf_direction, remote_sdp=request.body,
             video_port=updated.local_video_rtp_port, video_format=updated.answer_video_format,
@@ -2058,7 +2062,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         elif status == 488 and self.on_media_update is None:
             extra_headers = ((
                 "Warning",
-                f'399 {self.local_ip} "Session renegotiation is not supported by the active media owner"',
+                f'399 {self.advertised_ip} "Session renegotiation is not supported by the active media owner"',
             ),)
         else:
             extra_headers = ()
@@ -3038,7 +3042,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 route_set=route_set,
                 contact_uri=self._pending_contact_uri or local_uri,
                 transport=self.signaling_transport,
-                via_sent_by=(self.local_ip, self.local_sip_port),
+                via_sent_by=(self.advertised_ip, self.local_sip_port),
                 local_display_name=self.local_name,
                 remote_display_name=self._dialog_remote_display_name,
                 content_type="application/sdp" if body else "",
@@ -3091,7 +3095,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 route_set=route_set,
                 contact_uri=self._pending_contact_uri or local_uri,
                 transport=self.signaling_transport,
-                via_sent_by=(self.local_ip, self.local_sip_port),
+                via_sent_by=(self.advertised_ip, self.local_sip_port),
                 local_display_name=self.local_name,
                 remote_display_name=self._dialog_remote_display_name,
             )

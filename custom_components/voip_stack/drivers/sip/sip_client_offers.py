@@ -215,7 +215,7 @@ class SipLocalOffers:
                         route_set=current.route_set,
                         contact_uri=self._pending_contact_uri or current.local_uri,
                         transport=self.signaling_transport,
-                        via_sent_by=(self.local_ip, self.local_sip_port),
+                        via_sent_by=(self.advertised_ip, self.local_sip_port),
                         local_display_name=self.local_name,
                         remote_display_name=self._dialog_remote_display_name,
                         extra_headers=extra_headers,
@@ -554,7 +554,7 @@ class SipLocalOffers:
             local_uri = str(
                 sip.SipUri(
                     self.local_uri_user,
-                    self.local_ip,
+                    self.advertised_ip,
                     self.local_sip_port,
                     params=transport_param,
                 )

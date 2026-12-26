@@ -65,3 +65,16 @@ def apply_media_endpoints(body: str, endpoints: Mapping[str, MediaEndpoint]) -> 
             section[:] = [line for line in section if not line.startswith("a=rtcp:")]
             section.append(f"a=rtcp:{rtcp.port} IN IP4 {rtcp.host}")
     return "\r\n".join(line for section in sections for line in section) + "\r\n"
+
+
+def advertise_local_sdp(body: str, local_ip: str, advertised_ip: str) -> str:
+    """Map only this listener's own IPv4 address, preserving ports, hold and other media hosts."""
+    if not body or not advertised_ip or advertised_ip == local_ip or local_ip == "0.0.0.0":
+        return body
+    suffix = f"IN IP4 {local_ip}"
+    lines = body.split("\n")
+    for index, line in enumerate(lines):
+        text = line.removesuffix("\r")
+        if text == f"c={suffix}" or (text.startswith(("o=", "a=rtcp:")) and text.endswith(" " + suffix)):
+            lines[index] = text.removesuffix(local_ip) + advertised_ip + ("\r" if line.endswith("\r") else "")
+    return "\n".join(lines)

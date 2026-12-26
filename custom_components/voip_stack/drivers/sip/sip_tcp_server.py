@@ -53,6 +53,7 @@ class SipTcpServer:
         codec_policy=None,
         invite_identity_resolver=None,
         invite_authorizer: InviteAuthorizer | None = None,
+        advertised_ip: Callable[[str, str], str] | None = None,
         on_terminated: TerminateHandler | None = None,
         on_register: RegisterHandler | None = None,
         on_info: InfoHandler | None = None,
@@ -84,6 +85,7 @@ class SipTcpServer:
         self.codec_policy = codec_policy
         self.invite_identity_resolver = invite_identity_resolver
         self.invite_authorizer = invite_authorizer
+        self.advertised_ip = advertised_ip
         self.on_terminated = on_terminated
         self.on_register = on_register
         self.on_info = on_info
@@ -141,6 +143,7 @@ class SipTcpServer:
             codec_policy=self.codec_policy,
             invite_identity_resolver=self.invite_identity_resolver,
             invite_authorizer=self.invite_authorizer,
+            advertised_ip=self.advertised_ip,
             on_terminated=self.on_terminated,
             on_register=self.on_register,
             on_info=self.on_info,

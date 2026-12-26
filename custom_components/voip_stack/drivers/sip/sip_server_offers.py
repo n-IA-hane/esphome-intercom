@@ -127,7 +127,7 @@ class SipServerOffers:
         dialog.local_video_reinvite_status = 0
         dialog.local_video_reinvite_reason = ""
         try:
-            current_local_sdp = offer_template or dialog.local_sdp_body or dialog.answer_sdp
+            current_local_sdp = self._local_description(dialog, offer_template or dialog.local_sdp_body or dialog.answer_sdp)
             if video_direction_only:
                 video_formats = sdp.video_direction_change_formats(
                     current_local_sdp, previous.recv_video_format,

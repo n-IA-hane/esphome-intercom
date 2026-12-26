@@ -229,5 +229,6 @@ def configure_local_contact(client: SipCallClient, manager: SipEndpointManager |
     client.archive_responses = application.archive_responses
     application.observe_event_owner(client)
     if manager is not None and application.gruu_id:
-        client.local_contact_uri = str(sip.SipUri(client.local_uri_user, manager.local_ip, manager.port,
+        host = client.advertised_ip if client.advertised_ip != client.local_ip else manager.local_ip
+        client.local_contact_uri = str(sip.SipUri(client.local_uri_user, host, manager.port,
             params=(("transport", client.signaling_transport.lower()), ("gr", application.gruu_id))))

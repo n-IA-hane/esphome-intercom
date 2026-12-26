@@ -151,7 +151,7 @@ class PagingAccountDial:
         local_ip = self.preparation.local_ip
         resolver = EndpointRouteResolver(self.hass, local_ip, int(runtime.transport_config["sip_port"]))
         dialer = EndpointDialer(self.hass, local_ip, runtime.transport_config, resolver,
-            uri_transport, enable_reused_tcp_connection)
+            uri_transport, enable_reused_tcp_connection, advertised_ip=runtime.services.get("sip_remote_address"))
         first = True
         selected = {}
         if self.physical_phones:
