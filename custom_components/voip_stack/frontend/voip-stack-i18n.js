@@ -3021,6 +3021,7 @@ const FR = {
 };
 
 const IT = {
+  "Browser audio requires Home Assistant over HTTPS or another secure context.": "Per usare l’audio del browser, apri Home Assistant tramite HTTPS.",
   "Refresh now": "Aggiorna ora",
   "Live on": "Live attivo",
   "Live off": "Live spento",

@@ -192,6 +192,9 @@ export class BrowserAudioSession {
   }
 
   async prepare({ needsMicrophone = true } = {}) {
+    if (globalThis.isSecureContext === false) {
+      throw new Error("Browser audio requires Home Assistant over HTTPS or another secure context.");
+    }
     const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
     if (!AudioContextCtor || typeof globalThis.AudioWorkletNode !== "function") {
       throw new Error("This browser does not provide the Web Audio features required for calls.");

@@ -1749,6 +1749,7 @@ class VoipStackCard extends HTMLElement {
     if (this._deviceBindingsLoading || this._deviceBindingsRetryTimer) return;
 
     const expectedSelector = this._getConfigSelector();
+    if (!String(expectedSelector || "").trim()) return;
     this._deviceBindingsLoading = true;
     try {
       const deviceInfo = await this._getDeviceInfo();
@@ -2620,7 +2621,16 @@ class VoipStackCard extends HTMLElement {
       els.voicemailPanel.querySelector(".mailbox-reader-tools button")?.focus({preventScroll: true});
       await this._loadMailbox();
     };
-    if (els.keypadInput) els.keypadInput.oninput = (event) => this._setManualTarget(event.target.value);
+    if (els.keypadInput) {
+      els.keypadInput.oninput = (event) => this._setManualTarget(event.target.value);
+      els.keypadInput.onkeydown = (event) => {
+        if (event.key !== "Enter" || event.isComposing || event.defaultPrevented ||
+            this._transferDraft || els.keypadPanel.hidden || els.keypadInput.hidden || els.callBtn.hidden) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat && this._manualTarget().trim()) els.callBtn.click();
+      };
+    }
     if (els.keypadKeys) {
       for (const [key, btn] of Object.entries(els.keypadKeys)) {
         btn.onclick = () => this._pressKeypadKey(key);
@@ -2908,6 +2918,7 @@ class VoipStackCard extends HTMLElement {
     if (this._isSipAccountMode() && this._accountSnapshot?.can_control === false) return;
     if (this._starting || this._stopping) return;
     const accountAction = this._isSipAccountMode();
+    const manualDial = accountAction && !destination && this._accountKeypadOpen;
     const selection = accountAction && !destination && !this._accountKeypadOpen && this._directoryScope
       ? this._getAccountTargetDevice() : null;
     const directory = AccountDirectory.forTarget(this._directoryScope, selection);
@@ -2949,6 +2960,7 @@ class VoipStackCard extends HTMLElement {
       }
     } catch (err) {
       if (!current()) return;
+      if (manualDial && globalThis.isSecureContext === false) this._accountKeypadOpen = true;
       this._showError(err.message || String(err));
       // An ESP command owns no browser capture or attachment to retire.
       if (!accountAction) this._activeDeviceInfo = null;

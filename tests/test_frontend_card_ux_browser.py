@@ -1146,3 +1146,69 @@ def test_empty_groups_show_setup_then_queue_login_is_independent_of_membership(c
         expect(page.get_by_role("checkbox", name="Support")).to_be_checked()
     assert page.evaluate("saves.slice(1).map(s=>[s.service,s.data.phone,s.data.queue,s.data.state])") == [
         ["set_queue_agent_state", "desk", "q1", value] for value in ("paused", "logged_out", "available")]
+
+
+@pytest.mark.parametrize("language,expected", [
+    ("it", "Per usare l’audio del browser, apri Home Assistant tramite HTTPS."),
+    ("en", "Browser audio requires Home Assistant over HTTPS or another secure context."),
+])
+def test_insecure_audio_keeps_number_visible(card_page, language, expected):
+    page = card_page
+    page.evaluate("""async language => {
+      const {voipStackEngine: engine} = await import('/voip-stack-engine.js?v=dev');
+      card._hass.language = language;
+      engine.retainBrowserTerminal = async () => {};
+      engine.readPhoneState = async () => card._accountSnapshot;
+      card._toggleKeypad();
+    }""", language)
+    assert not page.evaluate("window.isSecureContext")
+    page.locator(".keypad-input").fill("003906123")
+    page.evaluate("() => card._els.callBtn.click()")
+    page.wait_for_function("() => !card._starting")
+    assert page.evaluate("card._els.err.textContent") == expected
+    assert page.locator(".keypad-input").is_visible()
+    assert page.locator(".keypad-input").input_value() == "003906123"
+
+
+def test_keypad_enter_uses_existing_call_once(card_page):
+    page = card_page
+    page.evaluate("""async () => {
+      const {voipStackEngine: engine} = await import('/voip-stack-engine.js?v=dev');
+      window.dialed = [];
+      engine.retainBrowserTerminal = async () => {};
+      engine.readPhoneState = async () => card._accountSnapshot;
+      engine.prepareAudioCall = async () => {};
+      engine._hass = {...card._hass, callWS: async request => {
+        dialed.push([request.service, request.service_data.destination]);
+        return {state:"idle"};
+      }};
+      card._toggleKeypad();
+    }""")
+    number = page.locator(".keypad-input")
+    number.fill("00421")
+    number.dispatch_event("keydown", {"key": "Enter", "isComposing": True})
+    number.dispatch_event("keydown", {"key": "Enter", "repeat": True})
+    assert page.evaluate("dialed") == []
+    number.press("Enter")
+    page.wait_for_function("() => !card._starting")
+    assert page.evaluate("dialed") == [["call", "00421"]]
+
+
+def test_empty_mirror_preview_waits_for_selected_device(card_page):
+    result = card_page.evaluate("""async () => {
+      const requests = [];
+      card._hass.connection = {sendMessagePromise: async request => {
+        requests.push(request);
+        return {device:{device_id:request.device_id, entities:{voip_state:"sensor.desk_state"}}};
+      }};
+      card.setConfig({type:"custom:voip-stack-card"});
+      await card._findEntityIds();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const preview = {requests:requests.slice(), retry:!!card._deviceBindingsRetryTimer};
+      card.setConfig({mode:"esp_mirror", device_id:"desk-device"});
+      await new Promise(resolve => setTimeout(resolve, 0));
+      return {preview, requests, state:card._voipStateEntityId};
+    }""")
+    assert result["preview"] == {"requests": [], "retry": False}
+    assert result["requests"] == [{"type": "voip_stack/resolve_device", "device_id": "desk-device"}]
+    assert result["state"] == "sensor.desk_state"
