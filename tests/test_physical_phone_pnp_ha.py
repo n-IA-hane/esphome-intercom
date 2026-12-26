@@ -4,7 +4,6 @@ from custom_components.voip_stack.ha.runtime.entry import integration_services a
 
 
 import asyncio
-import socket
 from dataclasses import replace
 from unittest.mock import AsyncMock, Mock
 from xml.etree import ElementTree
@@ -18,6 +17,7 @@ from homeassistant.data_entry_flow import UnknownFlow
 from custom_components.voip_stack.core import sip
 
 from .test_queue_agent_wire_ha import Peer
+from .test_udp_outbound_flow_ha import sip_listener_port
 from .test_physical_phone_delivery_url_ha import snom_profile
 from .test_physical_phone_runtime_ha import (
     disable_http_server as disable_http_server, hass_config_dir as hass_config_dir, hass_storage as hass_storage,
@@ -28,7 +28,7 @@ pytestmark = pytest.mark.ha
 
 
 @pytest.fixture
-async def pnp_listener(phone_lab, monkeypatch, socket_enabled, unused_tcp_port_factory):
+async def pnp_listener(phone_lab, monkeypatch, socket_enabled):
     """Use the real PBX listener without unrelated registered trunk clients."""
     from custom_components.voip_stack.ha.composition import endpoint_runtime
     from custom_components.voip_stack.ha.directory import peer_snapshot
@@ -56,17 +56,7 @@ async def pnp_listener(phone_lab, monkeypatch, socket_enabled, unused_tcp_port_f
     assert previous_calls.phase is RuntimePhase.STOPPED
     assert previous_services.phase is ServicePhase.CLOSED
     assert lab.runtime.sip is None
-    for _ in range(16):
-        port = unused_tcp_port_factory()
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-                probe.bind(("0.0.0.0", port))
-        except OSError:
-            continue
-        lab.runtime.transport_config["sip_port"] = port
-        break
-    else:
-        raise RuntimeError("No free UDP/TCP port for the PnP test listener")
+    lab.runtime.transport_config["sip_port"] = sip_listener_port()
     monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     snapshot = AsyncMock(return_value=[])
     monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", snapshot)
