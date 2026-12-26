@@ -182,6 +182,7 @@ def _config_schema(config: ConfigType) -> ConfigType:
     capabilities = CORE.data.setdefault(DOMAIN, {})
     if rgb565:
         capabilities.setdefault("framebuffer_readback_ids", []).append(config[CONF_ID])
+        capabilities.setdefault("framebuffer_half_readback_ids", []).append(config[CONF_ID])
     if transform:
         capabilities.setdefault("rgb565_transform_ids", []).append(config[CONF_ID])
     display.add_metadata(

@@ -46,3 +46,37 @@ include [touch.yaml](../packages/diagnostics/touch.yaml) in the firmware. This
 optional package loads the standalone component and exposes separate native `touch(x, y)` and `swipe(x1, y1, x2, y2, duration_ms)`
 actions that use normal LVGL hit testing and cooperative input processing.
 They neither capture pixels nor directly invoke a phone's hangup implementation.
+
+## Reduced captures on large displays
+
+A 1280 × 800 RGB565 panel needs 2,048,000 contiguous bytes for a full
+snapshot before JPEG encoding. On a compatible MIPI driver, sampling every
+other row and column during readback reduces that copy to 512,000 bytes.
+Video and the on-device UI keep their original resolution.
+
+Use coordinated versions of the driver, ESP Screenshot and the card. Merge
+these settings into the existing screenshot configuration. Keep the
+diagnostic sensor enabled so the card maps taps and drags to the original
+panel coordinates.
+
+```yaml
+esp_screenshot:
+  id: screen_capture
+  lvgl_id: screen_lvgl
+  capture_scale: 2
+  preallocate_buffers: false
+  buffer_in_psram: true
+  max_jpeg_size: 262144
+
+sensor:
+  - platform: template
+    name: Screenshot scale
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: return id(screen_capture).get_capture_scale();
+```
+
+With a 640 × 400 screenshot the center still maps to (640, 400) on the
+physical panel. Full-resolution configurations keep the default factor of
+one and need no additional sensor.

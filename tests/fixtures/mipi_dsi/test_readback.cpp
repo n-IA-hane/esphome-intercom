@@ -96,6 +96,26 @@ TEST_P(MipiReadbackPixels,
   EXPECT_EQ(mipi_test_sdk::try_takes, tries_before + 1u);
 }
 
+TEST_P(MipiReadbackPixels, HalfSizeSamplesRotatedPixelsWithoutFullSizeScratch) {
+  const auto [rotation, big_endian] = this->GetParam();
+  auto &rig = rgb_rig(big_endian);
+  rig.display->set_rotation(rotation);
+  const int width = rig.display->get_width(), height = rig.display->get_height();
+  const auto source = pattern(width, big_endian);
+  rig.display->draw_pixels_at(0, 0, width, height, source.data(), display::COLOR_BITNESS_565, big_endian);
+  const auto expected = pattern(width);
+  std::array<uint8_t, 18> half{};
+  half.fill(0xa5);
+  EXPECT_FALSE(rig.display->copy_frame_buffer_rgb565_half(half.data(), 15));
+  EXPECT_EQ(half[0], 0xa5);
+  ASSERT_TRUE(rig.display->copy_frame_buffer_rgb565_half(half.data(), 16));
+  for (int y = 0; y < height; y += 2)
+    for (int x = 0; x < width; x += 2)
+      for (int byte = 0; byte < 2; ++byte)
+        EXPECT_EQ(half[y / 2 * width + x + byte], expected[(y * width + x) * 2 + byte]);
+  EXPECT_EQ(half[16], 0xa5);
+}
+
 INSTANTIATE_TEST_SUITE_P(
     RotationAndInputEndian, MipiReadbackPixels,
     ::testing::Combine(::testing::Values(display::DISPLAY_ROTATION_0_DEGREES,

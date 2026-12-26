@@ -24,7 +24,7 @@ function resolve(hass, config) {
   if ([id, status, image, light].some(k => k && hass.entities?.[k]?.device_id &&
       hass.entities[k].device_id !== device)) return null;
   const action = suffix => services[prefix + "_" + suffix] ? prefix + "_" + suffix : "";
-  return {id, status, image, light, timeout:find("number", "_screen_timeout"), name, capture:action("take_screenshot"),
+  return {id, status, image, light, scale:find("sensor", "_screenshot_scale"), timeout:find("number", "_screen_timeout"), name, capture:action("take_screenshot"),
     poll:action("take_screenshot_if_changed"), tap:action("touch"), swipe:action("swipe")};
 }
 
@@ -321,7 +321,10 @@ export class RemoteScreen {
 
   point(e, clamp = false) {
     const {left,top,width,height} = this.img.getBoundingClientRect();
-    const w = this.img.naturalWidth, h = this.img.naturalHeight;
+    // A reduced JPEG still represents the entire physical touch surface.
+    const factor = this.source?.scale ? Number(this.state(this.source.scale)) : 1;
+    if (factor !== 1 && factor !== 2) return null;
+    const w = this.img.naturalWidth * factor, h = this.img.naturalHeight * factor;
     const scale = Math.min(width/w, height/h);
     if (!w || !h || !scale) return null;
     const x = Math.floor((e.clientX-left-(width-w*scale)/2)/scale);

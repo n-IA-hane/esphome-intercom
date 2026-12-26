@@ -489,14 +489,28 @@ bool MipiDsi::submit_bitmap_locked_(int x_start, int y_start, int x_end, int y_e
 }
 
 bool MipiDsi::copy_frame_buffer_rgb565(uint8_t *target, size_t capacity, display::DisplayRotation rotation) {
+  return this->read_frame_rgb565_<false>(target, capacity, rotation);
+}
+
+bool MipiDsi::copy_frame_buffer_rgb565_half(uint8_t *target, size_t capacity, display::DisplayRotation rotation) {
+  return this->read_frame_rgb565_<true>(target, capacity, rotation);
+}
+
+template<bool HALF>
+bool MipiDsi::read_frame_rgb565_(uint8_t *target, size_t capacity, display::DisplayRotation rotation) {
+  if constexpr (HALF) {
+    if ((this->width_ | this->height_) & 1)
+      return false;
+  }
   if (in_isr_context() || !is_main_loop_thread() || this->updating_ ||
       (this->buffer_ != nullptr && this->x_low_ <= this->x_high_ && this->y_low_ <= this->y_high_))
     return false;
   const size_t required = this->width_ * this->height_ * sizeof(uint16_t);
+  const size_t output_size = HALF ? required / 4 : required;
   if ((rotation != display::DISPLAY_ROTATION_0_DEGREES && rotation != display::DISPLAY_ROTATION_90_DEGREES &&
        rotation != display::DISPLAY_ROTATION_180_DEGREES && rotation != display::DISPLAY_ROTATION_270_DEGREES) ||
       this->is_failed() || this->color_depth_ != display::COLOR_BITNESS_565 || target == nullptr ||
-      capacity < required || this->frame_buffer_size_ != required ||
+      capacity < output_size || this->frame_buffer_size_ != required ||
       this->submit_mutex_ == nullptr || xSemaphoreTake(this->submit_mutex_, 0) != pdTRUE)
     return false;
   if (this->frame_buffer_ == nullptr || (this->frames_ && this->frames_->changed_count != 0)) {
@@ -505,7 +519,7 @@ bool MipiDsi::copy_frame_buffer_rgb565(uint8_t *target, size_t capacity, display
   }
   const auto overlaps = [=](const uint8_t *buffer) {
     const uintptr_t a = reinterpret_cast<uintptr_t>(buffer), b = reinterpret_cast<uintptr_t>(target);
-    return (a < b ? b - a : a - b) < required;
+    return a < b ? b - a < required : a - b < output_size;
   };
   if (overlaps(this->frame_buffer_) || (this->frames_ && overlaps(this->frames_->back))) {
     xSemaphoreGive(this->submit_mutex_);
@@ -524,7 +538,25 @@ bool MipiDsi::copy_frame_buffer_rgb565(uint8_t *target, size_t capacity, display
         (360U + static_cast<unsigned>(rotation) - static_cast<unsigned>(this->rotation_)) % 360U;
     const size_t pixels = required / sizeof(uint16_t);
     const bool byte_swap = this->big_endian_;
-    if (output_rotation == 0) {
+    if constexpr (HALF) {
+      // Sample in logical coordinates, including when native panel rows are columns.
+      // Keep the full framebuffer protected until the last sample is copied.
+      const size_t w = this->width_, h = this->height_;
+      const bool sideways = output_rotation == 90 || output_rotation == 270;
+      const size_t cols = (sideways ? h : w) / 2, rows = (sideways ? w : h) / 2;
+      for (size_t y = 0; y < rows; ++y) {
+        for (size_t x = 0; x < cols; ++x) {
+          size_t i;
+          switch (output_rotation) {
+            case 90: i = (h - 1 - 2 * x) * w + 2 * y; break;
+            case 180: i = pixels - 1 - (2 * y * w + 2 * x); break;
+            case 270: i = 2 * x * w + w - 1 - 2 * y; break;
+            default: i = 2 * y * w + 2 * x;
+          }
+          output[y * cols + x] = byte_swap ? convert_big_endian(source[i]) : source[i];
+        }
+      }
+    } else if (output_rotation == 0) {
       if (!byte_swap) {
         std::memcpy(output, source, required);
       } else {

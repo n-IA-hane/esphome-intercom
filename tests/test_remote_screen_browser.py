@@ -7,12 +7,13 @@ from .test_frontend_card_ux_browser import card_page as card_page
 pytestmark = [pytest.mark.js_runtime, pytest.mark.browser_real]
 
 
-def test_remote_screen_gestures_visibility_and_classic_mode(card_page):
+@pytest.mark.parametrize("factor", [1, 2])
+def test_remote_screen_gestures_visibility_and_classic_mode(card_page, factor):
     from playwright.sync_api import expect
 
     page = card_page
     page.set_default_timeout(7000)
-    page.evaluate("""() => {
+    page.evaluate("""factor => {
       window.sent = [];
       window.framesRead = 0;
       const services = {};
@@ -29,17 +30,21 @@ def test_remote_screen_gestures_visibility_and_classic_mode(card_page):
           if (!path.startsWith("/api/image_proxy/image.screen?capture=") || options.cache !== "no-store")
             throw Error("Unexpected request");
           framesRead++;
-          return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800"></svg>',
+          return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="' + (1280/factor) + '" height="' + (800/factor) + '"></svg>',
             {headers:{"Content-Type":"image/svg+xml"}});
         }};
       for (const [k,v] of Object.entries({"sensor.desk_screenshot_id":"one","sensor.desk_screenshot_status":"Ready",
           "light.desk_display_backlight":"on","image.screen":"image"})) {
         device.entities[k]={device_id:"esp"}; device.states[k]={state:v};
       }
+      if (factor === 2) {
+        device.entities["sensor.desk_screenshot_scale"]={device_id:"esp"};
+        device.states["sensor.desk_screenshot_scale"]={state:"2.0"};
+      }
       card.style.cssText="display:block;width:320px;height:520px";
       card.setConfig({mode:"esp_mirror", device_id:"esp", remote_control:true});
       card.hass=device;
-    }""")
+    }""", factor)
     remote = page.locator("voip-stack-card")
     img = remote.locator("img")
     expect(remote.get_by_role("button", name="Call", exact=True)).to_have_count(0)

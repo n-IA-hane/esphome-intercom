@@ -108,7 +108,12 @@ class MipiDsi final : public display::Display {
   bool copy_frame_buffer_rgb565(uint8_t *target, size_t capacity,
                                 display::DisplayRotation rotation = display::DISPLAY_ROTATION_0_DEGREES);
 
+  bool copy_frame_buffer_rgb565_half(uint8_t *target, size_t capacity,
+                                    display::DisplayRotation rotation = display::DISPLAY_ROTATION_0_DEGREES);
+
  protected:
+  template<bool HALF>
+  bool read_frame_rgb565_(uint8_t *target, size_t capacity, display::DisplayRotation rotation);
   struct FramePair {
     struct Area {
       int x1, y1, x2, y2;  // Native coordinates, exclusive end.
