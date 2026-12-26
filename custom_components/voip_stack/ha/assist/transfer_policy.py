@@ -6,13 +6,22 @@
 """Resolve phone-only permissions against the same directory as the PBX."""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 from ...pbx.account.phone_policy import DestinationKind
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.route_selection import DestinationSource
-from ...pbx.plan.directory import DirectoryService, GroupKind, MailboxMode
+from ...pbx.plan.directory import DirectoryService, GroupDestination, GroupKind, MailboxMode
 from ...pbx.plan.errors import PlanAdmissionError
 from ...pbx.plan.router import resolve_ha_router
 from ...pbx.plan.routing import RouteAction
+
+
+@dataclass(frozen=True, slots=True)
+class AreaRing(GroupDestination):
+    """Only a locally constructed Assist fork can use individual account approvals."""
+
+    owners: tuple[str, ...] = field(default=(), repr=False)
 
 
 def _phone_key(runtime, endpoint):
@@ -114,6 +123,17 @@ def transfer_allowed(runtime, decision, selected: frozenset[str]) -> bool:
         row = route.entry
         if row is None or not row.enabled or len(visited) >= 8:
             return False
+        if isinstance(row.group, AreaRing):
+            # A local Assist fork must still own every individual approval
+            # when the PBX admits the route. No group or queue grants access.
+            group = row.group
+            if (route.action is not RouteAction.GROUP or group.kind is not GroupKind.RING
+                    or group.identity or row.fallback or not group.members or len(group.members) != len(group.owners)):
+                return False
+            return all(key in selected and key not in visited
+                       and (endpoint := runtime.endpoints.by_username(member)) is not None
+                       and _phone_key(runtime, endpoint) == key and safe_member(endpoint, visited | {key})
+                       for member, key in zip(group.members, group.owners, strict=True))
         key = destination_key(runtime, row)
         # A PBX-created queue attempt contains a subset of its reserved members,
         # never a new address selected by the caller or conversation agent.

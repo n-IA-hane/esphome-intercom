@@ -57,6 +57,11 @@ class CurrentCallTool(Tool):
             "hangup": "End this telephone conversation when the caller asks to finish.",
             "resume": "Cancel this call's pending transfer and resume its Assist conversation.",
         }[action]
+        if action == "transfer" and application.telephone_agent is None:
+            self.description += (
+                " An HA area rings its eligible phones together. If the result is contact_or_area, "
+                "ask which one the caller wants before retrying with 'contact NAME' or 'area NAME'."
+            )
         self.parameters = probatio.Schema({
             "transfer": {probatio.Required("destination"): str},
             **{name: {probatio.Required("target"): str} for name in ACCOUNT_TOOLS},
@@ -125,6 +130,7 @@ class CurrentCallTool(Tool):
         if task is not None and not task.done():
             return {"error": "transfer_in_progress"}
         runtime = require_runtime_data(hass)
+        area_decision = None
         if self.action == "voicemail":
             from ..media.mailbox import resolve_mailbox_route
             from ...pbx.plan.routing import RouteAction
@@ -138,26 +144,54 @@ class CurrentCallTool(Tool):
             destination = str(arguments.get("destination") or "").strip()
             if not destination or len(destination) > 128:
                 return {"error": "invalid_destination"}
-            from ...pbx.plan.routing import RouteAction
+            from ...pbx.call.origin import CallPermissions
             from ...pbx.plan.router import resolve_ha_router
-            from ...pbx.plan.routing import RouteReason
+            from ...pbx.plan.routing import RouteAction, RouteReason
+            from .area import resolve_area, spoken_choice
             from .spoken_target import spoken_alternative
+            from .transfer_policy import approved_person, transfer_allowed
+
+            permissions = CallPermissions.for_session(session)
+            internal = not (agent or (application.profile and application.profile.receptionist)
+                            or permissions.external_participant or permissions.registration_only_caller)
+            choice, destination = spoken_choice(destination) if internal else ("", destination)
+            approved = application.profile.destinations if application.profile and application.profile.identity else None
             entries = list(runtime.directory.snapshot()) if runtime.directory is not None else []
             route = resolve_ha_router(destination, entries, trunk_ready=False)
             if route.reason == RouteReason.ROUTE_NOT_FOUND and (name := spoken_alternative(destination)):
                 destination = name
                 route = resolve_ha_router(destination, entries, trunk_ready=False)
-            if application.profile is not None and application.profile.identity:
-                from .transfer_policy import approved_person, transfer_allowed
-                if route.reason == RouteReason.ROUTE_NOT_FOUND and runtime.directory is not None:
-                    person_line = approved_person(hass, runtime, destination, application.profile.destinations)
-                    if person_line is not None:
-                        destination = person_line.username
-                        route = resolve_ha_router(destination, entries, trunk_ready=False)
-                        if route.entry is None or route.entry.reference.endpoint_id != person_line.endpoint_id:
-                            return {"error": "destination_not_allowed"}
-                if not transfer_allowed(runtime, route, application.profile.destinations):
+            area = None
+            if internal and choice != "contact" and runtime.directory is not None and not runtime.directory.closed:
+                routes = permissions.allowed_routes
+                if approved is not None:
+                    routes = approved if routes is None else routes & approved
+                area = resolve_area(hass, runtime, destination, entries, approved=routes)
+            if choice == "area" and (not area or area.error):
+                return {"error": "destination_not_allowed"}
+            if (choice != "area" and approved is not None and route.reason == RouteReason.ROUTE_NOT_FOUND
+                    and runtime.directory is not None):
+                person_line = approved_person(hass, runtime, destination, approved)
+                if person_line is not None:
+                    destination = person_line.username
+                    route = resolve_ha_router(destination, entries, trunk_ready=False)
+                    if route.entry is None or route.entry.reference.endpoint_id != person_line.endpoint_id:
+                        return {"error": "destination_not_allowed"}
+            if area and area.members:
+                if not choice and route.entry is not None:
+                    if approved is not None and not transfer_allowed(runtime, route, approved):
+                        return {"error": "destination_not_allowed"}
+                    return {"error": "contact_or_area", "target": area.name}
+                if not choice and route.reason != RouteReason.ROUTE_NOT_FOUND:
                     return {"error": "destination_not_allowed"}
+                if len(area.members) == 1:
+                    destination = area.members[0]
+                    route = resolve_ha_router(destination, entries, trunk_ready=False)
+                else:
+                    area_decision = route = area.ring_decision(hass)
+                    destination = area.name
+            if approved is not None and not transfer_allowed(runtime, route, approved):
+                return {"error": "destination_not_allowed"}
             target = runtime.endpoints.get(str((route.entry.metadata if route.entry else {}).get("endpoint_id") or ""))
             allowed = target is not None or route.action is RouteAction.QUEUE
             if route.action is RouteAction.GROUP and route.entry is not None and route.entry.group is not None:
@@ -171,8 +205,20 @@ class CurrentCallTool(Tool):
         from ...pbx.plan.errors import PlanAdmissionError
         session.update_metadata(assist_transfer_destination=destination, assist_transfer_result="pending")
         try:
-            task = await route.forward(call_id=self.call_id, destination=destination, on_failure="resume",
-                                       precondition=CallPrecondition.capture(session))
+            if area_decision is not None:
+                from ...pbx.call.route_selection import DestinationSelection
+                from ...pbx.dial.forward_plan import ForwardRequest
+
+                receipt = await route.admit(ForwardRequest(
+                    call_id=self.call_id, selection=DestinationSelection(destination), on_failure="resume",
+                    expected_state="", expected_sequence=0, initial_selection=False, trunk_id="",
+                    precondition=CallPrecondition.capture(session), control_endpoint_id="",
+                    resolved_decision=area_decision, ring_timeout=None, queue_offer=None,
+                ))
+                task = receipt.task
+            else:
+                task = await route.forward(call_id=self.call_id, destination=destination, on_failure="resume",
+                                           precondition=CallPrecondition.capture(session))
         except PlanAdmissionError:
             if self._current(hass, request.context) is None:
                 return {"error": "call_context_expired"}

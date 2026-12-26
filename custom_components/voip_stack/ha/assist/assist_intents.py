@@ -293,6 +293,8 @@ async def _resolve_area_contact(hass: HomeAssistant, raw_name: str) -> ContactRe
     area_id = matching_areas[0].id
     devices: list[str] = []
     for device in await _voip_devices(hass):
+        if device.get("endpoint_id"):
+            continue  # The account directory already applied sharing and ownership.
         registry_device = device_registry.async_get(str(device.get("device_id") or ""))
         if registry_device is None or registry_device.area_id != area_id:
             continue
@@ -311,20 +313,51 @@ async def _resolve_area_contact(hass: HomeAssistant, raw_name: str) -> ContactRe
 
 
 async def _resolve_contact_or_area(hass: HomeAssistant, raw_name: str) -> ContactResolution:
-    """Resolve target first as a phonebook contact, then as a HA area."""
+    """Keep literal names authoritative and ask about a shared contact/area name."""
+    from ..runtime.entry import runtime_data
+    from .area import resolve_area, satellite_destination, spoken_choice
     from .spoken_target import spoken_alternative
 
+    choice, raw_name = spoken_choice(raw_name)
     contacts = await _phonebook_contacts(hass)
+    runtime = runtime_data(hass)
+    directory = runtime.directory if runtime else None
+    entries = directory.snapshot() if directory is not None and not directory.closed else ()
     for name in (raw_name, spoken_alternative(raw_name)):
         if not name:
             continue
         contact = _resolve_contact_name(name, contacts)
-        if contact.error != "not_found":
+        if choice != "contact" and entries:
+            area = resolve_area(hass, runtime, name, entries)
+            if area and area.error == "ambiguous_area":
+                return ContactResolution(source="area", error=area.error)
+            if area and area.members:
+                if not choice and contact.error != "not_found":
+                    return ContactResolution(canonical=area.name, error="contact_or_area")
+                destination = satellite_destination(area, directory, entries)
+                return ContactResolution(canonical=area.name, source="area", destination=destination,
+                                         error="" if destination else "ambiguous_area_device")
+        if choice != "area" and contact.error != "not_found":
             return contact
-        area = await _resolve_area_contact(hass, name)
-        if area.error != "not_found":
-            return area
-    return _resolve_contact_name(raw_name, contacts)
+        if choice != "contact":
+            legacy = await _resolve_area_contact(hass, name)
+            if legacy.error != "not_found":
+                return legacy
+    return ContactResolution(error="not_found" if raw_name else "missing")
+
+
+def _ask_contact_or_area(intent_obj: Intent, name: str) -> IntentResponse:
+    """Give callers complete utterances that also work with the wildcard sentences."""
+    response = intent_obj.create_response()
+    response.response_type = intent.IntentResponseType.QUERY_ANSWER
+    if intent_obj.language.startswith("it"):
+        speech = (f"Trovo {name} come contatto e come area. Chi vuoi chiamare? "
+                  f"Puoi dire chiama il contatto {name} oppure chiama l'area {name}.")
+    else:
+        speech = (f"{name} is both a contact and an area. Who should I call? "
+                  f"Say call the contact {name} or call the area {name}.")
+    response.async_set_speech(speech)
+    return response
 
 
 async def _start_call_to_ha_peer(
@@ -460,9 +493,15 @@ class VoipCallIntentHandler(_VoipIntentHandler):
             result = await _telephone_command(intent_obj, "transfer", destination=spoken_target)
             if result.get("status") == "connected":
                 return _response(intent_obj, f"Calling {spoken_target}.", target=spoken_target)
+            if result.get("error") == "contact_or_area":
+                return _ask_contact_or_area(intent_obj, result["target"])
+            if result.get("error") == "destination_not_allowed":
+                return _response(intent_obj, f"I cannot find a VoIP contact named {spoken_target}.", error="not_found")
             error = "unknown_origin" if result.get("error") == "unknown_origin" else "call_failed"
             return _response(intent_obj, "I could not connect that call.", error=error)
         resolved = await _resolve_contact_or_area(intent_obj.hass, spoken_target)
+        if resolved.error == "contact_or_area":
+            return _ask_contact_or_area(intent_obj, resolved.canonical)
         if resolved.error == "missing":
             _LOGGER.info("Assist VoIP call rejected: missing target source=%s", origin.get("name"))
             return _response(intent_obj, "Which VoIP contact should I call?", error="missing_target")
@@ -472,7 +511,7 @@ class VoipCallIntentHandler(_VoipIntentHandler):
                 origin.get("name"),
                 spoken_target,
             )
-            return _response(intent_obj, f"I cannot find an VoIP contact named {spoken_target}.", error="not_found")
+            return _response(intent_obj, f"I cannot find a VoIP contact named {spoken_target}.", error="not_found")
         if resolved.error == "ambiguous":
             _LOGGER.info(
                 "Assist VoIP call rejected: ambiguous contact source=%s spoken=%r matches=%s",
@@ -510,7 +549,7 @@ class VoipCallIntentHandler(_VoipIntentHandler):
             )
 
         try:
-            if _normalize_contact(resolved.canonical) == _normalize_contact(_ha_peer_name(intent_obj.hass)):
+            if resolved.source != "area" and _normalize_contact(resolved.canonical) == _normalize_contact(_ha_peer_name(intent_obj.hass)):
                 await _start_call_to_ha_peer(
                     intent_obj.hass,
                     origin,
