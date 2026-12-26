@@ -955,7 +955,7 @@ the phone ring indefinitely, so a timeout rule will never run. Check
    Creating the mailbox alone leaves the ringing behavior unchanged.
 3. From Office, call 101 and let it ring. Leave a message after the tone.
 
-Open Kitchen’s SIP account and expand **Voicemail greeting and access**.
+Open Kitchen's SIP account and expand **Voicemail greeting and access**.
 Choose **Tone only**, **Play a recording** or **Read my text**. For a spoken
 greeting, choose a [voicemail voice](VOICEMAIL.md#configure-the-mailbox-and-menu-voice)
 first, then enter a short message such as "Please leave your name and number

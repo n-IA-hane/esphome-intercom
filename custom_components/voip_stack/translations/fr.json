@@ -530,7 +530,7 @@
               "dnd": "Prevent this account from ringing for incoming calls.",
               "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
               "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
-              "voicemail_enabled": "Les appelants peuvent laisser un message lorsqu’une règle redirige l’appel vers la messagerie. Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
+              "voicemail_enabled": "Les appelants peuvent laisser un message lorsqu'une règle redirige l'appel vers la messagerie. Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
               "voicemail_email_enabled": "Enregistrez le compte et ajoutez une adresse dans Contacts.",
               "voicemail_email_sender": "Choisir un expéditeur",
               "voicemail_transcription_enabled": "Les valeurs par défaut s'appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
@@ -540,7 +540,7 @@
             "name": "Accueil et accès à la messagerie",
             "data": {
               "voicemail_greeting": "Avant le signal sonore",
-              "voicemail_greeting_text": "Texte d’accueil",
+              "voicemail_greeting_text": "Texte d'accueil",
               "voicemail_greeting_media": "Enregistrement audio",
               "voicemail_max_seconds": "Maximum message duration",
               "voicemail_pin": "Mailbox PIN",
@@ -668,7 +668,7 @@
       "phone_mail_sender": "Choisir un expéditeur",
       "phone_mail_requires_voicemail": "Activez la messagerie vocale avant d'envoyer les enregistrements.",
       "phone_mail_text": "Saisissez un message de 1 à 500 caractères.",
-      "phone_mail_voice": "Choisissez d’abord une voix disponible et une langue dans Reconfigurer > Voix de la messagerie.",
+      "phone_mail_voice": "Choisissez d'abord une voix disponible et une langue dans Reconfigurer > Voix de la messagerie.",
       "phone_mail_recording": "Choisissez un enregistrement audio dans Home Assistant.",
       "phone_mail_pin": "Utilisez 4 à 10 chiffres. Pour supprimer le code PIN, laissez ce champ vide et sélectionnez Supprimer le code PIN de la messagerie."
     },
@@ -796,7 +796,7 @@
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
-                "voicemail_enabled": "Les appelants peuvent laisser un message lorsqu’une règle redirige l’appel vers la messagerie. Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
+                "voicemail_enabled": "Les appelants peuvent laisser un message lorsqu'une règle redirige l'appel vers la messagerie. Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
                 "voicemail_email_enabled": "{voicemail_delivery} · [Modifier l'adresse dans Contacts]({voicemail_contacts_url})",
                 "voicemail_email_sender": "Choisir un expéditeur",
                 "voicemail_transcription_enabled": "Les valeurs par défaut s'appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
@@ -815,7 +815,7 @@
               "name": "Accueil et accès à la messagerie",
               "data": {
                 "voicemail_greeting": "Avant le signal sonore",
-                "voicemail_greeting_text": "Texte d’accueil",
+                "voicemail_greeting_text": "Texte d'accueil",
                 "voicemail_greeting_media": "Enregistrement audio",
                 "voicemail_max_seconds": "Maximum message duration",
                 "voicemail_pin": "Mailbox PIN",
@@ -922,7 +922,7 @@
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
-                "voicemail_enabled": "Les appelants peuvent laisser un message lorsqu’une règle redirige l’appel vers la messagerie. Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
+                "voicemail_enabled": "Les appelants peuvent laisser un message lorsqu'une règle redirige l'appel vers la messagerie. Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
                 "voicemail_email_enabled": "Enregistrez le compte et ajoutez une adresse dans Contacts.",
                 "voicemail_email_sender": "Choisir un expéditeur",
                 "voicemail_transcription_enabled": "Les valeurs par défaut s'appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
@@ -932,7 +932,7 @@
               "name": "Accueil et accès à la messagerie",
               "data": {
                 "voicemail_greeting": "Avant le signal sonore",
-                "voicemail_greeting_text": "Texte d’accueil",
+                "voicemail_greeting_text": "Texte d'accueil",
                 "voicemail_greeting_media": "Enregistrement audio",
                 "voicemail_max_seconds": "Maximum message duration",
                 "voicemail_pin": "Mailbox PIN",
@@ -979,7 +979,7 @@
         "phone_mail_sender": "Choisir un expéditeur",
         "phone_mail_requires_voicemail": "Activez la messagerie vocale avant d'envoyer les enregistrements.",
         "phone_mail_text": "Saisissez un message de 1 à 500 caractères.",
-        "phone_mail_voice": "Choisissez d’abord une voix disponible et une langue dans Reconfigurer > Voix de la messagerie.",
+        "phone_mail_voice": "Choisissez d'abord une voix disponible et une langue dans Reconfigurer > Voix de la messagerie.",
         "phone_mail_recording": "Choisissez un enregistrement audio dans Home Assistant.",
         "phone_mail_pin": "Utilisez 4 à 10 chiffres. Pour supprimer le code PIN, laissez ce champ vide et sélectionnez Supprimer le code PIN de la messagerie."
       },
@@ -1622,7 +1622,7 @@
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
-                "voicemail_enabled": "Les appelants peuvent laisser un message lorsqu’une règle redirige l’appel vers la messagerie. Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
+                "voicemail_enabled": "Les appelants peuvent laisser un message lorsqu'une règle redirige l'appel vers la messagerie. Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
                 "voicemail_email_enabled": "Enregistrez le compte et ajoutez une adresse dans Contacts.",
                 "voicemail_email_sender": "Choisir un expéditeur",
                 "voicemail_transcription_enabled": "Les valeurs par défaut s'appliquent sauf si cette boîte possède déjà son propre moteur et sa propre langue. La désactivation conserve les enregistrements et les textes."
@@ -1632,7 +1632,7 @@
               "name": "Accueil et accès à la messagerie",
               "data": {
                 "voicemail_greeting": "Avant le signal sonore",
-                "voicemail_greeting_text": "Texte d’accueil",
+                "voicemail_greeting_text": "Texte d'accueil",
                 "voicemail_greeting_media": "Enregistrement audio",
                 "voicemail_max_seconds": "Maximum message duration",
                 "voicemail_pin": "Mailbox PIN",
@@ -1713,7 +1713,7 @@
         "phone_mail_sender": "Choisir un expéditeur",
         "phone_mail_requires_voicemail": "Activez la messagerie vocale avant d'envoyer les enregistrements.",
         "phone_mail_text": "Saisissez un message de 1 à 500 caractères.",
-        "phone_mail_voice": "Choisissez d’abord une voix disponible et une langue dans Reconfigurer > Voix de la messagerie.",
+        "phone_mail_voice": "Choisissez d'abord une voix disponible et une langue dans Reconfigurer > Voix de la messagerie.",
         "phone_mail_recording": "Choisissez un enregistrement audio dans Home Assistant.",
         "phone_mail_pin": "Utilisez 4 à 10 chiffres. Pour supprimer le code PIN, laissez ce champ vide et sélectionnez Supprimer le code PIN de la messagerie."
       },
@@ -2840,7 +2840,7 @@
       "message": "Saisissez un message de 1 à 500 caractères."
     },
     "phone_mail_voice": {
-      "message": "Choisissez d’abord une voix disponible et une langue dans Reconfigurer > Voix de la messagerie."
+      "message": "Choisissez d'abord une voix disponible et une langue dans Reconfigurer > Voix de la messagerie."
     },
     "phone_mail_recording": {
       "message": "Choisissez un enregistrement audio dans Home Assistant."
@@ -5089,7 +5089,7 @@
           "description": "Code de langue pris en charge par le moteur sélectionné."
         },
         "greeting_text": {
-          "name": "Texte d’accueil",
+          "name": "Texte d'accueil",
           "description": "La voix de la messagerie lit ce texte avant le signal sonore. Par exemple, « Veuillez laisser votre message après le signal sonore. »"
         }
       }
