@@ -94,10 +94,22 @@ def test_v1_full_preserves_its_direct_swipe_from_assist_to_contacts_or_options(w
     "voip-only/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-voip.yaml",
     "experimental/waveshare-s3-touch-lcd-1.85c/waveshare-s3-touch-lcd-1.85c-box-full-afe.yaml",
 ])
-def test_round_static_status_and_contacts_icon_share_dim_gray(recipe):
+def test_round_static_icons_stay_dim_and_navigation_buttons_show_their_target(recipe):
     display = profile(recipe)["lvgl"]
     for name in ("top_clock_label", "top_battery_label"):
         assert by_id(display["top_layer"], name)["text_color"] == 0x606060
     contacts = by_id(display["pages"], "call_idle_page")
+    if recipe == "full-experience/single-bus/spotpear-ball-v2-full-afe.yaml":
+        dialer = by_id(display["pages"], "call_dialer_page")
+        for page, name, glyph, action in (
+            (contacts, "call_idle_keypad_btn", "\U000F061C", "call_to_dialer"),
+            (dialer, "call_dial_contacts_btn", "\U000F06CB", "dialer_to_contacts"),
+        ):
+            button = by_id(page, name)
+            assert button["on_short_click"] == [{"script.execute": action}]
+            widget, = button["widgets"]
+            assert widget["label"]["text"] == glyph
+            assert widget["label"]["text_color"] == 0x66D9FF
+        return
     icon, = [label for label in nodes(contacts) if label.get("text") == "\U000F06CB"]
     assert icon["text_color"] == 0x606060
