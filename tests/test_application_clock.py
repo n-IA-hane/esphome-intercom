@@ -151,7 +151,8 @@ async def test_replaced_keypad_wait_cancels_only_its_own_clock_timer():
 
 
 @pytest.mark.asyncio
-async def test_voicemail_capture_duration_and_archive_offset_share_call_clock(tmp_path):
+@pytest.mark.parametrize("can_send", [False, True])
+async def test_voicemail_capture_duration_and_archive_offset_share_call_clock(tmp_path, can_send):
     clock = VirtualClock()
     registry, session, driver, host = application_fixture(kind='voicemail', clock=clock,
         events=(CallActivityKind.VOICEMAIL_RECORDING,))
@@ -162,10 +163,16 @@ async def test_voicemail_capture_duration_and_archive_offset_share_call_clock(tm
         received.append((mailbox, entry))
 
     services = SimpleNamespace(archive=archive, received=deposited)
+    publish = host.publish_media
+    def publish_media(media):
+        media.can_send = can_send
+        publish(media)
+    host.publish_media = publish_media
     policy = host.policy = VoicemailDeposit(host.call, services, 'kitchen', DepositSettings(47, 19))
     task = session.create_task(policy.run(), name='voicemail-deposit')
     try:
         await until(lambda: policy.detach_capture is not None and any(t.when == 47 for t in clock.pending))
+        assert bool(host.media.transmitted) is can_send
         assert session.answer_committed and driver.answers == 1
         clock.advance(11)
         driver.port.dispatch(b'\x01\x00' * 320, AudioFormat(16000, PcmFormat.S16LE, 1, 20))

@@ -935,8 +935,11 @@ async def test_no_answer_routes_browser_into_mailbox_without_second_sip_call(bro
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("address", ["voicemail.kitchen", "voicemail+401", "*73401"])
-async def test_sip_phone_deposits_through_real_listener_without_browser(trunks, tmp_path, address):
+@pytest.mark.parametrize(("address", "direction"), [
+    ("voicemail.kitchen", "sendrecv"), ("voicemail+401", "sendrecv"),
+    ("*73401", "sendrecv"), ("*73401", "sendonly"),
+])
+async def test_sip_phone_deposits_through_real_listener_without_browser(trunks, tmp_path, address, direction):
     import socket
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
@@ -976,7 +979,7 @@ async def test_sip_phone_deposits_through_real_listener_without_browser(trunks, 
 
     unsubscribe = lab.hass.bus.async_listen(CALL_EVENT, state)
     try:
-        result = await client.invite(target=address, remote_host="127.0.0.1",
+        result = await client.invite(target=address, audio_direction=direction, remote_host="127.0.0.1",
                                      remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
         if result == "ringing":
             result = await client.wait_for_final(timeout=3)
@@ -988,6 +991,7 @@ async def test_sip_phone_deposits_through_real_listener_without_browser(trunks, 
         assert not any(phone.invites for phone in lab.phones)
         received = asyncio.Event()
         detach = app.media.decoder.add_pcm_observer(lambda *_args: received.set())
+        assert app.media.can_send is (direction == "sendrecv")
         dialog = client.dialog
         packet = rtp.build_packet(rtp.RtpPacket(dialog.send_format.payload_type, 0, 0, 918,
                                                struct.pack("!320h", *([2100] * 320))))

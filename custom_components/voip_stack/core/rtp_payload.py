@@ -177,7 +177,7 @@ class RtpPayloadDecoder:
 
 class RtpPayloadEncoder:
     def __init__(self, fmt: RtpPcmFormat, *, send_formats: Iterable[RtpPcmFormat] = (), match_received_codec: bool = False,
-                 input_format: AudioFormat | None = None) -> None:
+                 input_format: AudioFormat | None = None, enabled: bool = True) -> None:
         self.input_format = input_format or fmt.audio_format
         if self.input_format.frame_ms != fmt.audio_format.frame_ms:
             raise ValueError("Encoder input must preserve the RTP packet duration")
@@ -185,7 +185,11 @@ class RtpPayloadEncoder:
         self.match_received_codec = bool(match_received_codec)
         self._codec: OpusEncoder | G722Encoder | G726Encoder | G723Encoder | ComfortNoiseEncoder | None = None
         self._converter = None
-        self._set_format(fmt)
+        # A receive-only RTP port still needs clock and PCM geometry for routing.
+        self.enabled = enabled
+        self.fmt = fmt
+        if enabled:
+            self._set_format(fmt)
         if self.input_format != fmt.audio_format:
             from .audio_pcm import PcmFrameConverter
 
@@ -242,7 +246,7 @@ class RtpPayloadEncoder:
         select native input and convert each current consumer directly to the
         admitted encoder rate, without an intermediate former codec rate.
         """
-        if not self.match_received_codec:
+        if not self.enabled or not self.match_received_codec:
             return False
         if (spec := CODECS.get(received.encoding)) is not None and spec.auxiliary:
             return False
@@ -265,6 +269,8 @@ class RtpPayloadEncoder:
         return True
 
     def encode(self, pcm: bytes) -> bytes:
+        if not self.enabled:
+            raise RuntimeError("The RTP port cannot transmit audio")
         if self._converter is not None:
             frames = self._converter.convert(pcm)
             if len(frames) != 1:

@@ -525,3 +525,25 @@ async def test_external_leg_still_learns_symmetric_rtp_from_localhost():
         await owner.close()
         advertised.close()
         nat.close()
+
+
+async def test_receive_only_g726_without_native_encoder_and_resume():
+    fmt = sdp.RtpPcmFormat(96, "G726-32", 8000, 1, 20)
+    contract = LocalAudioContract("door", "127.0.0.1", 41000, fmt, fmt,
+        local_audio_direction="recvonly", match_received_codec=True)
+    with patch("custom_components.voip_stack.core.g726_codec._spandsp",
+               side_effect=RuntimeError("SpanDSP absent")) as native:
+        owner = AudioMediaLeg(contract, MediaStream(40000))
+        try:
+            frames = []
+            owner.prepare_consumer("voicemail", on_pcm=lambda pcm, _fmt: frames.append(pcm)).commit()
+            packet = rtp.build_packet(rtp.RtpPacket(96, 1, 160, 123, bytes(80)))
+            owner.receive_rtp(packet, ("127.0.0.1", 41000))
+            assert len(frames) == 1 and len(frames[0]) == 320
+            assert not owner.can_send
+            native.assert_not_called()
+            with pytest.raises(RuntimeError, match="SpanDSP absent"):
+                owner.prepare_media_update(replace(contract, local_audio_direction="sendrecv"))
+            assert not owner.can_send
+        finally:
+            await owner.close()

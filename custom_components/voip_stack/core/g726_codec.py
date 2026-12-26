@@ -20,11 +20,24 @@ from .rtp_codecs import CODECS
 
 
 @lru_cache(maxsize=1)
-def _spandsp() -> ctypes.CDLL:
+def _spandsp() -> ctypes.CDLL | None:
+    """Cache missing and incompatible libraries during executor bootstrap."""
+    try:
+        library = find_library("spandsp")
+        return _load_spandsp(library) if library else None
+    except (OSError, AttributeError):
+        return None
+
+
+def _require_spandsp() -> ctypes.CDLL:
+    lib = _spandsp()
+    if lib is None:
+        raise RuntimeError("SpanDSP is required for this G.726 direction")
+    return lib
+
+
+def _load_spandsp(library: str) -> ctypes.CDLL:
     """Use SpanDSP's public opaque-state API, with no structure/ABI offsets."""
-    library = find_library("spandsp")
-    if not library:
-        raise RuntimeError("SpanDSP is required for real-time G.726 RTP encoding")
     lib = ctypes.CDLL(library)
     lib.g726_init.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int)
     lib.g726_init.restype = ctypes.c_void_p
@@ -52,7 +65,7 @@ class G726Encoder:
         if not samples.is_integer() or samples < 1 or int(samples) % self.spec.sample_quantum:
             raise ValueError("G.726 packet must end at a complete codeword/octet quantum")
         self._samples = int(samples)
-        self._lib = _spandsp()
+        self._lib = _require_spandsp()
         # g726.h: linear signed PCM=0; RIGHT=2 is RFC 3551 LSB-first packing.
         context = self._lib.g726_init(None, self.spec.bit_rate, 0, 2)
         if not context:
@@ -96,7 +109,7 @@ class G726Decoder:
         self.audio_format = AudioFormat(self.spec.decoded_rate, PcmFormat.S16LE, self.spec.decoded_channels, frame_ms)
         self._native = encoding == "G726-40"
         if self._native:
-            self._lib = _spandsp()
+            self._lib = _require_spandsp()
             self._context = self._lib.g726_init(None, self.spec.bit_rate, 0, 2)
             if not self._context:
                 raise RuntimeError("SpanDSP could not initialize the G.726 decoder")

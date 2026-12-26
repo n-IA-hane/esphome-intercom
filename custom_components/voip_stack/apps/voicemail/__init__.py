@@ -94,6 +94,9 @@ class VoicemailDeposit:
                 if not self.call.can_receive:
                     raise ValueError("The caller cannot send voicemail audio")
                 await self.call.wait_ready()
+                if not self.call.can_send:
+                    # A sendonly caller can leave a message without hearing the cue.
+                    return
                 if self.settings.greeting_media and not self.skip_greeting:
                     try:
                         async with aclosing(self.services.audio(self.settings.greeting_media)) as chunks:

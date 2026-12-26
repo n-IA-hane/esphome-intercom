@@ -219,6 +219,16 @@ class PreparedAudioRevision(Protocol):
         ...
 
 
+def _allows_send(contract: LocalAudioContract) -> bool:
+    return (contract.local_audio_direction in {"sendrecv", "sendonly"}
+        and not contract.remote_audio_connection_held)
+
+
+def _new_encoder(contract: LocalAudioContract) -> RtpPayloadEncoder:
+    return RtpPayloadEncoder(contract.send_format, send_formats=contract.send_formats,
+        match_received_codec=contract.match_received_codec, enabled=_allows_send(contract))
+
+
 class PreparedAudioUpdate:
     """All fallible codec work precedes publication of an accepted revision."""
 
@@ -245,12 +255,11 @@ class PreparedAudioUpdate:
             receive_state=leg.receiver.receive_state)
         encoder: RtpPayloadEncoder | None = None
         try:
-            send_same = (contract.send_format == leg.contract.send_format
+            send_same = (_allows_send(contract) == _allows_send(leg.contract)
+                and contract.send_format == leg.contract.send_format
                 and contract.send_formats == leg.contract.send_formats
                 and contract.match_received_codec == leg.contract.match_received_codec)
-            encoder = leg.encoder if send_same else RtpPayloadEncoder(contract.send_format,
-                send_formats=contract.send_formats,
-                match_received_codec=contract.match_received_codec)
+            encoder = leg.encoder if send_same else _new_encoder(contract)
             self.encoder = encoder
             self.dtmf = (leg.dtmf_decoder if receive_same
                 and contract.receive_events() == leg.contract.receive_events()
@@ -455,9 +464,7 @@ class AudioMediaLeg:
             contract.recv_formats)
         encoder: RtpPayloadEncoder | None = None
         try:
-            encoder = RtpPayloadEncoder(contract.send_format,
-                send_formats=contract.send_formats,
-                match_received_codec=contract.match_received_codec)
+            encoder = _new_encoder(contract)
             self.encoder = encoder
             self.dtmf_decoder = self._new_dtmf(contract, self.receiver)
         except BaseException:
@@ -522,9 +529,7 @@ class AudioMediaLeg:
 
     @property
     def can_send(self) -> bool:
-        return (not self.closed and not self.stream.quiesced
-            and self.contract.local_audio_direction in {"sendrecv", "sendonly"}
-            and not self.contract.remote_audio_connection_held)
+        return not self.closed and not self.stream.quiesced and _allows_send(self.contract)
 
     @property
     def rx_packets(self):

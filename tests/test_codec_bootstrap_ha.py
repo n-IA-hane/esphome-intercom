@@ -66,6 +66,7 @@ async def test_cold_setup_and_codec_forms_do_not_find_native_libraries_in_event_
             assert await voip_stack.async_setup(hass, {})
         assert searched and loop_thread not in searched
         search_count = len(searched)
+        assert search_count == 1
         cache_misses = codec_capabilities.codec_available.cache_info().misses
         # Warm both independent directions even when a missing encoder would
         # short-circuit the old common-codec list. Later SDP work must be cache-only.
