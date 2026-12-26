@@ -1529,3 +1529,30 @@ def test_dashboard_catalog_lifecycle_without_polling():
     result = subprocess.run(["node", str(Path(__file__).with_name("frontend_catalog_runtime.mjs"))],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.browser_real
+def test_parking_slot_is_retrievable_from_dashboard_details_only_while_occupied(dashboard_page):
+    page = dashboard_page
+    page.evaluate("""() => {
+      host.pushOwner({...ownerState,sequence:2,revision:2,state:"idle",call_id:""});
+      const studio = fixture.phones.find(row=>row.endpoint_id==="studio");
+      const office = fixture.phones.find(row=>row.endpoint_id==="office");
+      const call = {id:"parked-peer",generation:6,state:"confirmed",peer_name:"Parking 701"};
+      host.push({kind:"delta",revision:1,phones:[{...studio,state:"idle",calls:[]},{...office,calls:[call]}],
+        activity:{parked:["701"],parked_calls:[{slot:"701",endpoint_id:"office",id:call.id,generation:6}]}});
+    }""")
+    assert page.get_by_role("button", name="Resume 701 · Office").is_visible()
+    page.locator(".tile[data-key='endpoint:office'] .tile-main").click()
+    dialog = page.get_by_role("dialog")
+    assert "Parked in slot 701" in dialog.inner_text()
+    assert "Parking 701" not in dialog.inner_text()
+    dialog.get_by_role("button", name="Resume 701 · Office").click()
+    assert page.evaluate("engine.actions") == [["call", "studio-device", "701"]]
+    page.evaluate("""() => {
+      const old = card._els.parking.querySelector("button");
+      host.push({kind:"delta",revision:2,phones:[],activity:null});
+      old.click();
+    }""")
+    assert page.evaluate("engine.actions") == [["call", "studio-device", "701"]]
+    assert page.get_by_role("button", name="Resume 701 · Office").count() == 0

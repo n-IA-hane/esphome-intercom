@@ -9,7 +9,7 @@ const { voipStackEngine } = await import(`./voip-stack-engine.js?v=${encodeURICo
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VERSION)}`);
 const { openPhonebook, stillListed, favoriteOptions } = await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(VERSION)}`);
 const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIComponent(VERSION)}`);
-const { phoneCallPresentation, publicDialTarget } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
+const { phoneCallPresentation, publicDialTarget, parkedCalls, stillParked } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
 const { renderMailboxIndicator } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VERSION)}`);
 const {
   normaliseDashboardConfig, dashboardRoster, ownerDeviceInfo, AccountDirectory,
@@ -363,6 +363,7 @@ class VoipStackDashboardCard extends HTMLElement {
       `${this._t("Extensions")}, ${this._t("Favorites")}`);
     this._ensurePhoneView();
     this._renderPhoneSurface();
+    this._renderParking(owner);
     this._renderHeader(owner ? { ...owner, icon: sections.owner?.icon, metadata: sections.owner?.metadata } : null);
     this._tileData.clear();
     // Header details need the owner metadata, independently of visible tiles.
@@ -516,6 +517,42 @@ class VoipStackDashboardCard extends HTMLElement {
       !(this._pending.action === "call" && this._pending.callId === call.id);
   }
 
+  _renderParking(owner) {
+    this._parked = parkedCalls(this._store);
+    const list = this._els.parking;
+    const available = this._store.ready && owner?.browser_client && owner.state === "idle" &&
+      this._ownerSnapshot?.can_control === true;
+    list.hidden = !available || !this._parked.length;
+    const signature = JSON.stringify([this._epoch, owner?.endpoint_id, owner?.device_id,
+      this._parked, !!this._pending, this._hass?.language, list.hidden]);
+    if (signature === this._parkingKey) return;
+    this._parkingKey = signature;
+    list.replaceChildren(...(list.hidden ? [] : this._parked.map(item => this._resumeButton(item, owner))));
+  }
+
+  _resumeButton(item, owner) {
+    const target = {kind:"contact", name:item.slot, number:item.slot, manual:true};
+    const button = dashboardElement("button", "action", [this._t("Resume") + " " + item.slot, item.name]
+      .filter(Boolean).join(" · "));
+    button.type = "button";
+    button.disabled = !!this._pending || !dashboardCanCall(owner, target, this._store.ready);
+    this._bindCommand(button, "resume", owner, item, target);
+    const epoch = this._epoch;
+    const canDial = () => this.isConnected && this._epoch === epoch &&
+      this._owner()?.endpoint_id === owner.endpoint_id && this._ownerSnapshot?.can_control === true &&
+      stillParked(this._store, item);
+    button.onclick = () => {
+      if (!button.isConnected || !canDial()) return;
+      if (this._els.dialog.open) this._els.dialog.close();
+      void this._runAction("call", target, null, null, canDial);
+    };
+    return button;
+  }
+
+  _parkedCall(call) {
+    return call && this._parked?.find(item => item.id && item.id === call.id && item.generation === call.generation);
+  }
+
   _renderTile(tile, phone, owner) {
     const state = phonePresentation(phone, { contactTile: true });
     tile.root.className = `tile ${state.visual}${phone.owner ? " owner" : ""}${phone.kind === "contact" ? " contact" : ""}${phone.dnd ? " dnd" : ""}${this._store.ready ? "" : " stale"}`;
@@ -541,6 +578,8 @@ class VoipStackDashboardCard extends HTMLElement {
     tile.ringingBell.hidden = state.visual !== "ringing" || !!phone.owner;
     tile.status.hidden = phone.kind === "contact";
     tile.statusCopy.textContent = `${this._t(state.label)}${state.peer && state.visual !== "idle" && state.visual !== "offline" ? `${state.label === "In call with" ? " " : ": "}${state.peer}` : ""}`;
+    const parked = this._parkedCall(state.primary);
+    if (parked) tile.statusCopy.textContent = this._t("Parked in slot") + " " + parked.slot;
     const device = this._deviceLabel(state.primary);
     if (state.label === "In call with" && device) tile.statusCopy.append(` ${device}`);
     tile.dot.hidden = ["ringing", "calling", "busy"].includes(state.visual);
@@ -630,7 +669,7 @@ class VoipStackDashboardCard extends HTMLElement {
       peer_name: call.peer_name, direction: call.direction };
   }
 
-  async _runAction(action, target, call = null, cancelled = null) {
+  async _runAction(action, target, call = null, cancelled = null, canDial = null) {
     const interrupted = this._pending;
     if (interrupted && !(action === "hangup" && interrupted.action === "call" && interrupted.callId === call?.id)) return;
     const owner = this._owner();
@@ -646,6 +685,7 @@ class VoipStackDashboardCard extends HTMLElement {
     try {
       this._phoneView?.focusPhoneView?.();
       if (action === "call") await voipStackEngine.dashboardStartCall(owner, target, {
+        canDial,
         shouldAbort: () => operation.cancelled === true || cancelled?.() === true ||
           (directory !== null && AccountDirectory.forTarget(this._directoryScope, target) !== directory),
       });
@@ -681,7 +721,7 @@ class VoipStackDashboardCard extends HTMLElement {
     const signature = JSON.stringify([this._epoch, this._detailKey, phone,
       owner?.endpoint_id, owner?.device_id, owner?.state, this._store.ready, !!this._pending, this._hass?.language,
       this._ownerSnapshot?.call_id, this._ownerSnapshot?.generation, this._ownerSnapshot?.dial_id,
-      this._ownerSnapshot?.video_offered]);
+      this._ownerSnapshot?.video_offered, this._parkingKey]);
     if (e.detailsRevision === signature) return;
     e.detailsRevision = signature;
     const focused = this._commandKeys.get(this.shadowRoot.activeElement);
@@ -695,7 +735,11 @@ class VoipStackDashboardCard extends HTMLElement {
       return;
     }
     for (const call of calls) {
-      const row = dashboardElement("div", "details-row"); row.append(dashboardElement("div", "details-peer", [dashboardPeerName(call), this._deviceLabel(call)].filter(Boolean).join(" ")));
+      const parked = this._parkedCall(call);
+      const peer = parked ? this._t("Parked in slot") + " " + parked.slot :
+        [dashboardPeerName(call), this._deviceLabel(call)].filter(Boolean).join(" ");
+      const row = dashboardElement("div", "details-row");
+      row.append(dashboardElement("div", "details-peer", peer));
       row.append(dashboardElement("div", "details-state", this._t(call.held ? "On hold" : call.state === "confirmed" ? "Connected" : call.direction === "incoming" && call.state === "early" ? "Incoming call" : "Calling")));
       const actions = dashboardElement("div", "details-actions");
       const addAction = (label, icon, action) => {
@@ -714,6 +758,8 @@ class VoipStackDashboardCard extends HTMLElement {
           addAction(offeredVideo ? "Answer audio only" : "Answer", "mdi:phone", "answer");
           addAction("Decline", "mdi:phone-hangup", "decline");
         } else addAction("Hang up", "mdi:phone-hangup", "hangup");
+      } else if (parked && !e.parking.hidden) {
+        actions.append(this._resumeButton(parked, owner));
       } else if (call.pickup_available && owner?.state === "idle" && this._store.ready) {
         addAction("Pick up", "mdi:phone", "pickup");
       }

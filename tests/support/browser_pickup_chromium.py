@@ -80,7 +80,10 @@ with sync_playwright() as runner:
         })),
         audio_contexts: contexts.map((value, index) => ({
           id: index, state: value.state, sample_rate: value.sampleRate,
+          ringtone: value === window.engine?._ringtoneContext,
         })),
+        ringtone_active: !!window.engine?._ringtoneRun || !!window.engine?._ringtoneTimer ||
+          !!window.engine?._ringtonePlaybacks.size || !!window.engine?._ringtoneRequests.size,
         media_sockets: sockets.filter(value => ['/api/voip_stack/ws', '/api/voip_stack/video_ws']
           .includes(new URL(value.url).pathname)).map((value, index) => ({
             id: index, path: new URL(value.url).pathname, state: value.readyState,
@@ -284,6 +287,9 @@ with sync_playwright() as runner:
                     page.mouse.click(
                         box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
                     )
+                    result = True
+                elif action == "retrieve":
+                    page.get_by_role("button", name=re.compile(r"^Resume 701\b")).click()
                     result = True
                 elif action == "dial":
                     if surface == "dashboard":

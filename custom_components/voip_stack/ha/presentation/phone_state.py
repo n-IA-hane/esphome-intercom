@@ -199,6 +199,18 @@ class PhoneStateObserver:
         self.dialogs = {}
         self.activity = {"phones": [], "parked": []}
 
+    def monitor_activity(self, phones):
+        """Link occupied slots only to occurrences already visible to this reader."""
+        if not self.activity["parked"]:
+            return self.activity
+        slots = {(dialog.session_id, dialog.generation): slot
+                 for slot in self.activity["parked"]
+                 for dialog in self.dialogs.get("parking:" + slot, ())}
+        linked = [{"slot": slot, "endpoint_id": identity, "id": call["id"], "generation": call["generation"]}
+                  for identity, phone in phones.items() for call in phone["calls"]
+                  if (slot := slots.get((call["id"], call["generation"])))]
+        return {**self.activity, "parked_calls": linked} if linked else self.activity
+
     def _start(self):
         from ..configuration.const import EVENT_QUEUE_CHANGED
         from ..configuration.const import EVENT_VOICEMAIL_CHANGED

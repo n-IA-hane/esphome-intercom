@@ -34,6 +34,21 @@ export function phonePreferences(storage, deviceId, endpointId) {
   };
 }
 
+/** Slot occupancy comes from the monitor, never from a caller's display name. */
+export function parkedCalls(store) {
+  const links = store.activity?.parked_calls || [];
+  return (store.activity?.parked || []).map(slot => {
+    const link = links.find(item => item.slot === slot);
+    const phone = link && store.phones.get(link.endpoint_id);
+    return {slot, name:phone?.name || "", id:link?.id, generation:link?.generation};
+  });
+}
+
+export function stillParked(store, selected) {
+  return store.ready && parkedCalls(store).some(item => item.slot === selected.slot &&
+    item.id === selected.id && item.generation === selected.generation);
+}
+
 export function formatListFromMetadata(value) {
   if (Array.isArray(value)) return value.filter(Boolean).map((item) => String(item));
   if (typeof value === "string") {

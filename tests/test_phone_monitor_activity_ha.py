@@ -241,3 +241,27 @@ async def test_legacy_external_activity_envelope_keeps_its_permission_contract(
     assert len(external.events) == count
     current.subscriptions.pop(20)()
     external.subscriptions.pop(30)()
+
+
+async def test_parking_links_only_calls_already_readable_by_the_monitor(hass, monitor, global_read_entity):
+    from custom_components.voip_stack.pbx.call.phases import LegKind
+
+    readers = [subscribe(hass, *entities, msg_id=idx) for idx, entities in enumerate((
+        [global_read_entity, "sensor.kitchen_monitor"], [global_read_entity], ["sensor.kitchen_monitor"],
+    ), 20)]
+    lot = monitor.runtime.services.get("parking") or ParkingLot(("701",))
+    monitor.runtime.services.adopt("parking", lot, closer=lot.close)
+    call = monitor.calls.upsert("parked-peer", state="in_call", source_endpoint_id="kitchen")
+    monitor.calls.add_leg(call.call_id, "kitchen", kind=LegKind.SIP, role="caller", state="in_call", endpoint_id="kitchen")
+    monitor.calls.claim_endpoint(call.call_id, "kitchen", role="source")
+    parked = lot.reserve(call)
+    await hass.async_block_till_done()
+    try:
+        assert inputs.payload(readers[0])["activity"]["parked_calls"] == [
+            {"slot": "701", "endpoint_id": "kitchen", "id": call.call_id, "generation": call.generation}]
+        assert "parked_calls" not in inputs.payload(readers[1])["activity"]
+        assert "activity" not in inputs.payload(readers[2])
+    finally:
+        lot.release(parked)
+        for idx, connection in enumerate(readers, 20):
+            connection.subscriptions.pop(idx)()

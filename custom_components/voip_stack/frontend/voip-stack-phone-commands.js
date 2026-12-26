@@ -134,7 +134,7 @@ export class PhoneCommands {
         sendVideo: typeof context.sendVideo === "boolean" ? context.sendVideo : this.media.cameraPreference?.() === true});
       return this.startPrepared(target, this.accounts.info(owner), {
         device_id: owner.device_id, endpoint_id: owner.endpoint_id, callee: destination,
-        ...videoIntent, requestId, shouldAbort: operation.shouldAbort,
+        ...videoIntent, requestId, shouldAbort: operation.shouldAbort, canDial: context.canDial,
       });
     }));
   }
@@ -335,6 +335,9 @@ export class PhoneCommands {
     if (!destination) throw new Error("This contact has no destination.");
     const targetInfo = typeof target === "object" && target !== null ? target : {};
     await this.media.waitCleanup();
+    // A successful pickup frees the slot before its reply. Check occupancy
+    // only before sending the command, never as a post-answer cancellation.
+    if (context.canDial && !context.canDial()) return {superseded:true};
     this.media.resetStats();
     let endpointId = String(context.endpoint_id || browserInfo?.endpoint_id || "").trim();
     let deviceId = String(context.device_id || browserInfo?.device_id || "").trim();

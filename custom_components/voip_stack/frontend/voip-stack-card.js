@@ -35,6 +35,8 @@ const [
   {
     LEGACY_ACCOUNT_DEVICE_MODEL,
     phonePreferences,
+    parkedCalls,
+    stillParked,
     audioModeLabel,
     isPagingAutoAnswer,
     isEstablishedCallState,
@@ -2469,7 +2471,8 @@ class VoipStackCard extends HTMLElement {
   _renderPhoneActivity(hidden) {
     const ownId = this._getAccountEndpointId() || this._activeDeviceInfo?.endpoint_id;
     const deviceId = this._getConfigDeviceId();
-    const activity = voipStackEngine.phoneStateSnapshot().activity || {};
+    const monitor = voipStackEngine.phoneStateSnapshot();
+    const activity = monitor.activity || {};
     const active = ["calling", "connecting", "remote_ringing", "ringing", "incoming", "answering", "in_call", "held", "terminating"]
       .includes(this._getEspState().toLowerCase());
     const peer = active ? this._activeAccountPeerDevice() : null;
@@ -2483,7 +2486,11 @@ class VoipStackCard extends HTMLElement {
     const callIds = new Set(active
       ? [this._sessionCallId(), ...(ownActivity?.call_ids || [])].filter(Boolean)
       : []);
-    const parked = (activity.parked || []).map(slot => `${this._t("Parked in slot")}: ${slot}`);
+    const slots = parkedCalls(monitor);
+    const canRetrieve = this._isSipAccountMode() && !this._incomingPopupMode && !this._dashboardEmbedded &&
+      this._getEspState() === "idle" && this._accountSnapshot?.can_control === true &&
+      !this._starting && !this._stopping && !this._otherPhoneHasLocalMedia() && monitor.ready;
+    const parked = slots.map(({slot}) => `${this._t("Parked in slot")}: ${slot}`);
     const phones = (activity.phones || [])
       .filter(phone => !(phone.call_ids || []).some(callId => callIds.has(callId)) &&
         phone.endpoint_id !== ownId && (!deviceId || phone.device_id !== deviceId) &&
@@ -2493,11 +2500,27 @@ class VoipStackCard extends HTMLElement {
     for (const [list, rows] of [[this._els.parkingNotice, parked], [this._els.phoneActivity, phones]]) {
       if (!list) continue;
       list.hidden = hidden || rows.length === 0;
-      const key = JSON.stringify(rows);
+      const retrieve = list === this._els.parkingNotice && canRetrieve;
+      const key = JSON.stringify(retrieve ? [slots, deviceId, ownId, this._t("Resume")] : rows);
       if (list.dataset.rows === key) continue;
       list.dataset.rows = key;
-      list.replaceChildren(...rows.map(text => {
+      list.replaceChildren(...rows.map((text, index) => {
         const item = document.createElement("li");
+        if (retrieve) {
+          const selected = slots[index];
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = [this._t("Resume") + " " + selected.slot, selected.name].filter(Boolean).join(" · ");
+          button.onclick = () => {
+            const canDial = () => this.isConnected && this._getConfigDeviceId() === deviceId &&
+              this._getAccountEndpointId() === ownId && stillParked(voipStackEngine.phoneStateSnapshot(), selected);
+            if (button.isConnected && canDial() && this._getEspState() === "idle") {
+              void this._startCall(selected.slot, {canDial});
+            }
+          };
+          item.appendChild(button);
+          return item;
+        }
         const label = document.createElement("span");
         label.textContent = text;
         item.appendChild(label);

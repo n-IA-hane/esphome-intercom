@@ -160,9 +160,13 @@ class SipParticipantWitness:
 def browser_resources_quiescent(stats: dict) -> bool:
     """Observe historical browser objects while its control connection is live."""
     resources = stats["browser_resources"]
-    return bool(resources["tracks"] and resources["audio_contexts"] and resources["media_sockets"]
+    # The gesture-unlocked page ringtone outlives calls. Verify its playback
+    # separately and require every historical call context to have closed.
+    contexts = [item for item in resources["audio_contexts"] if not item["ringtone"]]
+    return bool(resources["tracks"] and contexts and resources["media_sockets"]
+                and not resources["ringtone_active"]
                 and all(track["state"] == "ended" for track in resources["tracks"])
-                and all(context["state"] == "closed" for context in resources["audio_contexts"])
+                and all(context["state"] == "closed" for context in contexts)
                 and all(sock["state"] == 3 for sock in resources["media_sockets"])
                 and stats["progress"]["localMediaResources"] == 0
                 and not stats["progress"]["attachPending"]
@@ -652,9 +656,10 @@ async def test_real_browser_call_to_parked_sip_peer_activates_audio_before_servi
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("logical_browser", [{"ringing_timeout": 12}], indirect=True)
 @pytest.mark.parametrize("surface", ["card", "dashboard"])
+@pytest.mark.parametrize("method", ["dial", "retrieve"])
 @pytest.mark.timeout(60)
 async def test_registered_p4_source_retrieved_by_chromium_surface(
-    canonical_browser, hass_ws_client, hass_admin_user, tmp_path, monkeypatch, surface,
+    canonical_browser, hass_ws_client, hass_admin_user, tmp_path, monkeypatch, surface, method,
 ):
     """Retain the registered P4 UAS and prove both RTP tones across pickup, then close."""
     from homeassistant.config_entries import ConfigSubentry
@@ -711,7 +716,7 @@ async def test_registered_p4_source_retrieved_by_chromium_surface(
         assert len(contacts) == 1
         lab.roster[:] = compose_directory_entries(lab.hass, [], registrar.registered_roster_entries())
         lab.runtime.directory.replace(lab.roster)
-        if surface == "dashboard":
+        if surface == "dashboard" and method == "dial":
             from homeassistant.helpers import entity_registry as er
             from custom_components.voip_stack.pbx.plan.roster import RosterEntry, dump_roster_json
             sensor = er.async_get(lab.hass).async_get_entity_id("sensor", "voip_stack", "voip_stack_phonebook")
@@ -751,7 +756,7 @@ async def test_registered_p4_source_retrieved_by_chromium_surface(
         stream.assert_current()
         old_requests = {event["request_id"] for event in parked["wire_events"] if event["event"] == "audio_ws_created"}
         peer.received.clear()
-        await card.command("dial", destination="701")
+        await card.command(method, destination="701")
         recovered = await verify_audio("retrieved", call, old_requests)
         assert (evidence["phases"]["established"]["p4_received_rtp"]["ssrc"]
                 == evidence["phases"]["retrieved"]["p4_received_rtp"]["ssrc"])

@@ -162,7 +162,7 @@ class PhoneStateSubscription:
             except Unauthorized:
                 pass
             else:
-                activity = self.observer.activity
+                activity = self.observer.monitor_activity(current)
         activity_changed = activity != self.sent_activity
         if not snapshot and not (changed or removed or activity_changed):
             return

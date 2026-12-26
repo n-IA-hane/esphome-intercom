@@ -683,6 +683,10 @@ export function buildMainCardSkeleton(cardVersion) {
       }
       .phone-activity[hidden] { display: none; }
       .parking-activity { left: var(--voip-fluid-space, 16px); }
+      .parking-activity li:has(button)::before { content:none; }
+      .parking-activity button { font:inherit; font-weight:600; color:var(--primary-color,#1976d2);
+        border:1px solid currentColor; border-radius:10px; padding:6px; min-height:44px;
+        max-width:100%; overflow-wrap:anywhere; cursor:pointer; background:transparent; }
       .dialog-activity { right: var(--voip-fluid-space, 16px); }
       .phone-activity li {
         margin-bottom: var(--voip-fluid-space, 16px);

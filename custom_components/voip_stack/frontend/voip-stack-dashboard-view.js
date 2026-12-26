@@ -66,6 +66,8 @@ const STYLES = `
   ha-card.options-mode .phone-view voip-stack-card { height:auto; }
   ha-card.controls-mode .phone-view { flex:0 0 auto; }
   ha-card.controls-mode .phone-view voip-stack-card { height:auto; }
+  .parking { display:flex; flex:none; gap:8px; overflow:auto; padding:8px 16px; }
+  .parking .action { flex:none; min-height:44px; }
   .header-tools { margin-left:auto; flex:none; display:flex; align-items:center; gap:8px; }
   .header-tools .action { width:44px; height:44px; padding:0; gap:0; }
   .header-tools .action > span:empty { display:none; }
@@ -243,6 +245,8 @@ export function buildDashboardSkeleton(shadow, t, callbacks) {
   voicemail.appendChild(voicemailCount);
   tools.append(voicemail, keypad, options); header.append(identity, ownerCall, tools);
   const notice = dashboardElement("p", "notice"); notice.setAttribute("role", "status"); notice.setAttribute("aria-live", "polite");
+  const parking = dashboardElement("div", "parking");
+  parking.hidden = true;
   const scroller = dashboardElement("div", "scroller"); scroller.tabIndex = 0;
   const sections = {};
   const messages = [];
@@ -293,8 +297,8 @@ export function buildDashboardSkeleton(shadow, t, callbacks) {
     close.setAttribute("aria-label", t("Close"));
   };
   localize();
-  card.append(header, notice, scroller, phoneHost, dialog); shadow.append(style, card);
-  return { card, localize, title, ownerName, ownerIcon, ownerCall, callIcon, callLabel, callPeer, callDevice, callNumber, answer, answerVideo, decline, hangup, moreCalls, options, keypad, voicemail, voicemailCount, phoneHost, notice, scroller, sections, phonebook, dialog, detailsTitle, detailsSummary, detailsRows };
+  card.append(header, notice, parking, scroller, phoneHost, dialog); shadow.append(style, card);
+  return { card, localize, title, ownerName, ownerIcon, ownerCall, callIcon, callLabel, callPeer, callDevice, callNumber, answer, answerVideo, decline, hangup, moreCalls, options, keypad, voicemail, voicemailCount, phoneHost, notice, parking, scroller, sections, phonebook, dialog, detailsTitle, detailsSummary, detailsRows };
 }
 
 export function buildDashboardTile(key, callbacks) {

@@ -20,6 +20,8 @@ class PhoneChanges(Protocol):
     previous: dict[str, dict[str, Any]]
     activity: dict[str, Any]
 
+    def monitor_activity(self, phones: dict[str, dict[str, Any]]) -> dict[str, Any]: ...
+
     def subscribe(self, listener: Callable[..., None], *, kind: str) -> Callable[[], None]: ...
 
 

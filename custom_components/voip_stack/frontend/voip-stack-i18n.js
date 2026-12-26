@@ -4,6 +4,7 @@
 // https://github.com/sponsors/n-IA-hane
 
 const CS = {
+  "Resume": "Pokračovat",
   "Choose a unique destination from the current list.": "Vyberte jednoznačný cíl z aktuálního seznamu.",
   "A phone cannot forward to itself. Select its voicemail to take a message.": "Telefon nemůže přesměrovat hovory sám na sebe. Pro záznam zprávy vyberte jeho hlasovou schránku.",
   "Voicemail for {name}": "Hlasová schránka {name}",
@@ -743,6 +744,7 @@ const CS = {
 };
 
 const PT_BR = {
+  "Resume": "Retomar",
   "Choose a unique destination from the current list.": "Escolha um destino único na lista atual.",
   "A phone cannot forward to itself. Select its voicemail to take a message.": "Um telefone não pode encaminhar chamadas para si mesmo. Selecione o correio de voz para gravar uma mensagem.",
   "Voicemail for {name}": "Correio de voz de {name}",
@@ -1567,6 +1569,7 @@ const PT_BR = {
 };
 
 const DE = {
+  "Resume": "Fortsetzen",
   "Choose a unique destination from the current list.": "Wähle ein eindeutiges Ziel aus der aktuellen Liste.",
   "A phone cannot forward to itself. Select its voicemail to take a message.": "Ein Telefon kann nicht an sich selbst weiterleiten. Wähle seinen Anrufbeantworter für eine Nachricht.",
   "Voicemail for {name}": "Anrufbeantworter von {name}",
@@ -2306,6 +2309,7 @@ const DE = {
 };
 
 const FR = {
+  "Resume": "Reprendre",
   "Choose a unique destination from the current list.": "Choisissez une destination unique dans la liste actuelle.",
   "A phone cannot forward to itself. Select its voicemail to take a message.": "Un téléphone ne peut pas renvoyer les appels vers lui-même. Choisissez sa messagerie pour enregistrer un message.",
   "Voicemail for {name}": "Messagerie de {name}",
@@ -3045,6 +3049,7 @@ const FR = {
 };
 
 const IT = {
+  "Resume": "Riprendi",
   "Choose a unique destination from the current list.": "Scegli una destinazione univoca dall'elenco aggiornato.",
   "A phone cannot forward to itself. Select its voicemail to take a message.": "Un telefono non può inoltrare le chiamate a sé stesso. Scegli la sua segreteria per registrare un messaggio.",
   "Voicemail for {name}": "Segreteria di {name}",
@@ -3786,6 +3791,7 @@ const IT = {
 };
 
 const AR = {
+  "Resume": "استئناف",
   "Choose a unique destination from the current list.": "اختر وجهة فريدة من القائمة الحالية.",
   "A phone cannot forward to itself. Select its voicemail to take a message.": "لا يمكن للهاتف تحويل المكالمات إلى نفسه. اختر بريده الصوتي لتسجيل رسالة.",
   "Voicemail for {name}": "البريد الصوتي لـ {name}",
