@@ -118,6 +118,7 @@ const monitor = call => emit("voip_stack/subscribe_phone_states", {
 });
 const pushDocument = state => emit("voip_stack/subscribe_account_state", state);
 const old = observed();
+if (scenario !== "matching") old.remote_held = true;
 const firstCall = callFor();
 monitor(firstCall);
 
@@ -175,6 +176,14 @@ for (const field of ["dial_id", "can_answer", "video_offered", "video_requested"
 // rather than reading predecessor camera/caller fields through another path.
 const node = (tagName = "div") => ({tagName, hidden: false, disabled: false,
   textContent: "", className: "", children: [],
+  classList: {
+    tokens: new Set(),
+    toggle(name, force) {
+      if (force) this.tokens.add(name);
+      else this.tokens.delete(name);
+      return this.tokens.has(name);
+    },
+  },
   append(...children) { this.children.push(...children); },
   replaceChildren(...children) { this.children = children; },
   setAttribute() {}, querySelector() { return this.child ||= node(); }});
@@ -183,7 +192,11 @@ dashboard._els = Object.fromEntries([
   "ownerCall", "callIcon", "callLabel", "callPeer", "callDevice", "callNumber",
   "answerVideo", "answer", "decline", "hangup", "moreCalls",
 ].map(key => [key, node()]));
+dashboard._renderHeader({...owner, calls: [{...selected, held: true}]});
+assert.ok(dashboard._els.callLabel.classList.tokens.has("held"));
 dashboard._renderHeader(owner);
+assert.ok(!dashboard._els.callLabel.classList.tokens.has("held"),
+  "A stale held document must not style the current call");
 assert.equal(dashboard._els.answerVideo.hidden, !exact,
   "A previous document occurrence cannot offer camera answer for the monitor Call");
 assert.equal(dashboard._els.callNumber.textContent, exact ? "111" : "");
