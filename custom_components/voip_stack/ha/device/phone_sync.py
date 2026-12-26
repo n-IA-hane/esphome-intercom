@@ -122,7 +122,7 @@ class PhoneSync:
         if not phone.get("catalog_origin"):
             return False
         saved = self.effective(phone)
-        destination = self.destination(phone) if not saved and phone["lines"] else None
+        destination = self.destination(phone) if phone["lines"] else None
         return any(user and user.casefold() in usernames
                    for user in (saved.get("current"), saved.get("pending"), destination, desk_name(phone)))
 
@@ -188,19 +188,23 @@ class PhoneSync:
         host = state.get("device_download_host")
         stamp = state.get("last_download")
         revision = state.get("desired_revision")
-        if (not spec or not phone["lines"] or not revision or state.get("downloaded_revision") != revision
+        delivered = state.get("downloaded_revision")
+        if (not spec or not phone["lines"] or not revision or not delivered
                 or not isinstance(host, str) or not private_address(host)
                 or type(stamp) not in (int, float) or not 0 <= time.time() - stamp <= _RECOVERY_WINDOW
                 or not self.dhcp_matches(phone, host)):
             return
-        # A later Internet download can supersede a confirmed revision on
-        # the same line. Never displace a pending handoff or a moved phone.
+        # A later key layout can already be queued. Only a requested and
+        # downloaded revision can carry a prior binding to another line.
         previous = state.get("sync_binding")
+        attempted = state.get("apply_attempted_revision")
+        if delivered != revision and (not previous or attempted != delivered):
+            return
         if "sync_binding" in state:
             saved = self.effective(phone)
             if (not saved or saved.get("pending") or saved.get("host") != host
-                    or saved.get("current") != self.destination(phone)
-                    or not saved.get("registered_revision") or saved["registered_revision"] == revision
+                    or (saved.get("current") != self.destination(phone) and attempted != delivered)
+                    or not saved.get("registered_revision") or saved["registered_revision"] == delivered
                     or saved.get("revision") != saved["registered_revision"]):
                 return
             previous = dict(saved)
@@ -218,7 +222,8 @@ class PhoneSync:
                 or state.get("sync_binding") != previous or not state.get("device_download_revision")
                 or state.get("device_download_identity") != phone_enrollment_identity(phone)
                 or state.get("device_download_host") != host or state.get("last_download") != stamp
-                or state.get("desired_revision") != revision or state.get("downloaded_revision") != revision
+                or state.get("desired_revision") != revision or state.get("downloaded_revision") != delivered
+                or state.get("apply_attempted_revision") != attempted
                 or not self.dhcp_matches(phone, host) or not self.authorized_host(phone, host)):
             return
         user = self.destination(phone)
@@ -241,7 +246,7 @@ class PhoneSync:
                      downloaded_at=time.time() if downloaded_at is None else downloaded_at,
                      pending=self.destination(phone),
                      pending_endpoint=phone["lines"][0]["endpoint_id"] if phone["lines"] else "",
-                     revision=state.get("desired_revision"))
+                     revision=state.get("downloaded_revision" if downloaded_at is not None else "desired_revision"))
         # A recovered REGISTER proves the current line, not which client fetched
         # the file. Preserve the earlier handset receipt across verification.
         if downloaded_at is not None:

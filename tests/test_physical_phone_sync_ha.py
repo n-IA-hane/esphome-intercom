@@ -643,3 +643,33 @@ async def test_new_pending_download_wins_over_a_late_internet_recovery(desk, mon
     assert lab.state["sync_binding"] is binding
     assert binding["pending"] == "first"
     assert binding["registered_revision"] == previous
+
+
+async def test_internet_line_change_can_deliver_queued_keys_without_claiming_them_early(desk):
+    lab = desk
+    lab.hass.config.external_url = "https://remote.example.org"
+    await register(lab, await fetch(lab))
+    direct = lab.state["device_download_revision"]
+    await edit(lab, lines=LINE)
+    bundle = await lab.manager.async_file(lab.identity, lab.data["provisioning_token"], MAC + ".cfg",
+                                          internet_file=True, secure=True)
+    parsed = ElementTree.fromstring(bundle)
+    user = parsed.findtext("account"), parsed.findtext("secret")
+    delivered = lab.state["downloaded_revision"]
+    assert lab.state["apply_attempted_revision"] == delivered
+    # The handset has left its old line before the next layout is edited.
+    old, = lab.registrar.desk_contacts(lab.state["sync_binding"]["current"])
+    lab.registrar.remove_contact(old.flow_key)
+    await edit(lab, name="Next key layout")
+    latest = lab.state["desired_revision"]
+    assert latest != delivered and lab.state["sync_binding"]["registered_revision"] == direct
+    await register(lab, user)
+    assert lab.state["sync_binding"]["registered_revision"] == delivered
+    assert lab.state["device_download_revision"] == direct
+    assert lab.state["apply_attempted_revision"] == latest
+    assert lab.notify[-1][0].startswith("sip:first@")
+    await lab.manager.async_file(lab.identity, lab.data["provisioning_token"], MAC + ".cfg",
+                                 internet_file=True, secure=True)
+    await register(lab, user, seq=2)
+    assert lab.state["apply_status"] == "registered"
+    assert lab.state["sync_binding"]["registered_revision"] == latest

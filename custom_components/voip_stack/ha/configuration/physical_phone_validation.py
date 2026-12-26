@@ -102,7 +102,7 @@ def validate_physical_inventory(hass, entry, draft, profile, *, previous=None,
         raise ValueError("phone_mac_exists")
     caps = profile["capabilities"]
     validate_sync_capability(data, profile)
-    validate_quick_keys(entry, data, profile)
+    validate_quick_keys(entry, data, profile, previous=previous)
     runtime = physical_validation_runtime(hass, entry, account_drafts)
     live = getattr(getattr(entry, "runtime_data", None), "endpoints", None)
     for line in data["lines"]:

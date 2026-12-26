@@ -7,6 +7,7 @@ import re
 
 from .account_records import is_sip_account, phone_endpoint_id
 from .profile_keys import resolve_phone_keys
+from .destination_visibility import viewer_id
 
 
 def following(phone):
@@ -45,7 +46,7 @@ def bound_owner(entry, phone, selection):
                     for row in phone["lines"]))
 
 
-def validate_quick_keys(entry, phone, profile):
+def validate_quick_keys(entry, phone, profile, *, previous=None):
     selection = phone.get("quick_keys")
     if not selection:
         return
@@ -56,6 +57,14 @@ def validate_quick_keys(entry, phone, profile):
             matches = [row["slot"] for row in phone["lines"] if row["endpoint_id"] == phone_endpoint_id(owner)]
             if len(matches) == 1:
                 phone["quick_keys"] = selection = {**selection, "line": matches[0]}
+            elif (not matches and previous and following(previous) == selection
+                  and bound_owner(entry, previous, selection)):
+                # A direct replacement keeps only the slots already approved for
+                # automatic keys. Resolve the incoming account's own visible list.
+                replacement = next((row["endpoint_id"] for row in phone["lines"]
+                                    if row["slot"] == selection["line"]), "")
+                if account := viewer_id(entry, replacement):
+                    phone["quick_keys"] = selection = {**selection, "account": account}
     if not bound_owner(entry, phone, selection):
         if not following(phone) and any(key["slot"] in selection["slots"] for key in phone["keys"]):
             raise ValueError("phone_line_has_keys")

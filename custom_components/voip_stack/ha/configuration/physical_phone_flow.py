@@ -832,9 +832,12 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
 
     def _review_quick(self, data, user_input, confirmation):
         action = user_input["quick_action"]
-        line = user_input.get("quick_line", self._quick_primary)
+        # A submitted line can have moved or changed owner since the form opened.
+        current = following(data)
+        line = current["line"] if current else user_input.get("quick_line", self._quick_primary)
+        account = current["account"] if current else self._quick_lines.get(line)
         proposed, selection, layout = preview_keys(self.hass, self._get_entry(), data, self._profile,
-                                                   action, line, self._quick_lines.get(line))
+                                                   action, line, account)
         manual = [key for key in data["keys"] if key["slot"] not in selection["slots"]]
         account = self._get_entry().subentries[selection["account"]].title
         previous = data["keys"] if action == "restore" else ()

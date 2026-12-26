@@ -397,3 +397,190 @@ async def test_profile_mailbox_code_is_scoped_to_the_enabled_line(quick_desk):
     profile["capabilities"].pop("line_mailbox")
     context = await manager.async_context(phone, profile)
     assert not any("mailbox_code" in row for row in context["lines"])
+
+
+@pytest.mark.parametrize("review_again", [False, True])
+async def test_follow_replacement_uses_new_accounts_own_favorites(quick_desk, review_again):
+    """Replacing the only account keeps the reserved keys but no former user's data."""
+    state = quick_desk
+    lab = state.lab
+    form = await reconfigure(state, "bindings")
+    values = bindings(keys=[], inherit_favorites=True)
+    await confirm(state, await submit(state, form, values))
+    old = physical_record(state).data["quick_keys"]
+    assert old["account"] == state.first
+    save_quick(lab.hass, state.second, (state.numbers[1], state.internal))
+    form = await reconfigure(state, "bindings")
+    values = {"lines": [{"slot": "1", "endpoint_id": "482"}]}
+    if review_again:
+        values["quick_action"] = "follow"
+    result = await submit(state, form, values)
+    if review_again:
+        assert result.get("step_id") == "quick_preview", result.get("errors")
+        assert "Friend" in result["description_placeholders"]["layout"]
+        assert physical_record(state).data["quick_keys"] == old
+        await confirm(state, result)
+    else:
+        assert result.get("reason") == "reconfigure_successful"
+    record = physical_record(state)
+    assert record.data.get("quick_keys") == {**old, "account": state.second}
+    assert not record.data["keys"]
+    manager = lab.runtime.physical_phones = PhysicalPhoneProvisioner(lab.hass, lab.entry)
+    await manager.async_start()
+    await lab.hass.async_block_till_done()
+    phone = physical_phone_data(record)
+    cfg = manager.files[phone["phone_id"]].files[phone["mac"] + ".cfg"]
+    assert b"1=1 speed_dial +12025550123" in cfg and b"2=1 blf 481" in cfg
+    assert b"+12025550125" not in cfg
+    save_quick(lab.hass, state.second, (state.internal, state.numbers[1]))
+    await lab.hass.async_block_till_done()
+    updated = manager.files[phone["phone_id"]].files[phone["mac"] + ".cfg"]
+    assert b"1=1 blf 481" in updated and b"2=1 speed_dial +12025550123" in updated
+
+
+async def test_replacement_does_not_acquire_manual_or_unconfirmed_slots(quick_desk):
+    state = quick_desk
+    original = state.record.data["keys"]
+    form = await reconfigure(state, "bindings")
+    values = form["data_schema"]({})
+    values["lines"] = [{"slot": "1", "endpoint_id": "481"}]
+    assert (await submit(state, form, values))["reason"] == "reconfigure_successful"
+    assert "quick_keys" not in state.record.data and state.record.data["keys"] == original
+    await confirm(state, await review(state, line=None))
+    assert state.record.data["quick_keys"]["slots"] == ["1", "3"]
+    form = await reconfigure(state, "bindings")
+    values = form["data_schema"]({})
+    values["lines"] = [{"slot": "1", "endpoint_id": "482"}]
+    assert (await submit(state, form, values))["reason"] == "reconfigure_successful"
+    assert state.record.data["keys"] == original
+    assert state.record.data.get("quick_keys") == {
+        "mode": "follow", "line": "1", "account": state.second, "slots": ["1", "3"]}
+
+
+async def test_line_replacement_never_enables_follow_on_a_manual_phone(quick_desk):
+    state = quick_desk
+    manual = state.record.data["keys"]
+    for endpoint in ("481", "482"):
+        form = await reconfigure(state, "bindings")
+        values = form["data_schema"]({})
+        values["lines"] = [{"slot": "1", "endpoint_id": endpoint}]
+        assert (await submit(state, form, values))["reason"] == "reconfigure_successful"
+        assert not state.record.data.get("quick_keys")
+        assert state.record.data["keys"] == manual
+
+
+async def test_two_lines_keep_dnd_and_favorites_isolated_during_reprovisioning(quick_desk):
+    """Two registrations on one socket keep independent feature subscriptions."""
+    from xml.etree import ElementTree
+    from custom_components.voip_stack.core import sip
+    from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
+    from custom_components.voip_stack.ha.services.account_policy import async_set_endpoint_dnd
+    from .test_physical_phone_sync_ha import HOST, register
+    from .test_sip_feature_sync_ha import NS
+
+    state = quick_desk
+    lab = state.lab
+    await confirm(state, await review(state))
+    for user in ("481", "482"):
+        await register(lab, (user, "fixture-only"), ua="Fanvil X3U Pro 001122334455")
+    manager = lab.runtime.physical_phones = PhysicalPhoneProvisioner(lab.hass, lab.entry)
+    await manager.async_start()
+    await lab.hass.async_block_till_done()
+    phone = physical_phone_data(state.record)
+    identity = phone["phone_id"]
+    app = compose_sip_application(lab.hass, lab.registrar)
+    events = []
+    tags = {}
+
+    async def notify(request, addr, result):
+        notification = ElementTree.fromstring(result.follow_up.body)
+        events.append((notification.findtext(f"{{{NS}}}device"), notification.findtext(f"{{{NS}}}doNotDisturbOn")))
+        return sip.SipMessage(status_code=200)
+
+    async def subscribe(user, seq, enabled=None):
+        target = f"sip:{user}@localhost"
+        xml = (f'<SetDoNotDisturb xmlns="{NS}"><device>001122334455</device>'
+               f'<doNotDisturbOn>{str(enabled).lower()}</doNotDisturbOn></SetDoNotDisturb>')
+        msg = sip.SipMessage(method="SUBSCRIBE", uri=target, headers=(
+            ("From", f"<{target}>;tag=line-{user}"), ("To", f"<{target}>" + tags.get(user, "")),
+            ("Contact", f"<sip:{user}@{HOST}:5062>"), ("Call-ID", f"dnd-{user}"),
+            ("CSeq", f"{seq} SUBSCRIBE"), ("Event", "as-feature-event"), ("Expires", "300"),
+            ("Content-Type", "application/x-as-feature-event+xml")),
+            body=xml.encode() if enabled is not None else b"")
+        result = await app.handle(msg, (HOST, 5062), "UDP", notify)
+        assert result.status == 200
+        tags[user] = f";tag={result.to_tag}"
+        result.follow_up_scheduler()
+        await lab.hass.async_block_till_done()
+        assert events[-1][0] == target
+
+    try:
+        initial = manager.states[identity]["desired_revision"]
+        await subscribe("481", 1)
+        await subscribe("482", 1)
+        assert len(app.subscriptions) == 2
+        events.clear()
+        await subscribe("481", 2, True)
+        assert set(events) == {("sip:481@localhost", "true")}
+        assert lab.runtime.endpoints.get("481").dnd and not lab.runtime.endpoints.get("482").dnd
+        assert manager.states[identity]["desired_revision"] == initial
+        events.clear()
+        save_quick(lab.hass, state.second, (state.numbers[0], state.internal))
+        await lab.hass.async_block_till_done()
+        assert manager.states[identity]["desired_revision"] != initial
+        rendered = manager.files[identity].files[phone["mac"] + ".cfg"]
+        assert b"1=2 speed_dial +12025550122" in rendered and b"3=2 blf 481" in rendered
+        assert b"2=1 park 701" in rendered
+        assert not events
+        await async_set_endpoint_dnd(lab.hass, "482", True)
+        await lab.hass.async_block_till_done()
+        assert set(events) == {("sip:482@localhost", "true")}
+        events.clear()
+        await subscribe("481", 3, False)
+        assert set(events) == {("sip:481@localhost", "false")}
+        assert not lab.runtime.endpoints.get("481").dnd and lab.runtime.endpoints.get("482").dnd
+        assert manager.files[identity].files[phone["mac"] + ".cfg"] == rendered
+    finally:
+        await app.stop()
+    assert not app.subscriptions and not app.subscription_timers
+
+
+async def test_fanvil_profile_reprovisions_only_followed_positions_after_handoff(quick_desk):
+    """Run the actual optional X3U Pro bundle through the production file renderer."""
+    from xml.etree import ElementTree
+    from .test_fanvil_blf_pickup_wire_ha import _catalog
+
+    state = quick_desk
+    lab = state.lab
+    state.catalog.profiles[PROFILE] = _catalog()
+    lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
+        "phone_provisioning": {"enabled": True, "base_url": "https://phones.example.org"}})
+    await confirm(state, await review(state))
+    save_quick(lab.hass, state.second, (state.internal, state.numbers[1]))
+    manager = lab.runtime.physical_phones = PhysicalPhoneProvisioner(lab.hass, lab.entry)
+    await manager.async_start()
+    await lab.hass.async_block_till_done()
+    phone = physical_phone_data(state.record)
+
+    async def keys():
+        await lab.hass.async_block_till_done()
+        raw = await manager.async_file(phone["phone_id"], phone["provisioning_token"], phone["mac"] + ".cfg")
+        assert raw is not None, manager.states[phone["phone_id"]].get("error")
+        doc = ElementTree.fromstring(raw)
+        assert [node.findtext("FeatureSync") for node in doc.findall("sip/line")] == ["1", "1"]
+        return {key.get("index"): key.findtext("Value") for key in doc.findall("dsskey/dssSide/Fkey")}
+
+    first = await keys()
+    assert first["1"].startswith("481@2/bc") and first["2"].startswith("701@1/bc")
+    assert first["3"] == "+12025550123@2/f"
+    save_quick(lab.hass, state.second, (state.numbers[1], state.internal))
+    assert await keys() == {"1": first["3"], "2": first["2"], "3": first["1"]}
+    form = await reconfigure(state, "bindings")
+    values = form["data_schema"]({})
+    for line in values["lines"]:
+        line["slot"] = "2" if line["slot"] == "1" else "1"
+    assert (await submit(state, form, values))["reason"] == "reconfigure_successful"
+    await manager.async_reconcile()
+    moved = await keys()
+    assert moved["1"] == "+12025550123@1/f" and moved["3"].startswith("481@1/bc")
+    assert moved["2"] == first["2"]
