@@ -82,7 +82,7 @@
               "registrar_contact_limit": "الحد الأقصى لعناوين Contact المسجلة لكل حساب",
               "sip_public_host": "العنوان العام لهواتف SIP الخارجية",
               "sip_public_dns": "خادم DNS للعنوان العام",
-              "sip_ipv6_address": "عنوان IPv6 المحلي لبروتوكول SIP",
+              "sip_ipv6_address": "عنوان IPv6 المحلي لبروتوكول SIP (تجريبي)",
               "sip_local_networks": "شبكات محلية إضافية لهواتف SIP",
               "audio_rtcp_min_interval": "الحد الأدنى لفاصل RTCP للصوت",
               "local_redirect_max_hops": "الحد الأقصى لقفزات إعادة التوجيه المحلية"

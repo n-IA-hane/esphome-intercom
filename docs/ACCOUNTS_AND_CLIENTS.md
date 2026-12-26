@@ -359,7 +359,7 @@ The Internet provisioning URL downloads phone settings separately.
 
 ### IPv6 for SIP phones
 
-Leave **Local IPv6 address for SIP** blank in **Advanced** to run IPv4 only.
+IPv6 support is experimental and disabled by default. Leave **Local IPv6 address for SIP (experimental)** blank in **Advanced** to run IPv4 only.
 To add IPv6, enter a stable IPv6 address already assigned to the Home Assistant
 host or container, such as `fd12:3456:789a::20`. Omit brackets, port and prefix.
 The host manages addresses through static configuration, SLAAC or DHCPv6.

@@ -82,7 +82,7 @@
               "registrar_contact_limit": "Maximum registered Contacts per account",
               "sip_public_host": "Adresse publique pour les téléphones SIP externes",
               "sip_public_dns": "Serveur DNS pour l'adresse publique",
-              "sip_ipv6_address": "Adresse IPv6 locale pour SIP",
+              "sip_ipv6_address": "Adresse IPv6 locale pour SIP (expérimental)",
               "sip_local_networks": "Réseaux locaux supplémentaires pour les téléphones SIP",
               "audio_rtcp_min_interval": "Minimum audio RTCP interval",
               "local_redirect_max_hops": "Maximum local redirect hops"
