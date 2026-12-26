@@ -1720,7 +1720,7 @@
             "allow_external": "Erlauben Sie dem Empfang, externe Anrufe anzunehmen. Legen Sie bei den eingehenden Anrufen fest, welche diese Nebenstelle erreichen.",
             "advanced_call_context": "Zu Beginn werden Name, Nummer, Telefonbucheintrag, Herkunft und gewählte Nebenstelle gesendet. Diese Angaben belegen keine Identität. Lassen Sie die Option aus, damit der Anrufer zuerst spricht.",
             "tools": "Telefonische Erreichbarkeit und Anwesenheit lassen sich für alle freigegebenen SIP-Konten dieses Assistenten getrennt abfragen. Die Anwesenheit bezieht sich auf die Heimzone.",
-            "destinations": "Wähle Nebenstellen, Rufgruppen und Warteschlangen für Weiterleitungen. Wähle jede Nebenstelle einzeln aus, damit der Empfang ihren Status abfragen oder Anrufe an ihre Mailbox weiterleiten darf. Eine Warteschlange kann unbeantwortete Anrufe an ihre Automatisierung oder Mailbox weiterleiten."
+            "destinations": "Wähle die Nebenstellen, Rufgruppen und Warteschlangen, die Anrufer über diesen Empfang erreichen können. Diese Berechtigungen sind unabhängig davon, welche Entitäten du in Home Assistant für Assist freigibst. Wähle jede Nebenstelle einzeln aus, damit der Empfang ihren Status abfragen oder Anrufe an ihre Mailbox weiterleiten darf. Eine Warteschlange kann unbeantwortete Anrufe an ihre Automatisierung oder Mailbox weiterleiten."
           }
         }
       },

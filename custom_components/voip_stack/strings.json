@@ -1720,7 +1720,7 @@
             "allow_external": "Let the receptionist answer outside callers. Choose which calls reach this extension in your incoming call settings.",
             "advanced_call_context": "Send the caller's name, number, Phonebook match, call origin and dialed extension when the call starts. These details do not verify identity. Leave this off to let the caller speak first.",
             "tools": "Phone availability and presence are separate checks. Each applies to all approved SIP accounts for this assistant. Presence uses the linked person's Home zone.",
-            "destinations": "Choose extensions, ring groups and queues for transfers. Select each extension separately to let the receptionist check its status or transfer callers to its voicemail. A queue can still send unanswered calls to its own automation or voicemail."
+            "destinations": "Choose which extensions, ring groups and queues callers can reach through this receptionist. These permissions are independent of the entities exposed to Assist in Home Assistant. Select each extension separately to let the receptionist check its status or transfer callers to its voicemail. A queue can still send unanswered calls to its own automation or voicemail."
           }
         }
       },

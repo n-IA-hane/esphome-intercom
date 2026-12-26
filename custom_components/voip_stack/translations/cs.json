@@ -1720,7 +1720,7 @@
             "allow_external": "Povolte recepci přijímat externí hovory. V nastavení příchozích hovorů vyberte, které hovory mají směřovat na tuto linku.",
             "advanced_call_context": "Na začátku hovoru se odešle jméno, číslo, nalezený kontakt, původ hovoru a volaná linka. Tyto údaje neověřují totožnost. Pokud má první promluvit volající, nechte volbu vypnutou.",
             "tools": "Dostupnost telefonu a přítomnost osoby lze ověřovat nezávisle pro všechny povolené SIP účty tohoto asistenta. Přítomnost vychází ze zóny Domov.",
-            "destinations": "Vyberte linky, vyzváněcí skupiny a fronty pro přepojování. Každou linku vyberte zvlášť, aby recepce mohla zjistit její stav nebo přepojit hovor do její hlasové schránky. Fronta může nezodpovězené hovory předat své automatizaci nebo hlasové schránce."
+            "destinations": "Vyberte linky, vyzváněcí skupiny a fronty, na které se volající přes tuto recepci dovolají. Tato oprávnění jsou nezávislá na tom, které entity v Home Assistant zpřístupníte službě Assist. Každou linku vyberte zvlášť, aby recepce mohla zjistit její stav nebo přepojit hovor do její hlasové schránky. Fronta může nezodpovězené hovory předat své automatizaci nebo hlasové schránce."
           }
         }
       },

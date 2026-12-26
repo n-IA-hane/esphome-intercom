@@ -1720,7 +1720,7 @@
             "allow_external": "Autorisez l'accueil à répondre aux appels externes. Dans les réglages des appels entrants, choisissez les appels à envoyer à ce poste.",
             "advanced_call_context": "Transmettez le nom, le numéro, la fiche trouvée, la provenance et le poste appelé en début d'appel. Ces données ne prouvent pas l'identité. Désactivez cette option pour laisser l'appelant parler en premier.",
             "tools": "La disponibilité et la présence sont deux contrôles indépendants pour tous les comptes SIP autorisés de cet assistant. La présence utilise la zone Domicile.",
-            "destinations": "Choisissez les postes, groupes de sonnerie et files d'attente pour les transferts. Sélectionnez chaque poste individuellement pour autoriser l'accueil à vérifier son état ou à transférer les appels vers sa messagerie vocale. Une file peut envoyer les appels sans réponse à son automatisation ou à sa messagerie vocale."
+            "destinations": "Choisissez les postes, groupes de sonnerie et files d'attente que les appelants peuvent joindre via cet accueil. Ces autorisations sont indépendantes des entités exposées à Assist dans Home Assistant. Sélectionnez chaque poste individuellement pour autoriser l'accueil à vérifier son état ou à transférer les appels vers sa messagerie vocale. Une file peut envoyer les appels sans réponse à son automatisation ou à sa messagerie vocale."
           }
         }
       },

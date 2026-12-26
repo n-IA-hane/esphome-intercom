@@ -1720,7 +1720,7 @@
             "allow_external": "Permetti al receptionist di rispondere a chi chiama da fuori. Nelle impostazioni delle chiamate in ingresso scegli quali chiamate inviare a questo interno.",
             "advanced_call_context": "A inizio chiamata invia nome, numero, contatto trovato in rubrica, provenienza e interno chiamato. Questi dati non provano chi stia chiamando. Lascia disattivato se vuoi che parli prima il chiamante.",
             "tools": "Disponibilità telefonica e presenza della persona sono due verifiche indipendenti. Ciascuna vale per tutti gli account SIP autorizzati per questo assistente. La presenza si basa sulla zona Casa.",
-            "destinations": "Scegli gli interni, i gruppi di squillo e le code per i trasferimenti. Seleziona ogni interno singolarmente per consentire al receptionist di verificarne lo stato o trasferire la chiamata alla sua segreteria. Se nessuno risponde, la coda può inviare la chiamata alla propria automazione o segreteria."
+            "destinations": "Scegli gli interni, i gruppi di squillo e le code raggiungibili tramite questa receptionist. Le autorizzazioni telefoniche sono indipendenti dalle entità esposte ad Assist in Home Assistant. Seleziona ogni interno singolarmente per consentire alla receptionist di verificarne lo stato o trasferire la chiamata alla sua segreteria. Se nessuno risponde, la coda può inviare la chiamata alla propria automazione o segreteria."
           }
         }
       },

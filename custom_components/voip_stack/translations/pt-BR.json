@@ -1720,7 +1720,7 @@
             "allow_external": "Permita que a recepção atenda chamadas externas. Nas configurações de chamadas recebidas, escolha quais serão encaminhadas para este ramal.",
             "advanced_call_context": "Envie nome, número, contato encontrado, origem e ramal discado no início da chamada. Esses dados não comprovam a identidade. Desative para deixar quem ligou falar primeiro.",
             "tools": "Disponibilidade do telefone e presença são consultas independentes para todas as contas SIP autorizadas deste assistente. A presença considera a zona Casa.",
-            "destinations": "Escolha os ramais, grupos de toque e filas para transferências. Selecione cada ramal separadamente para permitir que a recepção consulte seu estado ou transfira chamadas para sua caixa postal. A fila pode encaminhar chamadas não atendidas para sua automação ou caixa postal."
+            "destinations": "Escolha os ramais, grupos de toque e filas que os chamadores podem acessar por meio desta recepção. Essas permissões independem das entidades expostas ao Assist no Home Assistant. Selecione cada ramal separadamente para permitir que a recepção consulte seu estado ou transfira chamadas para sua caixa postal. A fila pode encaminhar chamadas não atendidas para sua automação ou caixa postal."
           }
         }
       },
