@@ -499,7 +499,7 @@ class VoipStackEngine extends EventTarget {
       if (epoch !== this._phoneStateEpoch) return;
       // HA can reconnect before the integration registers its commands. The
       // runtime_ready event may pass before the bus subscription succeeds.
-      this._phoneStateFailed = error?.code !== "unknown_command";
+      this._phoneStateFailed = !["unknown_command", "not_ready"].includes(error?.code);
       if (!this._phoneStateFailed) this._scheduleBusSubscriptionRetry(conn);
       this._phoneStateError = error?.message || String(error);
       this._publishPhoneState({kind: "error", error: this._phoneStateError});

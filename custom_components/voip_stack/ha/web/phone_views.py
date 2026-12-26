@@ -13,7 +13,7 @@ from typing import Any, Protocol
 
 from homeassistant.core import HomeAssistant
 
-from ..runtime.entry import integration_services
+from ..runtime.entry import sip_component
 
 
 class PhoneChanges(Protocol):
@@ -45,8 +45,13 @@ class WebPhoneViews:
     publish: PublishPhone
 
 
+def available_phone_views(hass: HomeAssistant) -> WebPhoneViews | None:
+    """A reconnecting card can arrive before setup publishes the views."""
+    return sip_component(hass, "web_phone_views")
+
+
 def phone_views(hass: HomeAssistant) -> WebPhoneViews:
-    views = integration_services(hass).get("web_phone_views")
+    views = available_phone_views(hass)
     if views is None:
         raise RuntimeError("The phone views are unavailable")
     return views

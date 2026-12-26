@@ -1861,6 +1861,25 @@ const monitorConnection = {{
     return () => {{monitorUnsubscribed++;}};
   }},
 }};
+// Reconnect can race integration setup even after HA registers the command.
+const startingDashboard = new Engine();
+let startupRetries = 0;
+startingDashboard._scheduleBusSubscriptionRetry = () => {{ startupRetries++; }};
+startingDashboard._busConnection = {{subscribeMessage: async () => {{
+  throw Object.assign(new Error("VoIP Stack is starting"), {{code:"not_ready"}});
+}}}};
+startingDashboard._phoneStateSubscribers.add(() => {{}});
+startingDashboard._ensurePhoneStateSubscription();
+await new Promise(resolve => setImmediate(resolve));
+assert.equal(startupRetries, 1);
+startingDashboard._busConnection.subscribeMessage = async listener => {{
+  listener({{kind:"snapshot", revision:1, phones:[{{endpoint_id:"recovered"}}]}});
+  return () => {{}};
+}};
+startingDashboard._ensurePhoneStateSubscription();
+await new Promise(resolve => setImmediate(resolve));
+assert.equal(startingDashboard.phoneStateFor("recovered").endpoint_id, "recovered");
+
 dashboard.configure({{connection: monitorConnection}});
 const firstMonitorEvents = [], secondMonitorEvents = [];
 const releaseMonitor = dashboard.subscribePhoneStates(event => firstMonitorEvents.push(event));

@@ -52,7 +52,7 @@ from ..configuration.const import (
 )
 from ..directory.phone_selectors import browser_endpoint, browser_endpoint_id
 from ..runtime.entry import endpoint_directory
-from .phone_views import phone_views
+from .phone_views import available_phone_views, phone_views
 
 
 if TYPE_CHECKING:
@@ -73,6 +73,19 @@ WS_TYPE_SUBSCRIBE_ACCOUNT_STATE = f"{DOMAIN}/subscribe_account_state"
 WS_TYPE_SUBSCRIBE_PHONE_STATES = f"{DOMAIN}/subscribe_phone_states"
 WS_TYPE_BROWSER_TERMINAL = f"{DOMAIN}/subscribe_browser_terminal"
 WS_TYPE_RENEW_BROWSER_TERMINAL = f"{DOMAIN}/renew_browser_terminal"
+
+
+def _request_views(hass, connection, msg, *, monitor=False):
+    """Report a transient startup race before acknowledging a subscription."""
+    views = available_phone_views(hass)
+    if views is not None:
+        if not monitor:
+            return views
+        runtime = runtime_data(hass)
+        if runtime is not None and runtime.sip is not None and runtime.sip.active:
+            return views
+    connection.send_error(msg["id"], "not_ready", "VoIP Stack is starting. Retry when ready.")
+    return None
 
 
 def async_register_websocket_api(hass: HomeAssistant) -> None:
@@ -156,7 +169,9 @@ def websocket_subscribe_phone_states(
     """Observe readable phones without publishing browser availability."""
     from .phone_monitor import PhoneStateSubscription
 
-    PhoneStateSubscription(hass, connection, msg["id"]).start()
+    require_websocket_authenticated(connection)
+    if _request_views(hass, connection, msg, monitor=True) is not None:
+        PhoneStateSubscription(hass, connection, msg["id"]).start()
 
 
 @websocket_api.websocket_command(
@@ -257,7 +272,10 @@ def websocket_subscribe_call_events(
         if (not msg.get("include_activity", False) or not readable_calls()
                 or runtime is None or runtime.sip is None or not runtime.sip.active):
             return
-        observer = phone_views(hass).observe()
+        views = available_phone_views(hass)
+        if views is None:
+            return
+        observer = views.observe()
         activity_unsubscribe = observer.subscribe(forward_activity, kind="activity")
         return observer
 
@@ -276,6 +294,8 @@ def websocket_subscribe_call_events(
         for listener in listeners:
             listener()
 
+    if msg.get("include_activity") and readable_calls() and _request_views(hass, connection, msg) is None:
+        return
     try:
         observer = attach_activity()
         listeners.append(hass.bus.async_listen(CALL_EVENT, forward_call_event))
@@ -380,6 +400,8 @@ def websocket_subscribe_account_state(
 ) -> None:
     """Stream authoritative Browser phone snapshots."""
     require_websocket_authenticated(connection)
+    if _request_views(hass, connection, msg) is None:
+        return
     msg_id = msg["id"]
     try:
         requested_endpoint = browser_endpoint_id(
@@ -515,6 +537,8 @@ async def websocket_account_state(
     msg: Dict[str, Any],
 ) -> None:
     require_websocket_authenticated(connection)
+    if _request_views(hass, connection, msg) is None:
+        return
     try:
         endpoint_id = browser_endpoint_id(
             hass,
@@ -542,8 +566,14 @@ async def websocket_list_devices(
     from ..runtime.entity_identity import shared_entity_ids
 
     require_websocket_authenticated(connection)
+    views = _request_views(hass, connection, msg)
+    if views is None:
+        return
     devices = []
-    native_devices = await phone_views(hass).physical_devices()
+    native_devices = await views.physical_devices()
+    if available_phone_views(hass) is not views:
+        connection.send_error(msg["id"], "not_ready", "VoIP Stack restarted. Retry when ready.")
+        return
     physical_devices = []
     for device in native_devices:
         native_endpoint = _native_device_endpoint(device)
@@ -555,7 +585,7 @@ async def websocket_list_devices(
             continue
         physical_devices.append({**device, "can_control": websocket_can_control_endpoint(
             hass, connection, native_endpoint)})
-    for device in [*phone_views(hass).account_devices(), *native_devices]:
+    for device in [*views.account_devices(), *native_devices]:
         endpoint = endpoint_directory(hass).get(device.get("endpoint_id"))
         if device.get('managed') and endpoint is not None and endpoint.supports_ha_client:
             continue
@@ -590,6 +620,9 @@ async def websocket_resolve_device(
     msg: Dict[str, Any],
 ) -> None:
     require_websocket_authenticated(connection)
+    views = _request_views(hass, connection, msg)
+    if views is None:
+        return
     device_id = str(msg.get("device_id") or "")
     registry = endpoint_directory(hass)
     from ..configuration.account_references import resolve_service_phone
@@ -605,11 +638,15 @@ async def websocket_resolve_device(
         require_websocket_endpoint_read(hass, connection, endpoint)
         connection.send_result(
             msg["id"],
-            {"device": phone_views(hass).account_device(endpoint.endpoint_id)},
+            {"device": views.account_device(endpoint.endpoint_id)},
         )
         return
     selected_device_id = endpoint.device_id if endpoint is not None else device_id
-    for device in await phone_views(hass).physical_devices():
+    devices = await views.physical_devices()
+    if available_phone_views(hass) is not views:
+        connection.send_error(msg["id"], "not_ready", "VoIP Stack restarted. Retry when ready.")
+        return
+    for device in devices:
         if str(device.get("device_id") or "") == selected_device_id:
             permission_endpoint = _native_device_endpoint(device)
             if permission_endpoint is None:

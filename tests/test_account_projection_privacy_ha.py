@@ -133,7 +133,7 @@ async def test_native_access_revocation_closes_account_stream_before_push(hass, 
     assert events == closed
 
 
-@pytest.mark.parametrize("stream", ["account", "activity"])
+@pytest.mark.parametrize("stream", ["account", "activity", "list", "resolve", "snapshot", "monitor"])
 async def test_missing_phone_views_leave_no_subscription(hass, phones, hass_admin_user, stream):
     from custom_components.voip_stack.ha.web import websocket_api as api
 
@@ -143,13 +143,22 @@ async def test_missing_phone_views_leave_no_subscription(hass, phones, hass_admi
     assert services.release("web_phone_views", views)
     before = hass.bus.async_listeners()
     try:
-        with pytest.raises(RuntimeError, match="phone views are unavailable"):
-            if stream == "account":
-                api.websocket_subscribe_account_state(hass, connection, {"id": 1, "endpoint_id": "kitchen"})
-            else:
-                api.websocket_subscribe_call_events(hass, connection, {
-                    "id": 1, "include_activity": True, "include_runtime_ready": True,
-                })
+        errors = []
+        connection.send_error = lambda *args: errors.append(args)
+        msg = {"id": 1, "endpoint_id": "kitchen"}
+        if stream == "account":
+            api.websocket_subscribe_account_state(hass, connection, msg)
+        elif stream == "activity":
+            api.websocket_subscribe_call_events(hass, connection, {
+                "id": 1, "include_activity": True, "include_runtime_ready": True,
+            })
+        elif stream == "monitor":
+            api.websocket_subscribe_phone_states(hass, connection, msg)
+        else:
+            handler = {"list": api.websocket_list_devices, "resolve": api.websocket_resolve_device,
+                       "snapshot": api.websocket_account_state}[stream]
+            await handler.__wrapped__(hass, connection, msg)
+        assert [error[:2] for error in errors] == [(1, "not_ready")]
         assert hass.bus.async_listeners() == before
         assert not connection.subscriptions and not events and not results
     finally:
