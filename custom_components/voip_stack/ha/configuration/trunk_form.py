@@ -48,7 +48,7 @@ from .const import (
     DOMAIN,
     VOIP_STACK_SIP_PORT,
 )
-from .form_fields import SectionedSchema, _group_route_values, _port_selector, flatten_form_sections
+from .form_fields import SectionedSchema, _group_route_values, flatten_form_sections
 from ...pbx.plan.inbound_numbers import BLOCKS, EXACT, UNASSIGNED
 
 TRUNK_FORM_SECTIONS = {
@@ -268,7 +268,7 @@ class TrunkFormMixin:
                 ): TextSelector(),
                 vol.Required(
                     CONF_TRUNK_PORT, default=defaults[CONF_TRUNK_PORT]
-                ): _port_selector(),
+                ): NumberSelector(NumberSelectorConfig(min=0, max=65535, step=1, mode="box")),
                 vol.Optional(
                     CONF_TRUNK_LOCAL_PORT, default=defaults[CONF_TRUNK_LOCAL_PORT]
                 ): _LocalSipPortSelector(NumberSelectorConfig(min=0, max=65535, step=1, mode="box")),

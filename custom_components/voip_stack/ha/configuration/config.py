@@ -131,7 +131,9 @@ def normalized_trunk_config(data) -> dict:
             data.get(CONF_TRUNK_LOCAL_PORT), register=register,
             transport=transport, inbound_account=inbound_account),
         CONF_TRUNK_SERVER: str(data.get(CONF_TRUNK_SERVER) or "").strip(),
-        CONF_TRUNK_PORT: int(data.get(CONF_TRUNK_PORT) or VOIP_STACK_SIP_PORT),
+        CONF_TRUNK_PORT: int(
+            VOIP_STACK_SIP_PORT if data.get(CONF_TRUNK_PORT) in (None, "") else data[CONF_TRUNK_PORT]
+        ),
         CONF_TRUNK_DOMAIN: str(data.get(CONF_TRUNK_DOMAIN) or "").strip(),
         CONF_TRUNK_USERNAME: str(data.get(CONF_TRUNK_USERNAME) or "").strip(),
         CONF_TRUNK_AUTH_USERNAME: str(data.get(CONF_TRUNK_AUTH_USERNAME) or "").strip(),

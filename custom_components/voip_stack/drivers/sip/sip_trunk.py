@@ -298,6 +298,7 @@ class SipTrunkClient:
 
     @property
     def registrar_target(self) -> tuple[str, int]:
+        """Return the configured next hop; port zero leaves discovery to DNS."""
         proxy = str(self.config.outbound_proxy or "").strip()
         if not proxy:
             return self.config.server, int(self.config.port)
@@ -320,7 +321,7 @@ class SipTrunkClient:
 
     async def _resolve_registrar(self) -> SipServerTarget:
         host, port = self.registrar_target
-        uri = sip.SipUri("", host, port)
+        uri = sip.SipUri("", host, port or None)
         resolved = await self.target_resolver.resolve(
             uri,
             transport=self.transport_name,
@@ -332,6 +333,13 @@ class SipTrunkClient:
         )
         if not candidates:
             raise OSError(f"SIP registrar {host!r} has no reachable address")
+        if self.registered:
+            # Equal SRV priorities resolve in random order. A refresh keeps the
+            # server that owns the registration while DNS still offers it.
+            active = self.active_registrar_target
+            candidates = tuple(sorted(
+                candidates, key=lambda item: (item.addresses[0], item.port) != active,
+            ))
         self._registrar_candidates = candidates
         self._registrar_candidate_index = 0
         self._registrar_candidate = candidates[0]
@@ -864,7 +872,7 @@ class SipTrunkClient:
             if server_target != self.registrar_target:
                 try:
                     server_candidates = await self.target_resolver.resolve(
-                        sip.SipUri("", server_target[0], server_target[1]),
+                        sip.SipUri("", server_target[0], server_target[1] or None),
                         transport="UDP",
                     )
                 except OSError:

@@ -122,7 +122,7 @@ class InviteExchange:
                 proxy if proxy.lower().startswith(("sip:", "sips:")) else f"sip:{proxy}"
             )
         elif self.host != logical.host:
-            route = sip.SipUri("", self.host, self.port)
+            route = sip.SipUri("", self.host, self.port or None)
         else:
             route = logical
         if not transport:

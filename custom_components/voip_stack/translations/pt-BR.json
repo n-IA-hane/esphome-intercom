@@ -174,7 +174,7 @@
             },
             "data_description": {
               "trunk_transport": "Mantenha UDP, a menos que o provedor indique TCP ou TLS. A permissão para mensagens grandes de início da chamada fica em Avançado.",
-              "trunk_port": "Use a porta do servidor indicada pelo provedor, geralmente 5060.",
+              "trunk_port": "Use a porta do servidor indicada pelo provedor, geralmente 5060. Use 0 para localizar o servidor e a porta por DNS (SRV).",
               "trunk_local_port": "Deixe 0 para a seleção automática. Com o registro por UDP, cada tronco pode usar uma porta diferente no Home Assistant, como 5070 ou 5072.",
               "trunk_domain": "Deixe vazio para usar o servidor; preencha apenas se o provedor indicar outro domínio.",
               "trunk_auth_username": "Deixe vazio para usar o usuário SIP acima; preencha apenas se o provedor fornecer outro nome de acesso.",
@@ -1043,7 +1043,7 @@
               },
               "data_description": {
                 "trunk_transport": "Mantenha UDP, a menos que o provedor indique TCP ou TLS. A permissão para mensagens grandes de início da chamada fica em Avançado.",
-                "trunk_port": "Use a porta do servidor indicada pelo provedor, geralmente 5060.",
+                "trunk_port": "Use a porta do servidor indicada pelo provedor, geralmente 5060. Use 0 para localizar o servidor e a porta por DNS (SRV).",
                 "trunk_local_port": "Deixe 0 para a seleção automática. Com o registro por UDP, cada tronco pode usar uma porta diferente no Home Assistant, como 5070 ou 5072.",
                 "trunk_domain": "Deixe vazio para usar o servidor; preencha apenas se o provedor indicar outro domínio.",
                 "trunk_auth_username": "Deixe vazio para usar o usuário SIP acima; preencha apenas se o provedor fornecer outro nome de acesso.",

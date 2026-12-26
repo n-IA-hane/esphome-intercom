@@ -174,7 +174,7 @@
             },
             "data_description": {
               "trunk_transport": "Keep UDP unless the provider specifies TCP or TLS. Large call-setup messages have a separate permission in Advanced.",
-              "trunk_port": "Utilisez le port du serveur indiqué par le fournisseur, généralement 5060.",
+              "trunk_port": "Utilisez le port du serveur indiqué par le fournisseur, généralement 5060. Utilisez 0 pour trouver le serveur et le port via DNS (SRV).",
               "trunk_local_port": "Laissez 0 pour une attribution automatique. Avec un enregistrement UDP, chaque trunk peut utiliser un port distinct sur Home Assistant, par exemple 5070 ou 5072.",
               "trunk_domain": "Leave empty to use the server address; fill it only if the provider specifies a different domain.",
               "trunk_auth_username": "Leave empty to use the SIP username above; fill it only if the provider gives a separate login name.",
@@ -1043,7 +1043,7 @@
               },
               "data_description": {
                 "trunk_transport": "Keep UDP unless the provider specifies TCP or TLS. Large call-setup messages have a separate permission in Advanced.",
-                "trunk_port": "Utilisez le port du serveur indiqué par le fournisseur, généralement 5060.",
+                "trunk_port": "Utilisez le port du serveur indiqué par le fournisseur, généralement 5060. Utilisez 0 pour trouver le serveur et le port via DNS (SRV).",
                 "trunk_local_port": "Laissez 0 pour une attribution automatique. Avec un enregistrement UDP, chaque trunk peut utiliser un port distinct sur Home Assistant, par exemple 5070 ou 5072.",
                 "trunk_domain": "Leave empty to use the server address; fill it only if the provider specifies a different domain.",
                 "trunk_auth_username": "Leave empty to use the SIP username above; fill it only if the provider gives a separate login name.",

@@ -174,7 +174,7 @@
             },
             "data_description": {
               "trunk_transport": "Ponechte UDP, pokud poskytovatel neurčí TCP nebo TLS. Povolení velkých zpráv pro zahájení hovoru je v pokročilém nastavení.",
-              "trunk_port": "Použijte port serveru uvedený poskytovatelem, obvykle 5060.",
+              "trunk_port": "Použijte port serveru uvedený poskytovatelem, obvykle 5060. Zadejte 0, chcete-li server a port vyhledat přes DNS (SRV).",
               "trunk_local_port": "Ponechte 0 pro automatickou volbu. Při registraci přes UDP může každý trunk používat v Home Assistantu vlastní port, například 5070 nebo 5072.",
               "trunk_domain": "Prázdné pole použije adresu serveru; vyplňte pouze jinou doménu určenou poskytovatelem.",
               "trunk_auth_username": "Prázdné pole použije jméno SIP výše; vyplňte pouze samostatné přihlašovací jméno od poskytovatele.",
@@ -1043,7 +1043,7 @@
               },
               "data_description": {
                 "trunk_transport": "Ponechte UDP, pokud poskytovatel neurčí TCP nebo TLS. Povolení velkých zpráv pro zahájení hovoru je v pokročilém nastavení.",
-                "trunk_port": "Použijte port serveru uvedený poskytovatelem, obvykle 5060.",
+                "trunk_port": "Použijte port serveru uvedený poskytovatelem, obvykle 5060. Zadejte 0, chcete-li server a port vyhledat přes DNS (SRV).",
                 "trunk_local_port": "Ponechte 0 pro automatickou volbu. Při registraci přes UDP může každý trunk používat v Home Assistantu vlastní port, například 5070 nebo 5072.",
                 "trunk_domain": "Prázdné pole použije adresu serveru; vyplňte pouze jinou doménu určenou poskytovatelem.",
                 "trunk_auth_username": "Prázdné pole použije jméno SIP výše; vyplňte pouze samostatné přihlašovací jméno od poskytovatele.",
