@@ -22,6 +22,7 @@
           "sip_port": "Porta SIP",
           "rtp_port": "Porta RTP",
           "advertise_host": "Host/IP HA annunciato",
+          "sip_remote_phones": "Telefoni SIP da Internet",
           "assist_intents": "Abilita intent Assist",
           "assist_endpoint_enabled": "Includi assistente vocale",
           "debug_mode": "Diagnostica SIP e media dettagliata",
@@ -38,6 +39,7 @@
           "sip_port": "Porta di ascolto dell'endpoint SIP HA. HA accetta signaling SIP sia su UDP sia su TCP su questa porta.",
           "rtp_port": "Porta UDP RTP base per media e relay HA.",
           "advertise_host": "Override opzionale pubblicato nelle rubriche ESP. Usalo quando HA è dietro routing, NAT, LXC, VPN o più subnet e l'indirizzo annunciato automaticamente non è raggiungibile dagli ESP.",
+          "sip_remote_phones": "Usa il nome host dell'URL esterno di Home Assistant per la segnalazione SIP, l'audio e il video fuori dalla rete locale. I telefoni in LAN mantengono l'indirizzo locale. Inoltra le porte SIP e RTP sul router. Nessuna porta viene aperta automaticamente.",
           "assist_intents": "Permette di chiamare e gestire vocalmente le chiamate con l'assistente (per esempio: \"Hey Jarvis, chiama Cucina\"). Abilita comandi Assist opzionali per chiamare, riagganciare, rispondere e rifiutare; i nomi pronunciati vengono risolti dinamicamente dalla rubrica VoIP live.",
           "assist_endpoint_enabled": "Aggiunge un interno SIP collegato direttamente a una pipeline Assist di Home Assistant, senza integrazioni VoIP o listener SIP separati.",
           "debug_mode": "Aggiunge dettagli su SIP, RTP e media. Non registra l'audio delle chiamate. Per seguire le decisioni di instradamento, abilita la registrazione di debug dalla pagina dell'integrazione VoIP Stack.",
@@ -78,6 +80,9 @@
               "registrar_min_expires": "Durata minima registrazione (secondi)",
               "registrar_max_expires": "Durata massima registrazione (secondi)",
               "registrar_contact_limit": "Contact registrati massimi per account",
+              "sip_public_host": "Indirizzo pubblico per i telefoni SIP esterni",
+              "sip_public_dns": "Server DNS per l'indirizzo pubblico",
+              "sip_local_networks": "Altre reti locali per i telefoni SIP",
               "audio_rtcp_min_interval": "Intervallo minimo RTCP audio",
               "local_redirect_max_hops": "Numero massimo di inoltri locali"
             },
@@ -100,6 +105,9 @@
               "voicemail_login_code": "Componi questo codice (predefinito `*98`), poi digita l'interno e il relativo PIN. Con `mailbox+401` passi direttamente alla richiesta del PIN dell'interno 401.",
               "voicemail_deposit_prefix": "Aggiungi il numero dell'interno dopo il prefisso. Con il prefisso predefinito `*60`, componi `*60401` oppure `voicemail+401` per lasciare un messaggio senza far squillare l'interno 401.",
               "conference_sip_ringing_timeout": "0 elimina il limite di risposta dei membri SIP; i timer del protocollo restano attivi.",
+              "sip_public_host": "Solo per i telefoni SIP esterni. Se vuoi usare un altro indirizzo per la segnalazione, l'audio e il video, inserisci un indirizzo IPv4 pubblico o un nome host DDNS. Lascia vuoto per usare il nome host dell'URL esterno di Home Assistant.",
+              "sip_public_dns": "Se il DNS locale restituisce un indirizzo della rete interna per il nome host DDNS, inserisci l'indirizzo IPv4 di un server DNS che restituisce l'indirizzo pubblico. Lascia vuoto per usare il DNS di sistema.",
+              "sip_local_networks": "I telefoni su queste reti usano l'indirizzo locale di Home Assistant. Aggiungi una rete IPv4 per voce in formato CIDR, ad esempio 10.20.0.0/16. Questa impostazione non concede l'accesso.",
               "local_redirect_max_hops": "Limite degli inoltri verso account locali verificati. Gli inoltri remoti dei trunk restano rifiutati."
             }
           }
@@ -545,6 +553,8 @@
     },
     "error": {
       "sip_rtp_port_conflict": "SIP e RTP devono usare porte diverse.",
+      "invalid_sip_public_address": "Per l'accesso da Internet, configura l'URL esterno di Home Assistant o inserisci un indirizzo IPv4 pubblico valido o un nome host DDNS valido. Se specifichi un server DNS, usa il suo indirizzo IPv4.",
+      "invalid_sip_local_networks": "Inserisci una rete IPv4 per voce in formato CIDR, ad esempio 10.20.0.0/16. Escludi 0.0.0.0/0 e le reti multicast.",
       "assist_extension_invalid": "L'interno dell'assistente vocale deve contenere da 1 a 255 cifre.",
       "assist_extension_conflict": "L'interno dell'assistente vocale è già usato da un'altra rotta.",
       "trunk_server_required": "Il server trunk è obbligatorio.",
@@ -887,6 +897,9 @@
         "phone_password_required": "La password SIP è obbligatoria.",
         "phone_forward_target_required": "La destinazione è obbligatoria con la policy Inoltra.",
         "phone_alias_conflict": "Nome, interno o username è già usato da un altro telefono.",
+        "phone_name_taken": "Questo nome diventerebbe anche il nome utente SIP, già usato da {phone}. Inserisci un nome utente SIP diverso o cambia il nome.",
+        "phone_extension_taken": "{phone} usa già questo interno.",
+        "phone_username_taken": "{phone} usa già questo nome utente SIP.",
         "mailbox_removal_failed": "Impossibile eliminare la casella. Ripristina l'accesso alla cartella dei media e riprova.",
         "phone_not_found": "Il telefono fisico non esiste più.",
         "phone_line_occupied": "Questa linea fisica è già assegnata a un altro account.",
@@ -1701,7 +1714,7 @@
       "step": {
         "user": {
           "title": "Assistente telefonico",
-          "description": "Assegna un interno all'assistente e chiamalo da un telefono interno per provarlo. [Configura un receptionist per le chiamate esterne](https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist)",
+          "description": "Assegna un interno all'assistente e chiamalo da un telefono interno per provarlo.",
           "data": {
             "name": "Nome",
             "extension": "Interno",

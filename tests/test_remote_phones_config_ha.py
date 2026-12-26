@@ -1,0 +1,143 @@
+"""Remote SIP phone settings round-trip through the native HA entry editor."""
+
+import json
+
+from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.helpers.selector import BooleanSelector, TextSelector
+from homeassistant.helpers.translation import async_get_translations
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
+
+from custom_components.voip_stack.diagnostics import TO_REDACT
+from custom_components.voip_stack.ha.configuration.config import entry_transport_config
+from custom_components.voip_stack.ha.configuration.remote_phones import public_host
+from .test_voicemail_codes_flow_ha import custom_integrations as custom_integrations, flows as flows, open_settings
+
+pytestmark = pytest.mark.ha
+
+DEFAULTS = {
+    "sip_remote_phones": False,
+    "sip_public_host": "",
+    "sip_public_dns": "",
+    "sip_local_networks": [],
+}
+
+
+async def test_remote_phones_are_optional_on_an_isolated_lan(hass, flows):
+    hass.config.external_url = None
+    form = await flows.async_init("voip_stack", context={"source": "user"})
+    schema = form["data_schema"].schema
+    assert isinstance(schema["sip_remote_phones"], BooleanSelector)
+    advanced = schema["advanced"]
+    assert advanced.options["collapsed"]
+    for key in ("sip_public_host", "sip_public_dns", "sip_local_networks"):
+        assert isinstance(advanced.schema.schema[key], TextSelector)
+    assert advanced.schema.schema["sip_local_networks"].config["multiple"]
+    result = await flows.async_configure(form["flow_id"], {})
+    assert result["type"] == "create_entry"
+    assert DEFAULTS.items() <= result["data"].items()
+    assert DEFAULTS.items() <= entry_transport_config().items()
+
+
+async def test_native_sip_settings_have_labels_help_and_errors_in_every_language(hass, flows):
+    await flows.async_init("voip_stack", context={"source": "user"})
+    prefix = "component.voip_stack.config."
+    for language in ("ar", "cs", "de", "en", "fr", "it", "pt-BR"):
+        texts = await async_get_translations(hass, language, "config", {"voip_stack"})
+        for key in DEFAULTS:
+            section = "" if key == "sip_remote_phones" else "sections.advanced."
+            for name in ("data", "data_description"):
+                assert texts[f"{prefix}step.user.{section}{name}.{key}"].strip()
+        for error in ("invalid_sip_public_address", "invalid_sip_local_networks"):
+            assert texts[f"{prefix}error.{error}"].strip()
+
+
+async def test_external_url_follows_ha_changes_without_copying_it_into_sip_settings(hass, flows):
+    hass.config.external_url = "https://Home.Example.org:8123/ha"
+    entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=7, data={"advertise_host": "10.1.1.4"})
+    entry.add_to_hass(hass)
+    form = await open_settings(flows, entry)
+    video = await flows.async_configure(form["flow_id"], {"sip_remote_phones": True, "experimental_sip_video": True})
+    assert video["step_id"] == "video"
+    result = await flows.async_configure(video["flow_id"], {})
+    assert result["reason"] == "reconfigure_successful"
+    config = entry_transport_config(entry)
+    assert config["sip_remote_phones"] and config["sip_public_host"] == ""
+    assert config["advertise_host"] == "10.1.1.4"
+    assert public_host(hass, config) == "home.example.org"
+    hass.config.external_url = "http://new.example.org."
+    assert public_host(hass, config) == "new.example.org"
+    hass.config.external_url = None
+    assert public_host(hass, config) == ""
+
+
+async def test_advanced_settings_can_be_saved_preserved_and_cleared(hass, flows):
+    hass.config.external_url = None
+    entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=7, data={})
+    entry.add_to_hass(hass)
+    form = await open_settings(flows, entry)
+    result = await flows.async_configure(form["flow_id"], {
+        "sip_remote_phones": True,
+        "advanced": {
+            "sip_public_host": "  Phones.Example.org. ",
+            "sip_public_dns": " 10.1.2.3 ",
+            "sip_local_networks": [" 10.4.0.5/16 ", "10.4.0.0/16", "", "100.72.0.0/24"],
+        },
+    })
+    assert result["reason"] == "reconfigure_successful"
+    saved = {
+        "sip_public_host": "phones.example.org",
+        "sip_public_dns": "10.1.2.3",
+        "sip_local_networks": ["10.4.0.0/16", "100.72.0.0/24"],
+    }
+    assert "advanced" not in entry.data
+    assert saved.items() <= entry.data.items()
+    assert saved.items() <= entry_transport_config(entry).items()
+    assert public_host(hass, entry.data) == "phones.example.org"
+    diagnostics = json.dumps(async_redact_data(entry.as_dict(), TO_REDACT))
+    for private in (saved["sip_public_host"], saved["sip_public_dns"], *saved["sip_local_networks"]):
+        assert private not in diagnostics
+    form = await open_settings(flows, entry)
+    assert form["data_schema"]({})["sip_remote_phones"]
+    assert saved.items() <= form["data_schema"].schema["advanced"].schema({}).items()
+    await flows.async_configure(form["flow_id"], {"sip_remote_phones": False})
+    assert not entry.data["sip_remote_phones"] and saved.items() <= entry.data.items()
+    form = await open_settings(flows, entry)
+    await flows.async_configure(form["flow_id"], {"advanced": {key: DEFAULTS[key] for key in saved}})
+    assert DEFAULTS.items() <= entry.data.items()
+
+
+@pytest.mark.parametrize("advanced", [
+    {}, {"sip_public_host": "192.168.10.2"}, {"sip_public_host": "100.70.0.1"},
+    {"sip_public_host": "224.1.2.3"}, {"sip_public_host": "999.0.0.1"},
+    {"sip_public_host": "sip:phones.example.org"}, {"sip_public_host": "https://phones.example.org/"},
+    {"sip_public_host": "home.local"}, {"sip_public_host": "bad..example.org"},
+    {"sip_public_host": "2001:db8::1"}, {"sip_public_host": "home.example.org:5060"},
+    {"sip_public_dns": "dns.example.org"}, {"sip_public_dns": "0.0.0.0"},
+    {"sip_public_dns": "224.0.0.1"}, {"sip_public_dns": "::1"},
+    {"sip_local_networks": ["192.168.1.0"]}, {"sip_local_networks": ["10.0.0.0/33"]},
+    {"sip_local_networks": ["0.0.0.0/0"]}, {"sip_local_networks": ["ff00::/8"]},
+    {"sip_local_networks": ["10.0.0.0/8", "224.0.0.0/4"]},
+])
+async def test_invalid_remote_settings_keep_saved_lan_and_open_advanced(hass, flows, advanced):
+    hass.config.external_url = "https://valid.example.org" if advanced else None
+    saved = {"advertise_host": "10.1.2.3"}
+    entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=7, data=saved)
+    entry.add_to_hass(hass)
+    form = await open_settings(flows, entry)
+    result = await flows.async_configure(form["flow_id"], {"sip_remote_phones": True, "advanced": advanced})
+    error = "invalid_sip_local_networks" if "sip_local_networks" in advanced else "invalid_sip_public_address"
+    assert result["errors"] == {"advanced": error}
+    assert not result["data_schema"].schema["advanced"].options["collapsed"]
+    assert entry.data == saved
+
+
+@pytest.mark.parametrize("url", [
+    "https://10.1.2.3:8123", "https://[::1]", "https://bad.example.org:65536",
+    "https://user@phones.example.org", "https://[invalid", "invalid", "ftp://phones.example.org",
+    "https://home.ex\nample.org", "https://home.arpa",
+])
+async def test_invalid_external_url_can_be_overridden_by_a_public_literal(hass, url):
+    hass.config.external_url = url
+    assert public_host(hass, {}) == ""
+    assert public_host(hass, {"sip_public_host": " 1.1.1.1 "}) == "1.1.1.1"

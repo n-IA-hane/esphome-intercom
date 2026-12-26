@@ -22,6 +22,7 @@
           "sip_port": "SIP port",
           "rtp_port": "RTP port",
           "advertise_host": "Inzerovaný HA hostitel/IP",
+          "sip_remote_phones": "Telefony SIP přes internet",
           "assist_intents": "Povolit záměry Assist",
           "assist_endpoint_enabled": "Zahrnout hlasového asistenta",
           "debug_mode": "Podrobná diagnostika SIP a médií",
@@ -38,6 +39,7 @@
           "sip_port": "Naslouchací port pro SIP koncový bod HA. HA na tomto portu automaticky přijímá SIP signalizaci přes UDP i TCP.",
           "rtp_port": "Základní RTP UDP port pro média a přenosy HA.",
           "advertise_host": "Volitelné přepsání adresy zveřejňované v telefonních seznamech ESP. Použijte v případě, že se HA nachází za směrovačem, NAT, LXC, VPN nebo ve více podsítích a automaticky oznámená adresa není pro zařízení ESP dostupná.",
+          "sip_remote_phones": "Pro signalizaci SIP, zvuk a video mimo místní síť se použije název hostitele z externí adresy URL Home Assistantu. Telefony v síti LAN si ponechají místní adresu. Na směrovači nastavte přesměrování portů SIP a RTP. Žádné porty se neotevřou automaticky.",
           "assist_intents": "Registrovat volitelné obslužné rutiny Assist pro volání, ukončení hovoru, přijetí a odmítnutí (např. \"Hey Jarvis, call Kitchen\"). Vyslovená jména kontaktů se dynamicky vyhodnocují oproti aktuálnímu telefonnímu seznamu VoIP.",
           "assist_endpoint_enabled": "Přidat SIP klapku propojenou přímo s konverzačním asistentem Home Assistant Assist. Není vyžadována žádná samostatná VoIP integrace ani SIP posluchač.",
           "debug_mode": "Přidá podrobnosti o SIP, RTP a médiích. Pro sledování směrování hovorů zapněte na stránce integrace VoIP Stack ladicí protokolování.",
@@ -78,6 +80,9 @@
               "registrar_min_expires": "Minimum registration lifetime (seconds)",
               "registrar_max_expires": "Maximum registration lifetime (seconds)",
               "registrar_contact_limit": "Maximum registered Contacts per account",
+              "sip_public_host": "Veřejná adresa pro externí telefony SIP",
+              "sip_public_dns": "Server DNS pro veřejnou adresu",
+              "sip_local_networks": "Další místní sítě pro telefony SIP",
               "audio_rtcp_min_interval": "Minimum audio RTCP interval",
               "local_redirect_max_hops": "Maximum local redirect hops"
             },
@@ -100,6 +105,9 @@
               "ivr_prompt_timeout": "Maximální doba každé hlasové nabídky, včetně vytvoření a přenosu řeči.",
               "voicemail_menu_setup_timeout": "Maximální doba pro přijetí hovoru a přípravu médií před spuštěním nabídky schránky.",
               "voicemail_greeting_timeout": "Maximální doba pro přijetí hovoru, přípravu médií a přehrání pozdravu před nahráním hlasové zprávy.",
+              "sip_public_host": "Volitelné, pouze pro externí telefony SIP. Zadejte veřejnou adresu IPv4 nebo název hostitele DDNS pro signalizaci, zvuk a video. Pokud pole zůstane prázdné, použije se název hostitele z externí adresy URL Home Assistantu.",
+              "sip_public_dns": "Pokud místní server DNS vrací pro název hostitele DDNS adresu z místní sítě, zadejte adresu IPv4 serveru DNS, který vrací veřejnou adresu. Ponecháte-li pole prázdné, použije se systémový server DNS.",
+              "sip_local_networks": "Telefony v těchto sítích používají místní adresu Home Assistantu. Do každé položky zadejte jednu síť IPv4 ve formátu CIDR, například 10.20.0.0/16. Toto nastavení neuděluje přístup.",
               "local_redirect_max_hops": "Limit redirects to verified local accounts. Remote trunk redirects remain rejected."
             }
           }
@@ -545,6 +553,8 @@
     },
     "error": {
       "sip_rtp_port_conflict": "SIP a RTP musí používat různé porty.",
+      "invalid_sip_public_address": "Pro přístup přes internet nastavte externí adresu URL Home Assistantu nebo zadejte platnou veřejnou adresu IPv4 či název hostitele DDNS. Pokud zadáváte server DNS, použijte jeho adresu IPv4.",
+      "invalid_sip_local_networks": "Do každé položky zadejte jednu síť IPv4 ve formátu CIDR, například 10.20.0.0/16. Vynechte 0.0.0.0/0 a sítě multicast.",
       "assist_extension_invalid": "Klapka hlasového asistenta musí obsahovat 1 až 255 číslic.",
       "assist_extension_conflict": "Klapka hlasového asistenta je již využívána jinou trasou.",
       "trunk_server_required": "Je vyžadován server trunku.",
@@ -887,6 +897,9 @@
         "phone_password_required": "Je vyžadováno SIP heslo.",
         "phone_forward_target_required": "Pro strategii Přesměrování je vyžadován cílový bod.",
         "phone_alias_conflict": "Jméno, klapka nebo uživatelské jméno je již využíváno jiným telefonem.",
+        "phone_name_taken": "Tento název by se použil i jako uživatelské jméno SIP, které již používá {phone}. Zadejte jiné uživatelské jméno SIP nebo změňte název.",
+        "phone_extension_taken": "{phone} již používá tuto linku.",
+        "phone_username_taken": "{phone} již používá toto uživatelské jméno SIP.",
         "mailbox_removal_failed": "Schránku nelze odstranit. Obnovte přístup ke složce médií a zkuste to znovu.",
         "phone_not_found": "Fyzický telefon již neexistuje.",
         "phone_line_occupied": "Tato fyzická linka je již přiřazena jinému účtu.",
@@ -1701,7 +1714,7 @@
       "step": {
         "user": {
           "title": "Telefonní asistent",
-          "description": "Přidělte asistentovi linku a vyzkoušejte ho zavoláním z interního telefonu. [Nastavení recepce pro externí hovory](https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist)",
+          "description": "Přidělte asistentovi linku a vyzkoušejte ho zavoláním z interního telefonu.",
           "data": {
             "name": "Název",
             "extension": "Linka",

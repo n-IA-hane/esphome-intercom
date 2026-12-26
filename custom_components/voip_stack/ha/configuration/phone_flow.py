@@ -29,7 +29,7 @@ from .codec_settings import without_codec_preferences
 from .managed_phones import CONF_ESPHOME_ENROLLMENTS, EXTRA_LINE, MANAGED_ACCOUNT_ID, bound_handset
 from homeassistant.data_entry_flow import Required as visible_required
 from ...pbx.plan.mailbox_address import MailboxCodes
-from .config_validation import route_namespace_conflicts, mailbox_route_aliases
+from .config_validation import conflicting_route, mailbox_route_aliases, RouteOccupancy
 from .phone_config import (
     CONF_PHONE_AUTO_ANSWER,
     CONF_PHONE_CONFERENCE_GROUP,
@@ -101,6 +101,9 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
     _kind: EndpointKind | None = None
     _reconfigure = False
     _suggested_password = ""
+    _submitted: Mapping[str, Any] | None = None
+    _conflicting_field = ""
+    _conflicting_owner = ""
     _initial_password: str | None = None
     _account_draft = None
     _pending_contact: PendingAccountContact | None = None
@@ -444,7 +447,12 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                         "selector": SelectSelector({"options": list(by_label), "custom_value": True, "mode": "dropdown"})}}
                 })
         sections = _ACCOUNT_WITH_QUICK_CONTACTS if self._initial_quick is not None else ACCOUNT_FORM_SECTIONS
-        return SectionedSchema(vol.Schema(fields), sections,
+        # Redisplay form values, never treat a rejected submission as persisted
+        # state for credential, ownership, binding or mailbox revision checks.
+        schema = vol.Schema(fields)
+        if self._submitted is not None and draft is None:
+            schema = self.add_suggested_values_to_schema(schema, self._submitted)
+        return SectionedSchema(schema, sections,
             errors=errors, error_key="phone_policy_invalid")
 
     def _validate_aliases(
@@ -463,7 +471,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             else ""
         )
         entry = self._get_entry()
-        return not route_namespace_conflicts(
+        existing = _entry_route_mappings(entry, entry.data, exclude_subentry_id=current_id)
+        conflict = conflicting_route(
             candidate_routes=(extension,) if username else (name, extension),
             candidate_username=username,
             candidate_mailbox_routes=mailbox_route_aliases({
@@ -474,12 +483,15 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 ring_group,
                 conference_group,
             ),
-            existing=_entry_route_mappings(
-                entry,
-                entry.data,
-                exclude_subentry_id=current_id,
-            ),
+            existing=existing,
         )
+        if conflict is None:
+            return True
+        if conflict in (username, extension):
+            occupied = RouteOccupancy(existing)
+            self._conflicting_owner = occupied.route_conflict(conflict) or ""
+            self._conflicting_field = CONF_PHONE_USERNAME if conflict == username else CONF_PHONE_EXTENSION
+        return False
 
     def _normalized_common(
         self,
@@ -556,6 +568,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             and not offline_target
         ):
             errors[CONF_PHONE_OFFLINE_FORWARD_TARGET] = "phone_forward_target_required"
+        self._conflicting_field = self._conflicting_owner = ""
         if not self._validate_aliases(
             name=name,
             extension=extension,
@@ -565,6 +578,8 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             voicemail=voicemail,
         ):
             errors["base"] = "phone_alias_conflict"
+            if self._conflicting_field == CONF_PHONE_USERNAME and not str(values.get(CONF_PHONE_USERNAME) or "").strip():
+                self._conflicting_field = CONF_PHONE_EXTENSION if self._pending_contact and extension else CONF_PHONE_NAME
         endpoint_id = str(current.get(CONF_PHONE_ENDPOINT_ID) or "")
         if not self._reconfigure and not errors:
             self._account_draft = draft_phone_subentry(
@@ -1076,7 +1091,13 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         query = {"entry_id": self._get_entry().entry_id}
         if self._reconfigure and self.context.get("subentry_id"):
             query.update(account=self.context["subentry_id"], mobile="1")
+        errors = kwargs.get("errors", {})
+        placeholders = {}
+        if errors.get("base") == "phone_alias_conflict" and self._conflicting_owner:
+            errors.setdefault(self._conflicting_field, f"phone_{self._conflicting_field}_taken")
+            placeholders["phone"] = self._conflicting_owner
         return self.async_show_form(**kwargs, description_placeholders={
+            **placeholders,
             "contacts_url": "/voip-stack-contacts?" + urlencode(query),
             "voicemail_contacts_url": "/voip-stack-contacts?" + urlencode(
                 {key: value for key, value in query.items() if key != "mobile"}),
@@ -1101,10 +1122,16 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             self.hass, self._get_entry(), str(self._current_data().get(CONF_PHONE_ENDPOINT_ID) or ""))
         if self._account_credentials_changed():
             return self.async_abort(reason="account_changed")
+        self._submitted = None
         if user_input is not None:
             if (self._reconfigure and self._initial_mailbox is not None
                     and self._initial_mailbox != _mailbox_snapshot(self._current_data())):
                 return self.async_abort(reason="account_changed")
+            try:
+                self._submitted = flatten_form_sections(user_input, _ACCOUNT_WITH_QUICK_CONTACTS)
+            except ValueError:
+                # The normalizer reports malformed sections below.
+                pass
             data, errors = self._normalized_common(
                 user_input, kind=EndpointKind.SIP_ACCOUNT
             )

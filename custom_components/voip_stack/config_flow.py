@@ -51,6 +51,7 @@ from .ha.configuration.config_validation import (
     mailbox_namespace_conflicts,
 )
 from .ha.configuration.phone_config import PHONE_SUBENTRY_TYPE
+from .ha.configuration.remote_phones import public_host, remote_phone_config
 from .ha.configuration.const import (
     CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES,
     DEFAULT_MAX_DIALOG_SUBSCRIPTION_EXPIRES,
@@ -98,6 +99,10 @@ def _pbx_advanced_fields(existing):
         NumberSelectorConfig(min=field.minimum, max=field.maximum, step=1, mode="box"))
     fields.update({vol.Optional(key, default=value): TextSelector()
                    for key, value in MailboxCodes.from_data(existing).as_data().items()})
+    for key in ("sip_public_host", "sip_public_dns"):
+        fields[vol.Optional(key, default=existing.get(key, ""))] = TextSelector()
+    fields[vol.Optional("sip_local_networks", default=existing.get("sip_local_networks", []))] = TextSelector(
+        TextSelectorConfig(multiple=True))
     return fields
 
 
@@ -114,6 +119,7 @@ def _apply_pbx_advanced(user_input, existing):
                 **{key: value for key, value in advanced.items() if key in initial_service_timeouts()}}
     user_input["service_timeouts"] = initial_service_timeouts(settings)
     policy = {**registrar_policy_defaults(), **existing, **advanced}
+    user_input.update(remote_phone_config({**policy, **user_input}))
     codes = MailboxCodes.from_data(policy)
     codes.validate()
     user_input.update(codes.as_data())
@@ -425,6 +431,7 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                     "rtp_port", default=defaults["rtp_port"]
                 ): _port_selector(),
                 vol.Optional("advertise_host", default=defaults["advertise_host"]): str,
+                vol.Required("sip_remote_phones", default=existing.get("sip_remote_phones", False)): BooleanSelector(),
                 vol.Required(
                     CONF_ASSIST_INTENTS,
                     default=defaults[CONF_ASSIST_INTENTS],
@@ -471,14 +478,17 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors[ASSIST_LIMIT] = "invalid_assist_limit"
             try:
                 _apply_pbx_advanced(user_input, existing)
+                if user_input["sip_remote_phones"] and not public_host(self.hass, user_input):
+                    errors["advanced"] = "invalid_sip_public_address"
                 if MailboxCodes.from_data(user_input) != MailboxCodes.from_data(existing):
                     mappings = _entry_route_mappings(_current_entry, {**existing, **user_input})
                     if route := mailbox_conflicting_route(mappings):
                         errors["advanced"] = "voicemail_code_in_use"
                         placeholders["route"] = route
             except (ValueError, TypeError, OverflowError) as error:
-                errors["advanced"] = ("invalid_mailbox_codes" if str(error) == "invalid_mailbox_codes"
-                                      else "advanced_policy_invalid")
+                errors["advanced"] = str(error) if str(error) in {
+                    "invalid_mailbox_codes", "invalid_sip_public_address", "invalid_sip_local_networks",
+                } else "advanced_policy_invalid"
             from .pbx.plan.ringing_policy import validate_ringing_timeout
             try:
                 user_input["default_ringing_timeout"] = validate_ringing_timeout(

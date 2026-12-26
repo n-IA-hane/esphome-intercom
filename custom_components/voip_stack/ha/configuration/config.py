@@ -40,6 +40,7 @@ from .const import (
     VOIP_STACK_SIP_PORT,
 )
 from ..runtime.entry import runtime_data
+from .remote_phones import remote_phone_config
 from ...pbx.plan.trunk_policy import EXTERNAL_CALL_ALLOWED_NUMBERS, EXTERNAL_CALL_BLOCKED_ENDPOINTS, inbound_trunk_destination
 
 
@@ -70,6 +71,7 @@ def entry_transport_config(entry: ConfigEntry | None = None) -> dict:
 
     return {
         **policy,
+        **remote_phone_config(data),
         EXTERNAL_CALL_ALLOWED_NUMBERS: account_number_exceptions(entry),
         SIP_INVITE_TIMEOUT: SIP_INVITE_TIMEOUT_FIELD.validate(
             data.get(SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD.default)),
@@ -155,6 +157,7 @@ def transport_config(hass: HomeAssistant) -> dict:
         "sip_port": VOIP_STACK_SIP_PORT,
         "rtp_port": VOIP_STACK_RTP_PORT,
         "advertise_host": "",
+        **remote_phone_config({}),
     }
 
 

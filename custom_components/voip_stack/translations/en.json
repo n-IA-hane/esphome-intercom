@@ -22,6 +22,7 @@
           "sip_port": "SIP port",
           "rtp_port": "RTP port",
           "advertise_host": "Advertised HA host/IP",
+          "sip_remote_phones": "SIP phones over the Internet",
           "assist_intents": "Enable Assist intents",
           "assist_endpoint_enabled": "Include voice assistant",
           "debug_mode": "Detailed SIP and media diagnostics",
@@ -38,6 +39,7 @@
           "sip_port": "Listen port for the HA SIP endpoint. HA accepts SIP signaling over both UDP and TCP on this port.",
           "rtp_port": "Base RTP UDP port for HA media and relays.",
           "advertise_host": "Optional override published in ESP phonebooks. Use this when HA is behind routing, NAT, LXC, VPN, or multiple subnets and the automatically announced address is not reachable by ESP devices.",
+          "sip_remote_phones": "Use the hostname from Home Assistant's external URL for SIP signaling, audio and video outside your network. Phones on the LAN keep the local address. Forward the SIP and RTP ports on your router. No ports open automatically.",
           "assist_intents": "Register optional Assist handlers for call, hang up, answer and decline (\"Hey Jarvis, call Kitchen\"). Spoken contact names are resolved dynamically against the live VoIP phonebook.",
           "assist_endpoint_enabled": "Add a SIP extension backed directly by a Home Assistant Assist pipeline. No separate VoIP integration or SIP listener is required.",
           "debug_mode": "Adds SIP, RTP and media diagnostics. Does not record call audio. To follow call routing, choose Enable debug logging on the VoIP Stack integration page.",
@@ -78,6 +80,9 @@
               "registrar_min_expires": "Minimum registration lifetime (seconds)",
               "registrar_max_expires": "Maximum registration lifetime (seconds)",
               "registrar_contact_limit": "Maximum registered Contacts per account",
+              "sip_public_host": "Public address for external SIP phones",
+              "sip_public_dns": "DNS server for the public address",
+              "sip_local_networks": "Additional local networks for SIP phones",
               "audio_rtcp_min_interval": "Minimum audio RTCP interval",
               "local_redirect_max_hops": "Maximum local redirect hops"
             },
@@ -100,6 +105,9 @@
               "voicemail_login_code": "Dial this code (default `*98`), then enter the extension and its PIN. For extension 401, dial `mailbox+401` to go straight to the PIN prompt.",
               "voicemail_deposit_prefix": "Add the extension after the prefix. With the default `*60`, dial `*60401` or `voicemail+401` to leave a message without ringing extension 401.",
               "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
+              "sip_public_host": "Optional override for external SIP phones only. Enter a public IPv4 address or a DDNS hostname for signaling, audio and video. Leave blank to use the hostname from Home Assistant's external URL.",
+              "sip_public_dns": "If your local DNS returns a LAN address for the DDNS hostname, enter the IPv4 address of a DNS server that returns the public address. Leave blank to use the system DNS.",
+              "sip_local_networks": "Phones on these networks use the local Home Assistant address. Add one IPv4 network per entry in CIDR notation, such as 10.20.0.0/16. This setting does not grant access.",
               "local_redirect_max_hops": "Limit redirects to verified local accounts. Remote trunk redirects remain rejected."
             }
           }
@@ -545,6 +553,8 @@
     },
     "error": {
       "sip_rtp_port_conflict": "SIP and RTP must use different ports.",
+      "invalid_sip_public_address": "For Internet access, set Home Assistant's external URL or enter a valid public IPv4 address or DDNS hostname. If you specify a DNS server, use its IPv4 address.",
+      "invalid_sip_local_networks": "Enter one IPv4 network per entry in CIDR notation, such as 10.20.0.0/16. Do not include 0.0.0.0/0 or multicast networks.",
       "assist_extension_invalid": "The voice assistant extension must contain 1 to 255 digits.",
       "assist_extension_conflict": "The voice assistant extension is already used by another route.",
       "trunk_server_required": "Trunk server is required.",
@@ -887,6 +897,9 @@
         "phone_password_required": "A SIP password is required.",
         "phone_forward_target_required": "A forward destination is required for the Forward policy.",
         "phone_alias_conflict": "The name, extension or username is already used by another phone.",
+        "phone_name_taken": "This name would also be the SIP username, which {phone} already uses. Enter a different SIP username or choose another name.",
+        "phone_extension_taken": "{phone} already uses this extension.",
+        "phone_username_taken": "{phone} already uses this SIP username.",
         "mailbox_removal_failed": "The mailbox could not be deleted. Restore access to the media directory and try again.",
         "phone_not_found": "The physical phone no longer exists.",
         "phone_line_occupied": "That physical line is already assigned to another account.",
@@ -1701,7 +1714,7 @@
       "step": {
         "user": {
           "title": "Telephone assistant",
-          "description": "Give your assistant an extension and call it from an internal phone to try it. [Set up a receptionist for outside callers](https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist)",
+          "description": "Give your assistant an extension and call it from an internal phone to try it.",
           "data": {
             "name": "Name",
             "extension": "Extension",

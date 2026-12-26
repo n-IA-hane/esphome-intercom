@@ -22,6 +22,7 @@
           "sip_port": "SIP-Port",
           "rtp_port": "RTP-Port",
           "advertise_host": "Angekündigter HA-Host/IP",
+          "sip_remote_phones": "SIP-Telefone über das Internet",
           "assist_intents": "Assist-Intents aktivieren",
           "assist_endpoint_enabled": "Sprachassistent einbinden",
           "debug_mode": "Detaillierte SIP- und Mediendiagnose",
@@ -38,6 +39,7 @@
           "sip_port": "Abhörport für den HA-SIP-Endpunkt. HA akzeptiert SIP-Signalisierung über UDP und TCP an diesem Port.",
           "rtp_port": "Basis-RTP-UDP-Port für HA-Medien und Relays.",
           "advertise_host": "Optionale Überschreibung in ESP-Telefonbüchern veröffentlicht. Nützlich, wenn sich HA hinter Routing, NAT, LXC, VPN oder mehreren Subnetzen befindet und die automatisch angekündigte Adresse für ESP-Geräte nicht erreichbar ist.",
+          "sip_remote_phones": "Verwendet den Hostnamen der externen URL von Home Assistant für SIP-Signalisierung, Audio und Video außerhalb des lokalen Netzwerks. Telefone im LAN behalten die lokale Adresse. Richten Sie am Router eine Weiterleitung für die SIP- und RTP-Ports ein. Es werden keine Ports automatisch geöffnet.",
           "assist_intents": "Optionale Assist-Handler zum Anrufen, Auflegen, Annehmen und Ablehnen registrieren (z. B. \"Hey Jarvis, Kitchen anrufen\"). Gesprochene Kontaktnamen werden dynamisch anhand des Live-VoIP-Telefonbuchs aufgelöst.",
           "assist_endpoint_enabled": "Fügt eine SIP-Nebenstelle hinzu, die direkt von einer Home Assistant Assist-Pipeline bedient wird. Es ist keine separate VoIP-Integration oder ein SIP-Listener erforderlich.",
           "debug_mode": "Ergänzt Details zu SIP, RTP und Medien. Für das Anrufrouting auf der Integrationsseite von VoIP Stack die Debug-Protokollierung aktivieren.",
@@ -78,6 +80,9 @@
               "registrar_min_expires": "Minimum registration lifetime (seconds)",
               "registrar_max_expires": "Maximum registration lifetime (seconds)",
               "registrar_contact_limit": "Maximum registered Contacts per account",
+              "sip_public_host": "Öffentliche Adresse für externe SIP-Telefone",
+              "sip_public_dns": "DNS-Server für die öffentliche Adresse",
+              "sip_local_networks": "Weitere lokale Netze für SIP-Telefone",
               "audio_rtcp_min_interval": "Minimum audio RTCP interval",
               "local_redirect_max_hops": "Maximum local redirect hops"
             },
@@ -100,6 +105,9 @@
               "ivr_prompt_timeout": "Maximale Dauer jeder gesprochenen Menüansage, einschließlich Spracherzeugung und Übertragung.",
               "voicemail_menu_setup_timeout": "Maximale Zeit zum Annehmen des Anrufs und Vorbereiten der Medien, bevor das Mailboxmenü startet.",
               "voicemail_greeting_timeout": "Maximale Zeit zum Annehmen des Anrufs, Vorbereiten der Medien und Abspielen der Begrüßung vor der Aufnahme einer Sprachnachricht.",
+              "sip_public_host": "Optional, nur für externe SIP-Telefone. Geben Sie für Signalisierung, Audio und Video eine öffentliche IPv4-Adresse oder einen DDNS-Hostnamen ein. Bei leerem Feld wird der Hostname der externen URL von Home Assistant verwendet.",
+              "sip_public_dns": "Falls der lokale DNS-Server für den DDNS-Hostnamen eine interne Adresse zurückgibt, geben Sie die IPv4-Adresse eines DNS-Servers ein, der die öffentliche Adresse liefert. Lassen Sie das Feld leer, um den DNS-Server des Systems zu verwenden.",
+              "sip_local_networks": "Telefone in diesen Netzen verwenden die lokale Adresse von Home Assistant. Gib pro Eintrag ein IPv4-Netz in CIDR-Schreibweise an, zum Beispiel 10.20.0.0/16. Diese Einstellung gewährt keinen Zugriff.",
               "local_redirect_max_hops": "Limit redirects to verified local accounts. Remote trunk redirects remain rejected."
             }
           }
@@ -545,6 +553,8 @@
     },
     "error": {
       "sip_rtp_port_conflict": "SIP und RTP müssen unterschiedliche Ports verwenden.",
+      "invalid_sip_public_address": "Konfigurieren Sie für den Internetzugriff die externe URL von Home Assistant oder geben Sie eine gültige öffentliche IPv4-Adresse oder einen gültigen DDNS-Hostnamen ein. Geben Sie einen optionalen DNS-Server als IPv4-Adresse an.",
+      "invalid_sip_local_networks": "Gib pro Eintrag ein IPv4-Netz in CIDR-Schreibweise an, zum Beispiel 10.20.0.0/16. Schließe 0.0.0.0/0 und Multicast-Netze aus.",
       "assist_extension_invalid": "Die Sprachassistent-Nebenstelle muss 1 bis 255 Ziffern enthalten.",
       "assist_extension_conflict": "Die Sprachassistent-Nebenstelle wird bereits von einer anderen Route verwendet.",
       "trunk_server_required": "Trunk-Server ist erforderlich.",
@@ -887,6 +897,9 @@
         "phone_password_required": "Ein SIP-Passwort ist erforderlich.",
         "phone_forward_target_required": "Für die Weiterleitungsrichtlinie ist ein Weiterleitungsziel erforderlich.",
         "phone_alias_conflict": "Der Name, die Durchwahl oder der Benutzername wird bereits von einem anderen Telefon verwendet.",
+        "phone_name_taken": "Dieser Name würde auch als SIP-Benutzername verwendet. {phone} verwendet ihn bereits. Gib einen anderen SIP-Benutzernamen ein oder ändere den Namen.",
+        "phone_extension_taken": "{phone} verwendet diese Durchwahl bereits.",
+        "phone_username_taken": "{phone} verwendet diesen SIP-Benutzernamen bereits.",
         "mailbox_removal_failed": "Die Mailbox konnte nicht gelöscht werden. Zugriff auf das Medienverzeichnis wiederherstellen und den Vorgang erneut versuchen.",
         "phone_not_found": "Das physische Telefon existiert nicht mehr.",
         "phone_line_occupied": "Diese physische Leitung ist bereits einem anderen Konto zugeordnet.",
@@ -1701,7 +1714,7 @@
       "step": {
         "user": {
           "title": "Telefonassistent",
-          "description": "Weisen Sie dem Assistenten eine Nebenstelle zu und rufen Sie ihn zum Test von einem internen Telefon aus an. [Empfang für externe Anrufe einrichten](https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist)",
+          "description": "Weisen Sie dem Assistenten eine Nebenstelle zu und rufen Sie ihn zum Test von einem internen Telefon aus an.",
           "data": {
             "name": "Name",
             "extension": "Nebenstelle",

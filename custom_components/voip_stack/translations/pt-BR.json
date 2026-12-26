@@ -22,6 +22,7 @@
           "sip_port": "Porta SIP",
           "rtp_port": "Porta RTP",
           "advertise_host": "Host/IP anunciado do Home Assistant",
+          "sip_remote_phones": "Telefones SIP pela Internet",
           "assist_intents": "Ativar intents do Assist",
           "assist_endpoint_enabled": "Incluir assistente de voz",
           "debug_mode": "Diagnóstico detalhado de SIP e mídia",
@@ -38,6 +39,7 @@
           "sip_port": "Porta de escuta do endpoint SIP do Home Assistant. O Home Assistant aceita sinalização SIP por UDP e TCP nessa porta.",
           "rtp_port": "Porta UDP base de RTP para mídia e retransmissões do Home Assistant.",
           "advertise_host": "Substituição opcional publicada nas agendas telefônicas dos ESPs. Use quando o Home Assistant estiver atrás de roteamento, NAT, LXC, VPN ou múltiplas sub-redes e o endereço anunciado automaticamente não puder ser alcançado pelos ESPs.",
+          "sip_remote_phones": "Usa o nome de host da URL externa do Home Assistant para sinalização SIP, áudio e vídeo fora da rede local. Os telefones na LAN mantêm o endereço local. Configure o encaminhamento das portas SIP e RTP no roteador. Nenhuma porta é aberta automaticamente.",
           "assist_intents": "Registra handlers opcionais do Assist para ligar, desligar, atender e recusar chamadas (\"Ei Jarvis, ligue para Cozinha\"). Os nomes falados são resolvidos dinamicamente na agenda telefônica VoIP atual.",
           "assist_endpoint_enabled": "Adiciona uma extensão SIP atendida diretamente por uma pipeline do Home Assistant Assist. Não é necessária outra integração VoIP nem outro listener SIP.",
           "debug_mode": "Adiciona detalhes sobre SIP, RTP e mídia. Para acompanhar o roteamento de chamadas, ative o registro de depuração na página da integração VoIP Stack.",
@@ -78,6 +80,9 @@
               "registrar_min_expires": "Minimum registration lifetime (seconds)",
               "registrar_max_expires": "Maximum registration lifetime (seconds)",
               "registrar_contact_limit": "Maximum registered Contacts per account",
+              "sip_public_host": "Endereço público para telefones SIP externos",
+              "sip_public_dns": "Servidor DNS para o endereço público",
+              "sip_local_networks": "Redes locais adicionais para telefones SIP",
               "audio_rtcp_min_interval": "Minimum audio RTCP interval",
               "local_redirect_max_hops": "Maximum local redirect hops"
             },
@@ -100,6 +105,9 @@
               "ivr_prompt_timeout": "Duração máxima de cada mensagem falada do menu, incluindo geração e transmissão da fala.",
               "voicemail_menu_setup_timeout": "Tempo máximo para atender e preparar a mídia antes de iniciar o menu da caixa postal.",
               "voicemail_greeting_timeout": "Tempo máximo para atender, preparar a mídia e reproduzir a saudação antes de gravar uma mensagem de voz.",
+              "sip_public_host": "Opcional, apenas para telefones SIP externos. Informe um endereço IPv4 público ou um nome de host DDNS para sinalização, áudio e vídeo. Deixe em branco para usar o nome de host da URL externa do Home Assistant.",
+              "sip_public_dns": "Se o DNS local retornar um endereço da rede interna para o nome de host DDNS, informe o endereço IPv4 de um servidor DNS que retorne o endereço público. Deixe em branco para usar o DNS do sistema.",
+              "sip_local_networks": "Os telefones nessas redes usam o endereço local do Home Assistant. Adicione uma rede IPv4 por entrada no formato CIDR, por exemplo 10.20.0.0/16. Esta configuração não concede acesso.",
               "local_redirect_max_hops": "Limit redirects to verified local accounts. Remote trunk redirects remain rejected."
             }
           }
@@ -545,6 +553,8 @@
     },
     "error": {
       "sip_rtp_port_conflict": "SIP e RTP devem usar portas diferentes.",
+      "invalid_sip_public_address": "Para acesso pela Internet, configure a URL externa do Home Assistant ou informe um endereço IPv4 público ou um nome de host DDNS válido. Se especificar um servidor DNS, use o endereço IPv4 dele.",
+      "invalid_sip_local_networks": "Insira uma rede IPv4 por entrada no formato CIDR, por exemplo 10.20.0.0/16. Exclua 0.0.0.0/0 e as redes multicast.",
       "assist_extension_invalid": "A extensão do assistente de voz deve conter de 1 a 255 dígitos.",
       "assist_extension_conflict": "A extensão do assistente de voz já está sendo usada por outra rota.",
       "trunk_server_required": "O servidor do tronco é obrigatório.",
@@ -887,6 +897,9 @@
         "phone_password_required": "A senha SIP é obrigatória.",
         "phone_forward_target_required": "Um destino de encaminhamento é obrigatório para a política Encaminhar.",
         "phone_alias_conflict": "O nome, a extensão ou o usuário já está sendo usado por outro telefone.",
+        "phone_name_taken": "Este nome também seria o usuário SIP, que {phone} já usa. Informe outro usuário SIP ou altere o nome.",
+        "phone_extension_taken": "{phone} já usa este ramal.",
+        "phone_username_taken": "{phone} já usa este usuário SIP.",
         "mailbox_removal_failed": "Não foi possível excluir a caixa postal. Restaure o acesso ao diretório de mídia e tente novamente.",
         "phone_not_found": "O telefone físico não existe mais.",
         "phone_line_occupied": "Esta linha física já está atribuída a outra conta.",
@@ -1701,7 +1714,7 @@
       "step": {
         "user": {
           "title": "Assistente telefônico",
-          "description": "Atribua um ramal ao assistente e ligue de um telefone interno para testar. [Configurar uma recepção para chamadas externas](https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist)",
+          "description": "Atribua um ramal ao assistente e ligue de um telefone interno para testar.",
           "data": {
             "name": "Nome",
             "extension": "Ramal",

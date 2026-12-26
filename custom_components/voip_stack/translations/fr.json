@@ -22,6 +22,7 @@
           "sip_port": "Port SIP",
           "rtp_port": "Port RTP",
           "advertise_host": "Hôte/IP de HA annoncé",
+          "sip_remote_phones": "Téléphones SIP via Internet",
           "assist_intents": "Activer les intentions Assist",
           "assist_endpoint_enabled": "Inclure l'assistant vocal",
           "debug_mode": "Diagnostics SIP et média détaillés",
@@ -38,6 +39,7 @@
           "sip_port": "Port d'écoute du point de terminaison SIP de HA. HA accepte la signalisation SIP en UDP et en TCP sur ce port.",
           "rtp_port": "Port UDP RTP de base pour les médias et les relais de HA.",
           "advertise_host": "Remplacement facultatif publié dans les annuaires des téléphones ESP. À utiliser lorsque HA se trouve derrière un routage, un NAT, un LXC, un VPN ou plusieurs sous-réseaux et que l'adresse annoncée automatiquement n'est pas joignable par les appareils ESP.",
+          "sip_remote_phones": "Utilise le nom d’hôte de l’URL externe de Home Assistant pour la signalisation SIP, l’audio et la vidéo hors du réseau local. Les téléphones sur le réseau local conservent l’adresse locale. Redirigez les ports SIP et RTP sur votre routeur. Aucun port ne s’ouvre automatiquement.",
           "assist_intents": "Enregistre les gestionnaires Assist facultatifs pour appeler, raccrocher, répondre et refuser (« Hey Jarvis, appelle la cuisine »). Les noms de contacts prononcés sont résolus dynamiquement dans l'annuaire VoIP actif.",
           "assist_endpoint_enabled": "Ajoute une extension SIP adossée directement à un pipeline Assist de Home Assistant. Aucune intégration VoIP ni aucun écouteur SIP distinct n'est nécessaire.",
           "debug_mode": "Ajoute des diagnostics SIP, RTP et média sans enregistrer l'audio des appels. Pour suivre le routage, choisissez Activer la journalisation de débogage sur la page de l'intégration VoIP Stack.",
@@ -78,6 +80,9 @@
               "registrar_min_expires": "Minimum registration lifetime (seconds)",
               "registrar_max_expires": "Maximum registration lifetime (seconds)",
               "registrar_contact_limit": "Maximum registered Contacts per account",
+              "sip_public_host": "Adresse publique pour les téléphones SIP externes",
+              "sip_public_dns": "Serveur DNS pour l’adresse publique",
+              "sip_local_networks": "Réseaux locaux supplémentaires pour les téléphones SIP",
               "audio_rtcp_min_interval": "Minimum audio RTCP interval",
               "local_redirect_max_hops": "Maximum local redirect hops"
             },
@@ -100,6 +105,9 @@
               "voicemail_login_code": "Composez ce code (par défaut `*98`), puis saisissez le numéro de poste et son code PIN. Avec `mailbox+401`, vous passez directement à la saisie du code PIN du poste 401.",
               "voicemail_deposit_prefix": "Ajoutez le numéro de poste après le préfixe. Avec le préfixe par défaut `*60`, composez `*60401` ou `voicemail+401` pour laisser un message sans faire sonner le poste 401.",
               "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
+              "sip_public_host": "Facultatif, uniquement pour les téléphones SIP externes. Indiquez une adresse IPv4 publique ou un nom d’hôte DDNS pour la signalisation, l’audio et la vidéo. Laissez ce champ vide pour utiliser le nom d’hôte de l’URL externe de Home Assistant.",
+              "sip_public_dns": "Si le DNS local renvoie une adresse du réseau interne pour le nom d’hôte DDNS, indiquez l’adresse IPv4 d’un serveur DNS qui renvoie l’adresse publique. Laissez ce champ vide pour utiliser le DNS du système.",
+              "sip_local_networks": "Les téléphones sur ces réseaux utilisent l’adresse locale de Home Assistant. Ajoutez un réseau IPv4 par entrée en notation CIDR, par exemple 10.20.0.0/16. Ce réglage n’accorde aucun droit d’accès.",
               "local_redirect_max_hops": "Limit redirects to verified local accounts. Remote trunk redirects remain rejected."
             }
           }
@@ -545,6 +553,8 @@
     },
     "error": {
       "sip_rtp_port_conflict": "SIP et RTP doivent utiliser des ports différents.",
+      "invalid_sip_public_address": "Pour l’accès par Internet, configurez l’URL externe de Home Assistant ou indiquez une adresse IPv4 publique ou un nom d’hôte DDNS valide. Si vous indiquez un serveur DNS, utilisez son adresse IPv4.",
+      "invalid_sip_local_networks": "Saisissez un réseau IPv4 par entrée en notation CIDR, par exemple 10.20.0.0/16. Excluez 0.0.0.0/0 et les réseaux de multidiffusion.",
       "assist_extension_invalid": "L'extension de l'assistant vocal doit contenir de 1 à 255 chiffres.",
       "assist_extension_conflict": "L'extension de l'assistant vocal est déjà utilisée par une autre route.",
       "trunk_server_required": "Le serveur du trunk est obligatoire.",
@@ -887,6 +897,9 @@
         "phone_password_required": "Un mot de passe SIP est obligatoire.",
         "phone_forward_target_required": "Une destination de renvoi est obligatoire pour la politique « Renvoi ».",
         "phone_alias_conflict": "Le nom, l'extension ou l'identifiant est déjà utilisé par un autre téléphone.",
+        "phone_name_taken": "Ce nom servirait aussi d’identifiant SIP, déjà utilisé par {phone}. Saisissez un autre identifiant SIP ou changez le nom.",
+        "phone_extension_taken": "{phone} utilise déjà ce numéro de poste.",
+        "phone_username_taken": "{phone} utilise déjà cet identifiant SIP.",
         "mailbox_removal_failed": "La boîte vocale n'a pas pu être supprimée. Rétablissez l'accès au dossier des médias et réessayez.",
         "phone_not_found": "The physical phone no longer exists.",
         "phone_line_occupied": "That physical line is already assigned to another account.",
@@ -1701,7 +1714,7 @@
       "step": {
         "user": {
           "title": "Assistant téléphonique",
-          "description": "Attribuez un numéro de poste à votre assistant et appelez-le depuis un poste interne pour le tester. [Configurer un accueil pour les appels externes](https://github.com/n-IA-hane/esphome-intercom/blob/dev/docs/ASSIST_INTENTS.md#set-up-a-telephone-only-receptionist)",
+          "description": "Attribuez un numéro de poste à votre assistant et appelez-le depuis un poste interne pour le tester.",
           "data": {
             "name": "Nom",
             "extension": "Poste",
