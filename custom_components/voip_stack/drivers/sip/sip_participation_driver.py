@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+from time import monotonic
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
@@ -437,6 +438,17 @@ class SipLegDriver(ParticipantDriver):
         source = self.media_source()
         await source.audio_leg.start()
         self.require_current()
+        if self.client is None and not self.session.answer_committed:
+            deadline = source.invite.video_answer_not_before
+            if deadline and (remaining := deadline - monotonic()) > 0:
+                # The connection is still provisional here. CANCEL can retire
+                # it without exposing an accepted call or holding up teardown.
+                try:
+                    async with asyncio.timeout(remaining):
+                        await self.session.termination_started.wait()
+                except TimeoutError:
+                    pass
+                self.require_current()
 
     def source_answer_sdp(self, media: object | None = None, *, local_ip: str | None = None) -> str:
         """Describe this permanent leg's accepted port for a SIP response."""

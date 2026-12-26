@@ -16,6 +16,7 @@ from ...core.rtp_payload_map import PayloadMap
 import asyncio
 from dataclasses import replace
 import secrets
+from time import monotonic
 from .sip_listener_request import SipRequestResult, matches_cancel, matches_retransmission as _same_request_transaction
 from ...core.codec_capabilities import supports_dahua_pcm
 from ...core.audio_capabilities import HA_AUDIO_CAPABILITIES
@@ -1253,6 +1254,13 @@ class SipIncomingInvites:
                 replaces=initial.replaces,
                 **remote_video_target.as_remote_video_fields(),
             )
+            # On this Android build a rapid final answer can leave the camera
+            # unopened despite an accepted VP8 offer. Count ringing time toward
+            # the observed startup window, never delay a refresh or audio call.
+            if (current is None and not initial.received_via_trunk and video_format is not None
+                    and video_format.encoding == "VP8" and video_format.direction in {"sendrecv", "sendonly"}
+                    and request.header("User-Agent").strip() == "Zoiper v2.10.20.18"):
+                offer = replace(offer, video_answer_not_before=monotonic() + 1.2)
             return ipv4_phone_media(offer, request)
         except Exception as err:
             _LOGGER.debug("SIP INVITE parse failed: %s", err)

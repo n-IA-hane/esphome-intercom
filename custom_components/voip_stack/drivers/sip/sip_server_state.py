@@ -110,6 +110,7 @@ class SipInvite:
     outbound_trunk_id: str = ""
     identified_source_endpoint_id: str = ""
     authenticated_username: str = ""
+    video_answer_not_before: float = field(default=0.0, compare=False, repr=False, kw_only=True)
     audio_source_hint: str = field(default="", kw_only=True)
     video_source_hint: str = field(default="", kw_only=True)
     max_forwards: int | None = None
