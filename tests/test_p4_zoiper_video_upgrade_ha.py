@@ -1,7 +1,9 @@
-"""Registered answerer re-offers H.264 after declining the P4's JPEG call."""
+"""Registered answerer re-offers H.264 after declining an ESP JPEG call."""
 
 import asyncio
+import base64
 import socket
+import subprocess
 from unittest.mock import AsyncMock
 
 import av
@@ -11,6 +13,7 @@ import pytest
 from custom_components.voip_stack.core import rtp, sdp, sip, video_rtp
 from custom_components.voip_stack.core.opus_codec import OpusDecoder, OpusEncoder
 from custom_components.voip_stack.core.audio_format import AudioFormat
+from custom_components.voip_stack.core.sip_invite_size import InviteSizePolicy
 from custom_components.voip_stack.drivers.sip import calls as sip_calls
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 from custom_components.voip_stack.ha.composition import endpoint_runtime
@@ -26,10 +29,21 @@ from .test_trunk_calls_ha import sip_test_account
 pytestmark = pytest.mark.ha
 
 
-class P4Peer(SipCallClient):
+class EspPeer(SipCallClient):
     """Model the ESP's own offer independently of the PBX's offer planner."""
 
     def _render_initial_offer(self, plan):
+        if self.video_direction == "recvonly":
+            return (
+                "v=0\r\no=- 1 1 IN IP4 127.0.0.2\r\ns=Round\r\nc=IN IP4 127.0.0.2\r\nt=0 0\r\n"
+                f"m=audio {self.local_rtp_port} RTP/AVP 96 97 120 122 126\r\n"
+                "a=rtpmap:96 L16/48000/1\r\na=rtpmap:97 L16/16000/1\r\n"
+                "a=rtpmap:120 telephone-event/8000\r\na=rtpmap:122 telephone-event/16000\r\n"
+                "a=rtpmap:126 telephone-event/48000\r\na=ptime:10\r\na=maxptime:20\r\na=sendrecv\r\n"
+                f"m=video {self.local_video_rtp_port} RTP/AVP 26\r\na=rtpmap:26 JPEG/90000\r\n"
+                "a=imageattr:26 recv [x=[8:8:240],y=[8:8:240],sar=1.0,q=1.0]\r\n"
+                "a=framerate:10\r\na=recvonly\r\n"
+            )
         return (
             "v=0\r\no=- 1 1 IN IP4 127.0.0.2\r\ns=P4\r\nc=IN IP4 127.0.0.2\r\nt=0 0\r\n"
             f"m=audio {self.local_rtp_port} RTP/AVP 96 97 9 120 122 126\r\n"
@@ -57,13 +71,13 @@ def peer_sdp(audio_port, video_port, version):
     ).encode()
 
 
-async def video_upgrade(phone, video_port, monkeypatch):
+async def video_upgrade(phone, video_port, monkeypatch, *, cseq=2, direction="sendrecv", sprop=""):
     replies = asyncio.Queue()
     receive = phone.datagram_received
 
     def observe(raw, address):
         msg = sip.parse_message(raw)
-        if msg.is_response and msg.header("CSeq") == "2 INVITE":
+        if msg.is_response and msg.header("CSeq") == f"{cseq} INVITE":
             replies.put_nowait(msg)
         else:
             receive(raw, address)
@@ -73,20 +87,23 @@ async def video_upgrade(phone, video_port, monkeypatch):
     port = phone.transport.get_extra_info("sockname")[1]
     target = str(sip.parse_sip_uri(request.header("Contact")))
     headers = [
-        ("Via", f"SIP/2.0/UDP 127.0.0.1:{port};branch=z9hG4bK-zoiper-video;rport"),
+        ("Via", f"SIP/2.0/UDP 127.0.0.1:{port};branch=z9hG4bK-zoiper-video-{cseq};rport"),
         ("From", request.header("To") + ";tag=bedroom"),
         ("To", request.header("From")), ("Call-ID", request.header("Call-ID")),
         ("Contact", f"<sip:bedroom@127.0.0.1:{port}>"),
     ]
-    offer = peer_sdp(phone.rtp_socket.getsockname()[1], video_port, 2)
+    offer = peer_sdp(phone.rtp_socket.getsockname()[1], video_port, cseq)
+    if sprop:
+        offer = offer.replace(b"level-asymmetry-allowed=1", f"sprop-parameter-sets={sprop}".encode())
+    offer = offer.removesuffix(b"a=sendrecv\r\n") + f"a={direction}\r\n".encode()
     phone.transport.sendto(sip.build_request("INVITE", target, headers + [
-        ("CSeq", "2 INVITE"), ("Content-Type", "application/sdp")], offer), phone.remote)
+        ("CSeq", f"{cseq} INVITE"), ("Content-Type", "application/sdp")], offer), phone.remote)
     async with asyncio.timeout(5):
         while (reply := await replies.get()).status_code < 200:
             pass
     if 200 <= reply.status_code < 300:
-        headers[0] = ("Via", f"SIP/2.0/UDP 127.0.0.1:{port};branch=z9hG4bK-zoiper-ack;rport")
-    phone.transport.sendto(sip.build_request("ACK", target, headers + [("CSeq", "2 ACK")]), phone.remote)
+        headers[0] = ("Via", f"SIP/2.0/UDP 127.0.0.1:{port};branch=z9hG4bK-zoiper-ack-{cseq};rport")
+    phone.transport.sendto(sip.build_request("ACK", target, headers + [("CSeq", f"{cseq} ACK")]), phone.remote)
     return reply
 
 
@@ -170,8 +187,74 @@ async def check_video(video, camera, peer):
         assert pixel[color] > 180 and sum(pixel) - pixel[color] < 80
 
 
-@pytest.mark.parametrize("hangup", ["p4", "zoiper"])
-async def test_registered_answerer_adds_h264_to_p4_jpeg_call(lab, monkeypatch, hangup):
+def portrait_frame(color):
+    return subprocess.check_output([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+        f"color=c={color}:s=1080x2400:r=10", "-frames:v", "1", "-c:v", "libx264",
+        "-threads", "1", "-profile:v", "baseline", "-tune", "zerolatency", "-f", "h264", "pipe:1",
+    ])
+
+
+async def check_round_resume(relay, client, receiver, phone, video, camera, monkeypatch, blue, sprop):
+    """Inactive retires the converter. A new accepted offer needs a fresh worker."""
+    port = video.getsockname()[1]
+    ports = (relay.left_port, relay.right_port)
+    sequence, timestamp = 300, 90000
+
+    async def picture(frame, channel):
+        nonlocal sequence, timestamp
+        loop = asyncio.get_running_loop()
+        decoder = video_rtp.JpegDepacketizer()
+        for _ in range(30):
+            for packet in video_rtp.packetize_annex_b(frame, payload_type=105, sequence=sequence,
+                                                      timestamp=timestamp, ssrc=0x4567):
+                await loop.sock_sendto(video, rtp.build_packet(packet), ("127.0.0.1", relay.right_port))
+                sequence = rtp.next_sequence(packet.sequence)
+            timestamp += 9000
+            try:
+                async with asyncio.timeout(.1):
+                    while True:
+                        raw, source = await loop.sock_recvfrom(camera, 65535)
+                        if len(raw) < 12 or raw[1] & 127 != 26:
+                            continue
+                        assert source == ("127.0.0.1", relay.left_port)
+                        jpeg = decoder.push(rtp.parse_packet(raw))
+                        if jpeg is None:
+                            continue
+                        decoded = av.CodecContext.create("mjpeg", "r").decode(av.Packet(jpeg.data))[0].to_image()
+                        assert decoded.size == (112, 240)
+                        pixel = decoded.convert("RGB").getpixel((56, 120))
+                        if pixel[channel] > 180 and sum(pixel) - pixel[channel] < 80:
+                            return
+            except TimeoutError:
+                continue
+        pytest.fail(f"No new JPEG on the round receiver, drops={relay.rtp_drop_reasons}")
+
+    await picture(blue, 2)
+    for cseq, direction, expected in ((3, "inactive", "inactive"), (4, "sendrecv", "recvonly")):
+        async with asyncio.timeout(3):
+            while client.remote_offer_pending or receiver.remote_offer_pending:
+                await asyncio.sleep(0)
+        reply = await video_upgrade(phone, port, monkeypatch, cseq=cseq, direction=direction, sprop=sprop)
+        assert reply.status_code == 200
+        section = sdp.parse_video_sdp(reply.body)
+        assert section and section["direction"] == expected, reply.body
+        assert section["media_port"] == relay.right_port
+        async with asyncio.timeout(3):
+            while client.remote_offer_pending or receiver.remote_offer_pending:
+                await asyncio.sleep(0)
+        assert relay.transcodes_from("right") == (direction != "inactive")
+        assert not relay.transcodes_from("left")
+        assert (relay.left_port, relay.right_port) == ports
+    await picture(await asyncio.to_thread(portrait_frame, "red"), 0)
+
+
+@pytest.mark.parametrize(("hangup", "receive_only"), [
+    pytest.param("p4", False, id="p4"),
+    pytest.param("zoiper", False, id="zoiper"),
+    pytest.param("round", True, id="round-resume"),
+])
+async def test_registered_answerer_adds_h264_to_p4_jpeg_call(lab, monkeypatch, hangup, receive_only):
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
     lab.runtime.transport_config.update({CONF_SIP_VIDEO: True, CONF_VIDEO_TRANSCODING: True})
     monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host",
@@ -198,11 +281,22 @@ async def test_registered_answerer_adds_h264_to_p4_jpeg_call(lab, monkeypatch, h
         sock.setblocking(False)
     jpeg = sdp.RtpVideoFormat(payload_type=26, encoding="JPEG", max_framerate=10,
         image_attributes=sdp.parse_imageattr("26 send [x=800,y=800,sar=1.0] recv [x=[8:8:800],y=[8:8:800],sar=1.0,q=1.0]")[1])
-    p4 = P4Peer(local_ip="127.0.0.2", local_name="P4", local_sip_port=0,
+    sprop = ""
+    if receive_only:
+        jpeg = sdp.RtpVideoFormat(payload_type=26, encoding="JPEG", max_framerate=10,
+            image_attributes=sdp.parse_imageattr("26 recv [x=[8:8:240],y=[8:8:240],sar=1.0,q=1.0]")[1])
+        blue = await asyncio.to_thread(portrait_frame, "blue")
+        sprop = ",".join(base64.b64encode(nal).decode("ascii") for nal in video_rtp.split_annex_b(blue)
+                         if nal[0] & 31 in (7, 8))
+        assert sprop
+    p4 = EspPeer(local_ip="127.0.0.2", local_name="P4", local_sip_port=0,
         username=account.username, password=account.password, local_rtp_port=audio.getsockname()[1],
         supported_formats=[AudioFormat(16000, frame_ms=20), AudioFormat(48000, frame_ms=20)],
         local_video_rtp_port=camera.getsockname()[1],
-        video_formats=(jpeg,), generic_video_relay=True)
+        video_formats=(jpeg,), generic_video_relay=True,
+        video_direction="recvonly" if receive_only else "sendrecv")
+    if receive_only:
+        p4.invite_size_policy = InviteSizePolicy(path_mtu=4096)
     updates = []
 
     async def accept(previous, updated, method):
@@ -230,7 +324,7 @@ async def test_registered_answerer_adds_h264_to_p4_jpeg_call(lab, monkeypatch, h
         audio_owners = (relay.left_media, relay.right_media, relay.left_port, relay.right_port)
         await check_audio(relay, audio, phone, 0)
         before_upgrade = client.dialog
-        answer = await video_upgrade(phone, video.getsockname()[1], monkeypatch)
+        answer = await video_upgrade(phone, video.getsockname()[1], monkeypatch, sprop=sprop)
         assert answer.status_code == 200
         assert sdp.parse_video_sdp(answer.body), answer.body
         async with asyncio.timeout(3):
@@ -241,7 +335,8 @@ async def test_registered_answerer_adds_h264_to_p4_jpeg_call(lab, monkeypatch, h
         assert p4.dialog.video_format.encoding == "JPEG"
         assert client.dialog.video_format.encoding == "H264"
         assert relay.video_relay is not None
-        assert relay.video_relay.transcodes_from("left") and relay.video_relay.transcodes_from("right")
+        assert relay.video_relay.transcodes_from("left") == (not receive_only)
+        assert relay.video_relay.transcodes_from("right")
         assert [(method, new.video_format.encoding) for method, _, new in updates] == [("INVITE", "JPEG")]
         _, before, after = updates[0]
         assert before.call_id == after.call_id == call_id
@@ -250,14 +345,21 @@ async def test_registered_answerer_adds_h264_to_p4_jpeg_call(lab, monkeypatch, h
             assert (old.payload_type, old.sample_rate, old.frame_ms) == (
                 new.payload_type, new.sample_rate, new.frame_ms)
         assert before.audio_payloads.receive == after.audio_payloads.receive
-        assert p4.dialog.local_video_direction == client.dialog.local_video_direction == "sendrecv"
+        assert p4.dialog.local_video_direction == client.dialog.local_video_direction == (
+            "recvonly" if receive_only else "sendrecv")
         assert {(f.payload_type, f.sample_rate) for f in sdp.offered_dtmf_formats(answer.body)} == {(101, 8000), (96, 48000)}
         assert {(f.payload_type, f.sample_rate) for f in client.dialog.send_dtmf_formats} == {(101, 48000), (97, 8000)}
         assert lab.calls.resource_for(call_id, "relay") is relay
         assert audio_owners == (relay.left_media, relay.right_media, relay.left_port, relay.right_port)
         await check_audio(relay, audio, phone, 1)
-        await check_video(relay.video_relay, camera, video)
-        if hangup == "p4":
+        if receive_only:
+            assert p4.signaling_transport == client.signaling_transport == "UDP"
+            await check_round_resume(relay.video_relay, client, p4, phone, video, camera, monkeypatch, blue, sprop)
+            assert audio_owners == (relay.left_media, relay.right_media, relay.left_port, relay.right_port)
+            await check_audio(relay, audio, phone, 2)
+        else:
+            await check_video(relay.video_relay, camera, video)
+        if hangup != "zoiper":
             assert p4.bye()
         else:
             phone.remote_hangup(cseq=3)
@@ -265,7 +367,7 @@ async def test_registered_answerer_adds_h264_to_p4_jpeg_call(lab, monkeypatch, h
         task = lab.calls.request_termination(call_id, session.termination_intent)
         if task is not None:
             await task
-        if hangup == "p4":
+        if hangup != "zoiper":
             await asyncio.wait_for(phone.bye.wait(), 2)
         else:
             await asyncio.wait_for(watcher, 2)

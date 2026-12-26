@@ -400,9 +400,19 @@ def answer_video_reinvite[Contract: (SipInvite, SipDialog)](
         peer = optional_video_peer(candidate)
         if peer is None:
             return MediaUpdateRefusal.PEER_REFUSED
-        source_transcodes = retained_video.transcodes_from(source_side)
-        answer = retained_receiver_answer(previous, updated, peer, source_transcodes=source_transcodes,
-            destination_transcodes=retained_video.transcodes_from(destination_side), passthrough=not source_transcodes)
+        # Inactive directions have no live converter. Validate the paths
+        # negotiated by this exchange, just as the next relay generation will.
+        source = negotiated_video_rtp_peer(updated)
+        left, right = (source, peer) if source_side == "left" else (peer, source)
+        try:
+            planned = retained_video.transcode_directions_for(left, right)
+        except (TypeError, ValueError):
+            return MediaUpdateRefusal.UNSUPPORTED_FORMAT
+        if planned and not retained_video.transcoding_configured:
+            return MediaUpdateRefusal.UNAVAILABLE_TRANSPORT
+        answer = retained_receiver_answer(previous, updated, peer,
+            source_transcodes=source_side in planned, destination_transcodes=destination_side in planned,
+            passthrough=source_side not in planned)
         if answer.refusal:
             return MediaUpdateRefusal.UNSUPPORTED_FORMAT
         updated, direction = answer.contract, answer.direction
