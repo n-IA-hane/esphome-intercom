@@ -113,6 +113,13 @@ def account_call_details(data, endpoint_id="", row=None):
     row = row or {}
     source = str(data.get("source_endpoint_id") or "")
     destinations = {str(data.get(key) or "") for key in ("dest_endpoint_id", "target_endpoint_id")}
+    # An invited conference phone is also the mixer's audio source. The
+    # participant dialog retains the invitation direction and room identity.
+    if endpoint_id and endpoint_id == source and endpoint_id in destinations:
+        if row.get("direction") == "recipient":
+            return "incoming", _party(row, "peer_name") or _party(data, "caller")
+        if data.get("endpoint_id") == endpoint_id and data.get("direction") == "incoming":
+            return "incoming", _party(data, "caller", "peer_name")
     if endpoint_id and endpoint_id == source:
         direction = "outgoing"
     elif endpoint_id and endpoint_id in destinations:

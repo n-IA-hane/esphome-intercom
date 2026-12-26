@@ -295,11 +295,16 @@ def _set_browser_phone_call_state(
                 extra["video_status"] = "requested"
     if terminal:
         from ...drivers.sip.outcomes import terminal_reason_fields
+        from ...pbx.call.causes import TerminalReason
 
         extra.update(terminal_reason_fields(extra.get("reason") or extra.get("terminal_reason") or state,
             detail=extra.get("terminal_detail", ""),
             sip_status=extra.get("code") or extra.get("sip_status_code") or 0))
-        store["terminal_reason"] = extra["terminal_reason"]
+        # Only the account view is relative to the phone. The automation
+        # event below retains the session's committed cause and actor.
+        store["terminal_reason"] = (TerminalReason.REMOTE_HANGUP.value
+            if extra["terminal_reason"] == TerminalReason.LOCAL_HANGUP and extra.get("origin") == "remote"
+            else extra["terminal_reason"])
         store["terminal_detail"] = extra["terminal_detail"]
         store["sip_status_code"] = (
             extra.get("code")
@@ -363,8 +368,6 @@ def _set_browser_phone_call_state(
     })
     if state == CallState.IN_CALL.value and session is not None and session.live:
         payload["connected_at"] = session.event_context.connected_at_epoch
-    if terminal and store.get("terminal_reason"):
-        payload["terminal_reason"] = store["terminal_reason"]
     if terminal and store.get("last_terminal_dialed_target"):
         payload["dialed_target"] = store["last_terminal_dialed_target"]
     _LOGGER.debug(

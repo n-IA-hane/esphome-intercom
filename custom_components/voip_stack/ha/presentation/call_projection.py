@@ -287,6 +287,15 @@ def publish_call_projection(
         from .browser_phone_runtime import _set_browser_phone_call_state
 
         endpoint = runtime_data.endpoints.get(event.endpoint_id)
+        caller = snapshot.caller if snapshot is not None else session.caller
+        # An invited member becomes the mixer's source on answer. The room
+        # still called the phone, even after the inviter has disconnected.
+        route_kind = snapshot.route_kind if snapshot is not None else session.route_kind
+        if route_kind == "conference" and (room := metadata.get("conference_room")):
+            caller = room
+            details.update(direction="incoming", peer_name=room, caller_name=room)
+            if state in {"in_call", "held"}:
+                details.update(connected_party=room, answered_by=room)
         _set_browser_phone_call_state(
             hass,
             state,
@@ -296,7 +305,7 @@ def publish_call_projection(
                 or metadata.get("session_device_id")
                 or ""
             ),
-            caller=snapshot.caller if snapshot is not None else session.caller,
+            caller=caller,
             callee=snapshot.callee if snapshot is not None else session.callee,
             call_id=session.call_id,
             **details,

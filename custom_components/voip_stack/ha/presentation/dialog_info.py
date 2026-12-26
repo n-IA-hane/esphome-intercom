@@ -80,6 +80,9 @@ def _snapshot(runtime, selected_endpoint_id=None):
                 # until the common membership transaction commits.
                 peer_id = pending_peer.endpoint_id
                 peer = runtime.endpoints.get(peer_id)
+            invited = session.route_kind == "conference" and session.metadata.get("conference_room")
+            if invited:
+                peer_id, peer = "", None
             application = session.control.application
             contact = getattr(application, "contact", None)
             if source and contact is not None:
@@ -165,7 +168,7 @@ def _snapshot(runtime, selected_endpoint_id=None):
                     DialogState(
                         identity,
                         phases.get(state, "terminated"),
-                        "recipient" if not source or (leg is not None and leg.role == "callback") else "initiator",
+                        "recipient" if invited or not source or (leg is not None and leg.role == "callback") else "initiator",
                         observed_wire,
                         local_tag,
                         remote_tag,

@@ -95,7 +95,7 @@ async def async_ring_conference_members(runtime, *, room_name, caller, source_ho
                 break
             seen.add(identity)
             child = registry.upsert(make_call_id("conference"), state="ringing", owner="router",
-                caller=room_name, callee=member, route_kind="conference",
+                caller=room_name, callee=member, route_kind="conference", conference_room=room_name,
                 endpoint_id=endpoint.endpoint_id if endpoint is not None else "",
                 dest_endpoint_id=endpoint.endpoint_id if endpoint is not None else "",
                 source_call_id=owner.call_id, application_ringing_owned=True)
