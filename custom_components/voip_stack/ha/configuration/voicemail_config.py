@@ -52,13 +52,16 @@ def mailbox_routes_available(hass):
         entry_route_mappings(entry, entry.data))
 
 
-def require_voicemail_config(hass):
+def require_voicemail_config(hass, *, allow_silent=False):
     config = voicemail_config(hass)
-    if not config.get("tts_entity_id") or not config.get("language"):
-        raise ServiceValidationError("Configure the voicemail TTS voice and language in VoIP Stack settings")
-    entity = voice_engine(hass, config["tts_entity_id"])
-    if entity is None:
-        raise ServiceValidationError("The configured voicemail TTS provider is unavailable")
     if not mailbox_routes_available(hass):
         raise ServiceValidationError("Voicemail feature codes conflict with an existing phone, contact or group")
+    if not config.get("tts_entity_id") or not config.get("language"):
+        if allow_silent:
+            return {}
+        raise ServiceValidationError("Configure the voicemail TTS voice and language in VoIP Stack settings")
+    if voice_engine(hass, config["tts_entity_id"]) is None:
+        if allow_silent:
+            return {}
+        raise ServiceValidationError("The configured voicemail TTS provider is unavailable")
     return config

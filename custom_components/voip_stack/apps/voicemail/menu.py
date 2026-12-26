@@ -31,7 +31,7 @@ _LOGGER = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class MenuSettings:
-    language: str
+    language: str | None
     setup_timeout: float
     prompt_timeout: float
     digit_timeout: float
@@ -60,12 +60,16 @@ class VoicemailMenu:
         ivr = self._menu()
         if ivr.has_digits:
             return False
+        if self.settings.language is None:
+            return True
         text = self.services.prompt(self.settings.language, key, **values)
         prompt = self.call.spawn(ivr.play(self.services.speech(text)), name="voicemail-menu-prompt")
         return await self.call.wait_operation(prompt, timeout=self.settings.prompt_timeout)
 
     async def _authorize(self) -> bool:
         ivr = self._menu()
+        if self.settings.language is None and (not self.mailbox_id or self.caller_endpoint_id != self.mailbox_id):
+            return False
         if not self.mailbox_id:
             await self.say("mailbox")
             number = await ivr.collect(terminator="#", require_terminator=False,
@@ -158,18 +162,26 @@ class VoicemailMenu:
             elif not messages:
                 await self.say("empty")
                 return
+            elif self.settings.language is None:
+                # The card obtains this call's snapshot before sending 0<number>#.
+                # Never start or delete the newest recording by default.
+                play = False
             else:
                 await self.say("count", count=len(messages))
             while self.call.current:
                 if play:
                     await self._play_message(archive, messages[selected], selected + 1)
+                    if self.settings.language is None and not ivr.has_digits:
+                        return
                     await self.say("choices")
                 digit = await ivr.next_digit(timeout=self.settings.digit_timeout)
+                if self.settings.language is None and digit != "0" and not (play and digit == "2"):
+                    return
                 play = False
                 if digit == "#":
                     break
                 if digit == "0":
-                    value = await ivr.collect(terminator="#", require_terminator=False,
+                    value = await ivr.collect(terminator="#", require_terminator=self.settings.language is None,
                         timeout=self.settings.interdigit_timeout)
                     if value and 1 <= int(value) <= len(messages):
                         selected, play = int(value) - 1, True

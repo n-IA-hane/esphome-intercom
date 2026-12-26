@@ -74,10 +74,18 @@ def _request_mailbox(hass, request):
     return target.mode, endpoint_directory(hass).get(identity) if identity else None
 
 
+def _menu_voice(hass, mode, driver):
+    """Only the account's own document can select recordings without prompts."""
+    from ...pbx.call.leg_driver import DriverCapability
+    from ..configuration.voicemail_config import require_voicemail_config
+
+    return require_voicemail_config(hass, allow_silent=(
+        mode == "own" and driver is not None and DriverCapability.DOCUMENT_CONTROL in driver.capabilities))
+
+
 async def prepare_voicemail_application(hass, request):
     """Load the archive before a route may withdraw its existing destination."""
     from ...pbx.call.snapshots import CallPrecondition
-    from ..configuration.voicemail_config import require_voicemail_config
 
     session = request.session
     registry = session.state_runtime
@@ -87,7 +95,7 @@ async def prepare_voicemail_application(hass, request):
     _validated_application_settings(hass, endpoint, mode)
     if mode != "deposit":
         try:
-            require_voicemail_config(hass)
+            _menu_voice(hass, mode, request.source_driver)
         except ServiceValidationError as error:
             from ...pbx.plan.errors import PlanAdmissionError
             raise PlanAdmissionError(TerminalReason.APPLICATION_FAILED, str(error),
@@ -99,7 +107,7 @@ async def prepare_voicemail_application(hass, request):
         raise ServiceValidationError("The call changed before voicemail could take control")
     _validated_application_settings(hass, endpoint, mode)
     if mode != "deposit":
-        require_voicemail_config(hass)
+        _menu_voice(hass, mode, request.source_driver)
 
 
 async def start_voicemail_application(hass, session, invite, endpoint, local_ip, *,
@@ -109,9 +117,8 @@ async def start_voicemail_application(hass, session, invite, endpoint, local_ip,
     registry = session.state_runtime
     session.ensure_live()
     control, revision, generation = session.control, session.revision, session.generation
-    from ..configuration.voicemail_config import require_voicemail_config
 
-    voice = require_voicemail_config(hass) if mode != "deposit" else {}
+    voice = _menu_voice(hass, mode, source_driver) if mode != "deposit" else {}
     settings = _validated_application_settings(hass, endpoint, mode)
     archive = await get_archive(hass)
     # Opening the archive can yield while the user edits the mailbox or PBX.
@@ -148,7 +155,7 @@ async def start_voicemail_application(hass, session, invite, endpoint, local_ip,
                 caller_number=caller_number, caller_name=caller_name, caller_origin=session.routing_origin.ingress,
                 recorded_caller=recorded_caller, skip_greeting=skip_greeting)
     else:
-        policy_settings = MenuSettings(voice["language"], *(
+        policy_settings = MenuSettings(voice.get("language"), *(
             resolve_service_timeout(hass, key) for key in ("voicemail_menu_setup_timeout",
                 "ivr_prompt_timeout", "ivr_digit_timeout", "ivr_interdigit_timeout")))
         def factory(call):
@@ -192,9 +199,8 @@ async def enter_voicemail_application(hass, request, local_ip):
     if mode != "login" and (mailbox is None or not mailbox_settings(hass, mailbox.endpoint_id).get("enabled", False)):
         return ApplicationResult.refused(TerminalReason.UNAVAILABLE, "voicemail_unavailable")
     if mode != "deposit":
-        from ..configuration.voicemail_config import require_voicemail_config
         try:
-            require_voicemail_config(hass)
+            _menu_voice(hass, mode, request.source_driver)
         except ServiceValidationError:
             return ApplicationResult.refused(TerminalReason.UNAVAILABLE, "voicemail_voice_unavailable")
     application = await start_voicemail_application(hass, request.session,
