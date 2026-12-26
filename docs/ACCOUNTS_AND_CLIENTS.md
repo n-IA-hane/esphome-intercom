@@ -385,6 +385,14 @@ To turn IPv6 off again, clear the field and save. Schedule the change outside
 active calls because it reloads the listener. Remove any obsolete AAAA record
 or forwarding rule separately so phones stop attempting that route.
 
+### Check a phone that cannot register
+
+In **Settings > System > Logs**, search for `SIP registration authentication failed`.
+The warning identifies the configured account and the source IP seen by the PBX.
+Check the phone's SIP login and password. A normal first challenge or an expired
+challenge does not trigger a warning. Repeated failures for one account produce
+at most one warning per minute while its credentials stay unchanged.
+
 ### Switching networks
 
 When Internet access for SIP phones is enabled, the PBX grants external

@@ -28,8 +28,9 @@ def request(registrar, sequence=1, password="test-password", contacts=None, expi
     uri = "sip:127.0.0.1"
     headers = [("Via", f"SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-test-{sequence}"),
         ("From", "<sip:phone@127.0.0.1>;tag=a"), ("To", "<sip:phone@127.0.0.1>"),
-        ("Call-ID", "policy-registration"), ("CSeq", f"{sequence} REGISTER"), ("Expires", str(expires)),
-        ("Authorization", _digest(challenge, uri, "phone", password, nonce_count=sequence))]
+        ("Call-ID", "policy-registration"), ("CSeq", f"{sequence} REGISTER"), ("Expires", str(expires))]
+    if password is not None:
+        headers.append(("Authorization", _digest(challenge, uri, "phone", password, nonce_count=sequence)))
     for contact in contacts if contacts is not None else ["<sip:phone@192.0.2.10:5060>"]:
         headers.append(("Contact", contact))
     return sip.parse_message(sip.build_request("REGISTER", uri, headers))
@@ -178,3 +179,30 @@ async def test_independent_ordinary_phones_and_expiry_on_network_change(transpor
     assert len(registrar.registered_contacts("phone")) == 3
     now[0] += 121
     assert {item.source_port for item in registrar.registered_contacts("phone")} == {5100, 5300}
+
+
+async def test_invalid_registration_warning_is_bounded_and_excludes_secrets(monkeypatch, caplog):
+    now = [1234.0]
+    monkeypatch.setattr(sip_registrar, "time", SimpleNamespace(time=time.time, monotonic=lambda: now[0]))
+    registrar = owner(configured_registrar_policy(auth_failure_threshold=0))
+    address = ("192.0.2.10", 5060)
+    first = request(registrar, password=None)
+    assert (await registrar.handle_register(first, address, "UDP")).status == 401
+    expired = request(registrar, password="incorrect")
+    for nonce in registrar.nonces:
+        registrar.nonces[nonce] = 0
+    assert (await registrar.handle_register(expired, address, "UDP")).status == 401
+    assert not caplog.records
+    invalid = request(registrar, 2, "incorrect")
+    for _ in range(3):
+        assert (await registrar.handle_register(invalid, address, "UDP")).status == 401
+    assert len(caplog.records) == 1
+    assert "Phone" in caplog.text and address[0] in caplog.text
+    for secret in ("incorrect", "test-password", "nonce=", "response=", "Authorization"):
+        assert secret not in caplog.text
+    now[0] += 61
+    assert (await registrar.handle_register(request(registrar, 3, "incorrect"), address, "TCP")).status == 401
+    assert len(caplog.records) == 2
+    registrar.update_accounts([])
+    assert (await registrar.handle_register(invalid, address, "UDP")).status == 401
+    assert len(caplog.records) == 2

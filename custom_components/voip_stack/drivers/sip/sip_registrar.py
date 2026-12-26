@@ -443,6 +443,7 @@ class SipRegistrar:
         self.local_ip = local_ip
         self.local_sip_port = int(local_sip_port)
         self.accounts = {account.username.casefold(): account for account in accounts}
+        self._next_registration_warning: dict[str, float] = {}
         self._authentication_generations = {username: uuid.uuid4().hex for username in self.accounts}
         self._account_observers = set()
         self._contact_observers = set()
@@ -541,6 +542,7 @@ class SipRegistrar:
                    or not hmac.compare_digest(previous_accounts[username].password.encode(),
                                               self.accounts[username].password.encode())}
         for username in changed:
+            self._next_registration_warning.pop(username, None)
             if username in self.accounts:
                 self._authentication_generations[username] = uuid.uuid4().hex
             else:
@@ -1014,6 +1016,20 @@ class SipRegistrar:
             or not account.enabled
             or authorization_status not in (_AuthorizationStatus.VALID, _AuthorizationStatus.RETRANSMISSION)
         ):
+            # Limit warnings by configured identity, independently of source
+            # blocking. A first challenge or a stale nonce is routine.
+            if (account is not None and account.enabled and desk is None
+                    and authorization_status is _AuthorizationStatus.INVALID
+                    and request.header("Authorization")):
+                key = account.username.casefold()
+                now = time.monotonic()
+                if now >= self._next_registration_warning.get(key, 0):
+                    self._next_registration_warning[key] = now + 60
+                    _LOGGER.warning(
+                        "SIP registration authentication failed for account %r from %s. "
+                        "Check the SIP login and password on the phone",
+                        account.roster_name, addr[0],
+                    )
             remaining = self._failed_authentication(request, addr, transport, authorization_status)
             if remaining:
                 return self._result(403, "Forbidden", (("Retry-After", str(remaining)),))
