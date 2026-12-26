@@ -135,7 +135,13 @@ def test_busy_caller_visible_over_video_then_idle_until_dismissed(popup_page, em
     }""")
     line = page.locator(".notice") if embedded else notice
     assert line.is_visible() and "Citofono" in line.inner_text()
-    line.click()
+    assert line.get_attribute("role") == "button"
+    assert line.get_attribute("aria-live") == "polite"
+    if embedded:
+        line.click()
+    else:
+        line.press("Enter")
+    assert line.get_attribute("role") == ("status" if embedded else None)
     assert "Citofono" not in line.inner_text()
     assert page.evaluate("services") == []
 

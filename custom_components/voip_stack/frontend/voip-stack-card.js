@@ -1315,13 +1315,14 @@ class VoipStackCard extends HTMLElement {
       missed.generation === snapshot.generation && isEstablishedCallState(snapshot.state)) ? missed : null;
   }
 
-  bindBusyNotice(element, occurrence) {
+  bindBusyNotice(element, occurrence, defaultRole = null) {
     const dismiss = () => {
       if (!occurrence || this._busyNotice()?.occurrence !== occurrence) return;
       this._missedWhileBusy.dismissed = true;
       this._render();
     };
     element.classList.toggle("missed-busy", !!occurrence);
+    element.role = occurrence ? "button" : defaultRole;
     element.tabIndex = occurrence ? 0 : -1;
     element.title = occurrence ? this._t("Close") : "";
     element.onclick = occurrence ? dismiss : null;

@@ -460,7 +460,7 @@ class VoipStackDashboardCard extends HTMLElement {
     }
     const missed = this._store.ready && !this._error && !this._store.error && this._owner() &&
       this._phonePresentation.missed;
-    this._phoneView?.bindBusyNotice?.(this._els.notice, missed);
+    this._phoneView?.bindBusyNotice?.(this._els.notice, missed, "status");
     this._els.card.classList.toggle("mailbox-reading", !!reading);
     renderMailboxIndicator(this._els.voicemail, this._els.voicemailCount, mailboxAvailable, mailboxUnread);
     this._els.voicemail.setAttribute("aria-expanded", String(!!mailbox));

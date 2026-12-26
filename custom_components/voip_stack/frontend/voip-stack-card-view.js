@@ -1309,7 +1309,7 @@ export function buildMainCardSkeleton(cardVersion) {
 
     const statusReason = document.createElement("div");
     statusReason.className = "status-reason";
-    statusReason.setAttribute("role", "status");
+    statusReason.setAttribute("aria-live", "polite");
     statusReason.hidden = true;
     card.appendChild(statusReason);
 
