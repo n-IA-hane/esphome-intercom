@@ -622,6 +622,10 @@ export function buildMainCardSkeleton(cardVersion) {
       .status { text-align: center; color: var(--secondary-text-color); font-size: 0.9em; }
       .status-reason { text-align: center; color: var(--secondary-text-color); font-size: 0.85em; margin-top: 4px; padding: 0 12px; word-wrap: break-word; }
       .status-reason[hidden] { display: none; }
+      .video-offer-icon { --mdc-icon-size:20px; display:inline-flex; width:20px; height:20px;
+        vertical-align:middle; color:var(--primary-color,#1976d2); }
+      .video-offer-icon[hidden], .browser-video-hint[hidden] { display:none; }
+      .browser-video-hint { display:block; margin:4px 0 10px; color:var(--secondary-text-color); }
       .status-indicator { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
       .status-indicator.in_call { background: #4caf50; }
       .status-indicator.idle { background: #9e9e9e; }
@@ -1277,6 +1281,12 @@ export function buildMainCardSkeleton(cardVersion) {
     const statusIndicator = document.createElement("span");
     statusIndicator.className = "status-indicator idle";
     statusRow.appendChild(statusIndicator);
+    const videoOfferIcon = document.createElement("ha-icon");
+    videoOfferIcon.className = "video-offer-icon";
+    videoOfferIcon.setAttribute("icon", "mdi:video");
+    videoOfferIcon.setAttribute("aria-hidden", "true");
+    videoOfferIcon.hidden = true;
+    statusRow.appendChild(videoOfferIcon);
     statusRow.appendChild(document.createTextNode(" "));
     const statusText = document.createTextNode("");
     statusRow.appendChild(statusText);
@@ -1513,6 +1523,12 @@ export function buildMainCardSkeleton(cardVersion) {
     videoCameraRow.appendChild(videoCameraCheckbox);
     videoCameraRow.appendChild(videoCameraLabel);
     settingsPanel.appendChild(videoCameraRow);
+    const browserVideoHint = document.createElement("small");
+    browserVideoHint.className = "browser-video-hint";
+    browserVideoHint.id = "browser-video-hint";
+    browserVideoHint.hidden = true;
+    videoCameraCheckbox.setAttribute("aria-describedby", browserVideoHint.id);
+    settingsPanel.appendChild(browserVideoHint);
 
     const idleMediaDevices = buildMediaDeviceControls("voip-settings-media", translate);
     settingsPanel.appendChild(idleMediaDevices.root);
@@ -1681,7 +1697,7 @@ export function buildMainCardSkeleton(cardVersion) {
       destRow, destValueWrap, destLabel, destValue, destSelect, prevBtn, nextBtn, offlinePanel,
       keypadPanel, keypadInput, keypadKeys, keypadGrid,
       renderCallPhoto, answerBtn, declineBtn, hangupBtn, hangupState, hangupPeer, hangupStats, hangupDuration, callBtn, placeholderBtn,
-      statusIndicator, statusText, statusReason,
+      statusIndicator, statusText, statusReason, videoOfferIcon, browserVideoHint,
       audioCallSummary, audioCallDuration, microphoneBtn, microphoneLabel, microphoneIcon,
       transferLabel: transferBtn.querySelector(".settings-label"),
       runtimeControls, keypadBtn, keypadLabel, keypadIcon, settingsBtn, settingsPanel, popupSettings, voicemailBtn, voicemailCount, voicemailPanel, parkBtn, transferBtn, transferHangupBtn, parkingNotice, phoneActivity, recordBtn,

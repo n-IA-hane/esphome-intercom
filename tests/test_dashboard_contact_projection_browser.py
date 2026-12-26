@@ -148,3 +148,21 @@ def test_dashboard_narrow_header_keeps_multiple_call_actions_reachable(dashboard
     })""")
     page.locator(".owner-call .more-calls").tap()
     assert page.locator(".details-dialog .details-row").count() == 2
+
+
+def test_dashboard_incoming_video_offer_matches_visible_occurrence(dashboard_page):
+    page = dashboard_page
+    label = page.locator(".owner-call .call-label")
+    page.evaluate("""() => host.pushOwner({...ownerState,video_offered:true,video_camera_send_enabled:false,
+      sequence:2,revision:2})""")
+    assert label.inner_text() == "Incoming video call"
+    assert page.locator(".owner-call-icon ha-icon").get_attribute("icon") == "mdi:video"
+    page.evaluate("""() => {
+      const owner = fixture.phones.find(row=>row.endpoint_id==='studio');
+      host.push({kind:'delta',revision:1,phones:[{...owner,calls:[{...owner.calls[0],generation:3}]}]});
+    }""")
+    assert label.inner_text() == "Incoming call"
+    page.evaluate("""() => host.pushOwner({...ownerState,generation:3,video_offered:false,video_requested:true,
+      send_video:true,sequence:3,revision:3})""")
+    assert label.inner_text() == "Incoming call"
+    assert page.locator(".owner-call-icon ha-icon").get_attribute("icon") == "mdi:phone-incoming"

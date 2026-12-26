@@ -147,6 +147,11 @@ export function phoneCallPresentation(snapshot = {}) {
     state: offered && !incoming ? outgoing ? "remote_ringing" : "connecting" : state };
 }
 
+/** Camera preferences and video capabilities do not constitute an offer. */
+export function hasIncomingVideoOffer(snapshot) {
+  return !!snapshot?.call_id && snapshot.video_offered === true && phoneCallPresentation(snapshot).incoming;
+}
+
 export function isEstablishedCallState(state) {
   return ["in_call", "held"].includes(String(state || "").trim().toLowerCase());
 }

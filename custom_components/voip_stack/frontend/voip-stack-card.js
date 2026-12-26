@@ -42,6 +42,7 @@ const [
     isEstablishedCallState,
     hasAttachableCallMedia,
     phoneCallPresentation,
+    hasIncomingVideoOffer,
     browserOutgoingVideoIntent,
     formatListFromMetadata,
     formatCallDuration,
@@ -2325,7 +2326,10 @@ class VoipStackCard extends HTMLElement {
 
     // Status
     els.statusIndicator.className = "status-indicator " + statusClass;
-    els.statusText.textContent = this._t(statusText);
+    const videoOffer = accountMode && showAnswer && !this._stopping && hasIncomingVideoOffer(this._accountSnapshot);
+    if (els.videoOfferIcon) els.videoOfferIcon.hidden = !videoOffer;
+    els.statusText.textContent = videoOffer
+      ? [this._t("Incoming video call"), caller].filter(Boolean).join(" · ") : this._t(statusText);
     const number = showAnswer && accountMode && this._accountSnapshot?.caller_number;
     els.statusReason.textContent = [number !== caller && number, this._t(statusReason)].filter(Boolean).join(" · ");
     els.statusReason.hidden = !els.statusReason.textContent;
@@ -2438,6 +2442,19 @@ class VoipStackCard extends HTMLElement {
           !!this._accountSnapshot?.video_camera_send_enabled
         : !!this._videoSendSwitchEntityId;
       els.videoCameraRow.hidden = !(showSettingsPanel && cameraAvailable);
+      if (els.browserVideoHint) {
+        const enabled = this._accountSnapshot?.browser_video_enabled;
+        els.browserVideoHint.hidden = !(accountMode && showSettingsPanel && typeof enabled === "boolean");
+        if (!els.browserVideoHint.hidden) {
+          els.browserVideoHint.textContent = this._t(!enabled
+            ? "Video is off. In VoIP Stack settings, select “Enable SIP video for browser clients”."
+            : !this._accountSupportsVideo()
+              ? "Video is off for this account. Select “Allow video calls” in its settings."
+              : cameraAvailable
+                ? "Remote video appears automatically. This switch only controls your camera."
+                : "Remote video appears automatically. Camera sharing is disabled in VoIP Stack.");
+        }
+      }
       const camera = accountMode ? this._videoCameraControlState() : null;
       els.videoCameraCheckbox.checked = accountMode ? camera.value
         : this._entityState(this._videoSendSwitchEntityId).toLowerCase() === "on";

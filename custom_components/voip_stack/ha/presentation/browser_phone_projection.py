@@ -23,6 +23,7 @@ from homeassistant.core import HomeAssistant
 from ..configuration.config import debug_mode as current_debug_mode
 from ..configuration.config import transport_config as current_transport_config
 from ..configuration.const import (
+    CONF_SIP_VIDEO,
     CONF_VIDEO_CAMERA_SEND,
     CONF_VIDEO_TRANSCODING,
 )
@@ -583,6 +584,7 @@ def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
         "video_direction": store.get("video_direction", "inactive"),
         "auto_answer": _account_auto_answer(hass, endpoint_id),
         "send_video": False,
+        "browser_video_enabled": bool(transport_config.get(CONF_SIP_VIDEO, False)),
         "video_camera_send_enabled": bool(
             transport_config.get(CONF_VIDEO_CAMERA_SEND, False)
         ),

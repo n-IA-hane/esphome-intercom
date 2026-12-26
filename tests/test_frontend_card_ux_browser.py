@@ -1415,3 +1415,47 @@ def test_transfer_requires_fresh_selection_and_excludes_both_participants(card_p
     assert page.evaluate("sent") == [{"device_id":"desk-device", "call_id":"talk",
                                       "expected_generation":4, "destination":"204"}]
     assert page.evaluate("card._accountDestination") == "kitchen"
+
+
+def test_incoming_video_offer_is_independent_of_camera_permission(card_page):
+    page = card_page
+    page.evaluate("""() => {
+      window.present = patch => {
+        Object.assign(card._accountSnapshot,patch);
+        card._render();
+      };
+      present({state:'ringing',direction:'incoming',call_id:'incoming-1',generation:1,caller:'Porta $&',
+        capabilities:['audio','video'],video_camera_send_enabled:false,send_video:false,video_offered:true});
+    }""")
+    status = page.get_by_role("status")
+    assert "Videochiamata in arrivo" in status.inner_text()
+    assert "Porta $&" in status.inner_text()
+    assert status.locator('ha-icon[icon="mdi:video"]').is_visible()
+    assert page.get_by_role("button", name="Rispondi", exact=True).count() == 1
+    page.evaluate("present({video_offered:false,video_requested:true,send_video:true,video_camera_send_enabled:true})")
+    assert "Videochiamata" not in status.inner_text()
+    assert not status.locator('ha-icon[icon="mdi:video"]').is_visible()
+    page.evaluate("present({video_offered:true,direction:'outgoing'})")
+    assert "Videochiamata" not in status.inner_text()
+    page.evaluate("present({state:'idle',direction:'incoming'})")
+    assert "Videochiamata" not in status.inner_text()
+    assert page.get_by_role("button", name="Chiama", exact=True).count() == 1
+
+
+def test_browser_video_option_explains_pbx_account_and_camera_separately(card_page):
+    page = card_page
+    page.evaluate("""() => {
+      card._settingsOpen = true;
+      window.settings = patch => { Object.assign(card._accountSnapshot,patch);card._render(); };
+      settings({browser_video_enabled:false,capabilities:['audio'],video_camera_send_enabled:true});
+    }""")
+    hint = page.locator(".browser-video-hint")
+    camera = page.get_by_role("checkbox", name="Invia video", exact=True)
+    assert "Abilita il video SIP per i client browser" in hint.inner_text(timeout=1500)
+    assert not camera.is_visible()
+    page.evaluate("settings({browser_video_enabled:true})")
+    assert "Consenti videochiamate" in hint.inner_text()
+    page.evaluate("settings({capabilities:['audio','video'],video_camera_send_enabled:false})")
+    assert "automaticamente" in hint.inner_text() and not camera.is_visible()
+    page.evaluate("settings({video_camera_send_enabled:true})")
+    assert "solo" in hint.inner_text() and camera.is_visible()

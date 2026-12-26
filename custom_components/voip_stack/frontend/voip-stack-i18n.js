@@ -4,6 +4,11 @@
 // https://github.com/sponsors/n-IA-hane
 
 const CS = {
+  "Incoming video call": "Příchozí videohovor",
+  "Video is off. In VoIP Stack settings, select “Enable SIP video for browser clients”.": "Video je vypnuté. V nastavení VoIP Stack vyberte „Povolit SIP video pro klienty v prohlížeči“.",
+  "Video is off for this account. Select “Allow video calls” in its settings.": "Video je pro tento účet vypnuté. V jeho nastavení vyberte „Povolit videohovory“.",
+  "Remote video appears automatically. This switch only controls your camera.": "Video protistrany se zobrazí automaticky. Tento přepínač ovládá pouze vaši kameru.",
+  "Remote video appears automatically. Camera sharing is disabled in VoIP Stack.": "Video protistrany se zobrazí automaticky. Sdílení kamery je ve VoIP Stack vypnuté.",
   "Resume": "Pokračovat",
   "Choose a unique destination from the current list.": "Vyberte jednoznačný cíl z aktuálního seznamu.",
   "A phone cannot forward to itself. Select its voicemail to take a message.": "Telefon nemůže přesměrovat hovory sám na sebe. Pro záznam zprávy vyberte jeho hlasovou schránku.",
@@ -745,6 +750,11 @@ const CS = {
 };
 
 const PT_BR = {
+  "Incoming video call": "Videochamada recebida",
+  "Video is off. In VoIP Stack settings, select “Enable SIP video for browser clients”.": "Vídeo desativado. Nas configurações do VoIP Stack, selecione “Ativar vídeo SIP para clientes no navegador”.",
+  "Video is off for this account. Select “Allow video calls” in its settings.": "O vídeo está desativado nesta conta. Nas configurações da conta, selecione “Permitir videochamadas”.",
+  "Remote video appears automatically. This switch only controls your camera.": "O vídeo da outra pessoa aparece automaticamente. Esta opção controla apenas a sua câmera.",
+  "Remote video appears automatically. Camera sharing is disabled in VoIP Stack.": "O vídeo da outra pessoa aparece automaticamente. O compartilhamento da câmera está desativado no VoIP Stack.",
   "Resume": "Retomar",
   "Choose a unique destination from the current list.": "Escolha um destino único na lista atual.",
   "A phone cannot forward to itself. Select its voicemail to take a message.": "Um telefone não pode encaminhar chamadas para si mesmo. Selecione o correio de voz para gravar uma mensagem.",
@@ -1571,6 +1581,11 @@ const PT_BR = {
 };
 
 const DE = {
+  "Incoming video call": "Eingehender Videoanruf",
+  "Video is off. In VoIP Stack settings, select “Enable SIP video for browser clients”.": "Video ist aus. Wähle in den Einstellungen von VoIP Stack „SIP-Video für Browser-Clients aktivieren“.",
+  "Video is off for this account. Select “Allow video calls” in its settings.": "Video ist für dieses Konto aus. Wähle in den Kontoeinstellungen „Videoanrufe erlauben“.",
+  "Remote video appears automatically. This switch only controls your camera.": "Das Video der Gegenstelle erscheint automatisch. Dieser Schalter steuert nur deine Kamera.",
+  "Remote video appears automatically. Camera sharing is disabled in VoIP Stack.": "Das Video der Gegenstelle erscheint automatisch. Die Kamerafreigabe ist in VoIP Stack deaktiviert.",
   "Resume": "Fortsetzen",
   "Choose a unique destination from the current list.": "Wähle ein eindeutiges Ziel aus der aktuellen Liste.",
   "A phone cannot forward to itself. Select its voicemail to take a message.": "Ein Telefon kann nicht an sich selbst weiterleiten. Wähle seinen Anrufbeantworter für eine Nachricht.",
@@ -2312,6 +2327,11 @@ const DE = {
 };
 
 const FR = {
+  "Incoming video call": "Appel vidéo entrant",
+  "Video is off. In VoIP Stack settings, select “Enable SIP video for browser clients”.": "Vidéo désactivée. Dans les paramètres de VoIP Stack, sélectionnez « Activer la vidéo SIP pour les clients navigateur ».",
+  "Video is off for this account. Select “Allow video calls” in its settings.": "La vidéo est désactivée pour ce compte. Autorisez les appels vidéo dans ses paramètres.",
+  "Remote video appears automatically. This switch only controls your camera.": "La vidéo de votre interlocuteur apparaît automatiquement. Ce bouton ne commande que votre caméra.",
+  "Remote video appears automatically. Camera sharing is disabled in VoIP Stack.": "La vidéo de votre interlocuteur apparaît automatiquement. Le partage de caméra est désactivé dans VoIP Stack.",
   "Resume": "Reprendre",
   "Choose a unique destination from the current list.": "Choisissez une destination unique dans la liste actuelle.",
   "A phone cannot forward to itself. Select its voicemail to take a message.": "Un téléphone ne peut pas renvoyer les appels vers lui-même. Choisissez sa messagerie pour enregistrer un message.",
@@ -3053,6 +3073,11 @@ const FR = {
 };
 
 const IT = {
+  "Incoming video call": "Videochiamata in arrivo",
+  "Video is off. In VoIP Stack settings, select “Enable SIP video for browser clients”.": "Video disattivato. Nelle impostazioni di VoIP Stack seleziona «Abilita il video SIP per i client browser».",
+  "Video is off for this account. Select “Allow video calls” in its settings.": "Video disattivato per questo account. Nelle sue impostazioni seleziona «Consenti videochiamate».",
+  "Remote video appears automatically. This switch only controls your camera.": "Il video dell'interlocutore appare automaticamente. Questo comando controlla solo la tua videocamera.",
+  "Remote video appears automatically. Camera sharing is disabled in VoIP Stack.": "Il video dell'interlocutore appare automaticamente. L'invio dalla tua videocamera è disattivato in VoIP Stack.",
   "Resume": "Riprendi",
   "Choose a unique destination from the current list.": "Scegli una destinazione univoca dall'elenco aggiornato.",
   "A phone cannot forward to itself. Select its voicemail to take a message.": "Un telefono non può inoltrare le chiamate a sé stesso. Scegli la sua segreteria per registrare un messaggio.",
@@ -3796,6 +3821,11 @@ const IT = {
 };
 
 const AR = {
+  "Incoming video call": "مكالمة فيديو واردة",
+  "Video is off. In VoIP Stack settings, select “Enable SIP video for browser clients”.": "الفيديو معطّل. اختر «تفعيل فيديو SIP لعملاء المتصفح» في إعدادات VoIP Stack.",
+  "Video is off for this account. Select “Allow video calls” in its settings.": "الفيديو معطّل لهذا الحساب. اختر «السماح بمكالمات الفيديو» في إعداداته.",
+  "Remote video appears automatically. This switch only controls your camera.": "يظهر فيديو الطرف الآخر تلقائيًا. يتحكم هذا الخيار بالكاميرا الخاصة بك فقط.",
+  "Remote video appears automatically. Camera sharing is disabled in VoIP Stack.": "يظهر فيديو الطرف الآخر تلقائيًا. مشاركة الكاميرا معطّلة في VoIP Stack.",
   "Resume": "استئناف",
   "Choose a unique destination from the current list.": "اختر وجهة فريدة من القائمة الحالية.",
   "A phone cannot forward to itself. Select its voicemail to take a message.": "لا يمكن للهاتف تحويل المكالمات إلى نفسه. اختر بريده الصوتي لتسجيل رسالة.",

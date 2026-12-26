@@ -176,3 +176,15 @@ async def test_account_subscription_access_lifecycle(hass, phones, action):
     assert not phones.runtime.browser_documents.counts.get("kitchen")
     connection.subscriptions[4]()
     connection.subscriptions[4]()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_account_snapshot_separates_browser_video_from_local_camera(hass, phones, enabled):
+    from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
+    from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
+
+    phones.runtime.transport_config.update({CONF_SIP_VIDEO: enabled, CONF_VIDEO_CAMERA_SEND: not enabled})
+    state = _account_state(hass, "kitchen")
+    assert state["browser_video_enabled"] is enabled
+    assert state["video_camera_send_enabled"] is not enabled
+    assert not state["video_offered"]
