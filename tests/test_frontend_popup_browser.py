@@ -91,8 +91,8 @@ def popup_page():
             browser.close()
 
 
-def setup_camera_sender(page, request):
-    """Use native audio READY and JPEG; replace only HA, peer and camera hardware."""
+def setup_camera_sender(page, request, *, encoding="JPEG"):
+    """Use native audio READY and video codecs; replace only HA, peer and camera hardware."""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     import json
     from threading import Thread
@@ -149,6 +149,7 @@ def setup_camera_sender(page, request):
         # descriptor. Camera acquisition must still be zero at this gate.
 
     def video(socket):
+        codec = "avc1.42E01F" if encoding == "H264" else encoding.lower()
         call_id = parse_qs(urlsplit(socket.url).query)["call_id"][0]
         peer["video"][call_id] = socket
         peer["packets"][call_id] = []
@@ -160,9 +161,9 @@ def setup_camera_sender(page, request):
         socket.send(json.dumps({
             "can_send": send, "can_receive": receive, "camera_send_enabled": send,
             "media_generation": 0,
-            "send": {"encoding": "JPEG", "codec": "jpeg", "clock_rate": 90000,
+            "send": {"encoding": encoding, "codec": codec, "clock_rate": 90000,
                      "max_framerate": 10},
-            "receive": {"encoding": "JPEG", "codec": "jpeg", "clock_rate": 90000},
+            "receive": {"encoding": encoding, "codec": codec, "clock_rate": 90000},
         }))
 
     page.route_web_socket(base.replace("http:", "ws:") + "/api/voip_stack/ws?*", audio)

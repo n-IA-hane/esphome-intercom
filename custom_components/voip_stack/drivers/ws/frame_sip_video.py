@@ -310,8 +310,17 @@ class FrameSipVideoConnection:
                     lambda _candidate, **_options: {"type": "media_update"}, _make_video_depacketizer,
                     on_contract_committed=self.refresh_frame_contract, retain_inactive=True))
             codec.generation_updates = updates
+
+            def request_key_frame(now):
+                # SIP may send its first frame as soon as the re-INVITE succeeds.
+                # Before the browser attaches, those frames cannot be delivered.
+                # Leave the feedback budget for acquire_document() in that case.
+                lease = self.frames.document
+                if lease is not None and lease.current and self.frames.document_can_receive:
+                    self.feedback.request_key_frame(now)
+
             receiver = VideoReceiveWorkers(codec, state, self.queue, self.queue, self.access_units,
-                self.closed, None, None, updates.refresh, self.feedback.request_key_frame, lambda: None,
+                self.closed, None, None, updates.refresh, request_key_frame, lambda: None,
                 VideoReceiveHooks(decode_browser_video_packet, video_loss_requires_key_frame,
                     sync_video_reorder_counters), 1024 * 1024, 32)
             receiver.receive_state = self.peer.receive_state

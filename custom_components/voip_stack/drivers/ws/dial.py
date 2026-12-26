@@ -119,8 +119,10 @@ class BrowserOffer:
         try:
             self.outcome = await self._dial()
             if not self.outcome.answered:
-                self.documents.settle(self)
+                # Settlement publishes the account state synchronously. A
+                # document subscriber must no longer see this offer ringing.
                 self.closed = True
+                self.documents.settle(self)
                 if not self.completion.done():
                     self.completion.set_result(None)
                 if self.leg.receiver is not None:
