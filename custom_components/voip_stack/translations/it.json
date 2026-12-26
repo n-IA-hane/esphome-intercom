@@ -1192,13 +1192,13 @@
         },
         "group": {
           "title": "Configura gruppo",
-          "description": "Aggiungi una riga per destinatario e trascina le righe per ordinarle. Per le conferenze abilita «Squilla per le conferenze» sugli account da chiamare. Gli altri membri possono entrare componendo l’interno.",
+          "description": "Aggiungi una riga per destinatario e trascina le righe per ordinarle. Per le conferenze abilita «Squilla per le conferenze» sugli account da chiamare. Gli altri membri possono entrare componendo l'interno.",
           "data": {
             "name": "Nome",
             "members": "Destinatari"
           },
           "data_description": {
-            "members": "Scegli il dispositivo dell’account oppure inserisci una destinazione per riga. Nelle code il livello 1 squilla per primo.",
+            "members": "Scegli il dispositivo dell'account oppure inserisci una destinazione per riga. Nelle code il livello 1 squilla per primo.",
             "name": "Nome mostrato nella rubrica e utilizzato per chiamare questo gruppo."
           },
           "sections": {
@@ -1331,7 +1331,7 @@
         "invalid_group": "Nome o interno in conflitto, telefoni o parametri non validi.",
         "duplicate_member": "La riga {row} ripete la destinazione della riga {first}. Elimina una delle due.",
         "choose_member": "Nella riga {row} scegli un solo account oppure una destinazione.",
-        "invalid_extension": "Per l’interno usa al massimo 32 cifre."
+        "invalid_extension": "Per l'interno usa al massimo 32 cifre."
       },
       "abort": {
         "reconfigure_successful": "Group updated"
@@ -1357,12 +1357,12 @@
             "timeout": "Durata massima (secondi)",
             "inherit_ringing_timeout": "Eredita durata squillo del PBX"
           },
-          "description": "Scegli gli account che ricevono l’annuncio e trascinali nell’ordine desiderato. Disattivando il gruppo conservi i destinatari.",
+          "description": "Scegli gli account che ricevono l'annuncio e trascinali nell'ordine desiderato. Disattivando il gruppo conservi i destinatari.",
           "data_description": {
             "physical_phones": "Per annunci a una via lascia vuoti i destinatari per account e scegli i telefoni fissi gestiti. Ogni telefono usa la prima linea assegnata. I telefoni non verificati, le app e gli altri client restano silenziosi.",
             "two_way": "Nelle chiamate in diretta ogni destinatario deve rispondere. Solo chi chiama sente le risposte. Gli annunci registrati o con sintesi vocale restano a senso unico.",
             "inherit_ringing_timeout": "Usa il limite di risposta di ogni account o del centralino. Disattiva per impostare un limite per questo gruppo.",
-            "answer_timeout": "Tempo a disposizione di ogni destinatario per rispondere. Con zero resta solo il limite di durata dell’annuncio."
+            "answer_timeout": "Tempo a disposizione di ogni destinatario per rispondere. Con zero resta solo il limite di durata dell'annuncio."
           }
         }
       },
@@ -1370,7 +1370,7 @@
         "invalid_paging_group": "Gruppo annunci non valido o destinazione in conflitto.",
         "duplicate_member": "La riga {row} ripete la destinazione della riga {first}. Elimina una delle due.",
         "choose_member": "Nella riga {row} scegli un solo account oppure una destinazione.",
-        "invalid_extension": "Per l’interno usa al massimo 32 cifre."
+        "invalid_extension": "Per l'interno usa al massimo 32 cifre."
       },
       "abort": {
         "reconfigure_successful": "Gruppo annunci aggiornato"
@@ -1973,7 +1973,7 @@
     "group_members": {
       "fields": {
         "device": {
-          "name": "Dispositivo dell’account"
+          "name": "Dispositivo dell'account"
         },
         "destination": {
           "name": "In alternativa, contatto, numero o indirizzo SIP"
@@ -4243,7 +4243,7 @@
     },
     "select_inbound_destination": {
       "name": "Seleziona destinazione della chiamata in ingresso",
-      "description": "Scegli dove far squillare la chiamata prima che inizi lo squillo. Usa questa azione con l’attivatore Destinazione della chiamata VoIP da scegliere.",
+      "description": "Scegli dove far squillare la chiamata prima che inizi lo squillo. Usa questa azione con l'attivatore Destinazione della chiamata VoIP da scegliere.",
       "fields": {
         "destination": {
           "name": "Destinazione",

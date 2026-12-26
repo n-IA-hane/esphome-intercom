@@ -3086,7 +3086,7 @@ const FR = {
 
 const IT = {
   "Participants": "Partecipanti",
-  "You are alone in the conference": "Sei l’unica persona in conferenza",
+  "You are alone in the conference": "Sei l'unica persona in conferenza",
   "Missed while busy": "Chiamata persa mentre eri occupato",
   "Incoming video call": "Videochiamata in arrivo",
   "Video is off. In VoIP Stack settings, select 'Enable SIP video for browser clients'.": "Video disattivato. Nelle impostazioni di VoIP Stack seleziona «Abilita il video SIP per i client browser».",

@@ -228,7 +228,7 @@ async def test_satellite_cannot_choose_one_member_or_borrow_a_different_group(qu
         directory.replace([*state.roster, rejected])
         assert (await resolve(hass, "area Cucina")).error == "ambiguous_area_device"
     directory.replace([*state.roster, group])
-    assert (await resolve(hass, "l’area Cucina")).destination == "409"
+    assert (await resolve(hass, "l\u2019area Cucina")).destination == "409"
     dr.async_get(hass).async_update_device(state.runtime.endpoints.require("bedroom1").ha_device_id, area_id=None)
     assert (await resolve(hass, "area Cucina")).destination == "bedroom0"
 

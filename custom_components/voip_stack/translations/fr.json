@@ -1331,7 +1331,7 @@
         "invalid_group": "The name or extension conflicts, or the selected phones or settings are invalid.",
         "duplicate_member": "La ligne {row} répète la destination de la ligne {first}. Supprimez une des deux.",
         "choose_member": "Choisissez un seul compte ou une destination à la ligne {row}.",
-        "invalid_extension": "Le numéro interne peut contenir jusqu’à 32 chiffres."
+        "invalid_extension": "Le numéro interne peut contenir jusqu'à 32 chiffres."
       },
       "abort": {
         "reconfigure_successful": "Group updated"
@@ -1370,7 +1370,7 @@
         "invalid_paging_group": "Invalid paging group or conflicting destination.",
         "duplicate_member": "La ligne {row} répète la destination de la ligne {first}. Supprimez une des deux.",
         "choose_member": "Choisissez un seul compte ou une destination à la ligne {row}.",
-        "invalid_extension": "Le numéro interne peut contenir jusqu’à 32 chiffres."
+        "invalid_extension": "Le numéro interne peut contenir jusqu'à 32 chiffres."
       },
       "abort": {
         "reconfigure_successful": "Paging group updated"
@@ -2211,8 +2211,8 @@
     },
     "forward_failure": {
       "options": {
-        "resume": "Reprendre l’appel initial",
-        "terminate": "Terminer l’appel",
+        "resume": "Reprendre l'appel initial",
+        "terminate": "Terminer l'appel",
         "busy": "Renvoyer le signal occupé"
       }
     }
@@ -2766,7 +2766,7 @@
               "offer_ended": "Fin de la proposition",
               "answered": "Appel décroché",
               "exited": "Sortie de la file",
-              "agent_state_changed": "État de l’agent modifié",
+              "agent_state_changed": "État de l'agent modifié",
               "policy_changed": "Paramètres de la file modifiés"
             }
           }

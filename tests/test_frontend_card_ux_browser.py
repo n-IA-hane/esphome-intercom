@@ -1481,7 +1481,7 @@ def test_call_notices_follow_readable_conference_paging_and_busy_occurrences(car
     reason = page.locator(".status-reason")
     assert reason.inner_text() == "Partecipanti 3 · Casa"
     page.evaluate("line({conference_count:1,conference_peers:[]})")
-    assert reason.inner_text() == "Sei l’unica persona in conferenza"
+    assert reason.inner_text() == "Sei l'unica persona in conferenza"
     page.evaluate("line({paging_speaker:'Porta $&'})")
     assert reason.inner_text() == "Porta $&"
     page.evaluate("line({generation:3,paging_speaker:'Old'});busy('other')")
