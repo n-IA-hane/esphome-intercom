@@ -287,7 +287,10 @@ def test_contact_names_use_latin_text_without_replacing_icons(name):
     config = profile(name)
     view = by_id(config["phone_list_view"], "contacts_list_view")
     assert view["icon_font"] == "phone_list_icons"
-    assert "\U000F04C3" in by_id(config["font"], view["icon_font"])["glyphs"]
+    glyphs = by_id(config["font"], view["icon_font"])["glyphs"]
+    assert {"\U000F01C3", "\U000F04C3", "\U000F0493", "\U000F011C"} <= set(glyphs)
+    if config.get("ldap_directory", {}).get("browse"):
+        assert {"\U000F05D2", "\U000F00D6", "\U000F02DC", "\U000F0212", "\U000F03F2", "\U000F04CE"} <= set(glyphs)
     assert "text_font" in view
     font = by_id(config["font"], view["text_font"])
     assert "GF_Latin_Core" in font["glyphsets"]

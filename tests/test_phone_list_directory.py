@@ -50,7 +50,7 @@ DIRECTORY = r"""
 #include <functional>
 #include <string>
 #include <string_view>
-namespace esphome::voip_stack { enum class ContactKind { CONTACT, MEDIA_PLAYER }; }
+namespace esphome::voip_stack { enum class ContactKind { ESP, SIP_ACCOUNT, BROWSER, CONTACT, AUTOMATION, GROUP, SERVICE, MEDIA_PLAYER }; }
 namespace esphome::ldap_directory {
 struct Person {
   std::string name, number, id;
@@ -68,9 +68,10 @@ class LdapDirectory {
   void set_navigation(std::function<bool(int)> fn) { navigate=fn; }
   struct Choice { std::string_view user, label; bool account; };
   size_t choice_count(size_t row) const { return row==(quick?0:1) ? 2 : 0; }
+  std::string_view number_type="cell";
   Choice choice(size_t row,size_t option) const {
     assert(row==(quick?0:1) && option<2);
-    return option ? Choice{"+39001","cell",false} : Choice{"Daniele","418",true};
+    return option ? Choice{"+39001",number_type,false} : Choice{"Daniele","418",true};
   }
   size_t preferred=SIZE_MAX;
   size_t preferred_choice(size_t row) const { return row==1 ? preferred : SIZE_MAX; }
@@ -177,7 +178,7 @@ const auto reads=group_reads;
 assert(label(0)=="Quick dial" && label(1)=="Loading...");
 tap(1);assert(directory.calls==0);
 directory.complete(2);paint();
-assert(field(2,2)=="Choose a number");
+assert(field(2,2)=="Choose a number" && field(2,0)=="\U000F01C3");
 directory.people[0].kind=esphome::voip_stack::ContactKind::MEDIA_PLAYER;
 paint();assert(field(1,0)=="\U000F04C3");
 directory.people[0].kind=esphome::voip_stack::ContactKind::CONTACT;
@@ -206,11 +207,18 @@ for(int step:{-1,-1,0,1,0}) {assert(directory.navigate(step));paint();}
 assert(directory.calls==3 && directory.selected=="next" && directory.dialed==1);
 directory.preferred=1;
 tap(0);directory.complete(2);paint();
-assert(field(2,0)=="\U000F04CE" && field(2,2)=="+39001" && field(2,3)=="\U000F0142");
+assert(field(2,0)=="\U000F01C3" && field(2,2)=="+39001" && field(2,3)=="\U000F0142");
 hold(1);assert(directory.calls==3 && label(2)=="Ada");
 tap(2);assert(directory.calls==4 && directory.dialed==1 && !directory.open);
 tap(0);directory.complete(2);paint();
-hold(2);assert(directory.calls==4 && label(0)=="Ada" && field(2,0)=="\U000F04CE");
+hold(2);assert(directory.calls==4 && label(0)=="Ada" && field(2,3)=="\U000F04CE");
+assert(field(1,0)=="\U000F01C3" && field(1,2)=="SIP" && field(1,3)=="\U000F03F2");
+assert(field(2,0)=="\U000F011C" && field(2,2)=="Mobile");
+directory.number_type="work";paint();assert(field(2,0)=="\U000F00D6" && field(2,2)=="Work");
+directory.number_type="home";paint();assert(field(2,0)=="\U000F02DC" && field(2,2)=="Home");
+directory.number_type="fax";paint();assert(field(2,0)=="\U000F0212" && field(2,2)=="Fax");
+directory.number_type="other";paint();assert(field(2,0)=="\U000F03F2" && field(2,2)=="Other");
+directory.number_type="cell";
 tap(1);assert(directory.calls==5 && directory.dialed==0 && !directory.open);
 tap(0);directory.complete(2);paint();
 for(int step:{-1,-1,0}) {assert(directory.navigate(step));paint();}

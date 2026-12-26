@@ -16,11 +16,25 @@ namespace {
 // Quick calls and BLF pickup use 0 and 1. An LDAP id can equal a label or
 // navigation key, so identity alone must never choose the action.
 enum BrowseAction : uint8_t { OPEN_BOOK = 2, CLOSE_BOOK, PREVIOUS_PAGE, NEXT_PAGE, RETRY_PAGE, CALL_ENTRY, CALL_PREFERRED, SHOW_CHOICES, SHOW_QUICK_CHOICES, BACK_TO_PAGE, FIRST_CHOICE };
-constexpr auto SPEAKER_ICON = "\U000F04C3";
-constexpr auto BOOK_ICON = "\U000F011C";
+using voip_stack::ContactKind;
+constexpr auto BOOK_ICON = "\U000F05D2";
 constexpr auto STAR_ICON = "\U000F04CE";
 constexpr auto LEFT_ICON = "\U000F0141";
 constexpr auto RIGHT_ICON = "\U000F0142";
+
+struct NumberStyle {
+  const char *icon;
+  const char *label;
+};
+
+NumberStyle number_style(std::string_view label) {
+  if (label == "cell") return {"\U000F011C", "Mobile"};
+  if (label == "work") return {"\U000F00D6", "Work"};
+  if (label == "home") return {"\U000F02DC", "Home"};
+  if (label == "fax") return {"\U000F0212", "Fax"};
+  if (label == "SIP") return {contact_icon(ContactKind::SIP_ACCOUNT), "SIP"};
+  return {"\U000F03F2", "Other"};
+}
 
 uint32_t page_size(const ldap_directory::LdapDirectory &directory) {
   if (directory.browse_busy() || directory.browse_error()) return 2;
@@ -73,13 +87,18 @@ void render_directory(const ldap_directory::LdapDirectory &directory, uint32_t i
     row.action = CALL_ENTRY;
     row.set_id(contact->stable_id());
     row.set_name(contact->name);
-    row.set_leading(contact->kind == voip_stack::ContactKind::MEDIA_PLAYER ? SPEAKER_ICON : BOOK_ICON);
-    if (directory.choice_count(index) > 1) {
+    const auto count = directory.choice_count(index);
+    // A grouped LDAP contact has a contact DN even when it owns a SIP line.
+    auto kind = contact->kind;
+    for (size_t i = 0; kind == ContactKind::CONTACT && i < count; ++i) {
+      if (directory.choice(index, i).account) kind = ContactKind::SIP_ACCOUNT;
+    }
+    row.set_leading(contact_icon(kind));
+    if (count > 1) {
       const auto preferred = directory.preferred_choice(index);
       row.set_trailing(RIGHT_ICON);
       if (preferred != SIZE_MAX) {
         row.action = CALL_PREFERRED;
-        row.set_leading(STAR_ICON);
         row.set_detail(directory.choice(index, preferred).user);
       } else {
         row.set_detail("Choose a number");
@@ -122,12 +141,14 @@ void PhoneListView::render_directory_(uint32_t index, RowData &row) const {
   }
   const auto choice = directory.choice(this->choice_row_, index - 1);
   row.action = FIRST_CHOICE + index - 1;
-  row.set_leading(directory.preferred_choice(this->choice_row_) == index - 1 ? STAR_ICON : BOOK_ICON);
+  const auto style = number_style(choice.account ? std::string_view("SIP") : choice.label);
+  row.set_leading(style.icon);
+  row.set_trailing(directory.preferred_choice(this->choice_row_) == index - 1 ? STAR_ICON : "\U000F03F2");
   row.set_name(choice.user);
   if (choice.account && !choice.label.empty()) {
     row.set_name(std::string(choice.user) + " (" + std::string(choice.label) + ")");
   }
-  row.set_detail(choice.account ? std::string_view("SIP") : choice.label);
+  row.set_detail(style.label);
 }
 
 bool PhoneListView::navigate_(int step) {

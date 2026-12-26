@@ -24,6 +24,7 @@ def test_contact_renderer_separates_presence_from_call_activity(tmp_path, presen
 #include <string>
 #include "sip_blf.h"
 #include "phonebook.h"
+#include "contact_icons.h"
 using namespace esphome::voip_stack;
 #define id(x) x
 struct Row {
@@ -151,7 +152,7 @@ int main(){
     binary = tmp_path / "render"
     compiled = subprocess.run(["g++", "-std=c++17", "-DUSE_ESP32", "-DUSE_ESPHOME_VOIP_BLF", "-DUSE_ESPHOME_VOIP_CONTACT_METADATA",
         *(["-DUSE_ESPHOME_VOIP_PRESENCE"] if presence else []),
-        "-I", str(tmp_path), "-I", str(VOIP / "esphome/components/voip_stack"), str(source),
+        "-I", str(tmp_path), "-I", str(ROOT / "esphome/components/phone_list_view"), "-I", str(VOIP / "esphome/components/voip_stack"), str(source),
         str(VOIP / "esphome/components/voip_stack/sip_blf.cpp"), "-o", str(binary)],
         capture_output=True, text=True)
     assert compiled.returncode == 0, compiled.stderr

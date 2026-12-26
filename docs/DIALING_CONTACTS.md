@@ -43,6 +43,12 @@ For a contact with several lines, each mailbox shows its account name.
 Desk phones following the account layout get a BLF key for a SIP line
 or a speed dial for a number. Their key gestures depend on the model.
 
+In **Phonebook**, a linked SIP line keeps the desk phone icon you see in
+**Quick dial**. A speaker identifies a media player. Only quick dial tracks
+live BLF status and offers pickup. Hold a name to see its visible routes.
+Icons distinguish SIP, mobile, work, home and fax. The star on the right
+marks the default route in the full phonebook's number picker.
+
 In the full ESP phonebook, a tap calls the only visible destination.
 With several choices, a visible preferred number takes priority, followed
 by a single linked SIP account. Otherwise a tap opens the choices.
