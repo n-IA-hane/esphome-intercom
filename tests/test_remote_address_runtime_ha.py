@@ -118,3 +118,32 @@ async def test_public_dns_expiry_does_not_block_authenticated_register(remote_co
         username="bedroom0", password=PHONE_PASSWORD, method="REGISTER", uri=uri)
     result = await exchange(2, auth)
     assert result.status == 200 and ";expires=120" in dict(result.headers)["Contact"]
+
+
+async def test_public_dns_families_expire_independently(hass, monkeypatch):
+    now = [1000]
+    monkeypatch.setattr(remote_address, "monotonic", lambda: now[0])
+    policy = remote_address.RemoteAddress(hass, {"sip_ipv6_address": "fd00::2",
+        "sip_remote_phones": True, "sip_public_host": "pbx.example.org",
+        "sip_local_networks": ["2001:db8:1::/64"]})
+    policy._dns = object()
+
+    async def lookup(host, family):
+        assert host == "pbx.example.org"
+        if family == "AAAA" and now[0] > 1000:
+            raise OSError
+        return ([remote_address.ip_address("2606:4700:4700::1111")], 30) if family == "AAAA" else (
+            [remote_address.ip_address("1.1.1.1")], 300)
+    monkeypatch.setattr(policy, "_lookup", lookup)
+    try:
+        for tick in (1000, 1010, 1031):
+            now[0] = tick
+            if policy._cancel:
+                policy._cancel()
+            await policy._refresh()
+            assert policy("10.0.0.2", "8.8.8.8") == "1.1.1.1"
+            assert policy("10.0.0.2", "fd00::1") == "fd00::2"
+            assert policy("10.0.0.2", "2001:db8:1::8") == "fd00::2"
+            assert policy("10.0.0.2", "2001:db8:2::8") == ("2606:4700:4700::1111" if tick < 1030 else "")
+    finally:
+        await policy.async_close()

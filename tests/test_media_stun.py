@@ -119,6 +119,22 @@ class MediaStunTest(unittest.IsolatedAsyncioTestCase):
         for name, sock in sockets.items():
             await self.assert_socket_usable(sock, original[name])
 
+    @unittest.skipUnless(socket.has_dualstack_ipv6(), "Dual-stack UDP requires IPv6")
+    async def test_dual_stack_media_keeps_ipv4_stun_mapping_on_same_socket(self):
+        from custom_components.voip_stack.core.media.sockets import bind_sip_audio_socket
+
+        sock = bind_sip_audio_socket(0, dual_stack=True)
+        self.sockets.append(sock)
+        original = sock.getsockname()
+        server = await self.server(lambda server, data, source: server.transport.sendto(
+            _response(data), source,
+        ))
+        result = await media_stun.discover_media_endpoints({"audio": sock}, [server.uri])
+        self.assertEqual(result, {"audio": ("198.51.100.23", 47003)})
+        self.assertEqual(server.requests[0][2], ("127.0.0.1", original[1]))
+        self.assertEqual(sock.getsockname(), original)
+        self.assert_no_reader(sock)
+
     async def test_accepts_no_fingerprint_and_ignores_optional_padding_octets(self):
         sock = self.media_socket()
         extra = _attribute(0x8022, b"abc", padding=b"\xff") + _attribute(0xBEEF, b"x", padding=b"\x11")

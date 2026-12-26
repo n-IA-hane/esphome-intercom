@@ -17,6 +17,7 @@ pytestmark = pytest.mark.ha
 
 DEFAULTS = {
     "sip_remote_phones": False,
+    "sip_ipv6_address": "",
     "sip_public_host": "",
     "sip_public_dns": "",
     "sip_local_networks": [],
@@ -48,7 +49,7 @@ async def test_native_sip_settings_have_labels_help_and_errors_in_every_language
             section = "" if key == "sip_remote_phones" else "sections.advanced."
             for name in ("data", "data_description"):
                 assert texts[f"{prefix}step.user.{section}{name}.{key}"].strip()
-        for error in ("invalid_sip_public_address", "invalid_sip_local_networks"):
+        for error in ("invalid_sip_ipv6_address", "invalid_sip_public_address", "invalid_sip_local_networks"):
             assert texts[f"{prefix}error.{error}"].strip()
 
 
@@ -141,3 +142,28 @@ async def test_invalid_external_url_can_be_overridden_by_a_public_literal(hass, 
     hass.config.external_url = url
     assert public_host(hass, {}) == ""
     assert public_host(hass, {"sip_public_host": " 1.1.1.1 "}) == "1.1.1.1"
+
+
+async def test_ipv6_listener_roundtrip_and_redaction(hass, flows):
+    entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=7, data={})
+    entry.add_to_hass(hass)
+    form = await open_settings(flows, entry)
+    result = await flows.async_configure(form["flow_id"], {"advanced": {
+        "sip_ipv6_address": " fd12:0345::0010 ", "sip_local_networks": ["2001:db8:42::7/64"],
+        "sip_public_dns": "fd12:345::1"}})
+    assert result["reason"] == "reconfigure_successful"
+    saved = entry_transport_config(entry)
+    assert saved["sip_ipv6_address"] == "fd12:345::10"
+    assert saved["sip_local_networks"] == ["2001:db8:42::/64"]
+    assert "fd12:345" not in json.dumps(async_redact_data(entry.as_dict(), TO_REDACT))
+    form = await open_settings(flows, entry)
+    await flows.async_configure(form["flow_id"], {"advanced": {"sip_ipv6_address": ""}})
+    assert entry_transport_config(entry)["sip_ipv6_address"] == ""
+
+
+@pytest.mark.parametrize("value", ["::", "::1", "fe80::a", "ff02::1", "fd00::2%4",
+                                  "fd00::2/64", "[fd00::2]:5060", "::ffff:192.0.2.3", "192.0.2.2"])
+async def test_invalid_ipv6_listener_does_not_change_config(hass, flows, value):
+    form = await flows.async_init("voip_stack", context={"source": "user"})
+    result = await flows.async_configure(form["flow_id"], {"advanced": {"sip_ipv6_address": value}})
+    assert result["errors"] == {"advanced": "invalid_sip_ipv6_address"}

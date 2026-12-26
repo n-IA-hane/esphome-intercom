@@ -685,5 +685,67 @@ class MediaPortPoolTest(unittest.TestCase):
             live.discard_unstarted()
 
 
+@unittest.skipUnless(socket.has_dualstack_ipv6(), "Dual-stack UDP requires IPv6")
+class DualStackMediaTest(unittest.IsolatedAsyncioTestCase):
+    async def test_reserved_audio_and_video_exchange_both_families_on_same_pair(self):
+        streams = PermanentMediaStreams(dual_stack=True)
+        bounds = media_ports.RtpPortRange(42800, 43000)
+        reservation, video, control = streams.pool.reserve_video(bounds)
+        self.addCleanup(reservation.release)
+        audio_port, video_port = reservation.ports
+        reservation.bind_audio_sockets(ports=(audio_port,))
+        for port, rtp_sock, rtcp_sock, qos in (
+            (video_port, video, control, 0x88),
+            (audio_port, reservation.audio_socket(audio_port),
+             reservation.audio_socket(audio_port + 1), 0xB8),
+        ):
+            stream = streams.acquire(port, reservation=reservation,
+                                     rtp_socket=rtp_sock, rtcp_socket=rtcp_sock)
+            self.addAsyncCleanup(stream.close)
+            events = asyncio.Queue()
+            stream.prepare_consumer(
+                self, lambda data, peer: events.put_nowait(("rtp", data, peer)),
+                lambda data, peer: events.put_nowait(("rtcp", data, peer)),
+            ).commit()
+            await stream.start()
+            for channel, sock, send in (("rtp", rtp_sock, stream.send_rtp),
+                                        ("rtcp", rtcp_sock, stream.send_rtcp)):
+                self.assertEqual(sock.getsockopt(socket.IPPROTO_IPV6, socket.IPV6_TCLASS), qos)
+                self.assertEqual(sock.getsockopt(socket.IPPROTO_IP, socket.IP_TOS), qos)
+                for family, host in ((socket.AF_INET6, "::1"), (socket.AF_INET, "127.0.0.1")):
+                    with socket.socket(family, socket.SOCK_DGRAM) as peer:
+                        peer.setblocking(False)
+                        peer.bind((host, 0))
+                        local = (host, sock.getsockname()[1])
+                        remote = peer.getsockname()[:2]
+                        peer.sendto(b"in", local)
+                        self.assertEqual(await asyncio.wait_for(events.get(), 1),
+                                         (channel, b"in", remote))
+                        self.assertTrue(send(b"out", remote))
+                        data, source = await asyncio.wait_for(
+                            asyncio.get_running_loop().sock_recvfrom(peer, 256), 1)
+                        self.assertEqual((data, source[:2]), (b"out", local))
+            await stream.close()
+        reservation.release()
+        self.assertFalse(streams.pool.snapshot().used_ports)
+        self.assertFalse(streams.snapshot())
+
+    async def test_ipv6_only_port_conflict_is_skipped_before_advertising(self):
+        streams = PermanentMediaStreams(dual_stack=True)
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as busy:
+            busy.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            busy.bind(("::1", 0))
+            base = busy.getsockname()[1] & ~1
+            self.assertFalse(media_ports.rtp_port_available(base, dual_stack=True))
+            reservation = streams.pool.reserve(media_ports.RtpPortRange(base, base + 64), count=1)
+            self.addCleanup(reservation.release)
+            self.assertNotEqual(reservation.ports, (base,))
+            stream = streams.acquire(reservation.ports[0], reservation=reservation)
+            self.addAsyncCleanup(stream.close)
+            await stream.start()
+            self.assertEqual(stream.rtp_socket.family, socket.AF_INET6)
+            self.assertEqual(stream.rtcp_socket.family, socket.AF_INET6)
+
+
 if __name__ == "__main__":
     unittest.main()

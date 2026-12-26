@@ -38,7 +38,9 @@ def test_legacy_constructor_keeps_every_frozen_keyword_and_default():
     public = inspect.signature(sip_listener.SipTcpServer)
     names = [field["name"] for field in baseline]
     assert [name for name in public.parameters if name in names] == names
-    assert set(public.parameters) - set(names) == {"codec_policy", "advertised_ip"}
+    assert set(public.parameters) - set(names) == {"codec_policy", "advertised_ip", "ipv6_host"}
+    assert public.parameters["ipv6_host"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert public.parameters["ipv6_host"].default == ""
     assert public.parameters["advertised_ip"].kind is inspect.Parameter.KEYWORD_ONLY
     assert public.parameters["advertised_ip"].default is None
     assert public.parameters["codec_policy"].default is None

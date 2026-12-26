@@ -181,11 +181,13 @@ async def register_shared_phone(lab, index, *, network=False, peer=None, contact
     registrar = _integration_services(lab.hass).get('registrar')
     if peer is None:
         peer = lab.phones[index]
-    address = peer.transport.get_extra_info('sockname')
+    address = peer.transport.get_extra_info('sockname')[:2]
+    listener = "::1" if ":" in address[0] else "127.0.0.1"
+    authority = sip.format_host_port(listener)
     username = f'bedroom{index}'
-    uri = f"sip:127.0.0.1:{lab.runtime.transport_config['sip_port']}"
+    uri = f"sip:{authority}:{lab.runtime.transport_config['sip_port']}"
     identity = f'shared-bedroom-registration-{secrets.token_hex(8)}'
-    contact = contact_uri or f'sip:{contact_user or username}@{address[0]}:{address[1]}'
+    contact = contact_uri or str(sip.SipUri(contact_user or username, *address))
     responses = asyncio.Queue()
     if network:
         previous = peer.datagram_received
@@ -198,8 +200,8 @@ async def register_shared_phone(lab, index, *, network=False, peer=None, contact
         peer.datagram_received = receive
 
     async def exchange(cseq, authorization=''):
-        headers = [('Via', f'SIP/2.0/UDP {address[0]}:{address[1]};branch=z9hG4bK-shared-{index}-{cseq};rport'),
-            ('From', f'<sip:{username}@127.0.0.1>;tag=shared-{index}'), ('To', f'<sip:{username}@127.0.0.1>'),
+        headers = [('Via', f'SIP/2.0/UDP {sip.format_host_port(*address)};branch=z9hG4bK-shared-{index}-{cseq};rport'),
+            ('From', f'<sip:{username}@{authority}>;tag=shared-{index}'), ('To', f'<sip:{username}@{authority}>'),
             ('Call-ID', identity), ('CSeq', f'{cseq} REGISTER'),
             ('Contact', f'<{contact}>'), ('Expires', str(expires))]
         if user_agent:
@@ -208,7 +210,7 @@ async def register_shared_phone(lab, index, *, network=False, peer=None, contact
             headers.append(('Authorization', authorization))
         raw = sip.build_request('REGISTER', uri, headers)
         if network:
-            peer.transport.sendto(raw, ('127.0.0.1', lab.runtime.transport_config['sip_port']))
+            peer.transport.sendto(raw, (listener, lab.runtime.transport_config['sip_port']))
             result = await asyncio.wait_for(responses.get(), 2)
             return result.status_code, result.headers
         result = await registrar.handle_register(sip.parse_message(raw), address, 'UDP')
@@ -349,7 +351,9 @@ async def lab(hass, monkeypatch, socket_enabled):
     else:
         raise RuntimeError("No free UDP/TCP SIP laboratory port")
     from custom_components.voip_stack.ha.configuration.config import entry_transport_config
+    from custom_components.voip_stack.drivers.sip.streams import PermanentMediaStreams
     runtime = VoipStackRuntime(
+        media_streams=PermanentMediaStreams(dual_stack=bool(entry_transport_config(entry).get("sip_ipv6_address"))),
         transport_config={**entry_transport_config(entry), "sip_port": sip_port, "rtp_port": base_rtp_port,
             "advertise_host": "127.0.0.1", 'sip_registrar_enabled': True},
         assist_config={}, trunk_config={}, endpoints=endpoints,

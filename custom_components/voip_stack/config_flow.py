@@ -99,7 +99,7 @@ def _pbx_advanced_fields(existing):
         NumberSelectorConfig(min=field.minimum, max=field.maximum, step=1, mode="box"))
     fields.update({vol.Optional(key, default=value): TextSelector()
                    for key, value in MailboxCodes.from_data(existing).as_data().items()})
-    for key in ("sip_public_host", "sip_public_dns"):
+    for key in ("sip_public_host", "sip_public_dns", "sip_ipv6_address"):
         fields[vol.Optional(key, default=existing.get(key, ""))] = TextSelector()
     fields[vol.Optional("sip_local_networks", default=existing.get("sip_local_networks", []))] = TextSelector(
         TextSelectorConfig(multiple=True))
@@ -487,7 +487,7 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                         placeholders["route"] = route
             except (ValueError, TypeError, OverflowError) as error:
                 errors["advanced"] = str(error) if str(error) in {
-                    "invalid_mailbox_codes", "invalid_sip_public_address", "invalid_sip_local_networks",
+                    "invalid_mailbox_codes", "invalid_sip_public_address", "invalid_sip_ipv6_address", "invalid_sip_local_networks",
                 } else "advanced_policy_invalid"
             from .pbx.plan.ringing_policy import validate_ringing_timeout
             try:

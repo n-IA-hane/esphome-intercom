@@ -33,9 +33,10 @@ def reuse_registered_trunk_flow(
         # Legacy callers use the trunk's allowed-codec filter at this boundary.
         if getattr(client, "audio_offer_plan", None) is None:
             client.set_codec_policy(CodecPolicy(trunk.config.audio_codecs, trunk.config.video_codecs))
+        client.local_ipv6 = getattr(trunk, "local_ipv6", None)
         client.media_ip = trunk.config.outbound_media_address or client.local_ip
         if getattr(trunk.config, "server", ""):
-            client.initial_next_hop = (trunk.config.server, int(trunk.config.port))
+            client.initial_next_hop = (trunk.config.server.strip("[]"), int(trunk.config.port))
         from .trunk_media import discover_pending_media, prepare_trunk_media
         client.prepare_media = lambda host: prepare_trunk_media(
             client, trunk.config, host, getattr(trunk, "media_stun_urls", None)

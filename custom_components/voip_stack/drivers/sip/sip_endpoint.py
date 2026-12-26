@@ -196,6 +196,7 @@ class SipEndpointManager:
         host: str,
         port: int,
         local_ip: str,
+        ipv6_host: str = "",
         local_rtp_port: int,
         supported_formats: list[AudioFormat],
         supported_send_formats: list[AudioFormat] | None = None,
@@ -224,6 +225,7 @@ class SipEndpointManager:
         self.host = host
         self.port = int(port)
         self.local_ip = local_ip
+        self.ipv6_host = ipv6_host
         self.local_rtp_port = int(local_rtp_port)
         self.supported_formats = supported_formats
         self.supported_send_formats = supported_send_formats
@@ -299,6 +301,7 @@ class SipEndpointManager:
                     host=self.host,
                     port=self.port,
                     local_ip=self.local_ip,
+                    ipv6_host=self.ipv6_host,
                     local_rtp_port=self.local_rtp_port,
                     supported_formats=self.supported_formats,
                     supported_send_formats=self.supported_send_formats,
@@ -323,6 +326,8 @@ class SipEndpointManager:
                 )
                 if not await udp.start():
                     return False
+                if self.ipv6_host and not self.port:
+                    self.port = udp.port
 
             if self.tcp_enabled:
                 tcp = SipTcpServer(
@@ -330,6 +335,7 @@ class SipEndpointManager:
                     host=self.host,
                     port=self.port,
                     local_ip=self.local_ip,
+                    ipv6_host=self.ipv6_host,
                     local_rtp_port=self.local_rtp_port,
                     supported_formats=self.supported_formats,
                     supported_send_formats=self.supported_send_formats,
@@ -355,6 +361,8 @@ class SipEndpointManager:
                 )
                 if not await tcp.start():
                     return False
+                if self.ipv6_host and not self.port:
+                    self.port = tcp.port
 
             if self._stopping or self._stopped:
                 return False
@@ -415,6 +423,13 @@ class SipEndpointManager:
                     raise BaseExceptionGroup("SIP listeners failed to close", failures)
         finally:
             self._stopped = True
+
+    @property
+    def ipv6_ready(self) -> bool:
+        """All enabled transports must be listening on the configured IPv6 address."""
+        return bool(self.ipv6_host and (self.udp_enabled or self.tcp_enabled)
+                    and (not self.udp_enabled or self.udp_server and self.udp_server.ipv6_ready)
+                    and (not self.tcp_enabled or self.tcp_server and self.tcp_server.ipv6_ready))
 
     @property
     def servers(self) -> list[object]:

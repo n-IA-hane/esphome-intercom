@@ -596,6 +596,8 @@ class SipIncomingInvites:
             if not pending.advertised_ip:
                 self._send_response(request, addr, 503, "Service Unavailable", to_tag=to_tag)
                 return
+        elif self.ipv6_host and ":" in addr[0]:
+            pending.advertised_ip = self.ipv6_host
         self.pending_invites[call_id] = pending
         self._send_response(request, addr, 100, "Trying")
         delayed_plan: UasDelayedOfferPlan | None = None

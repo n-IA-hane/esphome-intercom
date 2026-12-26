@@ -213,4 +213,4 @@ async def async_advertise_host(hass: HomeAssistant) -> str:
     if configured:
         return configured
     addresses = await network.async_get_announce_addresses(hass)
-    return addresses[0] if addresses else ""
+    return next((str(host) for host in addresses if ":" not in str(host)), cfg.get("sip_ipv6_address", ""))

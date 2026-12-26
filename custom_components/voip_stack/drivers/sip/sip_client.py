@@ -119,6 +119,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         local_ip: str,
         local_name: str,
         advertised_ip: str | None = None,
+        local_ipv6: str | None = None,
         max_forwards: int = 70,
         local_uri_user: str = "",
         local_identity_uri: str = "",
@@ -168,6 +169,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         # Signaling and SDP belong to this dialog. Never rebind the shared
         # listener or its RTP sockets to a router's public address.
         self.local_ip = local_ip
+        self.local_ipv6 = local_ipv6
         self.advertised_ip = advertised_ip or local_ip
         self.media_ip = self.advertised_ip
         self.media_endpoints = {}

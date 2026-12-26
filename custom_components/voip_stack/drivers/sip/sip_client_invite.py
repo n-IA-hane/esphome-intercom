@@ -485,7 +485,26 @@ class SipInviteTransactions:
 
 
     async def _connect_invite_target(self, host: str, port: int) -> int:
+        # A registered phone's observed flow fixes its advertised address.
+        # Direct and provider routes may change families during DNS failover.
+        address = self.advertised_ip
+        if self.local_ipv6 is not None:
+            address = self.local_ipv6 if ":" in host else self.local_ip
+            if not address:
+                raise OSError(errno.EAFNOSUPPORT, "No local SIP address for this target")
         await self._select_initial_signaling_target(host, port)
+        if address != self.advertised_ip:
+            if self.local_contact_uri:
+                contact = sip.parse_sip_uri(self.local_contact_uri)
+                if sip.sip_hosts_equal(contact.host, self.advertised_ip):
+                    self.local_contact_uri = str(replace(contact, host=address))
+            self.advertised_ip = self.media_ip = address
+            if self._pending_invite_body:
+                if self.prepare_media is not None:
+                    await self.prepare_media(host)
+                self._local_sdp_body = self._render_initial_offer(self.audio_offer_plan)
+                self._pending_invite_body = self._local_sdp_body.encode()
+                self._refresh_pending_invite_authorization(advance_nonce=False)
         return self.local_sip_port
 
 

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import socket
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant, CoreState, Event
 from homeassistant.exceptions import ConfigEntryError
@@ -190,6 +191,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     from ..configuration.change_signature import entry_configuration_signature
     setup_configuration = entry_configuration_signature(entry)
     cfg = _entry_transport_config(entry)
+    if cfg.get("sip_ipv6_address") and not socket.has_dualstack_ipv6():
+        _LOGGER.warning("IPv6 media sockets unavailable on this host. Continuing with IPv4")
+        cfg["sip_ipv6_address"] = ""
     assist_cfg = _entry_assist_config(entry)
     trunk_cfg = _entry_trunk_config(entry)
     from ..configuration.trunk_config import entry_trunk_configs, entry_default_trunk
@@ -204,7 +208,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
         remove_mailbox=lambda identity: async_remove_mailbox(hass, identity),
         reconcile_trunks=lambda: async_reconcile_trunks(hass, entry),
         transport_config=cfg,
-        media_streams=PermanentMediaStreams(),
+        media_streams=PermanentMediaStreams(dual_stack=bool(cfg.get("sip_ipv6_address"))),
         assist_config=assist_cfg,
         trunk_config=trunk_cfg,
         trunk_configs=trunk_configs,

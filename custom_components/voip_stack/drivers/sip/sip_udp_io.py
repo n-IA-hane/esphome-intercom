@@ -58,7 +58,7 @@ class SipDatagramQueueProtocol(asyncio.DatagramProtocol):
 
     def datagram_received(self, data: bytes, addr) -> None:
         capture_io(data, self.transport, addr)
-        if put_drop_oldest(self.destination_queue(data), (data, addr)):
+        if put_drop_oldest(self.destination_queue(data), (data, addr[:2])):
             self.dropped_packets += 1
 
     def destination_queue(self, data: bytes):

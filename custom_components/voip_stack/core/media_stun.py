@@ -23,6 +23,7 @@ import socket
 import struct
 import zlib
 
+from .media.sockets import dual_stack_destination, media_source
 from .task_cleanup import async_wait_for_cleanup
 from .task_runtime import create_deferred_task
 from .worker_tasks import WorkerTasks
@@ -135,7 +136,9 @@ async def _discover_socket(
             for endpoint, transaction in tuple(transactions.items()):
                 if loop.time() >= transaction[2]:
                     try:
-                        await loop.sock_sendto(sock, transaction[1], endpoint)
+                        target = (dual_stack_destination(endpoint)
+                                  if sock.family == socket.AF_INET6 else endpoint)
+                        await loop.sock_sendto(sock, transaction[1], target)
                     except OSError:
                         del transactions[endpoint]
                         continue
@@ -155,6 +158,7 @@ async def _discover_socket(
                 except OSError:
                     return None
                 receiver = None
+                source = media_source(source)
                 transaction = transactions.get(source)
                 if transaction is not None:
                     try:
@@ -179,7 +183,7 @@ async def discover_media_endpoints(
 ) -> dict[str, tuple[str, int]]:
     """Return validated mappings within one DNS+UDP deadline (partial on failure).
 
-    Each socket must be a distinct, already-bound nonblocking IPv4 UDP socket
+    Each socket must be a distinct, already-bound nonblocking IPv4-capable UDP socket
     with no other reader. Invalid socket inputs raise ValueError before I/O.
     Cancellation propagates after removing all temporary readers/tasks. No
     sockets, bindings or blocking modes are created, closed or changed here.
@@ -193,10 +197,14 @@ async def discover_media_endpoints(
     descriptors = set()
     for sock in sockets.values():
         descriptor = sock.fileno()
-        if (sock.family != socket.AF_INET or sock.type != socket.SOCK_DGRAM
+        ipv4 = sock.family == socket.AF_INET or (
+            sock.family == socket.AF_INET6 and descriptor >= 0
+            and not sock.getsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY)
+        )
+        if (not ipv4 or sock.type != socket.SOCK_DGRAM
                 or sock.getblocking() or descriptor < 0 or descriptor in descriptors
                 or not sock.getsockname()[1]):
-            raise ValueError("media STUN requires distinct bound nonblocking IPv4 UDP sockets")
+            raise ValueError("media STUN requires distinct bound nonblocking IPv4-capable UDP sockets")
         descriptors.add(descriptor)
     if not sockets or not server_urls:
         return {}

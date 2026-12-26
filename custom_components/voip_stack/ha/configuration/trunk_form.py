@@ -410,15 +410,15 @@ class TrunkFormMixin:
                 errors["base"] = "trunk_username_required"
             elif register and not user_input[CONF_TRUNK_PASSWORD]:
                 errors["base"] = "trunk_password_required"
-            from ipaddress import IPv4Address
+            from ipaddress import ip_address
             media_address = str(user_input.get(
                 "trunk_outbound_media_address",
                 existing.get("trunk_outbound_media_address", ""),
             ) or "").strip()
             if media_address:
                 try:
-                    address = IPv4Address(media_address)
-                    if address.is_unspecified or address.is_multicast or address.is_loopback:
+                    address = ip_address(media_address)
+                    if address.is_unspecified or address.is_multicast or address.is_loopback or address.is_link_local or "%" in media_address:
                         raise ValueError("not a unicast media address")
                     media_address = str(address)
                 except ValueError:

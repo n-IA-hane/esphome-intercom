@@ -584,3 +584,13 @@ async def test_conference_retains_initiator_access_for_outbound_members(monkeypa
     finally:
         await registry.shutdown()
         endpoints.close()
+
+
+def test_direct_ipv6_route_excludes_the_local_listener(monkeypatch):
+    dialer, created, reused = _dialer(monkeypatch)
+    dialer.config["sip_ipv6_address"] = "2001:db8::1"
+    peer = Peer(name="Door", host="2001:0db8:0:0:0:0:0:1", sip_port=5060)
+    assert dialer.prepare_outbound_leg(member="Door", peers=[peer], roster_entries=[],
+                                       local_name="Caller") is None
+    assert not created
+    reused.assert_not_called()

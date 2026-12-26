@@ -66,9 +66,11 @@ def create_trunk_client(hass: HomeAssistant, cfg: dict, *, local_ip: str, trunk_
     from .trunk_config import TRUNK_UPDATE_SIGNAL
     from .trunk_names import trunk_display_name
 
+    transport = transport_config(hass)
     client = SipTrunkClient(
         config=trunk_client_config(cfg), local_ip=local_ip,
-        local_sip_port=int(transport_config(hass)["sip_port"]), trunk_id=trunk_id,
+        local_sip_port=int(transport["sip_port"]), trunk_id=trunk_id,
+        local_ipv6=transport.get("sip_ipv6_address") or "",
     )
     if client.config.fixed_sip_port and trunk_id:
         current = sip_trunk(hass, trunk_id)

@@ -18,6 +18,7 @@ import struct
 import time
 
 from ...core import rtp
+from ...core.media import sockets as media_sockets
 from ...core.task_runtime import create_deferred_task
 from ...core.video_rtcp import RtcpError, parse_compound, build_sdes_cname
 
@@ -188,8 +189,13 @@ class AudioRtcpSession(asyncio.DatagramProtocol):
             if self.transport is not None:
                 return
             loop = asyncio.get_running_loop()
+            if sock is None and ":" in self.remote_host:
+                sock = media_sockets.bind_sip_rtp_socket(self.local_port, dual_stack=True)
+                self.bound_socket = sock
             if sock is not None:
                 self.transport, _ = await loop.create_datagram_endpoint(lambda: self, sock=sock)
+                if sock.family == socket.AF_INET6:
+                    self.transport = media_sockets.DualStackTransport(self.transport)
             else:
                 self.transport, _ = await loop.create_datagram_endpoint(lambda: self, local_addr=("0.0.0.0", self.local_port))
         except BaseException:
@@ -292,7 +298,7 @@ class AudioRtcpSession(asyncio.DatagramProtocol):
         return report
 
     def datagram_received(self, data, address) -> None:
-        if self.closed or address[0] != self.remote_host or len(data) > 4096:
+        if self.closed or media_sockets.media_source(address)[0] != self.remote_host or len(data) > 4096:
             return
         try:
             packets = parse_compound(data)

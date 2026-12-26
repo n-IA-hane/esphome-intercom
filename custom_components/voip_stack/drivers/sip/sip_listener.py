@@ -67,6 +67,7 @@ from .sip_listener_request import (
     request_sequence,
 )
 
+from .sip_listener_bind import optional_ipv6_bind
 from ...core.task_runtime import create_deferred_task
 from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.audio_format import AudioFormat, HA_SIP_PCM_FORMATS
@@ -92,6 +93,27 @@ from ...core.dtmf import build_sip_info_dtmf_body
 _LOGGER = logging.getLogger(__name__)
 
 
+class _IPv6Datagrams(asyncio.DatagramProtocol):
+    """Attach the IPv6 socket to the same transactions, budgets and registrar."""
+
+    def __init__(self, endpoint: SipUdpEndpoint) -> None:
+        self.endpoint = endpoint
+        self.closed = asyncio.get_running_loop().create_future()
+
+    def connection_made(self, transport) -> None:
+        self.endpoint.ipv6_transport = transport
+
+    def connection_lost(self, exc) -> None:
+        self.endpoint.ipv6_transport = None
+        self.closed.set_result(None)
+
+    def datagram_received(self, data, addr) -> None:
+        self.endpoint.datagram_received(data, addr[:2])
+
+    def error_received(self, exc) -> None:
+        self.endpoint.error_received(exc)
+
+
 class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyncio.DatagramProtocol):
     """Small SIP/UDP user agent.
 
@@ -104,6 +126,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         self,
         *,
         local_ip: str,
+        ipv6_host: str = "",
         local_rtp_port: int,
         local_sip_port: int = 5060,
         supported_formats: list[AudioFormat],
@@ -137,6 +160,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         deferred_invite_timeout: float | None = None,
     ) -> None:
         self.local_ip = local_ip
+        self.ipv6_host = ipv6_host
         self.local_sip_port = int(local_sip_port or 5060)
         self.local_rtp_port = local_rtp_port or DEFAULT_RTP_PORT
         base_formats = supported_formats or list(HA_SIP_PCM_FORMATS)
@@ -173,6 +197,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
             None if deferred_invite_timeout is None else max(0.01, float(deferred_invite_timeout))
         )
         self.transport: asyncio.DatagramTransport | None = None
+        self.ipv6_transport: asyncio.DatagramTransport | None = None
         self._closed_waiter: asyncio.Future[None] | None = None
         self.pending_invites: dict[str, _PendingInvite] = {}
         self._reliable_provisionals: dict[str, _ReliableProvisional] = {}
@@ -246,8 +271,13 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
             self._invite_tasks.difference_update(tasks)
             self._maintenance_tasks.difference_update(tasks)
 
+    def transport_for_peer(self, addr: tuple[str, int]) -> asyncio.DatagramTransport | None:
+        if self.ipv6_host and ":" in addr[0]:
+            return self.ipv6_transport
+        return self.transport
+
     def datagram_received(self, data: bytes, addr) -> None:
-        capture_io(data, self.transport, addr)
+        capture_io(data, self.transport_for_peer(addr), addr)
         self.submit_datagram(data, addr)
 
     def submit_datagram(self, data: bytes, addr, *, parsed=None) -> bool:
@@ -257,10 +287,11 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
             return False
         if self.signaling_transport == "UDP" and data[:1] in (b"\0", b"\1"):
             response = binding_keepalive_response(data, addr)
-            if response is None or self.transport is None:
+            transport = self.transport_for_peer(addr)
+            if response is None or transport is None:
                 self.dropped_datagrams += 1
                 return False
-            send_sip_datagram(self.transport, response, addr)
+            send_sip_datagram(transport, response, addr)
             return True
         try:
             message = parsed if parsed is not None else sip.parse_message(data)
@@ -314,7 +345,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
     def open_reused_dialog(self, addr: tuple[str, int], call_id: str, *, flow_active, routed=False):
         """Lease this socket to one reader, optionally following routed targets."""
         key = (addr, call_id)
-        transport = self.transport
+        transport = self.transport_for_peer(addr)
         if (transport is None or not call_id or key in self._dialog_queues
                 or len(self._dialog_queues) >= _MAX_REUSED_UDP_USAGES):
             return None
@@ -323,7 +354,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         self._reused_dialog_keys[queue] = {key}
 
         def send(raw, destination=None):
-            if (self.transport is not transport or self._dialog_queues.get(key) is not queue
+            if (self.transport_for_peer(addr) is not transport or self._dialog_queues.get(key) is not queue
                     or not flow_active()):
                 return False
             destination = addr if destination is None else destination
@@ -380,9 +411,10 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         return self.request_router.resolve_local_target(target) if self.request_router is not None else target
 
     def _address_for_peer(self, addr):
+        local_ip = self.ipv6_host if self.ipv6_host and ":" in addr[0] else self.local_ip
         if self.advertised_ip is None or self.trusted_trunk or self.flow_trunk_id:
-            return self.local_ip
-        return self.advertised_ip(self.local_ip, str(addr[0]))
+            return local_ip
+        return self.advertised_ip(local_ip, str(addr[0]))
 
     def _local_description(self, owner, body):
         return advertise_local_sdp(body, self.local_ip, owner.advertised_ip if owner else "")
@@ -764,8 +796,9 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         try:
             if self.send_override is not None:
                 return self.send_override(data, addr) is not False
-            if self.transport is not None:
-                send_sip_datagram(self.transport, data, addr)
+            transport = self.transport_for_peer(addr)
+            if transport is not None:
+                send_sip_datagram(transport, data, addr)
                 return True
         except (ConnectionError, OSError, RuntimeError) as err:
             _LOGGER.debug("SIP send failed for %s:%s: %s", addr[0], addr[1], err)
@@ -1375,6 +1408,7 @@ class SipUdpServer:
         host: str,
         port: int,
         local_ip: str,
+        ipv6_host: str = "",
         local_rtp_port: int,
         supported_formats: list[AudioFormat],
         supported_send_formats: list[AudioFormat] | None = None,
@@ -1400,6 +1434,7 @@ class SipUdpServer:
         self.host = host
         self.port = port
         self.local_ip = local_ip
+        self.ipv6_host = ipv6_host
         self.local_rtp_port = local_rtp_port
         self.supported_formats = supported_formats
         self.supported_send_formats = supported_send_formats
@@ -1423,7 +1458,12 @@ class SipUdpServer:
         self.prefer_browser_video_send = bool(prefer_browser_video_send)
         self.transport: asyncio.DatagramTransport | None = None
         self.endpoint: SipUdpEndpoint | None = None
+        self._ipv6: _IPv6Datagrams | None = None
         self._stop_task: asyncio.Task[None] | None = None
+
+    @property
+    def ipv6_ready(self) -> bool:
+        return self.endpoint is not None and self.endpoint.ipv6_transport is not None
 
     async def start(self) -> bool:
         if self._stop_task is not None:
@@ -1436,6 +1476,7 @@ class SipUdpServer:
             def _factory() -> SipUdpEndpoint:
                 self.endpoint = SipUdpEndpoint(
                     local_ip=self.local_ip,
+                    ipv6_host=self.ipv6_host,
                     local_sip_port=self.port,
                     local_rtp_port=self.local_rtp_port,
                     supported_formats=self.supported_formats,
@@ -1466,10 +1507,20 @@ class SipUdpServer:
                 _factory,
                 local_addr=(self.host, self.port),
             )
+            self.transport = transport  # type: ignore[assignment]
+            if self.ipv6_host:
+                assert self.endpoint is not None
+                self.port = transport.get_extra_info("sockname")[1]
+                self.endpoint.local_sip_port = self.port
+                with optional_ipv6_bind(_LOGGER, "UDP", self.ipv6_host, self.port):
+                    _, self._ipv6 = await loop.create_datagram_endpoint(
+                        lambda: _IPv6Datagrams(self.endpoint),
+                        local_addr=(self.ipv6_host, self.port),
+                    )
         except OSError as err:
-            _LOGGER.error("Failed to bind SIP UDP %s:%s: %s", self.host, self.port, err)
+            _LOGGER.error("Failed to bind SIP UDP listener: %s", err)
+            await self.stop()
             return False
-        self.transport = transport  # type: ignore[assignment]
         return True
 
     def send_final_response(
@@ -1511,7 +1562,16 @@ class SipUdpServer:
                 transport.close()
             if endpoint is None:
                 return
-            self._stop_task = create_deferred_task(endpoint.wait_closed(), name="voip-sip-udp-listener-close")
+            ipv6, self._ipv6 = self._ipv6, None
+            if endpoint.ipv6_transport is not None:
+                endpoint.ipv6_transport.close()
+
+            async def close_listener():
+                if ipv6 is not None:
+                    await ipv6.closed
+                await endpoint.wait_closed()
+
+            self._stop_task = create_deferred_task(close_listener(), name="voip-sip-udp-listener-close")
         await async_wait_for_cleanup(self._stop_task)
 
 
@@ -1528,6 +1588,7 @@ class SipTcpServer(_OwnedSipTcpServer):
         host: str,
         port: int,
         local_ip: str,
+        ipv6_host: str = "",
         local_rtp_port: int,
         supported_formats: list[AudioFormat],
         supported_send_formats: list[AudioFormat] | None = None,
@@ -1560,6 +1621,7 @@ class SipTcpServer(_OwnedSipTcpServer):
             host=host,
             port=port,
             local_ip=local_ip,
+            ipv6_host=ipv6_host,
             local_rtp_port=local_rtp_port,
             supported_formats=supported_formats,
             supported_send_formats=supported_send_formats,

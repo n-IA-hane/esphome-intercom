@@ -609,10 +609,14 @@ REGISTER, INVITE, Automation menu input and RTP relay behavior.
 
 ### Outgoing media through NAT
 
-If Home Assistant calls a remote PBX through NAT, **Outbound media IPv4 address**
-in that trunk's configuration lets HA advertise its reachable address for audio
-and video. Leave it empty for the existing behavior, including trunks on your
-LAN or VPN. Enter HA's public IPv4 address, not the provider's address.
+With [IPv6 enabled for SIP](ACCOUNTS_AND_CLIENTS.md#ipv6-for-sip-phones),
+a provider hostname may resolve to both IPv4 and IPv6 destinations. The
+signaling and media addresses follow the selected family. Automatic media
+discovery uses STUN for IPv4 and direct routing for IPv6.
+
+In Manual mode, **Manual audio and video address** sets the reachable
+IPv4 or IPv6 address of your PBX. Choose an address reachable from the
+provider. Use direct routing for a trunk on a LAN or VPN.
 
 This setting applies to calls originated through the selected trunk, including
 subsequent media renegotiation. It does not change SIP registration, local socket

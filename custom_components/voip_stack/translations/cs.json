@@ -82,6 +82,7 @@
               "registrar_contact_limit": "Maximum registered Contacts per account",
               "sip_public_host": "Veřejná adresa pro externí telefony SIP",
               "sip_public_dns": "Server DNS pro veřejnou adresu",
+              "sip_ipv6_address": "Místní adresa IPv6 pro SIP",
               "sip_local_networks": "Další místní sítě pro telefony SIP",
               "audio_rtcp_min_interval": "Minimum audio RTCP interval",
               "local_redirect_max_hops": "Maximum local redirect hops"
@@ -105,9 +106,10 @@
               "ivr_prompt_timeout": "Maximální doba každé hlasové nabídky, včetně vytvoření a přenosu řeči.",
               "voicemail_menu_setup_timeout": "Maximální doba pro přijetí hovoru a přípravu médií před spuštěním nabídky schránky.",
               "voicemail_greeting_timeout": "Maximální doba pro přijetí hovoru, přípravu médií a přehrání pozdravu před nahráním hlasové zprávy.",
-              "sip_public_host": "Volitelné, pouze pro externí telefony SIP. Zadejte veřejnou adresu IPv4 nebo název hostitele DDNS pro signalizaci, zvuk a video. Pokud pole zůstane prázdné, použije se název hostitele z externí adresy URL Home Assistantu.",
-              "sip_public_dns": "Pokud místní server DNS vrací pro název hostitele DDNS adresu z místní sítě, zadejte adresu IPv4 serveru DNS, který vrací veřejnou adresu. Ponecháte-li pole prázdné, použije se systémový server DNS.",
-              "sip_local_networks": "Telefony v těchto sítích používají místní adresu Home Assistantu. Do každé položky zadejte jednu síť IPv4 ve formátu CIDR, například 10.20.0.0/16. Toto nastavení neuděluje přístup.",
+              "sip_public_host": "Volitelné, pouze pro externí telefony SIP. Zadejte veřejnou adresu IPv4/IPv6 nebo název hostitele DDNS pro signalizaci, zvuk a video. Pokud pole zůstane prázdné, použije se název hostitele z externí adresy URL Home Assistantu.",
+              "sip_public_dns": "Pokud místní server DNS vrací pro název hostitele DDNS adresu z místní sítě, zadejte adresu IPv4/IPv6 serveru DNS, který vrací veřejnou adresu. Ponecháte-li pole prázdné, použije se systémový server DNS.",
+              "sip_ipv6_address": "Zadejte stabilní adresu IPv6 systému Home Assistant. Pro samotné IPv4 ponechte prázdné. Ve firewallu IPv6 povolte hovory a média pouze z požadovaných sítí.",
+              "sip_local_networks": "Telefony v těchto sítích používají místní adresu Home Assistantu. Do každé položky zadejte jednu síť IPv4/IPv6 ve formátu CIDR, například 10.20.0.0/16. Toto nastavení neuděluje přístup.",
               "local_redirect_max_hops": "Limit redirects to verified local accounts. Remote trunk redirects remain rejected."
             }
           }
@@ -249,7 +251,7 @@
             },
             "data_description": {
               "trunk_media_nat": "Automaticky používá servery STUN Home Assistantu. Přímo používá směrovanou síť. Ručně používá adresu níže.",
-              "trunk_outbound_media_address": "Pouze v ručním režimu: zadejte IPv4 adresu, kterou má poskytovatel používat pro zvuk a video.",
+              "trunk_outbound_media_address": "Pouze v ručním režimu: zadejte IPv4/IPv6 adresu, kterou má poskytovatel používat pro zvuk a video.",
               "trunk_audio_codecs": "Vyberte formáty podporované poskytovatelem. Zachovejte alespoň jeden zvukový formát.",
               "trunk_video_codecs": "Vyberte formáty podporované poskytovatelem. Pro čistě zvukové hovory seznam vyprázdněte."
             },
@@ -554,8 +556,9 @@
     },
     "error": {
       "sip_rtp_port_conflict": "SIP a RTP musí používat různé porty.",
-      "invalid_sip_public_address": "Pro přístup přes internet nastavte externí adresu URL Home Assistantu nebo zadejte platnou veřejnou adresu IPv4 či název hostitele DDNS. Pokud zadáváte server DNS, použijte jeho adresu IPv4.",
-      "invalid_sip_local_networks": "Do každé položky zadejte jednu síť IPv4 ve formátu CIDR, například 10.20.0.0/16. Vynechte 0.0.0.0/0 a sítě multicast.",
+      "invalid_sip_public_address": "Pro přístup přes internet nastavte externí adresu URL Home Assistantu nebo zadejte platnou veřejnou adresu IPv4/IPv6 či název hostitele DDNS. Pokud zadáváte server DNS, použijte jeho adresu IPv4/IPv6.",
+      "invalid_sip_ipv6_address": "Zadejte globální nebo jedinečnou místní adresu IPv6 systému Home Assistant bez závorek, portu a předpony.",
+      "invalid_sip_local_networks": "Do každé položky zadejte jednu síť IPv4/IPv6 ve formátu CIDR, například 10.20.0.0/16. Vynechte 0.0.0.0/0 a sítě multicast.",
       "assist_extension_invalid": "Klapka hlasového asistenta musí obsahovat 1 až 255 číslic.",
       "assist_extension_conflict": "Klapka hlasového asistenta je již využívána jinou trasou.",
       "trunk_server_required": "Je vyžadován server trunku.",
@@ -572,7 +575,7 @@
       "parking_route_conflict": "Parkovací kód je v konfliktu s existujícím telefonem, kontaktem, klapkou Assist nebo skupinou.",
       "trunk_codecs_invalid": "Vyberte podporované kodeky a ponechte alespoň jeden zvukový kodek.",
       "trunk_target_required": "Vyberte přijímající telefon nebo zadejte cíl vytáčecího plánu.",
-      "trunk_media_address_invalid": "Zadejte dostupnou unicast IPv4 adresu, nebo ponechte pole prázdné.",
+      "trunk_media_address_invalid": "Zadejte dostupnou unicast IPv4/IPv6 adresu, nebo ponechte pole prázdné.",
       "parking_slots_in_use": "Před změnou seznamu převezměte nebo ukončete hovory v odstraňovaných pozicích.",
       "phone_service_base_dn_invalid": "Zadejte platné základní DN pro LDAP.",
       "phone_service_certificate_required": "Pro TLS zadejte certifikát i soukromý klíč.",
@@ -1124,7 +1127,7 @@
               },
               "data_description": {
                 "trunk_media_nat": "Automaticky používá servery STUN Home Assistantu. Přímo používá směrovanou síť. Ručně používá adresu níže.",
-                "trunk_outbound_media_address": "Pouze v ručním režimu: zadejte IPv4 adresu, kterou má poskytovatel používat pro zvuk a video.",
+                "trunk_outbound_media_address": "Pouze v ručním režimu: zadejte IPv4/IPv6 adresu, kterou má poskytovatel používat pro zvuk a video.",
                 "trunk_audio_codecs": "Vyberte formáty podporované poskytovatelem. Zachovejte alespoň jeden zvukový formát.",
                 "trunk_video_codecs": "Vyberte formáty podporované poskytovatelem. Pro čistě zvukové hovory seznam vyprázdněte."
               },
@@ -1154,7 +1157,7 @@
         "trunk_validation_failed": "Zkontrolujte nastavení připojení a příchozí sítě. Statické trunky se stejným transportem nesmějí mít překrývající se zdrojové sítě.",
         "trunk_codecs_invalid": "Vyberte podporované kodeky a ponechte alespoň jeden zvukový kodek.",
         "trunk_target_required": "Vyberte přijímající telefon nebo zadejte cíl vytáčecího plánu.",
-        "trunk_media_address_invalid": "Zadejte dostupnou unicast IPv4 adresu, nebo ponechte pole prázdné.",
+        "trunk_media_address_invalid": "Zadejte dostupnou unicast IPv4/IPv6 adresu, nebo ponechte pole prázdné.",
         "trunk_media_nat_invalid": "Choose auto, direct or manual.",
         "trunk_did_invalid": "Invalid called-number source or prefix rules.",
         "trunk_caller_id_invalid": "Vyberte podporovanou politiku a číslo nebo uživatelské jméno SIP bez adresy a řídicích znaků.",
@@ -2231,6 +2234,7 @@
       "runtime_tasks": "Běžící úlohy (tasks)",
       "active_media_owners": "Aktivní vlastníci médií prohlížeče",
       "media_workers": "Aktivní pracovníci médií",
+      "sip_ipv6_ready": "Příjem SIP přes IPv6",
       "sip_public_address": "Veřejná adresa SIP"
     }
   },

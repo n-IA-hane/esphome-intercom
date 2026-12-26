@@ -18,9 +18,9 @@ from .media_stream import MediaStream
 class PermanentMediaStreams:
     """Own exact stream identities and the allocator namespace they retain."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, dual_stack: bool = False) -> None:
         self._streams: dict[int, MediaStream] = {}
-        self._pool = RtpPortPool(MappingProxyType(self._streams))
+        self._pool = RtpPortPool(MappingProxyType(self._streams), dual_stack=dual_stack)
 
     @property
     def pool(self) -> RtpPortPool:
@@ -80,6 +80,7 @@ class PermanentMediaStreams:
             stream = MediaStream(
                 port,
                 lease=lease,
+                bind_audio_socket=self._pool.bind_audio_socket,
                 rtp_socket=rtp_socket,
                 rtcp_socket=rtcp_socket,
             )

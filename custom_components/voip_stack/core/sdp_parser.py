@@ -28,7 +28,7 @@ def parse_connection_line(line: str) -> str:
         return address
     if (literal.version == 6) != (parts[1] == "IP6"):
         raise SdpError(f"SDP connection address family mismatch: {line}")
-    return address
+    return str(literal)
 
 
 
@@ -210,7 +210,7 @@ def _parse_audio_document(document: SdpDocument, *, capabilities: bool) -> dict:
         "minptime": minptime,
         "maxptime": maxptime,
         "direction": media_direction or session_direction,
-        "connection_held": connection_ip == "0.0.0.0",
+        "connection_held": connection_ip in ("0.0.0.0", "::"),
     }
 
 
@@ -223,6 +223,7 @@ def parse_media_sections(
 
     document = SdpDocument.parse(sdp_body)
     session_connection = ""
+    session_family = ""
     session_direction = "sendrecv"
     session_rtcp_bandwidth: dict[str, int] = {}
     current: dict | None = None
@@ -276,10 +277,12 @@ def parse_media_sections(
         if line.startswith("c="):
             if current is None:
                 session_connection = parse_connection_line(line)
+                session_family = line.split()[1]
             else:
                 current["connection_seen"] = True
                 try:
                     current["connection_ip"] = parse_connection_line(line)
+                    current["connection_family"] = line.split()[1]
                 except SdpError:
                     # A media-level connection applies only to that media
                     # section. Preserve a usable audio section when another
@@ -326,8 +329,9 @@ def parse_media_sections(
                     raise SdpError(f"bad SDP RTCP port: {rtcp_port}")
                 current["rtcp_port"] = rtcp_port
                 if len(parts) == 4:
-                    if parts[1].upper() == "IN" and parts[2].upper() == "IP4":
-                        current["rtcp_address"] = parts[3]
+                    if parts[1].upper() == "IN" and parts[2].upper() in {"IP4", "IP6"}:
+                        current["rtcp_address"] = parse_connection_line(f"c=IN {parts[2].upper()} {parts[3]}")
+                        current["rtcp_family"] = parts[2].upper()
                     else:
                         current["rtcp_address_supported"] = False
             elif line == "a=rtcp-mux":
@@ -354,7 +358,11 @@ def parse_media_sections(
         section["rtcp_bandwidth"] = {**session_rtcp_bandwidth, **section["rtcp_bandwidth"]}
         if not section["connection_seen"]:
             section["connection_ip"] = session_connection
-        section["connection_held"] = section["connection_ip"] == "0.0.0.0"
+        section["connection_held"] = section["connection_ip"] in ("0.0.0.0", "::")
+        family = section.pop("rtcp_family", None)
+        media_family = section.pop("connection_family", session_family)
+        if family and family != media_family:
+            section["rtcp_address_supported"] = False
     return session_connection, session_direction, sections
 
 

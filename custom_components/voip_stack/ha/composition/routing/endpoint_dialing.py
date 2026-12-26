@@ -20,7 +20,6 @@ from ...runtime.tasks import create_runtime_task
 from ....drivers.sip.inbound_identity import inbound_from_uri
 from ...sip.caller_identity import outbound_identity
 from .endpoint_routing import EndpointRouteResolver, is_ha_target, logical_endpoint_for_member
-from ....drivers.sip.listener_address import is_local_listener_uri
 from ....pbx.plan.peer_media_profile import peer_video_codec
 from ....drivers.sip.peer_capabilities import bridge_audio_profile, sip_target_rtp_audio_profile
 from ....drivers.sip.contact_targets import explicit_udp_address_book_route
@@ -38,7 +37,7 @@ from ....drivers.sip.trunk_signaling import reuse_registered_trunk_flow
 from ...sip.trunk_selection import trunk_destination_uri
 from ....pbx.plan.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
 from ...sip.trunk_access import call_external_call_denied, is_any_trunk_uri
-from ....core.sip import make_call_id, parse_sip_uri, sip_endpoints_equal
+from ....core.sip import make_call_id, parse_sip_uri, sip_endpoints_equal, sip_uri_targets_listener
 from ...media.sip_bridge import prepare_pending_video_connection
 from ....core.media.bridge_video import video_bridge_offer_formats
 from ....pbx.account.phone_endpoint import EndpointKind
@@ -289,8 +288,10 @@ class EndpointDialer:
                         auth_username=str(cfg.get("trunk_auth_username") or ""),
                         password=str(cfg.get("trunk_password") or ""),
                         outbound_proxy=str(cfg.get("trunk_outbound_proxy") or ""))
-        if uri is None or is_local_listener_uri(uri,
-                local_ip=self.route_resolver.local_ip, sip_port=self.route_resolver.sip_port):
+        local_ipv6 = self.config.get("sip_ipv6_address") or ""
+        if uri is None or sip_uri_targets_listener(uri,
+                listener_hosts=(self.route_resolver.local_ip, local_ipv6),
+                listener_port=self.route_resolver.sip_port, default_port=self.route_resolver.sip_port):
             return None
         if (invite is not None and peer_target is not None and sip_endpoints_equal(
                 uri.host, uri.port, invite.source_host, invite.source_port,
@@ -473,6 +474,7 @@ class EndpointDialer:
                 )
             icon, image_header = ("", False) if policy.use_trunk_flow else _incoming_icon(
                 self.hass, member_entry, uri, invite, source_call_id, source_driver, local_offer)
+            advertised = None if policy.use_trunk_flow else self._advertised_ip(member_entry, uri)
             client = SipCallClient(
                 incoming_display_name=local_offer.display_name if local_offer else "",
                 alert_info=local_offer.alert_info if local_offer else "",
@@ -484,7 +486,8 @@ class EndpointDialer:
                 call_id=outgoing_call_id,
                 codec_policy=codec_policy,
                 local_ip=self.local_ip,
-                advertised_ip=None if policy.use_trunk_flow else self._advertised_ip(member_entry, uri),
+                advertised_ip=advertised,
+                local_ipv6=local_ipv6 if advertised is None else None,
                 local_name=identity.name if identity is not None else local_name,
                 local_uri_user=str(identity_config.get("trunk_username") or caller_user),
                 local_identity_uri=(identity.uri if identity is not None

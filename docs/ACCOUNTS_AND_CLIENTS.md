@@ -334,12 +334,12 @@ gets a return address for its own network.
    reachable on the LAN.
 2. If the external URL points to a web proxy, use **Public address for external
    SIP phones** under Advanced to enter a DNS name that reaches the SIP router.
-   A dynamic DNS name works. A public IPv4 literal also works.
+   A dynamic DNS name works. For one address family you can also use a public IP literal.
 3. If that hostname resolves to a private address at home, choose a DNS
    server that gives the public answer for this lookup. The other Home
    Assistant lookups keep using the system resolver.
-4. The private IPv4 networks are local by default. Add any other routed
-   local networks as IPv4 CIDRs if phones on them can reach the local address.
+4. Private IPv4 networks and IPv6 unique local addresses are local by default. Add other routed
+   local networks as IPv4 or IPv6 CIDRs if phones on them can reach the local address.
 5. Check the router and firewall for the configured SIP transport and media
    ports. Keep port numbers unchanged. For example, with SIP 5060 and RTP
    base 40000, allow the required SIP transport on 5060 and UDP 40000 through
@@ -357,7 +357,35 @@ VPN or a provider offering inbound connectivity.
 This setting is initially off. Trunks retain their own media policies.
 The Internet provisioning URL downloads phone settings separately.
 
-### Moving between Wi-Fi and mobile data
+### IPv6 for SIP phones
+
+Leave **Local IPv6 address for SIP** blank in **Advanced** to run IPv4 only.
+To add IPv6, enter a stable IPv6 address already assigned to the Home Assistant
+host or container, such as `fd12:3456:789a::20`. Omit brackets, port and prefix.
+The host manages addresses through static configuration, SLAAC or DHCPv6.
+Check that the address is visible inside the container before saving.
+An address starting with `fe80:` only works on its local link.
+
+Both families use the same SIP port, accounts and media port range.
+A phone on IPv6 can call an IPv4 extension. The PBX selects the address
+family independently for each leg, including audio, video and RTCP.
+A trunk can use a provider hostname with A and AAAA records. Use brackets
+around an IPv6 literal in SIP URIs, for example `sip:305@[fd12:3456:789a::20]`.
+
+For a globally routed IPv6 address, point the AAAA record at the PBX and
+limit access in the IPv6 firewall. A router's own AAAA record reaches the
+router. It only works for the PBX if that router also forwards the SIP and
+media ports. With a unique local IPv6 address and Internet phones enabled,
+the PBX looks up the public AAAA record independently of the IPv4 A record.
+A missing or expired record affects only its own family.
+
+Check **IPv6 SIP listener** in System Health. If the configured address is
+missing, IPv4 remains available. Restore the address and reload VoIP Stack.
+To turn IPv6 off again, clear the field and save. Schedule the change outside
+active calls because it reloads the listener. Remove any obsolete AAAA record
+or forwarding rule separately so phones stop attempting that route.
+
+### Switching networks
 
 When Internet access for SIP phones is enabled, the PBX grants external
 registrations up to 120 seconds, within the configured minimum and maximum.

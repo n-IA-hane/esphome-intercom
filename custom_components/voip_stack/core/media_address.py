@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from ipaddress import IPv4Address
+from ipaddress import ip_address
 from collections.abc import Mapping
 
 
@@ -19,8 +19,8 @@ class MediaEndpoint:
     port: int
 
     def __post_init__(self) -> None:
-        address = IPv4Address(self.host)
-        if address.is_unspecified or address.is_multicast or not 0 < self.port < 65536:
+        address = ip_address(self.host)
+        if address.is_unspecified or address.is_multicast or "%" in self.host or not 0 < self.port < 65536:
             raise ValueError("invalid advertised media destination")
 
 
@@ -48,7 +48,7 @@ def apply_media_endpoints(body: str, endpoints: Mapping[str, MediaEndpoint]) -> 
         kind = words[0][2:]
         connection = next((line for line in section[1:] if line.startswith("c=")), session_connection)
         if (kind not in {"audio", "video"} or words[1].split("/")[0] == "0"
-                or connection.split() == ["c=IN", "IP4", "0.0.0.0"]):
+                or connection.split() in (["c=IN", "IP4", "0.0.0.0"], ["c=IN", "IP6", "::"])):
             continue
         endpoint = endpoints.get(kind)
         if endpoint is None or kind in seen:
@@ -59,22 +59,23 @@ def apply_media_endpoints(body: str, endpoints: Mapping[str, MediaEndpoint]) -> 
         words[1] = str(endpoint.port)
         section[0] = " ".join(words)
         section[1:] = [line for line in section[1:] if not line.startswith("c=")]
-        section.insert(1, f"c=IN IP4 {endpoint.host}")
+        section.insert(1, f"c=IN IP{ip_address(endpoint.host).version} {endpoint.host}")
         rtcp = endpoints.get(kind + "_rtcp")
         if rtcp is not None:
             section[:] = [line for line in section if not line.startswith("a=rtcp:")]
-            section.append(f"a=rtcp:{rtcp.port} IN IP4 {rtcp.host}")
+            section.append(f"a=rtcp:{rtcp.port} IN IP{ip_address(rtcp.host).version} {rtcp.host}")
     return "\r\n".join(line for section in sections for line in section) + "\r\n"
 
 
 def advertise_local_sdp(body: str, local_ip: str, advertised_ip: str) -> str:
-    """Map only this listener's own IPv4 address, preserving ports, hold and other media hosts."""
-    if not body or not advertised_ip or advertised_ip == local_ip or local_ip == "0.0.0.0":
+    """Map only this listener's own address, preserving ports, hold and other media hosts."""
+    if not body or not advertised_ip or advertised_ip == local_ip or local_ip in ("0.0.0.0", "::"):
         return body
-    suffix = f"IN IP4 {local_ip}"
+    suffix = f"IN IP{6 if ':' in local_ip else 4} {local_ip}"
+    replacement = f"IN IP{6 if ':' in advertised_ip else 4} {advertised_ip}"
     lines = body.split("\n")
     for index, line in enumerate(lines):
         text = line.removesuffix("\r")
         if text == f"c={suffix}" or (text.startswith(("o=", "a=rtcp:")) and text.endswith(" " + suffix)):
-            lines[index] = text.removesuffix(local_ip) + advertised_ip + ("\r" if line.endswith("\r") else "")
+            lines[index] = text.removesuffix(suffix) + replacement + ("\r" if line.endswith("\r") else "")
     return "\n".join(lines)

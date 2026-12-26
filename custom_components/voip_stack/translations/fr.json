@@ -82,6 +82,7 @@
               "registrar_contact_limit": "Maximum registered Contacts per account",
               "sip_public_host": "Adresse publique pour les téléphones SIP externes",
               "sip_public_dns": "Serveur DNS pour l'adresse publique",
+              "sip_ipv6_address": "Adresse IPv6 locale pour SIP",
               "sip_local_networks": "Réseaux locaux supplémentaires pour les téléphones SIP",
               "audio_rtcp_min_interval": "Minimum audio RTCP interval",
               "local_redirect_max_hops": "Maximum local redirect hops"
@@ -105,9 +106,10 @@
               "voicemail_login_code": "Composez ce code (par défaut `*98`), puis saisissez le numéro de poste et son code PIN. Avec `mailbox+401`, vous passez directement à la saisie du code PIN du poste 401.",
               "voicemail_deposit_prefix": "Ajoutez le numéro de poste après le préfixe. Avec le préfixe par défaut `*60`, composez `*60401` ou `voicemail+401` pour laisser un message sans faire sonner le poste 401.",
               "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
-              "sip_public_host": "Facultatif, uniquement pour les téléphones SIP externes. Indiquez une adresse IPv4 publique ou un nom d'hôte DDNS pour la signalisation, l'audio et la vidéo. Laissez ce champ vide pour utiliser le nom d'hôte de l'URL externe de Home Assistant.",
-              "sip_public_dns": "Si le DNS local renvoie une adresse du réseau interne pour le nom d'hôte DDNS, indiquez l'adresse IPv4 d'un serveur DNS qui renvoie l'adresse publique. Laissez ce champ vide pour utiliser le DNS du système.",
-              "sip_local_networks": "Les téléphones sur ces réseaux utilisent l'adresse locale de Home Assistant. Ajoutez un réseau IPv4 par entrée en notation CIDR, par exemple 10.20.0.0/16. Ce réglage n'accorde aucun droit d'accès.",
+              "sip_public_host": "Facultatif, uniquement pour les téléphones SIP externes. Indiquez une adresse IPv4/IPv6 publique ou un nom d'hôte DDNS pour la signalisation, l'audio et la vidéo. Laissez ce champ vide pour utiliser le nom d'hôte de l'URL externe de Home Assistant.",
+              "sip_public_dns": "Si le DNS local renvoie une adresse du réseau interne pour le nom d'hôte DDNS, indiquez l'adresse IPv4/IPv6 d'un serveur DNS qui renvoie l'adresse publique. Laissez ce champ vide pour utiliser le DNS du système.",
+              "sip_ipv6_address": "Indiquez une adresse IPv6 stable de Home Assistant. Laissez vide pour IPv4 seul. Limitez les appels et flux entrants aux réseaux souhaités dans le pare-feu IPv6.",
+              "sip_local_networks": "Les téléphones sur ces réseaux utilisent l'adresse locale de Home Assistant. Ajoutez un réseau IPv4/IPv6 par entrée en notation CIDR, par exemple 10.20.0.0/16. Ce réglage n'accorde aucun droit d'accès.",
               "local_redirect_max_hops": "Limit redirects to verified local accounts. Remote trunk redirects remain rejected."
             }
           }
@@ -249,7 +251,7 @@
             },
             "data_description": {
               "trunk_media_nat": "Automatic uses Home Assistant STUN servers. Direct uses routed networking. Manual uses the address below.",
-              "trunk_outbound_media_address": "Only in Manual mode: enter the IPv4 address the provider should use for audio and video.",
+              "trunk_outbound_media_address": "Only in Manual mode: enter the IPv4/IPv6 address the provider should use for audio and video.",
               "trunk_audio_codecs": "Select the formats supported by the provider. Keep at least one audio format.",
               "trunk_video_codecs": "Select formats supported by the provider. Clear the list for audio-only calls."
             },
@@ -554,8 +556,9 @@
     },
     "error": {
       "sip_rtp_port_conflict": "SIP et RTP doivent utiliser des ports différents.",
-      "invalid_sip_public_address": "Pour l'accès par Internet, configurez l'URL externe de Home Assistant ou indiquez une adresse IPv4 publique ou un nom d'hôte DDNS valide. Si vous indiquez un serveur DNS, utilisez son adresse IPv4.",
-      "invalid_sip_local_networks": "Saisissez un réseau IPv4 par entrée en notation CIDR, par exemple 10.20.0.0/16. Excluez 0.0.0.0/0 et les réseaux de multidiffusion.",
+      "invalid_sip_public_address": "Pour l'accès par Internet, configurez l'URL externe de Home Assistant ou indiquez une adresse IPv4/IPv6 publique ou un nom d'hôte DDNS valide. Si vous indiquez un serveur DNS, utilisez son adresse IPv4/IPv6.",
+      "invalid_sip_ipv6_address": "Indiquez une adresse IPv6 globale ou locale unique de Home Assistant sans crochets, port ni préfixe.",
+      "invalid_sip_local_networks": "Saisissez un réseau IPv4/IPv6 par entrée en notation CIDR, par exemple 10.20.0.0/16. Excluez 0.0.0.0/0 et les réseaux de multidiffusion.",
       "assist_extension_invalid": "L'extension de l'assistant vocal doit contenir de 1 à 255 chiffres.",
       "assist_extension_conflict": "L'extension de l'assistant vocal est déjà utilisée par une autre route.",
       "trunk_server_required": "Le serveur du trunk est obligatoire.",
@@ -572,7 +575,7 @@
       "parking_route_conflict": "Un code de parking entre en conflit avec un téléphone, un contact, une extension Assist ou un groupe existant.",
       "trunk_codecs_invalid": "Sélectionnez des codecs pris en charge et conservez au moins un codec audio.",
       "trunk_target_required": "Choisissez un téléphone récepteur ou saisissez une destination du plan de numérotation.",
-      "trunk_media_address_invalid": "Saisissez une adresse IPv4 unicast joignable, ou laissez vide.",
+      "trunk_media_address_invalid": "Saisissez une adresse IPv4/IPv6 unicast joignable, ou laissez vide.",
       "parking_slots_in_use": "Récupérez ou terminez les appels des emplacements supprimés avant de modifier la liste des emplacements de parking.",
       "phone_service_configuration": "Invalid LDAP configuration.",
       "phone_service_base_dn_invalid": "Enter a valid LDAP base DN.",
@@ -1124,7 +1127,7 @@
               },
               "data_description": {
                 "trunk_media_nat": "Automatic uses Home Assistant STUN servers. Direct uses routed networking. Manual uses the address below.",
-                "trunk_outbound_media_address": "Only in Manual mode: enter the IPv4 address the provider should use for audio and video.",
+                "trunk_outbound_media_address": "Only in Manual mode: enter the IPv4/IPv6 address the provider should use for audio and video.",
                 "trunk_audio_codecs": "Select the formats supported by the provider. Keep at least one audio format.",
                 "trunk_video_codecs": "Select formats supported by the provider. Clear the list for audio-only calls."
               },
@@ -1154,7 +1157,7 @@
         "trunk_validation_failed": "Vérifiez les réglages de connexion et les réseaux entrants. Des trunks statiques sur le même transport ne peuvent pas avoir des réseaux sources qui se chevauchent.",
         "trunk_codecs_invalid": "Sélectionnez des codecs pris en charge et conservez au moins un codec audio.",
         "trunk_target_required": "Choisissez un téléphone récepteur ou saisissez une destination du plan de numérotation.",
-        "trunk_media_address_invalid": "Saisissez une adresse IPv4 unicast joignable, ou laissez vide.",
+        "trunk_media_address_invalid": "Saisissez une adresse IPv4/IPv6 unicast joignable, ou laissez vide.",
         "trunk_media_nat_invalid": "Choose auto, direct or manual.",
         "trunk_did_invalid": "Invalid called-number source or prefix rules.",
         "trunk_caller_id_invalid": "Choose a supported caller policy and a number or SIP username without an address or control characters.",
@@ -2231,6 +2234,7 @@
       "runtime_tasks": "Tâches d'exécution",
       "active_media_owners": "Détenteurs de médias navigateur actifs",
       "media_workers": "Processus média actifs",
+      "sip_ipv6_ready": "Écoute SIP sur IPv6",
       "sip_public_address": "Adresse SIP publique"
     }
   },

@@ -356,3 +356,31 @@ def test_report_disable_uses_existing_sdp_document_and_bandwidth_inheritance():
     assert not audio_rtcp_allowed(SdpDocument.parse(body))
     assert audio_rtcp_allowed(body + "b=RR:100\r\n")
     assert not audio_rtcp_allowed("v=0\r\nm=audio 40000 RTP/AVP 0\r\nb=RS:0\r\nb=RR:0\r\n")
+
+
+@pytest.mark.skipif(not socket.has_dualstack_ipv6(), reason="Dual-stack UDP requires IPv6")
+async def test_standalone_rtcp_changes_family_without_rebinding():
+    loop = asyncio.get_running_loop()
+    with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as probe:
+        probe.bind(("::", 0))
+        port = probe.getsockname()[1]
+    owner = AudioRtcpSession(local_port=port, remote_host="::1", remote_port=50001,
+        local_ssrc=0x11223344, clock_rate=8000, minimum_interval=5)
+    try:
+        await owner.start(start_reports=False)
+        assert owner.bound_socket.getsockname()[1] == port
+        for index, (family, host) in enumerate(((socket.AF_INET6, "::1"), (socket.AF_INET, "127.0.0.1")), 1):
+            with socket.socket(family, socket.SOCK_DGRAM) as peer:
+                peer.bind((host, 0))
+                peer.setblocking(False)
+                owner.remote_host, owner.remote_port = peer.getsockname()[:2]
+                owner.send_report()
+                data, source = await asyncio.wait_for(loop.sock_recvfrom(peer, 4096), 1)
+                assert [kind for kind, _, _ in packets(data)] == [201, 202]
+                assert source[:2] == (host, port)
+                peer.sendto(header(201, 0, struct.pack("!I", 7)) + cname(7), source)
+                async with asyncio.timeout(1):
+                    while owner.reports_received < index:
+                        await asyncio.sleep(.001)
+    finally:
+        await owner.close()

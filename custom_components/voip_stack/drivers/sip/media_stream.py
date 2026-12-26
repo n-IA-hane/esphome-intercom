@@ -12,8 +12,10 @@ from collections import deque
 from collections.abc import Callable
 import inspect
 import logging
+import socket
 from typing import TYPE_CHECKING, Any
 
+from ...core.media import sockets as media_sockets
 from ...core.task_runtime import create_deferred_task
 from ...pbx.bridge.media_leg import MediaPort, StaleMediaConnection
 
@@ -32,19 +34,20 @@ class _MediaProtocol(asyncio.DatagramProtocol):
         self.stream, self.control = stream, control
 
     def datagram_received(self, data: bytes, addr) -> None:
-        self.stream.receive(data, addr, control=self.control)
+        self.stream.receive(data, media_sockets.media_source(addr), control=self.control)
 
 
 class MediaStream(MediaPort[tuple[str, int], bytes]):
     """Permanent RTP/RTCP transport and resources for one leg's media kind."""
 
     def __init__(self, local_port: int, *, lease=None, rtp_socket=None,
-                 rtcp_socket=None) -> None:
+                 rtcp_socket=None, bind_audio_socket: Callable[[int], socket.socket] | None = None) -> None:
         if not 0 < int(local_port) < 65535:
             raise ValueError("Invalid RTP/RTCP port pair")
         super().__init__()
         self.local_port = int(local_port)
         self.lease = lease
+        self._bind_audio_socket = bind_audio_socket
         self.rtp_socket, self.rtcp_socket = rtp_socket, rtcp_socket
         self._socket_bindings = {}
         for name, sock in (("rtp", rtp_socket), ("rtcp", rtcp_socket)):
@@ -92,8 +95,6 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
         await asyncio.shield(self._start_task)
 
     async def _start(self) -> None:
-        from ...core.media import sockets as media_sockets
-
         loop = asyncio.get_running_loop()
         try:
             for control, port, name in ((False, self.local_port, "rtp"),
@@ -102,11 +103,13 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
                     raise RuntimeError("The media leg ended while binding")
                 sock = getattr(self, name + "_socket")
                 if sock is None:
-                    sock = media_sockets.bind_sip_audio_socket(port)
+                    sock = (self._bind_audio_socket or media_sockets.bind_sip_audio_socket)(port)
                     setattr(self, name + "_socket", sock)
                     self._socket_bindings[name] = (sock, sock.fileno(), sock.getsockname())
                 transport, _ = await loop.create_datagram_endpoint(
                     lambda control=control: _MediaProtocol(self, control=control), sock=sock)
+                if sock.family == socket.AF_INET6:
+                    transport = media_sockets.DualStackTransport(transport)
                 setattr(self, name + "_transport", transport)
                 if self.closed:
                     transport.close()

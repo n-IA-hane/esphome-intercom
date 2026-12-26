@@ -173,6 +173,7 @@ class SipTrunkClient:
         config: SipTrunkConfig,
         local_ip: str,
         local_sip_port: int,
+        local_ipv6: str = "",
         target_resolver: SipServerResolver | None = None,
         tls_context: ssl.SSLContext | None = None,
         trunk_id: str = "",
@@ -190,6 +191,7 @@ class SipTrunkClient:
             trusted_networks(config.allowed_ips) if not config.register and not config.inbound_account else ()
         )
         self.local_ip = local_ip
+        self.local_ipv6 = local_ipv6 or (local_ip if ":" in local_ip else "")
         if config.fixed_sip_port and config.fixed_sip_port == int(local_sip_port):
             raise LocalSipPortError("in_use")
         self.local_sip_port = config.fixed_sip_port or int(local_sip_port)
@@ -300,7 +302,7 @@ class SipTrunkClient:
     def registrar_target(self) -> tuple[str, int]:
         proxy = str(self.config.outbound_proxy or "").strip()
         if not proxy:
-            return self.config.server, int(self.config.port)
+            return self.config.server.strip("[]"), int(self.config.port)
         try:
             uri = sip.parse_sip_uri(
                 proxy
@@ -318,6 +320,13 @@ class SipTrunkClient:
             return self.registrar_target
         return candidate.addresses[0], candidate.port
 
+    def _can_use_registrar_address(self, address: str) -> bool:
+        ipv6 = ":" in address
+        if self.transport is not None and self._udp_dialogs_active():
+            # A DNS refresh or retry must not retire an established call's socket.
+            return ipv6 == (self.transport.get_extra_info("socket").family == socket.AF_INET6)
+        return bool(self.local_ipv6) if ipv6 else ":" not in self.local_ip
+
     async def _resolve_registrar(self) -> SipServerTarget:
         host, port = self.registrar_target
         uri = sip.SipUri("", host, port)
@@ -329,6 +338,7 @@ class SipTrunkClient:
             replace(candidate, addresses=(address,))
             for candidate in resolved
             for address in candidate.addresses
+            if self._can_use_registrar_address(address)
         )
         if not candidates:
             raise OSError(f"SIP registrar {host!r} has no reachable address")
@@ -341,12 +351,13 @@ class SipTrunkClient:
         """Select the next pre-registration server without cycling silently."""
         if not self._registrar_candidates:
             return await self._resolve_registrar()
-        next_index = self._registrar_candidate_index + 1
-        if next_index >= len(self._registrar_candidates):
-            return None
-        self._registrar_candidate_index = next_index
-        self._registrar_candidate = self._registrar_candidates[next_index]
-        return self._registrar_candidate
+        for index in range(self._registrar_candidate_index + 1, len(self._registrar_candidates)):
+            candidate = self._registrar_candidates[index]
+            if self._can_use_registrar_address(candidate.addresses[0]):
+                self._registrar_candidate_index = index
+                self._registrar_candidate = candidate
+                return candidate
+        return None
 
     @property
     def registrar_host(self) -> str:
@@ -361,11 +372,16 @@ class SipTrunkClient:
         return self.config.domain or self.config.server
 
     @property
+    def signaling_ip(self) -> str:
+        """Advertise the family of the current registrar, including DNS failover."""
+        return self.local_ipv6 if ":" in self.active_registrar_target[0] else self.local_ip
+
+    @property
     def contact_uri(self) -> str:
         params = (("transport", self.transport_name.lower()),)
         if self.contact_line:
             params += (("line", self.contact_line),)
-        return str(sip.SipUri(self.config.username, self.local_ip, self.local_sip_port, params=params))
+        return str(sip.SipUri(self.config.username, self.signaling_ip, self.local_sip_port, params=params))
 
     @property
     def address_uri(self) -> str:
@@ -626,7 +642,7 @@ class SipTrunkClient:
             request_uri=self.registration_uri, local_uri=self.address_uri,
             remote_uri=self.registration_uri, dialog=ids, method="OPTIONS",
             contact_uri=self.contact_uri, transport=self.transport_name,
-            via_sent_by=(self.local_ip, self._udp_local_port)
+            via_sent_by=(self.signaling_ip, self._udp_local_port)
             if self.transport_name == "UDP" else None,
         )
         raw = sip.build_request("OPTIONS", self.registration_uri, headers, b"")
@@ -756,11 +772,13 @@ class SipTrunkClient:
 
         if refresh:
             await self._refresh_udp_trusted_hosts()
-        if self.transport is not None:
-            return
         candidate = self._registrar_candidate
         assert candidate is not None
         family = socket.AF_INET6 if ":" in candidate.addresses[0] else socket.AF_INET
+        if self.transport is not None:
+            if self.transport.get_extra_info("socket").family == family:
+                return
+            self._close_udp_transport()
         previous = self._previous_udp
         if previous is not None and previous.transport is not None and not previous.transport.is_closing():
             if previous.transport.get_extra_info("socket").family != family:
@@ -789,7 +807,7 @@ class SipTrunkClient:
         self._udp_local_port = int(sockname[1])
         _LOGGER.debug(
             "SIP trunk UDP socket bound %s:%s remote=%s:%s",
-            self.local_ip,
+            self.signaling_ip,
             self._udp_local_port,
             candidate.addresses[0],
             candidate.port,
@@ -806,16 +824,17 @@ class SipTrunkClient:
         elif transport is not None:
             transport.close()
 
+    def _udp_dialogs_active(self) -> bool:
+        endpoint = self.inbound_endpoint
+        return bool(self._outbound_dialogs or (endpoint is not None and (
+            endpoint.pending_invites or endpoint.active_dialogs)))
+
     def _reset_udp_transport_after_timeout(self) -> None:
         """Retire an unowned registration flow, never a live dialog's socket."""
 
         # Silence from the registrar fails this REGISTER, not the UDP socket.
         # Its existing dialog leases still need BYE and target refresh traffic.
-        endpoint = self.inbound_endpoint
-        inbound_dialogs = endpoint is not None and (
-            endpoint.pending_invites or endpoint.active_dialogs
-        )
-        if not self._outbound_dialogs and not inbound_dialogs:
+        if not self._udp_dialogs_active():
             self._close_udp_transport()
         while not self.responses.empty():
             with contextlib.suppress(asyncio.QueueEmpty):
@@ -826,7 +845,6 @@ class SipTrunkClient:
         candidate = await self._next_registrar_candidate()
         if candidate is None:
             return False
-        address = candidate.addresses[0]
         while not self.responses.empty():
             with contextlib.suppress(asyncio.QueueEmpty):
                 self.responses.get_nowait()
@@ -836,15 +854,7 @@ class SipTrunkClient:
                 await self._detach_tcp_flow(reader, reason="registrar_failover")
             await self._connect_tcp()
             return True
-        family = socket.AF_INET6 if ":" in address else socket.AF_INET
-        current_family = None
-        if self.transport is not None:
-            sock = self.transport.get_extra_info("socket")
-            current_family = getattr(sock, "family", None)
-        if self.transport is not None and current_family not in {None, family}:
-            self._close_udp_transport()
-        if self.transport is None:
-            await self._connect_udp(refresh=False)
+        await self._connect_udp(refresh=False)
         return True
 
     async def _refresh_udp_trusted_hosts(self) -> None:
@@ -860,7 +870,7 @@ class SipTrunkClient:
                 for address in item.addresses
                 if (normalized := self._normalize_ip(address))
             }
-            server_target = (str(self.config.server), int(self.config.port))
+            server_target = (self.config.server.strip("[]"), int(self.config.port))
             if server_target != self.registrar_target:
                 try:
                     server_candidates = await self.target_resolver.resolve(
@@ -1012,6 +1022,7 @@ class SipTrunkClient:
         from ...core.codec_policy import CodecPolicy
         endpoint = SipUdpEndpoint(
             local_ip=manager.local_ip,
+            ipv6_host=getattr(manager, "ipv6_host", ""),
             local_sip_port=self.config.fixed_sip_port or manager.port,
             local_rtp_port=manager.local_rtp_port,
             supported_formats=manager.supported_formats,
@@ -1440,7 +1451,7 @@ class SipTrunkClient:
                     if self.transport_name == "UDP":
                         via = sip.parse_via(msg.header("Via"))
                         behind_nat = bool(
-                            (via.received and via.received != self.local_ip)
+                            (via.received and via.received != self.signaling_ip)
                             or (via.rport is not None and via.rport != self._udp_local_port)
                         )
                         self._flow_timer = _UDP_KEEPALIVE_INTERVAL if behind_nat else 0.0
@@ -1523,7 +1534,7 @@ class SipTrunkClient:
             method="REGISTER",
             contact_uri=self.contact_uri,
             transport=self.transport_name,
-            via_sent_by=(self.local_ip, self._udp_local_port)
+            via_sent_by=(self.signaling_ip, self._udp_local_port)
             if self.transport_name == "UDP" and self._udp_local_port is not None
             else None,
         )

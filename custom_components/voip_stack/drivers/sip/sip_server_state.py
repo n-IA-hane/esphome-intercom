@@ -659,9 +659,7 @@ def _response_via_header(request: sip.SipMessage, addr) -> str:
     if not has_rport and not add_received:
         return value
 
-    sent_by = parsed.host
-    if parsed.port:
-        sent_by = f"{sent_by}:{parsed.port}"
+    sent_by = sip.format_host_port(parsed.host, parsed.port)
     rendered = f"SIP/2.0/{parsed.transport} {sent_by}"
     for key, val in parsed.params:
         if key in {"rport", "received"}:

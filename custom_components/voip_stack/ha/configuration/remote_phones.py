@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from ipaddress import IPv4Address, IPv4Network
+from ipaddress import IPv6Address, ip_address, ip_network
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -17,19 +17,19 @@ if TYPE_CHECKING:
 
 
 def _public_address(value: str) -> str:
-    """Validate an IPv4 literal or a fully qualified DNS name without resolving it."""
+    """Validate an IP literal or a fully qualified DNS name without resolving it."""
     from homeassistant.util.network import is_host_valid
 
     host = value.lower().removesuffix(".")
     try:
-        address = IPv4Address(host)
+        address = ip_address(host)
     except ValueError:
         if ("." not in host or ":" in host or len(host) > 253 or host == "home.arpa"
                 or host.endswith((".", ".local", ".localhost", ".home.arpa"))
                 or host.rsplit(".", 1)[1].isdigit() or not is_host_valid(host)):
             return ""
         return host
-    return str(address) if address.is_global and not address.is_multicast else ""
+    return str(address) if address.is_global and not address.is_multicast and "%" not in host else ""
 
 
 def public_host(hass: HomeAssistant, config: Mapping) -> str:
@@ -62,11 +62,24 @@ def remote_phone_config(data: Mapping) -> dict:
         raise ValueError("invalid_sip_public_address")
     if dns:
         try:
-            server = IPv4Address(dns)
-            if server.is_unspecified or server.is_multicast or server.is_reserved:
+            server = ip_address(dns)
+            if server.is_unspecified or server.is_multicast or server.is_reserved or "%" in dns:
                 raise ValueError
         except ValueError:
             raise ValueError("invalid_sip_public_address") from None
+    local6 = data.get("sip_ipv6_address", "")
+    if not isinstance(local6, str):
+        raise ValueError("invalid_sip_ipv6_address")
+    local6 = local6.strip()
+    if local6:
+        try:
+            ip = IPv6Address(local6)
+            if (ip.is_multicast or ip.is_link_local or ip.is_unspecified or ip.is_loopback
+                    or ip.ipv4_mapped or ip.is_reserved or "%" in local6):
+                raise ValueError
+            local6 = str(ip)
+        except ValueError:
+            raise ValueError("invalid_sip_ipv6_address") from None
     configured = data.get("sip_local_networks", ())
     if not isinstance(configured, (list, tuple)):
         raise ValueError("invalid_sip_local_networks")
@@ -76,7 +89,7 @@ def remote_phone_config(data: Mapping) -> dict:
             cidr = value.strip()
             if not cidr:
                 continue
-            network = IPv4Network(cidr, strict=False)
+            network = ip_network(cidr, strict=False)
             if not cidr.partition("/")[2].isdigit() or not network.prefixlen or network.is_multicast:
                 raise ValueError
             if str(network) not in networks:
@@ -84,6 +97,7 @@ def remote_phone_config(data: Mapping) -> dict:
     except (AttributeError, TypeError, ValueError):
         raise ValueError("invalid_sip_local_networks") from None
     return {
+        "sip_ipv6_address": local6,
         "sip_remote_phones": data.get("sip_remote_phones", False) is True,
         "sip_public_host": host,
         "sip_public_dns": dns,

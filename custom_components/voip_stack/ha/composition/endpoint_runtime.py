@@ -165,7 +165,7 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
         )
 
         async def _on_register(request, addr, transport):
-            remote = remote_address is not None and remote_address.is_remote(addr[0])
+            remote = bool(cfg.get("sip_remote_phones")) and remote_address is not None and remote_address.is_remote(addr[0])
             result = await registrar.handle_register(request, addr, transport, remote=remote)
             if runtime_data(hass) is not runtime or runtime.sip is not pbx_runtime:
                 return result
@@ -205,12 +205,13 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
         )
 
         remote_address = None
-        if cfg.get("sip_remote_phones"):
+        if cfg.get("sip_remote_phones") or cfg.get("sip_ipv6_address"):
             from ..sip.remote_address import RemoteAddress
 
             remote_address = RemoteAddress(hass, cfg)
             services.attach("sip_remote_address", remote_address, closer=remote_address.async_close)
-            remote_address.start()
+            if cfg.get("sip_remote_phones"):
+                remote_address.start()
 
         endpoint_dialer = EndpointDialer(
             advertised_ip=remote_address,
@@ -231,6 +232,7 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
         endpoint_termination = EndpointTerminationHandler(hass)
         supported_formats = list(HA_SIP_PCM_FORMATS)
         endpoint = SipEndpointManager(
+            ipv6_host=cfg.get("sip_ipv6_address", ""),
             advertised_ip=remote_address,
             host="0.0.0.0",
             port=int(cfg["sip_port"]),

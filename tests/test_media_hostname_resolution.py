@@ -741,3 +741,12 @@ async def test_mixed_family_return_audio_uses_confirmed_udp_tuple_only():
         await close_relay(relay)
         for sock in (phone, router, desk, other):
             sock.close()
+
+
+async def test_same_sdp_hostname_resolves_by_media_family():
+    candidate = AddressContract(remote_sdp=(
+        b"v=0\r\nc=IN IP6 localhost\r\nm=audio 40000 RTP/AVP 8\r\n"
+        b"m=video 40002 RTP/AVP 26\r\nc=IN IP4 localhost\r\n"))
+    selected = await async_normalize_media_contract(candidate)
+    assert selected.remote_rtp_host == selected.remote_audio_rtcp_host == "::1"
+    assert selected.remote_video_rtp_host == selected.remote_video_rtcp_host == "127.0.0.1"

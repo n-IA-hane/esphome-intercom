@@ -19,6 +19,7 @@ import socket
 from typing import TYPE_CHECKING, Any, Callable
 
 from ...core import sip
+from .sip_listener_bind import optional_ipv6_bind
 from ...core.task_runtime import create_deferred_task
 from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.audio_format import AudioFormat
@@ -59,6 +60,7 @@ class SipTcpServer:
         host: str,
         port: int,
         local_ip: str,
+        ipv6_host: str = "",
         local_rtp_port: int,
         supported_formats: list[AudioFormat],
         supported_send_formats: list[AudioFormat] | None = None,
@@ -91,6 +93,7 @@ class SipTcpServer:
         self.host = host
         self.port = port
         self.local_ip = local_ip
+        self.ipv6_host = ipv6_host
         self.local_rtp_port = local_rtp_port
         self.supported_formats = supported_formats
         self.supported_send_formats = supported_send_formats
@@ -118,6 +121,7 @@ class SipTcpServer:
         self.initial_message_timeout = max(0.1, float(initial_message_timeout))
         self.frame_timeout = max(0.1, float(frame_timeout))
         self.server: asyncio.AbstractServer | None = None
+        self._ipv6_server: asyncio.AbstractServer | None = None
         self.endpoint: SipUdpEndpoint | None = None
         self.endpoints: set[SipUdpEndpoint] = set()
         self._writers: dict[tuple[str, int], asyncio.StreamWriter] = {}
@@ -125,6 +129,10 @@ class SipTcpServer:
         self._dialog_queues: dict[tuple[tuple[str, int], str], asyncio.Queue[bytes]] = {}
         self._client_tasks: dict[asyncio.Task[None], str] = {}
         self._stop_task: asyncio.Task[None] | None = None
+
+    @property
+    def ipv6_ready(self) -> bool:
+        return self._ipv6_server is not None and self._ipv6_server.is_serving()
 
     async def start(self) -> bool:
         if self._stop_task is not None:
@@ -134,8 +142,22 @@ class SipTcpServer:
             return True
         try:
             self.server = await asyncio.start_server(self._start_flow, self.host, self.port, start_serving=False)
+            if self.ipv6_host:
+                if not self.port:
+                    self.port = self.server.sockets[0].getsockname()[1]
+                with optional_ipv6_bind(_LOGGER, "TCP", self.ipv6_host, self.port):
+                    # asyncio masks EADDRNOTAVAIL when every candidate fails.
+                    # Bind the numeric address first so port conflicts stay fatal.
+                    sock = socket.create_server((self.ipv6_host, self.port), family=socket.AF_INET6)
+                    try:
+                        self._ipv6_server = await asyncio.start_server(
+                            self._start_flow, sock=sock, start_serving=False)
+                    except BaseException:
+                        sock.close()
+                        raise
         except OSError as err:
-            _LOGGER.error("Failed to bind SIP TCP %s:%s: %s", self.host, self.port, err)
+            _LOGGER.error("Failed to bind SIP TCP listener: %s", err)
+            await self.stop()
             return False
         # A SIP dialog belongs to the listening user agent, not to one TCP
         # connection.  RFC 3261 explicitly allows subsequent in-dialog
@@ -148,6 +170,7 @@ class SipTcpServer:
 
         self.endpoint = self._endpoint_factory(
             local_ip=self.local_ip,
+            ipv6_host=self.ipv6_host,
             local_sip_port=self.port,
             local_rtp_port=self.local_rtp_port,
             supported_formats=self.supported_formats,
@@ -177,6 +200,8 @@ class SipTcpServer:
         )
         self.endpoints.add(self.endpoint)
         await self.server.start_serving()
+        if self._ipv6_server is not None:
+            await self._ipv6_server.start_serving()
         _LOGGER.info("SIP TCP listener ready on %s:%s", self.host, self.port)
         return True
 
@@ -421,8 +446,10 @@ class SipTcpServer:
             await async_wait_for_cleanup(self._stop_task)
 
     async def _stop(self, server: asyncio.AbstractServer | None) -> None:
-        if server is not None:
-            server.close()
+        servers = [item for item in (server, self._ipv6_server) if item is not None]
+        self._ipv6_server = None
+        for listener in servers:
+            listener.close()
         for tx in tuple(self._tcp_writers.values()):
             await tx.close()
         for writer in tuple(self._writers.values()):
@@ -433,8 +460,8 @@ class SipTcpServer:
         client_tasks = tuple(task for task in self._client_tasks if task is not current)
         if client_tasks:
             await asyncio.gather(*client_tasks, return_exceptions=True)
-        if server is not None:
-            await server.wait_closed()
+        for listener in servers:
+            await listener.wait_closed()
         endpoint = self.endpoint
         self.endpoint = None
         if endpoint is not None:

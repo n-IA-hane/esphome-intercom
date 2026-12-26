@@ -106,3 +106,12 @@ def test_second_active_section_cannot_reuse_first_sections_binding():
 def test_direct_path_without_nat_endpoints_remains_byte_identical():
     original = _body(_media("audio", 41000), _media("video", 42000)).replace("\r\n", "\n")
     assert apply_media_endpoints(original, {}) == original
+
+
+def test_ipv6_advertisement_preserves_hold_remote_host_and_rtcp():
+    raw = _body(_media("audio", 41000), _media("video", 42000, connection="0.0.0.0"))
+    raw += "a=rtcp:42001 IN IP4 192.0.2.10\r\na=rtcp:42003 IN IP4 192.0.2.20\r\n"
+    mapped = addressing.advertise_local_sdp(raw, "192.0.2.10", "2001:db8::10")
+    assert mapped.count("IN IP6 2001:db8::10") == 3
+    assert "c=IN IP4 0.0.0.0" in mapped and "IN IP4 192.0.2.20" in mapped
+    assert addressing.advertise_local_sdp(mapped, "2001:db8::10", "192.0.2.10") == raw

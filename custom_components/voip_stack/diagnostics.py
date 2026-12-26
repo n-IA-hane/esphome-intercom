@@ -89,6 +89,7 @@ TO_REDACT = {
     "route_id",
     "conference_group",
     "sip_accounts",
+    "sip_ipv6_address",
     "sip_public_host",
     "sip_public_dns",
     "sip_local_networks",

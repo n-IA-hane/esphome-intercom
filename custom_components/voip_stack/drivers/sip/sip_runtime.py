@@ -151,10 +151,12 @@ def enable_reused_signaling_flow(
         server = getattr(getattr(manager, "udp_server", None), "endpoint", None)
         if server is None:
             raise ConnectionError("Selected SIP outbound listener is not running")
-        if server.transport is None:
-            raise ConnectionError("Selected SIP outbound UDP socket is unavailable")
         address = ((binding.source_host, binding.source_port) if selected_flow.outbound
                    else (uri.host, int(uri.port or default_sip_port)))
+
+        udp_transport = server.transport_for_peer(address)
+        if udp_transport is None:
+            raise ConnectionError("Selected SIP outbound UDP socket is unavailable")
 
         def flow_active():
             # REGISTER expiry/rebind does not rewrite an existing dialog.
@@ -171,7 +173,7 @@ def enable_reused_signaling_flow(
             udp_next_hop=address if selected_flow.outbound else None,
             udp_send_to=send if not selected_flow.outbound else None,
             registered_udp_transport=True)
-        client.local_sip_port = int(server.transport.get_extra_info("sockname")[1])
+        client.local_sip_port = int(udp_transport.get_extra_info("sockname")[1])
         client.bind_signaling_usage = lambda usage_id: server.bind_reused_usage(address,
             client.dialog_ids.call_id, usage_id)
         return True

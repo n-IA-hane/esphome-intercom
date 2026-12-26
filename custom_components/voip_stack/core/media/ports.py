@@ -15,6 +15,7 @@ from __future__ import annotations
 from builtins import BaseExceptionGroup
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 import socket
 from types import MappingProxyType
 from typing import Literal, Protocol
@@ -66,21 +67,21 @@ class RtpPoolSnapshot:
     lease_counts: Mapping[int, int]
 
 
-def rtp_port_available(port: int) -> bool:
+def rtp_port_available(port: int, *, dual_stack: bool = False) -> bool:
     """Check both UDP ports without retaining or advertising their sockets."""
     if not 1 <= int(port) < 65535:
         return False
-    rtp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    rtcp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    host = "::" if dual_stack else "0.0.0.0"
     try:
-        rtp_socket.bind(("0.0.0.0", int(port)))
-        rtcp_socket.bind(("0.0.0.0", int(port) + 1))
-        return True
+        with (
+            media_sockets.media_socket(dual_stack=dual_stack) as rtp_socket,
+            media_sockets.media_socket(dual_stack=dual_stack) as rtcp_socket,
+        ):
+            rtp_socket.bind((host, int(port)))
+            rtcp_socket.bind((host, int(port) + 1))
+            return True
     except (OSError, OverflowError):
         return False
-    finally:
-        rtp_socket.close()
-        rtcp_socket.close()
 
 
 class RtpPortPool:
@@ -90,10 +91,14 @@ class RtpPortPool:
         self,
         live_pairs: Mapping[int, LiveRtpPair] | None = None,
         *,
+        dual_stack: bool = False,
         port_available: Callable[[int], bool] | None = None,
     ) -> None:
         self._live_pairs = live_pairs if live_pairs is not None else {}
-        self._port_available = port_available
+        self.dual_stack = dual_stack
+        self._port_available = port_available or (
+            partial(rtp_port_available, dual_stack=True) if dual_stack else None
+        )
         self._next: int | None = None
         self._used: set[int] = set()
         self._leases: dict[int, int] = {}
@@ -166,7 +171,7 @@ class RtpPortPool:
             reservation = self.reserve(port_range, count=count)
             try:
                 rtp_socket, rtcp_socket = media_sockets.bind_sip_video_sockets(
-                    reservation.ports[-1]
+                    reservation.ports[-1], dual_stack=self.dual_stack
                 )
             except OSError as error:
                 last_error = error
@@ -174,6 +179,12 @@ class RtpPortPool:
                 continue
             return reservation, rtp_socket, rtcp_socket
         raise OSError("SIP video RTP/RTCP port allocation exhausted") from last_error
+
+    def bind_audio_socket(self, port: int) -> socket.socket:
+        """Use the same address families for reservation and late binding."""
+        if self.dual_stack:
+            return media_sockets.bind_sip_audio_socket(port, dual_stack=True)
+        return media_sockets.bind_sip_audio_socket(port)
 
     def owns_bound_port(self, port: int) -> bool:
         """Report whether this namespace already has a live permanent pair."""
@@ -300,7 +311,7 @@ class RtpPortReservation:
                     continue
                 if any(sock.getsockname()[1] == port for sock in sockets):
                     continue
-                sockets.append(media_sockets.bind_sip_audio_socket(port))
+                sockets.append(self._pool.bind_audio_socket(port))
         except BaseException:
             self._audio_sockets = tuple(sockets) or None
             self.release()

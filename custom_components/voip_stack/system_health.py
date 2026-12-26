@@ -53,6 +53,7 @@ async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
         remote = "ready" if policy and policy.ready else "unavailable"
     return {
         "sip_public_address": remote,
+        "sip_ipv6_ready": bool(getattr(endpoint, "ipv6_ready", False)),
         "sip_udp_ready": bool(getattr(endpoint, "udp_server", None)),
         "sip_tcp_ready": bool(getattr(endpoint, "tcp_server", None)),
         "advertise_host": (

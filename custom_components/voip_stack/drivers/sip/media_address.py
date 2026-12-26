@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, replace
+from dataclasses import replace
 import ipaddress
 import socket
 from typing import TypeVar
@@ -27,64 +27,73 @@ class MediaAddressError(ValueError):
     """The negotiated media destination has no usable address."""
 
 
-@dataclass(frozen=True, slots=True)
-class MediaAddressSnapshot:
-    """One preparation's selected destinations, without shared DNS state."""
+def _ipv6_sections(body: str | bytes) -> set[str]:
+    """Read the offered family of SDP hostnames, including inherited addresses."""
+    from ...core.sdp_document import SdpDocument
 
-    hosts: tuple[tuple[str, str], ...]
-
-    def apply(self, contract: Contract) -> Contract:
-        changes = {
-            field: selected
-            for field, port in _MEDIA_HOSTS
-            if int(getattr(contract, port, 0)) > 0
-            for advertised, selected in self.hosts
-            if getattr(contract, field, "") == advertised and advertised != selected
-        }
-        return replace(contract, **changes) if changes else contract
+    session6 = False
+    media = ""
+    result = set()
+    for line in SdpDocument.parse(body).lines:
+        if line.startswith("m="):
+            media = line[2:].partition(" ")[0].lower()
+            if session6:
+                result.add(media)
+        elif line.startswith("c="):
+            ipv6 = line.split()[1:2] == ["IP6"]
+            if not media:
+                session6 = ipv6
+            elif ipv6:
+                result.add(media)
+            else:
+                result.discard(media)
+    return result
 
 
 async def async_normalize_media_contract(
     candidate: Contract, *, timeout: float = 8.0
 ) -> Contract:
-    """Publish numeric destinations from one bounded IPv4 DNS snapshot.
+    """Publish numeric destinations from one bounded DNS snapshot.
 
-    The existing media sockets use IPv4. Literal addresses, including IPv6 and
+    Literal addresses, including IPv6 and
     hold addresses, retain their previous behavior. One DNS result is selected
     for both transmission and source admission; other answers do not authorize
     additional packet sources. Raw SDP and signaling identities are untouched.
     The caller retains ownership and must recheck its generation after awaiting.
     """
     selected: dict[str, str] = {}
-    resolved: dict[str, str] = {}
+    resolved: dict[tuple[str, int], str] = {}
+    ipv6_sections = None
     try:
         async with asyncio.timeout(timeout):
             for field, port in _MEDIA_HOSTS:
                 host = str(getattr(candidate, field, ""))
-                if not host or int(getattr(candidate, port, 0)) <= 0 or host in selected:
+                if not host or int(getattr(candidate, port, 0)) <= 0:
                     continue
                 try:
                     ipaddress.ip_address(host)
                 except ValueError:
                     # Keep a final dot: relative resolver search and absolute
                     # names are distinct inputs even when localhost agrees.
-                    key = host.casefold()
+                    if ipv6_sections is None:
+                        ipv6_sections = _ipv6_sections(getattr(candidate, "remote_sdp", b"") or b"")
+                    media = "video" if "video" in field else "audio"
+                    family = socket.AF_INET6 if media in ipv6_sections else socket.AF_INET
+                    key = (host.casefold(), family)
                     if key not in resolved:
                         answers = await asyncio.get_running_loop().getaddrinfo(
-                            host, None, family=socket.AF_INET,
+                            host, None, family=family,
                             type=socket.SOCK_DGRAM, proto=socket.IPPROTO_UDP,
                         )
                         address = next((str(answer[4][0]) for answer in answers
-                                        if answer[0] == socket.AF_INET), "")
+                                        if answer[0] == family), "")
                         if not address:
-                            raise MediaAddressError("Remote media hostname has no IPv4 address")
+                            raise MediaAddressError("Remote media hostname has no address in the advertised family")
                         resolved[key] = address
-                    selected[host] = resolved[key]
-                else:
-                    selected[host] = host
+                    selected[field] = resolved[key]
     except (OSError, TimeoutError, UnicodeError) as error:
         raise MediaAddressError("Remote media hostname resolution failed") from error
-    return MediaAddressSnapshot(tuple(selected.items())).apply(candidate)
+    return replace(candidate, **selected) if selected else candidate
 
 
 def inbound_media_source(request, invite):

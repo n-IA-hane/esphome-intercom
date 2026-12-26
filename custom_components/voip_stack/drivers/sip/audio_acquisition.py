@@ -31,7 +31,8 @@ def bind_invite_audio(client: SipCallClient, reservation: RtpPortReservation) ->
     """Bind the advertised RTP port before INVITE can release the first peer packet."""
     from ...core.media.sockets import bind_sip_rtp_socket
     sock = reservation.take_audio_socket(client.local_rtp_port)
-    client.audio_rtp_socket = sock if sock is not None else bind_sip_rtp_socket(client.local_rtp_port)
+    client.audio_rtp_socket = sock if sock is not None else bind_sip_rtp_socket(
+        client.local_rtp_port, dual_stack=reservation.pool.dual_stack)
 
 
 def acquire_audio_leg(
