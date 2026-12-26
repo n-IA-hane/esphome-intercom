@@ -7,6 +7,20 @@ from .test_frontend_card_ux_browser import card_page as card_page
 pytestmark = [pytest.mark.js_runtime, pytest.mark.browser_real]
 
 
+def start_transfer(page):
+    """Each call requires a fresh, explicit destination before confirmation."""
+    from playwright.sync_api import expect
+
+    page.get_by_role("button", name="Transfer call", exact=True).click()
+    destination = page.get_by_role("combobox", name="Destination", exact=True)
+    confirm = page.get_by_role("button", name="Transfer", exact=True)
+    expect(destination).to_have_value("")
+    expect(confirm).to_be_disabled()
+    destination.select_option(value="other", timeout=5000)
+    expect(confirm).to_be_enabled()
+    confirm.click(timeout=5000)
+
+
 @pytest.mark.parametrize("old_outcome", ["resolve", "reject"])
 def test_retired_transfer_allows_call_and_cannot_unlock_new_transfer(card_page, old_outcome):
     from playwright.sync_api import expect
@@ -25,8 +39,7 @@ def test_retired_transfer_allows_call_and_cannot_unlock_new_transfer(card_page, 
       });
       card._render();
     }""")
-    page.get_by_role("button", name="Transfer call", exact=True).click()
-    page.get_by_role("button", name="Transfer", exact=True).click()
+    start_transfer(page)
     assert page.evaluate("pendingTransfers.length") == 1
     page.evaluate("""async () => {
       await queryCardState({...card._accountSnapshot,state:'idle',sequence:2,
@@ -39,8 +52,7 @@ def test_retired_transfer_allows_call_and_cannot_unlock_new_transfer(card_page, 
       await queryCardState({...card._accountSnapshot,state:'in_call',
         generation:12,sequence:1,terminal_reason:''});
     }""")
-    page.get_by_role("button", name="Transfer call", exact=True).click()
-    page.get_by_role("button", name="Transfer", exact=True).click()
+    start_transfer(page)
     assert page.evaluate("pendingTransfers.length") == 2
     page.evaluate("""outcome => {
       if(outcome==='resolve')pendingTransfers[0].resolve({response:{success:false,status:487}});
@@ -69,8 +81,7 @@ def test_transfer_result_distinguishes_cancellation_from_failure(card_page, stat
       card._hass.callWS=async()=>({response:result});
       card._render();
     }""", {"success": False, "status": status, "state": state})
-    page.get_by_role("button", name="Transfer call", exact=True).click()
-    page.get_by_role("button", name="Transfer", exact=True).click()
+    start_transfer(page)
     page.wait_for_function("!card._transferBusy")
     if shows_error:
         expect(page.get_by_text(f"Transfer failed ({status})", exact=True)).to_be_visible()
