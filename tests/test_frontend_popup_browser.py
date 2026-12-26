@@ -3130,3 +3130,129 @@ def test_popup_size_resize_keeps_the_same_video_view_and_call(popup_page):
       return btn.height>=44 && btn.bottom<=innerHeight && canvas.bottom<=btn.top+1;
     }""")
     assert page.evaluate("services.length===0 && mics===0")
+
+
+def test_mini_stays_above_map_and_clear_of_bottom_action(popup_page):
+    page = popup_page
+    page.set_viewport_size({"width": 360, "height": 720})
+    enable(page)
+    page.evaluate("""() => {
+      const map = document.createElement('hui-map-overview');
+      map.style.cssText = 'position:fixed;inset:0;z-index:1000;background:white';
+      const add = window.add = document.createElement('button');
+      add.style.cssText = 'position:fixed;right:16px;bottom:16px;width:56px;height:56px';
+      add.textContent = 'Add';
+      map.append(add);
+      root.shadowRoot.append(map);
+    }""")
+    incoming(page)
+    page.evaluate("push({state:'in_call',connected_at:Date.now()/1000-35})")
+    page.keyboard.press("Escape")
+    assert page.evaluate("""() => {
+      const popup = __voipStackPopup, b = popup._hangup.getBoundingClientRect();
+      return root.shadowRoot.elementFromPoint(b.x+b.width/2,b.y+b.height/2) === popup &&
+        b.bottom < add.getBoundingClientRect().top && !!popup._duration.textContent;
+    }""")
+    page.locator("voip-stack-popup .hangup").click()
+    assert page.evaluate("services.map(item=>item.service)") == ["hangup"]
+
+
+def test_popup_mute_and_keypad_use_the_active_document_call(popup_page):
+    page = popup_page
+    enable(page)
+    incoming(page)
+    page.evaluate("""() => {
+      const engine = __voipStackEngine;
+      window.tones = [];
+      engine._endpointId = phone.endpoint_id;
+      engine._callId = current.call_id;
+      engine._callGeneration = 3;
+      engine._localMediaResources.set(phone.endpoint_id, {callId:current.call_id,generation:3});
+      engine._ws = {readyState:WebSocket.OPEN,send:packet=>tones.push(JSON.parse(packet))};
+      engine.resumeSession = async () => {};
+      push({state:'in_call',generation:3,can_answer:false,can_control:true,media_owner:'self',
+        owns_media:true,can_attach_media:true});
+    }""")
+    dialog = page.get_by_role("dialog")
+    assert dialog.get_by_role("button", name="Mute microphone").is_visible()
+    dialog.get_by_role("button", name="Mute microphone").click()
+    assert page.evaluate("__voipStackEngine.microphoneMuted")
+    dialog.get_by_role("button", name="Keypad", exact=True).click()
+    dialog.get_by_role("button", name="5", exact=True).click()
+    assert page.evaluate("tones") == [{"type": "dtmf", "digit": "5", "duration_ms": 160}]
+    assert not dialog.get_by_role("button", name="Options", exact=True).is_visible()
+    assert page.evaluate("services") == []
+
+
+def test_visible_account_card_replaces_duplicate_popup_until_navigation(popup_page):
+    page = popup_page
+    enable(page)
+    page.evaluate("""async () => {
+      await import('/voip-stack-card.js');
+      settings.remove();
+      window.account = document.createElement('voip-stack-card');
+      account.setConfig({mode:'sip_account',device_id:phone.device_id});
+      account.style.cssText='display:block;width:360px';
+      root.shadowRoot.append(account);root.provideHass(account);
+    }""")
+    page.wait_for_function("account._accountSnapshot?.endpoint_id===phone.endpoint_id")
+    page.evaluate("""() => push({state:'ringing',generation:3,call_id:'desk-A',direction:'incoming',
+      can_answer:true,can_control:true})""")
+    page.wait_for_function("!account._els.answerBtn.hidden")
+    page.evaluate("() => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+    assert not page.get_by_role("dialog").is_visible()
+    page.evaluate("push({state:'in_call',can_answer:false})")
+    assert page.get_by_role("button", name="Hang up call", exact=True).count() == 1
+    page.evaluate("account.remove();dispatchEvent(new CustomEvent('location-changed'))")
+    page.wait_for_function("!__voipStackPopup._mini.hidden")
+    page.locator("voip-stack-popup .hangup").click()
+    assert page.evaluate("services.map(item=>[item.service,item.data.call_id])") == [["hangup", "desk-A"]]
+
+
+def test_offscreen_card_keeps_popup_and_escape_restores_only_visible_controls(popup_page):
+    page = popup_page
+    enable(page)
+    page.evaluate("""async () => {
+      await import('/voip-stack-card.js');
+      settings.remove();
+      window.account = document.createElement('voip-stack-card');
+      account.setConfig({mode:'sip_account',device_id:phone.device_id});
+      account.style.cssText='display:block;width:360px;position:absolute;top:1100px';
+      root.shadowRoot.append(account);root.provideHass(account);
+    }""")
+    page.wait_for_function("account._accountSnapshot?.endpoint_id===phone.endpoint_id")
+    page.evaluate("""() => push({state:'ringing',generation:3,call_id:'desk-A',direction:'incoming',
+      can_answer:true,can_control:true})""")
+    page.wait_for_function("!!__voipStackPopup.dialog?._dialog.open")
+    page.evaluate("account.style.top='0';push({state:'in_call',can_answer:false})")
+    page.keyboard.press("Escape")
+    assert page.evaluate("__voipStackPopup._mini.hidden")
+    assert page.get_by_role("button", name="Hang up call", exact=True).count() == 1
+    assert page.evaluate("services") == []
+
+
+def test_visible_dashboard_header_handles_the_same_offer_without_popup(popup_page):
+    page = popup_page
+    enable(page)
+    page.evaluate("""async () => {
+      settings.remove();
+      await import('/voip-stack-card.js');
+      await import('/voip-stack-dashboard-card.js');
+      window.dashboard = document.createElement('voip-stack-dashboard-card');
+      dashboard.setConfig({device_id:phone.device_id});
+      root.shadowRoot.append(dashboard);root.provideHass(dashboard);
+    }""")
+    page.wait_for_function("dashboard._phoneView?._accountSnapshot?.endpoint_id===phone.endpoint_id")
+    page.evaluate("""() => {
+      const offer = {state:'ringing',generation:3,call_id:'desk-A',direction:'incoming',
+        can_answer:true,can_control:true};
+      const line = {...phone,state:'ringing',kind:'sip_account',availability:'available',
+        calls:[{id:'desk-A',generation:3,direction:'incoming',state:'early',peer_name:'Guest'}]};
+      for (const stream of streams) if(stream.active && stream.request.type==='voip_stack/subscribe_phone_states')
+        stream.callback({kind:'delta',revision:2,phones:[line]});
+      push(offer);
+    }""")
+    page.wait_for_function("dashboard._headerCall?.id==='desk-A'")
+    page.evaluate("() => new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+    assert not page.get_by_role("dialog").is_visible()
+    assert page.locator("voip-stack-dashboard-card").get_by_role("button", name="Answer", exact=True).is_visible()

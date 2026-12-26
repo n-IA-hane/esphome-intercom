@@ -720,6 +720,32 @@ class VoipStackCard extends HTMLElement {
     if (this._directoryVersion != null) this._render();
   }
 
+  visibleCallControls(state) {
+    if (this._incomingPopupMode || !this.isConnected || !this._isSipAccountMode() ||
+        this._getAccountEndpointId() !== state.endpoint_id || this._sessionCallId() !== state.call_id ||
+        this._sessionCallGeneration() !== state.generation) return false;
+    const incoming = phoneCallPresentation(state).incoming;
+    const reachable = button => {
+      if (!button || button.hidden || button.disabled ||
+          button.checkVisibility?.({opacityProperty:true, visibilityProperty:true}) === false) return false;
+      const rect = button.getBoundingClientRect();
+      if (!rect.width || !rect.height) return false;
+      const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+      for (let element = button; element; ) {
+        const root = element.getRootNode();
+        if (!element.contains(root.elementFromPoint(x, y))) return false;
+        element = root.host;
+      }
+      return true;
+    };
+    const dashboard = this._dashboardEmbedded && this.getRootNode().host;
+    const header = dashboard?.phoneCallControls?.(state);
+    return incoming
+      ? (reachable(this._els?.answerBtn) && reachable(this._els?.declineBtn)) ||
+        (reachable(header?.answer) && reachable(header?.decline))
+      : reachable(this._els?.hangupBtn) || reachable(header?.hangup);
+  }
+
   setIncomingPopupMode(enabled) {
     this._incomingPopupMode = !!enabled;
     this.toggleAttribute("data-receive-popup", this._incomingPopupMode);
@@ -2277,7 +2303,8 @@ class VoipStackCard extends HTMLElement {
     els.microphoneLabel.textContent = microphoneLabel;
     els.microphoneIcon.setAttribute("icon", microphoneMuted ? "mdi:microphone-off" : "mdi:microphone");
     els.keypadBtn.hidden = !(
-      (showCall || transferring || inCallDtmf) && showRuntimeOptions && canUseKeypad
+      (this._incomingPopupMode ? inCallDtmf : showCall || transferring || inCallDtmf) &&
+      showRuntimeOptions && canUseKeypad
     );
     els.keypadBtn.disabled = buttonDisabled || !dtmfAvailable;
     const keypadLabel = this._t(keypadOpen ? "Contacts" : "Keypad");

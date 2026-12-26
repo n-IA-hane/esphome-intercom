@@ -443,6 +443,12 @@ class VoipStackDashboardCard extends HTMLElement {
     }).finally(() => { this._phoneViewPromise = null; });
   }
 
+  phoneCallControls(state) {
+    if (this._headerCall?.id !== state.call_id || this._headerCall.generation !== state.generation) return null;
+    const {answer, decline, hangup} = this._els;
+    return {answer, decline, hangup};
+  }
+
   _renderPhoneSurface() {
     if (!this._els) return;
     const {video,settings,keypad,transfer,controls,mailbox,reading,mailboxAvailable,mailboxUnread,keypadAvailable,optionsAvailable} = this._owner() ? this._phonePresentation : {};

@@ -1102,6 +1102,14 @@ class VoipStackEngine extends EventTarget {
     return true;
   }
 
+  hasVisibleCallControls(state) {
+    if (state?.can_control !== true || !state.generation) return false;
+    for (const view of this._accountViews) {
+      if (view.visibleCallControls?.(state)) return true;
+    }
+    return false;
+  }
+
   registerAccountView(view) {
     this._accountViews.add(view);
     this.requestAnswerFromUrl();

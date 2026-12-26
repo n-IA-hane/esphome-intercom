@@ -138,7 +138,8 @@ export class VoipStackPopup extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     const style = node("style");
-    style.textContent = `:host { position:fixed; right:16px; bottom:max(16px,env(safe-area-inset-bottom)); z-index:5; }
+    style.textContent = `:host { position:fixed; right:max(16px,env(safe-area-inset-right));
+      bottom:calc(88px + env(safe-area-inset-bottom)); z-index:9999; }
       section { display:flex; align-items:center; gap:8px; padding:8px; border:var(--ha-card-border,1px solid var(--divider-color));
         box-sizing:border-box; max-width:calc(100vw - 32px);
         border-radius:var(--ha-card-border-radius,12px); color:var(--primary-text-color);
@@ -389,10 +390,19 @@ export class VoipStackPopup extends HTMLElement {
       this._announcedCall = "";
     } else if (incoming && this._announcedCall !== occurrence) {
       this._announcedCall = occurrence;
-      this.open();
+      // Let sibling account subscribers render this same occurrence first.
+      queueMicrotask(() => {
+        if (this._announcedCall !== occurrence || !activeCall(this.state)) return;
+        if (!engine.hasVisibleCallControls(this.state)) this.open();
+        else {
+          this.minimized = true;
+          this.renderMini();
+        }
+      });
     }
     else if (state.state === "in_call" && !this.dialog?._dialog.open) this.minimized = true;
-    this.renderMini();
+    if (this.minimized) queueMicrotask(() => this.renderMini());
+    else this.renderMini();
   }
   open() {
     this.syncPreference();
@@ -413,15 +423,17 @@ export class VoipStackPopup extends HTMLElement {
     finally { this._pending = this._hangup.disabled = false; }
   }
   renderMini() {
-    const visible = this.minimized && activeCall(this.state);
-    this._mini.hidden = !visible;
+    const minimized = this.minimized && activeCall(this.state);
     const update = () => {
+      this._mini.hidden = engine.hasVisibleCallControls(this.state);
+      if (this._mini.hidden) return;
       this._caller.textContent = this.state.incoming_display_name || terminalPeerLabel(this.state);
       const start = Number(this.state?.connected_at || 0);
       this._duration.textContent = start ? formatCallDuration(start) : translate(this._hass, "Incoming call");
     };
-    if (visible) { this.positionMini(); update(); if (!this._timer) this._timer = setInterval(update, 1000); }
+    if (minimized) { this.positionMini(); update(); if (!this._timer) this._timer = setInterval(update, 1000); }
     else {
+      this._mini.hidden = true;
       this.restoreMiniHost();
       if (!activeCall(this.state)) this._returnModal = null;
       if (this._timer) { clearInterval(this._timer); this._timer = null; }
