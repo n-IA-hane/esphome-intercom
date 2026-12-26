@@ -64,7 +64,7 @@ esp_screenshot:
   id: screen_capture
   lvgl_id: screen_lvgl
   capture_scale: 2
-  preallocate_buffers: false
+  preallocate_buffers: true
   buffer_in_psram: true
   max_jpeg_size: 262144
 
@@ -76,6 +76,14 @@ sensor:
     update_interval: 60s
     lambda: return id(screen_capture).get_capture_scale();
 ```
+
+This configuration reserves a 512,000-byte RGB565 image and two
+262,144-byte JPEG buffers at startup. The total is 1,036,288 bytes plus
+worker and codec storage. Repeated captures reuse these buffers, so
+fragmentation later in the day cannot prevent allocation of the image.
+Check that the camera can still start and video calls work after boot.
+Use `preallocate_buffers: false` only if you prefer to allocate image
+storage on demand. The worker stack remains allocated either way.
 
 With a 640 × 400 screenshot the center still maps to (640, 400) on the
 physical panel. Full-resolution configurations keep the default factor of
