@@ -593,3 +593,53 @@ async def test_recent_internet_download_and_fresh_register_keep_earlier_lan_rece
     assert lab.state["sync_binding"]["registered_revision"] == lab.state["desired_revision"]
     assert lab.state["device_download_revision"] == direct
     assert not lab.notify
+
+
+async def test_second_internet_revision_refreshes_a_verified_line_after_new_register(desk):
+    lab = desk
+    lab.hass.config.external_url = "https://remote.example.org"
+    await edit(lab, lines=LINE)
+    user = await fetch(lab)
+    await register(lab, user)
+    direct = lab.state["device_download_revision"]
+    for seq in (2, 3):
+        previous = lab.state["sync_binding"]["registered_revision"]
+        await edit(lab, name=f"New display name {seq}")
+        assert len(lab.notify) == seq - 1
+        await lab.manager.async_file(lab.identity, lab.data["provisioning_token"], MAC + ".cfg",
+                                     internet_file=True, secure=True)
+        desired = lab.state["desired_revision"]
+        assert lab.state["downloaded_revision"] == desired != previous
+        await lab.manager._async_apply_if_needed(lab.data)
+        assert lab.state["sync_binding"]["registered_revision"] == previous
+        await register(lab, user, seq=seq)
+        assert lab.state["sync_binding"]["registered_revision"] == desired
+        assert lab.state["apply_status"] == "registered"
+        assert lab.state["device_download_revision"] == direct
+        assert len(lab.notify) == seq - 1
+
+
+async def test_new_pending_download_wins_over_a_late_internet_recovery(desk, monkeypatch):
+    from custom_components.voip_stack.ha.device import phone_sync
+
+    lab = desk
+    lab.hass.config.external_url = "https://remote.example.org"
+    await edit(lab, lines=LINE)
+    user = await fetch(lab)
+    await register(lab, user)
+    await edit(lab, name="Overlapping downloads")
+    await lab.manager.async_file(lab.identity, lab.data["provisioning_token"], MAC + ".cfg",
+                                 internet_file=True, secure=True)
+    binding = lab.state["sync_binding"]
+    previous = binding["registered_revision"]
+
+    async def concurrent_download(*_args):
+        binding["pending"] = "first"
+        binding["downloaded_at"] = lab.registrar.registered_contacts("first")[0].registered_at
+        return True
+
+    monkeypatch.setattr(phone_sync, "async_same_phone_lan", concurrent_download)
+    await register(lab, user, seq=2)
+    assert lab.state["sync_binding"] is binding
+    assert binding["pending"] == "first"
+    assert binding["registered_revision"] == previous

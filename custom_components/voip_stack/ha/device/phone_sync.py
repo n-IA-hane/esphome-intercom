@@ -188,11 +188,22 @@ class PhoneSync:
         host = state.get("device_download_host")
         stamp = state.get("last_download")
         revision = state.get("desired_revision")
-        if (not spec or not phone["lines"] or "sync_binding" in state or not revision
+        if (not spec or not phone["lines"] or not revision or state.get("downloaded_revision") != revision
                 or not isinstance(host, str) or not private_address(host)
                 or type(stamp) not in (int, float) or not 0 <= time.time() - stamp <= _RECOVERY_WINDOW
                 or not self.dhcp_matches(phone, host)):
             return
+        # A later Internet download can supersede a confirmed revision on
+        # the same line. Never displace a pending handoff or a moved phone.
+        previous = state.get("sync_binding")
+        if "sync_binding" in state:
+            saved = self.effective(phone)
+            if (not saved or saved.get("pending") or saved.get("host") != host
+                    or saved.get("current") != self.destination(phone)
+                    or not saved.get("registered_revision") or saved["registered_revision"] == revision
+                    or saved.get("revision") != saved["registered_revision"]):
+                return
+            previous = dict(saved)
         try:
             if not await async_same_phone_lan(self.owner.hass, host, host):
                 return
@@ -204,7 +215,7 @@ class PhoneSync:
         if (not registrar or not registrar.enabled or not self.owner.owned()
                 or self.owner.files.get(identity) is not prepared or self.owner.states.get(identity) is not state
                 or physical_phone_records(self.owner.entry).get(identity) != phone or self.owner.busy(phone)
-                or "sync_binding" in state or not state.get("device_download_revision")
+                or state.get("sync_binding") != previous or not state.get("device_download_revision")
                 or state.get("device_download_identity") != phone_enrollment_identity(phone)
                 or state.get("device_download_host") != host or state.get("last_download") != stamp
                 or state.get("desired_revision") != revision or state.get("downloaded_revision") != revision

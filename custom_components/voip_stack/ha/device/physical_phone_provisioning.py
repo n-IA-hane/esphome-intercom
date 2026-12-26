@@ -505,8 +505,7 @@ class PhysicalPhoneProvisioner:
             if prepared.dependencies.phone != _freeze(_render_inventory(phone)):
                 return
             self.sync.reconcile(phone, prepared.profile)
-            if "sync_binding" not in state:
-                await self.sync.recover_download(phone, prepared, state)
+            await self.sync.recover_download(phone, prepared, state)
             self.sync.verify(phone, managed, state)
             if not self.sync.effective(phone):
                 status("manual")
