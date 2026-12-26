@@ -1087,3 +1087,58 @@ async def test_unmanaged_directory_service_cannot_create_phantom_stars(ws):
     service = Contact(id="reception", source_id=DIRECTORY_SOURCE, name="Reception",
                       sip_uris=("sip:reception@example.org",))
     assert _assignments(ws.store, PanelRow(service, "assist", True), {"desk"}) == []
+
+
+@pytest.mark.parametrize("private", [False, True])
+async def test_esp_linked_sip_name_only_offers_public_preferred_mobile(hass, ws, private):
+    from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer
+    from .test_contact_sharing_ldap_ha import query
+
+    phone, _ = add_account(ws, "casa")
+    add_account(ws, "reception", extension="420")
+    ok(await ws.call("save", contact={"name": "Casa", "share_override": "share",
+        "account_links": [{"entry_id": ws.entry.entry_id, "subentry_id": phone.subentry_id}],
+        "numbers": [{"raw": "+12025550129", "label": "cell", "private": private, "preferred": True}]}))
+    await async_refresh_directory(hass, peers=[])
+    directory = ws.runtime.directory
+
+    async def authenticate(username, password):
+        return username if username == "reception" and password == b"fixture-only-password" else None
+
+    server = LdapDirectoryServer(directory, authenticate, contact_book=lambda: directory.contact_book)
+    await server.async_start("127.0.0.1", 0)
+    try:
+        attrs = ("cn", "uid", "telephoneNumber", "voipSipAccount", "voipNumberLabel", "voipPreferredNumber")
+        rows = await query(server, "reception", managed=False, attributes=attrs)
+        if private:
+            assert "+12025550129" not in repr(rows)
+            assert any(row["uid"] == ("casa",) for _, row in rows)
+        else:
+            row, = [r for _, r in rows if r.get("cn") == ("Casa",)]
+            assert row["voippreferrednumber"] == ("+12025550129",)
+            assert row["voipsipaccount"] == ("casa",)
+            assert row["voipnumberlabel"] == ("cell +12025550129",)
+    finally:
+        await server.async_close()
+
+
+async def test_grouped_private_mobile_keeps_the_sip_star_and_its_audience(hass, ws):
+    from custom_components.voip_stack.ha.contacts.quick import destination_key
+
+    phone, _ = add_account(ws, "casa")
+    viewer, _ = add_account(ws, "test")
+    await async_refresh_directory(hass, peers=[])
+    ok(await ws.call("save", contact={"name": "Casa", "account_links": [
+        {"entry_id": ws.entry.entry_id, "subentry_id": phone.subentry_id}],
+        "numbers": [{"raw": "+12025550129", "label": "cell", "private": True}]}))
+    await async_refresh_directory(hass, peers=[])
+    listing = ok(await ws.call("list", query="Casa", include_quick=True))
+    item, = listing["items"]
+    choice, = item["assignments"]
+    assert choice["key"] == destination_key(phone.subentry_id)
+    assert viewer.subentry_id in choice["selected"] and phone.subentry_id not in choice["eligible"]
+    assert "+12025550129" not in repr(choice)
+    ok(await ws.call("assign_quick", key=choice["key"], revision=listing["quick_revision"],
+                     add=[], remove=[viewer.subentry_id]))
+    updated, = ok(await ws.call("list", query="Casa", include_quick=True))["items"]
+    assert viewer.subentry_id not in updated["assignments"][0]["selected"]

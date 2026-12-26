@@ -364,6 +364,7 @@ async def test_save_rejects_namespace_conflict(hass, ws, monkeypatch):
     error = failed(await ws.call("save", contact={"name": "Bob", "extension": "101", "numbers": ["+9613000002"]}),
                    "namespace_conflict")
     assert "conflicts" in error["message"]
+    assert error["translation_placeholders"] == {"field": "Extension", "value": "101", "kind": "SIP account", "owner": "Alice"}
     assert ws.store.contacts() == ()
     ok(await ws.call("save", contact={"name": "Bob", "extension": "102", "numbers": ["+9613000002"]}))
 

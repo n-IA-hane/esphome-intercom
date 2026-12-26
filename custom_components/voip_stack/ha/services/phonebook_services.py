@@ -96,7 +96,8 @@ def _runtime_route_mappings(hass: Any) -> list[Mapping[str, Any]]:
     entry = config_entry(hass)
     if entry is not None:
         from ..configuration.assist_profiles import profiles
-        mappings.extend({"name": profile.name, "extension": profile.extension} for profile in profiles(entry))
+        mappings.extend({"name": profile.name, "extension": profile.extension, "assist_profile": True}
+                        for profile in profiles(entry))
         mappings.extend(group_records(entry).values())
         mappings.extend(paging_group_configs(entry).values())
     return mappings

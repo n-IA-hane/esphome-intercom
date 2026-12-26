@@ -1440,7 +1440,7 @@
           },
           "data_description": {
             "keys": "New keys go at the end of the list. Drag keys to change their order.",
-            "inherit_favorites": "Les touches libres suivent l’ordre de la carte SIP et du tableau de bord. Les changements sont automatiques. Vérifiez la disposition avant de sauvegarder.",
+            "inherit_favorites": "Les touches libres suivent l'ordre de la carte SIP et du tableau de bord. Les changements sont automatiques. Vérifiez la disposition avant de sauvegarder.",
             "quick_action": "Laissez vide pour conserver la configuration. Suivre met à jour les touches disponibles quand les favoris changent. Copier une fois crée des touches manuelles. Vérifiez les positions avant d'enregistrer.",
             "quick_line": "Choisissez une ligne configurée. Sur les téléphones compatibles, le répertoire LDAP utilise aussi le compte suivi. Les touches manuelles conservent leurs lignes."
           }
@@ -2532,6 +2532,9 @@
     }
   },
   "exceptions": {
+    "contact_route_conflict": {
+      "message": "{field} « {value} » est déjà utilisé par {kind} « {owner} »."
+    },
     "destination_required": {
       "message": "Une destination d'appel est obligatoire."
     },

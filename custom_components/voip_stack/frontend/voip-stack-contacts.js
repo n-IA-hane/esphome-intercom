@@ -404,6 +404,11 @@ class ContactsPanel extends HTMLElement {
   }
 
   errorText(error) {
+    if (error?.translation_key === "contact_route_conflict" && error.translation_placeholders) {
+      const {field, value, kind, owner} = error.translation_placeholders;
+      return this.fmt("{field} '{value}' is already used by {kind} '{owner}'.",
+        {field:this.translate(field), value, kind:this.translate(kind), owner});
+    }
     if (error?.code === "voicemail_unavailable") return this.translate(MAILBOX_ERRORS.voicemail_unavailable);
     const message = error?.message || error?.code || "Request failed";
     return this.translate(String(message));
@@ -651,7 +656,7 @@ class ContactsPanel extends HTMLElement {
         type: "button", textContent: t(value ? "Add to favorites" : "Remove from favorites"),
         onclick: () => this.updateSelected({quick_dial: value}),
       })), this.bulkSound,
-      h("small", {class: "muted", textContent: t("Shared favorites respect each account’s choices for these numbers.")}));
+      h("small", {class: "muted", textContent: t("Shared favorites respect each account's choices for these numbers.")}));
     this.espLine = h("p", { class: "esp-line" });
     this.listBox = h("div");
     this.filterLabel = h("summary");
@@ -665,7 +670,7 @@ class ContactsPanel extends HTMLElement {
         h("p", {textContent: t("Save a name and number to recognize callers and find them in the phonebook.")}),
         h("p", {textContent: t("Open VoIP Stack to set up phones, forwarding, groups or a doorbell.")}),
         h("p", {textContent: t("Choose who can find each entry in the phonebook. Hiding a destination keeps it active for direct dialing by number or name.")}),
-        h("p", {textContent: t(this.quickRevision ? "Shared favorites respect each account’s choices for these numbers." : "Call without opening Phonebook. Use the Dashboard tile, the call menu or Favorites on an ESP phone.")}),
+        h("p", {textContent: t(this.quickRevision ? "Shared favorites respect each account's choices for these numbers." : "Call without opening Phonebook. Use the Dashboard tile, the call menu or Favorites on an ESP phone.")}),
         h("p", {textContent: t("Hidden contacts still identify callers. Only administrators can browse them here.")}),
         h("strong", {textContent: t("ESP phone storage")}), this.espLine,
         h("p", {textContent: t("The estimate uses 64 slots per ESP phone. This limit only affects the phone's directory. The PBX keeps all contacts.")})),
@@ -1075,7 +1080,7 @@ class ContactsPanel extends HTMLElement {
       const toggles = visible.map(account => h("input", {type: "checkbox", checked: selected.has(account.subentry_id)}));
       remove.hidden = !choice.personal_count && !choice.automatic && !selected.size;
       remove.onclick = async () => {
-        const message = this.fmt("Remove {number} from everyone’s favorites, including hidden entries?",
+        const message = this.fmt("Remove {number} from everyone's favorites, including hidden entries?",
           {number: [name, choice.label].filter(Boolean).join(" · ")});
         if (await this.confirm(message, removeLabel, true)) removeAll(choice.key);
       };
@@ -1217,7 +1222,7 @@ class ContactsPanel extends HTMLElement {
     const shortcutLabel = h("label", {class: "choice"}, quick,
       t(this.quickRevision ? "Include in shared favorites" : "Also add to favorites"));
     const shortcut = h("div", {}, shortcutLabel,
-      h("p", {class: "muted", textContent: t("Shared favorites respect each account’s choices for these numbers.")}));
+      h("p", {class: "muted", textContent: t("Shared favorites respect each account's choices for these numbers.")}));
     const node = h("fieldset", {class: "visibility"},
       h("legend", {textContent: t("Who can find this in Phonebook?")}), scope, picker, required, help,
       !state.bulk && accounts !== null && shortcut);
@@ -2074,7 +2079,9 @@ class ContactsPanel extends HTMLElement {
     });
     const sound = this.soundPicker(draft.ringtone, v => { draft.ringtone = v; });
     const unlinked = h("p", {class: "notice", role: "status"});
+    const privacyHelp = h("p", {class: "muted", textContent: t("Hidden numbers stay out of Phonebook and exports. Caller ID and call forwarding still work.")});
     const refreshQuick = () => {
+      privacyHelp.hidden = !draft.numbers.some(row => row.private && row.raw.trim());
       const blank = !draft.numbers.some(row => row.raw.trim()) && !draft.extension.trim() &&
         !draft.sip_uris.some(uri => uri.trim());
       const split = draft.previousLinks.some(old => !draft.links.some(link => link.subentry_id === old.subentry_id));
@@ -2111,7 +2118,7 @@ class ContactsPanel extends HTMLElement {
         textContent: t("Changing this private address updates email delivery for all checked mailboxes. Clearing it stops email delivery.")}) : "",
       h("fieldset", {}, h("legend", { textContent: t("Numbers") }), numbers,
         numbers.length > 1 ? h("p", {class: "muted", textContent: t("Choose a preferred number for Favorites. You can still pick another number in Phonebook.")}) : null,
-        draft.options && numbers.length ? h("p", {class: "muted", textContent: t("The PBX still shows the caller's name and number on incoming calls. You can still forward calls to a hidden mobile.")}) : null,
+        draft.options && numbers.length ? privacyHelp : null,
         h("button", {
           type: "button", textContent: t("Add number"),
           onclick: () => { this.addNumber(); this.renderEditor(""); this.editDialog.querySelectorAll(".number-row input[type=text]").item(draft.numbers.length - 1)?.focus(); },

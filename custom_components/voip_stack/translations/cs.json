@@ -1723,7 +1723,7 @@
       "error": {
         "invalid_assist_phone": "Zkontrolujte název, číslo linky a dostupnost pipeline Assist.",
         "assist_external_requires_receptionist": "Pro externí hovory použijte režim recepce pouze s telefonními funkcemi.",
-        "assist_receptionist_pipeline": "Vyberte samostatného asistenta s rozpoznáváním a syntézou řeči. V OpenAI nebo Ollama vyberte z API Home Assistant pouze „VoIP Stack telephone only«. Vypněte místní zpracování příkazů, hledání na webu a spouštění kódu. Pokyny zadejte jako prostý text.",
+        "assist_receptionist_pipeline": "Vyberte samostatného asistenta s rozpoznáváním a syntézou řeči. V OpenAI nebo Ollama vyberte z API Home Assistant pouze 'VoIP Stack telephone only«. Vypněte místní zpracování příkazů, hledání na webu a spouštění kódu. Pokyny zadejte jako prostý text.",
         "invalid_assist_limit": "Zadejte celé číslo od 1 do 16.",
         "assist_phone_conflict": "Název nebo linka již patří jinému cíli.",
         "assist_transfer_targets": "Pro vybrané funkce hovoru zvolte existující cíl.",
@@ -2532,6 +2532,9 @@
     }
   },
   "exceptions": {
+    "contact_route_conflict": {
+      "message": "{field} '{value}' již používá {kind} '{owner}'."
+    },
     "destination_required": {
       "message": "Je vyžadován cíl hovoru."
     },

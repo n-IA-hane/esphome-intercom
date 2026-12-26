@@ -1723,7 +1723,7 @@
       "error": {
         "invalid_assist_phone": "Prüfe den Namen, die numerische Nebenstelle und die Verfügbarkeit der Assist-Pipeline.",
         "assist_external_requires_receptionist": "Wähle für externe Anrufe den Empfang mit reinen Telefonfunktionen.",
-        "assist_receptionist_pipeline": "Wählen Sie einen eigenen Assistenten mit Spracherkennung und Sprachausgabe. Wählen Sie in OpenAI oder Ollama als Home Assistant-API nur „VoIP Stack telephone only«. Deaktivieren Sie lokale Befehle, Websuche und Codeausführung. Schreiben Sie die Anweisungen als Klartext.",
+        "assist_receptionist_pipeline": "Wählen Sie einen eigenen Assistenten mit Spracherkennung und Sprachausgabe. Wählen Sie in OpenAI oder Ollama als Home Assistant-API nur 'VoIP Stack telephone only«. Deaktivieren Sie lokale Befehle, Websuche und Codeausführung. Schreiben Sie die Anweisungen als Klartext.",
         "invalid_assist_limit": "Gib eine ganze Zahl von 1 bis 16 ein.",
         "assist_phone_conflict": "Name oder Nebenstelle ist bereits einem anderen Ziel zugeordnet.",
         "assist_transfer_targets": "Wähle für die ausgewählten Anruffunktionen ein vorhandenes Ziel.",
@@ -2532,6 +2532,9 @@
     }
   },
   "exceptions": {
+    "contact_route_conflict": {
+      "message": "{field} '{value}' wird bereits von {kind} '{owner}' verwendet."
+    },
     "destination_required": {
       "message": "Ein Anrufziel ist erforderlich."
     },

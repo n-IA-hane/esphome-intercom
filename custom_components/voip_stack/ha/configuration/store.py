@@ -72,23 +72,33 @@ def phonebook_contact_dicts(hass: HomeAssistant) -> list[dict]:
     return manual_contact_dicts(entry)
 
 
+def _manual_rows(hass):
+    from dataclasses import replace
+    from ...pbx.plan.roster import parse_roster_json
+    from ..contacts.runtime import account_owns_name
+
+    entry = config_entry(hass)
+    store = _contact_store(entry)
+    rows = parse_roster_json(phonebook_contact_dicts(hass))
+    if not store:
+        return rows
+    return [replace(row, name_is_label=True) if row.metadata.get("contact_source") == "manual"
+            and account_owns_name(entry, store.manual_contact(row.id)) else row for row in rows]
+
+
 def manual_roster_entries_strict(hass: HomeAssistant):
     """The current manual contacts; raises ValueError/TypeError when any is invalid."""
-    from ...pbx.plan.roster import parse_roster_json
-
     store = _contact_store(config_entry(hass))
     if store is not None and not store.manual_readable:
         raise ValueError("Unreadable manual contacts")
-    return parse_roster_json(phonebook_contact_dicts(hass))
+    return _manual_rows(hass)
 
 
 def manual_roster_entries(hass: HomeAssistant):
     from ...pbx.plan.roster import RosterError
 
     try:
-        from ...pbx.plan.roster import parse_roster_json
-
-        return parse_roster_json(phonebook_contact_dicts(hass))
+        return _manual_rows(hass)
     except (RosterError, ValueError, TypeError) as err:
         _LOGGER.warning("Ignoring invalid manual phonebook contacts in config entry: %s", err)
         return []

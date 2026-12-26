@@ -65,6 +65,7 @@ class RosterEntry:
     application_timeout: float | None = field(default=None, kw_only=True)
     # Private projection only. Never serialize account IDs into a public roster.
     visible_to: tuple[str, ...] = field(default=(), kw_only=True, repr=False)
+    name_is_label: bool = field(default=False, kw_only=True, repr=False)
     linked_contact_id: str = field(default="", kw_only=True, repr=False)
     listing_revision: str = field(default="", kw_only=True, repr=False, compare=False)
 
@@ -138,6 +139,11 @@ class RosterEntry:
     def service_identity(self, kind: DirectoryService) -> str:
         """Return the identity only when the directory admitted the selected service."""
         return self.service.identity if self.service is not None and self.service.kind is kind else ""
+
+    @property
+    def dial_name(self) -> str:
+        """A contact sharing its account login must not shadow the SIP route."""
+        return "" if self.name_is_label else self.name
 
     @property
     def display_name(self) -> str:
@@ -301,7 +307,7 @@ def find_entry(entries: Iterable[RosterEntry], target: str, *, include_extension
         return None
 
     def aliases(entry: RosterEntry, *, internal: bool, contact_number: bool = True) -> list[str]:
-        values = [entry.account_username, entry.id, entry.name]
+        values = [entry.account_username, entry.id, entry.dial_name]
         if include_extension:
             values.append(entry.extension)
         if include_number and contact_number:
@@ -315,7 +321,7 @@ def find_entry(entries: Iterable[RosterEntry], target: str, *, include_extension
     # A group's public name can match another phone's display label.
     primary = {}
     for entry in rows:
-        values = [entry.account_username] if entry.account_username else [entry.name]
+        values = [entry.account_username] if entry.account_username else [entry.dial_name]
         if include_extension:
             values.append(entry.extension)
         if include_number:
@@ -375,11 +381,11 @@ def merge_roster_overrides(entries: list[RosterEntry], overrides: list[RosterEnt
 
     merged = list(entries)
     for override in overrides:
-        override_keys = {norm(override.id), norm(override.name)}
+        override_keys = {norm(override.id), norm(override.dial_name)}
         override_keys.discard("")
         index = -1
         for pos, entry in enumerate(merged):
-            entry_keys = {norm(entry.id), norm(entry.name)}
+            entry_keys = {norm(entry.id), norm(entry.dial_name)}
             entry_keys.discard("")
             same_device = (override.reference.device_id and
                            override.reference.device_id == entry.reference.device_id)

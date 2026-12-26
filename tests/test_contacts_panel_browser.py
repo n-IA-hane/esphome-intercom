@@ -1807,3 +1807,97 @@ def test_account_form_first_open_uses_loaded_native_translations(language):
         }
         page.locator("dialog.account-dialog").press("Escape")
         browser.close()
+
+
+def test_casa_standalone_sip_account_saves_public_preferred_mobile_and_email_without_person():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        page.set_default_timeout(4000)
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.evaluate("""() => {
+          const account = {entry_id:"pbx", subentry_id:"account-7", name:"Casa", username:"casa",
+            extension:"401", enabled:true, person:"", usage:{}};
+          const source = handlers.sources;
+          handlers.sources = async () => ({...await source(), entry_id:"pbx"});
+          let saved = null;
+          // The unfiltered panel groups the linked SIP account under the saved manual contact.
+          handlers.list = async () => ({total:1, items:[saved
+            ? {...saved, display_name:saved.name, kind:"address_book", shared:true, accounts:[account]}
+            : {...fixtures.desk, ...account, id:"sip-casa", display_name:"Casa", kind:"sip_account",
+               source_id:"directory"}]});
+          handlers.accounts = async req => ({
+            entry_id:"pbx", accounts:[account], ...(saved ? {} : {contacts:[]}),
+            contact:saved && req.contact_id === saved.id ? structuredClone(saved) : null,
+          });
+          handlers.save = async req => {
+            saved = {...structuredClone(req.contact), id:"contact-9", revision:"v1", source_id:"manual"};
+            saved.numbers[0].number_id = "number-3";
+            account.contact_id = saved.id;
+            return {contact:structuredClone(saved)};
+          };
+        }""")
+        mount(page, "it")
+        open_details = page.get_by_role("button", name="Scheda contatto · Casa", exact=True)
+        open_details.click()
+        dialog = page.get_by_role("dialog")
+        person = dialog.get_by_label("Persona di Home Assistant")
+        email = dialog.get_by_label("Indirizzo email", exact=True)
+        number = dialog.get_by_label("Numero", exact=True)
+        preferred = dialog.get_by_role("radio", name="Preferito")
+        hidden = dialog.get_by_label("Nascondi questo numero in rubrica e nei file esportati")
+        expect(dialog.get_by_label("Nome", exact=True)).to_have_value("Casa")
+        expect(dialog.get_by_text("Casa · 401 · casa", exact=True)).to_be_visible()
+        expect(person).to_have_value("")
+        expect(number).to_have_count(0)
+        email.fill("casa@example.invalid")
+        dialog.get_by_role("button", name="Aggiungi numero").click()
+        number.fill("+12025550123")
+        expect(dialog.get_by_label("Etichetta", exact=True)).to_have_value("cell")
+        expect(preferred).to_be_checked()
+        expect(hidden).to_be_checked()
+        hidden.uncheck()
+        dialog.get_by_role("button", name="Salva", exact=True).click()
+        expect(dialog).to_have_count(0)
+        expect(page.locator(".toast")).to_have_text("Contatto salvato.")
+        assert calls(page, "save") == [{
+            "type": "voip_stack/contacts/save", "identity_account_id": "account-7",
+            "previous_person": "", "previous_identities": {"account-7": ""},
+            "contact": {
+                "name": "Casa", "email": "casa@example.invalid", "person": "", "organization": "",
+                "numbers": [{"raw": "+12025550123", "label": "cell", "preferred": True,
+                             "number_id": "", "private": False}],
+                "account_links": [{"entry_id": "pbx", "subentry_id": "account-7"}],
+                "extension": "", "sip_uris": [], "categories": [], "enabled": True,
+                "share_override": "inherit", "quick_dial": True, "ringtone_id": "",
+            },
+        }]
+        page.get_by_role("button", name="Modifica Casa", exact=True).click()
+        expect(open_details).to_have_count(0)
+        expect(email).to_have_value("casa@example.invalid")
+        expect(number).to_have_value("+12025550123")
+        expect(preferred).to_be_checked()
+        expect(hidden).not_to_be_checked()
+        expect(person).to_have_value("")
+        expect(dialog.get_by_text("Casa · 401 · casa", exact=True)).to_be_visible()
+        assert calls(page, "accounts") == [{
+            "type": "voip_stack/contacts/accounts", "subentry_id": "account-7", "include_voicemail": True,
+        }, {
+            "type": "voip_stack/contacts/accounts", "contact_id": "contact-9", "include_voicemail": True,
+        }]
+        browser.close()
+
+
+def test_route_conflict_shows_the_field_and_its_owner_in_italian():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        mount(page, "it")
+        page.wait_for_function("window.panel && panel.hass")
+        text = page.evaluate("""() => panel.errorText({code:'namespace_conflict',
+            translation_key:'contact_route_conflict', translation_placeholders:{
+                field:'Extension', value:'101', kind:'SIP account', owner:'Studio'}})""")
+        assert text == "Interno '101' è già in uso da Account SIP 'Studio'."
+        browser.close()

@@ -2532,6 +2532,9 @@
     }
   },
   "exceptions": {
+    "contact_route_conflict": {
+      "message": "{field} '{value}' is already used by {kind} '{owner}'."
+    },
     "destination_required": {
       "message": "A call destination is required."
     },

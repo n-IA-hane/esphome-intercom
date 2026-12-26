@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping
 from ...pbx.plan.directory import media_destination
 from ...pbx.plan.durations import validate_duration
 from ...pbx.plan.roster import RosterEntry
-from .config_validation import route_namespace_conflicts
+from .config_validation import RouteOccupancy, conflicting_route
 
 
 def _entry_mapping(entry: RosterEntry) -> dict[str, object]:
@@ -23,6 +23,36 @@ def _entry_mapping(entry: RosterEntry) -> dict[str, object]:
         "number": entry.number,
         "metadata": dict(entry.metadata or {}),
     }
+
+
+class ContactRouteConflict(ValueError):
+    """Report the conflicting public value and its owner without returning route data."""
+
+    def __init__(self, field, value, kind, owner):
+        self.placeholders = {"field": field, "value": value, "kind": kind, "owner": owner}
+        super().__init__(f"Contact {field.lower()} {value!r} conflicts with {kind} {owner!r}")
+
+
+def _describe_conflict(occupied, conflict):
+    index = RouteOccupancy(occupied)
+    owner = index.route_conflict(conflict)
+    if owner in ("parking", "voicemail") and index.feature_conflict([conflict]):
+        return ("Parking" if owner == "parking" else "Voicemail"), owner
+    for row in occupied:
+        if not isinstance(row, Mapping) or not owner:
+            continue
+        if str(row.get("name") or row.get("id") or "").strip() != owner:
+            continue
+        if RouteOccupancy([row]).route_conflict(conflict) is None:
+            continue
+        if row.get("username"):
+            return "SIP account", owner
+        if row.get("group_id") or row.get("paging_group_id"):
+            return "Group", owner
+        if row.get("id") == "assist" or row.get("assist_profile"):
+            return "Assist", owner
+        return "Contact", owner
+    return "Route", owner or conflict
 
 
 def validate_contact_namespace(
@@ -40,7 +70,7 @@ def validate_contact_namespace(
             for part in str(metadata.get(field) or "").split(",")
             if part.strip()
         )
-        if route_namespace_conflicts(
+        conflict = conflicting_route(
             candidate_routes=(
                 entry.id,
                 entry.name,
@@ -49,11 +79,12 @@ def validate_contact_namespace(
             ),
             candidate_groups=groups,
             existing=occupied,
-        ):
-            raise ValueError(
-                f"phonebook route for {entry.display_name!r} conflicts with an "
-                "existing phone, contact, Assist extension, or group"
-            )
+        )
+        if conflict is not None:
+            field = next((key for key in ("extension", "number", "name", "id")
+                          if str(getattr(entry, key) or "").strip() == conflict), "group")
+            kind, owner = _describe_conflict(occupied, conflict)
+            raise ContactRouteConflict(field.title() if field != "id" else "ID", conflict, kind, owner)
         occupied.append(_entry_mapping(entry))
 
 

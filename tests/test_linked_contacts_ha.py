@@ -523,3 +523,114 @@ async def test_new_link_does_not_restore_stale_person_from_open_editor(ws):
     assert ws.store.person_for(saved["id"]) == "person.renamed"
     ws.store.update_person_references("person.renamed", None)
     assert ws.store.person_for(saved["id"]) == ""
+
+
+async def test_linked_contact_can_share_its_sip_login_without_redirecting_calls(ws):
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction
+
+    home = account(ws, "casa", "", "Casa")
+    account(ws, "studio", "482", "Studio")
+    sync_registry_from_entry(ws.hass, ws.entry)
+    await async_refresh_directory(ws.hass, peers=[])
+    original = ws.runtime.directory.resolve("Casa")
+    draft = {"name": "Casa", "account_links": [home], "email": "home@example.org",
+             "numbers": [{"raw": "+9613222222", "label": "cell", "preferred": True, "private": False}]}
+    saved = ok(await ws.call("save", contact=draft))["contact"]
+    assert saved["id"].casefold() != "casa"
+    saved = ok(await ws.call("save", contact={**saved, "email": "updated@example.org"}))["contact"]
+    await async_refresh_directory(ws.hass, peers=[])
+    directory = ws.runtime.directory
+    assert directory.resolve("CASA").id == original.id
+    assert directory.resolve_reference("Casa").id == original.id
+    route = resolve_ha_router("Casa", list(directory.snapshot()), trunk_ready=True)
+    assert route.entry.id == original.id and route.action != RouteAction.TRUNK
+    mobile = resolve_ha_router("+9613222222", list(directory.snapshot()), trunk_ready=True)
+    assert mobile.action == RouteAction.TRUNK
+    assert ok(await ws.call("list", query="Casa"))["total"] == 1
+    for changes, value, field in (({"name": "studio"}, "studio", "name"),
+                                  ({"extension": "482"}, "482", "extension"),
+                                  ({"numbers": ["482"]}, "482", "number")):
+        error = failed(await ws.call("save", contact={**saved, **changes}), "namespace_conflict")
+        message = error["message"].lower()
+        assert field in message and value in message and "studio" in message
+
+
+@pytest.mark.parametrize("private", [False, True])
+async def test_casa_mobile_and_email_edits_survive_reload_without_claiming_sip_name(ws, private):
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.contacts.runtime import async_rebuild_contacts
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction
+
+    home = account(ws, "casa", "", "Casa")
+    sync_registry_from_entry(ws.hass, ws.entry)
+    await async_refresh_directory(ws.hass, peers=[])
+    original = resolve_ha_router("Casa", list(ws.runtime.directory.snapshot()), trunk_ready=True)
+    assert original.entry.addressing.managed_account
+    old, new = "+9613111111", "+9613222222"
+    saved = ok(await ws.call("save", contact={
+        "name": "Casa", "account_links": [home], "email": "before@example.org",
+        "numbers": [{"raw": old, "label": "cell", "preferred": True, "private": not private}],
+    }))["contact"]
+    number, = saved["numbers"]
+    edited = ok(await ws.call("save", contact={
+        **saved, "numbers": [{**number, "raw": new, "private": private}],
+    }))["contact"]
+    updated = ok(await ws.call("save", contact={**edited, "email": "after@example.org"}))["contact"]
+    assert updated["id"] == saved["id"]
+    await ws.store.async_flush()
+    await ws.store.async_load()
+    async_rebuild_contacts(ws.hass, ws.entry, ws.runtime)
+    await async_refresh_directory(ws.hass, peers=[])
+    restored = ws.store.contact_for_account(**home)
+    assert restored.id == saved["id"] and restored.email == "after@example.org"
+    mobile, = restored.numbers
+    assert mobile.number_id == number["number_id"] and mobile.raw == new and mobile.private is private
+    directory = ws.runtime.directory
+    assert directory.caller_display_name(new) == "Casa"
+    entries = list(directory.snapshot())
+    assert all(row.number != old for row in entries)
+    for target in ("Casa", "casa", "CASA"):
+        route = resolve_ha_router(target, entries, trunk_ready=True)
+        assert route.action == original.action and route.entry.id == original.entry.id
+        assert route.entry.addressing.managed_account and route.action != RouteAction.TRUNK
+    published = [row for row in entries if row.id == saved["id"]]
+    if private:
+        assert not published
+        assert all(row.number != new for row in entries)
+    else:
+        row, = published
+        assert row.number == new
+        route = resolve_ha_router(new, entries, trunk_ready=True)
+        assert route.action == RouteAction.TRUNK and route.target == new and route.entry.id == saved["id"]
+
+
+async def test_casa_unlink_requires_a_distinct_public_contact_name(ws):
+    from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
+    from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction
+
+    home = account(ws, "casa", "", "Casa")
+    sync_registry_from_entry(ws.hass, ws.entry)
+    await async_refresh_directory(ws.hass, peers=[])
+    mobile = "+9613222222"
+    saved = ok(await ws.call("save", contact={
+        "name": "Casa", "account_links": [home], "numbers": [{"raw": mobile, "label": "cell", "private": False}],
+    }))["contact"]
+    draft = {**saved, "account_links": []}
+    conflict = failed(await ws.call("save", contact=draft), "namespace_conflict")
+    assert "casa" in conflict["message"].casefold()
+    assert ws.store.contact_for_account(**home).id == saved["id"]
+    unlinked = ok(await ws.call("save", contact={**draft, "name": "Casa mobile"}))["contact"]
+    assert unlinked["id"] == saved["id"] and ws.store.contact_for_account(**home) is None
+    await async_refresh_directory(ws.hass, peers=[])
+    entries = list(ws.runtime.directory.snapshot())
+    named = resolve_ha_router("Casa", entries, trunk_ready=True)
+    assert named.entry.addressing.managed_account and named.action != RouteAction.TRUNK
+    alias = resolve_ha_router("Casa mobile", entries, trunk_ready=True)
+    assert alias.action == RouteAction.TRUNK and alias.target == mobile

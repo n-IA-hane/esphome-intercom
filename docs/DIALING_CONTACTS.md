@@ -124,3 +124,18 @@ internal extensions as well as shared contacts. Use the search field to
 filter the selected phonebook. A telephone link opens the number in your
 device's telephone app. To make the call through VoIP Stack, use a SIP
 account card or VoIP Dashboard.
+
+<details>
+<summary>Moving from an earlier preview of Favorites</summary>
+
+If your screen looks like one of the examples below, you are using an
+earlier preview. Previously, editing a star created a separate list.
+The update keeps your existing choices and order. Each new shared
+favorite appears on eligible accounts, including those you edited.
+
+<img src="images/contacts-visibility.png" width="300" alt="Earlier preview of contact visibility">
+<img src="images/quick-contacts-assign.png" width="300" alt="Earlier account selection for a favorite">
+<img src="images/quick-contacts-card.png" width="300" alt="Earlier card ordering controls">
+<img src="images/quick-contacts-phonebook.png" width="300" alt="Earlier phonebook star controls">
+
+</details>

@@ -370,7 +370,7 @@ def _assignments(store, row, active):
              "selected": store.quick.viewers(k, auto, allowed)} for k, name, auto in choices]
 
 
-def _item(entry, runtime, row: _Row, duplicate_of: str, accounts, active) -> dict[str, Any]:
+def _item(entry, runtime, row: _Row, duplicate_of: str, accounts, active, grouped_accounts) -> dict[str, Any]:
     item = _contact_item(runtime, row.contact, photo_key=row.photo_key)
     item.update(
         display_name=row.contact.display_name(), shared=row.shared, kind=row.kind, duplicate_of=duplicate_of,
@@ -389,6 +389,18 @@ def _item(entry, runtime, row: _Row, duplicate_of: str, accounts, active) -> dic
     if row.contact.account_links:
         item["accounts"] = [accounts.get(link.subentry_id, {**link.to_dict(), "missing": True})
                             for link in row.contact.account_links]
+        if active is not None:
+            # Grouping hides the account row, never its independently visible SIP shortcut.
+            for link in row.contact.account_links:
+                if link.entry_id != entry.entry_id or link.subentry_id not in active:
+                    continue
+                account = grouped_accounts.get(link.subentry_id)
+                if account is not None:
+                    for choice in _assignments(runtime.contacts, account, active):
+                        label = account.contact.display_name()
+                        if choice["label"] and choice["label"] != label:
+                            label += " · " + choice["label"]
+                        item["assignments"].append({**choice, "label": "SIP · " + label})
     return item
 
 
@@ -585,19 +597,29 @@ def _taken_ids(hass, entry, runtime) -> set[str]:
     return taken
 
 
-def _check_namespace(hass: HomeAssistant, contacts: list[Contact], *, replacing: set[str]) -> None:
+def _route_record(entry, contact):
+    from .runtime import account_owns_name
+
+    record = roster_record_from_contact(contact)
+    if account_owns_name(entry, contact):
+        # The account already owns this name. Validate all actual contact routes.
+        record["name"] = contact.id
+    return record
+
+
+def _check_namespace(hass: HomeAssistant, entry, contacts: list[Contact], *, replacing: set[str]) -> None:
     """Reject a contact whose extension, number or name shadows an existing route."""
     if contacts:
-        _ports(hass).check_namespace(hass, [roster_record_from_contact(c) for c in contacts], replacing)
+        _ports(hass).check_namespace(hass, [_route_record(entry, c) for c in contacts], replacing)
 
 
 def _conflicts(
-    hass: HomeAssistant, contacts: list[Contact], replacing: set[str]
+    hass: HomeAssistant, entry, contacts: list[Contact], replacing: set[str]
 ) -> list[dict[str, str]]:
     """Route conflicts of many contacts: ``incoming`` (id), ``name``, ``field`` and ``with`` (owner)."""
     if not contacts:
         return []
-    found = _ports(hass).bulk_check_namespace(hass, [roster_record_from_contact(c) for c in contacts], replacing)
+    found = _ports(hass).bulk_check_namespace(hass, [_route_record(entry, c) for c in contacts], replacing)
     return [
         {"incoming": contacts[i].id, "name": contacts[i].name, "field": field, "with": owner}
         for i, field, owner in found
@@ -687,14 +709,17 @@ async def websocket_list(hass, connection, msg, entry, runtime):
     counts = {}
     matched, grouped = _panel_matches(hass, entry, runtime, msg, rows, accounts,
                                      counts=counts if msg.get("include_quick") else None)
+    grouped_accounts = {}
     if grouped:
+        if msg.get("include_quick"):
+            grouped_accounts = {row.subentry_id: row for row in rows if row.subentry_id in grouped}
         rows = [row for row in rows if row.subentry_id not in grouped]
     page = matched[msg["offset"]: msg["offset"] + msg["limit"]]
     duplicate_of = _duplicate_finder(rows, accounts) if page else None
     active = {key for key, row in accounts.items() if row["enabled"]} if msg.get("include_quick") else None
     store = runtime.contacts
     connection.send_result(msg["id"], {
-        "items": [_item(entry, runtime, row, duplicate_of(row), accounts, active) for row in page],
+        "items": [_item(entry, runtime, row, duplicate_of(row), accounts, active, grouped_accounts) for row in page],
         **counts,
         **({"quick_accounts": [{"subentry_id": k, "name": a["name"], "extension": a["extension"],
                             "automatic": store.quick.get(k) is None} for k, a in accounts.items() if k in active],
@@ -954,9 +979,15 @@ async def websocket_save(hass, connection, msg, entry, runtime):
         return
     try:
         if contact.has_route():
-            _check_namespace(hass, [contact], replacing={contact.id})
+            _check_namespace(hass, entry, [contact], replacing={contact.id})
     except ValueError as err:
-        connection.send_error(msg["id"], "namespace_conflict", str(err))
+        details = getattr(err, "placeholders", None)
+        if details:
+            connection.send_error(msg["id"], "namespace_conflict", str(err),
+                                  translation_key="contact_route_conflict", translation_domain=_ports(hass).domain,
+                                  translation_placeholders=details)
+        else:
+            connection.send_error(msg["id"], "namespace_conflict", str(err))
         return
     try:
         def identity(key):
@@ -1397,7 +1428,7 @@ def _plan_import(hass, entry, runtime, incoming, region, mode) -> tuple[dict[str
     existing = {c.id: in_region(c, region) for c in runtime.contacts.contacts(MANUAL_SOURCE)}
     return existing, plan_import(
         incoming, existing, _taken_ids(hass, entry, runtime), merge=mode == "merge",
-        check_routes=lambda rows, freed: _conflicts(hass, rows, freed),
+        check_routes=lambda rows, freed: _conflicts(hass, entry, rows, freed),
     )
 
 

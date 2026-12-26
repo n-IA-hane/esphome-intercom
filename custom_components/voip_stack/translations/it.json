@@ -1472,7 +1472,7 @@
           "data": {
             "lines": "Linee SIP",
             "keys": "Tasti programmabili",
-            "inherit_favorites": "Eredita i preferiti dell’account",
+            "inherit_favorites": "Eredita i preferiti dell'account",
             "quick_action": "Rapidi su questo telefono",
             "quick_line": "Account per rapidi e rubrica"
           },
@@ -2532,6 +2532,9 @@
     }
   },
   "exceptions": {
+    "contact_route_conflict": {
+      "message": "{field} '{value}' è già in uso da {kind} '{owner}'."
+    },
     "destination_required": {
       "message": "È richiesta una destinazione per la chiamata."
     },

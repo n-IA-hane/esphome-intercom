@@ -2532,6 +2532,9 @@
     }
   },
   "exceptions": {
+    "contact_route_conflict": {
+      "message": "{field} «{value}» مستخدم بالفعل من قبل {kind} «{owner}»."
+    },
     "destination_required": {
       "message": "الوجهة مطلوبة للمكالمة."
     },
