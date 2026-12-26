@@ -1,4 +1,4 @@
-"""One observed VP8 caller needs time to open its camera before an early answer."""
+"""Answer as soon as the permanent media leg is ready, independent of client identity."""
 
 import asyncio
 from types import SimpleNamespace
@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from tests.voip_phase1_support import audio_format, sip, sip_listener
-from custom_components.voip_stack.drivers.sip import sip_participation_driver as driver, sip_server_invite
+from custom_components.voip_stack.drivers.sip import sip_participation_driver as driver
 
 
 def offer(agent, direction="sendrecv"):
@@ -29,34 +29,42 @@ def offer(agent, direction="sendrecv"):
     return invite
 
 
-@pytest.mark.parametrize("agent,direction,delay", [
-    ("Zoiper v2.10.20.18", "sendrecv", 1.2), ("Zoiper v2.10.20.18", "sendonly", 1.2),
-    ("Zoiper v2.10.20.18", "recvonly", 0), ("Zoiper v2.10.20.18", "", 0),
-    ("Zoiper v2.10.20.19", "sendrecv", 0), ("SIP camera", "sendrecv", 0),
-])
-def test_video_answer_compatibility_is_scoped(monkeypatch, agent, direction, delay):
-    monkeypatch.setattr(sip_server_invite, "monotonic", lambda: 10.0)
-    assert offer(agent, direction).video_answer_not_before == (10.0 + delay if delay else 0)
-
-
-async def test_ringing_counts_towards_camera_startup_and_cancel_wins(monkeypatch):
-    invite = offer("Zoiper v2.10.20.18")
-    ended = asyncio.Event()
+@pytest.mark.parametrize("agent", ["Zoiper v2.10.20.18", "SIP camera", ""])
+@pytest.mark.parametrize("direction", ["sendrecv", "sendonly", "recvonly", ""])
+async def test_media_ready_is_sufficient_to_answer(agent, direction):
+    invite = offer(agent, direction)
+    if direction:
+        assert invite.video_format.encoding == "VP8"
+        assert invite.video_format.direction == direction
+    else:
+        assert invite.video_format is None
     source = SimpleNamespace(invite=invite, audio_leg=SimpleNamespace(start=AsyncMock()))
-    leg = SimpleNamespace(client=None, session=SimpleNamespace(answer_committed=False, termination_started=ended),
+    leg = SimpleNamespace(client=None, session=SimpleNamespace(answer_committed=False, termination_started=asyncio.Event()),
                           require_current=Mock(), media_source=lambda: source)
-    monkeypatch.setattr(driver, "monotonic", lambda: invite.video_answer_not_before + 1)
     await asyncio.wait_for(driver.SipLegDriver.prepare_answer(leg), .2)
+    source.audio_leg.start.assert_awaited_once()
     assert leg.require_current.call_count == 2
-    monkeypatch.setattr(driver, "monotonic", lambda: invite.video_answer_not_before - 1)
+
+
+async def test_cancel_during_media_start_wins():
+    started = asyncio.Event()
+    ready = asyncio.Event()
+    ended = asyncio.Event()
+
+    async def start():
+        started.set()
+        await ready.wait()
+
     def require_current():
         if ended.is_set():
             raise RuntimeError("retired")
 
-    leg.require_current.side_effect = require_current
+    source = SimpleNamespace(invite=offer("SIP camera"), audio_leg=SimpleNamespace(start=start))
+    leg = SimpleNamespace(client=None, session=SimpleNamespace(answer_committed=False, termination_started=ended),
+                          require_current=require_current, media_source=lambda: source)
     pending = asyncio.create_task(driver.SipLegDriver.prepare_answer(leg))
-    await asyncio.sleep(.01)
-    assert not pending.done()
+    await asyncio.wait_for(started.wait(), 1)
     ended.set()
+    ready.set()
     with pytest.raises(RuntimeError, match="retired"):
-        await asyncio.wait_for(pending, .2)
+        await asyncio.wait_for(pending, 1)
