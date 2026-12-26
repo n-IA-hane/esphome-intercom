@@ -47,17 +47,20 @@ These profiles require ESPHome 2026.12.0 or newer and select ESP-IDF 6.1.1. Sele
 the YAML for your board as usual. The earlier Intercom 2026.11.0 profiles use
 ESPHome 2026.10. See the [builder instructions](../docs/STABILIZATION.md#build-the-maintained-recipes).
 
-1. Download the YAML for your device and any companion files explicitly required
-   by it, such as a custom partition CSV. Keep companion files beside the YAML.
-2. Set `name` and `friendly_name` in its existing substitutions. Keep `name` when
-   updating the same device. On generic boards, adapt the pin and memory settings
-   to your hardware; board-specific GPIOs normally stay as supplied.
-3. Create a `secrets.yaml` beside it with your Wi-Fi credentials:
+1. Before importing a device in ESPHome Device Builder, open **Secrets**.
+   Add any missing Wi-Fi entries to `secrets.yaml`. For the CLI, put this
+   file next to the device YAML.
 
    ```yaml
    wifi_ssid: "your_network"
    wifi_password: "your_password"
    ```
+
+2. Download the YAML for your device and any companion files explicitly required
+   by it, such as a custom partition CSV. Keep companion files beside the YAML.
+3. Set `name` and `friendly_name` in its existing substitutions. Keep `name` when
+   updating the same device. On generic boards, adapt the pin and memory settings
+   to your hardware; board-specific GPIOs normally stay as supplied.
 
 4. Keep any existing API encryption, OTA authentication and network settings
    when migrating a device. Read all `!secret` references in the chosen profile
@@ -69,6 +72,11 @@ ESPHome 2026.10. See the [builder instructions](../docs/STABILIZATION.md#build-t
    installed and `voip` selected, check its phonebook entry and make a call. For
    FULL voice features, select the device's Assist pipeline as well. An existing
    PBX instead uses the [classic-PBX setup](../docs/CLASSIC_PBX.md).
+
+If Device Builder reports an import error, refresh the device list before
+importing again. If the device is present, run **Validate**. For a missing
+`wifi_ssid` or `wifi_password`, update the shared secrets and validate again.
+You can keep the imported file even if the error points into a board package.
 
 ### Add a second SIP account
 
