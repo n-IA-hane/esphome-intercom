@@ -152,7 +152,10 @@ class _PolyphaseResampler:
         self._prepare_plan(channels.shape[1])
         x = np.concatenate([self._tail, channels], axis=1)
         self._tail = x[:, -self._history:]
-        output: NDArray[np.float64] = np.einsum("ot,cot->co", self._coeffs, x[:, self._gather], optimize=True)
+        # Two operands have only one contraction order. Skip per-frame path planning.
+        output: NDArray[np.float64] = np.einsum(
+            "ot,cot->co", self._coeffs, x[:, self._gather], optimize=False
+        )
         self._position += output.shape[1] * self._down - channels.shape[1] * self._up
         return output
 

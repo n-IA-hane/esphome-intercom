@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from fractions import Fraction
 from math import isfinite
@@ -44,6 +44,7 @@ class AudioFormat:
     pcm_format: PcmFormat = PcmFormat.S16LE
     channels: int = 1
     frame_ms: int | float = 16
+    nominal_frame_samples: int = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "pcm_format", PcmFormat(self.pcm_format))
@@ -79,14 +80,11 @@ class AudioFormat:
             raise ValueError(
                 f"sample_rate {self.sample_rate} and frame_ms {self.frame_ms} do not form whole PCM frames"
             )
+        object.__setattr__(self, "nominal_frame_samples", samples.numerator)
 
     @property
     def container_bytes_per_sample(self) -> int:
         return _CONTAINER_BYTES[self.pcm_format]
-
-    @property
-    def nominal_frame_samples(self) -> int:
-        return int(self.sample_rate * Fraction(str(self.frame_ms)) / 1000)
 
     @property
     def nominal_frame_bytes(self) -> int:
