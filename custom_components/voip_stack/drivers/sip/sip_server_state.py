@@ -86,6 +86,7 @@ class SipInvite:
     # answer/local-RX contract can differ under H.264 level asymmetry and VP8
     # receiver-only fmtp limits.
     local_video_format: sdp.RtpVideoFormat | None = None
+    recv_video_formats: tuple[sdp.RtpVideoFormat, ...] = field(default=(), kw_only=True)
     video_answer_format: sdp.RtpVideoFormat | None = None
     remote_video_rtp_host: str = ""
     remote_video_rtp_port: int = 0
@@ -197,14 +198,16 @@ def answered_media_contract[Contract: (SipInvite, SipDialog)](
     _connection, _direction, sections = sdp.parse_media_sections(answer_sdp)
     section = next((value for value in sections if value["media"] == "video"), None)
     if section is None or not section["port"]:
-        if invite.video_format is None and invite.local_video_format is None and not invite.remote_video_payload_types:
+        if (invite.video_format is None and invite.local_video_format is None
+                and not invite.remote_video_payload_types and not invite.recv_video_formats):
             return invite
         return replace(invite, video_format=None, local_video_format=None, video_answer_format=None,
-            remote_video_payload_types=())
+            recv_video_formats=(), remote_video_payload_types=())
     selected = invite.answer_video_format
     if selected is None:
         raise sdp.SdpError("active video answer requires its chosen media contract")
-    actual = next((value for value in sdp.offered_video_formats(answer_sdp)
+    formats = sdp.offered_video_formats(answer_sdp)
+    actual = next((value for value in formats
                    if (value.payload_type, value.encoding, value.clock_rate) ==
                       (selected.payload_type, selected.encoding, selected.clock_rate)), None)
     if actual is None:
@@ -212,8 +215,14 @@ def answered_media_contract[Contract: (SipInvite, SipDialog)](
     remote_direction = sdp.local_direction_for_remote(section["direction"])
     send = replace(invite.send_video_format, direction=remote_direction) if invite.send_video_format else None
     receive = replace(actual, direction=remote_direction)
+    # A generated local answer can narrow the negotiated receive set.
+    # Never promote unselected capabilities from its SDP to accepted formats.
+    advertised = {(fmt.payload_type, fmt.encoding, fmt.clock_rate) for fmt in formats}
+    alternatives = tuple(replace(fmt, direction=remote_direction) for fmt in invite.recv_video_formats[1:]
+        if (fmt.payload_type, fmt.encoding, fmt.clock_rate) in advertised)
     return replace(invite, video_format=send, local_video_format=receive, video_answer_format=actual,
-        remote_video_payload_types=tuple(value.payload_type for value in sdp.offered_video_formats(answer_sdp)))
+        recv_video_formats=(receive, *alternatives) if invite.recv_video_formats else (),
+        remote_video_payload_types=tuple(value.payload_type for value in formats))
 
 
 @dataclass(frozen=True, slots=True)
@@ -617,6 +626,7 @@ def _same_video_media(previous: SipInvite, updated: SipInvite) -> bool:
     return bool(
         previous.video_format == updated.video_format
         and previous.local_video_format == updated.local_video_format
+        and previous.recv_video_formats[1:] == updated.recv_video_formats[1:]
         and previous.video_answer_format == updated.video_answer_format
         and previous.remote_video_rtp_host == updated.remote_video_rtp_host
         and previous.video_source_hint == updated.video_source_hint

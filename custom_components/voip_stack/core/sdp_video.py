@@ -56,6 +56,17 @@ DEFAULT_VIDEO_FORMATS = (
     ),
 )
 
+# Receive capabilities are independent of what we put in outgoing offers.
+# Main and High can be delivered to a browser as encoded Annex B frames.
+# A caller supplying a restricted local capability list retains that limit.
+_DIRECT_H264_RECEIVERS = (
+    DEFAULT_H264_FORMAT,
+    CONSTRAINED_BASELINE_H264_FORMAT,
+    *(replace(DEFAULT_H264_FORMAT, profile_level_id=profile)
+      for profile in ("4d4028", "640028", "640c28")),
+)
+
+
 _SUPPORTED_RTCP_FEEDBACK = frozenset({"nack pli", "ccm fir"})
 
 
@@ -105,14 +116,6 @@ def plan_browser_video_offer(target_codec, *, camera_send=False, receive=False,
     if codec_policy is not None:
         available = codec_policy.video_formats(available)
     formats = video_offer_formats_for_target_codec(target_codec, available)
-    if (receive and not camera_send and peer_profile is not None and peer_profile.is_dahua
-            and (not trunk or peer_profile.explicit_dahua)
-            and str(target_codec or "").upper() in {"", "H264"}
-            and any(fmt.encoding == "H264" for fmt in formats)):
-        # These stations may omit fmtp in an H264 answer, which defaults to
-        # mode 0. The existing receiver supports that mode and Level 3.1.
-        return (replace(DEFAULT_H264_FORMAT, payload_type=105, profile_level_id="42001f",
-                        packetization_mode=0, level_asymmetry_allowed=False),)
     if receive and not target_codec and not trunk:
         # Prefer the common Constrained Baseline subset for camera senders.
         # Advertise Level 4 reception, while retaining the original Baseline
@@ -210,7 +213,9 @@ def video_formats_renegotiation_compatible(
     if previous.encoding == "H264":
         return bool(
             previous.packetization_mode == updated.packetization_mode
-            and _h264_subprofiles_compatible(previous, updated)
+            and (_h264_subprofiles_compatible(previous, updated)
+                 or {h264_subprofile(previous.profile_level_id),
+                     h264_subprofile(updated.profile_level_id)} == _BASELINE_FAMILY)
         )
     if previous.encoding == "VP8":
         return True
@@ -560,6 +565,17 @@ def _h264_answer_compatible(
     return answered_profile[1] <= offered_profile[1]
 
 
+_BASELINE_FAMILY = frozenset({"baseline", "constrained-baseline"})
+
+
+def _h264_decoder_accepts(source: str, receiver: str) -> bool:
+    # Constrained Baseline uses the common subset of Baseline and Main.
+    # The reverse implication is false (e.g. Main permits CABAC).
+    return source == receiver or (
+        source == "constrained-baseline" and receiver in {"baseline", "main"}
+    )
+
+
 def _h264_stream_fits(
     source: RtpVideoFormat,
     destination: RtpVideoFormat,
@@ -571,7 +587,7 @@ def _h264_stream_fits(
     if (
         source_profile is None
         or destination_profile is None
-        or source_profile[0] != destination_profile[0]
+        or not _h264_decoder_accepts(source_profile[0], destination_profile[0])
     ):
         return False
     # level-asymmetry-allowed negotiates different levels per direction; it
@@ -1071,7 +1087,7 @@ def negotiate_video_offer_directional(
     remote_sdp: str | bytes,
     *,
     local_formats: tuple[RtpVideoFormat, ...]
-    | list[RtpVideoFormat] = DEFAULT_VIDEO_FORMATS,
+    | list[RtpVideoFormat] | None = None,
     accepted_encodings: tuple[str, ...] = ("H264", "VP8", "JPEG"),
     prefer_browser_send: bool = False,
     allow_passthrough_fallback: bool = False,
@@ -1083,19 +1099,33 @@ def negotiate_video_offer_directional(
     enforced for packets received from the offerer.
     """
 
+    default_receiver = local_formats is None
+    if local_formats is None:
+        local_formats = DEFAULT_VIDEO_FORMATS
     accepted = {item.upper() for item in accepted_encodings}
     negotiated: list[RtpVideoDirection] = []
+    single_nal: list[RtpVideoDirection] = []
     for offered in offered_video_formats(remote_sdp):
         if offered.encoding not in accepted:
             continue
         local = _matching_local_video_capability(offered, local_formats)
+        if (local is None and default_receiver and offered.encoding == "H264"
+                and remote_can_send(offered)):
+            receivers = _DIRECT_H264_RECEIVERS
+            if offered.packetization_mode == 0:
+                receivers = tuple(replace(f, packetization_mode=0) for f in receivers)
+            local = _matching_local_video_capability(offered, receivers)
         if local is None and allow_passthrough_fallback:
             local = offered
         if local is None:
             continue
         directional = _project_local_video_answer(offered, local)
         if directional is not None:
-            negotiated.append(directional)
+            if default_receiver and offered.encoding == "H264" and offered.packetization_mode == 0:
+                single_nal.append(directional)
+            else:
+                negotiated.append(directional)
+    negotiated.extend(single_nal)
     if prefer_browser_send:
         selected = next(
             (item for item in negotiated if browser_video_send_supported(item.send)),
@@ -1153,18 +1183,64 @@ def _matching_offered_video_answer(
     return None
 
 
-def _negotiate_video_answer(
-    remote_sdp: str | bytes,
-    offered: RtpVideoFormat | tuple[RtpVideoFormat, ...],
-) -> RtpVideoFormat | None:
-    """Accept a codec from our offer, including a directional answer PT."""
-
-    offered_formats = (
-        (offered,) if isinstance(offered, RtpVideoFormat) else tuple(offered)
-    )
-    for selected in offered_video_formats(remote_sdp):
-        if _matching_offered_video_answer(selected, offered_formats) is not None:
-            return selected
+def _baseline_answer(
+    selected: RtpVideoFormat,
+    formats: tuple[RtpVideoFormat, ...],
+    allow_level: bool,
+) -> RtpVideoDirection | None:
+    """Bound a peer's advertised encoder capability to the offered envelope."""
+    if selected.encoding != "H264":
+        return None
+    remote = _h264_profile_level(selected.profile_level_id)
+    if remote is None:
+        return None
+    exact = [f for f in formats if f.payload_type == selected.payload_type]
+    for offer in exact or formats:
+        if (offer.encoding != "H264" or offer.clock_rate != selected.clock_rate
+                or offer.transport_profile != selected.transport_profile):
+            continue
+        if offer.packetization_mode != selected.packetization_mode:
+            # RFC 6184 section 6.2 defaults to single NAL units. A mode-1
+            # receiver can read these; never send fragmented video to a peer
+            # without a negotiated mode-1 receiver or reinterpret an explicit mode.
+            if (not exact or offer.direction != "recvonly" or not remote_can_send(selected)
+                    or offer.packetization_mode != 1 or selected.packetization_mode != 0
+                    or "packetization-mode" in fmtp_parameters(selected.fmtp)):
+                continue
+            if (h264_subprofile(offer.profile_level_id) in _BASELINE_FAMILY
+                    and remote[0] in _BASELINE_FAMILY):
+                # The receive-only decoder accepts the mandatory single-NAL
+                # Baseline default, even on a constrained offer without fmtp.
+                ceiling = _h264_profile_level(offer.profile_level_id)
+                if ceiling and remote[1] <= ceiling[1]:
+                    return _video_answer_pair(replace(offer, packetization_mode=0,
+                        profile_level_id=selected.profile_level_id, level_asymmetry_allowed=False), selected)
+            continue
+        local = _h264_profile_level(offer.profile_level_id)
+        if local is None:
+            continue
+        # A PBX with both decoders can accept either Baseline variant on
+        # the answered PT. Never infer this for a single-profile relay.
+        dual = bool(exact and offer.direction in {"recvonly", "sendrecv"}
+                    and remote[0] in _BASELINE_FAMILY and local[0] in _BASELINE_FAMILY
+                    and _BASELINE_FAMILY <= {
+                        h264_subprofile(f.profile_level_id) for f in formats
+                        if f.encoding == "H264" and f.packetization_mode == offer.packetization_mode
+                        and f.transport_profile == offer.transport_profile
+                        and f.direction in {"recvonly", "sendrecv"}
+                    })
+        if not dual and not (allow_level and local[0] == remote[0]):
+            continue
+        level = offer if local[1] <= remote[1] else selected
+        profile = level.profile_level_id
+        if local[0] != remote[0]:
+            # Use the intersection for TX. Level 1b carries constraint_set3.
+            profile = "42d00b" if min(local[1], remote[1]) == 105 else "42c0" + profile[-2:]
+        tx = replace(selected, profile_level_id=profile, level_asymmetry_allowed=False,
+                     fmtp=fmtp_without_parameters(selected.fmtp, {"profile-level-id", "level-asymmetry-allowed"}))
+        rx = replace(offer, direction=selected.direction, level_asymmetry_allowed=False)
+        return RtpVideoDirection(send=_h264_stream_contract(tx, offer),
+                                 recv=_h264_stream_contract(rx, selected))
     return None
 
 
@@ -1184,33 +1260,26 @@ def negotiate_video_answer_directional(
     offered_formats = (
         (offered,) if isinstance(offered, RtpVideoFormat) else tuple(offered)
     )
-    selected = _negotiate_video_answer(remote_sdp, offered_formats)
-    if selected is None and allow_h264_level_capability:
-        # Some UAs repeat their decoder capability instead of the selected
-        # H.264 level. As in PJSIP's permissive negotiation, retain our offered
-        # limit. Never relax the sub-profile, packetization mode or RTP profile.
-        for answer in offered_video_formats(remote_sdp):
-            if (
-                answer.encoding != "H264"
-                or _h264_profile_level(answer.profile_level_id) is None
-            ):
-                continue
-            for offer in offered_formats:
-                if offer.encoding != "H264" or not _h264_subprofiles_compatible(
-                    offer, answer
-                ):
-                    continue
-                bounded = replace(answer, profile_level_id=offer.profile_level_id)
-                if _matching_offered_video_answer(bounded, (offer,)) is not None:
-                    selected = bounded
-                    break
-            if selected is not None:
-                break
-    if selected is None:
+    primary = None
+    accepted: dict[int, RtpVideoFormat] = {}
+    for selected in offered_video_formats(remote_sdp):
+        candidate = _matching_offered_video_answer(selected, offered_formats)
+        pair = (_video_answer_pair(candidate, selected) if candidate is not None
+                else _baseline_answer(selected, offered_formats, allow_h264_level_capability))
+        if pair is None:
+            continue
+        if primary is None:
+            primary = pair
+        accepted.setdefault(pair.recv.payload_type, pair.recv)
+    if primary is None:
         return None
-    candidate = _matching_offered_video_answer(selected, offered_formats)
-    if candidate is None:
-        return None
+    return replace(primary, recv_accept=tuple(accepted.values()))
+
+
+def _video_answer_pair(
+    candidate: RtpVideoFormat, selected: RtpVideoFormat
+) -> RtpVideoDirection | None:
+    """Use local payload numbers for reception and the peer's for transmission."""
     if candidate.encoding == "H264":
         bilateral_asymmetry = bool(
             candidate.level_asymmetry_allowed and selected.level_asymmetry_allowed

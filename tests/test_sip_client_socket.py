@@ -5699,12 +5699,14 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
         )
         port = transport.get_extra_info("sockname")[1]
         audio = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20)
-        video = sdp.RtpVideoFormat(
+        original = sdp.RtpVideoFormat(
             payload_type=105, profile_level_id="42001f",
             packetization_mode=0, level_asymmetry_allowed=False,
         )
+        generic, = sdp.plan_browser_video_offer("H264", receive=True)
         try:
-            for _ in range(2):
+            for video in (original, original, replace(generic, direction="recvonly"),
+                          replace(generic, direction="recvonly")):
                 requests.clear()
                 client = sip_client.SipCallClient(
                     local_ip="127.0.0.1", local_name="Browser", local_sip_port=0,

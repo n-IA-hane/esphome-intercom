@@ -111,6 +111,7 @@ class FrameVideoPort(MediaPort[None, str]):
         super().__init__()
         self.input_format, self.output_format = input_format, output_format
         self.direction = "inactive"
+        self.receive_switch_generation = -1
         self.document = None
         self._needs_keyframe = True
         self.rx_frames = self.tx_frames = self.dropped_frames = self.suppressed_frames = 0
@@ -149,6 +150,12 @@ class FrameVideoPort(MediaPort[None, str]):
         on_rollback(restore)
         self._discontinuity()
         self.notify({"type": "media_update"})
+
+    def switch_output(self, output_format):
+        """Publish a new receive codec in the existing SIP generation."""
+        if self.output_format != output_format:
+            self.configure(self.direction, output_format=output_format)
+            self.receive_switch_generation = self.media_generation
 
     def acquire_document(self, owner, *, is_current):
         self.validate_binding()

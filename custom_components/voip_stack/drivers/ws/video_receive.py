@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from ...core import rtp, sdp
 from ...core.video_rtp import VideoAccessUnit, split_annex_b
 from .video_receive_state import VideoDepacketizer, VideoReceiveState
+from .video_ws_frames import _make_video_depacketizer
 from .video_ws_io import _ByteBudgetQueue
 from ...core.utilities.queue_utils import drain_queue
 
@@ -57,12 +58,46 @@ class VideoReceiveWorkers:
     receive_state: rtp.RtpReceiveState = field(default_factory=rtp.RtpReceiveState)
     transcoded_receive_state: rtp.RtpReceiveState = field(default_factory=rtp.RtpReceiveState)
     receive_generation: int = -1
+    on_format_changed: Callable[[sdp.RtpVideoFormat], None] | None = None
+    warned_generation: int = -1
+    candidate_format: sdp.RtpVideoFormat | None = None
+    candidate_decoder: VideoDepacketizer | None = None
+    last_picture_timestamp: int | None = None
+    h264_bootstrap: dict[int, tuple[bytes, ...]] = field(default_factory=dict)
+
+    def receive_format(self, payload_type):
+        primary = self.session.recv_video_format
+        if payload_type == primary.payload_type:
+            return primary
+        return next((fmt for fmt in self.session.recv_video_formats
+            if fmt.payload_type == payload_type), None)
+
+    def reject_payload(self, packet):
+        self.state.counters["video_drop_payload_type"] += 1
+        if (self.warned_generation == self.session.media_generation
+                or not packet.payload
+                or packet.payload_type in (95, 126, 127) and len(packet.payload) <= 4
+                or self.receive_format(packet.payload_type) is not None):
+            return
+        self.warned_generation = self.session.media_generation
+        expected = self.session.recv_video_formats or (self.session.recv_video_format,)
+        _LOGGER.warning(
+            "Discarding unnegotiated video RTP call_id=%s received PT=%d expected %s",
+            self.session.call_id, packet.payload_type,
+            ", ".join(f"PT={fmt.payload_type} {fmt.encoding}" for fmt in expected),
+        )
+
+    def reset_candidate(self):
+        self.candidate_format = self.candidate_decoder = None
+        self.last_picture_timestamp = None
 
     def admit_source(self, packet, now, *, transcoded=False):
         """Validate a same-generation RTP source transition before reordering."""
         if not self.session.media_current:
             return False
         if self.receive_generation != self.state.applied_media_generation:
+            self.reset_candidate()
+            self.h264_bootstrap.clear()
             self.receive_generation = self.state.applied_media_generation
             self.receive_state = rtp.RtpReceiveState()
             self.transcoded_receive_state = rtp.RtpReceiveState()
@@ -78,6 +113,8 @@ class VideoReceiveWorkers:
         if not transcoded:
             self.state.route.latched_ssrc = packet.ssrc
         if receiver.changed:
+            self.reset_candidate()
+            self.h264_bootstrap.clear()
             self.state.reorder.reset()
             if not transcoded:
                 self.state.input_reorder.reset()
@@ -167,11 +204,48 @@ class VideoReceiveWorkers:
         if self.state.depacketizer is None:
             self.state.counters["video_drop_error"] += 1
             return
+        # Admission and reordering share a single sequence space per SSRC,
+        # including across PT changes. Never repurpose the current decoder
+        # until the alternate stream supplies a complete random access point.
+        switching = packet.payload_type != self.state.browser_format.payload_type
+        fmt, decoder = self.state.browser_format, self.state.depacketizer
+        if switching:
+            fmt = self.receive_format(packet.payload_type)
+            if (fmt is None or self.session.requires_receive_transcoding
+                    or not sdp.browser_video_receive_supported(fmt)):
+                return
+            if (self.last_picture_timestamp is not None
+                    and ((packet.timestamp - self.last_picture_timestamp) & 0xFFFFFFFF) >= 0x80000000):
+                return
+            if self.candidate_format != fmt:
+                self.candidate_format = fmt
+                self.candidate_decoder = _make_video_depacketizer(
+                    self.session.call_id, fmt, None, self.h264_bootstrap.get(fmt.payload_type, ()))
+            decoder = self.candidate_decoder
         access_unit = self.hooks.decode_packet(
-            self.state.depacketizer, packet, self.state.browser_format, self.registry, self.session.call_id, now, self.recover_from_video_loss
+            decoder, packet, fmt, None if switching else self.registry, self.session.call_id, now,
+            self.request_key_frame if switching else self.recover_from_video_loss,
         )
         if access_unit is None:
             return
+        if switching:
+            if not access_unit.key_frame or len(access_unit.data) > self.max_access_unit_bytes:
+                self.state.counters["video_drop_wait_keyframe"] += 1
+                self.request_key_frame(now)
+                return
+            self.state.counters["video_access_unit_queue_drops"] += drain_queue(self.access_units)
+            previous = self.state.browser_format
+            if previous.encoding == "H264":
+                # A peer may resume with an IDR without repeating SPS/PPS.
+                # Never borrow them across H264 payload mappings.
+                self.h264_bootstrap[previous.payload_type] = self.state.depacketizer.parameter_sets
+            self.state.browser_format = self.session.active_receive_format = fmt
+            self.state.depacketizer = decoder
+            self.reset_candidate()
+            if self.on_format_changed is not None:
+                self.on_format_changed(fmt)
+            else:
+                self.state.receive_switch_pending = True
         if self.state.needs_key_frame and not access_unit.key_frame:
             self.state.counters["video_drop_error"] += 1
             self.state.counters["video_drop_wait_keyframe"] += 1
@@ -190,6 +264,7 @@ class VideoReceiveWorkers:
             return
         if access_unit.key_frame:
             self.state.needs_key_frame = False
+        self.last_picture_timestamp = packet.timestamp
         self.queue_access_unit(access_unit, now)
         self.state.counters["video_access_units_rx"] += 1
         if self.state.counters["video_access_units_rx"] % 30 == 0:
@@ -244,7 +319,7 @@ class VideoReceiveWorkers:
                     continue
                 packet = rtp.parse_packet(data)
                 if packet.payload_type != self.session.recv_video_format.payload_type:
-                    self.state.counters["video_drop_payload_type"] += 1
+                    self.reject_payload(packet)
                     continue
                 source = (str(addr[0]), int(addr[1]))
                 if not self.session.can_receive:
@@ -290,6 +365,7 @@ class VideoReceiveWorkers:
 
     async def rtp_to_access_units(self) -> None:
         loop = asyncio.get_running_loop()
+        probation = None
         observed_generation = int(self.session.media_generation)
         dequeued_in_burst = 0
         drop_logs = 0
@@ -323,10 +399,10 @@ class VideoReceiveWorkers:
                 continue
             try:
                 packet = rtp.parse_packet(data)
-                if packet.payload_type != self.state.browser_format.payload_type:
-                    self.state.counters["video_drop_payload_type"] += 1
-                    continue
                 if self.session.requires_receive_transcoding:
+                    if packet.payload_type != self.state.browser_format.payload_type:
+                        self.state.counters["video_drop_payload_type"] += 1
+                        continue
                     if str(addr[0]) not in {"127.0.0.1", "::1"}:
                         self.state.counters["video_drop_addr"] += 1
                         continue
@@ -344,8 +420,14 @@ class VideoReceiveWorkers:
                 }:
                     self.state.counters["video_drop_addr"] += 1
                     continue
+                if (packet.payload_type != self.state.browser_format.payload_type
+                        and not sdp.browser_video_receive_supported(self.receive_format(packet.payload_type))):
+                    self.reject_payload(packet)
+                    continue
                 source = (str(addr[0]), int(addr[1]))
                 if not self.admit_source(packet, loop.time()):
+                    if packet.ssrc != self.receive_state.ssrc and not packet.marker:
+                        probation = (observed_generation, source, packet)
                     continue
                 if self.state.route.latched_source is None:
                     self.state.route.latched_source = source
@@ -369,6 +451,17 @@ class VideoReceiveWorkers:
                         self.state.route.remote_rtcp_port = source[1] + self.state.route.remote_rtcp_offset
                 if self.receive_state.changed:
                     self.request_key_frame(loop.time())
+                    # Admit the first fragment only after the next packet
+                    # confirms the new SSRC. Recheck the retired source floor.
+                    if probation is not None and probation[:2] == (observed_generation, source):
+                        first = probation[2]
+                        if (first.ssrc == packet.ssrc and first.payload_type == packet.payload_type
+                                and first.timestamp == packet.timestamp
+                                and rtp.next_sequence(first.sequence) == packet.sequence
+                                and self.receive_state.admit(first)):
+                            for ordered in self.state.reorder.push(first.sequence, first, loop.time()):
+                                self.consume_ordered(ordered, loop.time())
+                    probation = None
                 self.state.counters["video_rtp_rx_packets"] += 1
                 self.state.counters["video_rtp_rx_bytes"] += len(data)
                 lost_before = self.state.reorder.lost

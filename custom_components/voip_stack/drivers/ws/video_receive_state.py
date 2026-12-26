@@ -65,6 +65,7 @@ class VideoReceiveState:
     last_browser_keyframe_feedback: float = 0.0
     restart_notified_generation: int = -1
     admission_duplicates: int = 0
+    receive_switch_pending: bool = False
 
 
 def video_receive_counters(keepalives: int) -> dict[str, int]:

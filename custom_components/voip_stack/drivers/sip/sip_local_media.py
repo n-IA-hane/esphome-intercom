@@ -53,7 +53,10 @@ def same_media_contract(previous, candidate):
         "remote_video_rtcp_host", "remote_video_rtcp_port", "remote_video_rtcp_mux",
         "remote_video_payload_types", "remote_video_connection_held", "local_video_direction",
     )
-    return all(getattr(previous, key, None) == getattr(candidate, key, None) for key in fields)
+    # The primary is compared above. A legacy empty tuple and a one-entry
+    # tuple both mean that no alternate receive payload was negotiated.
+    return (getattr(previous, "recv_video_formats", ())[1:] == getattr(candidate, "recv_video_formats", ())[1:]
+            and all(getattr(previous, key, None) == getattr(candidate, key, None) for key in fields))
 
 
 @dataclass(slots=True)

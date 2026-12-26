@@ -341,3 +341,41 @@ def test_dashboard_pending_audio_camera_never_opens_an_empty_video_view(popup_pa
     }""", handoff)
     assert page.evaluate("host._els.card.classList.contains('video-mode')") is not handoff
     assert page.evaluate("card._els.nativeCameraHost.childElementCount") == int(not handoff)
+
+
+@pytest.mark.parametrize("send_camera", [False, True])
+def test_dashboard_switches_remote_codec_without_restarting_camera(popup_page, request, send_camera):
+    """The first keyframe follows the control immediately, before WebCodecs is ready."""
+    import json
+
+    page = popup_page
+    peer = mount_dashboard(page, request, "H264")
+    call_id = "switch"
+    start_outgoing(page, peer, call_id, 41, send_camera, late=False)
+    assert show_remote(page, peer, call_id, "H264")[0] > 200
+    if send_camera:
+        page.wait_for_function("__voipStackEngine._video.stats.sent>=2")
+    contract = page.evaluate("""()=>{
+      const v=__voipStackEngine._video;
+      window.originalSender=[v._sender._encoder,v._sender._cameraStream,v._ws];
+      return v._negotiated;
+    }""")
+    socket = peer["video"][call_id]
+    for index, (encoding, codec, color, channel) in enumerate((
+        ("VP8", "vp8", "lime", 1), ("H264", "avc1.42E01F", "blue", 2),
+        ("JPEG", "jpeg", "red", 0), ("VP8", "vp8", "blue", 2),
+    ), 1):
+        picture = encoded_picture(encoding, color)
+        socket.send(json.dumps({**contract, "type": "media_update", "media_generation": index, "receive_switch": True,
+            "receive": {"encoding": encoding, "codec": codec, "clock_rate": 90000}}))
+        socket.send(b"\x01\x01\x00\x00\x00\x01" + picture)
+        page.wait_for_function("""channel=>dashboard._els.card.classList.contains('video-mode') &&
+            dashboard._phoneView._els.videoCanvas.getContext('2d').getImageData(80,60,1,1).data[channel]>200""",
+            arg=channel)
+        assert page.evaluate("""()=>{
+          const v=__voipStackEngine._video;
+          return originalSender.every((obj,i)=>obj===[v._sender._encoder,v._sender._cameraStream,v._ws][i]);
+        }""")
+    assert page.evaluate("cameraRequests") == int(send_camera)
+    assert page.evaluate("__voipStackEngine._video.stats.decode_errors") == 0
+    retire_camera_media(page, peer, call_id)

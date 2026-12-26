@@ -62,6 +62,9 @@ class VideoCodecSession:
     participant_id: str = ""
     current_guard: Callable[[], bool] | None = None
 
+    recv_video_formats: tuple[sdp.RtpVideoFormat, ...] = ()
+    active_receive_format: sdp.RtpVideoFormat | None = None
+
     @property
     def requires_receive_transcoding(self) -> bool:
         """Return whether the browser's receive path needs transcoding."""
@@ -88,7 +91,7 @@ class VideoCodecSession:
     @property
     def browser_receive_format(self) -> sdp.RtpVideoFormat:
         if not self.requires_receive_transcoding:
-            return self.recv_video_format
+            return self.active_receive_format or self.recv_video_format
         return sdp.RtpVideoFormat(
             payload_type=103,
             encoding="VP8",

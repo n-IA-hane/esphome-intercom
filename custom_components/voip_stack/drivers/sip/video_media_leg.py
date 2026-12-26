@@ -33,7 +33,8 @@ def _wire_contract(peer: VideoRtpPeer):
     fmt = peer.recv_format
     return (peer.advertised_host, peer.advertised_port,
             peer.advertised_rtcp_host, peer.advertised_rtcp_port,
-            peer.signaling_host, sdp.video_format_signature(fmt))
+            peer.signaling_host, sdp.video_format_signature(fmt),
+            tuple(sdp.video_format_signature(item) for item in peer.recv_formats[1:]))
 
 
 @dataclass(frozen=True, slots=True)

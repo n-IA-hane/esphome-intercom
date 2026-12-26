@@ -75,3 +75,28 @@ async def test_inbound_camera_off_preserves_peer_h264_and_duplex_audio(hass, soc
         assert lab.video_contracts[-1]['can_send'] is True
         assert_owner(lab, owner)
         await lab.duplex_audio()
+
+
+@pytest.mark.parametrize(("profile", "encoder"), [("4d401f", "main"), ("64001f", "high")])
+async def test_door_camera_reaches_document_without_conversion(hass, socket_enabled, monkeypatch, profile, encoder):
+    camera = replace(sdp.DEFAULT_H264_FORMAT, payload_type=110,
+                     profile_level_id=profile, level_asymmetry_allowed=False, direction="sendonly")
+    async with camera_context(hass, monkeypatch, outgoing=False, peer_video_formats=(camera,),
+                              initial_camera_enabled=False) as lab:
+        assert lab.current.recv_video_format.profile_level_id == profile
+        await lab.duplex_audio()
+        frame = await ffmpeg('-f', 'lavfi', '-i', 'color=red:s=160x120:r=10', '-frames:v', '1',
+            '-c:v', 'libx264', '-profile:v', encoder, '-level:v', '3.1',
+            '-tune', 'zerolatency', '-threads', '1', '-f', 'h264', 'pipe:1')
+        sps = next(nal for nal in video_rtp.split_annex_b(frame) if nal[0] & 31 == 7)
+        assert sps[1] == int(profile[:2], 16)
+        for packet in video_rtp.packetize_annex_b(frame, payload_type=110, sequence=1000,
+                timestamp=9000, ssrc=0x556677, max_payload=70):
+            await hass.loop.sock_sendto(lab.peer.video, rtp.build_packet(packet),
+                ("127.0.0.1", lab.video.local_rtp_port))
+        packet = await asyncio.wait_for(lab.video_ws.audio.get(), 3)
+        assert list(video_rtp.split_annex_b(packet[6:])) == list(video_rtp.split_annex_b(frame))
+        pixels = await ffmpeg('-f', 'h264', '-i', 'pipe:0', '-frames:v', '1',
+            '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1', data=packet[6:])
+        assert len(pixels) == 160 * 120 * 3 and min(pixels[::3]) > 200
+        await lab.duplex_audio()

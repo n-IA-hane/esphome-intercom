@@ -381,7 +381,7 @@ export class BrowserVideoReceiver {
     }
   }
 
-  _bufferDecodeMessage(buffer) {
+  _bufferDecodeMessage(buffer, pending = this) {
     const bytes = new Uint8Array(buffer);
     if (bytes.byteLength <= VIDEO_HEADER_BYTES || bytes[0] !== VIDEO_ACCESS_UNIT) return;
     const keyFrame = Boolean(bytes[1] & 1);
@@ -389,21 +389,21 @@ export class BrowserVideoReceiver {
     // while WebCodecs and camera permission are being prepared, replacing it
     // whenever a newer key frame arrives.
     if (keyFrame) {
-      this._pendingDecode = [];
-      this._pendingDecodeBytes = 0;
-    } else if (!this._pendingDecode.length) {
+      pending._pendingDecode = [];
+      pending._pendingDecodeBytes = 0;
+    } else if (!pending._pendingDecode.length) {
       return;
     }
     if (
-      this._pendingDecode.length >= MAX_PENDING_DECODE_FRAMES ||
-      this._pendingDecodeBytes + bytes.byteLength > MAX_PENDING_DECODE_BYTES
+      pending._pendingDecode.length >= MAX_PENDING_DECODE_FRAMES ||
+      pending._pendingDecodeBytes + bytes.byteLength > MAX_PENDING_DECODE_BYTES
     ) {
       this._readStats().dropped++;
       this._readStats().dropped_pending_decode++;
       return;
     }
-    this._pendingDecode.push(buffer);
-    this._pendingDecodeBytes += bytes.byteLength;
+    pending._pendingDecode.push(buffer);
+    pending._pendingDecodeBytes += bytes.byteLength;
   }
 
   _flushPendingDecode() {

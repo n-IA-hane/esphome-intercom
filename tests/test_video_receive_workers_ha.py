@@ -621,3 +621,102 @@ async def test_backlogged_video_receiver_allows_shutdown_before_draining_every_p
     task = receiver.rtp_to_transcoder() if transcoding else receiver.rtp_to_access_units()
     await asyncio.wait_for(task, 1)
     assert 0 < len(consumed) < 9 and not incoming.empty()
+
+
+async def test_switch_uses_only_negotiated_keyframes_and_preserves_sender(processing, caplog):
+    lab = processing
+    vp8 = lab.session.video_format
+    h264 = sdp.RtpVideoFormat(payload_type=105, encoding="H264", profile_level_id="42e01f")
+    lab.session.recv_video_formats = (vp8, h264)
+    lab.session.remote_video_payload_types = (105, 116)
+    lab.session.camera_send_enabled = True
+    changes = []
+    worker = VideoReceiveWorkers(lab.session, lab.state, lab.queue, lab.media_queue,
+        lab.access_units, lab.closed, None, None, generation(lab).refresh, lambda _: None,
+        lab.stored, VideoReceiveHooks(view.decode_browser_video_packet,
+            view._video_loss_requires_key_frame, view._sync_video_reorder_counters), 4096, 8,
+        on_format_changed=changes.append)
+
+    def send(pt, seq, ts, data, *, ssrc=11, marker=True):
+        raw = rtp.build_packet(rtp.RtpPacket(pt, seq, ts, ssrc, data, marker=marker))
+        lab.media_queue.put_nowait((raw, (lab.session.remote_rtp_host, 42000)))
+
+    task = asyncio.create_task(worker.rtp_to_access_units())
+    try:
+        for pt, data in ((95, b"\x00"), (126, b""), (127, b"\x00\x00")):
+            send(pt, 1, 0, data)
+        await until(lambda: lab.state.counters["video_drop_payload_type"] == 3)
+        assert not caplog.messages
+        send(116, 1, 0, b"\x10\x00unknown")
+        send(116, 2, 0, b"\x10\x00unknown")
+        send(103, 65533, 90000, b"\x10\x00key")
+        send(105, 65534, 93000, b"\x41delta")
+        send(105, 65535, 96000, b"\x7c\x85part", marker=False)
+        await until(lambda: lab.state.counters["video_rtp_rx_packets"] == 3)
+        assert len(caplog.messages) == 1
+        assert all(text in caplog.messages[0] for text in ("PT=116", "PT=103 VP8", "PT=105 H264"))
+        assert lab.state.browser_format == vp8 and not changes
+        assert lab.access_units.qsize() == 1
+        send(105, 0, 96000, b"\x7c\x45end")
+        await until(lambda: changes == [h264])
+        assert lab.access_units.qsize() == 1
+        assert lab.access_units.get_nowait().data.endswith(b"\x65partend")
+        send(103, 65532, 87000, b"\x10\x00late")
+        send(103, 1, 90000, b"\x10\x00stale")
+        send(105, 2, 99000, b"\x41delta")
+        await until(lambda: not lab.access_units.empty())
+        assert not lab.access_units.get_nowait().key_frame and changes == [h264]
+        # The new SSRC needs two sequential packets to pass probation. Its
+        # first fragmented keyframe must still be independently decodable.
+        send(103, 300, 100, b"\x10\x00part", ssrc=22, marker=False)
+        send(103, 301, 100, b"\x00end", ssrc=22)
+        await until(lambda: changes == [h264, vp8])
+        assert lab.access_units.get_nowait().data == b"\x00partend"
+        assert lab.session.send_video_format == vp8 and lab.session.can_send
+        assert lab.state.highest_sequence == 301
+        send(105, 1, 96000, b"\x65old", ssrc=11)
+        send(105, 2, 99000, b"\x65old", ssrc=11)
+        send(103, 302, 3100, b"\x10\x01delta", ssrc=22)
+        await until(lambda: not lab.access_units.empty())
+        assert changes == [h264, vp8]
+        assert not lab.access_units.get_nowait().key_frame
+        lab.session.media_generation += 1
+        assert await generation(lab).refresh(1)
+        send(127, 400, 4900, b"\x10\x00actual media")
+        await until(lambda: len(caplog.messages) >= 2)
+        assert "PT=127" in caplog.messages[-1]
+    finally:
+        lab.closed.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_direct_websocket_serializes_receive_update_and_reuses_only_same_pt_sps(processing):
+    lab = processing
+    vp8 = lab.session.video_format
+    h264 = sdp.RtpVideoFormat(payload_type=105, encoding="H264", profile_level_id="42e01f")
+    lab.session.recv_video_formats = (vp8, h264)
+    worker = VideoReceiveWorkers(lab.session, lab.state, lab.queue, lab.media_queue,
+        lab.access_units, lab.closed, None, None, generation(lab).refresh, lambda _: None,
+        lab.stored, VideoReceiveHooks(view.decode_browser_video_packet,
+            view._video_loss_requires_key_frame, view._sync_video_reorder_counters), 4096, 8)
+    lab.ws.send_bytes = lab.ws.send_json
+    task = asyncio.create_task(view._video_access_units_to_ws(
+        lab.ws, lab.closed, lab.access_units, lab.send_lock, state=lab.state,
+        negotiation=lambda: view._video_negotiation_payload(lab.session, message_type="media_update")))
+    try:
+        for i, data in enumerate((b"\x67sps", b"\x68pps", b"\x65first", b"\x10\x00vp8", b"\x65last")):
+            packet = rtp.RtpPacket(103 if i == 3 else 105, i, 90000 + i * 3000, 7, data, marker=True)
+            assert worker.admit_source(packet, 1.0)
+            worker.consume_ordered(packet, 1.0)
+            if i >= 2:
+                await until(lambda: len(lab.ws.messages) == 2 * (i - 1))
+        assert [msg["receive"]["encoding"] for msg in lab.ws.messages[::2]] == ["H264", "VP8", "H264"]
+        assert all(msg["receive_switch"] and msg["send"]["encoding"] == "VP8"
+                   for msg in lab.ws.messages[::2])
+        assert all(frame[:2] == b"\x01\x01" for frame in lab.ws.messages[1::2])
+        assert b"\x67sps" in lab.ws.messages[-1] and b"\x68pps" in lab.ws.messages[-1]
+    finally:
+        lab.closed.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

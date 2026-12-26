@@ -307,6 +307,7 @@ def _active_video_session(
                 remote_rtcp_mux=bool(invite.remote_video_rtcp_mux),
                 video_format=video_format,
                 local_video_format=getattr(invite, "recv_video_format", video_format),
+                recv_video_formats=tuple(getattr(invite, "recv_video_formats", ())),
                 local_direction=str(
                     item.get("video_direction")
                     or getattr(invite, "local_video_direction", "")
@@ -360,6 +361,7 @@ def _active_video_session(
         remote_rtcp_mux=bool(dialog.remote_video_rtcp_mux),
         video_format=dialog.video_format,
         local_video_format=dialog.recv_video_format,
+        recv_video_formats=tuple(getattr(dialog, "recv_video_formats", ())),
         local_direction=str(dialog.local_video_direction or "inactive"),
         signaling_host=str(dialog.signaling_host or dialog.remote_host),
         remote_video_payload_types=tuple(dialog.remote_video_payload_types),
@@ -436,7 +438,8 @@ def _bind_video_stream(hass: HomeAssistant, session: _VideoMediaSession) -> None
     peer = VideoRtpPeer(host=session.remote_rtp_host, port=session.remote_rtp_port,
         rtcp_host=session.remote_rtcp_host, rtcp_port=session.remote_rtcp_port,
         signaling_host=session.signaling_host, video_format=session.send_video_format,
-        local_video_format=session.recv_video_format, connection_held=session.remote_connection_held)
+        local_video_format=session.recv_video_format, recv_formats=session.recv_video_formats,
+        connection_held=session.remote_connection_held)
     leg.accept(leg.retained_peer(peer))
     if "video_sender" in stream.state:
         session.rtp_source = stream.state["video_sender"]
@@ -487,20 +490,35 @@ async def _run_frame_video_session(hass, ws, session, *, document_owner, on_read
             "transcoding_enabled": False, "media_transport": "websocket",
             "media_generation": port.media_generation, "debug": debug_mode(hass), **extra}
 
+    published_generation = port.media_generation
+
+    async def publish_contract():
+        nonlocal published_generation
+        if published_generation != port.media_generation:
+            published_generation = port.media_generation
+            await ws.send_json(negotiation(type="media_update",
+                receive_switch=published_generation == port.receive_switch_generation))
+
     async def send_frames():
         while lease.current:
             frame = await lease.receive()
             if lease.current and port.document_can_receive:
+                generation = port.media_generation
                 async with send_lock:
-                    await ws.send_bytes(frame)
+                    # Frame and control queues have separate consumers. Always
+                    # serialize the new contract before its first coded picture.
+                    await publish_contract()
+                    if lease.current and generation == port.media_generation:
+                        await ws.send_bytes(frame)
 
     async def send_controls():
         while lease.current:
             message = await lease.receive_control()
-            if message.get("type") == "media_update":
-                message = negotiation(type="media_update")
             async with send_lock:
-                await ws.send_json(message)
+                if message.get("type") == "media_update":
+                    await publish_contract()
+                else:
+                    await ws.send_json(message)
 
     async def read_frames():
         burst = 0
@@ -584,14 +602,15 @@ def _video_negotiation_payload(
 ) -> dict[str, object]:
     current_browser_receive = session.browser_receive_format
     current_browser_send = session.browser_send_format
+    source = session.active_receive_format or session.recv_video_format
     payload: dict[str, object] = {
         "state": "in_call",
         "call_id": session.call_id,
         "send": _video_format_payload(current_browser_send),
         "receive": _video_format_payload(current_browser_receive),
-        "source_format": session.recv_video_format.wire_token(),
+        "source_format": source.wire_token(),
         "sip_send_format": session.send_video_format.wire_token(),
-        "sip_receive_format": session.recv_video_format.wire_token(),
+        "sip_receive_format": source.wire_token(),
         "direction": session.local_direction,
         "can_send": session.can_send,
         "can_receive": session.can_receive,
@@ -908,7 +927,9 @@ async def _run_video_session(
         rx_task = workers.start(receiver.rtp_to_access_units(), name="voip-video-access-input")
         ws_task = workers.start(
             _video_access_units_to_ws(ws, closed, access_units, ws_send_lock,
-                media_current=lambda: session.media_current), name="voip-video-access-output"
+                media_current=lambda: session.media_current, state=state,
+                negotiation=lambda: _video_negotiation_payload(session, message_type="media_update")),
+            name="voip-video-access-output"
         )
         rtcp_task = workers.start(
             feedback.rtcp_reports(), name=f"voip-video-rtcp-{session.call_id}"

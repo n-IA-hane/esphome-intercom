@@ -270,7 +270,7 @@ async def _video_access_units_to_ws(
     closed: asyncio.Event,
     access_units: asyncio.Queue[VideoAccessUnit],
     ws_send_lock: asyncio.Lock,
-    *, media_current=lambda: True,
+    *, media_current=lambda: True, state=None, negotiation=None,
 ) -> None:
     while not closed.is_set():
         access_unit = await access_units.get()
@@ -285,7 +285,16 @@ async def _video_access_units_to_ws(
                 except asyncio.QueueEmpty:
                     break
         flags = 1 if access_unit.key_frame else 0
+        decoder = state.depacketizer if state is not None else None
         async with ws_send_lock:
+            if state is not None and media_current():
+                if decoder is not state.depacketizer:
+                    continue
+                if state.receive_switch_pending:
+                    state.receive_switch_pending = False
+                    await ws.send_json({**negotiation(), "receive_switch": True})
+                    if decoder is not state.depacketizer:
+                        continue
             if not media_current():
                 continue
             await ws.send_bytes(

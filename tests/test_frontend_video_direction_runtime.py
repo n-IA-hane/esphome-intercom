@@ -60,6 +60,14 @@ assert.equal(decoderCreates,1);assert.equal(senderCreates,1,'Duplicate SDP updat
 await video._applyMediaUpdate({...both,receive:{...format,codec:'avc1.42E01F',encoding:'H264'}},socket,call);
 await Promise.resolve();
 assert.equal(video._generation,8);assert.equal(receiverDisposals,2);assert.equal(senderDisposals,2);
+// A runtime receive-only switch must not undo a local camera stop while
+// the acknowledged SIP generation still reports sendrecv.
+await video.setCameraEnabled(false);
+const beforeSwitch=[senderDisposals,senderCreates,video._generation];
+await video._applyMediaUpdate({...both,receive_switch:true},socket,call);
+assert.equal(video.cameraEnabled,false);
+assert.deepEqual([senderDisposals,senderCreates,video._generation],beforeSwitch);
+assert.equal(video._canReceive,true);
 // A close/replacement during sender cleanup must suppress the old update.
 const stale=new Video();stale._ws=socket;stale._callId=call;stale._active=true;
 stale._negotiated=both;stale._canReceive=true;stale._receiver._decoder={state:'configured'};

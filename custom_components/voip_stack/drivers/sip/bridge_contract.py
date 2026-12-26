@@ -170,6 +170,7 @@ def invite_video_rtp_peer(invite: SipInvite) -> VideoRtpPeer:
         ),
         video_format=invite.video_format,
         local_video_format=invite.recv_video_format,
+        recv_formats=invite.recv_video_formats,
         signaling_host=getattr(invite, "video_source_hint", "") or invite.source_host,
         connection_held=invite.remote_video_connection_held,
     )
@@ -189,6 +190,7 @@ def dialog_video_rtp_peer(dialog: SipDialog) -> VideoRtpPeer:
         ),
         video_format=dialog.video_format,
         local_video_format=dialog.recv_video_format,
+        recv_formats=dialog.recv_video_formats,
         signaling_host=dialog.signaling_host or dialog.remote_host,
         connection_held=dialog.remote_video_connection_held,
     )
@@ -481,6 +483,7 @@ def configure_answered_video_relay(
         assert source_directional is not None
         getattr(relay, source_side).video_format = source_directional.send
         getattr(relay, source_side).local_video_format = source_directional.recv
+        getattr(relay, source_side).recv_formats = source_directional.recv_accept
         candidate = negotiated_video_rtp_peer(dialog)
         if relay.started:
             relay.reconfigure_peer(destination_side, candidate)
@@ -498,6 +501,7 @@ def configure_answered_video_relay(
         source_video = invite.answer_video_format
         getattr(relay, source_side).video_format = invite.send_video_format
         getattr(relay, source_side).local_video_format = invite.recv_video_format
+        getattr(relay, source_side).recv_formats = invite.recv_video_formats
         candidate = negotiated_video_rtp_peer(dialog)
         if relay.started:
             relay.reconfigure_peer(destination_side, candidate)

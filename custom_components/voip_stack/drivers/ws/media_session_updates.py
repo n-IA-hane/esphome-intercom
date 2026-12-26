@@ -87,7 +87,8 @@ def commit_video_session_update(
         state = stream.video_leg()
         peer = VideoRtpPeer(session.remote_rtp_host, session.remote_rtp_port,
             session.remote_rtcp_port, negotiated.send_video_format,
-            local_video_format=negotiated.recv_video_format, rtcp_host=session.remote_rtcp_host,
+            local_video_format=negotiated.recv_video_format, recv_formats=session.recv_video_formats,
+            rtcp_host=session.remote_rtcp_host,
             signaling_host=session.signaling_host, connection_held=session.remote_connection_held)
         state.accept(state.retained_peer(peer))
     session.media_generation += 1
@@ -105,6 +106,8 @@ def video_session_contract_fields(negotiated, *, local_direction):
         "remote_video_payload_types": tuple(negotiated.remote_video_payload_types),
         "video_format": negotiated.video_format,
         "local_video_format": negotiated.recv_video_format,
+        "recv_video_formats": tuple(getattr(negotiated, "recv_video_formats", ())),
+        "active_receive_format": None,
         "local_direction": local_direction,
         "remote_connection_held": bool(negotiated.remote_video_connection_held),
         "signaling_host": str(getattr(negotiated, "signaling_host", "")

@@ -177,6 +177,9 @@ class RtpVideoDirection:
     # parameter sets, so it is not generally identical to either stream
     # contract.  Outbound-answer processing leaves this unset.
     answer: RtpVideoFormat | None = None
+    # Local receive payloads accepted in the same m= section, primary first.
+    # An empty tuple denotes the single recv contract.
+    recv_accept: tuple[RtpVideoFormat, ...] = ()
 
     @property
     def selected_format(self) -> RtpVideoFormat:

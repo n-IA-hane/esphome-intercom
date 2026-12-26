@@ -16,8 +16,8 @@ from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_
 @pytest.mark.parametrize(
     ('profile', 'camera', 'global_video', 'source_video', 'kind', 'peer_video', 'camera_allowed', 'expected'),
     [
-        ('dahua', False, True, True, '', True, True, 'recvonly_mode0'),
-        ('dahua', False, True, True, 'sip_account', True, True, 'recvonly_mode0'),
+        ('dahua', False, True, True, '', True, True, 'recvonly_mode1'),
+        ('dahua', False, True, True, 'sip_account', True, True, 'recvonly_mode1'),
         ('dahua', True, True, True, '', True, True, 'sendrecv_mode1'),
         ('', False, True, True, '', True, True, 'recvonly_mode1'),
         ('', True, True, True, '', True, True, 'sendrecv_mode1'),
@@ -27,8 +27,8 @@ from custom_components.voip_stack.pbx.plan.peer_media_profile import legacy_pcm_
         ('', True, True, True, 'esphome', False, True, 'audio_only'),
         ('', True, True, True, 'esphome', True, True, 'sendrecv_mode1'),
         # Diagnostic device kind cannot override an explicit peer profile.
-        ('dahua', False, True, True, 'esphome', True, True, 'recvonly_mode0'),
-        ('dahua', False, True, True, '', True, False, 'recvonly_mode0'),
+        ('dahua', False, True, True, 'esphome', True, True, 'recvonly_mode1'),
+        ('dahua', False, True, True, '', True, False, 'recvonly_mode1'),
         ('', True, True, True, '', True, False, 'recvonly_mode1'),
     ],
 )
@@ -60,10 +60,6 @@ async def test_outgoing_peer_video_offer_respects_camera_and_capabilities(
         assert captured["video_direction"] == ("sendrecv" if expected == "sendrecv_mode1" else "recvonly")
         if video_codec == "jpeg":
             assert fmt.payload_type == 26
-        elif expected == "recvonly_mode0":
-            assert fmt.packetization_mode == 0
-            assert fmt.profile_level_id == "42001f"
-            assert not fmt.level_asymmetry_allowed
         else:
             assert fmt.packetization_mode == 1
 
@@ -98,8 +94,8 @@ async def test_static_dahua_contact_builds_full_offer_for_direct_and_trunk(
     assert any(fmt.encoding == "PCM" for fmt in audio) is expect_pcm
     assert "a=ptime:20\r\n" in offer
     assert sdp.parse_video_sdp(offer)["direction"] == "recvonly"
-    assert "packetization-mode=0" in offer
-    assert "profile-level-id=42001f" in offer
+    assert "packetization-mode=1" in offer
+    assert "profile-level-id=42c0" in offer
 
 
 @pytest.mark.asyncio

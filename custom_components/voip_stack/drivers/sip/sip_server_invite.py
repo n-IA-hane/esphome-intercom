@@ -1236,6 +1236,7 @@ class SipIncomingInvites:
                 remote_audio_connection_held=bool(remote["connection_held"]),
                 video_format=video_format,
                 local_video_format=local_video_format,
+                recv_video_formats=video_directional.recv_accept if video_directional is not None else (),
                 video_answer_format=video_answer_format,
                 # This UAS deliberately answers with separate RTP/RTCP ports.
                 # RFC 5761 requires the offerer to stop multiplexing when the

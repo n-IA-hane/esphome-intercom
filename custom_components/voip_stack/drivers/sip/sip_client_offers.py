@@ -789,6 +789,7 @@ class SipLocalOffers:
             video_payloads=previous.video_payloads if previous is not None else PayloadMap(),
             video_format=video_answer,
             local_video_format=local_video_answer,
+            recv_video_formats=video_directional.recv_accept if video_directional is not None else (),
             imageattr_fallback_needed=imageattr_fallback,
             remote_video_rtp_host=(str(remote_video["connection_ip"]) if remote_video else ""),
             remote_video_rtp_port=(int(remote_video["media_port"]) if remote_video else 0),

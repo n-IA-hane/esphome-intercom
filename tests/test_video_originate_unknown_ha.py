@@ -61,7 +61,7 @@ def source_account(lab, username, display_name):
 
 
 @pytest.mark.parametrize("request_video", [False, True])
-@pytest.mark.parametrize("policy", ["unknown_compliant", "known_audio_only", "unknown_bad_profile"])
+@pytest.mark.parametrize("policy", ["unknown_compliant", "known_audio_only", "unknown_bad_profile", "baseline_subset"])
 async def test_public_unknown_video_negotiates_without_relaxing_profile_validation(
     lab, monkeypatch, hass_admin_user, policy, request_video,
 ):
@@ -94,12 +94,12 @@ async def test_public_unknown_video_negotiates_without_relaxing_profile_validati
         formats = sdp.offered_video_formats(request.body)
         offered.append(formats)
         video = formats[0] if formats else None
-        if video is not None and policy == "unknown_bad_profile":
-            # Exercise the original Baseline mapping even when the constrained
-            # profile is preferred. A sub-profile remap must still be rejected.
+        if video is not None and policy in {"unknown_bad_profile", "baseline_subset"}:
+            # Exercise the original Baseline payload with the common subset
+            # and with an unrelated High profile which must still fail.
             video = next(fmt for fmt in formats if fmt.payload_type == 103)
             assert video.profile_level_id == "42801f"
-            video = replace(video, profile_level_id="42e01f")
+            video = replace(video, profile_level_id="42e01f" if policy == "baseline_subset" else "64001f")
         body = sdp.build_answer_directional("127.0.0.1", "127.0.0.1",
             phone.rtp_socket.getsockname()[1], audio, audio,
             remote_sdp=request.body, video_port=35002 if video is not None else 0,
@@ -124,14 +124,14 @@ async def test_public_unknown_video_negotiates_without_relaxing_profile_validati
         assert bool(offered[0]) is (request_video and policy != "known_audio_only")
         assert dialog.send_format.sample_rate == dialog.recv_format.sample_rate == 16000
         assert dialog.send_format.frame_ms == dialog.recv_format.frame_ms
-        if request_video and policy == "unknown_compliant":
+        if request_video and policy in {"unknown_compliant", "baseline_subset"}:
             assert dialog.video_format is not None
-            assert dialog.video_format.profile_level_id == "42c028"
+            assert dialog.video_format.profile_level_id == ("42c01f" if policy == "baseline_subset" else "42c028")
             assert dialog.local_video_direction == "recvonly"
         else:
             assert dialog.video_format is None
             if request_video and policy == "unknown_bad_profile":
-                assert sdp.offered_video_formats(answers[0])[0].profile_level_id == "42e01f"
+                assert sdp.offered_video_formats(answers[0])[0].profile_level_id == "64001f"
     finally:
         if call_id:
             await lab.hass.services.async_call("voip_stack", "hangup", {

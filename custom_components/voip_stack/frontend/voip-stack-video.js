@@ -244,6 +244,7 @@ export class VoipStackVideo extends EventTarget {
     // parallel hello Promise as observed now; Promise.race below still sees
     // its rejection once OPEN has succeeded.
     void hello.catch(() => {});
+    let pendingSwitch = null;
     ws.onmessage = (event) => {
       if (this._ws !== ws) return;
       if (typeof event.data === "string") {
@@ -253,7 +254,25 @@ export class VoipStackVideo extends EventTarget {
             helloReject(new Error(payload.error));
           } else if (this._handleEncoderControl(payload)) {
           } else if (payload.type === "media_update") {
+            if (pendingSwitch) {
+              pendingSwitch._pendingDecode = [];
+              pendingSwitch = null;
+            }
             this._enqueueMediaUpdate(payload, ws, callId);
+            if (payload.receive_switch) {
+              const encoding = this._mediaContract("receive", payload).encoding;
+              // The next key frame can arrive before an earlier decoder setup
+              // finishes. Keep only the newest bounded GOP for this socket.
+              const pending = { _pendingDecode: [], _pendingDecodeBytes: 0 };
+              pendingSwitch = pending;
+              this._mediaUpdatePromise.then(() => {
+                if (this._ws !== ws || pendingSwitch !== pending) return;
+                pendingSwitch = null;
+                if (this._canReceive && this._mediaContract("receive").encoding === encoding) {
+                  for (const buffer of pending._pendingDecode) this._receiver._decodeMessage(buffer);
+                }
+              });
+            }
           } else {
             helloResolve(payload);
           }
@@ -262,7 +281,9 @@ export class VoipStackVideo extends EventTarget {
         }
         return;
       }
-      if (this._mediaContract("receive").encoding === "JPEG" && this._canReceive) {
+      if (pendingSwitch) {
+        this._receiver._bufferDecodeMessage(event.data, pendingSwitch);
+      } else if (this._mediaContract("receive").encoding === "JPEG" && this._canReceive) {
         this._receiver._decodeMessage(event.data);
       } else if (!this._receiver._decoder || this._receiver._decoder.state !== "configured") {
         this._receiver._bufferDecodeMessage(event.data);
@@ -310,7 +331,9 @@ export class VoipStackVideo extends EventTarget {
       if (!this._isCurrent(generation, ws, callId)) return false;
       this._negotiated = negotiated;
       this._updateMediaSummary(negotiated);
-      await this._setupCodecs(negotiated, generation);
+      const setup = this._setupCodecs(negotiated, generation);
+      this._mediaUpdatePromise = setup.catch(() => {});
+      await setup;
       if (!this._isCurrent(generation, ws, callId)) return false;
       this._active = true;
       this._emit();
@@ -330,11 +353,13 @@ export class VoipStackVideo extends EventTarget {
     return directionalVideoContract(negotiated, direction);
   }
 
-  _updateMediaSummary(negotiated) {
+  _updateMediaSummary(negotiated, preserveSend = false) {
     // The authenticated media contract owns this call's camera intent. The
     // phone's saved Send Camera preference only selects defaults for new calls.
-    this._cameraEnabled = Boolean(negotiated?.can_send) &&
-      Boolean(negotiated?.camera_send_enabled ?? negotiated?.can_send);
+    if (!preserveSend) {
+      this._cameraEnabled = Boolean(negotiated?.can_send) &&
+        Boolean(negotiated?.camera_send_enabled ?? negotiated?.can_send);
+    }
     const primaryDirection = negotiated?.can_receive === false && negotiated?.can_send
       ? "send"
       : "receive";
@@ -392,23 +417,27 @@ export class VoipStackVideo extends EventTarget {
       // change. Retain every codec, RTP profile and image constraint.
       return videoCodecContract(contract);
     };
-    const sameContract = this._negotiated && ["send", "receive"].every((direction) =>
+    const compatible = (direction) =>
       // Only an ongoing direction owns resources that must remain compatible.
       // Newly enabled/disabled directions use their own setup/cleanup below.
       !this._negotiated[`can_${direction}`] || !negotiated[`can_${direction}`] ||
       JSON.stringify(codecContract(direction, this._negotiated)) ===
-      JSON.stringify(codecContract(direction, negotiated)));
+      JSON.stringify(codecContract(direction, negotiated));
+    const sameContract = this._negotiated && compatible("send") && compatible("receive");
     const directionChanged = this._negotiated && (
       this._negotiated.direction !== negotiated.direction ||
       Boolean(this._negotiated.can_receive) !== Boolean(negotiated.can_receive) ||
       Boolean(this._negotiated.can_send) !== Boolean(negotiated.can_send));
     const sameGeneration = this._negotiated?.media_generation === negotiated.media_generation;
-    if (this._active && sameContract && (directionChanged || sameGeneration) &&
+    const receiveSwitch = negotiated.receive_switch && this._active && this._negotiated && !directionChanged &&
+      compatible("send") && negotiated.can_receive &&
+      this._negotiated.camera_send_enabled === negotiated.camera_send_enabled;
+    if (this._active && (receiveSwitch || sameContract && (directionChanged || sameGeneration)) &&
         (negotiated.can_receive || negotiated.can_send)) {
       // A direction change does not invalidate the other direction's codec
       // callbacks, camera track or decoder reference chain.
       const generation = this._generation;
-      const preserveReceive = Boolean(negotiated.can_receive &&
+      const preserveReceive = Boolean(!receiveSwitch && negotiated.can_receive &&
         this._negotiated.can_receive && this._canReceive &&
         this._receiver._decoder?.state === "configured");
       if (!preserveReceive && this._negotiated.can_receive) {
@@ -420,8 +449,8 @@ export class VoipStackVideo extends EventTarget {
       }
       if (this._ws !== ws || this._callId !== callId || generation !== this._generation) return;
       this._negotiated = negotiated;
-      this._updateMediaSummary(negotiated);
-      await this._setupCodecs(negotiated, generation, { preserveReceive });
+      this._updateMediaSummary(negotiated, receiveSwitch);
+      await this._setupCodecs(negotiated, generation, { preserveReceive, preserveSend: receiveSwitch });
       if (this._ws !== ws || this._callId !== callId || generation !== this._generation) return;
       this._active = Boolean(this._canReceive || this._canSend || this._cameraAllowed);
       this._emit();
@@ -443,7 +472,7 @@ export class VoipStackVideo extends EventTarget {
     this._emit();
   }
 
-  async _setupCodecs(negotiated, generation, { preserveReceive = false } = {}) {
+  async _setupCodecs(negotiated, generation, { preserveReceive = false, preserveSend = false } = {}) {
     if (generation !== this._generation) {
       throw new Error("SIP video session was superseded");
     }
@@ -479,6 +508,10 @@ export class VoipStackVideo extends EventTarget {
     }
     if (generation !== this._generation) {
       throw new Error("SIP video session was superseded");
+    }
+    if (preserveSend) {
+      if (!usablePaths) throw new Error(failures.join("; "));
+      return;
     }
     this._cameraAllowed = Boolean(negotiated?.can_send);
     if (this._cameraAllowed && this._cameraEnabled) {

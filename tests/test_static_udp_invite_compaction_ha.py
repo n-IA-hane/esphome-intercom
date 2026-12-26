@@ -231,8 +231,7 @@ async def test_static_udp_contact_compaction_uses_the_real_dialer_and_wire(
         assert len(video) == 1 and video[0]["direction"] == "recvonly"
         assert all(section_rtpmap(video[0], int(payload))[0].upper() == "H264"
                    for payload in video[0]["formats"])
-        if saved:
-            assert all("packetization-mode=0" in value for value in video[0]["fmtp"].values())
+        assert all("packetization-mode=1" in value for value in video[0]["fmtp"].values())
         assert re.search(rb"(?m)^a=rtpmap:9 G722/8000(?:/1)?\r?$", message.body)
         offered = sdp.offered_pcm_formats(message.body,
             optional_mappings=legacy_pcm_compatibility(True).optional_mappings)

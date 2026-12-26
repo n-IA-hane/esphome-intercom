@@ -69,6 +69,7 @@ class SipDialog(DialogSignalingState):
     # local-RX contract retained from our offer (RFC 6184 level asymmetry and
     # VP8 receiver limits).
     local_video_format: sdp.RtpVideoFormat | None = None
+    recv_video_formats: tuple[sdp.RtpVideoFormat, ...] = field(default=(), kw_only=True)
     # The answer to a remote offer retains both imageattr directions. The
     # independent TX/RX projections cannot reconstruct that wire contract.
     video_answer_format: sdp.RtpVideoFormat | None = field(default=None, kw_only=True)
@@ -100,8 +101,10 @@ class SipDialog(DialogSignalingState):
             send_dtmf=self.send_dtmf_payload_type, send_clock=self.send_dtmf_clock_rate or self.dtmf_clock_rate,
             receive_dtmf=self.dtmf_payload_type, receive_clock=self.dtmf_clock_rate,
             receive_events=self.recv_dtmf_formats, send_events=self.send_dtmf_formats)
-        self.video_payloads = _video_payload_update(self.video_payloads, self.video_format,
-                                                    self.local_video_format or self.video_format)
+        if self.recv_video_format is None:
+            self.recv_video_formats = ()
+        self.video_payloads = _video_payload_update(
+            self.video_payloads, self.video_format, self.recv_video_format, self.recv_video_formats)
 
     @property
     def recv_payload_history(self) -> tuple[sdp.RtpPcmFormat, ...]:
@@ -202,8 +205,9 @@ def _audio_payload_update(previous: PayloadMap, *, send, receive, send_dtmf=None
     return previous.with_mappings(send=_payload_numbers(outgoing), receive=_payload_numbers(incoming))
 
 
-def _video_payload_update(previous: PayloadMap, send, receive) -> PayloadMap:
-    return previous.with_mappings(send=_payload_numbers((send,)), receive=_payload_numbers((receive,)))
+def _video_payload_update(previous: PayloadMap, send, receive, receive_formats=()) -> PayloadMap:
+    return previous.with_mappings(send=_payload_numbers((send,)),
+                                  receive=_payload_numbers(receive_formats or (receive,)))
 
 
 @dataclass(frozen=True, slots=True)

@@ -58,7 +58,8 @@ def test_video_engine_does_not_add_a_stream_from_peer_capability_alone():
     peer = resolve_peer_media_profile({"sip_profile": "dahua"})
     assert sdp.plan_browser_video_offer("H264", peer_profile=peer) == ()
     receiving = sdp.plan_browser_video_offer("H264", receive=True, peer_profile=peer)
-    assert len(receiving) == 1 and receiving[0].packetization_mode == 0
+    assert receiving == sdp.plan_browser_video_offer("H264", receive=True)
+    assert len(receiving) == 1 and receiving[0].packetization_mode == 1
     sending = sdp.plan_browser_video_offer("H264", camera_send=True, receive=False, peer_profile=peer)
     assert sending and all(fmt.packetization_mode == 1 for fmt in sending)
 

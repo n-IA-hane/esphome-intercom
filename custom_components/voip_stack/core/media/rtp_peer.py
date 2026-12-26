@@ -123,6 +123,9 @@ class VideoRtpPeer:
     # sent by the relay toward this peer.  RTP received from the peer may have
     # a distinct receiver contract after directional offer/answer.
     local_video_format: RtpVideoFormat | None = None
+    # Active local receive mappings only. An empty set keeps the single
+    # negotiated recv_format, never all payloads from the remote SDP.
+    recv_formats: tuple[RtpVideoFormat, ...] = field(default=(), kw_only=True)
     rtcp_host: str = ""
     signaling_host: str = ""
     advertised_host: str = ""

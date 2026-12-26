@@ -151,6 +151,7 @@ class FrameSipVideoConnection:
             self.peer.host, self.peer.port, self.peer.rtcp_host, self.peer.rtcp_port,
             self.peer.rtcp_port == self.peer.port, self.peer.send_format,
             self.direction, local_video_format=self.peer.recv_format,
+            recv_video_formats=self.peer.recv_formats,
             signaling_host=self.peer.signaling_host, remote_connection_held=self.peer.connection_held,
             camera_send_enabled=self.direction in {"sendrecv", "sendonly"},
             media_stream=self.stream, request_remote_keyframe=self.request_remote_keyframe,
@@ -246,7 +247,7 @@ class FrameSipVideoConnection:
         self.peer = self.leg.peer
         self.frames.configure(self.direction,
             input_format=frame_format(self.codec.send_video_format),
-            output_format=frame_format(self.codec.recv_video_format))
+            output_format=frame_format(self.codec.browser_receive_format))
         if self.on_contract_changed is not None:
             self.on_contract_changed(self)
 
@@ -322,7 +323,8 @@ class FrameSipVideoConnection:
             receiver = VideoReceiveWorkers(codec, state, self.queue, self.queue, self.access_units,
                 self.closed, None, None, updates.refresh, request_key_frame, lambda: None,
                 VideoReceiveHooks(decode_browser_video_packet, video_loss_requires_key_frame,
-                    sync_video_reorder_counters), 1024 * 1024, 32)
+                    sync_video_reorder_counters), 1024 * 1024, 32,
+                on_format_changed=lambda fmt: self.frames.switch_output(frame_format(fmt)))
             receiver.receive_state = self.peer.receive_state
             receiver.receive_generation = state.applied_media_generation
             self.stream.state["video_browser_receiver"] = receiver

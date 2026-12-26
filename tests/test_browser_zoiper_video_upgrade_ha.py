@@ -277,9 +277,19 @@ async def test_registered_camera_keeps_existing_browser_h264_payloads(lab, monke
         user_agent="SIP camera", pt=pt, profile=profile)
 
 
+def _h264_picture(color, level):
+    import subprocess
+
+    return subprocess.check_output([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+        f"color=c={color}:s=160x120:r=10", "-frames:v", "1", "-c:v", "libx264",
+        "-profile:v", "baseline", "-level:v", level, "-threads", "1",
+        "-tune", "zerolatency", "-f", "h264", "pipe:1",
+    ])
+
+
 async def _registered_video_answer(lab, monkeypatch, hass_admin_user, *, user_agent, pt, profile):
     import base64
-    import subprocess
 
     from .test_automation_originate_ha import register_shared_phone
 
@@ -304,12 +314,7 @@ async def _registered_video_answer(lab, monkeypatch, hass_admin_user, *, user_ag
     # Reproduce the observed level 3.2 answer and level 4.0 SPS using an
     # independently generated picture. Never derive the wire PT from the PBX.
     level = "4.0" if profile == "42E020" else "3.1"
-    frame = await asyncio.to_thread(subprocess.check_output, [
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-        "color=c=red:s=160x120:r=10", "-frames:v", "1", "-c:v", "libx264",
-        "-profile:v", "baseline", "-level:v", level, "-threads", "1",
-        "-tune", "zerolatency", "-f", "h264", "pipe:1",
-    ])
+    frame = await asyncio.to_thread(_h264_picture, "red", level)
     parameters = [nal for nal in video_rtp.split_annex_b(frame) if nal[0] & 31 in (7, 8)]
     if level == "4.0":
         assert parameters[0][:4] == bytes.fromhex("6742c028")
@@ -358,6 +363,144 @@ async def _registered_video_answer(lab, monkeypatch, hass_admin_user, *, user_ag
         red, green, blue = await asyncio.to_thread(outgoing_center, received, "H264")
         assert red > 200 and green < 30 and blue < 30
         assert session.live and not audio.worker.done()
+    finally:
+        if session and session.live:
+            await lab.hass.services.async_call("voip_stack", "hangup", {
+                "device_id": endpoint.device_id, "call_id": session.call_id,
+            }, blocking=True, context=context)
+        await drain_tasks(tasks)
+        video.close()
+        control.close()
+    assert_call_resources_released(lab)
+
+
+def _vp8_key_and_delta():
+    """Generate an independent inter-frame that must not trigger a decoder change."""
+    import struct
+    import subprocess
+
+    ivf = subprocess.check_output([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+        "color=c=lime:s=160x120:r=10", "-frames:v", "2", "-c:v", "libvpx",
+        "-deadline", "realtime", "-threads", "1", "-f", "ivf", "pipe:1",
+    ])
+    split = 44 + struct.unpack_from("<I", ivf, 32)[0]
+    key, delta = ivf[44:split], ivf[split + 12:]
+    assert key[3:6] == b"\x9d\x01\x2a" and delta[0] & 1
+    return key, delta
+
+
+@pytest.mark.parametrize("h264_pt", [105, 103])
+@pytest.mark.parametrize("send_camera", [False, True])
+async def test_registered_phone_switches_negotiated_video_without_reinvite(
+    lab, monkeypatch, hass_admin_user, h264_pt, send_camera,
+):
+    """RFC 3264 section 5.1: the answerer sends on the offerer's receive PTs."""
+    import base64
+
+    from .native_document_test_inputs import DocumentBoundary, exchange_sip_pcm
+    from .test_automation_originate_ha import register_shared_phone
+
+    class VideoBoundary(DocumentBoundary):
+        """Observe the decoder contract actually published before each access unit."""
+
+        async def send_bytes(self, value):
+            latest = next(item for item in reversed(self.contracts) if "receive" in item)
+            self.frames.put_nowait((latest["receive"]["encoding"], value))
+
+    lab.runtime.transport_config.update({CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True})
+    endpoint = PhoneEndpoint(endpoint_id="test", name="Test", username="test", device_id="test-device",
+        kind="sip_account", availability="available", capabilities={"audio", "video", "dtmf"})
+    document = "dashboard-test"
+    phone = lab.phones[0]
+    await register_shared_phone(lab, 0, network=True, expires=0)
+    await register_shared_phone(lab, 0, network=True, user_agent="SIP camera")
+    context = await register_documents(lab, (endpoint,), hass_admin_user, (document,))
+    red, (green, delta), blue = await asyncio.gather(
+        asyncio.to_thread(_h264_picture, "red", "4.0"),
+        asyncio.to_thread(_vp8_key_and_delta),
+        asyncio.to_thread(_h264_picture, "blue", "4.0"),
+    )
+    sprop = ",".join(base64.b64encode(nal).decode("ascii") for nal in video_rtp.split_annex_b(red)
+                     if nal[0] & 31 in (7, 8))
+    video, control = bind_media_pair()
+
+    def answer():
+        audio = next(fmt for fmt in sdp.offered_pcm_formats(phone.last_request.body)
+                     if fmt.encoding == "L16" and fmt.sample_rate == 16000 and fmt.channels == 1)
+        body = (
+            "v=0\r\no=- 22 1 IN IP4 127.0.0.1\r\ns=Phone\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
+            f"m=audio {phone.rtp_socket.getsockname()[1]} RTP/AVP {audio.payload_type}\r\n"
+            f"a=rtpmap:{audio.payload_type} L16/16000/1\r\na=ptime:20\r\na=sendrecv\r\n"
+            f"m=video {video.getsockname()[1]} RTP/AVP {h264_pt} 116 118\r\n"
+            f"a=rtpmap:{h264_pt} H264/90000\r\n"
+            f"a=fmtp:{h264_pt} profile-level-id=42E020; packetization-mode=1; sprop-parameter-sets={sprop}\r\n"
+            "a=rtpmap:116 VP8/90000\r\na=rtpmap:118 H264/90000\r\n"
+            f"a=fmtp:118 profile-level-id=42E020; packetization-mode=0; sprop-parameter-sets={sprop}\r\n"
+            "a=sendrecv\r\na=rtcp-mux\r\n"
+        )
+        phone.respond(phone.last_request, phone.remote, 200, body.encode())
+        phone.answered.set()
+
+    monkeypatch.setattr(phone, "answer", answer)
+    tasks, session = [], None
+    try:
+        session, audio, command = await begin_call(lab, endpoint, "bedroom0", document, context, tasks,
+            send_video=send_camera, receive_video=True)
+        await command
+        await until(lambda: session.state == "in_call")
+        offer = sdp.parse_video_sdp(phone.invites[0].body)
+        assert offer["payload_order"] == [105, 103, 104, 26]
+        assert offer["direction"] == ("sendrecv" if send_camera else "recvonly")
+        client, = (leg.dialog for leg in session.legs.values() if leg.dialog is not None)
+        assert client.dialog.recv_video_format.payload_type == h264_pt
+        assert [(fmt.encoding, fmt.payload_type) for fmt in client.dialog.recv_video_formats] == [
+            ("H264", h264_pt), ("VP8", 104)]
+        assert client.dialog.recv_video_format.packetization_mode == 1
+        media, boundary = await connect_video(lab, session, endpoint.endpoint_id, document, tasks,
+                                             boundary=VideoBoundary())
+        lease = media.port.document
+        target = ("127.0.0.1", offer["media_port"])
+        sequence = 300
+
+        async def send(picture, codec, pt, timestamp, *, max_payload=42):
+            nonlocal sequence
+            packetizer = video_rtp.packetize_vp8 if codec == "VP8" else video_rtp.packetize_annex_b
+            packets = packetizer(picture, payload_type=pt, sequence=sequence,
+                                 timestamp=timestamp, ssrc=0x4567, max_payload=max_payload)
+            for packet in packets:
+                await lab.hass.loop.sock_sendto(video, rtp.build_packet(packet), target)
+            sequence = rtp.next_sequence(packets[-1].sequence)
+
+        async def expect_picture(codec, timestamp, channel):
+            received_codec, frame = await asyncio.wait_for(boundary.frames.get(), 2)
+            assert received_codec == codec
+            assert int.from_bytes(frame[2:6], "big") == timestamp
+            pixel = await asyncio.to_thread(outgoing_center, frame, codec)
+            assert pixel[channel] > 200 and all(value < 30 for i, value in enumerate(pixel) if i != channel)
+            assert media.port.document is lease and lease.current
+            assert media.port.document_can_send is send_camera
+
+        await send(red, "H264", h264_pt, 90000)
+        await expect_picture("H264", 90000, 0)
+        # A decodable picture on an answer-only PT, an unselected H264 alias,
+        # or a mode-0 mapping must not reach or reconfigure the document.
+        await send(green, "VP8", 116, 99000)
+        await send(red, "H264", 103 if h264_pt == 105 else 105, 108000)
+        await send(red, "H264", 118, 117000, max_payload=1200)
+        await send(red, "H264", 118, 126000)
+        await send(green, "VP8", 127, 135000)
+        await send(delta, "VP8", 104, 144000)
+        # A second valid H264 picture bounds the negative cases on the same socket.
+        await send(red, "H264", h264_pt, 153000)
+        await expect_picture("H264", 153000, 0)
+        await send(green, "VP8", 104, 162000)
+        await expect_picture("VP8", 162000, 1)
+        await exchange_sip_pcm(lab, audio.socket, client, phone)
+        await send(blue, "H264", h264_pt, 171000)
+        await expect_picture("H264", 171000, 2)
+        assert [c["receive"]["encoding"] for c in boundary.contracts if "receive" in c] == ["H264", "VP8", "H264"]
+        assert len(phone.invites) == 1 and session.live and not audio.worker.done()
     finally:
         if session and session.live:
             await lab.hass.services.async_call("voip_stack", "hangup", {

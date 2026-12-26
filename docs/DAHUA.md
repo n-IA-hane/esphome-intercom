@@ -53,9 +53,10 @@ data:
 This is a direct call to the specified URI. Registering an optional trunk does
 not by itself move this contact's calls onto that trunk.
 
-The profile supplies common SIP audio at 20 ms. With video enabled, it offers
-receive-only H.264 packetization mode 0 using the already validated handling of
-Dahua answers without `fmtp`. Global video settings and the source phone's
+The profile supplies common SIP audio at 20 ms. Video follows the same
+negotiation as other SIP phones. When the card only receives video, a camera
+that answers without H.264 `fmtp` can send single NAL units (mode 0).
+Global video settings and the source phone's
 video capability still apply. No camera capture is started for receive-only
 calls. Physical confirmation of this configurable static-contact path on the
 VTO3211D-P-S2 remains necessary.

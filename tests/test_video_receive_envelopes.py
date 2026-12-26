@@ -55,3 +55,65 @@ def test_optional_imageattr_survives_actual_sdp_parser_and_answer_wire():
     assert "a=imageattr:26" in wire
     assert "send [x=320,y=240" in wire
     assert "recv [x=640,y=480" in wire
+
+
+@pytest.mark.parametrize("pt", [103, 105])
+@pytest.mark.parametrize("profile", ["428015", "42e01f", "428020", "42e020", "42e028"])
+@pytest.mark.parametrize("with_vp8", [True, False])
+def test_first_baseline_family_answer_keeps_its_payload_and_bounds_tx(pt, profile, with_vp8):
+    answer = (
+        "v=0\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\n"
+        f"m=video 6400 RTP/AVP {pt}{' 116' if with_vp8 else ''} 118\r\n"
+        f"a=rtpmap:{pt} H264/90000\r\n"
+        f"a=fmtp:{pt} profile-level-id={profile};packetization-mode=1\r\n"
+        "a=rtpmap:116 VP8/90000\r\na=rtpmap:118 H264/90000\r\n"
+        "a=fmtp:118 profile-level-id=42e020;packetization-mode=0\r\n"
+    )
+    result = sdp.negotiate_video_answer_directional(answer, sdp.DEFAULT_VIDEO_FORMATS)
+    assert result is not None
+    assert result.recv.encoding == result.send.encoding == "H264"
+    assert result.recv.payload_type == result.send.payload_type == pt
+    assert int(result.send.profile_level_id[-2:], 16) == min(int(profile[-2:], 16), 31)
+    if (pt == 103) != profile.startswith("4280"):
+        assert sdp.h264_subprofile(result.send.profile_level_id) == "constrained-baseline"
+    assert [f.payload_type for f in result.recv_accept] == ([pt, 104] if with_vp8 else [pt])
+
+
+@pytest.mark.parametrize(("source", "sink", "allowed"), [
+    ("42e01f", "42801f", True), ("42c01f", "4d001f", True),
+    ("42801f", "42e01f", False), ("4d001f", "42801f", False),
+    ("42c020", "42801f", False), ("64001f", "42e01f", False),
+])
+def test_h264_relay_respects_directional_decoder_subset(source, sink, allowed):
+    assert sdp.video_formats_passthrough_compatible(
+        sdp.RtpVideoFormat(profile_level_id=source), sdp.RtpVideoFormat(profile_level_id=sink)
+    ) is allowed
+
+
+@pytest.mark.parametrize("params", ["", "a=fmtp:103 profile-level-id=42801f\r\n"])
+def test_receive_only_single_nal_camera_answer_does_not_invent_mode_one(params):
+    from dataclasses import replace
+
+    answer = ("v=0\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\n"
+              "m=video 6400 RTP/AVP 103\r\na=rtpmap:103 H264/90000\r\n"
+              + params + "a=sendonly\r\n")
+    offered = replace(sdp.DEFAULT_H264_FORMAT, direction="recvonly")
+    result = sdp.negotiate_video_answer_directional(answer, offered)
+    assert result is not None
+    assert result.recv.packetization_mode == 0
+    assert result.recv.payload_type == 103
+    assert result.send.packetization_mode == 0
+    assert sdp.negotiate_video_answer_directional(
+        answer.replace("sendonly", "sendrecv"), replace(offered, direction="sendrecv")
+    ) is None
+
+
+def test_new_offer_may_switch_baseline_variants_but_cannot_relabel_live_packets():
+    from dataclasses import replace
+
+    baseline = sdp.DEFAULT_H264_FORMAT
+    constrained = replace(baseline, profile_level_id="42e01f")
+    assert sdp.video_formats_renegotiation_compatible(baseline, constrained)
+    assert sdp.video_formats_renegotiation_compatible(constrained, baseline)
+    assert not sdp.video_formats_passthrough_compatible(baseline, constrained)
+    assert not sdp.video_formats_renegotiation_compatible(baseline, replace(constrained, packetization_mode=0))

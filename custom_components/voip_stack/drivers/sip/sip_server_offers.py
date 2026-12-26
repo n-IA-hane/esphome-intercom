@@ -308,6 +308,7 @@ class SipServerOffers:
         )
         video_send = video_pair.send if video_pair is not None else None
         video_recv = video_pair.recv if video_pair is not None else None
+        receive_video = video_pair.recv_accept if video_pair is not None else ()
         remote_video = (
             sdp.parse_video_sdp(response.body)
             if video_send is not None
@@ -327,6 +328,7 @@ class SipServerOffers:
             )
             video_send = replace(video_send, direction=effective)
             video_recv = replace(video_recv, direction=effective)
+            receive_video = tuple(replace(fmt, direction=effective) for fmt in receive_video)
         # A rejected video stream does not undo the accepted audio answer.
         # Its port, payloads and timing must reach the same atomic commit.
         candidate = replace(
@@ -349,6 +351,7 @@ class SipServerOffers:
             remote_audio_connection_held=bool(parsed["connection_held"]),
             video_format=video_send,
             local_video_format=video_recv,
+            recv_video_formats=receive_video,
             video_answer_format=video_recv,
             **sdp.RemoteMediaTarget.from_section(
                 remote_video, rtcp_mux=False

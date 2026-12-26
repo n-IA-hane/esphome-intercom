@@ -175,6 +175,8 @@ class VideoGenerationUpdates:
             preserve_receive=bool(self.state.applied_media_generation == session.media_generation
                 and session.can_receive and candidate.can_receive
                 and not session.remote_connection_held and not candidate.remote_connection_held
+                and tuple(map(sdp.video_format_signature, session.recv_video_formats))
+                    == tuple(map(sdp.video_format_signature, candidate.recv_video_formats))
                 and sdp.video_format_signature(session.recv_video_format)
                     == sdp.video_format_signature(candidate.recv_video_format)
                 and (session.remote_rtp_host, session.remote_rtp_port, session.remote_rtcp_host,
@@ -212,8 +214,10 @@ class VideoGenerationUpdates:
 
     def apply_processing(self, session, generation, depacketizer, *, preserve_receive=False):
         """Publish a prepared receive revision while both worker locks are held."""
-        self.state.browser_format = session.browser_receive_format
         if preserve_receive:
+            if self.state.browser_format.payload_type != session.browser_receive_format.payload_type:
+                session.active_receive_format = self.state.browser_format
+            self.state.browser_format = session.browser_receive_format
             # The consumer and stream were validated under both owner locks.
             # Publish the new send/direction revision without discarding RX.
             receiver = session.media_stream.state.get("video_browser_receiver")
@@ -222,6 +226,8 @@ class VideoGenerationUpdates:
             self.state.applied_media_generation = generation
             self.outbound_clock.reset_browser()
             return
+        self.state.receive_switch_pending = False
+        self.state.browser_format = session.browser_receive_format
         self.state.route.remote_host = str(session.remote_rtp_host)
         self.state.route.remote_port = int(session.remote_rtp_port)
         self.state.route.remote_rtcp_host = str(session.remote_rtcp_host or session.remote_rtp_host)
