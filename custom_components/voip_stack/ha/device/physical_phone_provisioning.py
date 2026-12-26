@@ -534,6 +534,12 @@ class PhysicalPhoneProvisioner:
             if binding.get("pending"):
                 status("waiting_registration")
             elif binding.get("registered_revision") == revision:
+                # The user can undo a layout before the phone follows check-sync.
+                # A later re-selection is a new request, even for the same bytes.
+                if (state.get("downloaded_revision") == revision and state.get("apply_attempted_revision")
+                        and state["apply_attempted_revision"] != revision):
+                    state.pop("apply_attempted_revision")
+                    self.store.async_delay_save(lambda: self.states, 1)
                 status("registered" if self.sync.sender_target(phone, managed) else "offline")
             return
         if downloaded_phone and state.get("device_download_revision") == revision:

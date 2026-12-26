@@ -673,3 +673,30 @@ async def test_internet_line_change_can_deliver_queued_keys_without_claiming_the
     await register(lab, user, seq=2)
     assert lab.state["apply_status"] == "registered"
     assert lab.state["sync_binding"]["registered_revision"] == latest
+
+
+async def test_reselecting_layout_after_undo_before_download_sends_a_new_check_sync(desk):
+    lab = desk
+    lab.hass.config.external_url = "https://remote.example.org"
+    await edit(lab, lines=LINE, name="Original")
+    user = await fetch(lab)
+    await register(lab, user)
+    original = lab.state["desired_revision"]
+    await edit(lab, name="Reordered")
+    requested = lab.state["desired_revision"]
+    assert requested != original and len(lab.notify) == 1
+
+    # The user restores the active layout before the phone follows the NOTIFY.
+    await edit(lab, name="Original")
+    await lab.manager.async_file(lab.identity, lab.data["provisioning_token"], MAC + ".cfg",
+                                 internet_file=True, secure=True)
+    await register(lab, user, seq=2)
+    assert lab.state["apply_status"] == "registered"
+    assert lab.state["sync_binding"]["registered_revision"] == original
+    assert len(lab.notify) == 1
+
+    await edit(lab, name="Reordered")
+    assert lab.state["desired_revision"] == requested
+    assert len(lab.notify) == 2 and lab.notify[0] == lab.notify[1]
+    await lab.manager._async_apply_if_needed(lab.data)
+    assert lab.state["apply_status"] == "requested" and len(lab.notify) == 2
