@@ -335,7 +335,7 @@ class PreparedAudioUpdate:
                 raise RuntimeError("An untransmitted audio proposal requires a publication journal")
             preserve(self, "applied", "notified")
             preserve(leg, "contract", "receiver", "encoder", "dtmf_decoder", "media_generation",
-                "remote_host", "remote_port", "tx_converter", "tx_frames", "tx_inputs", "tx_native_duration",
+                "remote_host", "remote_port", "_learning", "tx_converter", "tx_frames", "tx_inputs", "tx_native_duration",
                 "_initial_receive", "_initial_packets", "_initial_packet_bytes", "_initial_packet_ms")
             preserve(leg.stream, "media_generation")
             preserve(leg.sender, "sequence", "timestamp", "ssrc", "clock_rate")
@@ -350,7 +350,8 @@ class PreparedAudioUpdate:
 
             on_rollback(discard_proposal)
         reset_peer = (leg.contract.remote_rtp_host != self.contract.remote_rtp_host
-            or leg.contract.remote_rtp_port != self.contract.remote_rtp_port)
+            or leg.contract.remote_rtp_port != self.contract.remote_rtp_port
+            or leg.contract.audio_source_hint != self.contract.audio_source_hint)
         leg.contract = self.contract
         leg.receiver, leg.encoder, leg.dtmf_decoder = self.receiver, self.encoder, self.dtmf
         if (reset_peer or previous_receiver is not self.receiver or previous_dtmf is not self.dtmf
@@ -359,6 +360,7 @@ class PreparedAudioUpdate:
         leg.media_generation += 1
         leg.stream.media_generation = leg.media_generation
         if reset_peer:
+            leg._learning = _SymmetricAudioSource() if self.contract.audio_source_hint else None
             leg.remote_host, leg.remote_port = self.contract.remote_rtp_host, int(self.contract.remote_rtp_port)
         if attachment is not None:
             attachment.converter = converter
@@ -438,6 +440,27 @@ class PreparedAudioUpdate:
         self.discarded = True
 
 
+@dataclass(slots=True)
+class _SymmetricAudioSource:
+    """Learn a missing IPv4 tuple only from a contiguous negotiated RTP stream."""
+
+    candidate: tuple[str, int, int] | None = None
+    sequence: int = 0
+    timestamp: int = 0
+    count: int = 0
+    locked: tuple[str, int] | None = None
+
+    def observe(self, addr, packet, rate):
+        candidate = (addr[0], addr[1], packet.ssrc)
+        if (self.candidate == candidate and packet.sequence == (self.sequence + 1) & 0xFFFF
+                and 0 < (packet.timestamp - self.timestamp) & 0xFFFFFFFF <= rate):
+            self.count += 1
+        else:
+            self.candidate, self.count = candidate, 1
+        self.sequence, self.timestamp = packet.sequence, packet.timestamp
+        return self.count >= 3
+
+
 class AudioMediaLeg:
     """An audio transport whose lifetime is exactly its signaling leg."""
 
@@ -472,6 +495,7 @@ class AudioMediaLeg:
             if encoder is not None:
                 encoder.close()
             raise
+        self._learning = _SymmetricAudioSource() if contract.audio_source_hint else None
         self.remote_host, self.remote_port = contract.remote_rtp_host, int(contract.remote_rtp_port)
         self.attachment: AudioAttachment | None = None
         self.signaling: LegMediaSignaling | None = None
@@ -616,6 +640,11 @@ class AudioMediaLeg:
             if interval > 0:
                 self.rtcp.minimum_interval = interval
             self.rtcp.update_sender(self.sender.ssrc, self.encoder.fmt.rtp_clock_rate)
+            if self._learning is not None:
+                allowed = allowed and self._learning.locked is not None
+                if self._learning.locked is not None:
+                    self.rtcp.remote_host = self._learning.locked[0]
+                    self.rtcp.remote_port = min(self._learning.locked[1] + 1, 65535)
             self.rtcp.set_reporting_allowed(allowed)
 
     def _use_audio_clock(self, clock_rate):
@@ -775,7 +804,15 @@ class AudioMediaLeg:
                 self.counters["drop_rtcp_addr"] += 1
                 return
         if self.rtcp is not None:
+            if self._learning is None:
+                self.rtcp.datagram_received(data, addr)
+                return
+            if self._learning.locked is None or addr[0] != self._learning.locked[0]:
+                return
+            previous = self.rtcp.reports_received
             self.rtcp.datagram_received(data, addr)
+            if self.rtcp.reports_received != previous:
+                self.rtcp.remote_port = int(addr[1])
 
     def receive_rtp(self, data, addr):
         from ...core.sip_stun import is_stun_message
@@ -797,12 +834,21 @@ class AudioMediaLeg:
             self.counters["drop_direction"] += 1
             return
         contract = self.contract
-        if not rtp.accepts_source_host(str(addr[0]), current_host=self.remote_host,
+        learning = self._learning
+        if learning is not None:
+            allowed = (addr == learning.locked if learning.locked is not None
+                       else str(addr[0]) in (contract.audio_source_hint, contract.source_host))
+            if not allowed:
+                self.counters["drop_addr"] += 1
+                return
+        elif not rtp.accepts_source_host(str(addr[0]), current_host=self.remote_host,
                 advertised_host=contract.remote_rtp_host, signaling_host=contract.source_host):
             self.counters["drop_addr"] += 1
             return
         packet = rtp.parse_packet(data)
         if self.dtmf_decoder is not None and self.dtmf_decoder.accepts(packet.payload_type):
+            if learning is not None and learning.locked is None:
+                return
             report = self.dtmf_decoder.decode_report(data)
             from ...core.dtmf import observe_validated_event
             observe_validated_event(self.rtcp, self.dtmf_decoder)
@@ -837,6 +883,9 @@ class AudioMediaLeg:
             self.counters["drop_payload_size"] += 1
             self.counters["decode_error"] += 1
             return
+        if (learning is not None and learning.locked is None
+                and not learning.observe(addr, packet, fmt.rtp_clock_rate)):
+            return
         state = self.receiver.receive_state
         accepted = state.admit(packet, clock_rate=fmt.rtp_clock_rate)
         if state.last_packet_valid and self.rtcp is not None:
@@ -844,6 +893,10 @@ class AudioMediaLeg:
         if not accepted:
             self.counters["drop_sequence"] += 1
             return
+        if learning is not None and learning.locked is None:
+            learning.locked = (str(addr[0]), int(addr[1]))
+            if self.rtcp is not None:
+                self._update_rtcp()
         self.counters["rtp_rx"] += 1
         self.counters["rtp_rx_bytes"] += len(data)
         self.remote_host, self.remote_port = str(addr[0]), int(addr[1])
@@ -1035,7 +1088,7 @@ class AudioMediaLeg:
                     round(rtp.audio_payload_duration_ms(payload, fmt) * fmt.rtp_clock_rate / 1000))
 
     def _send_payload(self, payload, fmt, *, timestamp=None, sequence=None, marker=False):
-        if not self.can_send or self.stream.quiesced:
+        if not self.can_send or self.stream.quiesced or (self._learning and not self._learning.locked):
             self.counters["tx_suppressed"] += 1
             return False
         seq = self.sender.sequence if sequence is None else int(sequence)
@@ -1083,7 +1136,7 @@ class AudioMediaLeg:
         return self._dtmf_source
 
     def send_event_packet(self, packet, clock_rate):
-        if self.closed or not self.can_send:
+        if self.closed or not self.can_send or (self._learning and not self._learning.locked):
             return False
         raw = rtp.build_packet(packet)
         if not self.stream.send_rtp(raw, (self.remote_host, self.remote_port)):
@@ -1102,6 +1155,7 @@ class AudioMediaLeg:
         """Generate events on the leg sender, fenced to its accepted contract."""
         from ...core.dtmf import build_telephone_event_payload, send_rtp_dtmf_event, telephone_event_code
         if (self.closed or (connection is not None and not connection.current) or not self.can_send or self.transport is None
+                or (self._learning and not self._learning.locked)
                 or self.transport.is_closing() or telephone_event_code(digit) is None):
             return None
         selected = self.outgoing_dtmf_format()

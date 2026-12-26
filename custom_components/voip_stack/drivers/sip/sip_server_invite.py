@@ -10,7 +10,7 @@ from __future__ import annotations
 from ...core.media import negotiator as media_negotiator
 
 from ...pbx.plan.peer_media_profile import legacy_pcm_compatibility
-from .media_address import MediaAddressError, async_normalize_media_contract
+from .media_address import MediaAddressError, async_normalize_media_contract, ipv4_phone_media
 from ...core.rtp_payload_map import PayloadMap
 
 import asyncio
@@ -1196,7 +1196,7 @@ class SipIncomingInvites:
                 ),
             )
             from .audio_rtcp import remote_audio_rtcp_fields
-            return SipInvite(
+            offer = SipInvite(
                 audio_rtcp_min_interval=(current.audio_rtcp_min_interval
                     if current is not None else initial.audio_rtcp_min_interval),
                 **remote_audio_rtcp_fields(request.body),
@@ -1251,6 +1251,7 @@ class SipIncomingInvites:
                 replaces=initial.replaces,
                 **remote_video_target.as_remote_video_fields(),
             )
+            return ipv4_phone_media(offer, request)
         except Exception as err:
             _LOGGER.debug("SIP INVITE parse failed: %s", err)
             return None

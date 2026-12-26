@@ -195,7 +195,7 @@ def peer_audio_contract(peer, previous=None, *, call_id=""):
     direction = ("sendrecv" if peer.can_send and peer.can_receive else
         "recvonly" if peer.can_send else "sendonly" if peer.can_receive else "inactive")
     fields = dict(remote_rtp_host=peer.advertised_host or peer.host, remote_rtp_port=int(peer.port),
-        source_host=peer.signaling_host, recv_format=peer.inbound_rtp_format,
+        source_host=peer.signaling_host, audio_source_hint=peer.audio_source_hint, recv_format=peer.inbound_rtp_format,
         send_format=peer.outbound_rtp_format, recv_formats=peer.inbound_rtp_formats,
         send_formats=peer.outbound_rtp_formats, match_received_codec=peer.match_received_codec,
         local_audio_direction=direction, remote_audio_connection_held=peer.connection_held,
@@ -217,6 +217,7 @@ def audio_media_peer(media):
     send = direction.send if direction is not None else (sent[0] if sent else None)
     return RtpPeer(host=media.remote_host, port=media.remote_port,
         advertised_host=contract.remote_rtp_host, signaling_host=contract.source_host,
+        audio_source_hint=contract.audio_source_hint,
         payload_type=contract.recv_format.payload_type, audio_format=contract.recv_format.audio_format,
         rtp_format=contract.recv_format, inbound_rtp_formats=tuple(contract.recv_formats),
         send_payload_type=contract.send_format.payload_type, send_audio_format=contract.send_format.audio_format,

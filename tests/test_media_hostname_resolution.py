@@ -637,3 +637,107 @@ async def test_uas_cancelled_dns_after_wire_ack_terminates_the_accepted_dialog(n
         peer.close()
         assert not owner._request_tasks
         assert not owner._maintenance_tasks
+
+
+def mixed_invite(*, via="192.168.10.23", source="192.168.10.1", user="phone",
+                 trunk=False, host="2001:db8::23"):
+    owner = sip_listener.SipUdpEndpoint(local_ip="192.168.10.2", local_sip_port=5060,
+        local_rtp_port=41000, supported_formats=[audio_format.AudioFormat(8000)], on_invite=None)
+    headers = [("Via", f"SIP/2.0/TCP {via}:43718;branch=z9hG4bK-mixed;rport"),
+        ("From", "<sip:phone@example.org>;tag=caller"), ("To", "<sip:desk@example.org>"),
+        ("Call-ID", "mixed-media"), ("CSeq", "1 INVITE"),
+        ("Contact", f"<sip:phone@{source}:34473;transport=tcp>"), ("Content-Type", "application/sdp")]
+    body = offer(host, 60324)
+    if ":" in host:
+        body = body.replace(b"c=IN IP4", b"c=IN IP6")
+    request = sip.parse_message(sip.build_request("INVITE", "sip:desk@example.org", headers, body))
+    addr = source, 34473
+    initial = replace(owner._parse_initial_invite(request, addr), signaling_transport="TCP",
+                      authenticated_username=user, received_via_trunk=trunk)
+    invite = owner._parse_invite(request, addr, initial=initial)
+    assert invite.remote_sdp == body and invite.source_host == source
+    return invite
+
+
+async def test_dual_stack_phone_behind_lan_nat_learns_only_valid_audio_source():
+    from custom_components.voip_stack.drivers.sip.audio_contract import audio_contract_from_negotiated
+    invite = mixed_invite()
+    peer = bridge_contract.invite_rtp_peer(invite)
+    contract = audio_contract_from_negotiated(invite)
+    assert contract.source_host == peer.signaling_host
+    leg = make_audio_leg(peer, contract=contract)
+    try:
+        phone = ("192.168.10.23", 45696)
+        assert leg.remote_host != phone[0]
+        packet = rtp.build_packet(rtp.RtpPacket(8, 100, 16000, 0x12345678, bytes([0x55]) * 160))
+        leg.receive_rtp(packet, ("192.168.10.24", 45696))
+        leg.receive_rtp(b"bad", phone)
+        assert leg.remote_host != phone[0]
+        leg.receive_rtp(packet, phone)
+        leg.receive_rtp(packet, phone)
+        assert leg.remote_host != phone[0]
+        def frame(i):
+            return rtp.build_packet(rtp.RtpPacket(8, i, 160 * i, 0x12345678, bytes([0x55]) * 160))
+
+        other = (phone[0], phone[1] + 1)
+        leg.receive_rtp(frame(101), other)
+        leg.receive_rtp(frame(102), phone)
+        leg.receive_rtp(frame(103), phone)
+        assert leg.remote_host != phone[0]
+        assert not leg.send_payload(bytes([0x55]) * 160, contract.send_format)
+        leg.receive_rtp(frame(104), phone)
+        assert (leg.remote_host, leg.remote_port) == phone
+        assert leg.counters["rtp_rx"] == 1
+        for seq in range(105, 110):
+            leg.receive_rtp(frame(seq), other)
+        assert (leg.remote_host, leg.remote_port) == phone
+        assert leg.counters["rtp_rx"] == 1
+    finally:
+        await leg.close()
+
+
+@pytest.mark.parametrize("changes", [dict(user=""), dict(trunk=True), dict(host="192.168.10.4"),
+    dict(source="198.51.100.10"), dict(via="127.0.0.1"), dict(via="203.0.113.1"), dict(host="::")])
+def test_mixed_media_does_not_expand_other_source_policies(changes):
+    invite = mixed_invite(**changes)
+    peer = bridge_contract.invite_rtp_peer(invite)
+    assert peer.audio_source_hint != changes.get("via", "192.168.10.23")
+    assert not peer.accepts_source_host(changes.get("via", "192.168.10.23"))
+
+
+async def test_mixed_family_return_audio_uses_confirmed_udp_tuple_only():
+    loop = asyncio.get_running_loop()
+    phone, router, desk, other = udp("127.0.0.2"), udp(), udp(), udp("127.0.0.2")
+    fmt = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
+    left = sip_rtp_bridge.RtpPeer(*router.getsockname(), 8, fmt.audio_format,
+        rtp_format=fmt, send_rtp_format=fmt, signaling_host="127.0.0.1", audio_source_hint="127.0.0.2")
+    right = sip_rtp_bridge.RtpPeer(*desk.getsockname(), 8, fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt)
+    relay = sip_rtp_bridge.SipRtpRelay(left_media=make_audio_leg(left), right_media=make_audio_leg(right))
+
+    async def send(sock, port, seq):
+        wire = rtp.build_packet(rtp.RtpPacket(8, seq, seq * 160, 321, bytes([0x55]) * 160))
+        await loop.sock_sendto(sock, wire, ("127.0.0.1", port))
+
+    async def receive(sock):
+        async with asyncio.timeout(1):
+            data, _ = await loop.sock_recvfrom(sock, 4096)
+            assert rtp.parse_packet(data).payload == bytes([0x55]) * 160
+
+    try:
+        await relay.start()
+        await send(desk, relay.right_port, 1)
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(.05):
+                await loop.sock_recvfrom(router, 4096)
+        for seq in range(1, 4):
+            await send(phone, relay.left_port, seq)
+        await receive(desk)
+        for seq in range(4, 9):
+            await send(other, relay.left_port, seq)
+        await send(desk, relay.right_port, 2)
+        await receive(phone)
+        assert relay.left_media.remote_port == phone.getsockname()[1]
+    finally:
+        await close_relay(relay)
+        for sock in (phone, router, desk, other):
+            sock.close()

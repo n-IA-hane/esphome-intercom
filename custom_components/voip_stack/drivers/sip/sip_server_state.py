@@ -110,6 +110,8 @@ class SipInvite:
     outbound_trunk_id: str = ""
     identified_source_endpoint_id: str = ""
     authenticated_username: str = ""
+    audio_source_hint: str = field(default="", kw_only=True)
+    video_source_hint: str = field(default="", kw_only=True)
     max_forwards: int | None = None
     replaces: sip_transfer.SipReplaces | None = None
     codec_policy: CodecPolicy = CodecPolicy()
@@ -617,6 +619,7 @@ def _same_video_media(previous: SipInvite, updated: SipInvite) -> bool:
         and previous.local_video_format == updated.local_video_format
         and previous.video_answer_format == updated.video_answer_format
         and previous.remote_video_rtp_host == updated.remote_video_rtp_host
+        and previous.video_source_hint == updated.video_source_hint
         and previous.remote_video_rtp_port == updated.remote_video_rtp_port
         and previous.remote_video_rtcp_host == updated.remote_video_rtcp_host
         and previous.remote_video_rtcp_port == updated.remote_video_rtcp_port
@@ -631,6 +634,7 @@ def _same_audio_media(previous: SipInvite, updated: SipInvite) -> bool:
         previous.send_format.wire_token() == updated.send_format.wire_token()
         and previous.recv_format.wire_token() == updated.recv_format.wire_token()
         and previous.remote_rtp_host == updated.remote_rtp_host
+        and previous.audio_source_hint == updated.audio_source_hint
         and previous.remote_rtp_port == updated.remote_rtp_port
         and previous.remote_audio_rtcp_host == updated.remote_audio_rtcp_host
         and previous.remote_audio_rtcp_port == updated.remote_audio_rtcp_port

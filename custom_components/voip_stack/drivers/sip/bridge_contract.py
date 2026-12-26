@@ -111,7 +111,7 @@ def invite_rtp_peer(
             and not invite.remote_audio_connection_held
         ),
         connection_held=invite.remote_audio_connection_held,
-        signaling_host=invite.source_host,
+        signaling_host=invite.source_host, audio_source_hint=getattr(invite, "audio_source_hint", ""),
     )
     # The negotiation engine already applied established mappings and the
     # new receiver bounds. Reusing the preceding peer here would erase a
@@ -170,7 +170,7 @@ def invite_video_rtp_peer(invite: SipInvite) -> VideoRtpPeer:
         ),
         video_format=invite.video_format,
         local_video_format=invite.recv_video_format,
-        signaling_host=invite.source_host,
+        signaling_host=getattr(invite, "video_source_hint", "") or invite.source_host,
         connection_held=invite.remote_video_connection_held,
     )
 
