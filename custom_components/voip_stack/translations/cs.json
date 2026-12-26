@@ -530,10 +530,26 @@
               "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
               "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
               "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
-              "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
+              "voicemail_enabled": "Volající mohou zanechat zprávu, pokud pravidlo přesměruje hovor do hlasové schránky. Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
               "voicemail_email_enabled": "Nejprve uložte účet a doplňte e-mail v kontaktech.",
               "voicemail_email_sender": "Vyberte odesílatele",
               "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty."
+            }
+          },
+          "voicemail_options": {
+            "name": "Pozdrav a přístup ke schránce",
+            "data": {
+              "voicemail_greeting": "Před zazněním tónu",
+              "voicemail_greeting_text": "Text pozdravu",
+              "voicemail_greeting_media": "Zvuková nahrávka",
+              "voicemail_max_seconds": "Nejdelší doba zprávy",
+              "voicemail_pin": "PIN schránky",
+              "voicemail_remove_pin": "Odebrat PIN schránky"
+            },
+            "data_description": {
+              "voicemail_greeting_text": "Hlas schránky přečte text před zazněním tónu. Například „Po zaznění tónu zanechte zprávu.“",
+              "voicemail_max_seconds": "Počet sekund povolených po tónu nahrávání. Nové schránky používají 180 sekund. Nula nahrává až do zavěšení.",
+              "voicemail_pin": "Pro přístup z jiného účtu zadejte 4 až 10 číslic. Prázdné pole zachová stávající PIN."
             }
           }
         }
@@ -650,7 +666,11 @@
       "phone_discovery_waiting": "Home Assistant od restartu tento telefon zatím nezjistil. Počkejte na nové oznámení telefonu nebo aktualizaci DHCP a zkuste to znovu.",
       "phone_mail_address": "Doplňte e-mail v kontaktech a znovu otevřete tento účet.",
       "phone_mail_sender": "Vyberte odesílatele",
-      "phone_mail_requires_voicemail": "Před odesíláním nahrávek zapněte hlasovou schránku."
+      "phone_mail_requires_voicemail": "Před odesíláním nahrávek zapněte hlasovou schránku.",
+      "phone_mail_text": "Zadejte pozdrav o délce 1 až 500 znaků.",
+      "phone_mail_voice": "Nejprve vyberte dostupný hlas a jazyk v nabídce Překonfigurovat > Hlas schránky.",
+      "phone_mail_recording": "Vyberte zvukovou nahrávku z Home Assistant.",
+      "phone_mail_pin": "Použijte 4 až 10 číslic. Pro odebrání PIN ponechte pole prázdné a vyberte Odebrat PIN schránky."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack byl úspěšně překonfigurován.",
@@ -776,7 +796,7 @@
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
-                "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
+                "voicemail_enabled": "Volající mohou zanechat zprávu, pokud pravidlo přesměruje hovor do hlasové schránky. Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
                 "voicemail_email_enabled": "{voicemail_delivery} · [Upravit e-mail v kontaktech]({voicemail_contacts_url})",
                 "voicemail_email_sender": "Vyberte odesílatele",
                 "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty."
@@ -789,6 +809,22 @@
               },
               "data_description": {
                 "quick_order": "Přetažením změníte pořadí. Nové sdílené oblíbené se budou nadále zobrazovat."
+              }
+            },
+            "voicemail_options": {
+              "name": "Pozdrav a přístup ke schránce",
+              "data": {
+                "voicemail_greeting": "Před zazněním tónu",
+                "voicemail_greeting_text": "Text pozdravu",
+                "voicemail_greeting_media": "Zvuková nahrávka",
+                "voicemail_max_seconds": "Nejdelší doba zprávy",
+                "voicemail_pin": "PIN schránky",
+                "voicemail_remove_pin": "Odebrat PIN schránky"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "Hlas schránky přečte text před zazněním tónu. Například „Po zaznění tónu zanechte zprávu.“",
+                "voicemail_max_seconds": "Počet sekund povolených po tónu nahrávání. Nové schránky používají 180 sekund. Nula nahrává až do zavěšení.",
+                "voicemail_pin": "Pro přístup z jiného účtu zadejte 4 až 10 číslic. Prázdné pole zachová stávající PIN."
               }
             }
           }
@@ -886,10 +922,26 @@
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
-                "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
+                "voicemail_enabled": "Volající mohou zanechat zprávu, pokud pravidlo přesměruje hovor do hlasové schránky. Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
                 "voicemail_email_enabled": "Nejprve uložte účet a doplňte e-mail v kontaktech.",
                 "voicemail_email_sender": "Vyberte odesílatele",
                 "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty."
+              }
+            },
+            "voicemail_options": {
+              "name": "Pozdrav a přístup ke schránce",
+              "data": {
+                "voicemail_greeting": "Před zazněním tónu",
+                "voicemail_greeting_text": "Text pozdravu",
+                "voicemail_greeting_media": "Zvuková nahrávka",
+                "voicemail_max_seconds": "Nejdelší doba zprávy",
+                "voicemail_pin": "PIN schránky",
+                "voicemail_remove_pin": "Odebrat PIN schránky"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "Hlas schránky přečte text před zazněním tónu. Například „Po zaznění tónu zanechte zprávu.“",
+                "voicemail_max_seconds": "Počet sekund povolených po tónu nahrávání. Nové schránky používají 180 sekund. Nula nahrává až do zavěšení.",
+                "voicemail_pin": "Pro přístup z jiného účtu zadejte 4 až 10 číslic. Prázdné pole zachová stávající PIN."
               }
             }
           }
@@ -925,7 +977,11 @@
         "quick_invalid": "Vyberte číslo pro každý řádek a odstraňte duplicity.",
         "phone_mail_address": "Doplňte e-mail v kontaktech a znovu otevřete tento účet.",
         "phone_mail_sender": "Vyberte odesílatele",
-        "phone_mail_requires_voicemail": "Před odesíláním nahrávek zapněte hlasovou schránku."
+        "phone_mail_requires_voicemail": "Před odesíláním nahrávek zapněte hlasovou schránku.",
+        "phone_mail_text": "Zadejte pozdrav o délce 1 až 500 znaků.",
+        "phone_mail_voice": "Nejprve vyberte dostupný hlas a jazyk v nabídce Překonfigurovat > Hlas schránky.",
+        "phone_mail_recording": "Vyberte zvukovou nahrávku z Home Assistant.",
+        "phone_mail_pin": "Použijte 4 až 10 číslic. Pro odebrání PIN ponechte pole prázdné a vyberte Odebrat PIN schránky."
       },
       "abort": {
         "reconfigure_successful": "Telefon byl úspěšně překonfigurován.",
@@ -1627,10 +1683,26 @@
                 "dnd": "Zabránit vyzvánění tohoto účtu při příchozích hovorech.",
                 "video_enabled": "Povolit video pro tento účet. Odesílání obrazu z vlastní kamery se ovládá zvlášť.",
                 "auto_answer": "Automaticky přijímat hovory v klientech v prohlížeči. Automatické přijímání na fyzických telefonech nastavte samostatně.",
-                "voicemail_enabled": "Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
+                "voicemail_enabled": "Volající mohou zanechat zprávu, pokud pravidlo přesměruje hovor do hlasové schránky. Vypnutím trvale smažete zprávy a nastavení této hlasové schránky včetně PINu. Po opětovném zapnutí bude schránka prázdná.",
                 "voicemail_email_enabled": "Nejprve uložte účet a doplňte e-mail v kontaktech.",
                 "voicemail_email_sender": "Vyberte odesílatele",
                 "voicemail_transcription_enabled": "Použije se výchozí nastavení, pokud schránka nemá vlastní službu a jazyk. Vypnutí přepisu zachová nahrávky i texty."
+              }
+            },
+            "voicemail_options": {
+              "name": "Pozdrav a přístup ke schránce",
+              "data": {
+                "voicemail_greeting": "Před zazněním tónu",
+                "voicemail_greeting_text": "Text pozdravu",
+                "voicemail_greeting_media": "Zvuková nahrávka",
+                "voicemail_max_seconds": "Nejdelší doba zprávy",
+                "voicemail_pin": "PIN schránky",
+                "voicemail_remove_pin": "Odebrat PIN schránky"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "Hlas schránky přečte text před zazněním tónu. Například „Po zaznění tónu zanechte zprávu.“",
+                "voicemail_max_seconds": "Počet sekund povolených po tónu nahrávání. Nové schránky používají 180 sekund. Nula nahrává až do zavěšení.",
+                "voicemail_pin": "Pro přístup z jiného účtu zadejte 4 až 10 číslic. Prázdné pole zachová stávající PIN."
               }
             }
           }
@@ -1700,7 +1772,11 @@
         "phone_mail_recipient": "Zkontrolujte odesílatele SMTP v Home Assistantu.",
         "phone_mail_address": "Doplňte e-mail v kontaktech a znovu otevřete tento účet.",
         "phone_mail_sender": "Vyberte odesílatele",
-        "phone_mail_requires_voicemail": "Před odesíláním nahrávek zapněte hlasovou schránku."
+        "phone_mail_requires_voicemail": "Před odesíláním nahrávek zapněte hlasovou schránku.",
+        "phone_mail_text": "Zadejte pozdrav o délce 1 až 500 znaků.",
+        "phone_mail_voice": "Nejprve vyberte dostupný hlas a jazyk v nabídce Překonfigurovat > Hlas schránky.",
+        "phone_mail_recording": "Vyberte zvukovou nahrávku z Home Assistant.",
+        "phone_mail_pin": "Použijte 4 až 10 číslic. Pro odebrání PIN ponechte pole prázdné a vyberte Odebrat PIN schránky."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -2217,6 +2293,13 @@
         "resume": "Pokračovat v původním hovoru",
         "terminate": "Ukončit hovor",
         "busy": "Vrátit obsazeno"
+      }
+    },
+    "voicemail_greeting": {
+      "options": {
+        "tone": "Pouze tón",
+        "speech": "Přečíst můj text",
+        "recording": "Přehrát nahrávku"
       }
     }
   },
@@ -2752,6 +2835,15 @@
     },
     "routing_self_forward": {
       "message": "Telefon nemůže přesměrovat hovory sám na sebe. Pro záznam zprávy vyberte jeho hlasovou schránku."
+    },
+    "phone_mail_text": {
+      "message": "Zadejte pozdrav o délce 1 až 500 znaků."
+    },
+    "phone_mail_voice": {
+      "message": "Nejprve vyberte dostupný hlas a jazyk v nabídce Překonfigurovat > Hlas schránky."
+    },
+    "phone_mail_recording": {
+      "message": "Vyberte zvukovou nahrávku z Home Assistant."
     }
   },
   "entity": {
@@ -4995,6 +5087,10 @@
         "stt_language": {
           "name": "Jazyk přepisu",
           "description": "Kód jazyka podporovaného vybranou službou."
+        },
+        "greeting_text": {
+          "name": "Text pozdravu",
+          "description": "Hlas schránky přečte text před zazněním tónu. Například „Po zaznění tónu zanechte zprávu.“"
         }
       }
     },

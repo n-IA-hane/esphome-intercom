@@ -134,6 +134,10 @@ async def start_voicemail_application(hass, session, invite, endpoint, local_ip,
     if (registry.get_session(session.call_id, generation=generation) is not session
             or not session.live or session.control is not control or session.revision != revision):
         raise ServiceValidationError("The call changed before voicemail could take control")
+    if mode == "deposit" and not skip_greeting and settings.get("greeting_text"):
+        from ..configuration.voicemail_config import voicemail_config
+
+        voice = voicemail_config(hass)
     services = MailboxServices(hass, archive, voice, generation=generation, party=recorded_caller)
     if mode == "deposit":
         from ..runtime.entry import endpoint_directory
@@ -149,7 +153,8 @@ async def start_voicemail_application(hass, session, invite, endpoint, local_ip,
         policy_settings = DepositSettings(settings["max_seconds"],
             resolve_service_timeout(hass, "voicemail_greeting_timeout"),
             str(settings.get("greeting_media") or ""), account_name=label,
-            audio_format=str(settings.get("audio_format", "wav")))
+            audio_format=str(settings.get("audio_format", "wav")),
+            greeting_text=str(settings.get("greeting_text") or "") if voice else "")
         def factory(call):
             return VoicemailDeposit(call, services, identity, policy_settings,
                 caller_number=caller_number, caller_name=caller_name, caller_origin=session.routing_origin.ingress,

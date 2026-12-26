@@ -2164,3 +2164,102 @@ async def test_custom_keypad_codes_follow_the_live_card_and_preserve_named_route
             assert result.entry.mailbox.endpoint_id == "kitchen"
     for old in ("*97", "*98", "*600401", "*73", "sip:mailbox+0401@example.org", "voicemail+0401@example.org"):
         assert resolve_mailbox_route(hass, old, []) is None
+
+
+@pytest.mark.parametrize("mode", ["speech", "skip", "clear", "failed", "unavailable", "stalled"])
+async def test_custom_voicemail_speech_precedes_recording_and_preserves_tone_fallback(mailbox_lab, monkeypatch, mode):
+    from homeassistant.components import tts
+    from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_settings
+
+    lab = mailbox_lab
+    message = "Please leave your message after the tone."
+    settings = {"device_id": "mailbox-device", "greeting_text": message}
+    await lab.hass.services.async_call("voip_stack", "set_voicemail_settings", settings, blocking=True)
+    assert mailbox_settings(lab.hass, "kitchen")["greeting_text"] == message
+    if mode == "clear":
+        await lab.hass.services.async_call("voip_stack", "set_voicemail_settings",
+            {"device_id": "mailbox-device", "clear_greeting": True}, blocking=True)
+        assert not mailbox_settings(lab.hass, "kitchen").get("greeting_text")
+    if mode == "stalled":
+        entry = config_entry(lab.hass)
+        timeouts = {**entry.data["service_timeouts"], "voicemail_greeting_timeout": 1.5}
+        lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "service_timeouts": timeouts})
+    if mode == "unavailable":
+        entry = config_entry(lab.hass)
+        lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail": {}})
+    events = []
+    recording = asyncio.Event()
+
+    class Stream:
+        def async_set_message(self, text):
+            events.append(text)
+
+        async def async_stream_result(self):
+            if mode == "failed":
+                raise RuntimeError("The speech engine stopped")
+            if mode == "stalled":
+                await asyncio.Event().wait()
+            yield bytes(640)
+
+    def create(hass, entity_id, language, options):
+        events.append((entity_id, language))
+        return Stream()
+
+    @callback
+    def changed(event):
+        if event.data.get("event_type") == "voicemail_recording":
+            events.append("recording")
+            recording.set()
+
+    monkeypatch.setattr(tts, "async_create_stream", create)
+    unsubscribe = lab.hass.bus.async_listen(CALL_EVENT, changed)
+    actions = [*simple_sequence()[:2], {"action": "voip_stack.send_to_voicemail",
+        "data": {"mailbox": "mailbox-device", "skip_greeting": mode == "skip"}}]
+    script = Script(lab.hass, await async_validate_actions_config(lab.hass, cv.SCRIPT_SCHEMA(actions)),
+                    "Voicemail greeting", "automation")
+    try:
+        await script.async_run(context=Context())
+        await asyncio.wait_for(recording.wait(), 3)
+        assert events == ([("tts.test", "en"), message, "recording"] if mode in {"speech", "failed", "stalled"}
+                          else ["recording"])
+        assert len(lab.phones[0].invites) == 1
+        # The test speech source yields only silence. The L16 peer must
+        # receive the actual cue even when the provider fails or hangs.
+        packets = []
+        while not lab.phones[0].audio.empty():
+            raw, _ = lab.phones[0].audio.get_nowait()
+            packets.append(rtp.parse_packet(raw))
+        assert any(p.payload_type == lab.phones[0].payload_type and any(p.payload) for p in packets)
+        lab.phones[0].remote_hangup()
+        session = lab.calls.get_session(lab.phones[0].invites[0].header("Call-ID"))
+        await asyncio.wait_for(session.terminated.wait(), 3)
+    finally:
+        unsubscribe()
+
+
+@pytest.mark.parametrize("saved,ha_language,expected", [
+    ("", "it", "it-IT"), ("", "cs", "en-GB"), ("pt-BR", "it", "pt-BR"),
+])
+async def test_voicemail_voice_prefers_saved_then_ha_then_provider(
+    mailbox_lab, custom_integrations, monkeypatch, saved, ha_language, expected,
+):
+    from types import SimpleNamespace
+    from homeassistant.helpers.selector import LanguageSelector
+    from custom_components.voip_stack.ha.configuration import voicemail_config
+
+    hass = mailbox_lab.hass
+    entry = config_entry(hass)
+    hass.config.language = ha_language
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail": {"language": saved}})
+    hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(hass)
+    monkeypatch.setattr(voicemail_config, "voice_engine", lambda *_:
+        SimpleNamespace(supported_languages=["pt-BR", "en-GB", "it-IT", "cs-CZ"], default_language="en-GB"))
+    form = await hass.config_entries.flow.async_init(
+        "voip_stack", context={"source": "reconfigure", "entry_id": entry.entry_id})
+    form = await hass.config_entries.flow.async_configure(form["flow_id"], {"next_step_id": "voicemail"})
+    form = await hass.config_entries.flow.async_configure(form["flow_id"], {"tts_entity_id": "tts.test"})
+    selector = form["data_schema"].schema["language"]
+    assert isinstance(selector, LanguageSelector)
+    assert selector.config["languages"] == ["pt-BR", "en-GB", "it-IT"]
+    assert form["data_schema"]({})["language"] == expected

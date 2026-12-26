@@ -530,10 +530,26 @@
               "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
               "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
               "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
-              "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
+              "voicemail_enabled": "Anrufer können eine Nachricht hinterlassen, wenn ein Anruf an die Mailbox weitergeleitet wird. Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
               "voicemail_email_enabled": "Speichere zuerst das Konto und ergänze in Kontakte die E-Mail-Adresse.",
               "voicemail_email_sender": "Absender auswählen",
               "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten."
+            }
+          },
+          "voicemail_options": {
+            "name": "Mailboxansage und Zugriff",
+            "data": {
+              "voicemail_greeting": "Vor dem Signalton",
+              "voicemail_greeting_text": "Begrüßungstext",
+              "voicemail_greeting_media": "Audioaufnahme",
+              "voicemail_max_seconds": "Maximale Nachrichtendauer",
+              "voicemail_pin": "Mailbox-PIN",
+              "voicemail_remove_pin": "Mailbox-PIN entfernen"
+            },
+            "data_description": {
+              "voicemail_greeting_text": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel „Bitte hinterlassen Sie nach dem Signalton eine Nachricht.“",
+              "voicemail_max_seconds": "Verfügbare Aufnahmezeit in Sekunden nach dem Signalton. Für neue Mailboxen gelten 180 Sekunden. Null zeichnet bis zum Auflegen auf.",
+              "voicemail_pin": "Geben Sie 4 bis 10 Ziffern für den Zugriff von einem anderen Konto ein. Leer lassen, um die bisherige PIN zu behalten."
             }
           }
         }
@@ -650,7 +666,11 @@
       "phone_discovery_waiting": "Home Assistant hat dieses Telefon seit dem Neustart noch nicht erkannt. Warten Sie auf eine neue Meldung des Telefons oder einen DHCP-Eintrag und versuchen Sie es erneut.",
       "phone_mail_address": "Ergänze die E-Mail-Adresse in Kontakte und öffne das Konto erneut.",
       "phone_mail_sender": "Absender auswählen",
-      "phone_mail_requires_voicemail": "Aktiviere die Mailbox vor dem Versand von Aufnahmen."
+      "phone_mail_requires_voicemail": "Aktiviere die Mailbox vor dem Versand von Aufnahmen.",
+      "phone_mail_text": "Geben Sie eine Ansage mit 1 bis 500 Zeichen ein.",
+      "phone_mail_voice": "Wählen Sie unter Neu konfigurieren > Mailboxstimme eine verfügbare Stimme und Sprache.",
+      "phone_mail_recording": "Wählen Sie eine Audioaufnahme aus Home Assistant.",
+      "phone_mail_pin": "Verwenden Sie 4 bis 10 Ziffern. Zum Entfernen der PIN das Feld leer lassen und Mailbox-PIN entfernen auswählen."
     },
     "abort": {
       "reconfigure_successful": "VoIP-Stack erfolgreich neu konfiguriert.",
@@ -776,7 +796,7 @@
                 "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
                 "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
-                "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
+                "voicemail_enabled": "Anrufer können eine Nachricht hinterlassen, wenn ein Anruf an die Mailbox weitergeleitet wird. Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
                 "voicemail_email_enabled": "{voicemail_delivery} · [E-Mail in Kontakte bearbeiten]({voicemail_contacts_url})",
                 "voicemail_email_sender": "Absender auswählen",
                 "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten."
@@ -789,6 +809,22 @@
               },
               "data_description": {
                 "quick_order": "Zum Sortieren ziehen. Neue gemeinsame Favoriten erscheinen weiterhin."
+              }
+            },
+            "voicemail_options": {
+              "name": "Mailboxansage und Zugriff",
+              "data": {
+                "voicemail_greeting": "Vor dem Signalton",
+                "voicemail_greeting_text": "Begrüßungstext",
+                "voicemail_greeting_media": "Audioaufnahme",
+                "voicemail_max_seconds": "Maximale Nachrichtendauer",
+                "voicemail_pin": "Mailbox-PIN",
+                "voicemail_remove_pin": "Mailbox-PIN entfernen"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel „Bitte hinterlassen Sie nach dem Signalton eine Nachricht.“",
+                "voicemail_max_seconds": "Verfügbare Aufnahmezeit in Sekunden nach dem Signalton. Für neue Mailboxen gelten 180 Sekunden. Null zeichnet bis zum Auflegen auf.",
+                "voicemail_pin": "Geben Sie 4 bis 10 Ziffern für den Zugriff von einem anderen Konto ein. Leer lassen, um die bisherige PIN zu behalten."
               }
             }
           }
@@ -886,10 +922,26 @@
                 "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
                 "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
-                "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
+                "voicemail_enabled": "Anrufer können eine Nachricht hinterlassen, wenn ein Anruf an die Mailbox weitergeleitet wird. Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
                 "voicemail_email_enabled": "Speichere zuerst das Konto und ergänze in Kontakte die E-Mail-Adresse.",
                 "voicemail_email_sender": "Absender auswählen",
                 "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten."
+              }
+            },
+            "voicemail_options": {
+              "name": "Mailboxansage und Zugriff",
+              "data": {
+                "voicemail_greeting": "Vor dem Signalton",
+                "voicemail_greeting_text": "Begrüßungstext",
+                "voicemail_greeting_media": "Audioaufnahme",
+                "voicemail_max_seconds": "Maximale Nachrichtendauer",
+                "voicemail_pin": "Mailbox-PIN",
+                "voicemail_remove_pin": "Mailbox-PIN entfernen"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel „Bitte hinterlassen Sie nach dem Signalton eine Nachricht.“",
+                "voicemail_max_seconds": "Verfügbare Aufnahmezeit in Sekunden nach dem Signalton. Für neue Mailboxen gelten 180 Sekunden. Null zeichnet bis zum Auflegen auf.",
+                "voicemail_pin": "Geben Sie 4 bis 10 Ziffern für den Zugriff von einem anderen Konto ein. Leer lassen, um die bisherige PIN zu behalten."
               }
             }
           }
@@ -925,7 +977,11 @@
         "quick_invalid": "Für jede Zeile eine Nummer wählen und Duplikate entfernen.",
         "phone_mail_address": "Ergänze die E-Mail-Adresse in Kontakte und öffne das Konto erneut.",
         "phone_mail_sender": "Absender auswählen",
-        "phone_mail_requires_voicemail": "Aktiviere die Mailbox vor dem Versand von Aufnahmen."
+        "phone_mail_requires_voicemail": "Aktiviere die Mailbox vor dem Versand von Aufnahmen.",
+        "phone_mail_text": "Geben Sie eine Ansage mit 1 bis 500 Zeichen ein.",
+        "phone_mail_voice": "Wählen Sie unter Neu konfigurieren > Mailboxstimme eine verfügbare Stimme und Sprache.",
+        "phone_mail_recording": "Wählen Sie eine Audioaufnahme aus Home Assistant.",
+        "phone_mail_pin": "Verwenden Sie 4 bis 10 Ziffern. Zum Entfernen der PIN das Feld leer lassen und Mailbox-PIN entfernen auswählen."
       },
       "abort": {
         "reconfigure_successful": "Telefon erfolgreich neu konfiguriert.",
@@ -1627,10 +1683,26 @@
                 "dnd": "Dieses Konto bei eingehenden Anrufen nicht klingeln lassen.",
                 "video_enabled": "Video für dieses Konto erlauben. Das Senden des eigenen Kamerabilds wird separat gesteuert.",
                 "auto_answer": "Anrufe in Browser-Clients automatisch annehmen. Die automatische Rufannahme auf physischen Telefonen separat einstellen.",
-                "voicemail_enabled": "Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
+                "voicemail_enabled": "Anrufer können eine Nachricht hinterlassen, wenn ein Anruf an die Mailbox weitergeleitet wird. Beim Ausschalten werden die Nachrichten und Einstellungen dieses Anrufbeantworters samt PIN dauerhaft gelöscht. Nach dem erneuten Einschalten ist die Mailbox leer.",
                 "voicemail_email_enabled": "Speichere zuerst das Konto und ergänze in Kontakte die E-Mail-Adresse.",
                 "voicemail_email_sender": "Absender auswählen",
                 "voicemail_transcription_enabled": "Die Standardwerte gelten, sofern die Mailbox keinen eigenen Dienst und keine eigene Sprache hat. Beim Ausschalten bleiben Aufnahmen und Texte erhalten."
+              }
+            },
+            "voicemail_options": {
+              "name": "Mailboxansage und Zugriff",
+              "data": {
+                "voicemail_greeting": "Vor dem Signalton",
+                "voicemail_greeting_text": "Begrüßungstext",
+                "voicemail_greeting_media": "Audioaufnahme",
+                "voicemail_max_seconds": "Maximale Nachrichtendauer",
+                "voicemail_pin": "Mailbox-PIN",
+                "voicemail_remove_pin": "Mailbox-PIN entfernen"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel „Bitte hinterlassen Sie nach dem Signalton eine Nachricht.“",
+                "voicemail_max_seconds": "Verfügbare Aufnahmezeit in Sekunden nach dem Signalton. Für neue Mailboxen gelten 180 Sekunden. Null zeichnet bis zum Auflegen auf.",
+                "voicemail_pin": "Geben Sie 4 bis 10 Ziffern für den Zugriff von einem anderen Konto ein. Leer lassen, um die bisherige PIN zu behalten."
               }
             }
           }
@@ -1700,7 +1772,11 @@
         "phone_mail_recipient": "Prüfe den SMTP-Absender in Home Assistant.",
         "phone_mail_address": "Ergänze die E-Mail-Adresse in Kontakte und öffne das Konto erneut.",
         "phone_mail_sender": "Absender auswählen",
-        "phone_mail_requires_voicemail": "Aktiviere die Mailbox vor dem Versand von Aufnahmen."
+        "phone_mail_requires_voicemail": "Aktiviere die Mailbox vor dem Versand von Aufnahmen.",
+        "phone_mail_text": "Geben Sie eine Ansage mit 1 bis 500 Zeichen ein.",
+        "phone_mail_voice": "Wählen Sie unter Neu konfigurieren > Mailboxstimme eine verfügbare Stimme und Sprache.",
+        "phone_mail_recording": "Wählen Sie eine Audioaufnahme aus Home Assistant.",
+        "phone_mail_pin": "Verwenden Sie 4 bis 10 Ziffern. Zum Entfernen der PIN das Feld leer lassen und Mailbox-PIN entfernen auswählen."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -2217,6 +2293,13 @@
         "resume": "Ursprünglichen Anruf fortsetzen",
         "terminate": "Anruf beenden",
         "busy": "Besetzt melden"
+      }
+    },
+    "voicemail_greeting": {
+      "options": {
+        "tone": "Nur Signalton",
+        "speech": "Meinen Text vorlesen",
+        "recording": "Aufnahme abspielen"
       }
     }
   },
@@ -2752,6 +2835,15 @@
     },
     "routing_self_forward": {
       "message": "Ein Telefon kann nicht an sich selbst weiterleiten. Wähle seinen Anrufbeantworter für eine Nachricht."
+    },
+    "phone_mail_text": {
+      "message": "Geben Sie eine Ansage mit 1 bis 500 Zeichen ein."
+    },
+    "phone_mail_voice": {
+      "message": "Wählen Sie unter Neu konfigurieren > Mailboxstimme eine verfügbare Stimme und Sprache."
+    },
+    "phone_mail_recording": {
+      "message": "Wählen Sie eine Audioaufnahme aus Home Assistant."
     }
   },
   "entity": {
@@ -4995,6 +5087,10 @@
         "stt_language": {
           "name": "Sprache der Transkription",
           "description": "Vom ausgewählten Dienst unterstützter Sprachcode."
+        },
+        "greeting_text": {
+          "name": "Begrüßungstext",
+          "description": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel „Bitte hinterlassen Sie nach dem Signalton eine Nachricht.“"
         }
       }
     },

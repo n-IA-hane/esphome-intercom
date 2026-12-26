@@ -985,7 +985,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             self._account_flow._get_entry = self._get_entry
         errors = {}
         if user_input is not None:
-            data, errors = self._account_flow._normalized_common(user_input, kind=EndpointKind.SIP_ACCOUNT)
+            data, errors = await self._account_flow.async_normalized_account(user_input)
             if not errors:
                 try:
                     endpoint_from_data(self._get_entry(), data)

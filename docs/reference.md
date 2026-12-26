@@ -608,9 +608,9 @@ See [service fields](SERVICES.md#voip_stackplay_media) and the
 ### Mailbox actions
 
 - `voip_stack.set_voicemail_settings`: select a phone with `device_id`, then
-  configure `enabled`, `max_seconds`, a Media-picker `greeting_media` (or
-  `clear_greeting`), and optional `pin`. The IVR TTS entity and language are
-  required global settings in the integration's reconfiguration flow.
+  configure `enabled`, `max_seconds` and optional `pin`. Choose one of
+  `greeting_media`, `greeting_text` and `clear_greeting`. Spoken greetings and
+  menu prompts use the voicemail voice and language selected in Reconfigure.
   Omitted settings retain their existing values. Enabling a mailbox does not
   configure a forwarding rule.
 - `voip_stack.send_to_voicemail`: select the receiving phone with `mailbox` and

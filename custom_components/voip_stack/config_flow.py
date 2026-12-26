@@ -760,6 +760,9 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         }))
 
     async def async_step_voicemail_language(self, user_input=None):
+        from homeassistant.helpers.selector import LanguageSelector
+        from homeassistant.util.language import matches
+
         from .ha.configuration.voicemail_config import voice_engine, prompt_languages
 
         entity = voice_engine(self.hass, self._voicemail_tts)
@@ -768,7 +771,8 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         languages = prompt_languages(entity)
         _entry, existing = self._current_entry_data()
         previous = existing.get("voicemail", {}).get("language")
-        default = previous if previous in languages else entity.default_language
+        preferred = matches(self.hass.config.language, languages, self.hass.config.country)
+        default = previous if previous in languages else preferred[0] if preferred else entity.default_language
         if default not in languages:
             default = next(iter(languages), "")
         errors = {}
@@ -787,7 +791,7 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self._store_entry(dict(self._base_input))
         return self.async_show_form(step_id="voicemail_language", errors=errors, data_schema=vol.Schema({
             vol.Required("language", default=default or ""):
-                SelectSelector(SelectSelectorConfig(options=languages, mode="dropdown")),
+                LanguageSelector({"languages": languages}),
         }))
 
 

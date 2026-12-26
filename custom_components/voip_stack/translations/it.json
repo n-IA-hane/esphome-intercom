@@ -530,10 +530,26 @@
               "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
               "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
               "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
-              "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
+              "voicemail_enabled": "Permetti a chi chiama di lasciare un messaggio quando una regola inoltra la chiamata alla segreteria. Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
               "voicemail_email_enabled": "Prima salva l'account e aggiungi un indirizzo email in Contatti.",
               "voicemail_email_sender": "Scegli un mittente",
               "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi."
+            }
+          },
+          "voicemail_options": {
+            "name": "Saluto e accesso alla segreteria",
+            "data": {
+              "voicemail_greeting": "Prima del segnale",
+              "voicemail_greeting_text": "Testo del saluto",
+              "voicemail_greeting_media": "Registrazione audio",
+              "voicemail_max_seconds": "Durata massima del messaggio",
+              "voicemail_pin": "PIN della casella vocale",
+              "voicemail_remove_pin": "Rimuovi il PIN della segreteria"
+            },
+            "data_description": {
+              "voicemail_greeting_text": "La voce della segreteria legge il testo prima del segnale. Per esempio, «Lasci un messaggio dopo il segnale».",
+              "voicemail_max_seconds": "Secondi consentiti dopo il tono di registrazione. Le nuove caselle usano 180 secondi. Zero registra fino alla chiusura della chiamata.",
+              "voicemail_pin": "Inserisci da 4 a 10 cifre per accedere da un altro account. Lascia vuoto per mantenere il PIN attuale."
             }
           }
         }
@@ -650,7 +666,11 @@
       "phone_discovery_waiting": "Dopo il riavvio Home Assistant non ha ancora rilevato questo telefono. Attendi un nuovo annuncio del telefono o un aggiornamento DHCP e riprova.",
       "phone_mail_address": "Aggiungi un indirizzo email in Contatti e riapri questo account.",
       "phone_mail_sender": "Scegli un mittente",
-      "phone_mail_requires_voicemail": "Attiva la segreteria prima di inviare le registrazioni."
+      "phone_mail_requires_voicemail": "Attiva la segreteria prima di inviare le registrazioni.",
+      "phone_mail_text": "Inserisci un saluto da 1 a 500 caratteri.",
+      "phone_mail_voice": "Scegli prima una voce disponibile e una lingua in Riconfigura > Voce della segreteria.",
+      "phone_mail_recording": "Scegli una registrazione audio da Home Assistant.",
+      "phone_mail_pin": "Usa da 4 a 10 cifre. Per rimuovere il PIN, lascia il campo vuoto e seleziona Rimuovi il PIN della segreteria."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack riconfigurato correttamente.",
@@ -776,7 +796,7 @@
                 "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
-                "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
+                "voicemail_enabled": "Permetti a chi chiama di lasciare un messaggio quando una regola inoltra la chiamata alla segreteria. Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
                 "voicemail_email_enabled": "{voicemail_delivery} · [Modifica email in Contatti]({voicemail_contacts_url})",
                 "voicemail_email_sender": "Scegli un mittente",
                 "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi."
@@ -789,6 +809,22 @@
               },
               "data_description": {
                 "quick_order": "Trascina per riordinare. Continuerai a vedere i nuovi preferiti comuni."
+              }
+            },
+            "voicemail_options": {
+              "name": "Saluto e accesso alla segreteria",
+              "data": {
+                "voicemail_greeting": "Prima del segnale",
+                "voicemail_greeting_text": "Testo del saluto",
+                "voicemail_greeting_media": "Registrazione audio",
+                "voicemail_max_seconds": "Durata massima del messaggio",
+                "voicemail_pin": "PIN della casella vocale",
+                "voicemail_remove_pin": "Rimuovi il PIN della segreteria"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "La voce della segreteria legge il testo prima del segnale. Per esempio, «Lasci un messaggio dopo il segnale».",
+                "voicemail_max_seconds": "Secondi consentiti dopo il tono di registrazione. Le nuove caselle usano 180 secondi. Zero registra fino alla chiusura della chiamata.",
+                "voicemail_pin": "Inserisci da 4 a 10 cifre per accedere da un altro account. Lascia vuoto per mantenere il PIN attuale."
               }
             }
           }
@@ -886,10 +922,26 @@
                 "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
-                "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
+                "voicemail_enabled": "Permetti a chi chiama di lasciare un messaggio quando una regola inoltra la chiamata alla segreteria. Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
                 "voicemail_email_enabled": "Prima salva l'account e aggiungi un indirizzo email in Contatti.",
                 "voicemail_email_sender": "Scegli un mittente",
                 "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi."
+              }
+            },
+            "voicemail_options": {
+              "name": "Saluto e accesso alla segreteria",
+              "data": {
+                "voicemail_greeting": "Prima del segnale",
+                "voicemail_greeting_text": "Testo del saluto",
+                "voicemail_greeting_media": "Registrazione audio",
+                "voicemail_max_seconds": "Durata massima del messaggio",
+                "voicemail_pin": "PIN della casella vocale",
+                "voicemail_remove_pin": "Rimuovi il PIN della segreteria"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "La voce della segreteria legge il testo prima del segnale. Per esempio, «Lasci un messaggio dopo il segnale».",
+                "voicemail_max_seconds": "Secondi consentiti dopo il tono di registrazione. Le nuove caselle usano 180 secondi. Zero registra fino alla chiusura della chiamata.",
+                "voicemail_pin": "Inserisci da 4 a 10 cifre per accedere da un altro account. Lascia vuoto per mantenere il PIN attuale."
               }
             }
           }
@@ -925,7 +977,11 @@
         "quick_invalid": "Scegli un numero per ogni riga ed elimina i doppioni.",
         "phone_mail_address": "Aggiungi un indirizzo email in Contatti e riapri questo account.",
         "phone_mail_sender": "Scegli un mittente",
-        "phone_mail_requires_voicemail": "Attiva la segreteria prima di inviare le registrazioni."
+        "phone_mail_requires_voicemail": "Attiva la segreteria prima di inviare le registrazioni.",
+        "phone_mail_text": "Inserisci un saluto da 1 a 500 caratteri.",
+        "phone_mail_voice": "Scegli prima una voce disponibile e una lingua in Riconfigura > Voce della segreteria.",
+        "phone_mail_recording": "Scegli una registrazione audio da Home Assistant.",
+        "phone_mail_pin": "Usa da 4 a 10 cifre. Per rimuovere il PIN, lascia il campo vuoto e seleziona Rimuovi il PIN della segreteria."
       },
       "abort": {
         "reconfigure_successful": "Telefono riconfigurato.",
@@ -1627,10 +1683,26 @@
                 "dnd": "Impedisci all'account di squillare per le chiamate in arrivo.",
                 "video_enabled": "Consenti il video su questo account. L'invio della tua videocamera si controlla separatamente.",
                 "auto_answer": "Rispondi automaticamente nei client browser. Configura separatamente la risposta automatica sui telefoni fisici.",
-                "voicemail_enabled": "Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
+                "voicemail_enabled": "Permetti a chi chiama di lasciare un messaggio quando una regola inoltra la chiamata alla segreteria. Disattivandola elimini definitivamente i messaggi e le impostazioni della segreteria di questo account, compreso il PIN. Riattivandola, la casella sarà vuota.",
                 "voicemail_email_enabled": "Prima salva l'account e aggiungi un indirizzo email in Contatti.",
                 "voicemail_email_sender": "Scegli un mittente",
                 "voicemail_transcription_enabled": "Se la casella ha già un motore e una lingua, li mantiene. Altrimenti usa quelli scelti in Riconfigura. Disattivando la trascrizione conservi registrazioni e testi."
+              }
+            },
+            "voicemail_options": {
+              "name": "Saluto e accesso alla segreteria",
+              "data": {
+                "voicemail_greeting": "Prima del segnale",
+                "voicemail_greeting_text": "Testo del saluto",
+                "voicemail_greeting_media": "Registrazione audio",
+                "voicemail_max_seconds": "Durata massima del messaggio",
+                "voicemail_pin": "PIN della casella vocale",
+                "voicemail_remove_pin": "Rimuovi il PIN della segreteria"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "La voce della segreteria legge il testo prima del segnale. Per esempio, «Lasci un messaggio dopo il segnale».",
+                "voicemail_max_seconds": "Secondi consentiti dopo il tono di registrazione. Le nuove caselle usano 180 secondi. Zero registra fino alla chiusura della chiamata.",
+                "voicemail_pin": "Inserisci da 4 a 10 cifre per accedere da un altro account. Lascia vuoto per mantenere il PIN attuale."
               }
             }
           }
@@ -1700,7 +1772,11 @@
         "phone_mail_recipient": "Controlla il mittente SMTP in Home Assistant.",
         "phone_mail_address": "Aggiungi un indirizzo email in Contatti e riapri questo account.",
         "phone_mail_sender": "Scegli un mittente",
-        "phone_mail_requires_voicemail": "Attiva la segreteria prima di inviare le registrazioni."
+        "phone_mail_requires_voicemail": "Attiva la segreteria prima di inviare le registrazioni.",
+        "phone_mail_text": "Inserisci un saluto da 1 a 500 caratteri.",
+        "phone_mail_voice": "Scegli prima una voce disponibile e una lingua in Riconfigura > Voce della segreteria.",
+        "phone_mail_recording": "Scegli una registrazione audio da Home Assistant.",
+        "phone_mail_pin": "Usa da 4 a 10 cifre. Per rimuovere il PIN, lascia il campo vuoto e seleziona Rimuovi il PIN della segreteria."
       },
       "abort": {
         "configure_pbx_first": "Configura prima il PBX e abilita il provisioning dei telefoni fisici.",
@@ -2217,6 +2293,13 @@
         "resume": "Riprendi la chiamata originale",
         "terminate": "Termina la chiamata",
         "busy": "Rispondi con occupato"
+      }
+    },
+    "voicemail_greeting": {
+      "options": {
+        "tone": "Solo segnale",
+        "speech": "Leggi il mio testo",
+        "recording": "Riproduci una registrazione"
       }
     }
   },
@@ -2752,6 +2835,15 @@
     },
     "routing_self_forward": {
       "message": "Un telefono non può inoltrare le chiamate a sé stesso. Scegli la sua segreteria per registrare un messaggio."
+    },
+    "phone_mail_text": {
+      "message": "Inserisci un saluto da 1 a 500 caratteri."
+    },
+    "phone_mail_voice": {
+      "message": "Scegli prima una voce disponibile e una lingua in Riconfigura > Voce della segreteria."
+    },
+    "phone_mail_recording": {
+      "message": "Scegli una registrazione audio da Home Assistant."
     }
   },
   "entity": {
@@ -4995,6 +5087,10 @@
         "stt_language": {
           "name": "Lingua della trascrizione",
           "description": "Codice lingua supportato dal motore selezionato."
+        },
+        "greeting_text": {
+          "name": "Testo del saluto",
+          "description": "La voce della segreteria legge il testo prima del segnale. Per esempio, «Lasci un messaggio dopo il segnale»."
         }
       }
     },

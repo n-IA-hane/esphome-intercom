@@ -15,9 +15,9 @@ from ..configuration.account_records import phone_subentry_by_endpoint_id
 from ..configuration.const import EVENT_VOICEMAIL_CHANGED
 from ..configuration.duration_policy import resolve_service_timeout
 from ..configuration.entry import config_entry
-from ..configuration.mailbox_config import effective_transcription, initial_mailbox_settings
+from ..configuration.mailbox_config import effective_transcription, initial_mailbox_settings, set_greeting
 from ..configuration.phone_config import update_phone_subentry
-from ..media.mailbox import _pin_hash, async_remove_mailbox, get_archive, message_audio_reference, message_duration
+from ..media.mailbox import async_encode_pin, async_remove_mailbox, get_archive, message_audio_reference, message_duration
 from ..media.mailbox_actions import current_message, transcribe_message, transcription_provider
 from ..runtime.entry import require_runtime_data
 from .service_endpoints import async_require_phone_service_control
@@ -60,18 +60,21 @@ async def async_set_voicemail_settings(call: ServiceCall) -> None:
                 "Choose a provider and language in Reconfigure > Voicemail transcription or in this action"
             )
         transcription_provider(call.hass, *selection)
-    if call.data.get("clear_greeting"):
-        settings["greeting_media"] = ""
-    elif "greeting_media" in call.data:
-        settings["greeting_media"] = str(call.data["greeting_media"]["media_content_id"])
-    media = str(settings.get("greeting_media") or "")
-    if media and not media.startswith("media-source://"):
-        raise ServiceValidationError("Select a Home Assistant media source for the mailbox greeting")
+    try:
+        if call.data.get("clear_greeting"):
+            set_greeting(call.hass, settings, "tone")
+        elif "greeting_media" in call.data:
+            set_greeting(call.hass, settings, "recording", media=call.data["greeting_media"]["media_content_id"])
+        elif "greeting_text" in call.data:
+            set_greeting(call.hass, settings, "speech", text=call.data["greeting_text"])
+    except ValueError as error:
+        raise ServiceValidationError(translation_domain="voip_stack", translation_key=str(error)) from error
     if "pin" in call.data:
         pin = str(call.data["pin"])
-        if pin and (not pin.isascii() or not pin.isdigit() or not 4 <= len(pin) <= 10):
-            raise ServiceValidationError("Use a PIN of 4 to 10 digits, or leave it empty to disable other-mailbox access")
-        settings["pin_hash"] = await call.hass.async_add_executor_job(_pin_hash, pin) if pin else ""
+        try:
+            settings["pin_hash"] = await async_encode_pin(call.hass, pin) if pin else ""
+        except ValueError as error:
+            raise ServiceValidationError(str(error)) from error
     if settings.get("enabled"):
         from ...pbx.plan.mailbox_address import MailboxCodes
         from ..configuration.config_validation import mailbox_route_aliases, route_namespace_conflicts

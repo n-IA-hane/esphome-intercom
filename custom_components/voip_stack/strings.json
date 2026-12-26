@@ -530,10 +530,26 @@
               "dnd": "Prevent this account from ringing for incoming calls.",
               "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
               "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
-              "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
+              "voicemail_enabled": "Let callers leave messages when a call goes to voicemail. Forwarding rules decide when this happens. Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
               "voicemail_email_enabled": "Save the account and add an email address in Contacts first.",
               "voicemail_email_sender": "Choose a sender",
               "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts."
+            }
+          },
+          "voicemail_options": {
+            "name": "Voicemail greeting and access",
+            "data": {
+              "voicemail_greeting": "Before the recording tone",
+              "voicemail_greeting_text": "Greeting text",
+              "voicemail_greeting_media": "Audio recording",
+              "voicemail_max_seconds": "Maximum message duration",
+              "voicemail_pin": "Mailbox PIN",
+              "voicemail_remove_pin": "Remove the mailbox PIN"
+            },
+            "data_description": {
+              "voicemail_greeting_text": "The configured voicemail voice reads this text before the tone. For example, “Please leave your message after the tone.”",
+              "voicemail_max_seconds": "Seconds allowed after the recording tone. New mailboxes use 180 seconds. Zero records until hangup.",
+              "voicemail_pin": "Enter 4 to 10 digits for access from another account. Leave blank to keep your current PIN."
             }
           }
         }
@@ -650,7 +666,11 @@
       "phone_discovery_waiting": "Home Assistant has not seen this phone since restarting. Wait for a new announcement or DHCP record and try again.",
       "phone_mail_address": "Add an email address in Contacts and reopen this account.",
       "phone_mail_sender": "Choose a sender",
-      "phone_mail_requires_voicemail": "Enable voicemail before sending recordings."
+      "phone_mail_requires_voicemail": "Enable voicemail before sending recordings.",
+      "phone_mail_text": "Enter a greeting of 1 to 500 characters.",
+      "phone_mail_voice": "Choose an available voice and language in Reconfigure > Voicemail voice first.",
+      "phone_mail_recording": "Choose an audio recording from Home Assistant.",
+      "phone_mail_pin": "Use 4 to 10 digits. To remove the PIN, leave this field empty and select Remove the mailbox PIN."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack reconfigured successfully.",
@@ -776,7 +796,7 @@
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
-                "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
+                "voicemail_enabled": "Let callers leave messages when a call goes to voicemail. Forwarding rules decide when this happens. Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
                 "voicemail_email_enabled": "{voicemail_delivery} · [Edit email in Contacts]({voicemail_contacts_url})",
                 "voicemail_email_sender": "Choose a sender",
                 "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts."
@@ -789,6 +809,22 @@
               },
               "data_description": {
                 "quick_order": "Drag to reorder. New shared favorites still appear."
+              }
+            },
+            "voicemail_options": {
+              "name": "Voicemail greeting and access",
+              "data": {
+                "voicemail_greeting": "Before the recording tone",
+                "voicemail_greeting_text": "Greeting text",
+                "voicemail_greeting_media": "Audio recording",
+                "voicemail_max_seconds": "Maximum message duration",
+                "voicemail_pin": "Mailbox PIN",
+                "voicemail_remove_pin": "Remove the mailbox PIN"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "The configured voicemail voice reads this text before the tone. For example, “Please leave your message after the tone.”",
+                "voicemail_max_seconds": "Seconds allowed after the recording tone. New mailboxes use 180 seconds. Zero records until hangup.",
+                "voicemail_pin": "Enter 4 to 10 digits for access from another account. Leave blank to keep your current PIN."
               }
             }
           }
@@ -886,10 +922,26 @@
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
-                "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
+                "voicemail_enabled": "Let callers leave messages when a call goes to voicemail. Forwarding rules decide when this happens. Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
                 "voicemail_email_enabled": "Save the account and add an email address in Contacts first.",
                 "voicemail_email_sender": "Choose a sender",
                 "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts."
+              }
+            },
+            "voicemail_options": {
+              "name": "Voicemail greeting and access",
+              "data": {
+                "voicemail_greeting": "Before the recording tone",
+                "voicemail_greeting_text": "Greeting text",
+                "voicemail_greeting_media": "Audio recording",
+                "voicemail_max_seconds": "Maximum message duration",
+                "voicemail_pin": "Mailbox PIN",
+                "voicemail_remove_pin": "Remove the mailbox PIN"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "The configured voicemail voice reads this text before the tone. For example, “Please leave your message after the tone.”",
+                "voicemail_max_seconds": "Seconds allowed after the recording tone. New mailboxes use 180 seconds. Zero records until hangup.",
+                "voicemail_pin": "Enter 4 to 10 digits for access from another account. Leave blank to keep your current PIN."
               }
             }
           }
@@ -925,7 +977,11 @@
         "quick_invalid": "Choose a number for each row and remove duplicates.",
         "phone_mail_address": "Add an email address in Contacts and reopen this account.",
         "phone_mail_sender": "Choose a sender",
-        "phone_mail_requires_voicemail": "Enable voicemail before sending recordings."
+        "phone_mail_requires_voicemail": "Enable voicemail before sending recordings.",
+        "phone_mail_text": "Enter a greeting of 1 to 500 characters.",
+        "phone_mail_voice": "Choose an available voice and language in Reconfigure > Voicemail voice first.",
+        "phone_mail_recording": "Choose an audio recording from Home Assistant.",
+        "phone_mail_pin": "Use 4 to 10 digits. To remove the PIN, leave this field empty and select Remove the mailbox PIN."
       },
       "abort": {
         "reconfigure_successful": "Phone reconfigured successfully.",
@@ -1627,10 +1683,26 @@
                 "dnd": "Prevent this account from ringing for incoming calls.",
                 "video_enabled": "Allow video on this account. Sending your own camera is controlled separately.",
                 "auto_answer": "Automatically answer in browser clients. Set automatic answering on physical phones separately.",
-                "voicemail_enabled": "Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
+                "voicemail_enabled": "Let callers leave messages when a call goes to voicemail. Forwarding rules decide when this happens. Turning this off permanently deletes this account's messages and voicemail settings, including the mailbox PIN. Enabling it again starts an empty mailbox.",
                 "voicemail_email_enabled": "Save the account and add an email address in Contacts first.",
                 "voicemail_email_sender": "Choose a sender",
                 "voicemail_transcription_enabled": "Transcribe new voicemail using the defaults in Reconfigure, unless this mailbox has its own provider and language. Turning this off keeps recordings and transcripts."
+              }
+            },
+            "voicemail_options": {
+              "name": "Voicemail greeting and access",
+              "data": {
+                "voicemail_greeting": "Before the recording tone",
+                "voicemail_greeting_text": "Greeting text",
+                "voicemail_greeting_media": "Audio recording",
+                "voicemail_max_seconds": "Maximum message duration",
+                "voicemail_pin": "Mailbox PIN",
+                "voicemail_remove_pin": "Remove the mailbox PIN"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "The configured voicemail voice reads this text before the tone. For example, “Please leave your message after the tone.”",
+                "voicemail_max_seconds": "Seconds allowed after the recording tone. New mailboxes use 180 seconds. Zero records until hangup.",
+                "voicemail_pin": "Enter 4 to 10 digits for access from another account. Leave blank to keep your current PIN."
               }
             }
           }
@@ -1700,7 +1772,11 @@
         "phone_mail_recipient": "Check the SMTP sender in Home Assistant.",
         "phone_mail_address": "Add an email address in Contacts and reopen this account.",
         "phone_mail_sender": "Choose a sender",
-        "phone_mail_requires_voicemail": "Enable voicemail before sending recordings."
+        "phone_mail_requires_voicemail": "Enable voicemail before sending recordings.",
+        "phone_mail_text": "Enter a greeting of 1 to 500 characters.",
+        "phone_mail_voice": "Choose an available voice and language in Reconfigure > Voicemail voice first.",
+        "phone_mail_recording": "Choose an audio recording from Home Assistant.",
+        "phone_mail_pin": "Use 4 to 10 digits. To remove the PIN, leave this field empty and select Remove the mailbox PIN."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -2217,6 +2293,13 @@
         "resume": "Resume the original call",
         "terminate": "End the call",
         "busy": "Return busy"
+      }
+    },
+    "voicemail_greeting": {
+      "options": {
+        "tone": "Tone only",
+        "speech": "Read my text",
+        "recording": "Play a recording"
       }
     }
   },
@@ -2752,6 +2835,15 @@
     },
     "routing_self_forward": {
       "message": "A phone cannot forward to itself. Select its voicemail to take a message."
+    },
+    "phone_mail_text": {
+      "message": "Enter a greeting of 1 to 500 characters."
+    },
+    "phone_mail_voice": {
+      "message": "Choose an available voice and language in Reconfigure > Voicemail voice first."
+    },
+    "phone_mail_recording": {
+      "message": "Choose an audio recording from Home Assistant."
     }
   },
   "entity": {
@@ -4995,6 +5087,10 @@
         "stt_language": {
           "name": "Transcription language",
           "description": "Language code supported by the selected provider."
+        },
+        "greeting_text": {
+          "name": "Greeting text",
+          "description": "The configured voicemail voice reads this text before the tone. For example, “Please leave your message after the tone.”"
         }
       }
     },

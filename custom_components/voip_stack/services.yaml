@@ -2264,6 +2264,12 @@ set_voicemail_settings:
       description: Language code supported by the selected provider.
       selector:
         text: null
+    greeting_text:
+      name: Greeting text
+      description: The configured voicemail voice reads this text before the tone. For example, “Please leave your message after the tone.”
+      selector:
+        text:
+          multiline: true
     greeting_media:
       name: Mailbox greeting
       description: Optional audio from Home Assistant's media browser, played before the recording tone.

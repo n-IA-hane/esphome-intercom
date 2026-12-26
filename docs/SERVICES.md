@@ -1225,8 +1225,10 @@ The account card shows saved transcripts alongside the original audio.
 `max_seconds` limits each message, from 1 to 3600 seconds (initially 180), or
 accepts explicit `0` for no message-duration deadline. Hangup, storage quota
 and write-failure handling still apply; this does not change mailbox input waits.
-`greeting_media` uses Home Assistant's Media picker and must identify a
-`media-source://` item. `clear_greeting: true` removes that selection. A missing
+Choose one greeting option per action. `greeting_media` uses Home Assistant's
+Media picker and must identify a `media-source://` item. `greeting_text` sends
+1 to 500 characters to the configured voicemail speech provider. Either option
+replaces the previous greeting. `clear_greeting: true` restores the tone alone. A missing
 or unavailable greeting falls back to the recording tone. Messages are stored
 in HA's media directory, with a combined archive quota of 1 GiB and no automatic
 deletion. An empty recording creates no message.

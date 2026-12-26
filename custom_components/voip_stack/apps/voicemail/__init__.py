@@ -55,6 +55,7 @@ class DepositSettings:
     greeting_media: str = ""
     account_name: str = ""
     audio_format: str = "wav"
+    greeting_text: str = ""
 
 
 async def recording_tone() -> AsyncGenerator[bytes, None]:
@@ -89,6 +90,12 @@ class VoicemailDeposit:
                 account_name=self.settings.account_name, audio_format=self.settings.audio_format)
             self.writer = writer
             self.call.require_current()
+            deadline = self.call.time() + self.settings.greeting_timeout
+
+            async def spoken_greeting() -> None:
+                async with aclosing(self.services.speech(self.settings.greeting_text)) as chunks:
+                    await self.call.play(chunks)
+
             async def greet() -> None:
                 await self.call.answer()
                 if not self.call.can_receive:
@@ -97,13 +104,22 @@ class VoicemailDeposit:
                 if not self.call.can_send:
                     # A sendonly caller can leave a message without hearing the cue.
                     return
-                if self.settings.greeting_media and not self.skip_greeting:
+                if not self.skip_greeting and (self.settings.greeting_media or self.settings.greeting_text):
                     try:
-                        async with aclosing(self.services.audio(self.settings.greeting_media)) as chunks:
-                            await self.call.play(chunks)
+                        if self.settings.greeting_media:
+                            async with aclosing(self.services.audio(self.settings.greeting_media)) as chunks:
+                                await self.call.play(chunks)
+                        else:
+                            # Keep 200 ms each for the cue, its playout tail
+                            # and cancellation of a stalled speech producer.
+                            remaining = deadline - self.call.time() - 0.6
+                            if remaining > 0:
+                                speech = self.call.spawn(spoken_greeting(), name="voicemail-speech")
+                                await self.call.wait_operation(speech, timeout=remaining)
                     except OperationRevoked:
                         raise
                     except Exception:
+                        self.call.discard_output()
                         _LOGGER.warning("Mailbox greeting unavailable; using recording tone mailbox=%s", self.mailbox_id)
                 await self.call.play(recording_tone())
             greeting = self.call.spawn(greet(), name="voicemail-greeting")

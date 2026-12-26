@@ -15,7 +15,7 @@ stop playback. Dial the own-mailbox code alone to start with the latest message.
 The front desk can send callers to Sales without ringing a phone. Create a
 dedicated **SIP account** named `SalesMail` with extension `3000`. Keep the
 account enabled and leave its phones unassigned. Under **Account options**,
-enable **Voicemail**. Use **Configure voicemail** to select a recorded greeting
+enable **Voicemail**. Open **Voicemail greeting and access** to choose a greeting
 and optionally set a PIN. Repeat for `OfficeMail` on `3001`. Each has its own
 messages, greeting, unread count and delivery settings.
 
@@ -101,9 +101,8 @@ mailed when you enable delivery.
 ## Configure the mailbox and menu voice
 
 Voicemail is available without a global enable switch. Create only the phone
-mailboxes you need. Depositing a message uses the optional recorded greeting
-and recording tone. A microphone-only caller can start recording directly.
-No speech provider is needed for either path.
+mailboxes you need. The recording tone and a prerecorded greeting work without
+a speech provider. A microphone-only caller can start recording directly.
 
 Play on a specific message in your own browser mailbox works even if the
 speech provider is unavailable. The card still calls your mailbox and
@@ -127,11 +126,19 @@ mirror card or the native mailbox action; messages stay on HA. Calls must pass
 through HA for its no-answer rules to apply.
 
 Enable the phone's mailbox in its VoIP Stack phone configuration, or with
-**Enable this phone's mailbox** in the card's Options. The native
-**VoIP Stack: Configure voicemail** action provides the same control and the
-advanced options, including PIN, greeting and recording limit. Select its phone
-with the device picker. The recording limit defaults to 180 seconds. A greeting
-uses HA's media picker; without one, the caller hears a recording tone.
+**Enable this phone's mailbox** in the card's Options. Open **Voicemail greeting
+and access** on the SIP account and choose what callers hear.
+
+- **Tone only** is the default.
+- **Play a recording** uses the audio you select in Home Assistant.
+- **Read my text** sends up to 500 characters to the configured voicemail
+  speech provider. For example, “Please leave a message after the tone.”
+  Choose a voicemail voice first. If speech fails, callers still hear the tone.
+
+The recording limit defaults to 180 seconds. In the account editor, leave the
+PIN blank to keep it. Select **Remove the mailbox PIN** to disable access
+from another phone. Automations can use **VoIP Stack: Configure voicemail**
+to change the same settings.
 
 Set the message duration to `0` for no duration deadline. The caller's hangup
 still finishes the message; storage quota, write failures and explicit call

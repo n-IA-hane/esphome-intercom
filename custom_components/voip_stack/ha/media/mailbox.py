@@ -44,6 +44,13 @@ def _pin_hash(pin: str) -> str:
     return f"scrypt-v1:{salt.hex()}:{digest.hex()}"
 
 
+async def async_encode_pin(hass, pin: str) -> str:
+    """Validate a new PIN and keep its expensive hash off the HA event loop."""
+    if not (pin.isascii() and pin.isdigit() and 4 <= len(pin) <= 10):
+        raise ValueError("Use a PIN of 4 to 10 digits")
+    return await hass.async_add_executor_job(_pin_hash, pin)
+
+
 def verify_pin(pin: str, encoded: str) -> bool:
     try:
         version, salt, expected = encoded.split(":")

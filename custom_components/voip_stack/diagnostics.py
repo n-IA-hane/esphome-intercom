@@ -81,6 +81,8 @@ TO_REDACT = {
     "provisioning_token",
     "pin",
     "pin_hash",
+    "greeting_text",
+    "greeting_media",
     "peer",
     "peer_name",
     "phonebook_contacts",

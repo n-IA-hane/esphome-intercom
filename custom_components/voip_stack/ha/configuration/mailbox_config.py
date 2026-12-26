@@ -176,3 +176,30 @@ def account_mailbox_settings(
             else:
                 mailbox["email_recipient"] = recipient
     return initial_mailbox_settings(mailbox) if mailbox else {}
+
+
+def set_greeting(hass, mailbox, mode, *, text="", media=""):
+    """Keep one greeting source. Only explicit text selection may use a speech provider."""
+    from .voicemail_config import voicemail_config, voice_engine
+
+    if mode == "speech":
+        text = text.strip()
+        if not text or len(text) > 500:
+            raise ValueError("phone_mail_text")
+        if text != mailbox.get("greeting_text"):
+            voice = voicemail_config(hass)
+            if (not voice.get("tts_entity_id") or not voice.get("language")
+                    or voice_engine(hass, voice["tts_entity_id"]) is None):
+                raise ValueError("phone_mail_voice")
+        mailbox["greeting_text"] = text
+        mailbox.pop("greeting_media", None)
+    elif mode == "recording":
+        if not media.startswith("media-source://"):
+            raise ValueError("phone_mail_recording")
+        mailbox["greeting_media"] = media
+        mailbox.pop("greeting_text", None)
+    elif mode == "tone":
+        mailbox.pop("greeting_text", None)
+        mailbox.pop("greeting_media", None)
+    else:
+        raise ValueError("phone_mail_recording")

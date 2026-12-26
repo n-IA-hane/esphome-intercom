@@ -25,6 +25,7 @@ from homeassistant.helpers.selector import (
 from .config_validation import entry_route_mappings as _entry_route_mappings
 from .account_records import account_identity, linked_contact, route_account_identity, validate_account_person
 from .mailbox_config import CONF_VOICEMAIL_TRANSCRIPTION_ENABLED, INITIAL_MAILBOX_MAX_SECONDS, account_mailbox_settings
+from .mailbox_form import MAILBOX_FIELDS, add_mailbox_fields, async_apply_mailbox_fields
 from .codec_settings import without_codec_preferences
 from .managed_phones import CONF_ESPHOME_ENROLLMENTS, EXTRA_LINE, MANAGED_ACCOUNT_ID, bound_handset
 from homeassistant.data_entry_flow import Required as visible_required
@@ -71,6 +72,7 @@ ACCOUNT_FORM_SECTIONS = {
     "settings": {CONF_PHONE_ENABLED, "follow_presence", CONF_PHONE_DND, CONF_PHONE_VIDEO_ENABLED,
                  CONF_PHONE_AUTO_ANSWER, "voicemail_enabled", CONF_VOICEMAIL_TRANSCRIPTION_ENABLED,
                  "voicemail_email_enabled", "voicemail_email_sender"},
+    "voicemail_options": MAILBOX_FIELDS,
 }
 
 
@@ -421,6 +423,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         fields[vol.Optional(CONF_VOICEMAIL_TRANSCRIPTION_ENABLED, default=bool(
             voicemail.get("transcription_enabled")
         ))] = BooleanSelector()
+        add_mailbox_fields(fields, voicemail)
         self._initial_quick = None
         if (self._reconfigure and current.get("enabled", True)
                 and getattr(getattr(runtime, "contacts", None), "quick", None) is not None
@@ -492,6 +495,17 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             self._conflicting_owner = occupied.route_conflict(conflict) or ""
             self._conflicting_field = CONF_PHONE_USERNAME if conflict == username else CONF_PHONE_EXTENSION
         return False
+
+    async def async_normalized_account(self, user_input):
+        """Apply private mailbox edits to the same draft used by both account editors."""
+        data, errors = self._normalized_common(user_input, kind=EndpointKind.SIP_ACCOUNT)
+        if not errors:
+            values = flatten_form_sections(user_input, _ACCOUNT_WITH_QUICK_CONTACTS)
+            await async_apply_mailbox_fields(self.hass, values, data.get("voicemail", {}), errors)
+            if self._reconfigure and (self._account_credentials_changed() or
+                    self._initial_mailbox != _mailbox_snapshot(self._current_data())):
+                return data, {"base": "account_changed"}
+        return data, errors
 
     def _normalized_common(
         self,
@@ -1128,13 +1142,15 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                     and self._initial_mailbox != _mailbox_snapshot(self._current_data())):
                 return self.async_abort(reason="account_changed")
             try:
-                self._submitted = flatten_form_sections(user_input, _ACCOUNT_WITH_QUICK_CONTACTS)
+                submitted = flatten_form_sections(user_input, _ACCOUNT_WITH_QUICK_CONTACTS)
+                submitted.pop("voicemail_pin", None)
+                self._submitted = submitted
             except ValueError:
                 # The normalizer reports malformed sections below.
                 pass
-            data, errors = self._normalized_common(
-                user_input, kind=EndpointKind.SIP_ACCOUNT
-            )
+            data, errors = await self.async_normalized_account(user_input)
+            if errors.get("base") == "account_changed":
+                return self.async_abort(reason="account_changed")
             quick = None
             if self._initial_quick and not errors:
                 revision, original, by_label = self._initial_quick

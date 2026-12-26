@@ -167,3 +167,58 @@ async def test_account_rejects_partial_action_override_without_mixing_defaults(
     result = await submit(hass, form, settings={TRANSCRIBE: True})
     assert result["errors"][TRANSCRIBE] == "phone_transcription_unavailable"
     assert mailbox_settings(hass, "kitchen") == before
+
+
+async def test_account_greeting_duration_and_private_pin(mailbox_lab, custom_integrations):
+    from custom_components.voip_stack.ha.media.mailbox import verify_pin
+
+    hass = mailbox_lab.hass
+    form = await account_form(hass)
+    message = "Please leave a message after the tone."
+    pin = "047381"
+    options = {"voicemail_greeting": "speech", "voicemail_greeting_text": message,
+               "voicemail_max_seconds": 42, "voicemail_pin": pin}
+    result = await submit(hass, form, voicemail_options=options)
+    assert result["type"] == "abort"
+    saved = mailbox_settings(hass, "kitchen")
+    assert saved["greeting_text"] == message and saved["max_seconds"] == 42
+    assert verify_pin(pin, saved["pin_hash"])
+    form = await account_form(hass)
+    defaults = form["data_schema"]({})
+    assert "voicemail_pin" not in defaults and "pin_hash" not in defaults
+    assert defaults["voicemail_greeting"] == "speech"
+    assert defaults["voicemail_greeting_text"] == message
+    assert defaults["voicemail_max_seconds"] == 42
+    media = {"media_content_id": "media-source://media_source/local/hello.wav", "media_content_type": "audio/wav"}
+    result = await submit(hass, form, voicemail_options={"voicemail_greeting": "recording",
+        "voicemail_greeting_media": media})
+    assert result["type"] == "abort"
+    saved = mailbox_settings(hass, "kitchen")
+    assert saved["greeting_media"] == media["media_content_id"] and "greeting_text" not in saved
+    assert verify_pin(pin, saved["pin_hash"])
+    form = await account_form(hass)
+    assert form["data_schema"]({})["voicemail_greeting_media"]["media_content_id"] == media["media_content_id"]
+    result = await submit(hass, form, voicemail_options={"voicemail_greeting": "tone", "voicemail_remove_pin": True})
+    assert result["type"] == "abort"
+    assert mailbox_settings(hass, "kitchen") == {"enabled": True, "max_seconds": 42}
+
+
+@pytest.mark.parametrize("changes,field,error", [
+    ({"voicemail_pin": "1"}, "voicemail_pin", "phone_mail_pin"),
+    ({"voicemail_greeting": "speech"}, "voicemail_greeting_text", "phone_mail_text"),
+    ({"voicemail_greeting": "speech", "voicemail_greeting_text": "Hello"}, "voicemail_greeting_text", "phone_mail_voice"),
+    ({"voicemail_greeting": "recording"}, "voicemail_greeting_media", "phone_mail_recording"),
+])
+async def test_rejected_greeting_never_returns_or_saves_pin(mailbox_lab, custom_integrations, changes, field, error):
+    hass = mailbox_lab.hass
+    entry = config_entry(hass)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail": {}})
+    form = await account_form(hass)
+    result = await submit(hass, form, voicemail_options={"voicemail_pin": "523641", **changes})
+    assert result["errors"][field] == error
+    assert result["errors"]["voicemail_options"] == error
+    assert "voicemail_pin" not in result["data_schema"]({})
+    section = next(value for key, value in result["data_schema"].schema.items() if key.schema == "voicemail_options")
+    pin = next(key for key in section.schema.schema if key.schema == "voicemail_pin")
+    assert not (pin.description or {}).get("suggested_value")
+    assert mailbox_settings(hass, "kitchen") == {"enabled": True, "max_seconds": 2}

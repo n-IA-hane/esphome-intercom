@@ -955,10 +955,12 @@ the phone ring indefinitely, so a timeout rule will never run. Check
    Creating the mailbox alone leaves the ringing behavior unchanged.
 3. From Office, call 101 and let it ring. Leave a message after the tone.
 
-To change the greeting, PIN or recording limit, open **Developer tools >
-Actions > VoIP Stack: Configure voicemail**. Choose Kitchen under **Phone
-mailbox**. Tick only the fields you want to change, set their values and run
-the action.
+Open Kitchen’s SIP account and expand **Voicemail greeting and access**.
+Choose **Tone only**, **Play a recording** or **Read my text**. For a spoken
+greeting, choose a [voicemail voice](VOICEMAIL.md#configure-the-mailbox-and-menu-voice)
+first, then enter a short message such as “Please leave your name and number
+after the tone.” Set the recording limit and optional mailbox PIN here too.
+The **Configure voicemail** action remains available for automations.
 
 **Turning off Enable mailbox permanently deletes the messages, files, PIN
 and mailbox settings.** To stop accepting messages and keep old ones,

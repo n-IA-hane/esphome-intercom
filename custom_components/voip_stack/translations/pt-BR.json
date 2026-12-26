@@ -530,10 +530,26 @@
               "dnd": "Impedir que esta conta toque ao receber chamadas.",
               "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
               "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
-              "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
+              "voicemail_enabled": "Permite deixar uma mensagem quando uma regra encaminha a chamada para a caixa postal. Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
               "voicemail_email_enabled": "Primeiro salve a conta e adicione um e-mail em Contatos.",
               "voicemail_email_sender": "Escolha um remetente",
               "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
+            }
+          },
+          "voicemail_options": {
+            "name": "Saudação e acesso à caixa postal",
+            "data": {
+              "voicemail_greeting": "Antes do sinal",
+              "voicemail_greeting_text": "Texto da saudação",
+              "voicemail_greeting_media": "Gravação de áudio",
+              "voicemail_max_seconds": "Duração máxima da mensagem",
+              "voicemail_pin": "PIN da caixa postal",
+              "voicemail_remove_pin": "Remover o PIN da caixa postal"
+            },
+            "data_description": {
+              "voicemail_greeting_text": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, “Deixe sua mensagem após o sinal.”",
+              "voicemail_max_seconds": "Segundos permitidos após o tom de gravação. Novas caixas usam 180 segundos. Zero grava até desligar a chamada.",
+              "voicemail_pin": "Digite de 4 a 10 dígitos para acessar de outra conta. Deixe em branco para manter o PIN atual."
             }
           }
         }
@@ -650,7 +666,11 @@
       "phone_discovery_waiting": "O Home Assistant ainda não detectou este telefone após reiniciar. Aguarde um novo anúncio do telefone ou uma atualização do DHCP e tente novamente.",
       "phone_mail_address": "Adicione um e-mail em Contatos e reabra esta conta.",
       "phone_mail_sender": "Escolha um remetente",
-      "phone_mail_requires_voicemail": "Ative o correio de voz antes de enviar gravações."
+      "phone_mail_requires_voicemail": "Ative o correio de voz antes de enviar gravações.",
+      "phone_mail_text": "Insira uma saudação de 1 a 500 caracteres.",
+      "phone_mail_voice": "Escolha primeiro uma voz disponível e um idioma em Reconfigurar > Voz da caixa postal.",
+      "phone_mail_recording": "Escolha uma gravação de áudio do Home Assistant.",
+      "phone_mail_pin": "Use de 4 a 10 dígitos. Para remover o PIN, deixe o campo em branco e selecione Remover o PIN da caixa postal."
     },
     "abort": {
       "reconfigure_successful": "VoIP Stack reconfigurado com sucesso.",
@@ -776,7 +796,7 @@
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
-                "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
+                "voicemail_enabled": "Permite deixar uma mensagem quando uma regra encaminha a chamada para a caixa postal. Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
                 "voicemail_email_enabled": "{voicemail_delivery} · [Editar e-mail em Contatos]({voicemail_contacts_url})",
                 "voicemail_email_sender": "Escolha um remetente",
                 "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
@@ -789,6 +809,22 @@
               },
               "data_description": {
                 "quick_order": "Arraste para reordenar. Novos favoritos compartilhados continuarão aparecendo."
+              }
+            },
+            "voicemail_options": {
+              "name": "Saudação e acesso à caixa postal",
+              "data": {
+                "voicemail_greeting": "Antes do sinal",
+                "voicemail_greeting_text": "Texto da saudação",
+                "voicemail_greeting_media": "Gravação de áudio",
+                "voicemail_max_seconds": "Duração máxima da mensagem",
+                "voicemail_pin": "PIN da caixa postal",
+                "voicemail_remove_pin": "Remover o PIN da caixa postal"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, “Deixe sua mensagem após o sinal.”",
+                "voicemail_max_seconds": "Segundos permitidos após o tom de gravação. Novas caixas usam 180 segundos. Zero grava até desligar a chamada.",
+                "voicemail_pin": "Digite de 4 a 10 dígitos para acessar de outra conta. Deixe em branco para manter o PIN atual."
               }
             }
           }
@@ -886,10 +922,26 @@
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
-                "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
+                "voicemail_enabled": "Permite deixar uma mensagem quando uma regra encaminha a chamada para a caixa postal. Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
                 "voicemail_email_enabled": "Primeiro salve a conta e adicione um e-mail em Contatos.",
                 "voicemail_email_sender": "Escolha um remetente",
                 "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
+              }
+            },
+            "voicemail_options": {
+              "name": "Saudação e acesso à caixa postal",
+              "data": {
+                "voicemail_greeting": "Antes do sinal",
+                "voicemail_greeting_text": "Texto da saudação",
+                "voicemail_greeting_media": "Gravação de áudio",
+                "voicemail_max_seconds": "Duração máxima da mensagem",
+                "voicemail_pin": "PIN da caixa postal",
+                "voicemail_remove_pin": "Remover o PIN da caixa postal"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, “Deixe sua mensagem após o sinal.”",
+                "voicemail_max_seconds": "Segundos permitidos após o tom de gravação. Novas caixas usam 180 segundos. Zero grava até desligar a chamada.",
+                "voicemail_pin": "Digite de 4 a 10 dígitos para acessar de outra conta. Deixe em branco para manter o PIN atual."
               }
             }
           }
@@ -925,7 +977,11 @@
         "quick_invalid": "Escolha um número para cada linha e remova duplicatas.",
         "phone_mail_address": "Adicione um e-mail em Contatos e reabra esta conta.",
         "phone_mail_sender": "Escolha um remetente",
-        "phone_mail_requires_voicemail": "Ative o correio de voz antes de enviar gravações."
+        "phone_mail_requires_voicemail": "Ative o correio de voz antes de enviar gravações.",
+        "phone_mail_text": "Insira uma saudação de 1 a 500 caracteres.",
+        "phone_mail_voice": "Escolha primeiro uma voz disponível e um idioma em Reconfigurar > Voz da caixa postal.",
+        "phone_mail_recording": "Escolha uma gravação de áudio do Home Assistant.",
+        "phone_mail_pin": "Use de 4 a 10 dígitos. Para remover o PIN, deixe o campo em branco e selecione Remover o PIN da caixa postal."
       },
       "abort": {
         "reconfigure_successful": "Telefone reconfigurado com sucesso.",
@@ -1627,10 +1683,26 @@
                 "dnd": "Impedir que esta conta toque ao receber chamadas.",
                 "video_enabled": "Permitir vídeo nesta conta. O envio da sua câmera é controlado separadamente.",
                 "auto_answer": "Atenda chamadas automaticamente nos clientes no navegador. Configure o atendimento automático dos telefones físicos separadamente.",
-                "voicemail_enabled": "Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
+                "voicemail_enabled": "Permite deixar uma mensagem quando uma regra encaminha a chamada para a caixa postal. Ao desativar, as mensagens e configurações do correio de voz desta conta, incluindo o PIN, são excluídas permanentemente. Ao reativar, a caixa estará vazia.",
                 "voicemail_email_enabled": "Primeiro salve a conta e adicione um e-mail em Contatos.",
                 "voicemail_email_sender": "Escolha um remetente",
                 "voicemail_transcription_enabled": "Usa as opções padrão, a menos que a caixa já tenha serviço e idioma próprios. Desativar a transcrição mantém as gravações e os textos."
+              }
+            },
+            "voicemail_options": {
+              "name": "Saudação e acesso à caixa postal",
+              "data": {
+                "voicemail_greeting": "Antes do sinal",
+                "voicemail_greeting_text": "Texto da saudação",
+                "voicemail_greeting_media": "Gravação de áudio",
+                "voicemail_max_seconds": "Duração máxima da mensagem",
+                "voicemail_pin": "PIN da caixa postal",
+                "voicemail_remove_pin": "Remover o PIN da caixa postal"
+              },
+              "data_description": {
+                "voicemail_greeting_text": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, “Deixe sua mensagem após o sinal.”",
+                "voicemail_max_seconds": "Segundos permitidos após o tom de gravação. Novas caixas usam 180 segundos. Zero grava até desligar a chamada.",
+                "voicemail_pin": "Digite de 4 a 10 dígitos para acessar de outra conta. Deixe em branco para manter o PIN atual."
               }
             }
           }
@@ -1700,7 +1772,11 @@
         "phone_mail_recipient": "Verifique o remetente SMTP no Home Assistant.",
         "phone_mail_address": "Adicione um e-mail em Contatos e reabra esta conta.",
         "phone_mail_sender": "Escolha um remetente",
-        "phone_mail_requires_voicemail": "Ative o correio de voz antes de enviar gravações."
+        "phone_mail_requires_voicemail": "Ative o correio de voz antes de enviar gravações.",
+        "phone_mail_text": "Insira uma saudação de 1 a 500 caracteres.",
+        "phone_mail_voice": "Escolha primeiro uma voz disponível e um idioma em Reconfigurar > Voz da caixa postal.",
+        "phone_mail_recording": "Escolha uma gravação de áudio do Home Assistant.",
+        "phone_mail_pin": "Use de 4 a 10 dígitos. Para remover o PIN, deixe o campo em branco e selecione Remover o PIN da caixa postal."
       },
       "abort": {
         "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",
@@ -2217,6 +2293,13 @@
         "resume": "Retomar a chamada original",
         "terminate": "Encerrar a chamada",
         "busy": "Retornar ocupado"
+      }
+    },
+    "voicemail_greeting": {
+      "options": {
+        "tone": "Somente o sinal",
+        "speech": "Ler meu texto",
+        "recording": "Reproduzir uma gravação"
       }
     }
   },
@@ -2752,6 +2835,15 @@
     },
     "routing_self_forward": {
       "message": "Um telefone não pode encaminhar chamadas para si mesmo. Selecione o correio de voz para gravar uma mensagem."
+    },
+    "phone_mail_text": {
+      "message": "Insira uma saudação de 1 a 500 caracteres."
+    },
+    "phone_mail_voice": {
+      "message": "Escolha primeiro uma voz disponível e um idioma em Reconfigurar > Voz da caixa postal."
+    },
+    "phone_mail_recording": {
+      "message": "Escolha uma gravação de áudio do Home Assistant."
     }
   },
   "entity": {
@@ -4995,6 +5087,10 @@
         "stt_language": {
           "name": "Idioma da transcrição",
           "description": "Código de idioma aceito pelo serviço selecionado."
+        },
+        "greeting_text": {
+          "name": "Texto da saudação",
+          "description": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, “Deixe sua mensagem após o sinal.”"
         }
       }
     },
