@@ -126,6 +126,23 @@ class FrameAudioWebSocketTest(unittest.IsolatedAsyncioTestCase):
         await self.registry.shutdown()
         self.assertEqual(self.hass.bus.listeners, [])
 
+    async def test_exact_document_guard_uses_the_leg_index_and_rechecks_ownership(self):
+        class IndexedLegs(dict):
+            def values(self):
+                raise AssertionError("A known participation must not scan unrelated legs")
+
+        indexed = types.SimpleNamespace(legs=IndexedLegs(self.call.legs))
+        def resolve():
+            return find_document_participant(indexed, "phone", leg_id=self.session.participant_id,
+                                             media_client_id=self.session.document_id)
+
+        self.assertIs(resolve(), self.participant)
+        self.participant.media_client_id = "other"
+        self.assertIsNone(resolve())
+        self.participant.media_client_id = self.session.document_id
+        indexed.legs.clear()
+        self.assertIsNone(resolve())
+
     async def test_real_worker_moves_both_pcm_directions_then_disconnect_preserves_call(self):
         self.hass.store["last_sip_event"] = "ACK"
         publications = []

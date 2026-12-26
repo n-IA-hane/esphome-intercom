@@ -214,3 +214,40 @@ async def test_dnd_fanout_builds_one_roster_and_one_selected_phone_per_client(ha
             for remove in tuple(connection.subscriptions.values()):
                 remove()
         await owner.shutdown()
+
+
+async def test_call_commit_only_projects_affected_phones_and_clears_departed_dialogs(hass, monkeypatch):
+    from custom_components.voip_stack.ha.presentation import phone_state
+
+    _entry, _runtime, _registry, owner = prepare(hass, 100)
+    observer = phone_state.phone_state_observer(hass)
+    detach = observer.subscribe(lambda *_: None)
+    try:
+        session = owner.upsert("bounded", owner="router", state="ringing",
+            caller="Phone 1", callee="Phone 0", source_endpoint_id="p001", dest_endpoint_id="p000")
+        for identity, role in (("p000", "callee"), ("p001", "caller")):
+            owner.observe_leg(session.call_id, identity, kind=LegKind.SIP,
+                              role=role, endpoint_id=identity, state="ringing")
+        original = phone_state._phone_projection
+        visits = []
+
+        def counted(hass, runtime, endpoint, dialogs, paging):
+            visits.append(endpoint.endpoint_id)
+            return original(hass, runtime, endpoint, dialogs, paging)
+
+        with monkeypatch.context() as ctx:
+            ctx.setattr(phone_state, "_phone_projection", counted)
+            with owner.state_operation():
+                owner.transition(session.call_id, state="in_call")
+                for identity, role in (("p000", "callee"), ("p001", "caller")):
+                    owner.observe_leg(session.call_id, identity, kind=LegKind.SIP,
+                                      role=role, endpoint_id=identity, state="in_call")
+        assert observer.previous == phone_state.phone_states(hass)
+        assert sorted(visits) == ["p000", "p001"]
+        await owner.shutdown()
+        assert observer.previous == phone_state.phone_states(hass)
+        assert not observer.previous["p000"]["calls"]
+        assert not observer.previous["p001"]["calls"]
+    finally:
+        detach()
+        await owner.shutdown()

@@ -41,17 +41,26 @@ def find_document_participant(
     session: CallSession, endpoint_id: str, *, media_client_id: str = "", leg_id: str = "",
 ) -> CallLeg | None:
     """Return one live document, rejecting an ambiguous account with multiple outputs."""
-    candidates = [
-        leg for leg in session.legs.values()
-        if leg.endpoint_id == endpoint_id
-        and (not media_client_id or leg.media_client_id == media_client_id)
-        and (not leg_id or leg.leg_id == leg_id)
-        and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}
-        and owns_document(leg)
-    ]
-    if len(candidates) > 1:
-        raise RuntimeError("The account has multiple active browser participants")
-    return candidates[0] if candidates else None
+    # A running media lease already knows its permanent leg. Resolve that
+    # identity directly and still recheck ownership and revocation each time.
+    if leg_id:
+        leg = session.legs.get(leg_id)
+        return (leg if leg is not None and leg.leg_id == leg_id
+                and _matches_document(leg, endpoint_id, media_client_id) else None)
+    selected = None
+    for leg in session.legs.values():
+        if _matches_document(leg, endpoint_id, media_client_id):
+            if selected is not None:
+                raise RuntimeError("The account has multiple active browser participants")
+            selected = leg
+    return selected
+
+
+def _matches_document(leg: CallLeg, endpoint_id: str, media_client_id: str) -> bool:
+    return (leg.endpoint_id == endpoint_id
+            and (not media_client_id or leg.media_client_id == media_client_id)
+            and leg.phase not in (LegPhase.CLOSING, LegPhase.CLOSED)
+            and owns_document(leg))
 
 
 def bind_document_controller(

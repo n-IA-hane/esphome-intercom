@@ -211,3 +211,36 @@ async def test_admitted_variable_rtp_packet_keeps_all_complete_document_frames(p
         assert source.closed and target.closed
         assert source.attachment is None and target.attachment is None
         assert lease.released.is_set()
+
+
+@pytest.mark.parametrize("rate", [8000, 16000, 44100, 48000])
+async def test_sip_queue_counts_exact_samples_through_fragmented_and_mixed_rates(rate):
+    from fractions import Fraction
+
+    fmt = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
+    contract = relay.peer_audio_contract(relay.RtpPeer("127.0.0.1", 42004, 8,
+        fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt), call_id="pcm-clock")
+    leg = make_memory_audio_leg(contract)
+    source = formats.AudioFormat(rate, frame_ms=10)
+    try:
+        # Keep a sample short of a full quantum at the native clock, then
+        # complete it and add a second quantum on the destination clock.
+        samples = rate // 50
+        assert leg.queue_pcm(bytes((samples - 1) * 2), source) == 0
+        assert leg.tx_native_duration == Fraction(samples - 1, rate)
+        assert leg.send_queued_pcm() == 0
+        assert leg.queue_pcm(bytes(2), source) == 1
+        assert leg.queue_pcm(bytes(320), fmt.audio_format) == 2
+        assert leg.tx_native_duration == Fraction(1, 25)
+        assert leg.send_queued_pcm() == 1
+        assert leg.queued_pcm_frames == 1
+        # The downsampler can emit a complete packet before consuming the
+        # last source sample. That sample stays on its original clock.
+        tail = Fraction(1, rate) if rate > 8000 else 0
+        assert leg.tx_native_duration == Fraction(1, 50) + tail
+        assert leg.send_queued_pcm() == 1
+        assert leg.queued_pcm_frames == 0 and not leg.has_pending_pcm
+        assert leg.tx_native_duration == 0
+        assert len(leg.stream.rtp_transport.sent) == 2
+    finally:
+        await leg.close()

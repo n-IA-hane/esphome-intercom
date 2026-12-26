@@ -88,7 +88,7 @@ def phone_state_dto(phone, *, peer_readable, hass=None):
     }
 
 
-def phone_states(hass, *, dialogs=None):
+def phone_states(hass, *, dialogs=None, endpoint_ids=None):
     """Build one detached projection, without changing call ownership."""
     runtime = require_runtime_data(hass)
     from ..configuration.paging_config import paging_group_memberships
@@ -97,9 +97,12 @@ def phone_states(hass, *, dialogs=None):
     entry = config_entry(hass)
     paging = paging_group_memberships(entry) if entry is not None else None
     dialogs = snapshot_all(runtime) if dialogs is None else dialogs
+    endpoints = runtime.endpoints.endpoints if endpoint_ids is None else (
+        runtime.endpoints.get(identity) for identity in endpoint_ids
+    )
     return {
         endpoint.endpoint_id: _phone_projection(hass, runtime, endpoint, dialogs, paging)
-        for endpoint in runtime.endpoints.endpoints
+        for endpoint in endpoints if endpoint is not None
     }
 
 
@@ -373,7 +376,19 @@ class PhoneStateObserver:
                 if event is None or event.event_type in {CALL_EVENT, PARKING_CHANGED, "call_commit"}
                 else self.dialogs
             )
-        current = phone_states(self.hass, dialogs=dialogs)
+        if event is not None and event.event_type == "call_commit" and self.previous:
+            # Claims can move between calls or disappear before the terminal
+            # commit. Include changed and vanished dialogs as well as the
+            # current participants whose incoming offer may have changed.
+            affected = set(call_endpoints)
+            affected.update(identity for identity in self.dialogs.keys() | dialogs.keys()
+                            if self.dialogs.get(identity) != dialogs.get(identity))
+            updated = phone_states(self.hass, dialogs=dialogs, endpoint_ids=affected)
+            current = self.previous | updated
+            compare = updated.keys()
+        else:
+            current = phone_states(self.hass, dialogs=dialogs)
+            compare = self.previous.keys() | current.keys()
         activity = activity_snapshot(runtime, dialogs=dialogs)
         previous, self.previous = self.previous, current
         previous_dialogs, self.dialogs = self.dialogs, dialogs
@@ -381,7 +396,7 @@ class PhoneStateObserver:
         event_data = getattr(event, "data", {}) or {}
         context = getattr(event, "context", None)
         changed, removed = {}, []
-        for identity in previous.keys() | current.keys():
+        for identity in compare:
             before, after = previous.get(identity), current.get(identity)
             if before == after:
                 continue
@@ -424,7 +439,7 @@ class PhoneStateObserver:
             # changes belong to this same ordered projection notification.
             self._deliver(self.projection_listeners, PhoneProjectionUpdate(
                 changed, tuple(removed), call_endpoints=call_endpoints))
-        if previous != current or previous_dialogs != dialogs:
+        if changed or removed or previous_dialogs != dialogs:
             self._deliver(self.dialog_listeners, dialogs)
         if previous_activity != activity:
             self._deliver(self.activity_listeners, activity)

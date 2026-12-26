@@ -19,7 +19,6 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import partial
 import logging
-from math import ceil
 from typing import TYPE_CHECKING, Protocol
 
 from ...core import rtp
@@ -990,7 +989,8 @@ class AudioMediaLeg:
         self.tx_converter = None
         self.tx_frames = deque()
         self.tx_inputs = deque()
-        self.tx_native_duration = Fraction(0)
+        self._native_samples = 0
+        self._native_rate = 1
 
     @property
     def has_pending_pcm(self):
@@ -1001,15 +1001,33 @@ class AudioMediaLeg:
     def pending_native_pcm_bytes(self):
         return sum(len(pcm) for pcm, _format in self.tx_inputs)
 
-    def _converted_duration(self):
-        return (Fraction(self.tx_converter.pending_samples, self.tx_converter.dst.sample_rate)
-            if self.tx_converter is not None else Fraction(0))
+    @property
+    def tx_native_duration(self) -> Fraction:
+        """Expose exact pending source time for handoff and rollback."""
+        return Fraction(self._native_samples, self._native_rate)
+
+    @tx_native_duration.setter
+    def tx_native_duration(self, duration: Fraction) -> None:
+        self._native_samples, self._native_rate = duration.numerator, duration.denominator
+
+    def _change_native_samples(self, samples: int, rate: int) -> None:
+        # Keep the steady source clock in samples. Only overlapping input
+        # rates need a common denominator before the queue drains.
+        if not self._native_samples:
+            self._native_rate = rate
+        if self._native_rate == rate:
+            self._native_samples += samples
+        else:
+            self.tx_native_duration += Fraction(samples, rate)
 
     @property
     def queued_pcm_frames(self):
         target = self.encoder.input_format
-        quantum = Fraction(target.nominal_frame_samples, target.sample_rate)
-        return len(self.tx_frames) + int((self.tx_native_duration + self._converted_duration()) / quantum)
+        # Converter carry is already on the encoder clock. Changing that
+        # clock retires the converter, never the unconverted source samples.
+        converted = self.tx_converter.pending_samples if self.tx_converter is not None else 0
+        samples = self._native_samples * target.sample_rate // self._native_rate
+        return len(self.tx_frames) + (samples + converted) // target.nominal_frame_samples
 
     def queue_pcm(self, pcm: bytes, source_format) -> int:
         """Retain typed source samples until the actual RTP encoding tick.
@@ -1024,7 +1042,7 @@ class AudioMediaLeg:
         if not pcm or len(pcm) % stride:
             raise ValueError("Outgoing PCM is empty or not sample-aligned")
         self.tx_inputs.append((bytearray(pcm), source_format))
-        self.tx_native_duration += Fraction(len(pcm) // stride, source_format.sample_rate)
+        self._change_native_samples(len(pcm) // stride, source_format.sample_rate)
         return self.queued_pcm_frames
 
     def _convert_tx_fragment(self, pcm, source_format):
@@ -1044,16 +1062,17 @@ class AudioMediaLeg:
         if self.closed or not self.queued_pcm_frames:
             return 0
         target = self.encoder.input_format
-        quantum = Fraction(target.nominal_frame_samples, target.sample_rate)
         while not self.tx_frames and self.tx_inputs:
             pending, source_format = self.tx_inputs[0]
             stride = source_format.container_bytes_per_sample * source_format.channels
-            needed = quantum - self._converted_duration()
-            samples = min(len(pending) // stride, max(1, ceil(needed * source_format.sample_rate)))
+            converted = self.tx_converter.pending_samples if self.tx_converter is not None else 0
+            needed = (target.nominal_frame_samples - converted) * source_format.sample_rate
+            source_samples = (needed + target.sample_rate - 1) // target.sample_rate
+            samples = min(len(pending) // stride, max(1, source_samples))
             size = samples * stride
             pcm = bytes(pending[:size])
             del pending[:size]
-            self.tx_native_duration -= Fraction(samples, source_format.sample_rate)
+            self._change_native_samples(-samples, source_format.sample_rate)
             if not pending:
                 self.tx_inputs.popleft()
             self._convert_tx_fragment(pcm, source_format)
