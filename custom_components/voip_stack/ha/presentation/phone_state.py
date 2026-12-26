@@ -42,15 +42,22 @@ class PhoneProjectionUpdate:
     call_endpoints: tuple[str, ...] = ()
 
 
-def phone_state_dto(phone, *, peer_readable):
+def phone_state_dto(phone, *, peer_readable, hass=None):
     """Expose the monitor's UI contract from the existing phone projection.
 
     Legacy ``phone_states`` retains its richer service/BLF-compatible shape.
     This detached view contains canonical call identities and display fields.
     """
+    from ..configuration.entry import config_entry
+    from .monitor_identity import account_photo, monitor_peer
+
+    entry = config_entry(hass) if hass is not None else None
+    owner = phone["endpoint_id"]
+    photo = account_photo(hass, entry, owner) if entry else ""
     calls = []
     for call in phone["calls"]:
         peer_id = str(call.get("peer_endpoint_id") or "")
+        readable = bool(peer_id and peer_readable(peer_id))
         calls.append({
             "id": str(call.get("call_id") or ""),
             "generation": int(call.get("generation") or 0),
@@ -58,9 +65,10 @@ def phone_state_dto(phone, *, peer_readable):
             "direction": "outgoing" if call["direction"] == "initiator" else "incoming",
             "state": call["state"],
             "held": bool(call.get("held")),
-            "peer_endpoint_id": peer_id if peer_id and peer_readable(peer_id) else "",
+            "peer_endpoint_id": peer_id if readable else "",
             "peer_name": str(call.get("peer_name") or ""),
             "pickup_available": bool(call.get("pickup_available")),
+            **(monitor_peer(hass, entry, owner, call, readable) if entry else {}),
             **{key: call[key] for key in ("incoming_display_name", "caller_number", "ringtone_source") if key in call},
         })
     mailbox = phone["mailbox"]
@@ -70,6 +78,7 @@ def phone_state_dto(phone, *, peer_readable):
             "kind", "availability", "dnd", "state",
         )},
         **{key: phone.get(key, '') for key in ('account_device_id', 'hardware_device_id', 'account_username')},
+        **({"photo": photo} if photo else {}),
         "calls": calls,
         "queues": list(phone.get("queues", ())),
         "ring_group": str(phone.get("ring_group") or ""),
@@ -292,6 +301,11 @@ class PhoneStateObserver:
                 self.hass.bus.async_listen(name, self._access_changed)
                 for name in (EVENT_USER_UPDATED, EVENT_USER_REMOVED, EVENT_ENTITY_REGISTRY_UPDATED)
             ]
+
+            store = require_runtime_data(self.hass).contacts
+            if store is not None:
+                self.access_unsubscribers.append(store.subscribe(
+                    lambda: self._deliver(self.projection_listeners, PhoneProjectionUpdate(self.previous))))
 
         def unsubscribe():
             listeners.discard(listener)

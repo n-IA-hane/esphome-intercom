@@ -18,6 +18,27 @@ export function dashboardIcon(name) {
   return node;
 }
 
+// Keep the icon until the current party's photo loads. Detach the previous
+// image immediately, even when a transfer keeps the same call ID.
+export function renderDashboardPhoto(icon, url) {
+  const src = /^\/api\/voip_stack\/contact_photo\/[\w-]+\/[\w-]+\.jpg$/.test(url) ? url : "";
+  const previous = icon.nextElementSibling;
+  if ((previous?.getAttribute("src") || "") === src) return;
+  previous?.remove();
+  icon.hidden = false;
+  if (!src) return;
+  const image = dashboardElement("img", "account-photo");
+  image.alt = "";
+  image.hidden = true;
+  image.onload = () => {
+    if (icon.nextElementSibling !== image) return;
+    icon.hidden = true;
+    image.hidden = false;
+  };
+  icon.after(image);
+  image.src = src;
+}
+
 const STYLES = `
   :host { display:block; min-width:0; height:100%; min-height:0;
     --dash-surface:var(--ha-card-background,var(--card-background-color,#182330));
@@ -60,6 +81,7 @@ const STYLES = `
   .identity { display:flex; align-items:center; gap:14px; min-width:0; flex:1 1 34%; }
   .identity-icon,.tile-icon { display:flex; align-items:center; justify-content:center; flex:none;
     border-radius:13px; background:color-mix(in srgb,var(--dash-ink) 13%,transparent); }
+  .account-photo { width:100%; height:100%; object-fit:cover; border-radius:inherit; }
   .identity-icon { width:58px; height:58px; }
   .identity-icon ha-icon { --mdc-icon-size:34px; }
   .identity-copy { min-width:0; }
@@ -76,7 +98,7 @@ const STYLES = `
   .call-copy { flex:1 1 10rem; min-width:0; }
   .call-label { color:var(--dash-muted); font-size:12px; }
   .call-peer { font-size:19px; font-weight:650; line-height:1.25; overflow-wrap:anywhere; }
-  .call-number { margin-top:3px; font-size:13px; color:var(--dash-muted); }
+  .call-number,.call-device { overflow-wrap:anywhere; margin-top:3px; font-size:13px; color:var(--dash-muted); }
   .call-actions { display:flex; flex-wrap:wrap; gap:9px; flex:none; max-width:100%; }
   button { font:inherit; color:inherit; cursor:pointer; }
   button:disabled { cursor:default; opacity:.52; }
@@ -199,7 +221,8 @@ export function buildDashboardSkeleton(shadow, t, callbacks) {
   const callIconBox = dashboardElement("span", "owner-call-icon"); const callIcon = dashboardIcon("mdi:phone-incoming"); callIconBox.append(callIcon);
   const callCopy = dashboardElement("div", "call-copy");
   const callLabel = dashboardElement("div", "call-label"); const callPeer = dashboardElement("div", "call-peer");
-  const callNumber = dashboardElement("div", "call-number"); callCopy.append(callLabel, callPeer, callNumber);
+  const callDevice = dashboardElement("div", "call-device");
+  const callNumber = dashboardElement("div", "call-number"); callCopy.append(callLabel, callPeer, callDevice, callNumber);
   const callActions = dashboardElement("div", "call-actions");
   const answer = action("", "mdi:phone", "answer"); answer.onclick = () => callbacks.command("answer");
   const answerVideo = action("", "mdi:video", "answer-video"); answerVideo.onclick = () => callbacks.command("answer_video");
@@ -268,7 +291,7 @@ export function buildDashboardSkeleton(shadow, t, callbacks) {
   };
   localize();
   card.append(header, notice, scroller, phoneHost, dialog); shadow.append(style, card);
-  return { card, localize, title, ownerName, ownerIcon, ownerCall, callIcon, callLabel, callPeer, callNumber, answer, answerVideo, decline, hangup, moreCalls, options, keypad, voicemail, voicemailCount, phoneHost, notice, scroller, sections, phonebook, dialog, detailsTitle, detailsSummary, detailsRows };
+  return { card, localize, title, ownerName, ownerIcon, ownerCall, callIcon, callLabel, callPeer, callDevice, callNumber, answer, answerVideo, decline, hangup, moreCalls, options, keypad, voicemail, voicemailCount, phoneHost, notice, scroller, sections, phonebook, dialog, detailsTitle, detailsSummary, detailsRows };
 }
 
 export function buildDashboardTile(key, callbacks) {

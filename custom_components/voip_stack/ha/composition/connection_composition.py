@@ -38,6 +38,7 @@ def _bind_port_signaling(driver, peer, connection, prepared, side, *, has_docume
         # cannot update a new document or reclaim a released account claim.
         with driver.registry.state_operation():
             session.update_metadata(connected_party=name, connected_uri=uri,
+                connected_endpoint_id=session.participants.dest_endpoint_id or session.participants.target_endpoint_id,
                 connected_display_name=connected_display_name(driver.client))
             previous = peer.leg.media_observation
             preserve(peer.leg, "media_observation")

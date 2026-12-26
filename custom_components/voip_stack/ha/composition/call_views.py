@@ -31,7 +31,7 @@ def bind_web_phone_views(hass, services):
             account_devices=partial(_account_devices, hass),
             physical_devices=partial(_get_voip_devices, hass),
             observe=partial(phone_state_observer, hass),
-            monitor_row=phone_state_dto,
+            monitor_row=partial(phone_state_dto, hass=hass),
             diagnostics=partial(_browser_phone_store, hass),
             publish=partial(_publish_account_state, hass),
         ))

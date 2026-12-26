@@ -13,10 +13,10 @@ const { phoneCallPresentation, publicDialTarget } = await import(`./voip-stack-c
 const { renderMailboxIndicator } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VERSION)}`);
 const {
   normaliseDashboardConfig, dashboardRoster, ownerDeviceInfo, AccountDirectory,
-  dashboardSections, phonePresentation, dashboardCanCall,
+  dashboardSections, phonePresentation, dashboardCanCall, dashboardPeerName, dashboardPeerDevice,
   dashboardPickupCandidate, dashboardColumnCount, dashboardTranslate, dashboardIconFor, dashboardTypeFor,
 } = await import(`./voip-stack-dashboard-model.js?v=${encodeURIComponent(VERSION)}`);
-const { buildDashboardSkeleton, buildDashboardTile, dashboardElement, dashboardIcon } = await import(`./voip-stack-dashboard-view.js?v=${encodeURIComponent(VERSION)}`);
+const { buildDashboardSkeleton, buildDashboardTile, dashboardElement, dashboardIcon, renderDashboardPhoto } = await import(`./voip-stack-dashboard-view.js?v=${encodeURIComponent(VERSION)}`);
 await import(`./voip-stack-dashboard-card-editor.js?v=${encodeURIComponent(VERSION)}`);
 
 class VoipStackDashboardCard extends HTMLElement {
@@ -348,6 +348,7 @@ class VoipStackDashboardCard extends HTMLElement {
       ? customTitle ? [owner.name, owner.extension].filter(Boolean).join(" · ") : owner.extension || ""
       : this._t("Select the calling phone in the card editor.");
     e.ownerName.hidden = !e.ownerName.textContent;
+    renderDashboardPhoto(e.ownerIcon, owner?.photo);
     const notice = this._error || this._store.error || (!this._store.ready ? this._t("Waiting for phone state") : "");
     e.notice.textContent = this._t(notice); e.notice.hidden = !notice;
     e.notice.classList.toggle("error", !!(this._error || this._store.error));
@@ -463,10 +464,16 @@ class VoipStackDashboardCard extends HTMLElement {
     this._phoneView?.togglePhoneKeypad?.();
   }
 
+  _deviceLabel(call) {
+    const device = dashboardPeerDevice(call);
+    return device ? `${this._t("via")} ${device}` : "";
+  }
+
   _renderHeader(owner) {
     const e = this._els; const value = owner ? phonePresentation(owner) : null; const call = value?.primary;
     this._headerCall = call;
     e.ownerCall.hidden = !call;
+    renderDashboardPhoto(e.callIcon, call?.peer_photo);
     if (!call) return;
     if (this._pending?.action === "call" && !this._pending.callId) this._pending.callId = call.id;
     const snapshot = this._callSnapshot(owner, call);
@@ -479,11 +486,15 @@ class VoipStackDashboardCard extends HTMLElement {
     e.callIcon.setAttribute("icon", incoming ? "mdi:phone-incoming" : call.held ? "mdi:phone-paused" : "mdi:phone-in-talk");
     e.callLabel.textContent = this._t(incoming ? "Incoming call" : call.held ? "On hold" : value.label);
     e.callPeer.textContent = (incoming && (call.incoming_display_name || snapshot.incoming_display_name)) ||
-      call.peer_name || owner.name || "";
+      value.peer || this._t("Unknown");
+    e.callDevice.textContent = this._deviceLabel(call);
+    e.callDevice.hidden = !e.callDevice.textContent;
     const peer = this._store.phones.get(call.peer_endpoint_id);
-    const caller = snapshot.caller || "";
+    // An UPDATE may replace the displayed party without changing the SIP leg.
+    const extension = incoming || peer?.name === call.peer_name ? peer?.extension : "";
+    const caller = incoming ? snapshot.caller || "" : "";
     e.callNumber.textContent = (incoming && (call.caller_number || snapshot.caller_number)) ||
-      peer?.extension || (/^[+\d*# ()-]+$/.test(caller) ? caller : "");
+      extension || (/^[+\d*# ()-]+$/.test(caller) ? caller : "");
     e.callNumber.hidden = !e.callNumber.textContent;
     const offeredVideo = !!owner?.browser_client && !!snapshot.video_offered;
     e.answerVideo.hidden = !incoming || !offeredVideo;
@@ -519,6 +530,8 @@ class VoipStackDashboardCard extends HTMLElement {
     tile.ringingBell.hidden = state.visual !== "ringing" || !!phone.owner;
     tile.status.hidden = phone.kind === "contact";
     tile.statusCopy.textContent = `${this._t(state.label)}${state.peer && state.visual !== "idle" && state.visual !== "offline" ? `${state.label === "In call with" ? " " : ": "}${state.peer}` : ""}`;
+    const device = this._deviceLabel(state.primary);
+    if (state.label === "In call with" && device) tile.statusCopy.append(` ${device}`);
     tile.dot.hidden = ["ringing", "calling", "busy"].includes(state.visual);
     tile.held.hidden = !state.held.length && !phone.dnd;
     tile.held.querySelector("ha-icon").setAttribute("icon", state.held.length ? "mdi:pause-circle" : "mdi:minus-circle");
@@ -671,7 +684,7 @@ class VoipStackDashboardCard extends HTMLElement {
       return;
     }
     for (const call of calls) {
-      const row = dashboardElement("div", "details-row"); row.append(dashboardElement("div", "details-peer", call.incoming_display_name || call.peer_name || ""));
+      const row = dashboardElement("div", "details-row"); row.append(dashboardElement("div", "details-peer", [dashboardPeerName(call), this._deviceLabel(call)].filter(Boolean).join(" ")));
       row.append(dashboardElement("div", "details-state", this._t(call.held ? "On hold" : call.state === "confirmed" ? "Connected" : call.direction === "incoming" && call.state === "early" ? "Incoming call" : "Calling")));
       const actions = dashboardElement("div", "details-actions");
       const addAction = (label, icon, action) => {

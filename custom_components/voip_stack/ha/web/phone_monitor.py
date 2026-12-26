@@ -130,6 +130,11 @@ class PhoneStateSubscription:
         else:
             current = dict(self.sent)
             changed_phones = dict(update.phones)
+            # A SIP UPDATE can change the URI without changing the display
+            # name. Recheck client and photo ownership on those commits too.
+            for identity in update.call_endpoints:
+                if identity in self.observer.previous:
+                    changed_phones[identity] = self.observer.previous[identity]
             for identity in update.removed:
                 current.pop(identity, None)
             # A deleted peer loses its endpoint link while its already visible

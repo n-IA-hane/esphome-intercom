@@ -158,6 +158,8 @@ class BridgeMediaUpdateBinder:
                 return
             name = connected_display_name(client)
             session.update_metadata(connected_party=connected_party, connected_uri=uri,
+                                    connected_endpoint_id=(session.participants.dest_endpoint_id
+                                                           or session.participants.target_endpoint_id),
                                     connected_display_name=name)
             if source_client is None and source_key is None and endpoint is not None:
                 source_key = endpoint.dialog_key(source_call_id)

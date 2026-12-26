@@ -182,6 +182,16 @@ export function primaryDashboardCall(phone) {
     calls.find((call) => call.state === "confirmed" && !call.held) || calls[0] || null;
 }
 
+export function dashboardPeerName(call) {
+  return String((call?.state !== "confirmed" && call?.incoming_display_name) || call?.peer_name || "").trim();
+}
+
+export function dashboardPeerDevice(call) {
+  const name = dashboardPeerName(call);
+  const device = String(call?.peer_device_name || "").trim();
+  return call?.state === "confirmed" && name && name.toLowerCase() !== device.toLowerCase() ? device : "";
+}
+
 export function phonePresentation(phone, { contactTile = false } = {}) {
   let state = String(phone?.state || "unknown").toLowerCase();
   const unknownLabel = serviceType(phone) ? "" : "Unknown";
@@ -207,7 +217,7 @@ export function phonePresentation(phone, { contactTile = false } = {}) {
   else if (state === "unknown") label = unknownLabel;
   return {
     visual, state, label, summaryLabel: label || unknownLabel, primary, calls,
-    peer: String(primary?.incoming_display_name || primary?.peer_name || ""),
+    peer: dashboardPeerName(primary),
     held: calls.filter((call) => call.held),
     incoming: calls.filter((call) => call.pickup_available || phoneCallPresentation(call).incoming),
     // Transfer intent must be explicit; two calls alone do not imply it.
@@ -236,7 +246,7 @@ const IT = {
   "Registered endpoints on your system": "Telefoni del sistema", "Saved external numbers": "Numeri esterni salvati",
   "Your phone": "Il tuo telefono", "Available": "Disponibile", "Offline": "Non in linea",
   "Ringing": "Squilla", "Incoming": "In arrivo", "Incoming call": "Chiamata in arrivo",
-  "Calling": "Chiamata in corso", "In call with": "In chiamata con", "On hold": "In attesa",
+  "via": "tramite", "Calling": "Chiamata in corso", "In call with": "In chiamata con", "On hold": "In attesa",
   "Do not disturb": "Non disturbare", "Pick up": "Rispondi qui", "Choose call": "Scegli chiamata",
   "Answer with video": "Rispondi in video", "Answer audio only": "Rispondi solo audio",
   "Answer": "Rispondi", "Decline": "Rifiuta", "Hang up": "Riaggancia", "Call details": "Dettagli chiamata",

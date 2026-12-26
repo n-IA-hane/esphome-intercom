@@ -180,7 +180,7 @@ const node = (tagName = "div") => ({tagName, hidden: false, disabled: false,
   setAttribute() {}, querySelector() { return this.child ||= node(); }});
 document.createElement = tagName => node(tagName);
 dashboard._els = Object.fromEntries([
-  "ownerCall", "callIcon", "callLabel", "callPeer", "callNumber",
+  "ownerCall", "callIcon", "callLabel", "callPeer", "callDevice", "callNumber",
   "answerVideo", "answer", "decline", "hangup", "moreCalls",
 ].map(key => [key, node()]));
 dashboard._renderHeader(owner);

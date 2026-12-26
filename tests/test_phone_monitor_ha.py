@@ -466,3 +466,93 @@ async def test_real_HA_connection_close_owns_the_subscription_dictionary(hass, m
     observer = phone_state_observer(hass)
     assert not observer.projection_listeners and not observer.unsubscribers
     assert not observer.access_unsubscribers
+
+
+async def test_monitor_separates_managed_handset_and_account_then_follows_transfer(hass, monitor):
+    from homeassistant.config_entries import ConfigSubentry
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+    from custom_components.voip_stack.ha.contacts.photo_http import photo_path
+    from custom_components.voip_stack.ha.configuration.entry import config_entry
+
+    entry = config_entry(hass)
+    node = "waveshare-s3-touch-lcd-185c-v2"
+    display = "Waveshare S3 Touch LCD 1.85C V2"
+    from pytest_homeassistant.common import MockConfigEntry
+    native = MockConfigEntry(domain="esphome", data={"device_name": node})
+    native.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=native.entry_id, identifiers={("esphome", "managed-phone")}, name=display)
+    store = monitor.runtime.contacts = ContactStore(hass, entry.entry_id)
+    await store.async_load()
+    monitor.runtime.contact_photos = SimpleNamespace()
+    photos = {}
+    accounts = {}
+    for identity, name, digit in (("office", "Test", "1"), ("kitchen", "Casa", "2"), ("desk", "Daniele", "3")):
+        if identity == "desk":
+            monitor.endpoints.register(PhoneEndpoint(endpoint_id=identity, name=name, kind="sip_account",
+                username=identity, device_id="desk-device", entity_ids={"sensor.desk_monitor"}))
+        else:
+            monitor.endpoints.update(identity, name=name)
+        data = {"kind": "sip_account", "username": identity, "name": name}
+        if identity == "kitchen":
+            data.update(managed_esphome=True, origin_entry_id=native.entry_id, device_id=device.id)
+        accounts[identity] = ConfigSubentry(subentry_type="phone", title=name,
+            unique_id="phone:" + identity, data=data)
+        hass.config_entries.async_add_subentry(entry, accounts[identity])
+        photos["sip_account", identity] = digit * 40
+    store.set_fallback_photos(photos)
+
+    def picture(identity):
+        pid = photos["sip_account", identity]
+        return photo_path(store.photo_token(pid), pid)
+
+    full = subscribe(hass, "sensor.office_monitor", "sensor.kitchen_monitor", "sensor.desk_monitor")
+    limited = subscribe(hass, "sensor.office_monitor")
+    assert by_id(full)["office"]["photo"] == picture("office")
+    with monitor.calls.state_operation():
+        session = monitor.calls.upsert("outbound", state="in_call", owner="browser_phone",
+            caller="Test", callee="Casa", source_endpoint_id="office", dest_endpoint_id="kitchen")
+        monitor.calls.claim_endpoint(session.call_id, "office", role="source")
+        monitor.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
+        monitor.calls.observe_leg(session.call_id, "browser:office", kind=LegKind.BROWSER,
+            role="browser_phone", projects_account=True, endpoint_id="office", state="in_call")
+        monitor.calls.add_leg(session.call_id, "sip:kitchen", kind=LegKind.SIP, role="callee",
+            endpoint_id="kitchen", state="in_call")
+    await hass.async_block_till_done()
+    session.update_metadata(connected_party=display, connected_display_name=display,
+                            connected_uri=f"sip:{node}@192.0.2.1", connected_endpoint_id="kitchen")
+    await hass.async_block_till_done()
+    call = by_id(full)["office"]["calls"][0]
+    assert (call["peer_name"], call["peer_device_name"]) == ("Casa", display)
+    assert call["peer_photo"] == picture("kitchen")
+    assert by_id(limited)["office"]["calls"][0]["peer_name"] == "Casa"
+    assert not {"peer_device_name", "peer_photo"} & by_id(limited)["office"]["calls"][0].keys()
+    assert session.metadata["connected_party"] == display
+    assert "photo" not in phone_states(hass)["office"]
+    session.update_metadata(connected_uri="sip:outside@example.org")
+    await hass.async_block_till_done()
+    call = by_id(full)["office"]["calls"][0]
+    assert call["peer_name"] == display
+    assert not {"peer_device_name", "peer_photo"} & call.keys()
+    session.update_metadata(connected_uri=f"sip:{node}@192.0.2.1")
+    await hass.async_block_till_done()
+    assert by_id(full)["office"]["calls"][0]["peer_name"] == "Casa"
+    store.set_destination_visibility(accounts["kitchen"].subentry_id, "hidden")
+    assert "peer_photo" not in by_id(full)["office"]["calls"][0]
+    session.update_metadata(connected_party="External", connected_display_name="External",
+                            connected_uri="sip:outside@example.org")
+    await hass.async_block_till_done()
+    call = by_id(full)["office"]["calls"][0]
+    assert call["peer_name"] == "External"
+    assert not {"peer_device_name", "peer_photo"} & call.keys()
+    with monitor.calls.state_operation():
+        session.update_participants(dest_endpoint_id="desk")
+        monitor.calls.claim_endpoint(session.call_id, "desk", role="destination")
+    await hass.async_block_till_done()
+    call = by_id(full)["office"]["calls"][0]
+    assert (call["peer_name"], call["peer_photo"]) == ("Daniele", picture("desk"))
+    assert "peer_device_name" not in call
+    for connection in (full, limited):
+        connection.subscriptions.pop(20)()
+    await store.async_flush()
