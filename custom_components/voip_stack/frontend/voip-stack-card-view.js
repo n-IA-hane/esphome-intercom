@@ -477,9 +477,9 @@ export function buildMainCardSkeleton(cardVersion) {
       :host([data-receive-popup]) ha-card.card::before { content: none; }
       :host([data-receive-popup]) .destination-row,
       :host([data-receive-popup]) .runtime-controls:not(:has(> :is(.microphone-control,
-        [aria-controls="voip-keypad-panel"],[aria-controls="voip-voicemail-panel"]):not([hidden]))),
+        .dtmf-ready,[aria-controls="voip-voicemail-panel"]):not([hidden]))),
       :host([data-receive-popup]) .runtime-controls > :not(.microphone-control,
-        [aria-controls="voip-keypad-panel"],[aria-controls="voip-voicemail-panel"]),
+        .dtmf-ready,[aria-controls="voip-voicemail-panel"]),
       :host([data-receive-popup]) .settings-panel,
       :host([data-receive-popup]) .voip-button.call,
       :host([data-receive-popup]) .voip-button:not(.answer):not(.decline):not(.hangup) {

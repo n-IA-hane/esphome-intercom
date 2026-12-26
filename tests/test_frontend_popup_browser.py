@@ -826,6 +826,27 @@ def test_explicit_answer_camera_uses_real_acquisition_when_permission_query_unsu
     # Both automatic and explicit paths remain independent of Permissions API.
     assert page.evaluate('cameraQueries') == 0
     assert page.evaluate('audioPreparations') == 1
+    if answer_path == "popup-button":
+        from .test_browser_video_lifecycle import encoded_picture
+
+        peer["video"]["camera-A"].send(b"\x01\x01\x00\x00\x00\x01" + encoded_picture("JPEG", "red"))
+        page.wait_for_function("__voipStackPopup.dialog._phone._els.card.classList.contains('video-active')")
+        assert page.evaluate("""() => {
+          const e = __voipStackPopup.dialog._phone._els;
+          const hit = button => {
+            const b = button.getBoundingClientRect();
+            return b.width > 0 && b.height >= 44 &&
+              button.contains(button.getRootNode().elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+          };
+          return e.videoCanvas.getContext('2d').getImageData(80,60,1,1).data[0] > 200 &&
+            [e.hangupBtn,e.keypadBtn,e.microphoneBtn].every(hit) &&
+            e.hangupDuration.getBoundingClientRect().right <= e.runtimeControls.getBoundingClientRect().left;
+        }""")
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_role("button", name="Mute microphone").click()
+        assert page.evaluate("__voipStackEngine.microphoneMuted")
+        dialog.get_by_role("button", name="Keypad", exact=True).click()
+        assert dialog.get_by_role("button", name="5", exact=True).is_visible()
     retire_camera_media(page, peer, 'camera-A')
     page.evaluate("cameraHarness.restore()")
 

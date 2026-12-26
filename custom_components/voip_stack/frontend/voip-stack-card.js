@@ -2365,6 +2365,7 @@ class VoipStackCard extends HTMLElement {
       showRuntimeOptions && canUseKeypad
     );
     els.keypadBtn.disabled = buttonDisabled || !dtmfAvailable;
+    els.keypadBtn.classList.toggle("dtmf-ready", inCallDtmf && dtmfAvailable);
     const keypadLabel = this._t(keypadOpen ? "Contacts" : "Keypad");
     els.keypadLabel.textContent = keypadLabel;
     els.keypadIcon?.setAttribute("icon", keypadOpen ? "mdi:contacts" : "mdi:dialpad");

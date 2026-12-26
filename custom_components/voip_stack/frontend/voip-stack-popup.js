@@ -87,7 +87,9 @@ class VoipStackPhoneDialog extends HTMLElement {
     if (this._dialog.open) this._phone?._measureLayout?.();
   }
 
-  async showDialog({ presenter, callId }) {
+  async showDialog({ presenter, callId, request }) {
+    if (presenter._dialogRequest !== request) return;
+    presenter._dialogRequest = null;
     const generation = this._generation = (this._generation || 0) + 1;
     this._presenter = presenter;
     presenter.dialog = this;
@@ -385,6 +387,7 @@ export class VoipStackPopup extends HTMLElement {
     const occurrence = JSON.stringify([state.endpoint_id, state.call_id, state.generation, state.dial_id]);
     if (!activeCall(state) || (phoneCallPresentation(state).outgoing && !retainedIncoming)) {
       this._incomingCall = "";
+      this._dialogRequest = null;
       this.dialog?.closeDialog(false);
       this.minimized = false;
       this._announcedCall = "";
@@ -408,10 +411,13 @@ export class VoipStackPopup extends HTMLElement {
     this.syncPreference();
     if (!this.receivingPopups) return;
     if (!activeCall(this.state)) return;
-    if (this.dialog?._opening) return;
+    // HA awaits dialogImport before showDialog. An Answer URL and the
+    // incoming offer can both request this occurrence during that gap.
+    if (this.dialog?._opening || (this._dialogRequest && this._dialogRequest.occurrence === this._announcedCall)) return;
+    const request = this._dialogRequest = {occurrence:this._announcedCall};
     this._root.dispatchEvent(new CustomEvent("show-dialog", { detail: {
       dialogTag: DIALOG, dialogImport: () => Promise.resolve(),
-      dialogParams: { presenter: this, callId: this.state.call_id },
+      dialogParams: { presenter: this, callId: this.state.call_id, request },
     }, bubbles: true, composed: true }));
   }
   async terminate() {
@@ -470,6 +476,7 @@ export class VoipStackPopup extends HTMLElement {
     if (!this._detached && this.parentNode !== this._root?.shadowRoot) this._root?.shadowRoot?.prepend(this);
   }
   release() {
+    this._dialogRequest = null;
     this._unsubscribe?.(); this._unsubscribe = null;
     engine.clearRingtoneRequest("voip-stack-global-popup");
     this.dialog?.closeDialog(false);
