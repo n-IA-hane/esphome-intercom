@@ -181,10 +181,15 @@ async def route_invite(
         from ...pbx.plan.trunk_policy import trunk_default_target
 
         default_target = trunk_default_target(trunk_cfg)
-        # Keep the original called address for routing automations. Only an
-        # unmatched destination uses the configured inbound fallback.
-        if (number_match is None and default_target and decision.entry is None and not decision.action.is_local_application
-                and not _is_ha_target(invite.called_number)):
+        # A provider may address the registration login itself. Keep that
+        # address for automations without implicitly dialing a namesake phone.
+        # Explicit DID rules, alternative headers and rewritten numbers win.
+        login = str(trunk_cfg.get("trunk_username") or "").strip().casefold()
+        registration_target = (login and not gruu and invite.called_number_source == "request_uri"
+            and invite.called_number_raw.casefold() == login and invite.called_number.casefold() == login)
+        unmatched = (decision.entry is None and not decision.action.is_local_application
+            and not _is_ha_target(invite.called_number))
+        if number_match is None and default_target and (registration_target or unmatched):
             direct_fallback_target = default_target
             selected_target = default_target
             if _is_ha_target(default_target):
@@ -233,7 +238,7 @@ async def route_invite(
         if direct_fallback_target:
             trace_call(
                 _LOGGER, invite.call_id,
-                "Trunk destination %s has no phonebook match; configured fallback is %s",
+                "Trunk destination %s; configured fallback is %s",
                 invite.routing_target, direct_fallback_target,
             )
     native_override = runtime.native_route_window(hass, invite, decision, trunk_invite=trunk_invite)

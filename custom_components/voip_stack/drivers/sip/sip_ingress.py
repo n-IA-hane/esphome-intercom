@@ -143,7 +143,15 @@ def authorize_initial_invite(
 
     if classified is not None and classified.received_via_trunk:
         if not local_digest and not bound_source:
-            return classified
+            # A live phone flow on the shared listener takes precedence over
+            # address-only trunk trust. It requires Digest, never grants access.
+            # A multi-line device can share a flow between several accounts.
+            registered = registrar.enabled and (
+                registrar.account_for_source(addr, transport) is not None
+                or (invite.caller_uri is not None and registrar.registration_matches_source(
+                    invite.caller_uri.user, addr[0], addr[1], transport)))
+            if not registered:
+                return classified
     elif classified is None and not bound_source:
         # A shared signaling address cannot choose a provider. An account
         # on that address can still prove its own identity using Digest.
