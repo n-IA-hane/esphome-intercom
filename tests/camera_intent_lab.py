@@ -101,7 +101,7 @@ class CameraPeer(asyncio.DatagramProtocol):
             body = sdp.build_answer_directional("127.0.0.1", "127.0.0.1",
                 self.audio.getsockname()[1], audio, audio, remote_sdp=message.body,
                 video_port=self.video.getsockname()[1] if video else 0,
-                video_format=video, video_direction=sdp.local_direction_for_remote(video.direction)
+                video_format=video, video_direction=options.get("video_direction", sdp.local_direction_for_remote(video.direction))
                 if video else "inactive")
             headers.append(("Content-Type", "application/sdp"))
         self.transport.sendto(sip.build_response(status, "OK" if status == 200

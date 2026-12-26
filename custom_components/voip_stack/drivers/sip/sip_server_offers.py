@@ -264,6 +264,7 @@ class SipServerOffers:
             offer,
             response.body,
             allow_inactive_rejected_media_port=int(local_video_rtp_port) == 0,
+            allow_video_direction_capability=True,
         )
         selected_audio_contract = media_negotiator.apply_answer(
             offer,
@@ -312,6 +313,20 @@ class SipServerOffers:
             if video_send is not None
             else None
         )
+        if remote_video and video_send and video_recv:
+            # Some endpoints return their full camera capability even for a
+            # one-way re-INVITE. Store only the directions both sides agreed
+            # to, from the remote sender's perspective, as in the UAC path.
+            offered = sdp.parse_video_sdp(offer)
+            if offered is None:
+                return None
+            effective = sdp.constrained_video_direction(
+                str(offered["direction"]),
+                allow_send=remote_video["direction"] in {"sendrecv", "sendonly"},
+                allow_receive=remote_video["direction"] in {"sendrecv", "recvonly"},
+            )
+            video_send = replace(video_send, direction=effective)
+            video_recv = replace(video_recv, direction=effective)
         # A rejected video stream does not undo the accepted audio answer.
         # Its port, payloads and timing must reach the same atomic commit.
         candidate = replace(

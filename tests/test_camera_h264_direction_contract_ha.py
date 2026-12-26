@@ -161,3 +161,23 @@ async def test_enabling_camera_from_h264_mode_zero_negotiates_a_supported_sender
         assert_owner(lab, owner)
         await lab.duplex_audio()
         await verify_h264_picture(lab, frame, camera_enabled=True)
+
+
+@pytest.mark.parametrize(("offered", "effective"), [("recvonly", "sendonly"), ("sendonly", "recvonly")])
+async def test_incoming_phone_reports_full_video_capability_on_one_way_resume(
+        hass, socket_enabled, monkeypatch, offered, effective):
+    """The peer's broad answer cannot enable media withheld by the local caller."""
+    async with camera_context(hass, monkeypatch, outgoing=False) as lab:
+        previous = lab.current
+        video = next(fmt for fmt in sdp.DEFAULT_VIDEO_FORMATS if fmt.encoding == "VP8")
+        lab.peer.answers.append({"codec": "VP8", "video_direction": "sendrecv"})
+        result = await lab.server.async_prepare_local_offer(lab.call_id,
+            local_video_rtp_port=lab.video.local_rtp_port,
+            video_formats=(video,), video_direction=offered, timeout=2)
+        candidate = result.candidate
+        assert candidate is not None
+        assert sdp.parse_video_sdp(candidate.remote_sdp)["direction"] == "sendrecv"
+        assert candidate.send_video_format.direction == candidate.recv_video_format.direction == effective
+        assert lab.server.commit_prepared_reinvite(lab.call_id, previous, candidate)
+        await lab.duplex_audio()
+        assert not any(message.method == "BYE" for message in lab.peer.messages)
