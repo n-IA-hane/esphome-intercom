@@ -60,20 +60,15 @@ def async_sync_automation_contact_devices(hass, entry) -> None:
                 and entity.unique_id.endswith(_EVENT_SUFFIX)
                 and entity.unique_id.removesuffix(_EVENT_SUFFIX) not in wanted):
             entities.async_remove(entity.entity_id)
-    for device in tuple(devices.devices):
+    for device in dr.async_entries_for_config_entry(devices, entry.entry_id):
         owned = {value for value in device_identifier_values(device, DOMAIN) if value.startswith(prefix)}
         if not owned or owned.intersection(wanted):
-            continue
-        if entry.entry_id not in device.config_entries and device.config_entries:
             continue
         for entity in tuple(er.async_entries_for_device(entities, device.id, include_disabled_entities=True)):
             if (entity.platform == DOMAIN and entity.config_entry_id == entry.entry_id
                     and entity.unique_id.startswith(prefix)):
                 entities.async_remove(entity.entity_id)
-        if device.config_entries - {entry.entry_id}:
-            devices.async_update_device(device.id, remove_config_entry_id=entry.entry_id)
-        else:
-            devices.async_remove_device(device.id)
+        devices.async_remove_device(device.id)
 
 
 def _contact_for_identifier(hass, identifier: str, entry_id: str | None):
@@ -95,14 +90,14 @@ def _contact_for_identifier(hass, identifier: str, entry_id: str | None):
 def automation_contact_id_for_device(hass, device_id: str, entry_id: str | None = None) -> str | None:
     """Resolve a native device to its enabled contact, never to a SIP endpoint."""
     device = dr.async_get(hass).async_get(device_id)
-    if device is None or (entry_id is not None and entry_id not in device.config_entries):
+    if device is None or (entry_id is not None and entry_id != device.config_entry_id):
         return None
     candidates = set()
     for identifier in device_identifier_values(device, DOMAIN):
         if not identifier.startswith(_IDENTIFIER_PREFIX):
             continue
         owner = identifier[len(_IDENTIFIER_PREFIX):].partition(":")[0]
-        if owner not in device.config_entries:
+        if owner != device.config_entry_id:
             continue
         identity = _contact_for_identifier(hass, identifier, entry_id)
         if identity is not None:

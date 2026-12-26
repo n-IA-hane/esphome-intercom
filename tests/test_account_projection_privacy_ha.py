@@ -131,3 +131,26 @@ async def test_native_access_revocation_closes_account_stream_before_push(hass, 
     hass.bus.async_fire(ACCOUNT_STATE_EVENT, {"endpoint_id": "kitchen", "call_id": "foreign"})
     await hass.async_block_till_done()
     assert events == closed
+
+
+@pytest.mark.parametrize("stream", ["account", "activity"])
+async def test_missing_phone_views_leave_no_subscription(hass, phones, hass_admin_user, stream):
+    from custom_components.voip_stack.ha.web import websocket_api as api
+
+    connection, events, results, *_ = connection_for(hass, phones, admin=hass_admin_user)
+    services = phones.runtime.services
+    views = services.get("web_phone_views")
+    assert services.release("web_phone_views", views)
+    before = hass.bus.async_listeners()
+    try:
+        with pytest.raises(RuntimeError, match="phone views are unavailable"):
+            if stream == "account":
+                api.websocket_subscribe_account_state(hass, connection, {"id": 1, "endpoint_id": "kitchen"})
+            else:
+                api.websocket_subscribe_call_events(hass, connection, {
+                    "id": 1, "include_activity": True, "include_runtime_ready": True,
+                })
+        assert hass.bus.async_listeners() == before
+        assert not connection.subscriptions and not events and not results
+    finally:
+        services.adopt("web_phone_views", views)

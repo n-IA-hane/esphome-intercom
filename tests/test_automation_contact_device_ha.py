@@ -192,3 +192,20 @@ async def test_legacy_named_contact_keeps_its_subentry_and_device_on_replacement
     assert current.data["id"] == "Legacy" and current.data["extension"] == "602"
     assert device.config_subentry_id == current.subentry_id
     assert automation_contact_id_for_device(hass, device.id, entry.entry_id) == "Legacy"
+
+
+async def test_contact_lookup_and_cleanup_use_single_entry_owner(hass, monkeypatch):
+    entry, contact = contact_entry(hass)
+    devices = dr.async_get(hass)
+    identifier = automation_contact_device_identifier(entry.entry_id, contact.data["id"])
+    async_sync_automation_contact_devices(hass, entry)
+    device = devices.async_get_device_by_identifier((DOMAIN, identifier), entry.entry_id)
+
+    def deprecated_owner(_device):
+        pytest.fail("Legacy multi-entry ownership was read")
+
+    monkeypatch.setattr(dr.DeviceEntry, "config_entries", property(deprecated_owner), raising=False)
+    assert automation_contact_id_for_device(hass, device.id, entry.entry_id) == contact.data["id"]
+    hass.config_entries.async_remove_subentry(entry, contact.subentry_id)
+    async_sync_automation_contact_devices(hass, entry)
+    assert devices.async_get(device.id) is None

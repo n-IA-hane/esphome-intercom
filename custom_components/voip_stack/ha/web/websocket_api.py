@@ -244,7 +244,7 @@ def websocket_subscribe_call_events(
         if user_active():
             connection.send_event(msg_id, {"event_type": f"{DOMAIN}.activity", "data": activity})
 
-    listeners = [hass.bus.async_listen(CALL_EVENT, forward_call_event)]
+    listeners = []
     activity_unsubscribe = None
 
     @callback
@@ -259,17 +259,15 @@ def websocket_subscribe_call_events(
             return
         observer = phone_views(hass).observe()
         activity_unsubscribe = observer.subscribe(forward_activity, kind="activity")
-        forward_activity(observer.activity)
+        return observer
 
     @callback
     def forward_runtime_ready(_event):
         if not user_active():
             return
         connection.send_event(msg_id, {"event_type": f"{DOMAIN}.runtime_ready", "data": {}})
-        attach_activity()
-
-    if msg.get("include_runtime_ready", False):
-        listeners.append(hass.bus.async_listen(f"{DOMAIN}.runtime_ready", forward_runtime_ready))
+        if (observer := attach_activity()) is not None:
+            forward_activity(observer.activity)
 
     @callback
     def unsubscribe():
@@ -278,9 +276,19 @@ def websocket_subscribe_call_events(
         for listener in listeners:
             listener()
 
-    connection.subscriptions[msg_id] = unsubscribe
-    connection.send_result(msg_id)
-    attach_activity()
+    try:
+        observer = attach_activity()
+        listeners.append(hass.bus.async_listen(CALL_EVENT, forward_call_event))
+        if msg.get("include_runtime_ready", False):
+            listeners.append(hass.bus.async_listen(f"{DOMAIN}.runtime_ready", forward_runtime_ready))
+        connection.subscriptions[msg_id] = unsubscribe
+        connection.send_result(msg_id)
+        if observer is not None:
+            forward_activity(observer.activity)
+    except Exception:
+        connection.subscriptions.pop(msg_id, None)
+        unsubscribe()
+        raise
 
 
 def _client_phone_state(hass, connection, endpoint_id, *, media_client_id=""):
@@ -469,18 +477,20 @@ def websocket_subscribe_account_state(
     def forward_projection(change, _context=None):
         if change.get("endpoint_id") == requested_endpoint and readable():
             emit()
-    unsubscribers.append(hass.bus.async_listen(ACCOUNT_STATE_EVENT, forward_state))
+
     try:
-        observer = phone_views(hass).observe()
-        unsubscribers.append(observer.subscribe(forward_projection))
-        unsubscribers.append(observer.subscribe(forward_access, kind="projection"))
-    except ServiceValidationError:
-        pass
-    connection.subscriptions[msg_id] = unsubscribe
-    try:
+        try:
+            observer = phone_views(hass).observe()
+            unsubscribers.append(observer.subscribe(forward_projection))
+            unsubscribers.append(observer.subscribe(forward_access, kind="projection"))
+        except ServiceValidationError:
+            pass
+        unsubscribers.append(hass.bus.async_listen(ACCOUNT_STATE_EVENT, forward_state))
+        connection.subscriptions[msg_id] = unsubscribe
         connection.send_result(msg_id)
         emit()
     except Exception:
+        connection.subscriptions.pop(msg_id, None)
         unsubscribe()
         raise
 
