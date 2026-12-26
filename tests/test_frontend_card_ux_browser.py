@@ -1106,3 +1106,43 @@ def test_mailbox_list_uses_one_play_target_per_row(card_page, width, height):
     page.get_by_role('button', name='Indietro').click()
     expect(page.locator('.destination-row')).to_be_visible()
     expect(button).to_be_focused()
+
+
+def test_empty_groups_show_setup_then_queue_login_is_independent_of_membership(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.set_default_timeout(4000)
+    page.evaluate("""async () => {
+      window.saves=[];
+      window.confirmed={...card._accountSnapshot,endpoint_id:'desk',device_id:'desk-device',
+        queues:[],groups:{ring_group:'',conference_group:''},paging_groups:[],queue_states:[]};
+      card._rosterEntries=[];
+      card._hass.services={voip_stack:{set_phone_memberships:{},set_phone_queues:{},set_queue_agent_state:{}}};
+      card._hass.callService=async(domain,service,data)=>{
+        saves.push({domain,service,data});
+        if(service==='set_phone_queues')confirmed={...confirmed,queues:data.queues,
+          queue_states:[{queue_id:'q1',name:'Support',state:'available'}]};
+        else confirmed={...confirmed,queue_states:[{...confirmed.queue_states[0],state:data.state}]};
+      };
+      card._loadAccountState=async()=>queryCardState(confirmed);
+      await queryCardState(confirmed);
+    }""")
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    expect(page.locator(".membership-choice:visible")).to_have_count(0)
+    expect(page.locator(".membership-empty:visible")).to_have_count(4)
+    expect(page.locator(".group-setup a")).to_have_attribute("href", "/config/integrations/integration/voip_stack")
+    expect(page.locator(".group-setup")).to_contain_text("Aggiungi gruppo o coda")
+    expect(page.locator(".group-setup")).to_contain_text("Aggiungi gruppo annunci")
+    page.evaluate("""()=>{card._rosterEntries=[{id:'queue:q1',name:'Support',metadata:{virtual_endpoint:'queue'}}];
+      card._render();}""")
+    page.locator("#phone-queues summary").click()
+    page.get_by_role("checkbox", name="Support").check()
+    state = page.get_by_role("combobox", name="Support", exact=True)
+    expect(state).to_have_value("available")
+    for value in ("paused", "logged_out", "available"):
+        state.select_option(value)
+        expect(state).to_have_value(value)
+        expect(page.get_by_role("checkbox", name="Support")).to_be_checked()
+    assert page.evaluate("saves.slice(1).map(s=>[s.service,s.data.phone,s.data.queue,s.data.state])") == [
+        ["set_queue_agent_state", "desk", "q1", value] for value in ("paused", "logged_out", "available")]

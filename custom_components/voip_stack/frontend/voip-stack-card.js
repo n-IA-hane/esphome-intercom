@@ -4233,6 +4233,9 @@ class VoipStackCard extends HTMLElement {
 
   _renderMembershipChoices() {
     const snapshot = this._membershipSnapshot();
+    let missingGroups = false, missingPaging = false;
+    const emptyText = {ring_group:"No ring groups available", queues:"No queues available",
+      conference_group:"No conference groups available", paging_groups:"No paging groups available"};
     for (const [field, controls] of Object.entries(this._els?.membershipControls || {})) {
       const paging = field === "paging_groups";
       const service = field === "queues" ? "set_phone_queues" : "set_phone_memberships";
@@ -4262,6 +4265,19 @@ class VoipStackCard extends HTMLElement {
       const incomplete = this._directoryVersion != null && !this._directoryScope?.ready &&
         [...selected].some(id => !choices.has(id));
       const sorted = [...choices.values()].sort((a, b) => a.name.localeCompare(b.name));
+      controls.root.hidden = !sorted.length;
+      controls.empty.hidden = !!sorted.length;
+      if (paging) this._els.pagingGroupHint.hidden = !sorted.length;
+      if (field === "conference_group") this._els.conferenceRingRow.hidden = !sorted.length;
+      if (!sorted.length) {
+        const unavailable = selected.size || (this._directoryVersion != null && !this._directoryScope?.ready);
+        controls.empty.textContent = this._t(unavailable ? "Unavailable" : emptyText[field]);
+        controls.root.open = false;
+        if (!unavailable) {
+          if (paging) missingPaging = true;
+          else missingGroups = true;
+        }
+      }
       const signature = JSON.stringify(sorted);
       if (controls.options.dataset.options !== signature) {
         controls.options.replaceChildren(...sorted.map(choice => {
@@ -4281,7 +4297,14 @@ class VoipStackCard extends HTMLElement {
       controls.root.setAttribute("aria-busy", this._routingSettingsBusy ? "true" : "false");
       controls.summary.textContent = incomplete ? this._t("Unavailable") :
         sorted.filter(choice => selected.has(choice.id)).map(choice => choice.name).join(", ")
-        || this._t("Choose groups");
+        || this._t(field === "queues" ? "Choose queues" : "Choose groups");
+    }
+    const setup = this._els.groupSetup;
+    setup.hidden = this._hass?.user?.is_admin !== true || !(missingGroups || missingPaging);
+    if (!setup.hidden) {
+      const action = missingGroups && missingPaging ? "Choose Add ring group or queue, or Add paging group."
+        : missingGroups ? "Choose Add ring group or queue." : "Choose Add paging group.";
+      setup.lastElementChild.textContent = " · " + this._t(action);
     }
   }
 
@@ -4292,8 +4315,16 @@ class VoipStackCard extends HTMLElement {
       : voipStackEngine.phoneStateFor("", this._getConfigDeviceId());
     const states = Array.isArray(snapshot?.queue_states) ? snapshot.queue_states : [];
     container.hidden = !states.length;
-    if (container.contains?.(document.activeElement)) return;
+    // Keep an open native selector intact across unrelated phone events.
+    const signature = JSON.stringify([snapshot?.endpoint_id, states, !!this._routingSettingsBusy,
+      !!this._hass?.services?.voip_stack?.set_queue_agent_state, this._hass?.language]);
+    if (container.dataset.signature === signature) return;
+    container.dataset.signature = signature;
     container.replaceChildren();
+    if (!states.length) return;
+    const heading = document.createElement("strong");
+    heading.textContent = this._t("Your status in each queue");
+    container.appendChild(heading);
     for (const queue of states) {
       const row = document.createElement("div");
       row.className = "account-group-row";
@@ -4302,22 +4333,25 @@ class VoipStackCard extends HTMLElement {
       const reasons = Array.isArray(queue.unavailable_reasons) ? queue.unavailable_reasons : [];
       const reasonLabels = {queue_disabled: "Disabled", paused: "Paused", logged_out: "Logged out",
         offline: "Offline", dnd: "Do not disturb", busy: "Busy", reserved: "Reserved", wrap_up: "Wrap-up"};
-      if (reasons.length) label.textContent += ` · ${this._t(reasonLabels[reasons[0]] || reasons[0])}`;
+      const reason = reasons.find(value => value !== queue.state);
+      if (reason) label.textContent += ` · ${this._t(reasonLabels[reason] || reason)}`;
       label.title = [reasons.join(", "), queue.pause_reason,
         queue.wrap_up_remaining > 0 ? `${this._t("Wrap-up")}: ${Math.ceil(queue.wrap_up_remaining)}s` : "",
         queue.reserved_queue_id ? `${this._t("Reserved")}: ${queue.reserved_queue_id}` : "",
         queue.consecutive_misses > 0 ? `${this._t("Unanswered")}: ${queue.consecutive_misses}` : ""].filter(Boolean).join(" · ");
       const select = document.createElement("select");
       select.setAttribute("aria-label", String(queue.name || ""));
-      for (const [state, text] of [["available", "Available"], ["paused", "Paused"], ["logged_out", "Logged out"]]) {
+      for (const [state, text] of [["available", "Logged in"], ["paused", "Paused"], ["logged_out", "Signed out"]]) {
         const option = document.createElement("option");
         option.value = state;
         option.textContent = this._t(text);
         select.appendChild(option);
       }
       select.value = queue.state;
-      select.disabled = !!this._routingSettingsBusy;
-      select.onchange = () => this._setQueueAgentState(queue.queue_id, select.value);
+      select.disabled = !!this._routingSettingsBusy || !this._hass?.services?.voip_stack?.set_queue_agent_state;
+      select.onchange = () => {
+        if (container.contains(select)) this._setQueueAgentState(queue.queue_id, select.value);
+      };
       row.append(label, select);
       container.appendChild(row);
     }

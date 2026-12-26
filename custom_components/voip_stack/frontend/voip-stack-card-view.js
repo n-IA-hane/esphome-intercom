@@ -195,8 +195,11 @@ function buildMembershipControls(id, title, translate) {
   const options = document.createElement("div");
   options.className = "membership-options";
   root.append(summary, options);
-  row.append(label, root);
-  return { row, root, summary, options };
+  const empty = document.createElement("span");
+  empty.className = "membership-empty";
+  empty.hidden = true;
+  row.append(label, root, empty);
+  return { row, root, summary, options, empty };
 }
 
 function buildMediaDeviceControls(prefix, translate = (value) => value) {
@@ -1000,6 +1003,12 @@ export function buildMainCardSkeleton(cardVersion) {
         color: var(--secondary-text-color);
       }
       .account-group-row label { min-width: 0; text-align: left; }
+      .account-group-row[hidden], .membership-choice[hidden], .queue-states[hidden], .auto-answer-row[hidden], .group-setup[hidden] { display:none; }
+      .queue-states, .group-setup { margin-top: 10px; padding: 10px; border-radius: 8px; background: var(--secondary-background-color); text-align: start; }
+      .queue-states strong, .group-setup { font-size: .85em; }
+      .group-setup a { color: var(--primary-color); }
+      .queue-states select { padding: 6px; border-radius: 6px; background: var(--card-background-color); color: var(--primary-text-color); border: 1px solid var(--divider-color); }
+      .queue-states span { overflow-wrap: anywhere; }
       .paging-group-row[hidden] { display: none; }
       .paging-group-hint { grid-column: 1 / -1; font-size: 0.9em; }
       .membership-choice { min-width: 0; border: 1px solid var(--divider-color); border-radius: 6px; }
@@ -1487,6 +1496,7 @@ export function buildMainCardSkeleton(cardVersion) {
     };
     accountGroupsPanel.append(membershipControls.ring_group.row, membershipControls.queues.row);
     const queueStates = document.createElement("div");
+    queueStates.className = "queue-states";
     accountGroupsPanel.appendChild(queueStates);
 
     const pagingGroupRow = membershipControls.paging_groups.row;
@@ -1511,6 +1521,16 @@ export function buildMainCardSkeleton(cardVersion) {
     conferenceRingRow.appendChild(conferenceRingCheckbox);
     conferenceRingRow.appendChild(conferenceRingLabel);
     accountGroupsPanel.appendChild(conferenceRingRow);
+    const groupSetup = document.createElement("div");
+    groupSetup.className = "group-setup";
+    const settings = document.createElement("a");
+    settings.href = "/config/integrations/integration/voip_stack";
+    settings.target = "_blank";
+    settings.rel = "noopener";
+    settings.textContent = translate("Open VoIP Stack settings");
+    const steps = document.createElement("span");
+    groupSetup.append(settings, steps);
+    accountGroupsPanel.appendChild(groupSetup);
     settingsPanel.appendChild(accountGroupsPanel);
     const routingPanel = document.createElement("details");
     routingPanel.hidden = true;
@@ -1620,7 +1640,7 @@ export function buildMainCardSkeleton(cardVersion) {
       microphoneAntiAliasRow, microphoneAntiAliasCheckbox,
       videoCameraRow, videoCameraCheckbox,
       mediaDeviceViews: [idleMediaDevices],
-      accountGroupsPanel, extensionRow, extensionInput, membershipControls, queueStates, quickContacts,
+      accountGroupsPanel, groupSetup, pagingGroupHint, extensionRow, extensionInput, membershipControls, queueStates, quickContacts,
       conferenceRingRow, conferenceRingCheckbox,
       stats, err,
     };

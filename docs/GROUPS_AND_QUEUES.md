@@ -7,7 +7,7 @@ groups retain their separate shared-room behavior described in [Groups](GROUPS.m
 
 ## Create and edit a group
 
-Use **Add group** on the VoIP Stack integration to create a ring group, queue or
+Use **Add ring group or queue** on the VoIP Stack integration to create a ring group, queue or
 conference group.
 Choose a name, an optional numeric extension and the member phones. The group
 has its own configuration subentry and service device. Its internal identity
@@ -23,7 +23,7 @@ configured disabled fallback.
 
 A phone's account editor, membership entities, card and membership actions
 select existing groups. Entering a new membership name does not create a group;
-create it with **Add group** first. Ring, queue, paging and conference pickers
+create it with **Add ring group or queue** first. Ring, queue, paging and conference pickers
 use the same checkbox controls. Select several groups, reopen the list to add
 another, or clear the selection to leave them. Existing conference memberships
 are retained when their groups acquire a native configuration and device.
@@ -39,6 +39,16 @@ declarations. In a queue, **Queue members** is one vertical list: add a phone,
 drag its handle to change its order, or remove its row. The list contains both
 the members and their distribution order. HA displays their existing device
 names. A group rename keeps its identity and the agents' existing queue state.
+
+On the VoIP Dashboard Card, open **Options** and select an existing queue
+under **Queues**. If the list is empty, administrators can follow **Open
+VoIP Stack settings** to create a group.
+
+Under **Your status in each queue**, choose **Logged in**, **Paused** or
+**Signed out** for each queue separately. Pausing or signing out keeps your
+membership and position in the list. Clear the membership checkbox only
+when you want to leave the group. A phone using the same account can also
+change that state with [SIP keys](#sip-keys-and-blf).
 
 The **Keep empty** setting controls lifetime:
 
