@@ -2447,9 +2447,9 @@ class VoipStackCard extends HTMLElement {
         els.browserVideoHint.hidden = !(accountMode && showSettingsPanel && typeof enabled === "boolean");
         if (!els.browserVideoHint.hidden) {
           els.browserVideoHint.textContent = this._t(!enabled
-            ? "Video is off. In VoIP Stack settings, select “Enable SIP video for browser clients”."
+            ? "Video is off. In VoIP Stack settings, select 'Enable SIP video for browser clients'."
             : !this._accountSupportsVideo()
-              ? "Video is off for this account. Select “Allow video calls” in its settings."
+              ? "Video is off for this account. Select 'Allow video calls' in its settings."
               : cameraAvailable
                 ? "Remote video appears automatically. This switch only controls your camera."
                 : "Remote video appears automatically. Camera sharing is disabled in VoIP Stack.");

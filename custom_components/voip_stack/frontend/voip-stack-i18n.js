@@ -5,8 +5,8 @@
 
 const CS = {
   "Incoming video call": "Příchozí videohovor",
-  "Video is off. In VoIP Stack settings, select “Enable SIP video for browser clients”.": "Video je vypnuté. V nastavení VoIP Stack vyberte „Povolit SIP video pro klienty v prohlížeči“.",
-  "Video is off for this account. Select “Allow video calls” in its settings.": "Video je pro tento účet vypnuté. V jeho nastavení vyberte „Povolit videohovory“.",
+  "Video is off. In VoIP Stack settings, select 'Enable SIP video for browser clients'.": "Video je vypnuté. V nastavení VoIP Stack vyberte 'Povolit SIP video pro klienty v prohlížeči'.",
+  "Video is off for this account. Select 'Allow video calls' in its settings.": "Video je pro tento účet vypnuté. V jeho nastavení vyberte 'Povolit videohovory'.",
   "Remote video appears automatically. This switch only controls your camera.": "Video protistrany se zobrazí automaticky. Tento přepínač ovládá pouze vaši kameru.",
   "Remote video appears automatically. Camera sharing is disabled in VoIP Stack.": "Video protistrany se zobrazí automaticky. Sdílení kamery je ve VoIP Stack vypnuté.",
   "Resume": "Pokračovat",
@@ -751,8 +751,8 @@ const CS = {
 
 const PT_BR = {
   "Incoming video call": "Videochamada recebida",
-  "Video is off. In VoIP Stack settings, select “Enable SIP video for browser clients”.": "Vídeo desativado. Nas configurações do VoIP Stack, selecione “Ativar vídeo SIP para clientes no navegador”.",
-  "Video is off for this account. Select “Allow video calls” in its settings.": "O vídeo está desativado nesta conta. Nas configurações da conta, selecione “Permitir videochamadas”.",
+  "Video is off. In VoIP Stack settings, select 'Enable SIP video for browser clients'.": "Vídeo desativado. Nas configurações do VoIP Stack, selecione 'Ativar vídeo SIP para clientes no navegador'.",
+  "Video is off for this account. Select 'Allow video calls' in its settings.": "O vídeo está desativado nesta conta. Nas configurações da conta, selecione 'Permitir videochamadas'.",
   "Remote video appears automatically. This switch only controls your camera.": "O vídeo da outra pessoa aparece automaticamente. Esta opção controla apenas a sua câmera.",
   "Remote video appears automatically. Camera sharing is disabled in VoIP Stack.": "O vídeo da outra pessoa aparece automaticamente. O compartilhamento da câmera está desativado no VoIP Stack.",
   "Resume": "Retomar",
@@ -1582,8 +1582,8 @@ const PT_BR = {
 
 const DE = {
   "Incoming video call": "Eingehender Videoanruf",
-  "Video is off. In VoIP Stack settings, select “Enable SIP video for browser clients”.": "Video ist aus. Wähle in den Einstellungen von VoIP Stack „SIP-Video für Browser-Clients aktivieren“.",
-  "Video is off for this account. Select “Allow video calls” in its settings.": "Video ist für dieses Konto aus. Wähle in den Kontoeinstellungen „Videoanrufe erlauben“.",
+  "Video is off. In VoIP Stack settings, select 'Enable SIP video for browser clients'.": "Video ist aus. Wähle in den Einstellungen von VoIP Stack 'SIP-Video für Browser-Clients aktivieren'.",
+  "Video is off for this account. Select 'Allow video calls' in its settings.": "Video ist für dieses Konto aus. Wähle in den Kontoeinstellungen 'Videoanrufe erlauben'.",
   "Remote video appears automatically. This switch only controls your camera.": "Das Video der Gegenstelle erscheint automatisch. Dieser Schalter steuert nur deine Kamera.",
   "Remote video appears automatically. Camera sharing is disabled in VoIP Stack.": "Das Video der Gegenstelle erscheint automatisch. Die Kamerafreigabe ist in VoIP Stack deaktiviert.",
   "Resume": "Fortsetzen",
@@ -2328,8 +2328,8 @@ const DE = {
 
 const FR = {
   "Incoming video call": "Appel vidéo entrant",
-  "Video is off. In VoIP Stack settings, select “Enable SIP video for browser clients”.": "Vidéo désactivée. Dans les paramètres de VoIP Stack, sélectionnez « Activer la vidéo SIP pour les clients navigateur ».",
-  "Video is off for this account. Select “Allow video calls” in its settings.": "La vidéo est désactivée pour ce compte. Autorisez les appels vidéo dans ses paramètres.",
+  "Video is off. In VoIP Stack settings, select 'Enable SIP video for browser clients'.": "Vidéo désactivée. Dans les paramètres de VoIP Stack, sélectionnez « Activer la vidéo SIP pour les clients navigateur ».",
+  "Video is off for this account. Select 'Allow video calls' in its settings.": "La vidéo est désactivée pour ce compte. Autorisez les appels vidéo dans ses paramètres.",
   "Remote video appears automatically. This switch only controls your camera.": "La vidéo de votre interlocuteur apparaît automatiquement. Ce bouton ne commande que votre caméra.",
   "Remote video appears automatically. Camera sharing is disabled in VoIP Stack.": "La vidéo de votre interlocuteur apparaît automatiquement. Le partage de caméra est désactivé dans VoIP Stack.",
   "Resume": "Reprendre",
@@ -3074,8 +3074,8 @@ const FR = {
 
 const IT = {
   "Incoming video call": "Videochiamata in arrivo",
-  "Video is off. In VoIP Stack settings, select “Enable SIP video for browser clients”.": "Video disattivato. Nelle impostazioni di VoIP Stack seleziona «Abilita il video SIP per i client browser».",
-  "Video is off for this account. Select “Allow video calls” in its settings.": "Video disattivato per questo account. Nelle sue impostazioni seleziona «Consenti videochiamate».",
+  "Video is off. In VoIP Stack settings, select 'Enable SIP video for browser clients'.": "Video disattivato. Nelle impostazioni di VoIP Stack seleziona «Abilita il video SIP per i client browser».",
+  "Video is off for this account. Select 'Allow video calls' in its settings.": "Video disattivato per questo account. Nelle sue impostazioni seleziona «Consenti videochiamate».",
   "Remote video appears automatically. This switch only controls your camera.": "Il video dell'interlocutore appare automaticamente. Questo comando controlla solo la tua videocamera.",
   "Remote video appears automatically. Camera sharing is disabled in VoIP Stack.": "Il video dell'interlocutore appare automaticamente. L'invio dalla tua videocamera è disattivato in VoIP Stack.",
   "Resume": "Riprendi",
@@ -3822,8 +3822,8 @@ const IT = {
 
 const AR = {
   "Incoming video call": "مكالمة فيديو واردة",
-  "Video is off. In VoIP Stack settings, select “Enable SIP video for browser clients”.": "الفيديو معطّل. اختر «تفعيل فيديو SIP لعملاء المتصفح» في إعدادات VoIP Stack.",
-  "Video is off for this account. Select “Allow video calls” in its settings.": "الفيديو معطّل لهذا الحساب. اختر «السماح بمكالمات الفيديو» في إعداداته.",
+  "Video is off. In VoIP Stack settings, select 'Enable SIP video for browser clients'.": "الفيديو معطّل. اختر «تفعيل فيديو SIP لعملاء المتصفح» في إعدادات VoIP Stack.",
+  "Video is off for this account. Select 'Allow video calls' in its settings.": "الفيديو معطّل لهذا الحساب. اختر «السماح بمكالمات الفيديو» في إعداداته.",
   "Remote video appears automatically. This switch only controls your camera.": "يظهر فيديو الطرف الآخر تلقائيًا. يتحكم هذا الخيار بالكاميرا الخاصة بك فقط.",
   "Remote video appears automatically. Camera sharing is disabled in VoIP Stack.": "يظهر فيديو الطرف الآخر تلقائيًا. مشاركة الكاميرا معطّلة في VoIP Stack.",
   "Resume": "استئناف",
