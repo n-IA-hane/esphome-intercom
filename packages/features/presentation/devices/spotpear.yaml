@@ -5,7 +5,10 @@
 
 # Spotpear presentation composed from shared behavior and board layout.
 packages:
-  runtime: !include '../round_runtime.yaml'
+  runtime: !include
+    file: ../round_runtime.yaml
+    vars:
+      _round_swipe_dialer: false
   layout: !include '../layouts/round_240.yaml'
   status_labels: !include ../round_status.yaml
 

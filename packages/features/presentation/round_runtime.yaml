@@ -111,7 +111,9 @@ script:
       int next = current + step;
       while (next >= 0 && next <= 3) {
         if ((next == 0 && ${ 'true' if _fw_voice else 'false' }) ||
-            ((next == 1 || next == 2) && ${ 'true' if _round_has_phone else 'false' }) || next == 3) break;
+            (next == 1 && ${ 'true' if _round_has_phone else 'false' }) ||
+            (next == 2 && ${ 'true' if _round_has_phone and _round_swipe_dialer | default(true) else 'false' }) ||
+            next == 3) break;
         next += step;
       }
       if (next < 0 || next > 3) return;

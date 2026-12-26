@@ -480,7 +480,7 @@ def make_host_config(config, page_id, width, height, build_parent, pointer=False
                 after += 'printf("UI_RECEIVER op=' + name + ' after=%u mutations=%u\\n",unsigned(id(voip_dial_length)),id(ui_buffer_mutations));'
                 original["then"] = [{"lambda": Lambda(before)}, *original["then"], {"lambda": Lambda(after)}]
             scripts.append(original)
-        for name in ("call_to_va", "swipe_to_va"):
+        for name in ("call_to_va", "swipe_to_va", "call_to_dialer", "dialer_to_contacts"):
             original = copy.deepcopy(find_id(config, "script", name))
             if name == "call_to_va":
                 original["then"] = [{"lambda": Lambda("id(ui_assistant_events)++;")}, *original["then"]]
@@ -617,7 +617,9 @@ def make_host_config(config, page_id, width, height, build_parent, pointer=False
         elif find_id(config, "script", owner):
             original = find_id(config, "script", owner)
             actions = [{"lambda": Lambda("id(ui_navigation_events)++;")}]
-            if pointer and owner == "switch_to_va":
+            if pointer and owner == "reposition_widgets":
+                actions = [{"script.execute": "ui_phone_geometry"}]
+            elif pointer and owner == "switch_to_va":
                 actions = [{"lambda": Lambda("id(settings_active) = false;")}, {"script.execute": "draw_display"}]
             elif owner in ("voip_dial_append", "voip_dial_backspace"):
                 actions = [{"lambda": Lambda("id(ui_digit_events)++;")}]
@@ -798,13 +800,13 @@ def make_host_config(config, page_id, width, height, build_parent, pointer=False
           const auto idle_stops = id(idle_anim).stops;
           gesture(id(idle_page)->obj,1,id(call_idle_page)->obj);
           if(id(idle_anim).stops != idle_stops + 1) ::exit(100);
-          gesture(id(call_idle_page)->obj,1,id(call_dialer_page)->obj);
+          OPEN_KEYPAD
           gesture(id(call_dial_row_123)->obj,1,id(SETTINGS_PAGE)->obj);
           // The preceding end snapshot deliberately left the title off-screen.
           // A title gesture starts with the same visible-title precondition as a user.
           lv_obj_scroll_to_y(id(settings_page_wrapper),0,LV_ANIM_OFF); input.pump(50);
-          gesture(id(settings_page_header),-1,id(call_dialer_page)->obj,true);
-          gesture(id(call_dial_row_123)->obj,-1,id(call_idle_page)->obj);
+          gesture(id(settings_page_header),-1,id(BEFORE_OPTIONS)->obj,true);
+          RETURN_TO_LIST
           gesture(id(call_idle_page)->obj,-1,id(idle_page)->obj);
           printf("UI_POINTER ordered_navigation=pass bounded_ends=pass real_registry=pass\n");
           enter_dialer();
@@ -845,17 +847,19 @@ def make_host_config(config, page_id, width, height, build_parent, pointer=False
             const int x=body.x1+20,y=(body.y1+body.y2)/2;
             input.swipe(x,y,x,y+(boundary?-80:80));input.pump(300);
             const char *target=lv_screen_active()==id(SETTINGS_PAGE)->obj?"settings":
-              lv_screen_active()==id(call_dialer_page)->obj?"dialer":"other";
+              lv_screen_active()==id(call_dialer_page)->obj?"dialer":
+              lv_screen_active()==id(call_idle_page)->obj?"contacts":"other";
             printf("UI_POINTER options_body_boundary=%s delta=%d scroll_before=%d scroll_after=%d top_before=%d bottom_before=%d page_gestures=%llu body_gestures=%llu navigation_calls=%u target=%s writes=%u\n",
               boundary?"bottom":"top",boundary?1:-1,before,int(lv_obj_get_scroll_y(wrapper)),top,bottom,
               static_cast<unsigned long long>(input.count(screen_gestures)),static_cast<unsigned long long>(input.count(body_gestures)),
               id(ui_navigation_events),target,id(ui_owner_writes));
             if(id(ui_owner_writes)||esphome::ui_fixture::dial_requests||esphome::ui_fixture::voip_action_writes) ::exit(95);
-            if(!boundary && (lv_screen_active()!=id(call_dialer_page)->obj || id(ui_navigation_events)!=1)) ::exit(96);
+            if(!boundary && (lv_screen_active()!=id(BEFORE_OPTIONS)->obj || id(ui_navigation_events)!=1)) ::exit(96);
             if(boundary && lv_screen_active()!=id(SETTINGS_PAGE)->obj) ::exit(97);
           }
           enter_view(1);id(phone).idle=false;id(phone).in_call=true;id(draw_display).execute();input.pump(60);
           if(lv_screen_active()!=id(call_in_call_page)->obj) ::exit(78);
+          IN_CALL_KEYPAD
           lv_obj_t *hangup=nullptr;
           for(unsigned i=0;i<lv_obj_get_child_count(id(call_in_call_page)->obj);++i){
             auto *child=lv_obj_get_child(id(call_in_call_page)->obj,i);
@@ -951,6 +955,37 @@ def make_host_config(config, page_id, width, height, build_parent, pointer=False
           MODE_DROPDOWN
           for(unsigned i=0;i<3;i++)lv_obj_remove_event_dsc(trace_objects[i],trace_descriptors[i]);
         '''.replace("SETTINGS_PAGE", page_id).replace("APPLY_OVERLAY_POLICY", policy or "(void)target;")
+        button_dialer = "call_idle_keypad_btn" in declared
+        pointer_code = pointer_code.replace("BEFORE_OPTIONS", "call_idle_page" if button_dialer else "call_dialer_page")
+        pointer_code = pointer_code.replace("OPEN_KEYPAD", r"""
+          auto tap_button = [&](lv_obj_t *button, lv_obj_t *expected) {
+            lv_obj_update_layout(lv_screen_active());
+            lv_area_t bounds; lv_obj_get_coords(button, &bounds);
+            input.tap((bounds.x1+bounds.x2)/2,(bounds.y1+bounds.y2)/2); input.pump(350);
+            if(lv_screen_active()!=expected || esphome::ui_fixture::dial_requests ||
+               esphome::ui_fixture::voip_action_writes || id(ui_buffer_mutations)) ::exit(133);
+          };
+          gesture(id(call_idle_page)->obj,1,id(SETTINGS_PAGE)->obj);
+          lv_obj_scroll_to_y(id(settings_page_wrapper),0,LV_ANIM_OFF);input.pump(50);
+          gesture(id(settings_page_header),-1,id(call_idle_page)->obj,true);
+          tap_button(id(call_idle_keypad_btn),id(call_dialer_page)->obj);
+          tap_button(id(call_dial_contacts_btn),id(call_idle_page)->obj);
+          tap_button(id(call_idle_keypad_btn),id(call_dialer_page)->obj);
+          printf("UI_POINTER keypad_button=pass contacts_button=pass swipe_skips_keypad=pass\n");
+        """.replace("SETTINGS_PAGE", page_id) if button_dialer else
+            "gesture(id(call_idle_page)->obj,1,id(call_dialer_page)->obj);")
+        pointer_code = pointer_code.replace("RETURN_TO_LIST",
+            ("tap_button(id(call_idle_keypad_btn),id(call_dialer_page)->obj);" if button_dialer else "") +
+            "gesture(id(call_dial_row_123)->obj,-1,id(call_idle_page)->obj);")
+        pointer_code = pointer_code.replace("IN_CALL_KEYPAD", r"""
+          tap_button(id(call_keypad_btn),id(call_dialer_page)->obj);
+          if(!lv_obj_is_hidden(id(call_dial_contacts_btn))) ::exit(134);
+          input.tap((digits.x1+digits.x2)/2,(digits.y1+digits.y2)/2);
+          if(esphome::ui_fixture::voip_action_writes!=1 || id(ui_buffer_mutations)) ::exit(135);
+          esphome::ui_fixture::voip_action_writes=0;
+          gesture(id(call_dial_row_123)->obj,-1,id(call_in_call_page)->obj);
+          printf("UI_POINTER connected_keypad=pass dtmf=pass swipe_returns_to_call=pass\n");
+        """ if button_dialer else "")
         pointer_code = re.sub(r"MICROPHONE_PROBE_START(.*?)MICROPHONE_PROBE_END",
             lambda match: match[1].replace("id(mic_gain)", f"id({microphone_owner})") if microphone_owner
                 else 'printf("UI_POINTER microphone_control=absent\\n");', pointer_code, flags=re.S)

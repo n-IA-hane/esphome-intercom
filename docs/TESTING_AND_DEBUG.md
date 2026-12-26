@@ -695,8 +695,10 @@ calling a gesture handler directly does not exercise hit testing or bubbling.
 
 For round profiles with VoIP, add `--pointer` to exercise the production
 startup page registry, page selector and LVGL pointer input. Check the bounded
-Assist -> Contacts -> Dialer -> Options sequence: UP advances, DOWN goes back,
-and neither end wraps. Inside Options, scroll the list back to the top and
+Assist -> Contacts -> Options sequence on Spotpear FULL. Open the keypad
+above Contacts, then return using the contacts icon. BOX V2 FULL keeps
+Dialer between Contacts and Options. Swipe up to advance and down to go
+back. Neither end wraps. Inside Options, scroll the list back to the top and
 swipe down from the title. Check that dragging the body scrolls without
 leaving the page. During a call, a recognized swipe
 must not become a hangup, while a normal hangup tap must still work. These

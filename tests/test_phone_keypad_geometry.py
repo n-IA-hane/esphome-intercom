@@ -75,6 +75,20 @@ def test_round_keypad_uses_the_freed_call_space_without_clipping_or_losing_hits(
         printf("KEYPAD_GEOMETRY size=$SIZE mode=%s key_h=%d call_w=%d call_h=%d call_y=%d circle=pass labels=pass\n",
           id(phone).in_call?"connected":"idle",int(first.y2-first.y1+1),int(action.x2-action.x1+1),int(action.y2-action.y1+1),action.y1);
     '''.replace("$SIZE", str(size))
+    if size == 240:
+        check += r"""
+        {
+          auto *contacts = id(call_dial_contacts_btn);
+          if (lv_obj_is_hidden(contacts) != id(phone).in_call) ::exit(122);
+          if (id(phone).idle) {
+            lv_area_t back, number;
+            lv_obj_get_coords(contacts, &back);
+            lv_obj_get_coords(id(call_dial_value_label), &number);
+            if (!in_circle(back) || !in_circle(number) || back.y2 >= number.y1 || number.y2 >= first.y1)
+              ::exit(123);
+          }
+        }
+        """
     hit = r'''
         esphome::ui_fixture::PointerProbe input(lv_display_get_default());
         lv_area_t box;lv_obj_get_coords(id(call_dial_row_123)->obj,&box);

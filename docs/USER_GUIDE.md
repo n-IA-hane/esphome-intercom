@@ -309,6 +309,11 @@ If this is the only line you need, you're done. To use another line, decide
 whether to [move the phone](#move-an-esphome-phone-to-another-sip-account)
 or [keep both accounts](#keep-two-sip-accounts-on-the-same-esp).
 
+On **Spotpear Ball V2 FULL**, swipe up from Assist to see Contacts. Tap
+the keypad above the list to dial an extension. Tap the contacts icon
+above the number to go back. During a call, the keypad sends DTMF tones
+for voice menus. Swipe down to return to the call controls.
+
 #### Control the ESP from a dashboard
 
 Add a **VoIP Stack Card**, choose **ESP mirror** and select the phone.

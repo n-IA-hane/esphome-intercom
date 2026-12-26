@@ -550,12 +550,28 @@ defaults:
     on_swipe_up: ${_round_navigation_up}
     on_swipe_down: ${_round_navigation_down}
     widgets:
-    - label:
+    - button:
+        id: call_idle_keypad_btn
         align: TOP_MID
-        y: 8%
-        text: "\U000F06CB"
-        text_color: 0x606060
-        text_font: font_title
+        y: 7
+        width: 52
+        height: 40
+        bg_opa: TRANSP
+        border_width: 0
+        pad_all: 0
+        shadow_opa: TRANSP
+        scrollable: false
+        gesture_bubble: true
+        on_short_click:
+        - script.execute: call_to_dialer
+        widgets:
+        - label:
+            align: CENTER
+            text: "\U000F061C"
+            text_color: 0x66D9FF
+            text_font: font_title
+            scrollable: false
+            gesture_bubble: true
     - obj:
         id: phone_contacts_container
         align: TOP_MID
@@ -792,6 +808,28 @@ defaults:
     on_swipe_down: ${_round_navigation_down}
     on_swipe_up: ${_round_navigation_up}
     widgets:
+    - button:
+        id: call_dial_contacts_btn
+        align: TOP_MID
+        y: 4
+        width: 52
+        height: 28
+        bg_opa: TRANSP
+        border_width: 0
+        pad_all: 0
+        shadow_opa: TRANSP
+        scrollable: false
+        gesture_bubble: true
+        on_short_click:
+        - script.execute: dialer_to_contacts
+        widgets:
+        - label:
+            align: CENTER
+            text: "\U000F06CB"
+            text_color: 0x66D9FF
+            text_font: font_title
+            scrollable: false
+            gesture_bubble: true
     - label:
         id: call_dial_value_label
         align: TOP_MID
@@ -1001,14 +1039,15 @@ defaults:
     };
 
     const bool connected_keypad = id(phone).is_in_call();
-    const int number_y = h * (connected_keypad ? 12 : 16) / 240;
-    const int number_h = connected_keypad ? lv_font_get_line_height(lv_obj_get_style_text_font(id(call_dial_value_label), LV_PART_MAIN)) : std::max(24, h * 26 / 240);
+    lv_obj_set_hidden(id(call_dial_contacts_btn), connected_keypad);
+    const int number_y = connected_keypad ? 12 : 32;
+    const int number_h = lv_font_get_line_height(lv_obj_get_style_text_font(id(call_dial_value_label), LV_PART_MAIN));
     const int duration_y = h * 36 / 240;
     const int duration_h = lv_font_get_line_height(lv_obj_get_style_text_font(id(call_dial_duration_label), LV_PART_MAIN));
     const int gap = std::max(3, h * 3 / 240);
     const int call_h = std::max(34, h * 34 / 240);
     const int call_y = h - std::max(8, h * 8 / 240) - call_h;
-    const int keys_y = std::max(h * 54 / 240, connected_keypad ? duration_y + duration_h + gap : 0);
+    const int keys_y = std::max(h * 54 / 240, connected_keypad ? duration_y + duration_h + gap : number_y + number_h + 2);
     const int row_h = std::max(29, (call_y - keys_y - 4 * gap) / 4);
     fit_centered_band(id(call_dial_value_label), number_y, number_h, 6);
     fit_centered_band(id(call_dial_duration_label), duration_y, duration_h, 6);

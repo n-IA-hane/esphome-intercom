@@ -127,6 +127,8 @@ def test_production_page_runs_real_lvgl_owner_sync_and_snapshot(tmp_path, scene,
     assert "UI_POINTER passive_row_child_switch=pass writes=1" in log
     assert "id: ui_mic_vol_slider" not in (output / "host.yaml").read_text()
     if scene == "spot240":
+        assert "UI_POINTER keypad_button=pass contacts_button=pass swipe_skips_keypad=pass" in log
+        assert "UI_POINTER connected_keypad=pass dtmf=pass swipe_returns_to_call=pass" in log
         assert "UI_POINTER microphone_owner=microphone_pga minimum=0 maximum=36" in log
         for value in (24, 36):
             assert f"UI_POINTER mic_value={value} knob=pass extended_topmost=pass no_switch_overlap=pass" in log
