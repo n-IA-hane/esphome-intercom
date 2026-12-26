@@ -585,6 +585,16 @@ jobs:
             label: VoIP-only dual-microphone AEC and Opus with the native UI
             profile: yamls/voip-only/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-voip.yaml
             build_dir: box-v2-voip-only
+          - variant: voip-only
+            job_name: generic-s3-single-bus-firmware
+            label: Generic ESP32-S3 single-bus VoIP with 4 MB flash
+            profile: yamls/voip-only/single-bus/generic-s3-voip.yaml
+            build_dir: generic-s3-single-bus
+          - variant: voip-only
+            job_name: generic-s3-dual-bus-firmware
+            label: Generic ESP32-S3 dual-bus VoIP with 4 MB flash
+            profile: yamls/voip-only/dual-bus/generic-s3-voip.yaml
+            build_dir: generic-s3-dual-bus
     env:
       FIRMWARE_VARIANT: ${{ matrix.variant }}
       FIRMWARE_PROFILE: ${{ matrix.profile }}

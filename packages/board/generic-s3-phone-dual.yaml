@@ -10,12 +10,13 @@ esphome:
   friendly_name: ${friendly_name}
 esp32:
   board: freenove_esp32_s3_wroom
+  flash_size: 4MB
   flash_mode: dio
   variant: esp32s3
   framework:
     type: esp-idf
     advanced:
-      compiler_optimization: PERF
+      compiler_optimization: SIZE
     sdkconfig_options:
       CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: y
       CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG: y

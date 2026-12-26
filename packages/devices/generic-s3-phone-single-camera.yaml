@@ -24,6 +24,9 @@ esp32:
   board: ${board_type}
   flash_size: ${board_flash_size}
   flash_mode: ${board_flash_mode}
+  framework:
+    advanced:
+      compiler_optimization: PERF
 psram:
   mode: ${board_psram_mode}
   speed: ${board_psram_speed}

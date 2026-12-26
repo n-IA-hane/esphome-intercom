@@ -668,6 +668,11 @@ def test_standalone_phone_has_no_implicit_led_or_coordinator(tmp_path, profile_p
     assert ('light' in document) is ('status_led' in features or (shipped and 'display' in features))
     assert ('microphone' in document) is ('speaker-only' not in profile_path)
     assert ('speaker' in document) is ('mic-only' not in profile_path)
+    if Path(profile_path).name in {'generic-s3-voip.yaml', 'generic-s3-voip-camera.yaml'}:
+        camera = profile_path.endswith('-camera.yaml')
+        board = document['esp32']
+        assert board['flash_size'] == ('8MB' if camera else '4MB')
+        assert board['framework']['advanced']['compiler_optimization'] == ('PERF' if camera else 'SIZE')
     samples = {'yamls/voip-only/single-bus/spotpear-ball-v2-voip.yaml',
                'yamls/voip-only/single-bus/waveshare-p4-touch-videophone-h264.yaml'}
     if shipped and profile_path not in samples:

@@ -22,6 +22,7 @@ REQUIRED_CI_JOBS = frozenset({
     "browser-presentation", "assist-media-host", "documentation", "editorial",
     "mipi-driver-host (5)", "mipi-driver-host (6)", "box-v2-firmware",
     "box-v2-voip-only-firmware", "ws3-public-firmware",
+    "generic-s3-single-bus-firmware", "generic-s3-dual-bus-firmware",
 })
 
 
