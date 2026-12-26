@@ -53,6 +53,12 @@ def test_full_gain_controls_and_provider_selection(tmp_path, profile, mic_defaul
         assert source['gain_factor'] == 1
     providers = [component for entry in current['external_components'] for component in entry['components']]
     assert {'micro_wake_word', 'audio_http'}.isdisjoint(providers)
+    if "box-v2" in profile:
+        # Stock Assist does not signal a final non-continuous idle. The
+        # redraw guard and the matching callback must be selected together.
+        draw = next(script for script in current["script"] if str(script["id"]) == "draw_display")
+        assert ("id(va).is_running()" in text(draw)) is legacy
+        assert ("id(draw_display).execute()" in text(current["voice_assistant"].get("on_idle", []))) is legacy
     assert 'micro_wake_word' in current
     assert any(item['platform'] == 'audio_http' for item in current['media_source'])
     for component in ('voice_assistant', 'speaker_source'):

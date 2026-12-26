@@ -295,6 +295,7 @@ def test_round_assist_returns_to_the_connected_call(profile, tmp_path):
     # Stop at the actual LVGL handoff. No animation, SPI or widget mocks
     # participate in the board's decision about which page to display.
     draw = draw[:draw.index("id(runtime_rendered_page) = page_name;")]
+    idle_hook, = (step["lambda"] for step in config["voice_assistant"]["on_idle"] if "lambda" in step)
     pages = sorted(set(re.findall(r"id\((\w+_page)\)->obj", draw)))
     begin = scripts["runtime_ui_call_begin"]["then"][1]["lambda"]
     end = scripts["runtime_ui_call_end"]["then"][0]["lambda"]
@@ -309,6 +310,17 @@ def test_round_assist_returns_to_the_connected_call(profile, tmp_path):
 #include <vector>
 #define id(name) name
 struct lv_obj_t { lv_obj_t *obj=this; };
+lv_obj_t *active_screen=nullptr;
+lv_obj_t *lv_disp_get_scr_act(void *) {return active_screen;}
+struct Voice {
+  bool running=false;
+  bool is_running() const {return running;}
+  bool is_continuous() const {return false;}
+} va;
+struct DrawDisplay {
+  void execute();
+  void operator()() { execute(); }
+} draw_display;
 struct Phone {
   bool active=false;
   bool is_active() const { return active; }
@@ -335,7 +347,8 @@ std::string displayed;
 """
     source += constants + "\n"
     source += "\n".join(f"lv_obj_t {page}_obj, *{page}=&{page}_obj;" for page in pages)
-    source += "\nvoid draw_display() {\n" + draw + "\ndisplayed=page_name;\n}\n"
+    source += "\nvoid DrawDisplay::execute() {\n" + draw + "\nactive_screen=target; displayed=page_name;\n}\n"
+    source += "void va_idle() { va.running=false;\n" + idle_hook + "\n}\n"
     source += "void render(int value) { ui_state=value;\n" + project + "\n" + phone_step + "\ndraw_display(); }\n"
     source += f"void ui_va_end() {{ runtime_response_text_ready={cleanup['value']}; }}\n"
     source += "void start_call() {\n" + begin + "\n}\nvoid end_call() {\n" + end + "\n" + close_keypad + "\n}\n"
@@ -358,6 +371,27 @@ int main() {
     runtime_response_text_ready=true;
     render(ui_state_va_replying); assert(displayed=="replying");
     draw_display(); assert(displayed=="replying" && current_mode==0);
+    // The player can finish before Assist starts the next listening turn.
+    // The intervening call policy and unrelated redraws must never expose
+    // the in-call page while the existing conversation is still running.
+    runtime.responding=false;
+    va.running=true;
+    ui_va_end();
+    render(ui_state_call_in_call);
+    assert(displayed=="replying");
+    draw_display(); assert(displayed=="replying");
+    render(ui_state_mww_recent); assert(displayed=="listening");
+    render(ui_state_va_listening); assert(displayed=="listening");
+    render(ui_state_va_thinking); assert(displayed=="thinking");
+    runtime.responding=true;
+    render(ui_state_va_replying); assert(displayed=="replying");
+    runtime.responding=false;
+    ui_va_end();
+    render(ui_state_call_in_call); assert(displayed=="replying");
+    va_idle(); assert(displayed=="call_in_call");
+    render(ui_state_va_listening);
+    runtime.responding=true;
+    render(ui_state_va_replying);
     // The response drains without another on_in_call callback.
     runtime.responding=false;
     ui_va_end();
@@ -369,6 +403,13 @@ int main() {
     assert(!runtime_response_text_ready);
     voip_dialer_active=true;
     render(ui_state_call_in_call); assert(displayed=="call_dialer");
+    render(ui_state_va_listening);
+    runtime.responding=true;
+    render(ui_state_va_replying); assert(displayed=="replying");
+    va.running=true;
+    runtime.responding=false;
+    render(ui_state_call_in_call); assert(displayed=="replying");
+    va_idle(); assert(displayed=="call_dialer");
     phone.active=false;
     end_call();
     render(ui_state_idle);

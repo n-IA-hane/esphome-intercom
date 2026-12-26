@@ -6,6 +6,7 @@
 # Shared call-page ownership, navigation and content for round displays.
 packages:
   lifecycle: !include 'lifecycle.yaml'
+  assist_return: ${ _round_assist_return if _round_assist_idle else {} }
   navigation: !include '../../../lvgl/spotpear_voip/nav_full.yaml'
 globals:
 - id: previous_mode
@@ -202,6 +203,22 @@ voip_stack:
       id(update_call_idle_labels).execute();
       id(draw_display).execute();
 defaults:
+  # Only the Intercom provider signals idle after a non-continuous run.
+  _round_assist_idle: ${ _fw_voice and "voice_assistant" in (esphome_legacy_audio_providers | default(["voice_assistant"])) }
+  _round_assist_return:
+    voice_assistant:
+      id: va
+      on_idle:
+      - lambda: |-
+          if (id(ui_state) == ${ui_state_call_in_call} && id(phone).is_in_call() &&
+              lv_disp_get_scr_act(nullptr) == id(replying_page)->obj)
+            id(draw_display).execute();
+  _round_assist_handoff: |-
+    // Playback can finish before Assist starts its next listening turn.
+    // Keep Reply until that turn or the provider's final idle callback.
+    if (phone_in_call && id(ui_state) == ${ui_state_call_in_call} &&
+        lv_disp_get_scr_act(nullptr) == id(replying_page)->obj &&
+        id(va).is_running() && !id(va).is_continuous()) return;
   _round_phone_state: |
     const bool phone_active = id(phone).is_active();
     const bool phone_ringing = id(phone).is_ringing();
@@ -219,6 +236,7 @@ defaults:
 
     else if (id(current_mode) == 1) {
       // VoIP mode
+      ${ _round_assist_handoff if _round_assist_idle else '' }
       if (phone_ringing) {
         target = id(call_ringing_in_page)->obj;
       } else if (phone_calling) {
