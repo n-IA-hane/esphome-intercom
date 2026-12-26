@@ -10,7 +10,7 @@ another SIP/media engine or a temporary capture server.
 | [`native_no_wifi_signal.yaml`](native_no_wifi_signal.yaml) | Same diagnostics without RSSI polling | Recommended for P4/C6 hosted Wi-Fi, where polling crosses the RPC link |
 | [`playback.yaml`](playback.yaml) | Snapshot/watch of the existing announcement path | Observes only; does not start, stop or recover playback |
 | [`screenshot.yaml`](screenshot.yaml) | Take screenshot button and native `take_screenshot` action | Configure the standalone capture component/backend separately |
-| [`touch.yaml`](touch.yaml) | Optional native `touch(x, y)` action | Sends one normal LVGL coordinate tap; it is an interaction, not passive monitoring |
+| [`touch.yaml`](touch.yaml) | Optional native `touch` and `swipe` actions | Sends gestures to the live LVGL display through the standalone touch package |
 | [`spotpear_levels.yaml`](spotpear_levels.yaml) | Spotpear Ball V2 FULL AFE microphone and playback feedback | Standard I2S, left microphone and right ES8311 feedback |
 | [`tdm_levels.yaml`](tdm_levels.yaml) | WS3 V2 dual-microphone FULL AFE and P4 FULL input levels | TDM microphones on slots 0 and 2, hardware reference on slot 1 |
 | [`runtime.yaml`](runtime.yaml) | Native `runtime_event`, `runtime_set_activity` and `runtime_dump` actions | Event meanings belong to the selected YAML/runtime profile |
@@ -22,7 +22,7 @@ settings when adding a diagnostic package.
 
 See [Playback diagnostics](../../docs/playback_diagnostics.md),
 [ESP Screenshot](../../docs/ESP_SCREENSHOT.md) and the
-[coordinate-tap guide](../../esphome/components/lvgl_touch_diagnostic/README.md).
+[LVGL touch and swipe guide](https://github.com/n-IA-hane/esphome-lvgl-touch/tree/dev).
 For physical panel claims, distinguish a synchronized framebuffer/LVGL capture
 from independently observed panel presentation.
 

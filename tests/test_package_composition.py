@@ -718,6 +718,21 @@ def test_p4_feature_composition(tmp_path, profile_path, features):
         assert generated.returncode == 0, generated.stdout + generated.stderr
 
 
+def test_coordinate_input_stays_opt_in_and_delegates_to_standalone_package():
+    wrapper = yaml_util.load_yaml(ROOT / 'packages/diagnostics/touch.yaml')
+    assert wrapper == {'packages': {
+        'lvgl_touch': 'github://n-IA-hane/esphome-lvgl-touch/packages/touch.yaml@dev',
+    }}
+    # No stock firmware should silently gain remote control of its display.
+    profiles = subprocess.check_output(
+        ['git', 'ls-files', '--', 'yamls/*.yaml'], cwd=ROOT, text=True,
+    ).splitlines()
+    assert profiles
+    for path in profiles:
+        text = (ROOT / path).read_text()
+        assert 'diagnostics/touch.yaml' not in text and 'esphome-lvgl-touch/' not in text, path
+
+
 def test_legacy_runtime_packages_resolve_to_the_canonical_bindings(tmp_path):
     """Emulate a remote cache, without requiring sibling-relative includes."""
     from esphome.components.packages import resolve_packages

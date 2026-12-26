@@ -190,6 +190,12 @@ frame, or turn on **Live** to follow changes. In live mode the ESP sends a
 new image only when the picture changes. The classic call controls remain
 available with remote control turned off.
 
+**Have an LVGL display without a phone?** [ESP Remote Desktop](https://github.com/n-IA-hane/esphome-lvgl-touch)
+is a standalone Home Assistant card. It combines the same LVGL pointer input
+with [ESPHome Screenshot](https://github.com/n-IA-hane/esphome-screenshot/tree/dev).
+Existing ESP mirror users can keep their card and the optional
+[touch package](packages/diagnostics/touch.yaml).
+
 ## Contacts in the Home Assistant sidebar
 
 VoIP Stack adds **Contacts** to the left sidebar for Home Assistant administrators.

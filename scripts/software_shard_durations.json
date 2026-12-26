@@ -142,7 +142,6 @@
     "tests/test_lvgl_round_text_config.py": 213.7,
     "tests/test_lvgl_settings_composition.py": 156.7,
     "tests/test_lvgl_switch_binding_runtime.py": 0.8,
-    "tests/test_lvgl_touch_config.py": 1.1,
     "tests/test_lvgl_visibility_config.py": 52.8,
     "tests/test_maintenance_audio_ownership.py": 7.3,
     "tests/test_managed_sip_username.py": 0.0,

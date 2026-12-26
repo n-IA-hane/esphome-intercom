@@ -41,7 +41,8 @@ capture when memory is insufficient, preserving the last successful image.
 Use the canonical resource formulas for the actual screen size rather than
 copying a small S3 buffer budget to an 800x1280 P4.
 
-The optional [coordinate touch and swipe](../esphome/components/lvgl_touch_diagnostic/README.md)
-provide separate native `touch(x, y)` and `swipe(x1, y1, x2, y2, duration_ms)`
+For [coordinate touch and swipe](https://github.com/n-IA-hane/esphome-lvgl-touch/tree/dev),
+include [touch.yaml](../packages/diagnostics/touch.yaml) in the firmware. This
+optional package loads the standalone component and exposes separate native `touch(x, y)` and `swipe(x1, y1, x2, y2, duration_ms)`
 actions that use normal LVGL hit testing and cooperative input processing.
 They neither capture pixels nor directly invoke a phone's hangup implementation.

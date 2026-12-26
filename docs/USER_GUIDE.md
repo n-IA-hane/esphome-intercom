@@ -312,7 +312,7 @@ use **SIP account** mode and select the same account.
 <img src="images/phone-cards/esp-mirror.png" width="360" alt="An ESP mirror card controls the physical handset.">
 
 **Use the phone's screen instead of the dialer.** On an ESP with screenshot
-and touch support, create a Home Assistant [Template Image helper](https://github.com/n-IA-hane/esphome-screenshot#optional-home-assistant-capture-and-view-with-one-click)
+and [LVGL touch support](https://github.com/n-IA-hane/esphome-lvgl-touch/tree/dev), create a Home Assistant [Template Image helper](https://github.com/n-IA-hane/esphome-screenshot#optional-home-assistant-capture-and-view-with-one-click)
 for its screenshot and attach it to the same ESPHome device. In the card editor,
 turn on **Open in remote control mode** (YAML `remote_control: true`). The
 remote screen replaces the contact picker and Call button. Leave this option
