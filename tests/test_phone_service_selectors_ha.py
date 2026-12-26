@@ -320,3 +320,24 @@ async def test_quick_manual_external_number_is_callable_from_a_group_and_an_acti
         route = resolve_ha_router(target, list(directory.snapshot()), trunk_ready=True)
         assert route.action is RouteAction.TRUNK
         assert target == route.target == entry.number
+
+
+async def test_visible_mailbox_offers_a_separate_public_deposit_route(phone_lab):
+    from homeassistant.config_entries import ConfigSubentry
+
+    lab = phone_lab
+    await register_actions(lab.hass)
+    lab.hass.config_entries.async_add_subentry(lab.entry, ConfigSubentry(
+        subentry_type="phone", title="Casa", unique_id="phone:private-casa",
+        data={"kind": "sip_account", "username": "Casa", "name": "Casa",
+              "voicemail": {"enabled": True}, "enabled": True}))
+    rows = configured_rows()
+    lab.runtime.directory = PhoneDirectory(rows)
+    actions = await descriptions(lab)
+    for service in ("call", "transfer", "forward"):
+        options = actions[service]["fields"]["destination"]["selector"]["select"]["options"]
+        assert any(row["value"] == "voicemail.Casa" and "Casa" in row["label"] for row in options)
+        assert "private-casa" not in repr(options)
+    lab.runtime.directory.replace([row for row in rows if row.id != "Casa"])
+    updated = await descriptions(lab)
+    assert "voicemail.Casa" not in repr(updated["call"])

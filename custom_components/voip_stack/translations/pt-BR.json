@@ -547,7 +547,7 @@
               "voicemail_remove_pin": "Remover o PIN da caixa postal"
             },
             "data_description": {
-              "voicemail_greeting_text": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, “Deixe sua mensagem após o sinal.”",
+              "voicemail_greeting_text": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, \"Deixe sua mensagem após o sinal.\"",
               "voicemail_max_seconds": "Segundos permitidos após o tom de gravação. Novas caixas usam 180 segundos. Zero grava até desligar a chamada.",
               "voicemail_pin": "Digite de 4 a 10 dígitos para acessar de outra conta. Deixe em branco para manter o PIN atual."
             }
@@ -822,7 +822,7 @@
                 "voicemail_remove_pin": "Remover o PIN da caixa postal"
               },
               "data_description": {
-                "voicemail_greeting_text": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, “Deixe sua mensagem após o sinal.”",
+                "voicemail_greeting_text": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, \"Deixe sua mensagem após o sinal.\"",
                 "voicemail_max_seconds": "Segundos permitidos após o tom de gravação. Novas caixas usam 180 segundos. Zero grava até desligar a chamada.",
                 "voicemail_pin": "Digite de 4 a 10 dígitos para acessar de outra conta. Deixe em branco para manter o PIN atual."
               }
@@ -939,7 +939,7 @@
                 "voicemail_remove_pin": "Remover o PIN da caixa postal"
               },
               "data_description": {
-                "voicemail_greeting_text": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, “Deixe sua mensagem após o sinal.”",
+                "voicemail_greeting_text": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, \"Deixe sua mensagem após o sinal.\"",
                 "voicemail_max_seconds": "Segundos permitidos após o tom de gravação. Novas caixas usam 180 segundos. Zero grava até desligar a chamada.",
                 "voicemail_pin": "Digite de 4 a 10 dígitos para acessar de outra conta. Deixe em branco para manter o PIN atual."
               }
@@ -1700,7 +1700,7 @@
                 "voicemail_remove_pin": "Remover o PIN da caixa postal"
               },
               "data_description": {
-                "voicemail_greeting_text": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, “Deixe sua mensagem após o sinal.”",
+                "voicemail_greeting_text": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, \"Deixe sua mensagem após o sinal.\"",
                 "voicemail_max_seconds": "Segundos permitidos após o tom de gravação. Novas caixas usam 180 segundos. Zero grava até desligar a chamada.",
                 "voicemail_pin": "Digite de 4 a 10 dígitos para acessar de outra conta. Deixe em branco para manter o PIN atual."
               }
@@ -5090,7 +5090,7 @@
         },
         "greeting_text": {
           "name": "Texto da saudação",
-          "description": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, “Deixe sua mensagem após o sinal.”"
+          "description": "A voz da caixa postal lê o texto antes do sinal. Por exemplo, \"Deixe sua mensagem após o sinal.\""
         }
       }
     },

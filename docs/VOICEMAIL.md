@@ -132,7 +132,7 @@ and access** on the SIP account and choose what callers hear.
 - **Tone only** is the default.
 - **Play a recording** uses the audio you select in Home Assistant.
 - **Read my text** sends up to 500 characters to the configured voicemail
-  speech provider. For example, “Please leave a message after the tone.”
+  speech provider. For example, "Please leave a message after the tone."
   Choose a voicemail voice first. If speech fails, callers still hear the tone.
 
 The recording limit defaults to 180 seconds. In the account editor, leave the

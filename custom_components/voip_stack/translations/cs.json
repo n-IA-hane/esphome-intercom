@@ -547,7 +547,7 @@
               "voicemail_remove_pin": "Odebrat PIN schránky"
             },
             "data_description": {
-              "voicemail_greeting_text": "Hlas schránky přečte text před zazněním tónu. Například „Po zaznění tónu zanechte zprávu.“",
+              "voicemail_greeting_text": "Hlas schránky přečte text před zazněním tónu. Například \"Po zaznění tónu zanechte zprávu.\"",
               "voicemail_max_seconds": "Počet sekund povolených po tónu nahrávání. Nové schránky používají 180 sekund. Nula nahrává až do zavěšení.",
               "voicemail_pin": "Pro přístup z jiného účtu zadejte 4 až 10 číslic. Prázdné pole zachová stávající PIN."
             }
@@ -822,7 +822,7 @@
                 "voicemail_remove_pin": "Odebrat PIN schránky"
               },
               "data_description": {
-                "voicemail_greeting_text": "Hlas schránky přečte text před zazněním tónu. Například „Po zaznění tónu zanechte zprávu.“",
+                "voicemail_greeting_text": "Hlas schránky přečte text před zazněním tónu. Například \"Po zaznění tónu zanechte zprávu.\"",
                 "voicemail_max_seconds": "Počet sekund povolených po tónu nahrávání. Nové schránky používají 180 sekund. Nula nahrává až do zavěšení.",
                 "voicemail_pin": "Pro přístup z jiného účtu zadejte 4 až 10 číslic. Prázdné pole zachová stávající PIN."
               }
@@ -939,7 +939,7 @@
                 "voicemail_remove_pin": "Odebrat PIN schránky"
               },
               "data_description": {
-                "voicemail_greeting_text": "Hlas schránky přečte text před zazněním tónu. Například „Po zaznění tónu zanechte zprávu.“",
+                "voicemail_greeting_text": "Hlas schránky přečte text před zazněním tónu. Například \"Po zaznění tónu zanechte zprávu.\"",
                 "voicemail_max_seconds": "Počet sekund povolených po tónu nahrávání. Nové schránky používají 180 sekund. Nula nahrává až do zavěšení.",
                 "voicemail_pin": "Pro přístup z jiného účtu zadejte 4 až 10 číslic. Prázdné pole zachová stávající PIN."
               }
@@ -1700,7 +1700,7 @@
                 "voicemail_remove_pin": "Odebrat PIN schránky"
               },
               "data_description": {
-                "voicemail_greeting_text": "Hlas schránky přečte text před zazněním tónu. Například „Po zaznění tónu zanechte zprávu.“",
+                "voicemail_greeting_text": "Hlas schránky přečte text před zazněním tónu. Například \"Po zaznění tónu zanechte zprávu.\"",
                 "voicemail_max_seconds": "Počet sekund povolených po tónu nahrávání. Nové schránky používají 180 sekund. Nula nahrává až do zavěšení.",
                 "voicemail_pin": "Pro přístup z jiného účtu zadejte 4 až 10 číslic. Prázdné pole zachová stávající PIN."
               }
@@ -5090,7 +5090,7 @@
         },
         "greeting_text": {
           "name": "Text pozdravu",
-          "description": "Hlas schránky přečte text před zazněním tónu. Například „Po zaznění tónu zanechte zprávu.“"
+          "description": "Hlas schránky přečte text před zazněním tónu. Například \"Po zaznění tónu zanechte zprávu.\""
         }
       }
     },

@@ -2266,7 +2266,7 @@ set_voicemail_settings:
         text: null
     greeting_text:
       name: Greeting text
-      description: The configured voicemail voice reads this text before the tone. For example, “Please leave your message after the tone.”
+      description: The configured voicemail voice reads this text before the tone. For example, "Please leave your message after the tone."
       selector:
         text:
           multiline: true

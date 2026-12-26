@@ -547,7 +547,7 @@
               "voicemail_remove_pin": "Remove the mailbox PIN"
             },
             "data_description": {
-              "voicemail_greeting_text": "The configured voicemail voice reads this text before the tone. For example, “Please leave your message after the tone.”",
+              "voicemail_greeting_text": "The configured voicemail voice reads this text before the tone. For example, \"Please leave your message after the tone.\"",
               "voicemail_max_seconds": "Seconds allowed after the recording tone. New mailboxes use 180 seconds. Zero records until hangup.",
               "voicemail_pin": "Enter 4 to 10 digits for access from another account. Leave blank to keep your current PIN."
             }
@@ -822,7 +822,7 @@
                 "voicemail_remove_pin": "Remove the mailbox PIN"
               },
               "data_description": {
-                "voicemail_greeting_text": "The configured voicemail voice reads this text before the tone. For example, “Please leave your message after the tone.”",
+                "voicemail_greeting_text": "The configured voicemail voice reads this text before the tone. For example, \"Please leave your message after the tone.\"",
                 "voicemail_max_seconds": "Seconds allowed after the recording tone. New mailboxes use 180 seconds. Zero records until hangup.",
                 "voicemail_pin": "Enter 4 to 10 digits for access from another account. Leave blank to keep your current PIN."
               }
@@ -939,7 +939,7 @@
                 "voicemail_remove_pin": "Remove the mailbox PIN"
               },
               "data_description": {
-                "voicemail_greeting_text": "The configured voicemail voice reads this text before the tone. For example, “Please leave your message after the tone.”",
+                "voicemail_greeting_text": "The configured voicemail voice reads this text before the tone. For example, \"Please leave your message after the tone.\"",
                 "voicemail_max_seconds": "Seconds allowed after the recording tone. New mailboxes use 180 seconds. Zero records until hangup.",
                 "voicemail_pin": "Enter 4 to 10 digits for access from another account. Leave blank to keep your current PIN."
               }
@@ -1700,7 +1700,7 @@
                 "voicemail_remove_pin": "Remove the mailbox PIN"
               },
               "data_description": {
-                "voicemail_greeting_text": "The configured voicemail voice reads this text before the tone. For example, “Please leave your message after the tone.”",
+                "voicemail_greeting_text": "The configured voicemail voice reads this text before the tone. For example, \"Please leave your message after the tone.\"",
                 "voicemail_max_seconds": "Seconds allowed after the recording tone. New mailboxes use 180 seconds. Zero records until hangup.",
                 "voicemail_pin": "Enter 4 to 10 digits for access from another account. Leave blank to keep your current PIN."
               }
@@ -5090,7 +5090,7 @@
         },
         "greeting_text": {
           "name": "Greeting text",
-          "description": "The configured voicemail voice reads this text before the tone. For example, “Please leave your message after the tone.”"
+          "description": "The configured voicemail voice reads this text before the tone. For example, \"Please leave your message after the tone.\""
         }
       }
     },

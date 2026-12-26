@@ -547,7 +547,7 @@
               "voicemail_remove_pin": "Mailbox-PIN entfernen"
             },
             "data_description": {
-              "voicemail_greeting_text": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel „Bitte hinterlassen Sie nach dem Signalton eine Nachricht.“",
+              "voicemail_greeting_text": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel \"Bitte hinterlassen Sie nach dem Signalton eine Nachricht.\"",
               "voicemail_max_seconds": "Verfügbare Aufnahmezeit in Sekunden nach dem Signalton. Für neue Mailboxen gelten 180 Sekunden. Null zeichnet bis zum Auflegen auf.",
               "voicemail_pin": "Geben Sie 4 bis 10 Ziffern für den Zugriff von einem anderen Konto ein. Leer lassen, um die bisherige PIN zu behalten."
             }
@@ -822,7 +822,7 @@
                 "voicemail_remove_pin": "Mailbox-PIN entfernen"
               },
               "data_description": {
-                "voicemail_greeting_text": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel „Bitte hinterlassen Sie nach dem Signalton eine Nachricht.“",
+                "voicemail_greeting_text": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel \"Bitte hinterlassen Sie nach dem Signalton eine Nachricht.\"",
                 "voicemail_max_seconds": "Verfügbare Aufnahmezeit in Sekunden nach dem Signalton. Für neue Mailboxen gelten 180 Sekunden. Null zeichnet bis zum Auflegen auf.",
                 "voicemail_pin": "Geben Sie 4 bis 10 Ziffern für den Zugriff von einem anderen Konto ein. Leer lassen, um die bisherige PIN zu behalten."
               }
@@ -939,7 +939,7 @@
                 "voicemail_remove_pin": "Mailbox-PIN entfernen"
               },
               "data_description": {
-                "voicemail_greeting_text": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel „Bitte hinterlassen Sie nach dem Signalton eine Nachricht.“",
+                "voicemail_greeting_text": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel \"Bitte hinterlassen Sie nach dem Signalton eine Nachricht.\"",
                 "voicemail_max_seconds": "Verfügbare Aufnahmezeit in Sekunden nach dem Signalton. Für neue Mailboxen gelten 180 Sekunden. Null zeichnet bis zum Auflegen auf.",
                 "voicemail_pin": "Geben Sie 4 bis 10 Ziffern für den Zugriff von einem anderen Konto ein. Leer lassen, um die bisherige PIN zu behalten."
               }
@@ -1700,7 +1700,7 @@
                 "voicemail_remove_pin": "Mailbox-PIN entfernen"
               },
               "data_description": {
-                "voicemail_greeting_text": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel „Bitte hinterlassen Sie nach dem Signalton eine Nachricht.“",
+                "voicemail_greeting_text": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel \"Bitte hinterlassen Sie nach dem Signalton eine Nachricht.\"",
                 "voicemail_max_seconds": "Verfügbare Aufnahmezeit in Sekunden nach dem Signalton. Für neue Mailboxen gelten 180 Sekunden. Null zeichnet bis zum Auflegen auf.",
                 "voicemail_pin": "Geben Sie 4 bis 10 Ziffern für den Zugriff von einem anderen Konto ein. Leer lassen, um die bisherige PIN zu behalten."
               }
@@ -5090,7 +5090,7 @@
         },
         "greeting_text": {
           "name": "Begrüßungstext",
-          "description": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel „Bitte hinterlassen Sie nach dem Signalton eine Nachricht.“"
+          "description": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel \"Bitte hinterlassen Sie nach dem Signalton eine Nachricht.\""
         }
       }
     },
