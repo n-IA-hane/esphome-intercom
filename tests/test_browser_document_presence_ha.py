@@ -198,3 +198,25 @@ async def test_state_subscription_rejects_conflicting_device_and_account(hass, p
     })
     assert len(connection.errors) == 1 and connection.errors[0][:2] == (1, "unknown_endpoint")
     assert not connection.subscriptions and not connection.events
+
+
+async def test_reconnecting_document_during_startup_retries_without_stale_contacts(hass, phones):
+    from custom_components.voip_stack.ha.configuration.entry import config_entry
+
+    entry = config_entry(hass)
+    runtime = entry.runtime_data
+    connection = Connection()
+    msg = {"id": 2, "document_id": "browser-document-one", "connection_epoch": 1}
+    try:
+        entry.runtime_data = None
+        terminal(hass, connection, 1, endpoint_id="kitchen")
+        api.websocket_renew_browser_terminal(hass, connection, msg)
+        api.websocket_ha_popup_binding(hass, connection, {"id": 3, "binding_id": "browser-document-one"})
+        assert [(i, code) for i, code, _ in connection.errors] == [
+            (1, "not_ready"), (2, "not_ready"), (3, "not_ready")]
+        assert not connection.subscriptions and not connection.events
+    finally:
+        entry.runtime_data = runtime
+    terminal(hass, connection, 4, endpoint_id="kitchen")
+    assert connection.events[-1][1]["endpoint_id"] == "kitchen"
+    connection.subscriptions.pop(4)()

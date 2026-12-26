@@ -75,6 +75,13 @@ WS_TYPE_BROWSER_TERMINAL = f"{DOMAIN}/subscribe_browser_terminal"
 WS_TYPE_RENEW_BROWSER_TERMINAL = f"{DOMAIN}/renew_browser_terminal"
 
 
+def _request_runtime(hass, connection, msg):
+    runtime = runtime_data(hass)
+    if runtime is None:
+        connection.send_error(msg["id"], "not_ready", "VoIP Stack is starting. Retry when ready.")
+    return runtime
+
+
 def _request_views(hass, connection, msg, *, monitor=False):
     """Report a transient startup race before acknowledging a subscription."""
     views = available_phone_views(hass)
@@ -117,13 +124,16 @@ def async_register_websocket_api(hass: HomeAssistant) -> None:
 def websocket_browser_terminal(hass, connection, msg):
     """Publish an authenticated document contact without granting read/control."""
     require_websocket_authenticated(connection)
+    runtime = _request_runtime(hass, connection, msg)
+    if runtime is None:
+        return
     try:
         endpoint_id = browser_endpoint_id(hass, endpoint_id=msg.get("endpoint_id"),
                                                 device_id=msg.get("device_id"))
         endpoint = browser_endpoint(hass, endpoint_id)
         if endpoint is None or not endpoint.supports_ha_client:
             raise ValueError("Unknown browser account")
-        documents = require_runtime_data(hass).browser_documents
+        documents = runtime.browser_documents
         handle = documents.subscribe(endpoint_id, msg["document_id"], connection,
                                      str(connection.user.id), connection_epoch=msg["connection_epoch"])
         contact = handle.contact
@@ -154,7 +164,10 @@ def websocket_browser_terminal(hass, connection, msg):
 def websocket_renew_browser_terminal(hass, connection, msg):
     """One renewal for all accounts associated with this HA document."""
     require_websocket_authenticated(connection)
-    accounts = require_runtime_data(hass).browser_documents.renew(
+    runtime = _request_runtime(hass, connection, msg)
+    if runtime is None:
+        return
+    accounts = runtime.browser_documents.renew(
         msg["document_id"], connection, str(connection.user.id), connection_epoch=msg["connection_epoch"])
     connection.send_result(msg["id"], {"endpoint_ids": accounts, "renew_after": DOCUMENT_RENEW_SECONDS})
 
@@ -212,6 +225,8 @@ def websocket_subscribe_call_events(
     elif not user_active():
         raise Unauthorized(user_id=getattr(connection.user, "id", None))
     msg_id = msg["id"]
+    if (msg.get("endpoint_id") or msg.get("device_id")) and _request_runtime(hass, connection, msg) is None:
+        return
     requested_endpoint = str(msg.get("endpoint_id") or "").strip()
     if not requested_endpoint and msg.get("device_id"):
         try:
@@ -677,7 +692,10 @@ def _native_device_endpoint(device):
 @callback
 def websocket_ha_popup_binding(hass, connection, msg):
     require_websocket_authenticated(connection)
-    owner = require_runtime_data(hass).ha_bindings
+    runtime = _request_runtime(hass, connection, msg)
+    if runtime is None:
+        return
+    owner = runtime.ha_bindings
     connection.send_result(msg["id"], owner.popup_binding(connection.user.id, msg["binding_id"]) if owner is not None else None)
 
 
@@ -687,7 +705,10 @@ def websocket_ha_popup_binding(hass, connection, msg):
 @websocket_api.async_response
 async def websocket_set_ha_popup_binding(hass, connection, msg):
     require_websocket_authenticated(connection)
-    owner = require_runtime_data(hass).ha_bindings
+    runtime = _request_runtime(hass, connection, msg)
+    if runtime is None:
+        return
+    owner = runtime.ha_bindings
     if owner is None:
         connection.send_error(msg["id"], "not_ready", "HA client associations are unavailable")
         return
