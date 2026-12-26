@@ -2549,6 +2549,10 @@
           "migration_retry_failed": "A linha selecionada foi desativada, mas a inicialização ainda está bloqueada. Revise os reparos restantes e tente novamente."
         }
       }
+    },
+    "ambiguous_call_routing": {
+      "title": "Conflito de rotas de chamada",
+      "description": "Uma chamada foi recusada porque automações com a mesma prioridade escolheram rotas diferentes. Confira os rastreamentos e ajuste as condições ou aumente a prioridade da regra desejada."
     }
   },
   "exceptions": {

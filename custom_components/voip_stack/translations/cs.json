@@ -2549,6 +2549,10 @@
           "migration_retry_failed": "Vybraná linka byla zakázána, ale spuštění je stále blokováno. Zkontrolujte zbývající opravy a zkuste to znovu."
         }
       }
+    },
+    "ambiguous_call_routing": {
+      "title": "Konflikt směrování hovorů",
+      "description": "Hovor byl odmítnut, protože automatizace se stejnou prioritou vybraly různé cíle. Zkontrolujte jejich průběh a změňte podmínky nebo prioritu."
     }
   },
   "exceptions": {

@@ -2549,6 +2549,10 @@
           "migration_retry_failed": "Die ausgewählte Leitung wurde deaktiviert, aber der Start ist weiterhin blockiert. Prüfe die übrigen Reparaturen und versuche es erneut."
         }
       }
+    },
+    "ambiguous_call_routing": {
+      "title": "Widersprüchliche Anrufregeln",
+      "description": "Ein Anruf wurde abgewiesen, weil gleichrangige Automationen verschiedene Ziele gewählt haben. Prüfe die Ablaufverfolgung und ändere die Bedingungen oder die Priorität."
     }
   },
   "exceptions": {

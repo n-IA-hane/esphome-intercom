@@ -2549,6 +2549,10 @@
           "migration_retry_failed": "La linea selezionata è stata disabilitata, ma l'avvio è ancora bloccato. Controlla le altre riparazioni e riprova."
         }
       }
+    },
+    "ambiguous_call_routing": {
+      "title": "Regole di chiamata in conflitto",
+      "description": "Il centralino ha rifiutato una chiamata perché due automazioni con filtri di pari precisione e uguale priorità hanno scelto percorsi diversi. Controlla le tracce delle automazioni che scelgono la destinazione. Distingui meglio le condizioni o alza la priorità della regola che deve prevalere."
     }
   },
   "exceptions": {

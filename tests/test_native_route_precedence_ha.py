@@ -123,6 +123,9 @@ async def test_equal_rules_reject_conflicting_choices_and_deduplicate_identical_
             with pytest.raises(ServiceValidationError):
                 await call_from_browser(lab, source, "bedroom0")
             assert not any(peer.invites for peer in lab.phones)
+        from homeassistant.helpers import issue_registry as ir
+        issue = ir.async_get(lab.hass).async_get_issue("voip_stack", "ambiguous_call_routing")
+        assert (issue is None) is same_destination
     finally:
         await cleanup(lab, source, runs)
 

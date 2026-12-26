@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import replace
 import time
 from typing import TYPE_CHECKING
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
     from ...pbx.plan.routing import RouteDecision
 
+_LOGGER = logging.getLogger(__name__)
 SIP_ROUTE_DECISION_TIMEOUT = 1.5
 
 
@@ -90,6 +92,16 @@ async def request_route_window(hass, session, *, invite=None, decision=None,
             registry.record_route(session.call_id, action="decline", source="automation:ambiguous")
             future.set_result(RouteChoice(action="decline", status=485, reason="Ambiguous",
                                           decline_reason="ambiguous_destination"))
+            # A single repair across repeated calls. Do not retain caller data,
+            # raw destinations, or user-supplied SIP URIs in the issue registry.
+            from homeassistant.helpers import issue_registry as ir
+            from ..configuration.const import DOMAIN
+
+            issue_id = "ambiguous_call_routing"
+            if ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None:
+                _LOGGER.warning("Conflicting VoIP routing automations rejected a call. Check routing priorities")
+                ir.async_create_issue(hass, DOMAIN, issue_id, is_fixable=False, is_persistent=False,
+                    severity=ir.IssueSeverity.WARNING, translation_key=issue_id)
 
     proposals = RouteProposalWindow(dict(registration_data(hass).route_trigger_filters),
                                     valid=valid, ambiguous=ambiguous,

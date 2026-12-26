@@ -2549,6 +2549,10 @@
           "migration_retry_failed": "The selected line was disabled, but startup is still blocked. Review the remaining Repairs and try again."
         }
       }
+    },
+    "ambiguous_call_routing": {
+      "title": "Conflicting call routes",
+      "description": "A call was declined because equally specific automations with the same priority chose different routes. Check the traces of automations using the destination request trigger. Narrow their conditions or give the preferred rule a higher priority."
     }
   },
   "exceptions": {
