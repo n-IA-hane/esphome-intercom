@@ -66,6 +66,8 @@ microphone:
 speaker:
 - platform: esp_audio_stack
   id: hw_speaker
+  # Limit the playback queued ahead of an incoming VoIP frame while music plays.
+  buffer_duration: 64ms
   sample_rate: 48000
   bits_per_sample: 16
   timeout: 1s
