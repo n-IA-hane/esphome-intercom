@@ -244,7 +244,7 @@ def websocket_subscribe_call_events(
         except ValueError as err:
             connection.send_error(msg_id, "unknown_endpoint", str(err))
             return
-    selected_endpoint = browser_endpoint(hass, requested_endpoint)
+    selected_endpoint = browser_endpoint(hass, requested_endpoint) if requested_endpoint else None
     if selected_endpoint is not None:
         require_websocket_endpoint_read(hass, connection, selected_endpoint)
 

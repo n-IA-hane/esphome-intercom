@@ -215,8 +215,16 @@ async def test_reconnecting_document_during_startup_retries_without_stale_contac
         assert [(i, code) for i, code, _ in connection.errors] == [
             (1, "not_ready"), (2, "not_ready"), (3, "not_ready")]
         assert not connection.subscriptions and not connection.events
+        # The global lifecycle listener must be able to wait for setup
+        # before any account exists.
+        api.websocket_subscribe_call_events(hass, connection, {"id": 5, "include_runtime_ready": True})
+        assert connection.results == [(5, None)]
     finally:
         entry.runtime_data = runtime
+    hass.bus.async_fire("voip_stack.runtime_ready")
+    await hass.async_block_till_done()
+    assert connection.events == [(5, {"event_type": "voip_stack.runtime_ready", "data": {}})]
+    connection.subscriptions.pop(5)()
     terminal(hass, connection, 4, endpoint_id="kitchen")
     assert connection.events[-1][1]["endpoint_id"] == "kitchen"
     connection.subscriptions.pop(4)()
