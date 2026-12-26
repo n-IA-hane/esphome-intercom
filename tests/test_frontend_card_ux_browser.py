@@ -62,6 +62,7 @@ def card_page():
             )
 
         page.route("http://card.test/**", serve)
+        page.route("http://cold.test/**", serve)
         page.goto("http://card.test/")
         page.evaluate("""async () => {
           await import('/voip-stack-card.js');
@@ -1212,3 +1213,88 @@ def test_empty_mirror_preview_waits_for_selected_device(card_page):
     assert result["preview"] == {"requests": [], "retry": False}
     assert result["requests"] == [{"type": "voip_stack/resolve_device", "device_id": "desk-device"}]
     assert result["state"] == "sensor.desk_state"
+
+
+@pytest.mark.parametrize("gesture", ["keyboard", "mouse"])
+def test_new_sip_card_unlocks_ringtone_on_first_gesture_without_saving(card_page, gesture):
+    page = card_page
+    page.evaluate("""async () => {
+      window.engine = (await import('/voip-stack-engine.js?v=dev')).voipStackEngine;
+      card.setConfig({mode:'sip_account', device_id:'desk-device'});
+      window.dispatchEvent(new KeyboardEvent('keydown', {key:'a'}));
+    }""")
+    assert page.evaluate("card._ringtoneEnabled && !engine._ringtoneContext")
+    if gesture == "keyboard":
+        page.keyboard.press("a")
+    else:
+        page.mouse.click(350, 790)
+    page.wait_for_function("engine._ringtoneContext?.state === 'running'", timeout=2500)
+    assert page.evaluate("!Object.keys(localStorage).some(key => key.startsWith('voip_ringtone_'))")
+    assert page.evaluate("!engine._ringtoneRun && !engine._ringtonePlaybacks.size")
+
+
+@pytest.mark.parametrize("mode", ["saved-device", "saved-account", "esp_mirror", "popup"])
+def test_ringtone_default_respects_opt_out_and_other_surfaces(card_page, mode):
+    page = card_page
+    page.evaluate("""async mode => {
+      window.engine = (await import('/voip-stack-engine.js?v=dev')).voipStackEngine;
+      if (mode.startsWith('saved-')) localStorage.setItem(
+        'voip_ringtone_' + (mode==='saved-device' ? 'desk-device' : 'desk'), 'false');
+      if (mode === 'popup') card.setIncomingPopupMode(true);
+      card.setConfig({mode:mode==='esp_mirror' ? mode : 'sip_account',device_id:'desk-device'});
+    }""", mode)
+    page.keyboard.press("a")
+    assert page.evaluate("!card._ringtoneEnabled && !engine._ringtoneContext")
+    if mode.startswith("saved-"):
+        assert page.evaluate("Object.entries(localStorage).filter(([k])=>k.startsWith('voip_ringtone_'))") == [
+            ["voip_ringtone_" + ("desk-device" if mode == "saved-device" else "desk"), "false"]]
+
+
+def test_blocked_incoming_ringtone_warns_until_gesture_and_retires(card_page):
+    page = card_page
+    page.evaluate("""async () => {
+      window.engine = (await import('/voip-stack-engine.js?v=dev')).voipStackEngine;
+      card.setConfig({mode:'sip_account',device_id:'desk-device'});
+      const ctx = engine._ensureRingtoneContext();
+      await ctx.suspend();
+      const resume = ctx.resume.bind(ctx);
+      ctx.resume = () => {ctx.resume = resume; return Promise.reject(new DOMException('Blocked','NotAllowedError'))};
+      Object.assign(card._accountSnapshot,{state:'ringing',direction:'incoming',call_id:'incoming-1'});
+      card._render();
+    }""")
+    assert "suoneria" in page.get_by_role("alert").inner_text()
+    page.mouse.click(350, 790)
+    page.wait_for_function("engine._ringtoneContext.state==='running' && !card._els.err.textContent", timeout=2500)
+    assert page.evaluate("engine._ringtonePlaybacks.size") == 1
+    page.evaluate("""async () => {
+      Object.assign(card._accountSnapshot,{state:'idle',call_id:''});
+      card._render();
+      await engine._ringtoneDrain;
+    }""")
+    assert page.evaluate("!engine._ringtoneTimer && !engine._ringtoneRun && !engine._ringtonePlaybacks.size")
+
+
+def test_cold_incoming_card_honors_chromium_autoplay_policy(card_page):
+    """Load from HTML so no Playwright evaluation grants user activation."""
+    page = card_page
+    page.route("http://cold.test/incoming", lambda route: route.fulfill(content_type="text/html", body="""
+      <body><script type="module">
+        import '/voip-stack-card.js';
+        import {voipStackEngine as engine} from '/voip-stack-engine.js?v=dev';
+        window.engine = engine;
+        const card = window.card = document.createElement('voip-stack-card');
+        card.setConfig({mode:'sip_account', device_id:'desk-device'});
+        card._hass = {language:'en',user:{is_admin:true},config:{},states:{}};
+        card._accountSnapshot = {state:'ringing',direction:'incoming',call_id:'incoming-1',
+          endpoint_id:'desk',device_id:'desk-device',enabled:true,can_control:true};
+        document.body.append(card);
+      </script></body>"""))
+    page.goto("http://cold.test/incoming")
+    warning = page.get_by_role("alert")
+    warning.wait_for(state="attached", timeout=3000)
+    # Chromium builds differ in their headless autoplay policy.
+    if page.evaluate("engine._ringtoneContext.state === 'suspended'"):
+        assert "browser blocked the ringtone" in warning.inner_text()
+        warning.click()
+    page.wait_for_function("engine._ringtoneContext.state==='running' && !card._els.err.textContent", timeout=2500)
+    assert page.evaluate("engine._ringtonePlaybacks.size") == 1

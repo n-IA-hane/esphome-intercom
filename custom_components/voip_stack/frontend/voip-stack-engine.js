@@ -291,6 +291,17 @@ class VoipStackEngine extends EventTarget {
     this._videoCanvasEndpointId = "";
     this._accountControllers = new Map();
     this._accountViews = new Set();
+    const unlockForCard = event => {
+      if (!event.isTrusted || event.repeat || this._pageHiding || this._ringtoneContext?.state === "running") return;
+      for (const view of this._accountViews) {
+        if (view.isConnected && view.wantsRingtoneGesture?.()) {
+          this.unlockRingtone();
+          break;
+        }
+      }
+    };
+    window.addEventListener("keydown", unlockForCard, true);
+    window.addEventListener("pointerup", unlockForCard, true);
     this._answerLinkQueued = false;
     this._videoAttachGeneration = 0;
     this._videoAttachPromise = null;
@@ -2042,6 +2053,10 @@ class VoipStackEngine extends EventTarget {
     this._syncRingtone();
   }
 
+  ringtoneBlocked(key) {
+    return this._ringtoneRequests.has(key) && this._ringtoneContext?.state !== "running";
+  }
+
   unlockRingtone() {
     this._ensureRingtoneContext()
       ?.resume()
@@ -2063,6 +2078,9 @@ class VoipStackEngine extends EventTarget {
     const Ctor = window.AudioContext || window.webkitAudioContext;
     if (!Ctor) return null;
     this._ringtoneContext = new Ctor();
+    this._ringtoneContext.addEventListener?.("statechange", () => {
+      this.dispatchEvent(new CustomEvent("ringtone-state"));
+    });
     return this._ringtoneContext;
   }
 
@@ -2090,7 +2108,10 @@ class VoipStackEngine extends EventTarget {
       if (this._ringtoneRun !== run || this._ringtoneTimer !== null) return;
       run.controller?.abort();
       tick();
-      this._ringtoneTimer = window.setInterval(tick, RINGTONE_REPEAT_MS);
+      // The audio clock freezes while blocked. Never queue overlapping cycles.
+      this._ringtoneTimer = window.setInterval(() => {
+        if (ctx.state === "running") tick();
+      }, RINGTONE_REPEAT_MS);
     };
     if (!source) {
       builtIn();

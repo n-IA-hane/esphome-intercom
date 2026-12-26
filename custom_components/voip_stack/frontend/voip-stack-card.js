@@ -232,6 +232,9 @@ class VoipStackCard extends HTMLElement {
       ) return;
       this._applyHangupAudioLevel(detail.level);
     };
+    this._ringtoneStateListener = () => {
+      if (this.wantsRingtoneGesture()) this._renderCardError();
+    };
     this._browserPreferencesListener = event => {
       if (!event.detail || ![this._phonePreferenceStorageId(), this._getConfigDeviceId(),
           this._getAccountEndpointId()].includes(event.detail)) return;
@@ -256,6 +259,7 @@ class VoipStackCard extends HTMLElement {
     voipStackEngine.addEventListener("video-error", this._engineErrorListener);
     voipStackEngine.addEventListener("media-devices", this._mediaDevicesListener);
     voipStackEngine.addEventListener("audio-level", this._audioLevelListener);
+    voipStackEngine.addEventListener("ringtone-state", this._ringtoneStateListener);
     voipStackEngine.addEventListener("phone-preferences", this._browserPreferencesListener);
     void voipStackEngine.refreshMediaDevices?.();
     this._observeLayout();
@@ -325,6 +329,7 @@ class VoipStackCard extends HTMLElement {
     voipStackEngine.removeEventListener("video-error", this._engineErrorListener);
     voipStackEngine.removeEventListener("media-devices", this._mediaDevicesListener);
     voipStackEngine.removeEventListener("audio-level", this._audioLevelListener);
+    voipStackEngine.removeEventListener("ringtone-state", this._ringtoneStateListener);
     voipStackEngine.removeEventListener("phone-preferences", this._browserPreferencesListener);
     voipStackEngine.clearRingtoneRequest(this._ringtoneRequestKey);
     voipStackEngine.releaseVideoCanvas(this);
@@ -1176,6 +1181,10 @@ class VoipStackCard extends HTMLElement {
     return this._isSipAccountMode() &&
       phoneCallPresentation({ ...this._accountSnapshot, state }).incoming &&
       !!this._accountSnapshot?.call_id;
+  }
+
+  wantsRingtoneGesture() {
+    return this._isSipAccountMode() && !this._incomingPopupMode && this._ringtoneEnabled;
   }
 
   _syncRingtoneRequest(state) {
@@ -2404,7 +2413,7 @@ class VoipStackCard extends HTMLElement {
     this._renderPhoneActivity(showSettingsPanel || keypadOpen || visualMediaVisible);
 
     // Error
-    els.err.textContent = this._t(this._errorMsg);
+    this._renderCardError();
     const mailboxControls = !!els.voicemailBtn && !els.voicemailBtn.hidden;
     const mailboxVisible = reading;
     els.card.classList.toggle("dashboard-inline-controls", !!this._dashboardEmbedded && !this._incomingPopupMode &&
@@ -3755,7 +3764,9 @@ class VoipStackCard extends HTMLElement {
     }
     try {
       const prefs = phonePreferences(localStorage, this._getConfigDeviceId(), this._getAccountEndpointId());
-      this._ringtoneEnabled = prefs.ringtone === true;
+      // Legacy preferred-phone views and incoming popups keep their own defaults.
+      this._ringtoneEnabled = prefs.ringtone ?? (this._isSipAccountMode() &&
+        !this._incomingPopupMode && !!String(this.config?.device_id || "").trim());
       this._ringtoneMedia = prefs.source;
       this._micAntiAliasEnabled = prefs.microphoneFilter;
     } catch (_) {
@@ -4520,7 +4531,14 @@ class VoipStackCard extends HTMLElement {
 
   _showError(msg) {
     this._errorMsg = msg || "";
-    if (this._els?.err) this._els.err.textContent = this._t(this._errorMsg);
+    this._renderCardError();
+  }
+
+  _renderCardError() {
+    if (!this._els?.err) return;
+    const blocked = this.wantsRingtoneGesture() && voipStackEngine.ringtoneBlocked?.(this._ringtoneRequestKey);
+    this._els.err.textContent = this._t(this._errorMsg ||
+      (blocked ? "The browser blocked the ringtone. Tap the page or press a key to enable it." : ""));
   }
 
   getGridOptions() {
