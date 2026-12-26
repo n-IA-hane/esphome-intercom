@@ -130,3 +130,51 @@ def test_policy_validates_same_saved_fields_as_forms(values):
 def test_runtime_policy_requires_all_saved_values():
     with pytest.raises(KeyError):
         RegistrarPolicy.from_mapping({})
+
+
+@pytest.mark.parametrize("transport", ["TCP", "UDP"])
+@pytest.mark.parametrize(("minimum", "maximum", "requested", "expected"), [
+    (60, 86400, 600, 120), (60, 90, 600, 90), (180, 600, 500, 180), (60, 600, 80, 80),
+])
+async def test_remote_phone_lease_respects_config_and_contact_refresh(transport, minimum, maximum, requested, expected):
+    registrar = owner(configured_registrar_policy(min_expires=minimum, max_expires=maximum))
+    addr = ("192.0.2.10", 5100)
+    def registration(seq, seconds):
+        return request(registrar, seq, contacts=[f"<sip:phone@example.org>;expires={seconds}"],
+                       challenge=registrar._challenge(f"{transport}:{addr[0]}")[1])
+    for seq in (1, 2):
+        result = await registrar.handle_register(registration(seq, requested), addr, transport, remote=True)
+        assert result.status == 200
+        assert f";expires={expected}" in dict(result.headers)["Contact"]
+        binding, = registrar.registered_contacts("phone")
+        assert binding.expires_at - binding.registered_at == expected
+    assert (await registrar.handle_register(registration(3, 0), addr, transport, remote=True)).status == 200
+    assert not registrar.registered_contacts("phone")
+
+
+async def test_local_registration_retains_requested_lifetime():
+    registrar = owner()
+    result = await registrar.handle_register(request(registrar, expires=600), ("192.0.2.10", 5060), "UDP")
+    assert result.status == 200
+    assert ";expires=600" in dict(result.headers)["Contact"]
+
+
+@pytest.mark.parametrize("transport", ["TCP", "UDP"])
+async def test_independent_ordinary_phones_and_expiry_on_network_change(transport, monkeypatch):
+    registrar = owner()
+    now = [time.time()]
+    monkeypatch.setattr(sip_registrar, "time", SimpleNamespace(time=lambda: now[0], monotonic=time.monotonic))
+    local = ("192.0.2.10", 5100)
+    remote = ("198.51.100.10", 5200)
+    async def attach(seq, contact, addr, external):
+        challenge = registrar._challenge(f"{transport}:{addr[0]}")[1]
+        msg = request(registrar, seq, expires=600, contacts=[contact], challenge=challenge)
+        result = await registrar.handle_register(msg, addr, transport, remote=external)
+        assert result.status == 200
+
+    await attach(1, "<sip:desk@10.0.0.2>", local, False)
+    await attach(2, "<sip:mobile@10.0.0.3>", remote, True)
+    await attach(3, "<sip:mobile@10.0.0.4>", (local[0], 5300), False)
+    assert len(registrar.registered_contacts("phone")) == 3
+    now[0] += 121
+    assert {item.source_port for item in registrar.registered_contacts("phone")} == {5100, 5300}

@@ -67,3 +67,54 @@ async def test_split_dns_refresh_expiry_and_recovery(hass, monkeypatch):
 async def test_public_dns_uses_its_own_resolver(hass):
     resolver = await hass.async_add_executor_job(remote_address._resolver, "10.0.0.53")
     assert resolver.nameservers == ["10.0.0.53"]
+
+
+async def test_register_lease_follows_source_network_across_reregistration(remote_config, lab, monkeypatch):
+    from .test_automation_originate_ha import register_shared_phone
+    policy = lab.runtime.services.get("sip_remote_address")
+    await policy._task
+    assert policy.is_remote("198.51.100.27")
+    assert not policy.is_remote("100.64.10.7")
+    assert not policy.is_remote("192.168.10.2")
+    registrar = lab.runtime.services.get("registrar")
+    # Change only the test network classification. The real listener must use
+    # the observed source, independently of the Contact.
+    for networks, expected in ((policy.networks, 600), ((), 120), (policy.networks, 600)):
+        monkeypatch.setattr(policy, "networks", networks)
+        await register_shared_phone(lab, 0, network=True, expires=600)
+        binding, = registrar.registered_contacts("bedroom0")
+        assert binding.expires_at - binding.registered_at == expected
+    monkeypatch.setattr(policy, "expires", 0.0)
+    assert not policy.ready and policy.is_remote("198.51.100.27")
+
+
+async def test_public_dns_expiry_does_not_block_authenticated_register(remote_config, lab, monkeypatch):
+    from custom_components.voip_stack.core import sip
+    from custom_components.voip_stack.core.sip_auth import build_digest_authorization
+    from .test_automation_originate_ha import PHONE_PASSWORD
+
+    policy = lab.runtime.services.get("sip_remote_address")
+    await policy._task
+    monkeypatch.setattr(policy, "expires", 0.0)
+    manager = sip_endpoint_manager(lab.hass)
+    uri = "sip:pbx.example.org"
+    addr = ("198.51.100.27", 30001)
+    assert policy("127.0.0.1", addr[0]) == ""
+
+    async def exchange(seq, auth=""):
+        headers = [("Via", f"SIP/2.0/TCP 10.1.1.3:5060;branch=z9hG4bK-remote-{seq}"),
+                   ("From", "<sip:bedroom0@pbx.example.org>;tag=a"),
+                   ("To", "<sip:bedroom0@pbx.example.org>"),
+                   ("Call-ID", "remote-refresh"), ("CSeq", f"{seq} REGISTER"),
+                   ("Contact", "<sip:bedroom0@10.1.1.3:5060;transport=tcp>"), ("Expires", "600")]
+        if auth:
+            headers.append(("Authorization", auth))
+        msg = sip.parse_message(sip.build_request("REGISTER", uri, headers))
+        return await manager.on_register(msg, addr, "TCP")
+
+    challenge = await exchange(1)
+    assert challenge.status == 401
+    auth = build_digest_authorization(challenge_header=dict(challenge.headers)["WWW-Authenticate"],
+        username="bedroom0", password=PHONE_PASSWORD, method="REGISTER", uri=uri)
+    result = await exchange(2, auth)
+    assert result.status == 200 and ";expires=120" in dict(result.headers)["Contact"]

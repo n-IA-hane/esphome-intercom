@@ -6,6 +6,7 @@ import inspect
 import json
 from pathlib import Path
 import sys
+import socket
 import types
 import pytest
 
@@ -112,6 +113,14 @@ async def test_one_protocol_handles_fragmented_and_pipelined_requests_on_two_str
         assert created == [server.endpoint] and server.endpoints == {server.endpoint}
         assert len(server._client_tasks) == 2
         assert len(server._tcp_writers) == 2
+        for writer in server._writers.values():
+            sock = writer.get_extra_info("socket")
+            assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) == 1
+            if sys.platform.startswith("linux"):
+                assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE) == 30
+                assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL) == 10
+                assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT) == 3
+                assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT) == 60000
         await asyncio.wait_for(server.stop(), 1)
         assert await asyncio.wait_for(first_reader.read(), 1) == b""
         assert await asyncio.wait_for(second_reader.read(), 1) == b""

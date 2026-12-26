@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import socket
 from typing import TYPE_CHECKING, Any, Callable
 
 from ...core import sip
@@ -34,6 +35,21 @@ if TYPE_CHECKING:
 
 # Keep the established category for existing per-module logging settings.
 _LOGGER = logging.getLogger("custom_components.voip_stack.drivers.sip.sip_listener")
+
+
+def _monitor_tcp_flow(writer: asyncio.StreamWriter) -> None:
+    """Let the kernel detect both idle and unacknowledged dead SIP flows."""
+    sock = writer.get_extra_info("socket")
+    if sock is None:
+        return
+    with contextlib.suppress(OSError):
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for name, value in (("TCP_KEEPIDLE", 30), ("TCP_KEEPINTVL", 10),
+                        ("TCP_KEEPCNT", 3), ("TCP_USER_TIMEOUT", 60_000)):
+        option = getattr(socket, name, None)
+        if option is not None:
+            with contextlib.suppress(OSError):
+                sock.setsockopt(socket.IPPROTO_TCP, option, value)
 
 
 class SipTcpServer:
@@ -248,6 +264,7 @@ class SipTcpServer:
             with contextlib.suppress(OSError):
                 await writer.wait_closed()
             return
+        _monitor_tcp_flow(writer)
         self._writers[addr] = writer
         tx = SipTcpWriter(writer, label=f"listener {addr[0]}:{addr[1]}", reader=reader)
         tx.task.add_done_callback(lambda _task: writer.close())

@@ -357,6 +357,30 @@ VPN or a provider offering inbound connectivity.
 This setting is initially off. Trunks retain their own media policies.
 The Internet provisioning URL downloads phone settings separately.
 
+### Moving between Wi-Fi and mobile data
+
+When Internet access for SIP phones is enabled, the PBX grants external
+registrations up to 120 seconds, within the configured minimum and maximum.
+A shorter valid request stays shorter. Local phones keep their normal leases.
+The PBX classifies the connection by its source network, even during a DNS outage.
+
+The phone must open a new connection and register when the network changes.
+A new registration can be used immediately. SIP Outbound clients that supply
+both an instance ID and a registration ID can replace the matching flow while
+other phones on the same extension stay registered. Ordinary SIP contacts
+remain independent until removed, disconnected or expired.
+
+On Linux, TCP keepalives start after 30 seconds of inactivity. A connection
+that stops acknowledging traffic normally closes in about a minute. UDP has
+no equivalent connection state. A phone that disappears without unregistering
+can remain listed until its lease expires.
+
+For a roaming test, leave a second phone registered on the same extension.
+Switch Wi-Fi off, place a call in each direction and check both audio paths.
+Repeat after Wi-Fi reconnects. If your network uses different DNS answers
+inside and outside the LAN, check that the phone resolves the hostname again.
+An active call can drop during the switch.
+
 ## Android calls with Companion
 
 Sign in to the same Home Assistant server in [Companion Phone](https://github.com/n-IA-hane/companion-phone).

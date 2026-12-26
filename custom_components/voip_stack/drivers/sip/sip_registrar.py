@@ -984,7 +984,8 @@ class SipRegistrar:
             selected = account
         return selected
 
-    async def handle_register(self, request: sip.SipMessage, addr: tuple[str, int], transport: str) -> SipRegisterResult:
+    async def handle_register(self, request: sip.SipMessage, addr: tuple[str, int], transport: str,
+                              *, remote: bool = False) -> SipRegisterResult:
         self.last_sip_event = "REGISTER"
         if not self.enabled or request.method != "REGISTER":
             return self._result(405, "Method Not Allowed")
@@ -1058,11 +1059,16 @@ class SipRegistrar:
 
         prepared: list[_PreparedContact] = []
         seen_contacts: set[str] = set()
+        # Shorten stale Internet bindings without raising a requested lease
+        # or contradicting the administrator's minimum and maximum.
+        ceiling = self.policy.max_expires
+        if remote:
+            ceiling = min(ceiling, max(120, self.policy.min_expires))
         for advertised_contact_uri, expires, raw_contact in contacts:
             if 0 < expires < self.policy.min_expires:
                 return self._result(423, "Interval Too Brief",
                     (("Min-Expires", str(self.policy.min_expires)),))
-            expires = min(expires, self.policy.max_expires)
+            expires = min(expires, ceiling)
             if advertised_contact_uri == "*":
                 prepared.append(_PreparedContact("*", 0, "", 1.0))
                 continue

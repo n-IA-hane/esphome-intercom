@@ -8,7 +8,7 @@ import socket
 
 import pytest
 
-from .voip_phase1_support import audio_format, sip_endpoint, sip_listener, sip_registrar
+from .voip_phase1_support import audio_format, sip, sip_endpoint, sip_listener, sip_registrar
 from .test_linphone_registrar_wire import _digest, _response
 
 
@@ -141,3 +141,81 @@ async def test_contacts_limit_rejects_whole_registration_atomically(transport):
         assert not owner.registrations
     finally:
         await peer.close()
+
+
+@pytest.mark.parametrize("transport", ["TCP", "UDP"])
+async def test_phone_roams_twice_while_another_phone_shares_the_account(transport):
+    """Use one real listener and three source addresses, without a vendor hint."""
+    from .test_sip_registrar import SipRegistrarTest
+
+    owner = registrar()
+    lost = []
+    async def register(message, addr, proto):
+        return await owner.handle_register(message, addr, proto, remote=addr[0] == "127.0.0.3")
+
+    def closed(host, port, proto):
+        owner.remove_flow(host, port, proto)
+        lost.append(port)
+
+    async def unexpected(_invite):
+        raise AssertionError("Unexpected call")
+
+    manager = sip_endpoint.SipEndpointManager(
+        host="127.0.0.1", port=0, local_ip="127.0.0.1", local_rtp_port=44000,
+        supported_formats=[audio_format.AudioFormat(8000, frame_ms=20)],
+        on_invite=unexpected, on_register=register, on_flow_closed=closed,
+        udp_enabled=transport == "UDP", tcp_enabled=transport == "TCP")
+    assert await manager.start()
+    peers = []
+    try:
+        address = (manager.tcp_server.server.sockets[0].getsockname() if transport == "TCP"
+                   else manager.udp_server.transport.get_extra_info("sockname"))
+        for index, (host, instance, seq) in enumerate([
+            ("127.0.0.2", 1, 1), ("127.0.0.2", 2, 1),
+            ("127.0.0.3", 1, 2), ("127.0.0.2", 1, 3),
+        ]):
+            peer = RegistrarPeer(transport, owner)
+            peers.append(peer)
+            peer.address = address
+            if transport == "TCP":
+                peer.reader, peer.writer = await asyncio.open_connection(*address, local_addr=(host, 0))
+                port = peer.writer.get_extra_info("sockname")[1]
+            else:
+                peer.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                peer.sock.bind((host, 0))
+                peer.sock.setblocking(False)
+                port = peer.sock.getsockname()[1]
+            uri = f'<sip:phone@{host}:{port};transport={transport.lower()}>'
+            contact = uri + f';+sip.instance="<urn:uuid:12345678-1234-5678-1234-{instance:012d}>";reg-id=1'
+            request = SipRegistrarTest._authorized_register(owner, username="phone",
+                password="wire-only-password", call_id=f"phone-{instance}", cseq=seq,
+                contacts=[contact], host=host, port=port, transport=transport,
+                supported="outbound", expires=600)
+            raw = sip.build_request(
+                "REGISTER", request.uri, request.headers, b"")
+            status, _, _ = await peer.exchange(raw=raw)
+            assert status == 200
+            current = owner.registered_contacts("phone")
+            assert len(current) == min(index + 1, 2)
+            fresh, = [binding for binding in current if binding.source_port == port and binding.source_host == host]
+            assert fresh.expires_at - fresh.registered_at == (120 if index == 2 else 600)
+            if index == 1:
+                desk = fresh
+            if index >= 2:
+                old = peers[0 if index == 2 else 2]
+                if old.writer:
+                    previous_port = old.writer.get_extra_info("sockname")[1]
+                    old.writer.close()
+                    await old.writer.wait_closed()
+                    async with asyncio.timeout(2):
+                        while previous_port not in lost:
+                            await asyncio.sleep(.01)
+                assert {item.flow_key for item in owner.registered_contacts("phone")} == {desk.flow_key, fresh.flow_key}
+    finally:
+        for peer in peers:
+            if peer.writer:
+                peer.writer.close()
+                await peer.writer.wait_closed()
+            if peer.sock:
+                peer.sock.close()
+        await manager.stop()

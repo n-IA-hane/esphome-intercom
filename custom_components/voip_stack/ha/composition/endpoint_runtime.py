@@ -165,7 +165,8 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
         )
 
         async def _on_register(request, addr, transport):
-            result = await registrar.handle_register(request, addr, transport)
+            remote = remote_address is not None and remote_address.is_remote(addr[0])
+            result = await registrar.handle_register(request, addr, transport, remote=remote)
             if runtime_data(hass) is not runtime or runtime.sip is not pbx_runtime:
                 return result
             if 200 <= int(result.status) < 300:

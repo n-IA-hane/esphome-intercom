@@ -46,12 +46,16 @@ class RemoteAddress:
     def ready(self):
         return not self._closed and bool(self.address) and monotonic() < self.expires
 
-    def __call__(self, local, source):
+    def is_remote(self, source):
+        """Classify the observed SIP peer even during a DNS refresh."""
         try:
             peer = IPv4Address(source)
         except ValueError:
-            return local
-        if any(peer in net for net in self.networks):
+            return False
+        return not any(peer in net for net in self.networks)
+
+    def __call__(self, local, source):
+        if not self.is_remote(source):
             return local
         return self.address if self.ready else ""
 
