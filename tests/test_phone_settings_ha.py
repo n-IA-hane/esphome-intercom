@@ -529,3 +529,28 @@ async def test_overlapping_authorized_settings_preserve_both_policy_edits(hass, 
     assert policy.busy.target == "bedroom" and policy.ringing_timeout == 11
     account = phone_config.phone_subentry_by_endpoint_id(phones.entry, "kitchen")
     assert account.data[phone_config.CONF_PHONE_POLICY] == policy.as_data()
+
+
+@pytest.mark.parametrize(("field", "slot"), [("forward", "always"), ("busy", "busy"), ("unavailable", "unavailable")])
+async def test_mailbox_forwarding_is_distinct_from_dialing_the_owner(hass, phones, field, slot):
+    hass.config_entries.async_update_entry(phones.entry, data={"voicemail": {
+        "enabled": True, "tts_entity_id": "tts.test", "language": "en",
+    }})
+    for name in ("kitchen", "bedroom"):
+        phone_config.update_phone_subentry(hass, phones.entry, name, {"voicemail": {"enabled": True}})
+    await settings(hass, no_answer_action="hangup")
+    for owner in ("Kitchen", "Bedroom"):
+        await settings(hass, **{field + "_mailbox": owner})
+        stored = phone_config.phone_subentry_by_endpoint_id(phones.entry, "kitchen")
+        policy = phone_config.endpoint_from_subentry(phones.entry, stored).policy
+        assert getattr(policy, slot).as_data() == {"kind": "voicemail", "target": owner.lower()}
+        assert policy.no_answer.kind.value == "hangup"
+    for invalid in ({field + "_mailbox": "ESP"}, {field + "_mailbox": "missing"},
+                    {field + "_mailbox": "Kitchen", field + "_to": "Bedroom"}):
+        with pytest.raises(ServiceValidationError):
+            await settings(hass, **invalid)
+        assert phones.registry.require("kitchen").policy == policy
+    await settings(hass, **{field + "_to": "Bedroom"})
+    assert getattr(phones.registry.require("kitchen").policy, slot).kind.value == "contact"
+    await settings(hass, **{field + "_to": ""})
+    assert getattr(phones.registry.require("kitchen").policy, slot) is None

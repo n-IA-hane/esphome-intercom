@@ -1298,3 +1298,79 @@ def test_cold_incoming_card_honors_chromium_autoplay_policy(card_page):
         warning.click()
     page.wait_for_function("engine._ringtoneContext.state==='running' && !card._els.err.textContent", timeout=2500)
     assert page.evaluate("engine._ringtonePlaybacks.size") == 1
+
+
+@pytest.mark.parametrize("dashboard", [False, True])
+def test_forwarding_distinguishes_mailboxes_services_and_phones(card_page, dashboard):
+    page = card_page
+    page.evaluate("""dashboard => {
+      card.setDashboardMode(dashboard);
+      window.sent = [];
+      card._hass.services = {voip_stack:{set_phone_settings:{}}};
+      card._hass.callService = async (domain, name, data) => sent.push(data);
+      card._accountSnapshot.voicemail = {available:true,enabled:true};
+      window.policy = {unavailable:{kind:"voicemail",target:"desk"},busy:{kind:"contact",target:"670"},
+                       no_answer:{kind:"voicemail",target:"desk"}};
+      card._rosterEntries = [
+        {id:"desk",name:"Casa",extension:"101",metadata:{device_id:"desk-device",endpoint_id:"desk",
+          endpoint_kind:"sip_account",call_policy:policy}},
+        {id:"office",name:"Ufficio",extension:"102",metadata:{endpoint_id:"office",endpoint_kind:"sip_account"}},
+        {id:"menu",name:"Benvenuto",extension:"670",metadata:{virtual_endpoint:"automation"}},
+      ];
+      card._settingsOpen = true;
+      card._render();
+      card._els.routingPanel.open = true;
+      window.routes = card._els.routingControls;
+      window.ringing = card._els.ringingControls;
+      window.changeRoute = (key, value) => {
+        routes[key].input.value = value;
+        routes[key].input.dispatchEvent(new Event('change'));
+      };
+    }""", dashboard)
+    assert page.evaluate("routes.unavailable_to.input.value") == "Segreteria di Casa (101)"
+    assert page.evaluate("routes.busy_to.input.value") == "Benvenuto (670)"
+    assert page.evaluate("ringing.destination.value") == "Segreteria di Casa (101)"
+    assert page.evaluate("Array.from(routes.forward_to.options.options, item=>item.value)") == [
+        "Segreteria di Casa (101)", "Ufficio (102)", "Benvenuto (670)"]
+    page.evaluate("changeRoute('unavailable_to', 'Segreteria di Casa (101)')")
+    page.evaluate("changeRoute('busy_to', 'Benvenuto (670)')")
+    page.evaluate("changeRoute('forward_to', 'Ufficio (102)')")
+    assert page.evaluate("sent") == [
+        {"device_id": "desk-device", "unavailable_mailbox": "desk"},
+        {"device_id": "desk-device", "busy_to": "670"},
+        {"device_id": "desk-device", "forward_to": "office"}]
+    page.evaluate("""() => {
+      ringing.action.value = 'forward';
+      ringing.action.dispatchEvent(new Event('input'));
+      ringing.destination.value = 'Casa';
+      ringing.destination.dispatchEvent(new Event('input'));
+      ringing.save.click();
+    }""")
+    assert page.evaluate("sent.length") == 3
+    assert "sé stesso" in page.evaluate("card._els.err.textContent")
+    page.evaluate("""() => {
+      ringing.destination.value = 'Segreteria di Casa (101)';
+      ringing.destination.dispatchEvent(new Event('input'));
+      ringing.save.click();
+    }""")
+    assert page.evaluate("sent.at(-1)") == {"device_id": "desk-device", "ringing_timeout": None,
+        "no_answer_action": "voicemail", "no_answer_to": "desk"}
+    page.evaluate("""() => {
+      ringing.enabled.checked = true;
+      ringing.enabled.dispatchEvent(new Event('input'));
+      ringing.seconds.value = '15';
+      ringing.seconds.dispatchEvent(new Event('input'));
+      ringing.save.click();
+    }""")
+    assert page.evaluate("sent.at(-1)") == {"device_id": "desk-device", "ringing_timeout": 15}
+    page.evaluate("""() => {
+      ringing.action.value = 'forward';
+      ringing.action.dispatchEvent(new Event('input'));
+      ringing.destination.value = 'Benvenuto (670)';
+      ringing.destination.dispatchEvent(new Event('input'));
+      card._rosterEntries.pop();
+      card._render();
+      ringing.save.click();
+    }""")
+    assert page.evaluate("sent.length") == 5
+    assert "elenco aggiornato" in page.evaluate("card._els.err.textContent")

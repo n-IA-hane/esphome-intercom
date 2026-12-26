@@ -1638,7 +1638,11 @@ export function buildMainCardSkeleton(cardVersion) {
       row.appendChild(title);
       row.appendChild(input);
       if (field === "destination") {
-        input.setAttribute("list", routingControls.forward_to.options.id);
+        const options = document.createElement("datalist");
+        options.id = "phone-routing-no-answer-options";
+        input.setAttribute("list", options.id);
+        row.appendChild(options);
+        ringingControls.options = options;
       }
       routingPanel.appendChild(row);
       ringingControls[field] = input;

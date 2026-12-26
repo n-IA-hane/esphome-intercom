@@ -2717,6 +2717,15 @@
     },
     "invalid_account_person": {
       "message": "Choose a Home Assistant person or clear the field."
+    },
+    "routing_mailbox_disabled": {
+      "message": "Enable voicemail for the destination phone first."
+    },
+    "routing_mailbox_conflict": {
+      "message": "Choose either a forwarding destination or a mailbox for this rule."
+    },
+    "routing_self_forward": {
+      "message": "A phone cannot forward to itself. Select its voicemail to take a message."
     }
   },
   "entity": {
@@ -4517,6 +4526,18 @@
         "no_answer_to": {
           "name": "No-answer destination",
           "description": "Required phonebook destination or SIP URI for forwarding. For voicemail, choose a phone name or extension, or leave empty for this phone's mailbox."
+        },
+        "forward_mailbox": {
+          "name": "Always send to voicemail",
+          "description": "Enter the name or extension of a phone with voicemail enabled. Leave the corresponding forwarding field unset."
+        },
+        "busy_mailbox": {
+          "name": "Voicemail when busy or Do not disturb",
+          "description": "Enter the name or extension of a phone with voicemail enabled. Leave the corresponding forwarding field unset."
+        },
+        "unavailable_mailbox": {
+          "name": "Voicemail when unavailable",
+          "description": "Enter the name or extension of a phone with voicemail enabled. Leave the corresponding forwarding field unset."
         }
       },
       "sections": {

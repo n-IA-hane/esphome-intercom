@@ -2717,6 +2717,15 @@
     },
     "invalid_account_person": {
       "message": "Wählen Sie eine Person in Home Assistant aus oder leeren Sie das Feld."
+    },
+    "routing_mailbox_disabled": {
+      "message": "Aktiviere zuerst den Anrufbeantworter des Zieltelefons."
+    },
+    "routing_mailbox_conflict": {
+      "message": "Wähle für diese Regel ein Weiterleitungsziel oder einen Anrufbeantworter."
+    },
+    "routing_self_forward": {
+      "message": "Ein Telefon kann nicht an sich selbst weiterleiten. Wähle seinen Anrufbeantworter für eine Nachricht."
     }
   },
   "entity": {
@@ -4517,6 +4526,18 @@
         "no_answer_to": {
           "name": "Ziel bei ausbleibender Antwort",
           "description": "Zum Weiterleiten sind ein Telefonbuchziel oder eine SIP-URI erforderlich. Für die Voicemail einen Telefonnamen oder eine Nebenstelle auswählen. Ein leeres Feld verwendet die Mailbox dieses Telefons."
+        },
+        "forward_mailbox": {
+          "name": "Immer an Anrufbeantworter",
+          "description": "Name oder Nebenstelle eines Telefons mit aktiviertem Anrufbeantworter eingeben. Das zugehörige Weiterleitungsfeld nicht setzen."
+        },
+        "busy_mailbox": {
+          "name": "Anrufbeantworter bei Besetzt oder Nicht stören",
+          "description": "Name oder Nebenstelle eines Telefons mit aktiviertem Anrufbeantworter eingeben. Das zugehörige Weiterleitungsfeld nicht setzen."
+        },
+        "unavailable_mailbox": {
+          "name": "Anrufbeantworter bei Nichterreichbarkeit",
+          "description": "Name oder Nebenstelle eines Telefons mit aktiviertem Anrufbeantworter eingeben. Das zugehörige Weiterleitungsfeld nicht setzen."
         }
       },
       "sections": {

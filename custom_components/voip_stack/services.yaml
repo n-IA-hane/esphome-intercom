@@ -1555,6 +1555,21 @@ set_phone_settings:
               options: []
               custom_value: true
               mode: dropdown
+        forward_mailbox:
+          name: Always send to voicemail
+          description: Enter the name or extension of a phone with voicemail enabled. Leave the corresponding forwarding field unset.
+          selector:
+            text:
+        busy_mailbox:
+          name: Voicemail when busy or Do not disturb
+          description: Enter the name or extension of a phone with voicemail enabled. Leave the corresponding forwarding field unset.
+          selector:
+            text:
+        unavailable_mailbox:
+          name: Voicemail when unavailable
+          description: Enter the name or extension of a phone with voicemail enabled. Leave the corresponding forwarding field unset.
+          selector:
+            text:
         ringing_timeout:
           name: Ringing timeout
           description: Seconds before the no-answer action. Zero is unlimited; YAML null inherits the PBX. Omit

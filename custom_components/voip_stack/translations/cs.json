@@ -2717,6 +2717,15 @@
     },
     "invalid_account_person": {
       "message": "Vyberte osobu v Home Assistant nebo pole vymažte."
+    },
+    "routing_mailbox_disabled": {
+      "message": "Nejprve aktivujte hlasovou schránku cílového telefonu."
+    },
+    "routing_mailbox_conflict": {
+      "message": "Pro toto pravidlo vyberte cíl přesměrování nebo hlasovou schránku."
+    },
+    "routing_self_forward": {
+      "message": "Telefon nemůže přesměrovat hovory sám na sebe. Pro záznam zprávy vyberte jeho hlasovou schránku."
     }
   },
   "entity": {
@@ -4517,6 +4526,18 @@
         "no_answer_to": {
           "name": "Cíl při nepřijetí",
           "description": "Pro přesměrování je nutný cíl z telefonního seznamu nebo URI SIP. Pro hlasovou schránku vyberte název telefonu nebo klapku, nebo ponechte prázdné pro schránku tohoto telefonu."
+        },
+        "forward_mailbox": {
+          "name": "Vždy přesměrovat do hlasové schránky",
+          "description": "Zadejte název nebo klapku telefonu s aktivní hlasovou schránkou. Odpovídající pole pro přesměrování nenastavujte."
+        },
+        "busy_mailbox": {
+          "name": "Hlasová schránka při obsazení nebo režimu Nerušit",
+          "description": "Zadejte název nebo klapku telefonu s aktivní hlasovou schránkou. Odpovídající pole pro přesměrování nenastavujte."
+        },
+        "unavailable_mailbox": {
+          "name": "Hlasová schránka při nedostupnosti",
+          "description": "Zadejte název nebo klapku telefonu s aktivní hlasovou schránkou. Odpovídající pole pro přesměrování nenastavujte."
         }
       },
       "sections": {

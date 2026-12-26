@@ -81,6 +81,7 @@ def bind_service_handlers(hass: HomeAssistant, handlers: ServiceHandlers) -> Act
             from ..configuration.account_references import canonical_ha_destination
 
             fields = {"destination", "fallback_destination", "return_destination", "forward_to", "busy_to",
+                      "forward_mailbox", "busy_mailbox", "unavailable_mailbox",
                       "unavailable_to", "no_answer_to", "fallback", "fallback_full", "fallback_timeout",
                       "fallback_no_agents", "fallback_disabled", "fallback_removed", "fallback_key",
                       "fallback_join_empty", "endpoint_id",

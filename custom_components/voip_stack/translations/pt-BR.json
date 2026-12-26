@@ -2717,6 +2717,15 @@
     },
     "invalid_account_person": {
       "message": "Escolha uma pessoa do Home Assistant ou limpe o campo."
+    },
+    "routing_mailbox_disabled": {
+      "message": "Ative primeiro o correio de voz do telefone de destino."
+    },
+    "routing_mailbox_conflict": {
+      "message": "Escolha um destino de encaminhamento ou um correio de voz para esta regra."
+    },
+    "routing_self_forward": {
+      "message": "Um telefone não pode encaminhar chamadas para si mesmo. Selecione o correio de voz para gravar uma mensagem."
     }
   },
   "entity": {
@@ -4517,6 +4526,18 @@
         "no_answer_to": {
           "name": "Destino por falta de resposta",
           "description": "Destino da agenda ou URI SIP obrigatório para encaminhamento. Para correio de voz, escolha o nome ou ramal de um telefone, ou deixe vazio para a caixa deste telefone."
+        },
+        "forward_mailbox": {
+          "name": "Sempre enviar para o correio de voz",
+          "description": "Digite o nome ou ramal de um telefone com correio de voz ativo. Não configure o campo de encaminhamento correspondente."
+        },
+        "busy_mailbox": {
+          "name": "Correio de voz se ocupado ou em Não perturbe",
+          "description": "Digite o nome ou ramal de um telefone com correio de voz ativo. Não configure o campo de encaminhamento correspondente."
+        },
+        "unavailable_mailbox": {
+          "name": "Correio de voz se indisponível",
+          "description": "Digite o nome ou ramal de um telefone com correio de voz ativo. Não configure o campo de encaminhamento correspondente."
         }
       },
       "sections": {

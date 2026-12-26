@@ -2717,6 +2717,15 @@
     },
     "invalid_account_person": {
       "message": "Scegli una persona di Home Assistant o svuota il campo."
+    },
+    "routing_mailbox_disabled": {
+      "message": "Attiva prima la segreteria del telefono di destinazione."
+    },
+    "routing_mailbox_conflict": {
+      "message": "Per questa regola scegli una destinazione di inoltro oppure una segreteria."
+    },
+    "routing_self_forward": {
+      "message": "Un telefono non può inoltrare le chiamate a sé stesso. Scegli la sua segreteria per registrare un messaggio."
     }
   },
   "entity": {
@@ -4517,6 +4526,18 @@
         "no_answer_to": {
           "name": "Destinazione per mancata risposta",
           "description": "Destinazione in rubrica o URI SIP richiesti per l'inoltro. Per la segreteria scegli un nome di telefono o interno, oppure lascia vuoto per la casella di questo telefono."
+        },
+        "forward_mailbox": {
+          "name": "Invia sempre in segreteria",
+          "description": "Inserisci il nome o l’interno di un telefono con segreteria attiva. Lascia non impostato il campo di inoltro corrispondente."
+        },
+        "busy_mailbox": {
+          "name": "Segreteria se occupato o in modalità Non disturbare",
+          "description": "Inserisci il nome o l’interno di un telefono con segreteria attiva. Lascia non impostato il campo di inoltro corrispondente."
+        },
+        "unavailable_mailbox": {
+          "name": "Segreteria se non disponibile",
+          "description": "Inserisci il nome o l’interno di un telefono con segreteria attiva. Lascia non impostato il campo di inoltro corrispondente."
         }
       },
       "sections": {

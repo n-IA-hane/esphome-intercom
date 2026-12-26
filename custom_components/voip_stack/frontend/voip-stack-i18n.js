@@ -4,6 +4,9 @@
 // https://github.com/sponsors/n-IA-hane
 
 const CS = {
+  "Choose a unique destination from the current list.": "Vyberte jednoznačný cíl z aktuálního seznamu.",
+  "A phone cannot forward to itself. Select its voicemail to take a message.": "Telefon nemůže přesměrovat hovory sám na sebe. Pro záznam zprávy vyberte jeho hlasovou schránku.",
+  "Voicemail for {name}": "Hlasová schránka {name}",
   "Refresh now": "Obnovit",
   "Live on": "Živě zapnuto",
   "Live off": "Živě vypnuto",
@@ -740,6 +743,9 @@ const CS = {
 };
 
 const PT_BR = {
+  "Choose a unique destination from the current list.": "Escolha um destino único na lista atual.",
+  "A phone cannot forward to itself. Select its voicemail to take a message.": "Um telefone não pode encaminhar chamadas para si mesmo. Selecione o correio de voz para gravar uma mensagem.",
+  "Voicemail for {name}": "Correio de voz de {name}",
   "Refresh now": "Atualizar agora",
   "Live on": "Ao vivo",
   "Live off": "Pausado",
@@ -1561,6 +1567,9 @@ const PT_BR = {
 };
 
 const DE = {
+  "Choose a unique destination from the current list.": "Wähle ein eindeutiges Ziel aus der aktuellen Liste.",
+  "A phone cannot forward to itself. Select its voicemail to take a message.": "Ein Telefon kann nicht an sich selbst weiterleiten. Wähle seinen Anrufbeantworter für eine Nachricht.",
+  "Voicemail for {name}": "Anrufbeantworter von {name}",
   "Refresh now": "Jetzt aktualisieren",
   "Live on": "Live an",
   "Live off": "Live aus",
@@ -2297,6 +2306,9 @@ const DE = {
 };
 
 const FR = {
+  "Choose a unique destination from the current list.": "Choisissez une destination unique dans la liste actuelle.",
+  "A phone cannot forward to itself. Select its voicemail to take a message.": "Un téléphone ne peut pas renvoyer les appels vers lui-même. Choisissez sa messagerie pour enregistrer un message.",
+  "Voicemail for {name}": "Messagerie de {name}",
   "Refresh now": "Actualiser",
   "Live on": "Direct actif",
   "Live off": "Direct arrêté",
@@ -3033,6 +3045,9 @@ const FR = {
 };
 
 const IT = {
+  "Choose a unique destination from the current list.": "Scegli una destinazione univoca dall’elenco aggiornato.",
+  "A phone cannot forward to itself. Select its voicemail to take a message.": "Un telefono non può inoltrare le chiamate a sé stesso. Scegli la sua segreteria per registrare un messaggio.",
+  "Voicemail for {name}": "Segreteria di {name}",
   "The browser blocked the ringtone. Tap the page or press a key to enable it.": "Il browser ha bloccato la suoneria. Tocca la pagina o premi un tasto per attivarla.",
   "Browser audio requires Home Assistant over HTTPS or another secure context.": "Per usare l’audio del browser, apri Home Assistant tramite HTTPS.",
   "Refresh now": "Aggiorna ora",
@@ -3771,6 +3786,9 @@ const IT = {
 };
 
 const AR = {
+  "Choose a unique destination from the current list.": "اختر وجهة فريدة من القائمة الحالية.",
+  "A phone cannot forward to itself. Select its voicemail to take a message.": "لا يمكن للهاتف تحويل المكالمات إلى نفسه. اختر بريده الصوتي لتسجيل رسالة.",
+  "Voicemail for {name}": "البريد الصوتي لـ {name}",
   "Refresh now": "تحديث الآن",
   "Live on": "البث يعمل",
   "Live off": "البث متوقف",
