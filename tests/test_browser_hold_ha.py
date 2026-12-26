@@ -128,15 +128,19 @@ async def test_outgoing_sip_hold_uses_same_dialog_and_rejected_offer_is_inert(la
         await drain_tasks(tasks)
 
 
+@pytest.mark.parametrize("audio_after_answer", [False, True])
 @pytest.mark.parametrize("hold_answer,profile", [
     ("inactive", "RTP/AVP"), ("sendrecv", "RTP/AVP"), ("sendrecv", "RTP/AVPF"),
 ])
-async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(lab, hass_admin_user, hold_answer, profile):
+async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(
+        lab, hass_admin_user, hold_answer, profile, audio_after_answer):
     from homeassistant.config_entries import ConfigSubentry
     from custom_components.voip_stack.core import sip, sdp
     from custom_components.voip_stack.ha.configuration.store import config_entry
     from custom_components.voip_stack.ha.presentation.browser_phone_data import _browser_phone_store
-    from .native_document_test_inputs import answer_call, until
+    from custom_components.voip_stack.ha.web.websocket_api import websocket_subscribe_account_state
+    from .native_document_test_inputs import answer_call, ready_audio, until
+    from .test_browser_media_projection_authority_ha import Connection
     from .test_sip_hold_monitor_ha import HoldPeer, media_socket
 
     class Caller(HoldPeer):
@@ -162,13 +166,16 @@ async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(lab, hass_a
             headers.append(("Content-Type", "application/sdp"))
             self.transport.sendto(sip.build_response(200, "OK", headers, answer.encode()), address)
 
+    document_id = "desk-document-hold"
     phone = PhoneEndpoint("desk", "Desk", username="desk", kind=EndpointKind.BROWSER,
         device_id="device-desk", availability="available", capabilities=frozenset({"audio"}))
     lab.runtime.endpoints.register(phone)
     lab.hass.config_entries.async_add_subentry(config_entry(lab.hass), ConfigSubentry(subentry_type="phone",
         title=phone.name, unique_id="phone:desk", data={"kind": "browser", "name": phone.name, "username": "desk"}))
-    context = await register_documents(lab, (phone,), hass_admin_user, ("desk-doc",))
+    context = await register_documents(lab, (phone,), hass_admin_user, (document_id,))
+    stream = Connection(hass_admin_user)
     tasks, session = [], None
+    websocket_subscribe_account_state(lab.hass, stream, dict(id=1, endpoint_id="desk", media_client_id=document_id))
     sock = media_socket()
     port = sock.getsockname()[1]
     transport, peer = await lab.hass.loop.create_datagram_endpoint(
@@ -180,9 +187,34 @@ async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(lab, hass_a
         tasks.append(invite)
         await until(lambda: _browser_phone_store(lab.hass, "desk").get("state") in {"ringing", "incoming"}, command=invite)
         session = lab.calls.get_session(_browser_phone_store(lab.hass, "desk")["call_id"])
-        await answer_call(lab, session, phone, "desk-doc", context, tasks, accept_video=False)
-        assert await invite == session.call_id
-        await lab.hass.async_block_till_done()
+        assert not stream.events[-1][1]["can_hold"]
+        if not audio_after_answer:
+            await answer_call(lab, session, phone, document_id, context, tasks, accept_video=False)
+            assert await invite == session.call_id
+            await lab.hass.async_block_till_done()
+            assert stream.events[-1][1]["can_hold"]
+        else:
+            # SIP may complete the answer before the browser opens its audio socket.
+            await lab.hass.services.async_call("voip_stack", "answer", {
+                "device_id": phone.device_id, "call_id": session.call_id, "media_client_id": document_id,
+                "send_video": False, "accept_video": False}, blocking=True, context=context)
+            assert await invite == session.call_id
+            await lab.hass.async_block_till_done()
+            assert stream.events[-1][1]["state"] == "in_call"
+            assert not stream.events[-1][1]["owns_media"]
+            assert not stream.events[-1][1]["can_hold"]
+            # No state query, presence heartbeat or subsequent SIP event should
+            # be required for the document to learn it can now hold the call.
+            async with asyncio.timeout(1):
+                await ready_audio(lab, "desk", document_id, tasks, call_id=session.call_id)
+                await until(lambda: stream.events[-1][1]["can_hold"])
+                assert stream.events[-1][1]["owns_media"]
+                await lab.hass.services.async_call("voip_stack", "hold", {
+                    "device_id": phone.device_id, "call_id": session.call_id, "media_client_id": document_id,
+                    "expected_generation": session.generation}, blocking=True, context=context)
+                await until(lambda: stream.events[-1][1]["can_resume"])
+            await lab.hass.services.async_call("voip_stack", "resume", {"device_id": phone.device_id},
+                blocking=True, context=context)
         initial = sdp.parse_sdp(peer.initial_answer.body)
         assert f"m=audio {initial['media_port']} {profile} {peer.payload_type}\r\n".encode() in peer.initial_answer.body
         assert b"a=rtcp-fb:" not in peer.initial_answer.body
@@ -210,6 +242,8 @@ async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(lab, hass_a
                 _, answer = await peer.offer(listener, 12, "sendrecv")
                 assert answer.status_code == 488
     finally:
+        for unsubscribe in stream.subscriptions.values():
+            unsubscribe()
         if session is not None and session.live:
             await lab.hass.services.async_call("voip_stack", "hangup", {
                 "device_id": phone.device_id, "call_id": session.call_id}, blocking=True, context=context)

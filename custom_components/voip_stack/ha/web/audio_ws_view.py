@@ -661,6 +661,11 @@ async def _run_frame_audio_session(
         workers.start(call_ended.wait(), name="voip-document-audio-call-end")
         workers.start(lease.released.wait(), name="voip-document-audio-release")
         workers.start(document_owner.handoff_requested.wait(), name="voip-document-audio-handoff")
+        # SIP can answer before the document attaches. Its controls depend on
+        # socket ownership, which changes without another call state transition.
+        if (lease.current and not document_owner.handoff_requested.is_set()
+                and runtime.media.owners_for("audio").get(owner_key) is document_owner):
+            phone_views(hass).publish(endpoint_id=endpoint_id)
         done = await workers.first()
         if done - {receiving}:
             ws.force_close()
