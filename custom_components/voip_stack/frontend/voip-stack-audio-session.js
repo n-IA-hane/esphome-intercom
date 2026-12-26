@@ -299,6 +299,11 @@ export class BrowserAudioSession {
 
   _createAudioContext() {
     const Ctor = window.AudioContext || window.webkitAudioContext;
+    // Android WebView can request 4 ms render callbacks on a 20 ms
+    // communication output. Ask for one voice period on the shared call
+    // graph so startup work does not starve ringback or the first speech.
+    const ua = globalThis.navigator?.userAgent || "";
+    if (/\bAndroid\b.*;\s*wv\b/i.test(ua)) return new Ctor({ latencyHint: 0.020 });
     return new Ctor();
   }
 

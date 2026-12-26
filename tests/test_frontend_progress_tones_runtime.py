@@ -180,3 +180,24 @@ await turn();
 assert.equal(terminal.state, 'closed');
 assert.equal(blocked.state, 'running');
 """)
+
+
+def test_android_webview_call_output_uses_one_voice_period():
+    _run("""
+const {BrowserAudioSession} = await import(root + '/voip-stack-audio-session.js');
+globalThis.window = {AudioContext: class extends AudioContext {
+  constructor(options) {super(); this.options = options;}
+}};
+const session = new BrowserAudioSession({});
+for (const [ua, expected] of [
+  ["Mozilla/5.0 (Linux; Android 15; Device Build/ABC; wv) AppleWebKit/537.36", 0.020],
+  ["Mozilla/5.0 (Linux; Android 15; Device) Chrome/133 Mobile", undefined],
+  ["Mozilla/5.0 (X11; Linux x86_64)", undefined],
+]) {
+  Object.defineProperty(globalThis, "navigator", {configurable:true, value:{userAgent:ua}});
+  const context = session._createAudioContext();
+  assert.equal(context.options?.latencyHint, expected);
+  assert.equal(context.options?.sampleRate, undefined);
+  await context.close();
+}
+""")
