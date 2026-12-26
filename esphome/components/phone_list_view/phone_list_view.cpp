@@ -99,7 +99,10 @@ void render_directory(const ldap_directory::LdapDirectory &directory, uint32_t i
       row.set_trailing(RIGHT_ICON);
       if (preferred != SIZE_MAX) {
         row.action = CALL_PREFERRED;
-        row.set_detail(directory.choice(index, preferred).user);
+        const auto route = directory.choice(index, preferred);
+        if (route.account && !route.label.empty()) row.set_detail(route.label);
+        else if (route.account && route.user == std::string_view(row.name.data())) row.set_detail("SIP");
+        else row.set_detail(route.user);
       } else {
         row.set_detail("Choose a number");
       }

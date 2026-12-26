@@ -68,10 +68,10 @@ class LdapDirectory {
   void set_navigation(std::function<bool(int)> fn) { navigate=fn; }
   struct Choice { std::string_view user, label; bool account; };
   size_t choice_count(size_t row) const { return row==(quick?0:1) ? 2 : 0; }
-  std::string_view number_type="cell";
+  std::string_view number_type="cell", sip_name="Daniele", extension="418";
   Choice choice(size_t row,size_t option) const {
     assert(row==(quick?0:1) && option<2);
-    return option ? Choice{"+39001",number_type,false} : Choice{"Daniele","418",true};
+    return option ? Choice{"+39001",number_type,false} : Choice{sip_name,extension,true};
   }
   size_t preferred=SIZE_MAX;
   size_t preferred_choice(size_t row) const { return row==1 ? preferred : SIZE_MAX; }
@@ -205,8 +205,13 @@ assert(directory.calls==2 && directory.selected=="next" && directory.dialed==0);
 tap(0);directory.complete(2);paint();
 for(int step:{-1,-1,0,1,0}) {assert(directory.navigate(step));paint();}
 assert(directory.calls==3 && directory.selected=="next" && directory.dialed==1);
-directory.preferred=1;
+directory.preferred=0;
 tap(0);directory.complete(2);paint();
+assert(field(2,2)=="418");
+directory.sip_name="Ada";directory.extension="";paint();
+assert(field(2,2)=="SIP");
+directory.sip_name="Daniele";paint();assert(field(2,2)=="Daniele");
+directory.extension="418";directory.preferred=1;paint();
 assert(field(2,0)=="\U000F01C3" && field(2,2)=="+39001" && field(2,3)=="\U000F0142");
 hold(1);assert(directory.calls==3 && label(2)=="Ada");
 tap(2);assert(directory.calls==4 && directory.dialed==1 && !directory.open);
