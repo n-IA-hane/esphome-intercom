@@ -2658,6 +2658,14 @@
         }
       }
     },
+    "sip_no_common_audio": {
+      "title": "Eingehender Anruf abgelehnt (SIP 488)",
+      "description": "Kein kompatibles Audio von {source}. Prüfe, ob Telefon und Leitung einen gemeinsamen aktivierten Audiocodec und kompatible Paketzeiten haben."
+    },
+    "sip_invalid_offer": {
+      "title": "Eingehender Anruf abgelehnt (SIP 488)",
+      "description": "Das Medienangebot von {source} fehlt, ist ungültig oder wird nicht unterstützt. Prüfe Audioadresse, Port und RTP-Transport des Geräts."
+    },
     "ambiguous_call_routing": {
       "title": "Widersprüchliche Anrufregeln",
       "description": "{rules}\n\nEin Anruf wurde abgewiesen, weil gleichrangige Automationen verschiedene Ziele gewählt haben. Prüfe die Ablaufverfolgung und ändere die Bedingungen oder die Priorität."

@@ -2658,6 +2658,14 @@
         }
       }
     },
+    "sip_no_common_audio": {
+      "title": "Incoming call rejected (SIP 488)",
+      "description": "No compatible audio from {source}. Check that the phone and line share an enabled audio codec and compatible packet duration."
+    },
+    "sip_invalid_offer": {
+      "title": "Incoming call rejected (SIP 488)",
+      "description": "The media offer from {source} is missing, invalid or unsupported. Check the audio address, port and RTP transport on the device."
+    },
     "ambiguous_call_routing": {
       "title": "Conflicting call routes",
       "description": "{rules}\n\nA call was declined because equally specific automations with the same priority chose different routes. Check the traces of automations using the destination request trigger. Narrow their conditions or give the preferred rule a higher priority."

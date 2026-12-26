@@ -226,7 +226,7 @@ async def prepare_hold_offer(peer, server, resume):
     video_port = int(video["media_port"]) if video else 0
     if wire_id is None and video_port:
         video_port = previous.local_video_rtp_port
-    options = dict(offer_template=template, session_refresh=True,
+    options = dict(offer_template=template, session_refresh=True, local_hold=resume is None,
         local_video_rtp_port=video_port,
         video_direction=directions[1], video_formats=tuple(sdp.offered_video_formats(template)))
     if wire_id is None:
@@ -260,6 +260,7 @@ class SipEndpointManager:
         supported_recv_formats: list[AudioFormat] | None = None,
         on_invite: InviteHandler,
         on_offerless_invite: OfferlessInviteHandler | None = None,
+        on_media_rejected: Callable[[str, str], None] | None = None,
         codec_policy_resolver=None,
         codec_policy=None,
         invite_identity_resolver=None,
@@ -289,6 +290,7 @@ class SipEndpointManager:
         self.supported_recv_formats = supported_recv_formats
         self.on_invite = on_invite
         self.on_offerless_invite = on_offerless_invite
+        self.on_media_rejected = on_media_rejected
         self.codec_policy_resolver = codec_policy_resolver
         self.codec_policy = codec_policy
         self.invite_identity_resolver = invite_identity_resolver
@@ -365,6 +367,7 @@ class SipEndpointManager:
                     supported_recv_formats=self.supported_recv_formats,
                     on_invite=self.on_invite,
                     on_offerless_invite=self.on_offerless_invite,
+                    on_media_rejected=self.on_media_rejected,
                     codec_policy_resolver=self.codec_policy_resolver,
                     codec_policy=self.codec_policy,
                     invite_identity_resolver=self.invite_identity_resolver,
@@ -399,6 +402,7 @@ class SipEndpointManager:
                     supported_recv_formats=self.supported_recv_formats,
                     on_invite=self.on_invite,
                     on_offerless_invite=self.on_offerless_invite,
+                    on_media_rejected=self.on_media_rejected,
                     codec_policy_resolver=self.codec_policy_resolver,
                     codec_policy=self.codec_policy,
                     invite_identity_resolver=self.invite_identity_resolver,

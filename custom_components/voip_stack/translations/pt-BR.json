@@ -2658,6 +2658,14 @@
         }
       }
     },
+    "sip_no_common_audio": {
+      "title": "Chamada recebida recusada (SIP 488)",
+      "description": "Áudio incompatível de {source}. Verifique se o telefone e a linha têm um codec de áudio ativo em comum e durações de pacotes compatíveis."
+    },
+    "sip_invalid_offer": {
+      "title": "Chamada recebida recusada (SIP 488)",
+      "description": "A oferta de mídia de {source} está ausente, é inválida ou não é compatível. Confira o endereço de áudio, a porta e o transporte RTP do dispositivo."
+    },
     "ambiguous_call_routing": {
       "title": "Conflito de rotas de chamada",
       "description": "{rules}\n\nUma chamada foi recusada porque automações com a mesma prioridade escolheram rotas diferentes. Confira os rastreamentos e ajuste as condições ou aumente a prioridade da regra desejada."

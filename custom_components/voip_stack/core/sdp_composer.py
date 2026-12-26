@@ -20,6 +20,7 @@ from .sdp_audio_facts import (
 )
 from .sdp_document import SdpDocument
 from .sdp_parser import (
+    AUDIO_RTP_PROFILES,
     audio_rtcp_allowed,
     local_direction_for_offer,
     local_direction_for_remote,
@@ -353,7 +354,7 @@ def _answer_with_offered_media_order(
             section["media"] == "audio"
             and not used_audio
             and section["port"] > 0
-            and section["transport"] == "RTP/AVP"
+            and section["transport"] in AUDIO_RTP_PROFILES
             and section["connection_supported"]
         ):
             lines.extend(audio_lines)
@@ -518,7 +519,10 @@ def build_answer_directional(
         if str(event.payload_type) not in payload_values:
             payload_values.append(str(event.payload_type))
     payloads = " ".join(payload_values)
-    audio_lines = [f"m=audio {int(media_port)} RTP/AVP {payloads}"]
+    # RFC 4585 permits declining all offered feedback mechanisms. Preserve
+    # the plain RTP profile without advertising unsupported retransmission.
+    profile = remote_audio["transport"] if remote_audio else "RTP/AVP"
+    audio_lines = [f"m=audio {int(media_port)} {profile} {payloads}"]
     if not audio_rtcp:
         audio_lines.extend(("b=RS:0", "b=RR:0"))
     for fmt in selected:

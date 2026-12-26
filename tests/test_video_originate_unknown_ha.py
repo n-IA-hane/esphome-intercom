@@ -61,7 +61,10 @@ def source_account(lab, username, display_name):
 
 
 @pytest.mark.parametrize("request_video", [False, True])
-@pytest.mark.parametrize("policy", ["unknown_compliant", "known_audio_only", "unknown_bad_profile", "baseline_subset"])
+@pytest.mark.parametrize("policy", [
+    "unknown_compliant", "known_audio_only", "unknown_bad_profile", "baseline_subset",
+    "unoffered_codec", "unoffered_feedback_transport",
+])
 async def test_public_unknown_video_negotiates_without_relaxing_profile_validation(
     lab, monkeypatch, hass_admin_user, policy, request_video,
 ):
@@ -104,6 +107,11 @@ async def test_public_unknown_video_negotiates_without_relaxing_profile_validati
             phone.rtp_socket.getsockname()[1], audio, audio,
             remote_sdp=request.body, video_port=35002 if video is not None else 0,
             video_format=video, video_direction="sendonly")
+        if video is not None and policy == "unoffered_feedback_transport":
+            body = body.replace("m=video 35002 RTP/AVP ", "m=video 35002 RTP/AVPF ")
+        if video is not None and policy == "unoffered_codec":
+            body = body.replace(f"a=rtpmap:{video.payload_type} {video.encoding}/90000",
+                                f"a=rtpmap:{video.payload_type} H265/90000")
         answers.append(body)
         phone.respond(request, phone.remote, 200, body.encode())
         phone.answered.set()
@@ -111,7 +119,7 @@ async def test_public_unknown_video_negotiates_without_relaxing_profile_validati
     monkeypatch.setattr(phone, "answer", answer)
     call_id = ""
     try:
-        session, _document, command = await begin_call(lab, source, "bedroom0",
+        session, document, command = await begin_call(lab, source, "bedroom0",
             document_id, context, tasks, receive_video=request_video)
         call_id = session.call_id
         await command
@@ -130,6 +138,15 @@ async def test_public_unknown_video_negotiates_without_relaxing_profile_validati
             assert dialog.local_video_direction == "recvonly"
         else:
             assert dialog.video_format is None
+            if request_video and policy in {"unoffered_feedback_transport", "unoffered_codec"}:
+                from .native_document_test_inputs import exchange_sip_pcm
+                with pytest.raises(sdp.SdpError):
+                    sdp.validate_sdp_answer(phone.invites[0].body, answers[0])
+                assert not dialog.recv_video_formats and not dialog.remote_video_payload_types
+                assert not dialog.local_video_rtp_port and not dialog.remote_video_rtp_port
+                assert dialog.local_video_direction == "inactive"
+                await exchange_sip_pcm(lab, document.socket, client, phone)
+                assert len(phone.invites) == 1
             if request_video and policy == "unknown_bad_profile":
                 assert sdp.offered_video_formats(answers[0])[0].profile_level_id == "64001f"
     finally:
@@ -139,6 +156,9 @@ async def test_public_unknown_video_negotiates_without_relaxing_profile_validati
             }, blocking=True, context=context)
         await drain_tasks(tasks)
     assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
+    if request_video and policy in {"unoffered_feedback_transport", "unoffered_codec"}:
+        from .test_automation_originate_ha import assert_call_resources_released
+        assert_call_resources_released(lab)
 
 
 @pytest.fixture

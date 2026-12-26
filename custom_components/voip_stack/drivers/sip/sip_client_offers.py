@@ -25,7 +25,7 @@ import logging
 from .sip_client_types import SipDialog, dialog_audio_fields
 from .caller_icons import icon_identity
 from .media_address import MediaAddressError, async_normalize_media_contract
-from .reinvite_request import finalize_reinvite
+from .reinvite_request import finalize_reinvite, local_hold_answer
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -87,6 +87,7 @@ class SipLocalOffers:
         media_sockets: dict | None = None,
         _restore_media_endpoints: dict | None = None,
         session_refresh: bool = False,
+        local_hold: bool = False,
         extra_headers: tuple[tuple[str, str], ...] = (),
         response_callback=None,
     ) -> LocalOfferOutcome[SipDialog]:
@@ -267,6 +268,8 @@ class SipLocalOffers:
                     final_addr = (next_host, next_port)
 
                     def candidate_from_answer(message: sip.SipMessage):
+                        if local_hold:
+                            message = local_hold_answer(offer, message)
                         return self._dialog_candidate_from_answer(
                             current, offer, message, local_video_rtp_port=local_video_port,
                             offered_video_formats=offered_video,
@@ -710,6 +713,7 @@ class SipLocalOffers:
             offer_document = (sdp.SdpDocument.parse(self._local_sdp_body)
                               if self._local_sdp_body else None)
             local_offer_direction = "sendrecv"
+            unusable_video: set[int] = set()
             if self._local_sdp_body:
                 sdp.validate_sdp_answer(
                     offer_document,
@@ -717,6 +721,7 @@ class SipLocalOffers:
                     allow_omitted_trailing_media=True,
                     # The local video direction below intersects both peers.
                     allow_video_direction_capability=True,
+                    unusable_video=unusable_video,
                 )
                 local_offer_direction = str(
                     sdp.parse_sdp(offer_document)["direction"]
@@ -751,7 +756,7 @@ class SipLocalOffers:
             return None
         video_directional, imageattr_fallback = (
             self._video_answer_or_fallback(msg.body, self.video_formats)
-            if self.video_formats
+            if self.video_formats and not unusable_video
             else (None, False)
         )
         video_answer = (

@@ -48,3 +48,46 @@ def finalize_reinvite(
     final = fit_invite(raw, body, policy=udp_policy, rebuild=rebuild)
     choose_invite_transport(final.request, policy=udp_policy, transport="UDP", flow_bound=True)
     return replace(request, raw=final.request), final.body.decode(), version
+
+
+def local_hold_answer(offer: str, message: sip.SipMessage) -> sip.SipMessage:
+    """Clamp an overbroad answer only for a locally initiated hold re-INVITE.
+
+    Some phones echo sendrecv even for inactive media. Pass one restricted
+    description through normal validation and media admission so neither the
+    SIP dialog nor its consumers can regain an unauthorized direction.
+    """
+    if not message.body or message.header("Content-Type").split(";", 1)[0].strip().lower() != "application/sdp":
+        return message
+    try:
+        _, _, offered = sdp.parse_media_sections(offer)
+        _, _, answered = sdp.parse_media_sections(message.body)
+    except (ValueError, sdp.SdpError):
+        # The ordinary invalid-answer path must still ACK a final 2xx.
+        return message
+    if len(offered) != len(answered):
+        return message
+    overrides = {}
+    for index, (local, remote) in enumerate(zip(offered, answered, strict=True)):
+        if (local["media"] != remote["media"] or not local["port"] or not remote["port"]
+                or remote["direction"] != "sendrecv"):
+            continue
+        if local["media"] in {"audio", "video"} and local["direction"] == "inactive":
+            overrides[index] = "inactive"
+        elif local["media"] == "audio" and local["direction"] == "sendonly":
+            overrides[index] = "recvonly"
+    if not overrides:
+        return message
+    lines = []
+    index = -1
+    for line in sdp.SdpDocument.parse(message.body).lines:
+        if line.startswith("m="):
+            if index in overrides:
+                lines.append("a=" + overrides[index])
+            index += 1
+        if index in overrides and line == "a=sendrecv":
+            continue
+        lines.append(line)
+    if index in overrides:
+        lines.append("a=" + overrides[index])
+    return replace(message, body=("\r\n".join(lines) + "\r\n").encode())

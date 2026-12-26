@@ -33,6 +33,7 @@ def parse_connection_line(line: str) -> str:
 
 
 
+AUDIO_RTP_PROFILES = frozenset({"RTP/AVP", "RTP/AVPF"})
 SDP_DIRECTIONS = frozenset({"sendrecv", "sendonly", "recvonly", "inactive"})
 
 
@@ -61,6 +62,19 @@ def _rtpmap_fields(line: str) -> tuple[int, str] | None:
     if not 0 <= payload <= 127:
         return None
     return payload, fields[1] if len(fields) == 2 else ""
+
+
+def _optional_payload_attribute(line: str) -> tuple[int | str, str] | None:
+    """Read an optional fmtp or rtcp-fb value without replacing a valid one with a blank."""
+    fields = line.partition(":")[2].split(None, 1)
+    if len(fields) != 2:
+        return None
+    target, value = fields
+    if target == "*" and line.startswith("a=rtcp-fb:"):
+        return target, value
+    if not re.fullmatch(r"[0-9]{1,3}", target) or int(target) > 127:
+        return None
+    return int(target), value
 
 
 def _rtpmap_encoding(spec: str) -> tuple[str, int, int]:
@@ -98,6 +112,7 @@ def _parse_audio_document(document: SdpDocument, *, capabilities: bool) -> dict:
     session_conn = ""
     media_conn = ""
     media_port = 0
+    transport = ""
     payload_order: list[int] = []
     rtpmap: dict[int, tuple[str, int, int]] = {}
     invalid_payloads: set[int] = set()
@@ -119,7 +134,7 @@ def _parse_audio_document(document: SdpDocument, *, capabilities: bool) -> dict:
                 selected_audio
                 or len(parts) < 4
                 or parts[0] != "m=audio"
-                or parts[2].upper() != "RTP/AVP"
+                or parts[2].upper() not in AUDIO_RTP_PROFILES
             ):
                 continue
             try:
@@ -128,7 +143,7 @@ def _parse_audio_document(document: SdpDocument, *, capabilities: bool) -> dict:
             except ValueError as err:
                 raise SdpError(f"bad audio media line: {line}") from err
             # Port zero rejects this media stream. Continue looking for the
-            # first active RTP/AVP audio section that this single-stream bridge
+            # first active plain RTP audio section that this single-stream bridge
             # can actually answer.
             if candidate_port == 0 and not capabilities:
                 continue
@@ -139,6 +154,7 @@ def _parse_audio_document(document: SdpDocument, *, capabilities: bool) -> dict:
             ):
                 raise SdpError(f"bad audio payload list: {line}")
             media_port = candidate_port
+            transport = parts[2].upper()
             payload_order = candidate_payloads
             selected_audio = True
             in_selected_audio = True
@@ -158,6 +174,8 @@ def _parse_audio_document(document: SdpDocument, *, capabilities: bool) -> dict:
             continue
         if not in_selected_audio:
             continue
+        if line == "a=rtcp-mux-only":
+            raise SdpError("Audio requires separate RTP and RTCP ports")
         if line.startswith("a=rtpmap:"):
             fields = _rtpmap_fields(line)
             if fields is None:
@@ -191,18 +209,17 @@ def _parse_audio_document(document: SdpDocument, *, capabilities: bool) -> dict:
             else:
                 maxptime = min(maxptime, value) if maxptime else value
             continue
-        try:
-            if line.startswith("a=fmtp:"):
-                left, spec = line.removeprefix("a=fmtp:").split(None, 1)
-                fmtp[int(left)] = spec.strip()
-        except ValueError as err:
-            raise SdpError(f"bad SDP audio attribute: {line}") from err
+        if line.startswith("a=fmtp:"):
+            parameter = _optional_payload_attribute(line)
+            if parameter is not None:
+                fmtp[int(parameter[0])] = parameter[1]
     connection_ip = media_conn or session_conn
     if not connection_ip or (not media_port and not capabilities) or not payload_order:
         raise SdpError("SDP missing c=, m=audio port, or payload list")
     return {
         "connection_ip": connection_ip,
         "media_port": media_port,
+        "transport": transport,
         "payload_order": [pt for pt in payload_order if pt not in invalid_payloads],
         "rtpmap": rtpmap,
         "fmtp": fmtp,
@@ -305,15 +322,17 @@ def parse_media_sections(
                 payload, spec = fields
                 current["rtpmap"][payload] = spec
             continue
+        if line.startswith(("a=fmtp:", "a=rtcp-fb:")):
+            parameter = _optional_payload_attribute(line)
+            if parameter is not None:
+                key, value = parameter
+                if line.startswith("a=fmtp:"):
+                    current["fmtp"][key] = value
+                else:
+                    current["rtcp_feedback"].setdefault(key, []).append(value)
+            continue
         try:
-            if line.startswith("a=fmtp:"):
-                left, spec = line.removeprefix("a=fmtp:").split(None, 1)
-                current["fmtp"][int(left)] = spec.strip()
-            elif line.startswith("a=rtcp-fb:"):
-                left, spec = line.removeprefix("a=rtcp-fb:").split(None, 1)
-                key: int | str = "*" if left == "*" else int(left)
-                current["rtcp_feedback"].setdefault(key, []).append(spec.strip())
-            elif line.startswith("a=rtcp:"):
+            if line.startswith("a=rtcp:"):
                 parts = line.removeprefix("a=rtcp:").split()
                 if len(parts) not in {1, 4}:
                     raise SdpError(f"bad SDP RTCP attribute: {line}")
@@ -347,11 +366,14 @@ def parse_media_sections(
                     current["image_attributes"][payload] = merge_image_attributes(
                         current["image_attributes"].get(payload), attributes
                     )
-            elif line.startswith("a=framerate:"):
-                framerate = float(line.removeprefix("a=framerate:").strip())
-                if not math.isfinite(framerate) or framerate <= 0:
-                    raise SdpError(f"bad SDP video framerate: {line}")
-                current["framerate"] = framerate
+            elif line.startswith("a=framerate:") and current["media"] == "video":
+                # RFC 8866 section 6.13 defines a recommendation for video only.
+                try:
+                    framerate = float(line.removeprefix("a=framerate:").strip())
+                except ValueError:
+                    continue
+                if math.isfinite(framerate) and framerate > 0:
+                    current["framerate"] = framerate
         except ValueError as err:
             raise SdpError(f"bad SDP media attribute: {line}") from err
     for section in sections:
@@ -372,7 +394,7 @@ def audio_rtcp_allowed(sdp_body: str | bytes | None) -> bool:
         return True
     _connection, _direction, sections = parse_media_sections(sdp_body)
     selected = next((section for section in sections if section["media"] == "audio"
-        and section["transport"] == "RTP/AVP" and section["port"] > 0), None)
+        and section["transport"] in AUDIO_RTP_PROFILES and section["port"] > 0), None)
     bandwidth = selected["rtcp_bandwidth"] if selected is not None else {}
     return not (bandwidth.get("RS") == 0 and bandwidth.get("RR") == 0)
 
@@ -445,6 +467,7 @@ def validate_sdp_answer(
     allow_omitted_trailing_media: bool = False,
     allow_inactive_rejected_media_port: bool = False,
     allow_video_direction_capability: bool = False,
+    unusable_video: set[int] | None = None,
 ) -> None:
     """Validate the RFC 3264 media-section and direction answer contract.
 
@@ -454,6 +477,10 @@ def validate_sdp_answer(
     for that codec in the answer, so payload identity is kept directional.
     Direction is expressed from each endpoint's perspective, so one-way
     offers have only one legal active inverse.
+
+    An initial caller supplying unusable_video must discard those video
+    sections entirely. All other callers reject incompatible answers.
+    Audio and protected transports always retain strict validation.
     """
 
     _offer_connection, _offer_direction, offered = parse_media_sections(offer)
@@ -491,6 +518,11 @@ def validate_sdp_answer(
                 f"{answered_section['media']}"
             )
         if str(answered_section["transport"]) != str(offered_section["transport"]):
+            if (media == "video" and unusable_video is not None and offered_section["port"]
+                    and offered_section["transport"] == "RTP/AVP"
+                    and answered_section["transport"] == "RTP/AVPF"):
+                unusable_video.add(index)
+                continue
             raise SdpError(
                 f"SDP answer media section {index} changed the transport profile"
             )
@@ -517,6 +549,9 @@ def validate_sdp_answer(
                 answered_section,
             )
             if not equivalent_payloads:
+                if media == "video" and unusable_video is not None and transport in {"RTP/AVP", "RTP/AVPF"}:
+                    unusable_video.add(index)
+                    continue
                 raise SdpError(
                     f"SDP answer media section {index} selected no offered codec"
                 )

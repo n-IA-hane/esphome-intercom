@@ -626,6 +626,51 @@ class SdpPcmProfileTest(unittest.TestCase):
                 allow_inactive_rejected_media_port=True,
             )
 
+    def test_local_hold_echo_is_clamped_before_normal_answer_validation(self) -> None:
+        from custom_components.voip_stack.drivers.sip.reinvite_request import local_hold_answer
+
+        base = ("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\n"
+                "m=audio 4000 RTP/AVP 0\r\n")
+        for direction, expected in (("sendonly", "recvonly"), ("inactive", "inactive")):
+            offer = base + f"a={direction}\r\n"
+            for echo in ("", "a=sendrecv\r\n"):
+                original = sip.SipMessage(headers=(("Content-Type", "application/sdp"),),
+                    body=(base + echo).encode())
+                with self.assertRaises(sdp.SdpError):
+                    sdp.validate_sdp_answer(offer, original.body)
+                answer = local_hold_answer(offer, original)
+                self.assertEqual(sdp.parse_sdp(answer.body)["direction"], expected)
+                sdp.validate_sdp_answer(offer, answer.body)
+                self.assertEqual(original.body, (base + echo).encode())
+                self.assertIs(local_hold_answer(base + "a=recvonly\r\n", original), original)
+
+    def test_pcmu_avpf_preserves_profile_rtcp_and_declines_feedback(self) -> None:
+        from custom_components.voip_stack.drivers.sip.audio_rtcp import remote_audio_rtcp_fields
+
+        offer = ("v=0\r\no=- 1 1 IN IP4 192.0.2.1\r\ns=-\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\n"
+                 "m=audio 4000 RTP/AVPF 0\r\nb=RS:0\r\nb=RR:0\r\na=rtcp:4999 IN IP4 192.0.2.3\r\n"
+                 "a=rtcp-fb:* nack\r\na=sendrecv\r\n")
+        pcmu, = sdp.offered_pcm_formats(offer)
+        self.assertEqual(pcmu.encoding, "PCMU")
+        self.assertEqual(remote_audio_rtcp_fields(offer), {
+            "remote_audio_rtcp_host": "192.0.2.3", "remote_audio_rtcp_port": 4999,
+            "audio_rtcp_allowed": False,
+        })
+        for extra in ("", "m=video 4100 RTP/AVP 26\r\n"):
+            answer = sdp.build_answer_directional("192.0.2.2", "192.0.2.2", 5000,
+                pcmu, pcmu, remote_sdp=offer + extra)
+            self.assertIn("m=audio 5000 RTP/AVPF 0\r\n", answer)
+            self.assertIn("b=RS:0\r\nb=RR:0", answer)
+            self.assertNotIn("a=rtcp-fb:", answer)
+            sdp.validate_sdp_answer(offer + extra, answer)
+            with self.assertRaisesRegex(sdp.SdpError, "transport profile"):
+                sdp.validate_sdp_answer(offer + extra, answer.replace("RTP/AVPF", "RTP/AVP"))
+        with self.assertRaises(sdp.SdpError):
+            sdp.parse_sdp(offer + "a=rtcp-mux-only\r\n")
+        for transport in ("RTP/SAVP", "RTP/SAVPF", "UDP/TLS/RTP/SAVPF"):
+            with self.assertRaises(sdp.SdpError):
+                sdp.parse_sdp(offer.replace("RTP/AVPF", transport))
+
     def test_answer_direction_matrix_matches_rfc3264(self) -> None:
         audio = audio_format.AudioFormat(16000, "s16le", 1, 20)
         inverse = {

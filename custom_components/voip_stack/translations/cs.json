@@ -2658,6 +2658,14 @@
         }
       }
     },
+    "sip_no_common_audio": {
+      "title": "Příchozí hovor odmítnut (SIP 488)",
+      "description": "Nekompatibilní zvuk od {source}. Zkontrolujte společný povolený zvukový kodek a kompatibilní délku paketů telefonu a linky."
+    },
+    "sip_invalid_offer": {
+      "title": "Příchozí hovor odmítnut (SIP 488)",
+      "description": "Nabídka médií od {source} chybí, je neplatná nebo není podporována. Zkontrolujte adresu zvuku, port a přenos RTP v zařízení."
+    },
     "ambiguous_call_routing": {
       "title": "Konflikt směrování hovorů",
       "description": "{rules}\n\nHovor byl odmítnut, protože automatizace se stejnou prioritou vybraly různé cíle. Zkontrolujte jejich průběh a změňte podmínky nebo prioritu."

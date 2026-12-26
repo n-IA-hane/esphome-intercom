@@ -134,12 +134,15 @@ class Peer(asyncio.DatagramProtocol):
         raise AssertionError("Authenticated incoming INVITE was not accepted")
 
 
-@pytest.mark.parametrize("accept_video,audio_delta,encoding", [
-    (False, True, "PCMA"), (True, True, "PCMA"), (True, False, "PCMA"), (True, False, "PCMU"),
+@pytest.mark.parametrize("accept_video,audio_delta,encoding,profile", [
+    (False, True, "PCMA", "RTP/AVP"), (True, True, "PCMA", "RTP/AVP"),
+    (True, False, "PCMA", "RTP/AVP"), (True, False, "PCMU", "RTP/AVP"),
+    (True, False, "PCMU", "RTP/AVPF"),
 ], ids=["rejected-video-accepted-audio", "accepted-video-accepted-audio",
-        "video-only-keeps-audio-generation", "video-only-keeps-pcmu-audio-generation"])
+        "video-only-keeps-audio-generation", "video-only-keeps-pcmu-audio-generation",
+        "video-only-keeps-pcmu-avpf"])
 async def test_inbound_send_video_preserves_active_audio_owner(
-    lab, monkeypatch, accept_video, audio_delta, encoding, hass_admin_user,
+    lab, monkeypatch, accept_video, audio_delta, encoding, profile, hass_admin_user,
 ):
     from homeassistant.config_entries import ConfigSubentry
     from custom_components.voip_stack.ha.services import service_handlers as voip_stack
@@ -180,6 +183,9 @@ async def test_inbound_send_video_preserves_active_audio_owner(
     peer_transport, peer = await lab.hass.loop.create_datagram_endpoint(
         lambda: Peer(old_audio.getsockname()[1], new_port, video.getsockname()[1] if accept_video else 0, encoding),
         local_addr=("127.0.0.1", 0))
+    audio_sdp = peer.audio_sdp
+    monkeypatch.setattr(peer, "audio_sdp", lambda port, frame_ms:
+        audio_sdp(port, frame_ms).replace("RTP/AVP", profile))
     invite = asyncio.create_task(peer.invite(phone.sip_uri_user, lab.runtime.transport_config["sip_port"]))
     worker = None
     browser = DocumentSocket()
@@ -213,6 +219,7 @@ async def test_inbound_send_video_preserves_active_audio_owner(
         source_fd = source_audio.transport.get_extra_info("socket").fileno()
         source_encoder, source_receiver = source_audio.encoder, source_audio.receiver
         initial_audio = sdp.parse_sdp(peer.initial_answer.body)
+        assert f"m=audio {initial_audio['media_port']} {profile} ".encode() in peer.initial_answer.body
         assert initial_audio["ptime"] == source_audio.contract.recv_format.frame_ms
         assert initial_audio["maxptime"] == source_audio.contract.recv_format.max_frame_ms
 

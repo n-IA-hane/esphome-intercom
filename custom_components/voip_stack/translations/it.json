@@ -2658,6 +2658,14 @@
         }
       }
     },
+    "sip_no_common_audio": {
+      "title": "Chiamata in arrivo rifiutata (SIP 488)",
+      "description": "Audio non compatibile da {source}. Verifica che il telefono e la linea abbiano almeno un codec audio abilitato in comune e durate dei pacchetti compatibili."
+    },
+    "sip_invalid_offer": {
+      "title": "Chiamata in arrivo rifiutata (SIP 488)",
+      "description": "La descrizione dei flussi audio e video da {source} è assente, non valida o non supportata. Controlla indirizzo, porta e trasporto RTP sul dispositivo."
+    },
     "ambiguous_call_routing": {
       "title": "Regole di chiamata in conflitto",
       "description": "{rules}\n\nIl centralino ha rifiutato una chiamata perché due automazioni con filtri di pari precisione e uguale priorità hanno scelto percorsi diversi. Controlla le tracce delle automazioni che scelgono la destinazione. Distingui meglio le condizioni o alza la priorità della regola che deve prevalere."

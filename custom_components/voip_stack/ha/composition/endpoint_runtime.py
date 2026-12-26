@@ -127,6 +127,22 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
             title="VoIP Stack: SIP authentication source blocked",
             notification_id="voip_stack_sip_authentication_block")
 
+    def _on_media_rejected(source: str, reason: str) -> None:
+        """Keep a single repair for the most recent rejected phone or trunk."""
+        from homeassistant.helpers import issue_registry as ir
+        from ..configuration.const import DOMAIN
+
+        if runtime_data(hass) is not runtime:
+            return
+        issue_id = "sip_media_rejected"
+        key = f"sip_{reason}"
+        values = {"source": source}
+        issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+        if issue and issue.translation_key == key and issue.translation_placeholders == values:
+            return
+        ir.async_create_issue(hass, DOMAIN, issue_id, is_fixable=False, is_persistent=False,
+            severity=ir.IssueSeverity.WARNING, translation_key=key, translation_placeholders=values)
+
     accounts = _sip_accounts(hass)
     entry = config_entry(hass)
     registrar = SipRegistrar(
@@ -243,6 +259,7 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
             supported_recv_formats=list(HA_SIP_PCM_RX_FORMATS),
             on_invite=routing.on_invite,
             on_offerless_invite=routing.on_offerless_invite,
+            on_media_rejected=_on_media_rejected,
             codec_policy_resolver=ingress.codec_policy_for_invite,
             codec_policy=CodecPolicy(),
             invite_identity_resolver=ingress.identity_for_invite,

@@ -414,14 +414,14 @@ class AudioRtcpSession(asyncio.DatagramProtocol):
 
 
 def audio_rtcp_target(remote_sdp) -> tuple[str, int]:
-    """Project the selected RTP/AVP audio section through the existing SDP parser."""
-    from ...core.sdp_parser import parse_media_sections
+    """Project the selected plain RTP audio section through the existing SDP parser."""
+    from ...core.sdp_parser import AUDIO_RTP_PROFILES, parse_media_sections
 
     connection, _direction, sections = parse_media_sections(remote_sdp)
     selected = next((section for section in sections if section["media"] == "audio"
-        and section["transport"] == "RTP/AVP" and section["port"] > 0), None)
+        and section["transport"] in AUDIO_RTP_PROFILES and section["port"] > 0), None)
     if selected is None:
-        raise ValueError("No active RTP/AVP audio section")
+        raise ValueError("No active plain RTP audio section")
     host = selected["rtcp_address"] or selected["connection_ip"] or connection
     port = selected["rtcp_port"] or selected["port"] + 1
     if not host or not 0 < port <= 65535:

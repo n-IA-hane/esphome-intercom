@@ -5,6 +5,7 @@ from custom_components.voip_stack.ha.runtime.entry import integration_services a
 
 
 import asyncio
+from contextlib import asynccontextmanager
 from hashlib import md5
 import re
 import socket
@@ -33,12 +34,8 @@ def independent_digest(challenge, uri, password, count):
         f'response="{response}", algorithm=MD5, qop=auth, nc={nc}, cnonce="native"')
 
 
-@pytest.mark.parametrize("transport", ["UDP", "TCP"])
-async def test_invite_block_uses_public_notification_and_does_not_allocate_calls(lab, transport):
-    registrar = _integration_services(lab.hass).get("registrar")
-    notifications = []
-    unsubscribe = persistent_notification.async_register_callback(lab.hass,
-        lambda update, values: notifications.extend(values.values()))
+@asynccontextmanager
+async def _invite_client(lab, transport, audio):
     listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
     writer = source = None
     if transport == "TCP":
@@ -60,7 +57,7 @@ async def test_invite_block_uses_public_notification_and_does_not_allocate_calls
             return await lab.hass.loop.sock_recv(source, 65535)
     uri = f"sip:bedroom1@127.0.0.1:{listener[1]}"
     offer = ("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Native admission\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
-        "m=audio 35000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=ptime:20\r\n").encode()
+        f"m=audio 35000 {audio}\r\na=ptime:20\r\n").encode()
 
     async def attempt(sequence, authorization=""):
         headers = [("Via", f"SIP/2.0/{transport} 127.0.0.1:{port};branch=z9hG4bK-native-{sequence};rport"),
@@ -80,29 +77,41 @@ async def test_invite_block_uses_public_notification_and_does_not_allocate_calls
         return response
 
     try:
-        challenge_response = await attempt(0)
-        assert challenge_response.status_code == 401
-        assert not registrar.authentication_failures
-        challenge = challenge_response.header("WWW-Authenticate")
-        for sequence in range(1, 11):
-            response = await attempt(sequence, independent_digest(challenge, uri, "incorrect", sequence))
-            assert response.status_code == (401 if sequence < 10 else 403)
-        count = len(registrar.nonces)
-        response = await attempt(11, independent_digest(challenge, uri, PHONE_PASSWORD, 11))
-        assert response.status_code == 403 and response.header("Retry-After")
-        await lab.hass.async_block_till_done()
-        assert len(registrar.nonces) == count
-        assert len(notifications) == 1 and "127.0.0.1" in notifications[0]["message"]
-        assert "300" in notifications[0]["message"]
-        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
-        assert not any(phone.invites for phone in lab.phones)
+        yield attempt, uri
     finally:
-        unsubscribe()
         if writer is not None:
             writer.close()
             await writer.wait_closed()
         if source is not None:
             source.close()
+
+
+@pytest.mark.parametrize("transport", ["UDP", "TCP"])
+async def test_invite_block_uses_public_notification_and_does_not_allocate_calls(lab, transport):
+    registrar = _integration_services(lab.hass).get("registrar")
+    notifications = []
+    unsubscribe = persistent_notification.async_register_callback(lab.hass,
+        lambda update, values: notifications.extend(values.values()))
+    try:
+        async with _invite_client(lab, transport, "RTP/AVP 8\r\na=rtpmap:8 PCMA/8000") as (attempt, uri):
+            challenge_response = await attempt(0)
+            assert challenge_response.status_code == 401
+            assert not registrar.authentication_failures
+            challenge = challenge_response.header("WWW-Authenticate")
+            for sequence in range(1, 11):
+                response = await attempt(sequence, independent_digest(challenge, uri, "incorrect", sequence))
+                assert response.status_code == (401 if sequence < 10 else 403)
+            count = len(registrar.nonces)
+            response = await attempt(11, independent_digest(challenge, uri, PHONE_PASSWORD, 11))
+            assert response.status_code == 403 and response.header("Retry-After")
+            await lab.hass.async_block_till_done()
+            assert len(registrar.nonces) == count
+            assert len(notifications) == 1 and "127.0.0.1" in notifications[0]["message"]
+            assert "300" in notifications[0]["message"]
+            assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
+            assert not any(phone.invites for phone in lab.phones)
+    finally:
+        unsubscribe()
 
 
 async def test_secure_media_only_offer_gets_clean_488_without_dialog_or_media(hass, socket_enabled):
@@ -141,3 +150,25 @@ async def test_secure_media_only_offer_gets_clean_488_without_dialog_or_media(ha
         server.close()
         await owner.wait_closed()
     assert not owner._invite_tasks and not owner.active_dialogs and not owner.pending_invites
+
+
+@pytest.mark.parametrize("transport", ["UDP", "TCP"])
+@pytest.mark.parametrize(("audio", "reason"), [
+    ("RTP/AVP 18\r\na=rtpmap:18 G729/8000", "sip_no_common_audio"),
+    ("RTP/SAVP 8\r\na=rtpmap:8 PCMA/8000", "sip_invalid_offer"),
+])
+async def test_authenticated_unusable_audio_reports_one_repair_without_caller_data(lab, transport, audio, reason):
+    from homeassistant.helpers import issue_registry as ir
+    async with _invite_client(lab, transport, audio) as (attempt, uri):
+        challenge_response = await attempt(0)
+        assert challenge_response.status_code == 401
+        assert ir.async_get(lab.hass).async_get_issue("voip_stack", "sip_media_rejected") is None
+        challenge = challenge_response.header("WWW-Authenticate")
+        for sequence in (1, 2):
+            response = await attempt(sequence, independent_digest(challenge, uri, PHONE_PASSWORD, sequence))
+            assert response.status_code == 488
+            issue = ir.async_get(lab.hass).async_get_issue("voip_stack", "sip_media_rejected")
+            assert issue is not None
+            assert issue.translation_key == reason
+            assert issue.translation_placeholders == {"source": "bedroom0"}
+        assert not lab.calls.sessions

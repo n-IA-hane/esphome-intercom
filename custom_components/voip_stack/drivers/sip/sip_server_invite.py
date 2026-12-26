@@ -576,6 +576,8 @@ class SipIncomingInvites:
         invite = self._parse_invite(request, addr, initial=initial_invite) if request.body else None
         if (request.body and invite is None) or (not request.body and self.on_offerless_invite is None):
             self._send_response(request, addr, 488, "Not Acceptable Here", to_tag=sip.make_tag())
+            if not request.body:
+                self._report_media_rejection(initial_invite, "invalid_offer")
             return
         signaling_invite = initial_invite
         if len(self.pending_invites) >= self.max_pending_invites:
@@ -1050,6 +1052,17 @@ class SipIncomingInvites:
             return None
 
 
+    def _report_media_rejection(self, initial: SipInitialInvite, reason: str) -> None:
+        # Only trusted local identities cross the diagnostics boundary.
+        # Neither the From header nor the peer's SDP is suitable for display.
+        source = (initial.authenticated_username or initial.identified_source_endpoint_id
+                  or initial.inbound_trunk_id or initial.trunk_id)
+        if source and self.on_media_rejected is not None:
+            try:
+                self.on_media_rejected(source, reason)
+            except Exception:
+                _LOGGER.exception("SIP media rejection observer failed")
+
     def _parse_invite(
         self,
         request: sip.SipMessage,
@@ -1060,6 +1073,8 @@ class SipIncomingInvites:
         codec_policy=None,
         initial: SipInitialInvite | None = None,
     ) -> SipInvite | None:
+        # Only the initial INVITE handler supplies a pre-authorized offer.
+        admitted = initial
         try:
             initial = initial or self._parse_initial_invite(
                 request,
@@ -1125,6 +1140,8 @@ class SipIncomingInvites:
             )
             selected = media_negotiator.as_direction(selected_audio_contract, request.body)
             if selected is None:
+                if admitted is not None:
+                    self._report_media_rejection(admitted, "no_common_audio")
                 call_id = request.header("Call-ID")
                 if call_id not in self._logged_incompatible_invites:
                     if len(self._logged_incompatible_invites) >= 256:
@@ -1256,5 +1273,7 @@ class SipIncomingInvites:
             )
             return ipv4_phone_media(offer, request)
         except Exception as err:
+            if admitted is not None:
+                self._report_media_rejection(admitted, "invalid_offer")
             _LOGGER.debug("SIP INVITE parse failed: %s", err)
             return None

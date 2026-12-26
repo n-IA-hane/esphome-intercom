@@ -393,6 +393,13 @@ Check the phone's SIP login and password. A normal first challenge or an expired
 challenge does not trigger a warning. Repeated failures for one account produce
 at most one warning per minute while its credentials stay unchanged.
 
+If a registered phone can sign in but an incoming call fails with SIP 488,
+check **Settings > System > Repairs**. VoIP Stack reports the last identified
+phone or trunk whose offer lacked usable audio or contained an unsupported
+media description. Check the audio transport, codec and packet duration.
+An unsupported optional video codec in an initial answer can leave the call
+connected with audio only.
+
 ### Switching networks
 
 When Internet access for SIP phones is enabled, the PBX grants external

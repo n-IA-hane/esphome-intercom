@@ -3054,6 +3054,17 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
                         f"a=fmtp:{pt} profile-level-id={offered.profile_level_id};packetization-mode=1;level-asymmetry-allowed=1\r\n"
                         f"a={direction}\r\n"
                     ).encode()
+                    if self.mode == "other_codec":
+                        body = body.replace(b"H264/90000", b"H265/90000")
+                    elif self.mode == "video_avpf":
+                        body = body.replace(b"m=video 45002 RTP/AVP ", b"m=video 45002 RTP/AVPF ")
+                    elif self.mode == "bad_audio":
+                        body = body.replace(b"H264/90000", b"H265/90000").replace(b"PCMA/8000", b"INVALID/8000")
+                    elif self.mode == "remapped_audio":
+                        body = body.replace(b"m=video 45002 RTP/AVP ", b"m=video 45002 RTP/AVPF ")
+                        body = body.replace(b"PCMA/8000", b"PCMU/8000")
+                    elif self.mode == "secure_video":
+                        body = body.replace(b"m=video 45002 RTP/AVP ", b"m=video 45002 RTP/SAVP ")
                 self.transport.sendto(sip.build_response(200, "OK", headers, body), addr)
 
         transport, peer = await asyncio.get_running_loop().create_datagram_endpoint(
@@ -3062,7 +3073,8 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
         port = transport.get_extra_info("sockname")[1]
         try:
             for offer_direction in ("recvonly", "sendrecv"):
-                for mode in ("rejected", "inactive", "accepted"):
+                for mode in ("rejected", "inactive", "accepted", "other_codec", "video_avpf",
+                             "bad_audio", "remapped_audio", "secure_video"):
                     with self.subTest(offer_direction=offer_direction, mode=mode):
                         peer.mode = mode
                         client = sip_client.SipCallClient(
@@ -3072,22 +3084,32 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
                             video_formats=(sdp.DEFAULT_H264_FORMAT,), video_direction=offer_direction,
                         )
                         try:
-                            self.assertEqual(await client.invite(
+                            result = await client.invite(
                                 target="peer", remote_host="127.0.0.1", remote_sip_port=port,
                                 request_uri=f"sip:peer@127.0.0.1:{port}", timeout=2,
-                            ), "in_call")
+                            )
+                            if mode in {"bad_audio", "remapped_audio", "secure_video"}:
+                                self.assertEqual(result, "media_incompatible")
+                                self.assertIsNone(client.dialog)
+                                continue
+                            self.assertEqual(result, "in_call")
                             self.assertEqual(client.dialog.local_audio_direction, "sendrecv")
                             self.assertEqual(client.dialog.send_format.encoding, "PCMA")
                             self.assertEqual(client.dialog.local_video_direction,
                                              "recvonly" if mode == "accepted" else "inactive")
-                            if mode == "rejected":
+                            if mode in {"rejected", "other_codec", "video_avpf"}:
                                 self.assertIsNone(client.dialog.video_format)
                                 self.assertEqual(client.dialog.remote_video_rtp_port, 0)
+                                self.assertEqual(client.dialog.local_video_rtp_port, 0)
+                                self.assertFalse(client.dialog.recv_video_formats)
+                                self.assertFalse(client.dialog.video_payloads.receive)
+                                self.assertFalse(client.dialog.video_payloads.send)
                             await client.terminate()
                         finally:
                             await client.close()
-                        self.assertIsNone(client.transport)
-            self.assertEqual(sum(m.method == "BYE" for m in received), 6)
+                            self.assertIsNone(client.transport)
+            self.assertEqual(sum(m.method == "BYE" for m in received), 16)
+            self.assertEqual(sum(m.method == "ACK" for m in received), 16)
         finally:
             transport.close()
 

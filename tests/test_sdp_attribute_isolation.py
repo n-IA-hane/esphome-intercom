@@ -83,3 +83,39 @@ def test_capability_zero_packet_time_and_structural_media_errors_keep_their_cont
     assert sdp.parse_sdp(capability, capabilities=True)["ptime"] == 0
     with pytest.raises(sdp.SdpError):
         sdp.parse_sdp(capability.replace("m=audio 40000", "m=audio bad"))
+
+
+@pytest.mark.parametrize("attribute", ["a=fmtp:96", "a=fmtp:96   ", "a=fmtp:", "a=fmtp:unknown value"])
+@pytest.mark.parametrize("valid_first", [False, True])
+def test_bad_fmtp_never_erases_other_audio_or_a_valid_parameter(attribute, valid_first):
+    parameters = ["a=fmtp:96 0-9", attribute]
+    if not valid_first:
+        parameters.reverse()
+    offer = description(["a=rtpmap:96 telephone-event/8000", *parameters])
+    assert [fmt.payload_type for fmt in sdp.offered_pcm_formats(offer)] == [8]
+    assert sdp.offered_dtmf_formats(offer)[0].events == frozenset(range(10))
+    assert sdp.parse_sdp(offer)["fmtp"] == sdp.parse_media_sections(offer)[2][0]["fmtp"] == {96: "0-9"}
+
+
+@pytest.mark.parametrize("value", ["0", "", "-1", "nan", "inf", "unknown"])
+def test_invalid_video_rate_hint_preserves_valid_format_and_previous_rate(value):
+    offer = description([], "8") + "m=video 40002 RTP/AVP 26\r\n"
+    bad = f"a=framerate:{value}\r\n"
+    assert sdp.offered_video_formats(offer + bad)[0].max_framerate is None
+    good = "a=framerate:12.5\r\n"
+    for hints in (bad + good, good + bad):
+        assert sdp.offered_video_formats(offer + hints)[0].max_framerate == 12.5
+
+
+def test_empty_video_attributes_never_grant_feedback_or_reset_codec_constraints():
+    offer = description([], "8") + (
+        "m=video 40002 RTP/AVPF 105\r\na=rtpmap:105 H264/90000\r\n"
+        "a=fmtp:105 profile-level-id=42c01f;packetization-mode=1\r\n"
+        "a=fmtp:105\r\na=rtcp-fb:105 nack pli\r\na=rtcp-fb:*\r\n"
+        "a=rtcp-fb:105\r\na=rtcp-fb:unknown ccm fir\r\n"
+    )
+    video, = sdp.offered_video_formats(offer)
+    assert (video.profile_level_id, video.packetization_mode) == ("42c01f", 1)
+    assert video.rtcp_feedback == ("nack pli",)
+    with pytest.raises(sdp.SdpError):
+        sdp.validate_sdp_answer(offer, offer + "a=rtcp-fb:105 ccm fir\r\n")

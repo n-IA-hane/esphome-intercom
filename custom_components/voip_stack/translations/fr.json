@@ -2658,6 +2658,14 @@
         }
       }
     },
+    "sip_no_common_audio": {
+      "title": "Appel entrant refusé (SIP 488)",
+      "description": "Audio incompatible pour {source}. Vérifiez que le téléphone et la ligne ont un codec audio actif en commun et des durées de paquets compatibles."
+    },
+    "sip_invalid_offer": {
+      "title": "Appel entrant refusé (SIP 488)",
+      "description": "Offre multimédia de {source} absente, invalide ou non prise en charge. Vérifiez l'adresse audio, le port et le transport RTP de l'appareil."
+    },
     "ambiguous_call_routing": {
       "title": "Conflit de routage des appels",
       "description": "{rules}\n\nUn appel a été refusé car des automatisations de même priorité ont choisi des routes différentes. Consultez leurs traces et précisez les conditions ou augmentez la priorité de la règle souhaitée."

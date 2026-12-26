@@ -134,6 +134,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         supported_recv_formats: list[AudioFormat] | None = None,
         on_invite: InviteHandler,
         on_offerless_invite: OfferlessInviteHandler | None = None,
+        on_media_rejected: Callable[[str, str], None] | None = None,
         codec_policy_resolver=None,
         codec_policy=None,
         invite_identity_resolver=None,
@@ -168,6 +169,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         self.supported_recv_formats = supported_recv_formats or base_formats
         self.on_invite = on_invite
         self.on_offerless_invite = on_offerless_invite
+        self.on_media_rejected = on_media_rejected
         self.codec_policy_resolver = codec_policy_resolver
         self.codec_policy = codec_policy or CodecPolicy()
         self.invite_identity_resolver = invite_identity_resolver
@@ -1415,6 +1417,7 @@ class SipUdpServer:
         supported_recv_formats: list[AudioFormat] | None = None,
         on_invite: InviteHandler,
         on_offerless_invite: OfferlessInviteHandler | None = None,
+        on_media_rejected: Callable[[str, str], None] | None = None,
         codec_policy_resolver=None,
         codec_policy=None,
         invite_identity_resolver=None,
@@ -1441,6 +1444,7 @@ class SipUdpServer:
         self.supported_recv_formats = supported_recv_formats
         self.on_invite = on_invite
         self.on_offerless_invite = on_offerless_invite
+        self.on_media_rejected = on_media_rejected
         self.codec_policy_resolver = codec_policy_resolver
         self.codec_policy = codec_policy
         self.invite_identity_resolver = invite_identity_resolver
@@ -1484,6 +1488,7 @@ class SipUdpServer:
                     supported_recv_formats=self.supported_recv_formats,
                     on_invite=self.on_invite,
                     on_offerless_invite=self.on_offerless_invite,
+                    on_media_rejected=self.on_media_rejected,
                     codec_policy_resolver=self.codec_policy_resolver,
                     codec_policy=self.codec_policy,
                     invite_identity_resolver=self.invite_identity_resolver,
@@ -1595,6 +1600,7 @@ class SipTcpServer(_OwnedSipTcpServer):
         supported_recv_formats: list[AudioFormat] | None = None,
         on_invite: InviteHandler,
         on_offerless_invite: OfferlessInviteHandler | None = None,
+        on_media_rejected: Callable[[str, str], None] | None = None,
         codec_policy_resolver=None,
         codec_policy=None,
         invite_identity_resolver=None,
@@ -1628,6 +1634,7 @@ class SipTcpServer(_OwnedSipTcpServer):
             supported_recv_formats=supported_recv_formats,
             on_invite=on_invite,
             on_offerless_invite=on_offerless_invite,
+            on_media_rejected=on_media_rejected,
             codec_policy_resolver=codec_policy_resolver,
             codec_policy=codec_policy,
             invite_identity_resolver=invite_identity_resolver,

@@ -24,6 +24,7 @@ from ...core.sip_dialog import (
 from ...core.sip_transaction import SessionTimerDriver
 from ...core.sip_reliable import next_reliable_provisional
 from .audio_rtcp import remote_audio_rtcp_fields
+from .reinvite_request import local_hold_answer
 from .inbound_identity import identity_fields
 from .media_address import async_normalize_media_contract, MediaAddressError
 from ...core.task_cleanup import run_cleanup
@@ -72,6 +73,7 @@ class SipServerOffers:
         video_direction_only: bool = False,
         timeout: float = 8.0,
         session_refresh: bool = False,
+        local_hold: bool = False,
         extra_headers: tuple[tuple[str, str], ...] = (),
         response_callback=None,
         offer_template: str | None = None,
@@ -171,7 +173,7 @@ class SipServerOffers:
                         call_id, dialog, previous, offer, message,
                         current_audio_formats=current_audio_formats,
                         local_video_rtp_port=local_video_rtp_port,
-                        video_formats=video_formats, deadline=deadline,
+                        video_formats=video_formats, deadline=deadline, local_hold=local_hold,
                     )
                     if early_candidate is None:
                         raise sdp.SdpError("Reliable provisional answer cannot be applied")
@@ -227,7 +229,7 @@ class SipServerOffers:
                     call_id, dialog, previous, offer, response,
                     current_audio_formats=current_audio_formats,
                     local_video_rtp_port=local_video_rtp_port,
-                    video_formats=video_formats, deadline=deadline,
+                    video_formats=video_formats, deadline=deadline, local_hold=local_hold,
                 )
             if candidate is None:
                 exchange.reason = "Accepted answer cannot be applied"
@@ -254,12 +256,14 @@ class SipServerOffers:
 
     async def _local_offer_answer_candidate(
         self, call_id, dialog, previous, offer, response, *, current_audio_formats,
-        local_video_rtp_port, video_formats, deadline,
+        local_video_rtp_port, video_formats, deadline, local_hold=False,
     ) -> SipInvite | None:
         """Use one complete SDP candidate builder for provisional/final answers."""
         if (not response.body or
                 response.header("Content-Type").split(";", 1)[0].strip().lower() != "application/sdp"):
             return None
+        if local_hold:
+            response = local_hold_answer(offer, response)
         sdp.validate_sdp_answer(
             offer,
             response.body,
