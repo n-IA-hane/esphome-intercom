@@ -108,12 +108,7 @@ def test_esp_account_mailbox_call_has_header_hangup(popup_page):
     assert action['expected_generation']==3
 
 
-@pytest.mark.parametrize("embedded", [False, True])
-@pytest.mark.parametrize("finish", ["cancel", "submit", "terminated", "park"])
-def test_transfer_form_survives_visible_control_click(popup_page, tmp_path, embedded, finish):
-    from playwright.sync_api import expect
-
-    page = popup_page
+def mount_active_call(page, embedded):
     page.evaluate("""async embedded => {
       phone={...phone,kind:'sip_account',state:'in_call',availability:'available',
         calls:[{id:'active-call',generation:7,state:'confirmed',direction:'outgoing',peer_name:'Peer'}]};
@@ -150,6 +145,50 @@ def test_transfer_form_survives_visible_control_click(popup_page, tmp_path, embe
       card._accountTargets=()=>[{id:'other',username:'other',endpoint_kind:'sip_account',
         device_id:'other-device',name:'Other'}];card._render();
     }""")
+
+
+@pytest.mark.parametrize("width,height", [(1101, 622), (360, 740)])
+def test_dashboard_video_options_use_the_whole_scroll_surface(popup_page, tmp_path, width, height):
+    page = popup_page
+    page.set_viewport_size({"width": width, "height": height})
+    mount_active_call(page, True)
+    page.evaluate("""() => {
+      host.style.cssText = "width:calc(100vw - 32px);height:calc(100vh - 80px)";
+      card._syncNativeCameraCard = () => true;
+      card._render();
+    }""")
+    page.wait_for_function("host._els.card.classList.contains('video-mode')")
+    page.locator("voip-stack-card .settings-btn[aria-controls='voip-settings-panel']").click()
+    page.wait_for_function("host._els.card.classList.contains('options-mode')")
+    page.evaluate("""() => {
+      for (const section of card._els.settingsPanel.querySelectorAll("details")) section.open = true;
+    }""")
+    page.screenshot(path=str(tmp_path / f"options-{width}.png"))
+    sizes = page.evaluate("""() => {
+      const outer = host._els.card, inner = card._els.card;
+      return [inner.clientHeight, inner.scrollHeight, outer.clientHeight, outer.scrollHeight];
+    }""")
+    assert sizes[1] <= sizes[0] + 1, sizes
+    assert sizes[3] > sizes[2], sizes
+    page.mouse.move(width // 2, height - 130)
+    page.mouse.wheel(0, 120)
+    page.wait_for_function("host._els.card.scrollTop > 0")
+    assert page.evaluate("card._els.card.scrollTop") == 0
+    page.evaluate("host._els.card.scrollTop=host._els.card.scrollHeight")
+    assert page.evaluate("""() => Math.abs(host._els.card.getBoundingClientRect().bottom -
+      card._els.settingsPanel.getBoundingClientRect().bottom) < 40""")
+    page.get_by_role("button", name="Options", exact=True).first.click()
+    page.wait_for_function("host._els.card.classList.contains('video-mode')")
+    assert page.evaluate("card._els.card.clientHeight >= host._els.card.clientHeight-2")
+
+
+@pytest.mark.parametrize("embedded", [False, True])
+@pytest.mark.parametrize("finish", ["cancel", "submit", "terminated", "park"])
+def test_transfer_form_survives_visible_control_click(popup_page, tmp_path, embedded, finish):
+    from playwright.sync_api import expect
+
+    page = popup_page
+    mount_active_call(page, embedded)
     card = page.locator("voip-stack-card")
     if finish == "park":
         expect(card.get_by_role("button", name="Park call", exact=True)).to_be_visible()

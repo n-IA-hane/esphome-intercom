@@ -905,7 +905,13 @@ export function buildMainCardSkeleton(cardVersion) {
         min-width: 1.3em; padding: 1px 4px; border-radius: 999px;
         background: var(--error-color, #db4437); color: white; font-size: 12px;
       }
+      /* The dashboard scrolls the header and settings together. A live
+       * video must not constrain the hidden player's options to 280px. */
       .card.dashboard-inline-options {
+        contain: none;
+        height: auto;
+        min-height: 0;
+        overflow: visible;
         border: 0;
         box-shadow: none;
         background: transparent;
