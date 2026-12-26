@@ -576,9 +576,8 @@ class ContactsPanel extends HTMLElement {
         this.begin("accounts");
       }
     });
-    this.confirmDialog = h("dialog", { class: "dialog", "aria-labelledby": "confirm-title" });
     this.exportDialog = h("dialog", { class: "dialog", "aria-labelledby": "export-title" });
-    root.append(this.editDialog, this.confirmDialog, this.exportDialog);
+    root.append(this.editDialog, this.exportDialog);
 
     this.buildContactsTab();
     this.buildImportTab();
@@ -1399,11 +1398,19 @@ class ContactsPanel extends HTMLElement {
   confirm(message, label, danger = false) {
     const t = (text) => this.translate(text);
     return new Promise((resolve) => {
-      const dialog = this.confirmDialog;
+      // close fires asynchronously. Each confirmation owns its event even
+      // when the user has already opened the next one.
+      const dialog = h("dialog", { class: "dialog", "aria-label": t("Please confirm") });
+      this.confirmDialog = dialog;
+      this.shadowRoot.append(dialog);
       let answer = false;
-      dialog.onclose = () => { dialog.onclose = null; resolve(answer); };
+      dialog.onclose = () => {
+        dialog.remove();
+        if (this.confirmDialog === dialog) this.confirmDialog = null;
+        resolve(answer);
+      };
       dialog.replaceChildren(
-        h("h2", { id: "confirm-title", textContent: t("Please confirm") }),
+        h("h2", { textContent: t("Please confirm") }),
         h("p", { textContent: message }),
         h("div", { class: "buttons" },
           h("button", { type: "button", textContent: t("Cancel"), onclick: () => dialog.close() }),

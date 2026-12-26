@@ -1636,6 +1636,31 @@ def test_editor_photo_for_a_new_contact_uses_the_saved_id():
         browser.close()
 
 
+def test_immediate_photo_retry_ignores_previous_dialog_close():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        with_photo(page)
+        mount(page)
+        page.get_by_role("listitem").filter(has_text="Pizza").get_by_role("button", name="Edit").click()
+        # Reopen before the browser delivers the first asynchronous close event.
+        page.evaluate("""() => {
+            const mode = panel.editDialog.querySelector(".photo-mode");
+            const retry = () => {
+                mode.value = "automatic";
+                mode.dispatchEvent(new Event("change"));
+            };
+            retry();
+            panel.confirmDialog.querySelector("button").click();
+            retry();
+        }""")
+        page.get_by_role("dialog", name="Please confirm").get_by_role("button", name="Remove photo").click()
+        expect(page.get_by_role("dialog").locator(".initials")).to_have_text("P")
+        assert calls(page, "set_photo") == []
+        browser.close()
+
+
 def test_editor_removes_photo_only_on_save():
     from playwright.sync_api import expect, sync_playwright
 
