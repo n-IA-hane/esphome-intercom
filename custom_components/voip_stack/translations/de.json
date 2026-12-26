@@ -40,7 +40,7 @@
           "rtp_port": "Basis-RTP-UDP-Port für HA-Medien und Relays.",
           "advertise_host": "Optionale Überschreibung in ESP-Telefonbüchern veröffentlicht. Nützlich, wenn sich HA hinter Routing, NAT, LXC, VPN oder mehreren Subnetzen befindet und die automatisch angekündigte Adresse für ESP-Geräte nicht erreichbar ist.",
           "sip_remote_phones": "Verwendet den Hostnamen der externen URL von Home Assistant für SIP-Signalisierung, Audio und Video außerhalb des lokalen Netzwerks. Telefone im LAN behalten die lokale Adresse. Richten Sie am Router eine Weiterleitung für die SIP- und RTP-Ports ein. Es werden keine Ports automatisch geöffnet.",
-          "assist_intents": "Optionale Assist-Handler zum Anrufen, Auflegen, Annehmen und Ablehnen registrieren (z. B. \"Hey Jarvis, Kitchen anrufen\"). Gesprochene Kontaktnamen werden dynamisch anhand des Live-VoIP-Telefonbuchs aufgelöst.",
+          "assist_intents": "Optionale Assist-Handler zum Anrufen, Auflegen, Annehmen und Ablehnen registrieren (z. B. \"Hey Jarvis, Kitchen anrufen\"). Gesprochene Kontaktnamen werden dynamisch anhand des Live-VoIP-Telefonbuchs aufgelöst. Für das integrierte Assist die Satzdatei der eigenen Sprache nach custom_sentences kopieren und conversation.reload ausführen. Siehe Assist-Anleitung.",
           "assist_endpoint_enabled": "Fügt eine SIP-Nebenstelle hinzu, die direkt von einer Home Assistant Assist-Pipeline bedient wird. Es ist keine separate VoIP-Integration oder ein SIP-Listener erforderlich.",
           "debug_mode": "Ergänzt Details zu SIP, RTP und Medien. Für das Anrufrouting auf der Integrationsseite von VoIP Stack die Debug-Protokollierung aktivieren.",
           "media_capture": "Zeichnet ausdrücklich private Anrufmedien auf: bis zu 15 Sekunden je Richtung des Browser-Clients und 8 Sekunden je Relay-Abschnitt, gespeichert als WAV/JSON in Medien > Lokale Medien > voip_stack > debug (oder im ersten konfigurierten Medienverzeichnis; Modus 0700) und begrenzt auf 24 Dateien / 64 MiB. Nur für Diagnoseaufzeichnungen aktivieren.",
@@ -2576,6 +2576,9 @@
     "contact_route_conflict": {
       "message": "{field} '{value}' wird bereits von {kind} '{owner}' verwendet."
     },
+    "message_no_sip_client": {
+      "message": "Kein SIP-Telefon für dieses Konto registriert. Zum Empfangen von Nachrichten ein SIP-Telefon oder Softphone verbinden."
+    },
     "destination_required": {
       "message": "Ein Anrufziel ist erforderlich."
     },
@@ -4523,6 +4526,52 @@
         },
         "send_video": {
           "name": "Video senden"
+        },
+        "call_id": {
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
+        },
+        "media_client_id": {
+          "name": "Browserdokument",
+          "description": "Wählt die HA-Karte oder das Popup aus, das den aktiven Anruf führt. Erfordert die ID dieses Anrufs."
+        }
+      },
+      "sections": {
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
+        }
+      }
+    },
+    "hold": {
+      "name": "Anruf halten",
+      "description": "Pausiert Audio und Video des Browseranrufs. Der Anruf bleibt auf diesem Konto.",
+      "fields": {
+        "device_id": {
+          "name": "SIP-Konto"
+        },
+        "call_id": {
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
+        },
+        "media_client_id": {
+          "name": "Browserdokument",
+          "description": "Wählt die HA-Karte oder das Popup aus, das den aktiven Anruf führt. Erfordert die ID dieses Anrufs."
+        }
+      },
+      "sections": {
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
+        }
+      }
+    },
+    "resume": {
+      "name": "Anruf fortsetzen",
+      "description": "Setzt den von diesem Konto gehaltenen Browseranruf fort.",
+      "fields": {
+        "device_id": {
+          "name": "SIP-Konto"
         },
         "call_id": {
           "name": "Anruf-ID",

@@ -882,6 +882,16 @@ off both local cameras. To introduce the caller first, use a handset with
 attended transfer. Put the caller on hold, call your colleague, speak to them
 and complete the transfer on the handset. In an automation use **Transfer call**.
 
+### Hold and resume
+
+On the SIP card or VoIP Dashboard, press **Hold** to pause a conversation.
+Press **Resume** on the same account to continue. The call stays on your
+line and the other person cannot hear or see you during the pause. Resuming
+keeps your previous camera choice. If the other phone rejects the request,
+the current call remains available.
+
+Use **Park** instead when you want to retrieve the call from another phone.
+
 ### Parking and picking up calls
 
 **Already talking and need to change rooms?** Press **P** on the card during
@@ -1211,6 +1221,8 @@ In the Home Assistant automation editor, choose **Add action** and search for **
 | --- | --- | --- |
 | Forward call | `voip_stack.forward` | Send a ringing or active call to a destination or to the extension the caller entered. |
 | Transfer call | `voip_stack.transfer` | Move a connected SIP call to another destination. |
+| Hold call | `voip_stack.hold` | Pause an active browser conversation on the selected account. |
+| Resume call | `voip_stack.resume` | Continue a conversation that this account placed on hold. |
 | Park call | `voip_stack.park` | Leave a connected audio call in a numbered slot so another phone can retrieve it. |
 | Pick up call | `voip_stack.pickup` | Take a call ringing on another phone or retrieve a call from a parking slot. |
 

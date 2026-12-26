@@ -274,6 +274,13 @@ def _register_call_services(hass: HomeAssistant, handler_for: ActionHandlerFacto
         },
         extra=vol.PREVENT_EXTRA,
     )
+    for action in ("hold", "resume"):
+        hass.services.async_register(DOMAIN, action, handler_for(action), schema=vol.Schema({
+            vol.Required("device_id"): IDENTIFIER_TEXT,
+            vol.Optional("call_id"): SHORT_TEXT,
+            vol.Optional("expected_generation"): SEQUENCE,
+            vol.Optional("media_client_id"): IDENTIFIER_TEXT,
+        }, extra=vol.PREVENT_EXTRA))
     sip_hangup_schema = vol.Schema(
         {
             **phone_selector_fields,

@@ -549,6 +549,11 @@ export function buildMainCardSkeleton(cardVersion) {
         backdrop-filter: blur(8px) saturate(1.12);
         box-shadow: 0 -1px 0 rgba(255,255,255,.18), 0 -8px 30px rgba(0,0,0,.24);
       }
+      ha-card.card.video-active.layout-narrow:has(.hold-control:not([hidden])) > .button-container:has(> .hangup:not([hidden])) {
+        gap: 2px;
+      }
+      .video-active.layout-narrow:has(.hold-control:not([hidden])) .hangup-duration { font-size: .85rem; }
+      .video-active.layout-narrow:has(.hold-control:not([hidden])) .hangup-copy { overflow: hidden; }
       .video-active .voip-button.hangup {
         box-sizing: border-box;
         flex: 0 0 48px;
@@ -741,6 +746,8 @@ export function buildMainCardSkeleton(cardVersion) {
         color:var(--text-primary-color,#fff); padding-inline:16px; }
       .quick-contacts [role=alert] { color:var(--error-color,#c82e39); }
       .runtime-controls .settings-label { display: none; }
+      .card:not(.video-active) .hold-control .settings-label { display: inline; }
+      .hold-control[aria-pressed="true"] { color: var(--primary-color, #1976d2); }
       .microphone-control[aria-pressed="true"] { color: var(--warning-color, #e9b542); }
       .settings-label-icon {
         display: inline-flex;
@@ -796,7 +803,7 @@ export function buildMainCardSkeleton(cardVersion) {
       .card.dashboard-inline-controls {
         height: auto;
       }
-      .card.dashboard-inline-controls > :not(.runtime-controls),
+      .card.dashboard-inline-controls > :not(.runtime-controls, .error:not(:empty)),
       .card.dashboard-inline-controls .runtime-controls [aria-controls="voip-keypad-panel"],
       .card.dashboard-inline-controls .runtime-controls [aria-controls="voip-settings-panel"] {
         display: none !important;
@@ -1312,6 +1319,17 @@ export function buildMainCardSkeleton(cardVersion) {
     microphoneBtn.setAttribute("aria-pressed", "false");
     runtimeControls.appendChild(microphoneBtn);
 
+    const holdBtn = document.createElement("button");
+    holdBtn.type = "button";
+    holdBtn.className = "settings-btn hold-control";
+    holdBtn.hidden = true;
+    const holdIcon = document.createElement("ha-icon");
+    holdIcon.className = "settings-label-icon";
+    const holdLabel = document.createElement("span");
+    holdLabel.className = "settings-label";
+    holdBtn.append(holdIcon, holdLabel);
+    runtimeControls.appendChild(holdBtn);
+
     const keypadBtn = document.createElement("button");
     keypadBtn.type = "button";
     keypadBtn.className = "settings-btn";
@@ -1698,7 +1716,7 @@ export function buildMainCardSkeleton(cardVersion) {
       keypadPanel, keypadInput, keypadKeys, keypadGrid,
       renderCallPhoto, answerBtn, declineBtn, hangupBtn, hangupState, hangupPeer, hangupStats, hangupDuration, callBtn, placeholderBtn,
       statusIndicator, statusText, statusReason, videoOfferIcon, browserVideoHint,
-      audioCallSummary, audioCallDuration, microphoneBtn, microphoneLabel, microphoneIcon,
+      audioCallSummary, audioCallDuration, microphoneBtn, microphoneLabel, microphoneIcon, holdBtn, holdIcon, holdLabel,
       transferLabel: transferBtn.querySelector(".settings-label"),
       runtimeControls, keypadBtn, keypadLabel, keypadIcon, settingsBtn, settingsPanel, popupSettings, voicemailBtn, voicemailCount, voicemailPanel, parkBtn, transferBtn, transferHangupBtn, parkingNotice, phoneActivity, recordBtn,
       routingPanel, routingControls, ringingControls, trunkRow, trunkSelect,

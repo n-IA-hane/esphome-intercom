@@ -1,0 +1,232 @@
+"""Authenticated document hold keeps the same conversation and both participants."""
+
+import asyncio
+
+import pytest
+from homeassistant.exceptions import ServiceValidationError
+
+from custom_components.voip_stack.drivers.ws.frame_ports import document_audio_port
+from custom_components.voip_stack.drivers.ws.participants import find_document_participant
+from custom_components.voip_stack.ha.presentation.browser_phone_projection import _account_state
+from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+from tests.test_automation_originate_ha import lab as lab
+from .native_document_test_inputs import connect_pair, drain_tasks, exchange_pcm, register_documents
+
+pytestmark = pytest.mark.ha
+
+
+@pytest.mark.parametrize("with_video", [False, True])
+async def test_two_documents_hold_and_resume_keep_audio_leases(lab, hass_admin_user, with_video):
+    from custom_components.voip_stack.drivers.ws.frame_ports import document_video_port
+    from custom_components.voip_stack.ha.configuration.const import (
+        CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND, ACCOUNT_STATE_EVENT)
+    lab.runtime.transport_config.update({CONF_SIP_VIDEO: with_video, CONF_VIDEO_CAMERA_SEND: with_video})
+    events = []
+    disconnect = lab.hass.bus.async_listen(ACCOUNT_STATE_EVENT, events.append)
+    phones = tuple(PhoneEndpoint(endpoint_id=name, name=name, username=name,
+        device_id="device-" + name, kind=EndpointKind.BROWSER, availability="available",
+        capabilities=frozenset({"audio", "video"})) for name in ("caller", "callee"))
+    documents = ("caller-doc", "callee-doc")
+    context = await register_documents(lab, phones, hass_admin_user, documents)
+    tasks, session = [], None
+    try:
+        session, audio = await connect_pair(lab, phones, documents, context, tasks,
+            caller_send=with_video, callee_send=with_video)
+        leg = find_document_participant(session, "caller")
+        port = document_audio_port(leg)
+        lease = port.document
+        video = document_video_port(leg)
+        if with_video:
+            assert video.direction == "sendrecv"
+        await exchange_pcm(audio["caller"].socket, audio["callee"].socket, 1234)
+        data = {"device_id": phones[0].device_id, "call_id": session.call_id,
+                "expected_generation": session.generation, "media_client_id": documents[0]}
+
+        async def change(action, **overrides):
+            await lab.hass.services.async_call("voip_stack", action, {**data, **overrides},
+                blocking=True, context=context)
+
+        assert _account_state(lab.hass, "caller")["can_hold"]
+        with pytest.raises(ServiceValidationError):
+            await change("hold", expected_generation=session.generation + 1)
+        with pytest.raises(ServiceValidationError):
+            await change("hold", media_client_id="other-doc")
+        await change("hold")
+        await lab.hass.async_block_till_done()
+        assert any(e.data.get("local_held") and e.data.get("can_resume") for e in events)
+        if with_video:
+            assert video.direction == "inactive"
+        assert not port.can_send and not port.can_receive and lease.current
+        assert not lease.send(bytes(port.input_format.nominal_frame_bytes))
+        state = _account_state(lab.hass, "caller")
+        assert state["can_resume"] and state["local_held"] and not state["can_hold"]
+        await change("resume")
+        if with_video:
+            assert video.direction == "sendrecv"
+        assert port.can_send and port.can_receive and lease.current
+        assert _account_state(lab.hass, "caller")["can_hold"]
+        await exchange_pcm(audio["caller"].socket, audio["callee"].socket, 1234)
+        await exchange_pcm(audio["callee"].socket, audio["caller"].socket, 2234)
+    finally:
+        disconnect()
+        if session is not None and session.live:
+            await lab.hass.services.async_call("voip_stack", "hangup", {
+                "device_id": phones[0].device_id, "call_id": session.call_id}, blocking=True, context=context)
+        await drain_tasks(tasks)
+
+
+async def test_outgoing_sip_hold_uses_same_dialog_and_rejected_offer_is_inert(lab, hass_admin_user):
+    from .native_document_test_inputs import begin_call, until, exchange_sip_pcm
+    phone = PhoneEndpoint("browser", "browser", kind=EndpointKind.BROWSER,
+        device_id="device-browser", availability="available", capabilities=frozenset({"audio"}))
+    context = await register_documents(lab, (phone,), hass_admin_user, ("browser-doc",))
+    tasks, session = [], None
+    peer = lab.phones[0]
+    try:
+        session, document, command = await begin_call(lab, phone, "bedroom0",
+            "browser-doc", context, tasks, receive_video=False)
+        await command
+        await until(lambda: session.state == "in_call")
+        original = peer.invites[0]
+        client = next(item.driver.client for item in session.legs.values() if item.endpoint_id == "bedroom0")
+        await exchange_sip_pcm(lab, document.socket, client, peer)
+        data = {"device_id": phone.device_id, "call_id": session.call_id,
+                "expected_generation": session.generation, "media_client_id": "browser-doc"}
+
+        async def change(action):
+            await lab.hass.services.async_call("voip_stack", action, data, blocking=True, context=context)
+
+        assert _account_state(lab.hass, "browser")["can_hold"]
+        peer.final_status = 488
+        with pytest.raises(ServiceValidationError, match="488"):
+            await change("hold")
+        assert not _account_state(lab.hass, "browser")["local_held"]
+        peer.final_status = 200
+        for action, direction in (("hold", "inactive"), ("resume", "sendrecv")):
+            peer.direction = direction
+            await change(action)
+            offer = peer.invites[-1]
+            assert offer.header("Call-ID") == original.header("Call-ID")
+            assert f"a={direction}\r\n".encode() in offer.body
+            assert _account_state(lab.hass, "browser")["local_held"] == (action == "hold")
+            assert client.dialog.local_audio_direction == direction
+        await exchange_sip_pcm(lab, document.socket, client, peer, level=8000, peer_level=4000)
+    finally:
+        if session is not None and session.live:
+            await lab.hass.services.async_call("voip_stack", "hangup", {
+                "device_id": phone.device_id, "call_id": session.call_id}, blocking=True, context=context)
+        await drain_tasks(tasks)
+
+
+async def test_incoming_sip_hold_keeps_the_caller_and_local_rtp_port(lab, hass_admin_user):
+    from homeassistant.config_entries import ConfigSubentry
+    from custom_components.voip_stack.core import sip, sdp
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    from custom_components.voip_stack.ha.presentation.browser_phone_data import _browser_phone_store
+    from .native_document_test_inputs import answer_call, until
+    from .test_sip_hold_monitor_ha import HoldPeer, media_socket
+
+    class Caller(HoldPeer):
+        def datagram_received(self, raw, address):
+            request = sip.parse_message(raw)
+            if request.method != "INVITE":
+                return super().datagram_received(raw, address)
+            self.requests.append(request)
+            direction = sdp.parse_sdp(request.body)["direction"]
+            answer = self.audio_sdp(self.old_port, 20).replace("a=sendrecv", f"a={direction}")
+            headers = [(key, request.header(key)) for key in ("Via", "From", "To", "Call-ID", "CSeq")]
+            headers.append(("Content-Type", "application/sdp"))
+            self.transport.sendto(sip.build_response(200, "OK", headers, answer.encode()), address)
+
+    phone = PhoneEndpoint("desk", "Desk", username="desk", kind=EndpointKind.BROWSER,
+        device_id="device-desk", availability="available", capabilities=frozenset({"audio"}))
+    lab.runtime.endpoints.register(phone)
+    lab.hass.config_entries.async_add_subentry(config_entry(lab.hass), ConfigSubentry(subentry_type="phone",
+        title=phone.name, unique_id="phone:desk", data={"kind": "browser", "name": phone.name, "username": "desk"}))
+    context = await register_documents(lab, (phone,), hass_admin_user, ("desk-doc",))
+    tasks, session = [], None
+    sock = media_socket()
+    port = sock.getsockname()[1]
+    transport, peer = await lab.hass.loop.create_datagram_endpoint(
+        lambda: Caller(port, port, 0, "PCMA"), local_addr=("127.0.0.1", 0))
+    listener = lab.runtime.transport_config["sip_port"]
+    try:
+        await peer.register(listener)
+        invite = asyncio.create_task(peer.invite("desk", listener))
+        tasks.append(invite)
+        await until(lambda: _browser_phone_store(lab.hass, "desk").get("state") in {"ringing", "incoming"}, command=invite)
+        session = lab.calls.get_session(_browser_phone_store(lab.hass, "desk")["call_id"])
+        await answer_call(lab, session, phone, "desk-doc", context, tasks, accept_video=False)
+        assert await invite == session.call_id
+        await lab.hass.async_block_till_done()
+        initial = sdp.parse_sdp(peer.initial_answer.body)
+        _, answer = await peer.offer(listener, 3, "sendonly")
+        assert answer.status_code == 200
+        state = _account_state(lab.hass, "desk")
+        assert not state["can_resume"] and not state["can_hold"] and not state["local_held"]
+        _, answer = await peer.offer(listener, 4, "sendrecv")
+        assert answer.status_code == 200
+        for action, direction in (("hold", "inactive"), ("resume", "sendrecv")):
+            await lab.hass.services.async_call("voip_stack", action, {"device_id": phone.device_id},
+                blocking=True, context=context)
+            offer = next(req for req in reversed(peer.requests) if req.method == "INVITE")
+            assert offer.header("Call-ID") == session.call_id
+            assert sdp.parse_sdp(offer.body)["media_port"] == initial["media_port"]
+            assert sdp.parse_sdp(offer.body)["direction"] == direction
+            assert _account_state(lab.hass, "desk")["local_held"] == (action == "hold")
+            if action == "hold":
+                _, answer = await peer.offer(listener, 12, "sendrecv")
+                assert answer.status_code == 488
+    finally:
+        if session is not None and session.live:
+            await lab.hass.services.async_call("voip_stack", "hangup", {
+                "device_id": phone.device_id, "call_id": session.call_id}, blocking=True, context=context)
+        transport.close()
+        sock.close()
+        await drain_tasks(tasks)
+
+
+async def test_sip_video_hold_resumes_receive_only_without_enabling_camera(lab, hass_admin_user, monkeypatch):
+    from custom_components.voip_stack.core import sdp
+    from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
+    from .native_document_test_inputs import begin_call, until
+
+    lab.runtime.transport_config.update({CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: False})
+    phone = PhoneEndpoint("desk", "Desk", username="desk", kind=EndpointKind.BROWSER,
+        device_id="device-desk", availability="available", capabilities=frozenset({"audio", "video"}))
+    context = await register_documents(lab, (phone,), hass_admin_user, ("desk-doc",))
+    peer = lab.phones[0]
+
+    def answer():
+        request = peer.last_request
+        audio = next(fmt for fmt in sdp.offered_pcm_formats(request.body)
+            if fmt.encoding == "L16" and fmt.sample_rate == 16000)
+        video = sdp.offered_video_formats(request.body)[0]
+        body = sdp.build_answer_directional("127.0.0.1", "127.0.0.1", peer.rtp_socket.getsockname()[1],
+            audio, audio, remote_sdp=request.body, video_port=35002, video_format=video,
+            video_direction=sdp.local_direction_for_remote(sdp.parse_video_sdp(request.body)["direction"]))
+        peer.respond(request, peer.remote, 200, body.encode())
+        peer.answered.set()
+
+    monkeypatch.setattr(peer, "answer", answer)
+    tasks, session = [], None
+    try:
+        session, _, command = await begin_call(lab, phone, "bedroom0", "desk-doc", context, tasks, receive_video=True)
+        await command
+        await until(lambda: session.state == "in_call")
+        connection = lab.calls.resource_for(session.call_id, "relay")
+        await connection.video_upgrade.wait()
+        client = next(item.driver.client for item in session.legs.values() if item.endpoint_id == "bedroom0")
+        assert client.dialog.local_video_direction == "recvonly"
+        original_port = client.dialog.local_video_rtp_port
+        for action, direction in (("hold", "inactive"), ("resume", "recvonly")):
+            await lab.hass.services.async_call("voip_stack", action, {"device_id": phone.device_id},
+                blocking=True, context=context)
+            assert client.dialog.local_video_direction == direction
+            assert client.dialog.local_video_rtp_port == original_port
+            assert sdp.parse_video_sdp(peer.invites[-1].body)["direction"] == direction
+    finally:
+        if session is not None and session.live:
+            await lab.hass.services.async_call("voip_stack", "hangup", {
+                "device_id": phone.device_id, "call_id": session.call_id}, blocking=True, context=context)
+        await drain_tasks(tasks)

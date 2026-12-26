@@ -499,9 +499,10 @@ class VoipStackDashboardCard extends HTMLElement {
     this._bindCommand(e.hangup, "hangup", owner, snapshot);
     const incoming = phoneCallPresentation(snapshot).incoming;
     const videoOffer = owner.browser_client && hasIncomingVideoOffer(snapshot);
+    const held = call.held || snapshot.local_held;
     e.ownerCall.className = `owner-call ${incoming ? "ringing" : "busy"}`;
-    e.callIcon.setAttribute("icon", videoOffer ? "mdi:video" : incoming ? "mdi:phone-incoming" : call.held ? "mdi:phone-paused" : "mdi:phone-in-talk");
-    e.callLabel.textContent = this._t(videoOffer ? "Incoming video call" : incoming ? "Incoming call" : call.held ? "On hold" : value.label);
+    e.callIcon.setAttribute("icon", videoOffer ? "mdi:video" : incoming ? "mdi:phone-incoming" : held ? "mdi:phone-paused" : "mdi:phone-in-talk");
+    e.callLabel.textContent = this._t(videoOffer ? "Incoming video call" : incoming ? "Incoming call" : held ? "On hold" : value.label);
     e.callPeer.textContent = (incoming && (call.incoming_display_name || snapshot.incoming_display_name)) ||
       value.peer || this._t("Unknown");
     e.callDevice.textContent = this._deviceLabel(call);
@@ -727,7 +728,7 @@ class VoipStackDashboardCard extends HTMLElement {
     const signature = JSON.stringify([this._epoch, this._detailKey, phone,
       owner?.endpoint_id, owner?.device_id, owner?.state, this._store.ready, !!this._pending, this._hass?.language,
       this._ownerSnapshot?.call_id, this._ownerSnapshot?.generation, this._ownerSnapshot?.dial_id,
-      this._ownerSnapshot?.video_offered, this._parkingKey]);
+      this._ownerSnapshot?.video_offered, this._ownerSnapshot?.local_held, this._parkingKey]);
     if (e.detailsRevision === signature) return;
     e.detailsRevision = signature;
     const focused = this._commandKeys.get(this.shadowRoot.activeElement);
@@ -748,7 +749,7 @@ class VoipStackDashboardCard extends HTMLElement {
       row.append(dashboardElement("div", "details-peer", peer));
       const snapshot = phone.owner && owner ? this._callSnapshot(owner, call) : null;
       const videoOffer = owner?.browser_client && hasIncomingVideoOffer(snapshot);
-      row.append(dashboardElement("div", "details-state", this._t(videoOffer ? "Incoming video call" : call.held ? "On hold" : call.state === "confirmed" ? "Connected" : call.direction === "incoming" && call.state === "early" ? "Incoming call" : "Calling")));
+      row.append(dashboardElement("div", "details-state", this._t(videoOffer ? "Incoming video call" : call.held || snapshot?.local_held ? "On hold" : call.state === "confirmed" ? "Connected" : call.direction === "incoming" && call.state === "early" ? "Incoming call" : "Calling")));
       const actions = dashboardElement("div", "details-actions");
       const addAction = (label, icon, action) => {
         const button = dashboardElement("button", "action"); button.type = "button"; button.disabled = !!this._pending;

@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from .frame_ports import document_audio_port, document_video_port
 
 
@@ -17,6 +19,15 @@ from ...pbx.call.media import AcceptedLegMedia, AcceptedMediaFlow, MediaDirectio
 from ...pbx.call.media_receipt import HoldReceipt
 from ...pbx.hold import adopt_installed_media
 from ...pbx.call.operations import OperationRevoked
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentHold:
+    """Directions to restore on this participant after a successful hold."""
+
+    audio: str
+    video: str
+    peer_directions: tuple[str, str] | None
 
 
 def _opposite(direction: MediaDirection) -> MediaDirection:
@@ -30,7 +41,8 @@ def _opposite(direction: MediaDirection) -> MediaDirection:
 class _InstalledDocumentMedia:
     """Exact already-admitted native ports; their lease remains independent."""
 
-    def __init__(self, audio: FrameAudioPort, video: FrameVideoPort | None) -> None:
+    def __init__(self, audio: FrameAudioPort, video: FrameVideoPort | None,
+                 hold_requested: bool | None) -> None:
         self.audio = audio
         self.video = video
         self.audio_revision = (
@@ -47,6 +59,7 @@ class _InstalledDocumentMedia:
             ),
             AcceptedMediaFlow(_opposite(remote_video), remote_video)
             if remote_video is not None else None,
+            local_hold_requested=hold_requested,
             audio_send_format=audio.output_format.wire_token(),
             audio_receive_format=audio.input_format.wire_token(),
             video_send_format=video.output_format.wire_token() if video is not None else "",
@@ -90,7 +103,7 @@ class _InstalledDocumentMedia:
         """An installed frame contract does not create codec predecessors."""
 
 
-def adopt_document_media(driver: LegDriver) -> HoldReceipt:
+def adopt_document_media(driver: LegDriver, *, hold_requested: bool | None = None) -> HoldReceipt:
     """Commit native port facts within the current descriptor transaction."""
     driver.require_current()
     audio, video = document_audio_port(driver.leg), document_video_port(driver.leg)
@@ -98,4 +111,66 @@ def adopt_document_media(driver: LegDriver) -> HoldReceipt:
         raise ValueError("The document has no permanent native audio port")
     if video is not None and not isinstance(video, FrameVideoPort):
         raise ValueError("The document has an incompatible native video port")
-    return adopt_installed_media(driver, _InstalledDocumentMedia(audio, video))
+    if hold_requested is None and getattr(driver, "local_hold", None) is not None:
+        hold_requested = True
+    return adopt_installed_media(driver, _InstalledDocumentMedia(audio, video, hold_requested))
+
+
+def hold_participants(session, endpoint_id):
+    """Only a live, established two-party conversation can be held from a document."""
+    from .participants import find_document_participant
+    from .web_participation_driver import WebLegDriver
+    from ...pbx.call.phases import LegPhase
+
+    if session is None or not session.live or session.state not in {"in_call", "held"}:
+        return None
+    if session.control.application is not None:
+        return None
+    try:
+        leg = find_document_participant(session, endpoint_id)
+    except RuntimeError:
+        return None
+    if leg is None or not isinstance(leg.driver, WebLegDriver) or not leg.driver.current():
+        return None
+    live = [item for item in session.legs.values()
+            if item.phase in {LegPhase.ANSWERED, LegPhase.HELD} and item.driver is not None]
+    if len(live) != 2 or all(item is not leg for item in live):
+        return None
+    peer = next(item for item in live if item is not leg)
+    if not peer.driver.current() or (document_audio_port(peer) is None
+            and (peer.media is None or peer.media.audio is None)):
+        return None
+    if isinstance(peer.driver, WebLegDriver) and peer.driver.local_hold is not None:
+        return None
+    return leg, peer
+
+
+def document_hold_actions(session, endpoint_id):
+    pair = hold_participants(session, endpoint_id)
+    held = pair is not None and pair[0].driver.local_hold is not None
+    remote_held = bool(pair is not None and pair[1].accepted_media is not None
+                       and pair[1].accepted_media.remotely_held)
+    return {"can_hold": pair is not None and not held and not remote_held,
+            "can_resume": held, "local_held": held}
+
+
+def commit_document_hold(leg, directions: DocumentHold | None, *, camera_allowed: bool) -> None:
+    """Suspend native streams while retaining both attachments and document grants."""
+    audio = document_audio_port(leg)
+    video = document_video_port(leg)
+    previous = leg.driver.local_hold
+    if audio is not None:
+        audio.set_hold_direction("inactive" if directions is not None else previous.audio)
+    if video is not None:
+        restored = "inactive" if directions is not None else previous.video
+        if not camera_allowed:
+            restored = {"sendrecv": "recvonly", "sendonly": "inactive"}.get(restored, restored)
+        video.configure(restored)
+    leg.driver.local_hold = directions
+    if audio is not None:
+        adopt_document_media(leg.driver, hold_requested=directions is not None)
+    if video is not None and directions is None:
+        if video.document_can_send:
+            video.notify({"type": "force_key_frame", "feedback": "document"})
+        if video.document_can_receive and video.document is not None:
+            video.document.request_key_frame()

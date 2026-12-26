@@ -86,7 +86,7 @@ class Phone(asyncio.DatagramProtocol):
             host, port = self.transport.get_extra_info("sockname")
             headers += [("Content-Type", "application/sdp"), ("Contact", f"<sip:bedroom@{host}:{port}>")]
         reason = {180: "Ringing", 200: "OK", 486: "Busy Here", 487: "Request Terminated",
-                  503: "Service Unavailable", 603: "Decline"}[status]
+                  488: "Not Acceptable Here", 503: "Service Unavailable", 603: "Decline"}[status]
         self.transport.sendto(sip.build_response(status, reason, headers, body), address)
 
     async def static_entry(self, lab, identity, *, user=None, metadata=None):
@@ -365,6 +365,7 @@ async def lab(hass, monkeypatch, socket_enabled):
     monkeypatch.setattr(application_targets, "async_build_peer_snapshot", AsyncMock(return_value=[]))
     monkeypatch.setattr(application_targets, "roster_from_peers", lambda *_args: roster)
     from custom_components.voip_stack.ha.services.parking import async_park_call
+    from custom_components.voip_stack.ha.services.browser_hold import async_set_hold
     from custom_components.voip_stack.ha.composition.parking import park_call
     from custom_components.voip_stack.ha.services.call_recording import async_start_recording, async_stop_recording, async_get_recording, async_delete_recording
     from custom_components.voip_stack.ha.services.pickup import async_pickup_call
@@ -379,6 +380,8 @@ async def lab(hass, monkeypatch, socket_enabled):
         "forward": voip_stack._handle_sip_forward_service,
         "transfer": voip_stack._handle_sip_transfer_service,
         "park": partial(async_park_call, deposit=park_call),
+        "hold": async_set_hold,
+        "resume": async_set_hold,
         "pickup": async_pickup_call,
         "get_phone_state": async_get_phone_state,
         "set_external_call_access": async_set_external_call_access,

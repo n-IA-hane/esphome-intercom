@@ -40,7 +40,7 @@
           "rtp_port": "Základní RTP UDP port pro média a přenosy HA.",
           "advertise_host": "Volitelné přepsání adresy zveřejňované v telefonních seznamech ESP. Použijte v případě, že se HA nachází za směrovačem, NAT, LXC, VPN nebo ve více podsítích a automaticky oznámená adresa není pro zařízení ESP dostupná.",
           "sip_remote_phones": "Pro signalizaci SIP, zvuk a video mimo místní síť se použije název hostitele z externí adresy URL Home Assistantu. Telefony v síti LAN si ponechají místní adresu. Na směrovači nastavte přesměrování portů SIP a RTP. Žádné porty se neotevřou automaticky.",
-          "assist_intents": "Registrovat volitelné obslužné rutiny Assist pro volání, ukončení hovoru, přijetí a odmítnutí (např. \"Hey Jarvis, call Kitchen\"). Vyslovená jména kontaktů se dynamicky vyhodnocují oproti aktuálnímu telefonnímu seznamu VoIP.",
+          "assist_intents": "Registrovat volitelné obslužné rutiny Assist pro volání, ukončení hovoru, přijetí a odmítnutí (např. \"Hey Jarvis, call Kitchen\"). Vyslovená jména kontaktů se dynamicky vyhodnocují oproti aktuálnímu telefonnímu seznamu VoIP. Pro nativní Assist zkopírujte soubor vět pro svůj jazyk do custom_sentences a spusťte conversation.reload. Viz příručka Assist.",
           "assist_endpoint_enabled": "Přidat SIP klapku propojenou přímo s konverzačním asistentem Home Assistant Assist. Není vyžadována žádná samostatná VoIP integrace ani SIP posluchač.",
           "debug_mode": "Přidá podrobnosti o SIP, RTP a médiích. Pro sledování směrování hovorů zapněte na stránce integrace VoIP Stack ladicí protokolování.",
           "media_capture": "Explicitně zaznamenává zvuk soukromých hovorů: až 15 sekund pro každý směr klienta v prohlížeči a 8 sekund pro každou větev přenosu. Data se ukládají jako WAV/JSON do Média > Místní média > voip_stack > debug (nebo do prvního nakonfigurovaného adresáře médií; režim 0700) a promazávají se na limit 24 souborů / 64 MiB. Ponechte zakázané, pokud zrovna neshromažďujete diagnostický vzorek.",
@@ -2576,6 +2576,9 @@
     "contact_route_conflict": {
       "message": "{field} '{value}' již používá {kind} '{owner}'."
     },
+    "message_no_sip_client": {
+      "message": "K tomuto účtu není registrován žádný telefon SIP. Pro příjem zpráv připojte telefon SIP nebo softphone."
+    },
     "destination_required": {
       "message": "Je vyžadován cíl hovoru."
     },
@@ -4523,6 +4526,52 @@
         },
         "send_video": {
           "name": "Odesílat video"
+        },
+        "call_id": {
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
+        },
+        "media_client_id": {
+          "name": "Dokument prohlížeče",
+          "description": "Vyberte kartu HA nebo vyskakovací okno, které vede aktivní hovor. Vyžaduje ID tohoto hovoru."
+        }
+      },
+      "sections": {
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
+        }
+      }
+    },
+    "hold": {
+      "name": "Přidržet hovor",
+      "description": "Pozastaví zvuk a video v prohlížeči. Hovor zůstane na stejném účtu.",
+      "fields": {
+        "device_id": {
+          "name": "Účet SIP"
+        },
+        "call_id": {
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
+        },
+        "media_client_id": {
+          "name": "Dokument prohlížeče",
+          "description": "Vyberte kartu HA nebo vyskakovací okno, které vede aktivní hovor. Vyžaduje ID tohoto hovoru."
+        }
+      },
+      "sections": {
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
+        }
+      }
+    },
+    "resume": {
+      "name": "Pokračovat v hovoru",
+      "description": "Obnoví hovor v prohlížeči přidržený tímto účtem.",
+      "fields": {
+        "device_id": {
+          "name": "Účet SIP"
         },
         "call_id": {
           "name": "ID hovoru",

@@ -270,7 +270,7 @@ class SipServerOffers:
             response.body,
             [fmt.audio_format for fmt in current_audio_formats],
             [fmt.audio_format for fmt in current_audio_formats],
-            local_offer_direction=previous.local_audio_direction,
+            local_offer_direction=str(sdp.parse_sdp(offer)["direction"]),
             compatibility=(previous.audio_compatibility
                            or legacy_pcm_compatibility(previous.peer_profile == "dahua")),
             evidence=previous.audio_evidence,

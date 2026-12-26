@@ -55,7 +55,7 @@ _ACTIVE_STATES = frozenset({"in_call"})
 
 
 @dataclass(frozen=True, slots=True)
-class CameraIntentTarget:
+class DocumentIntentTarget:
     """Keep the original account admission, document and controller through awaits."""
 
     claim: EndpointClaimReceipt
@@ -81,11 +81,11 @@ class CameraIntentTarget:
                 self.claim.endpoint_id, self.user_id) == "self")
 
 
-def select_camera_intent_target(
+def select_document_intent_target(
     hass: HomeAssistant, endpoint_id: str, *, call_id: str = "", expected_generation: int | None = None,
     media_client_id: str = "", context: Context | None = None,
-) -> CameraIntentTarget | None:
-    """Resolve the admitted document without creating an account camera default."""
+) -> DocumentIntentTarget | None:
+    """Resolve one established document and validate its account and controller."""
     registry = call_projection(hass)
     if not call_id and media_client_id:
         if expected_generation is not None:
@@ -109,7 +109,7 @@ def select_camera_intent_target(
         raise ServiceValidationError("This account has multiple active browser participants") from err
     if participant is None or participant.state not in _ACTIVE_STATES:
         if call_id:
-            raise ServiceValidationError("The selected call has no established browser camera")
+            raise ServiceValidationError("The selected call has no established browser participant")
         return None
     if media_client_id and participant.media_client_id != media_client_id:
         raise ServiceValidationError("This browser does not own the selected call")
@@ -130,7 +130,10 @@ def select_camera_intent_target(
     claim = registry.endpoint_claim_receipt(session.call_id, endpoint_id)
     if claim is None:
         raise ServiceValidationError("The phone no longer owns the selected call")
-    return CameraIntentTarget(claim, participant, session.control, participant.media_client_id, grant, user_id)
+    return DocumentIntentTarget(claim, participant, session.control, participant.media_client_id, grant, user_id)
+
+
+select_camera_intent_target = select_document_intent_target
 
 
 def _video_formats(current: object | None = None, *, camera_send: bool = False) -> tuple:
@@ -164,7 +167,7 @@ async def async_apply_send_video_intent(
     endpoint_id: str,
     enabled: bool,
     *,
-    target: CameraIntentTarget | None = None,
+    target: DocumentIntentTarget | None = None,
 ) -> bool:
     """Apply camera intent without creating a parallel call lifecycle."""
 
@@ -187,6 +190,8 @@ async def async_apply_send_video_intent(
     async with session.video_intent_lock:
         if not target.current() or registry.resource_for(call_id, "relay") is not connection:
             return False
+        if enabled and any(getattr(leg.driver, "local_hold", None) is not None for leg in session.legs.values()):
+            raise ServiceValidationError("Resume the conversation before starting the camera")
         return await _async_apply_send_video_intent(hass, target, enabled, authorization.admitted())
 
 
@@ -328,7 +333,7 @@ async def _async_apply_retained_source_video_intent(hass, target, enabled, clien
 
 async def _async_apply_send_video_intent(
     hass: HomeAssistant,
-    target: CameraIntentTarget,
+    target: DocumentIntentTarget,
     enabled: bool,
     authorization,
 ) -> bool:

@@ -356,6 +356,8 @@ def _project_document_media(hass, connection, state, endpoint_id, media_client_i
     state["media_owner"] = ("other" if not state["can_attach_media"]
         or controller_status == "other" else owner_status)
     state["owns_media"] = bool(state["can_attach_media"] and state["media_owner"] == "self")
+    if not state["owns_media"] or participant is None:
+        state.update(can_hold=False, can_resume=False)
     from ...drivers.ws.frame_ports import document_video_port
     port = document_video_port(participant) if participant is not None else None
     state["send_video"] = bool(state["owns_media"] and port is not None and port.document_can_send)

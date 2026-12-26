@@ -215,6 +215,15 @@ class FrameAudioPort(MediaPort[None, bytes]):
         self._discontinuity()
         return lease
 
+    def set_hold_direction(self, direction: str) -> None:
+        """Gate both PCM paths without closing the browser lease or changing the mixer."""
+        self.direction = direction
+        self.media_generation += 1
+        if self.document is not None:
+            while not self.document.frames.empty():
+                self.document.frames.get_nowait()
+        self._discontinuity()
+
     def _discontinuity(self) -> None:
         self.reset_pcm_input()
         attachment = self.attachment

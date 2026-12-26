@@ -28,6 +28,7 @@ async def register_native_services(hass: HomeAssistant) -> None:
     from ..services.mailbox_commands import async_set_voicemail_settings
     from .voicemail import async_send_to_voicemail
     from ..services.mailbox_commands import async_transcribe_voicemail, async_get_voicemail
+    from ..services.browser_hold import async_set_hold
     from ..services.parking import async_park_call
     from .parking import park_call
     from ..services.phone_state import async_get_phone_state
@@ -54,6 +55,8 @@ async def register_native_services(hass: HomeAssistant) -> None:
             "wait_for_dtmf": async_wait_for_dtmf,
             "send_dtmf": async_send_dtmf,
             "wait_unanswered": async_wait_unanswered,
+            "hold": async_set_hold,
+            "resume": async_set_hold,
             "park": partial(async_park_call, deposit=park_call),
             "get_phone_state": async_get_phone_state,
             "set_phone_queues": async_set_phone_queues,

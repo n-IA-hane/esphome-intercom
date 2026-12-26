@@ -400,6 +400,7 @@ def test_video_controls_do_not_overlap_timer_or_each_other(
                     _hangup(){actionCalls.push('hangup');},
                     _toggleSettings(){actionCalls.push('settings');},
                     _parkCall(){actionCalls.push('park');},
+                    _toggleCallHold(){actionCalls.push('hold');},
                     _toggleKeypad(){
                         actionCalls.push('keypad');
                         this._els.keypadPanel.hidden=!this._els.keypadPanel.hidden;
@@ -416,6 +417,9 @@ def test_video_controls_do_not_overlap_timer_or_each_other(
                 e.hangupBtn.hidden=false;
                 e.hangupPeer.textContent='Office phone with a long display name';
                 e.hangupDuration.textContent='01:23:45';
+                e.holdBtn.hidden=false;
+                e.holdLabel.textContent='Hold';
+                e.holdIcon.setAttribute('icon','mdi:pause');
                 e.parkBtn.hidden=!park;
                 e.parkBtn.querySelector('.settings-label').textContent='Anruf parken';
                 e.microphoneBtn.hidden=false;
@@ -446,7 +450,7 @@ def test_video_controls_do_not_overlap_timer_or_each_other(
             boxes = page.evaluate("""() => {
                 const e=elements;
                 const boxes=Object.fromEntries(['card','hangupBtn','hangupDuration','keypadBtn',
-                    'settingsBtn','parkBtn','recordBtn','voicemailBtn','transferBtn','microphoneBtn']
+                    'settingsBtn','holdBtn','parkBtn','recordBtn','voicemailBtn','transferBtn','microphoneBtn']
                     .filter(key=>!e[key].hidden)
                     .map(key=>[key,e[key].getBoundingClientRect().toJSON()]));
                 boxes.bar=e.hangupBtn.parentElement.getBoundingClientRect().toJSON();
@@ -534,6 +538,7 @@ def test_video_controls_do_not_overlap_timer_or_each_other(
                     page.mouse.click(box["left"] + box["width"] / 2, box["top"] + box["height"] / 2)
             assert page.evaluate("actionCalls") == []
             actions = [("hangupBtn", "hangup"), ("settingsBtn", "settings"), ("keypadBtn", "keypad")]
+            actions.append(("holdBtn", "hold"))
             if park_enabled:
                 actions.append(("parkBtn", "park"))
             for key, _action in actions:

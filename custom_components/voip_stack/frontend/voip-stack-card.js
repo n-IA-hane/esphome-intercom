@@ -1354,7 +1354,10 @@ class VoipStackCard extends HTMLElement {
 
   // Get current ESP state from entity
   _getEspState() {
-    if (this._isSipAccountMode()) return phoneCallPresentation(this._accountSnapshot || { state: "idle" }).state;
+    if (this._isSipAccountMode()) {
+      const state = phoneCallPresentation(this._accountSnapshot || { state: "idle" }).state;
+      return state === "in_call" && this._accountSnapshot?.local_held ? "held" : state;
+    }
     if (!this._hass || !this._voipStateEntityId) return "unknown";
     const entity = this._hass.states[this._voipStateEntityId];
     return entity?.state || "unknown";
@@ -2089,6 +2092,7 @@ class VoipStackCard extends HTMLElement {
     let showCall = false;
     const canControl = !this._isSipAccountMode() || this._accountSnapshot?.can_control !== false;
     const buttonDisabled = !canControl || this._starting || this._stopping;
+    const changingHold = this._holdPendingForCurrentCall();
     const accountEnabled =
       !this._isSipAccountMode() || this._accountSnapshot?.enabled !== false;
 
@@ -2348,7 +2352,7 @@ class VoipStackCard extends HTMLElement {
     els.callBtn.title = this._t(transferring ? "Transfer" : "Call");
     if (els.transferBtn) {
       els.transferBtn.hidden = espState !== "in_call" || !this._sessionCallId();
-      els.transferBtn.disabled = !canControl || !!this._transferBusy || this._stopping;
+      els.transferBtn.disabled = !canControl || !!this._transferBusy || this._stopping || changingHold;
       els.transferBtn.setAttribute("aria-pressed", String(transferring));
       els.transferBtn.title = this._t(transferring ? "Cancel transfer" : "Transfer call");
       els.transferBtn.setAttribute("aria-label", els.transferBtn.title);
@@ -2427,12 +2431,24 @@ class VoipStackCard extends HTMLElement {
       els.voicemailBtn.setAttribute("aria-expanded", String(this._mailboxOpen));
       els.voicemailPanel.hidden = !reading;
     }
+    if (els.holdBtn) {
+      const action = this._holdAction();
+      const held = !!this._accountSnapshot?.local_held;
+      const label = this._t(held ? "Resume" : "Hold");
+      els.holdBtn.hidden = !action || transferring;
+      els.holdBtn.disabled = buttonDisabled || !!this._parkingBusy || changingHold;
+      els.holdBtn.setAttribute("aria-label", label);
+      els.holdBtn.setAttribute("aria-pressed", String(held));
+      els.holdBtn.title = label;
+      els.holdLabel.textContent = label;
+      els.holdIcon.setAttribute("icon", held ? "mdi:play" : "mdi:pause");
+    }
     if (els.parkBtn) {
-      const established = accountMode ? this._accountSnapshot?.state === "in_call" : espState === "in_call";
+      const established = espState === "in_call";
       const parkingNeedsConfiguration = !!parking?.unavailable_reason;
       els.parkBtn.hidden = transferring || (!parking?.enabled && !parkingNeedsConfiguration) || !established;
       const parkingVideoUnsupported = accountMode && !!this._accountSnapshot?.video_active && !parking?.video_supported;
-      els.parkBtn.disabled = !!this._parkingBusy || !this._sessionCallId() ||
+      els.parkBtn.disabled = !!this._parkingBusy || changingHold || !this._sessionCallId() ||
         (accountMode && this._accountSnapshot?.can_control === false) ||
         parkingVideoUnsupported || parkingNeedsConfiguration;
       els.parkBtn.title = this._t(parkingNeedsConfiguration ? "Configure parking in VoIP Stack settings" :
@@ -2765,6 +2781,7 @@ class VoipStackCard extends HTMLElement {
     if (els.keypadBtn) els.keypadBtn.onclick = () => this._toggleKeypad();
     if (els.transferBtn) els.transferBtn.onclick = () => this._toggleTransfer();
     if (els.transferHangupBtn) els.transferHangupBtn.onclick = () => this._hangup();
+    if (els.holdBtn) els.holdBtn.onclick = () => this._toggleCallHold();
     if (els.parkBtn) els.parkBtn.onclick = () => this._parkCall();
     els.microphoneBtn.onclick = () => voipStackEngine.setMicrophoneMuted(
       !voipStackEngine.microphoneMuted,
@@ -3865,6 +3882,47 @@ class VoipStackCard extends HTMLElement {
     } finally {
       if (this._transferBusy === operation) {
         this._transferBusy = null;
+        this._render();
+      }
+    }
+  }
+
+  _holdAction() {
+    const phone = this._accountSnapshot;
+    if (!this._isSipAccountMode() || this._incomingPopupMode || !isEstablishedCallState(phone?.state) ||
+        !phone.owns_media || phone.can_control !== true || !phone.call_id || !this._getConfigDeviceId() ||
+        !Number.isSafeInteger(phone.generation) || phone.generation <= 0) return null;
+    // A remote SIP hold alone never grants this document a Resume action.
+    if (phone.local_held) return phone.can_resume ? "resume" : null;
+    return phone.can_hold ? "hold" : null;
+  }
+
+  _holdPendingForCurrentCall() {
+    const operation = this._holdPending;
+    return !!operation && operation.lifecycle === this._lifecycleGeneration &&
+      operation.data.device_id === this._getConfigDeviceId() &&
+      operation.data.call_id === this._sessionCallId() &&
+      operation.data.expected_generation === this._sessionCallGeneration();
+  }
+
+  async _toggleCallHold() {
+    const service = this._holdAction();
+    if (!service || this._transferDraft || this._parkingBusy || this._starting || this._stopping ||
+        this._holdPendingForCurrentCall()) return;
+    const data = {...this._accountServiceScope(), call_id: this._sessionCallId(),
+      expected_generation: this._sessionCallGeneration(), media_client_id: voipStackEngine.mediaClientId};
+    const operation = this._holdPending = {data, lifecycle: this._lifecycleGeneration};
+    const current = () => this._holdPending === operation && this._holdPendingForCurrentCall();
+    this._errorMsg = "";
+    this._render();
+    try {
+      await this._hass.callService("voip_stack", service, data);
+      if (current() && this._holdAction() === service) await this._loadAccountState();
+    } catch (error) {
+      if (current() && this._holdAction() === service) this._showError(error.message || String(error));
+    } finally {
+      if (this._holdPending === operation) {
+        this._holdPending = null;
         this._render();
       }
     }

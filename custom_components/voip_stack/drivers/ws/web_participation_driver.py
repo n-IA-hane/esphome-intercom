@@ -20,6 +20,7 @@ from ...pbx.call.leg_driver import DriverCapability
 from ...pbx.bridge.participation import ParticipantDriver
 
 if TYPE_CHECKING:
+    from .hold import DocumentHold
     from .services import DocumentServices
     from .document_reparent import PreparedDocumentReparent
     from ...pbx.call.media_capabilities import SourceMediaCapabilities
@@ -39,6 +40,7 @@ class WebLegDriver(ParticipantDriver):
         super().__init__(registry, session, leg)
         self.services = services
         self._source: BrowserApplicationSource | None = None
+        self.local_hold: DocumentHold | None = None
 
     @property
     def bound_source(self) -> BrowserApplicationSource | None:

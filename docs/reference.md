@@ -636,6 +636,12 @@ menu commands as a conventional SIP phone.
 
 ## Park an established call
 
+`voip_stack.hold` pauses an established browser conversation on the SIP
+account selected by `device_id`. `voip_stack.resume` restores its previous
+audio and video directions. The original account keeps the call. These
+actions require an active card or popup that owns the media. Specify
+`call_id` and `media_client_id` together to target that document explicitly.
+
 `voip_stack.park` parks the selected phone's current audio call. `device_id`
 selects the phone, `slot` optionally selects a configured parking slot, and
 `call_id` / `expected_generation` can identify a specific current call. The

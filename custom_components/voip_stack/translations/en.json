@@ -40,7 +40,7 @@
           "rtp_port": "Base RTP UDP port for HA media and relays.",
           "advertise_host": "Optional override published in ESP phonebooks. Use this when HA is behind routing, NAT, LXC, VPN, or multiple subnets and the automatically announced address is not reachable by ESP devices.",
           "sip_remote_phones": "Use the hostname from Home Assistant's external URL for SIP signaling, audio and video outside your network. Phones on the LAN keep the local address. Forward the SIP and RTP ports on your router. No ports open automatically.",
-          "assist_intents": "Register optional Assist handlers for call, hang up, answer and decline (\"Hey Jarvis, call Kitchen\"). Spoken contact names are resolved dynamically against the live VoIP phonebook.",
+          "assist_intents": "Register optional Assist handlers for call, hang up, answer and decline (\"Hey Jarvis, call Kitchen\"). Spoken contact names are resolved dynamically against the live VoIP phonebook. For native Assist, copy the sentence file for your language into custom_sentences and run conversation.reload. See the Assist guide.",
           "assist_endpoint_enabled": "Add a SIP extension backed directly by a Home Assistant Assist pipeline. No separate VoIP integration or SIP listener is required.",
           "debug_mode": "Adds SIP, RTP and media diagnostics. Does not record call audio. To follow call routing, choose Enable debug logging on the VoIP Stack integration page.",
           "media_capture": "Explicitly records private call audio: up to 15 seconds per browser-client direction and 8 seconds per relay leg, stored as WAV/JSON in Media > Local media > voip_stack > debug (or the first configured media directory; mode 0700) and pruned to 24 files / 64 MiB. Keep disabled unless collecting a diagnostic capture.",
@@ -2576,6 +2576,9 @@
     "contact_route_conflict": {
       "message": "{field} '{value}' is already used by {kind} '{owner}'."
     },
+    "message_no_sip_client": {
+      "message": "No SIP phone is registered on this account. Connect a SIP phone or softphone to receive messages."
+    },
     "destination_required": {
       "message": "A call destination is required."
     },
@@ -4523,6 +4526,52 @@
         },
         "send_video": {
           "name": "Send video"
+        },
+        "call_id": {
+          "name": "Call ID",
+          "description": "Select a different call only when needed. Leave empty when a native VoIP trigger already selects the call."
+        },
+        "media_client_id": {
+          "name": "Browser document",
+          "description": "Select the HA card or popup that owns the active call. Requires that call's ID."
+        }
+      },
+      "sections": {
+        "specific_call": {
+          "name": "Specific call",
+          "description": "Only for manual testing or controlling a different call. Leave empty in an automation started by a native VoIP trigger."
+        }
+      }
+    },
+    "hold": {
+      "name": "Hold call",
+      "description": "Pause audio and video on the selected account's active browser call. The call stays on this account.",
+      "fields": {
+        "device_id": {
+          "name": "SIP account"
+        },
+        "call_id": {
+          "name": "Call ID",
+          "description": "Select a different call only when needed. Leave empty when a native VoIP trigger already selects the call."
+        },
+        "media_client_id": {
+          "name": "Browser document",
+          "description": "Select the HA card or popup that owns the active call. Requires that call's ID."
+        }
+      },
+      "sections": {
+        "specific_call": {
+          "name": "Specific call",
+          "description": "Only for manual testing or controlling a different call. Leave empty in an automation started by a native VoIP trigger."
+        }
+      }
+    },
+    "resume": {
+      "name": "Resume call",
+      "description": "Resume the browser call placed on hold by this account.",
+      "fields": {
+        "device_id": {
+          "name": "SIP account"
         },
         "call_id": {
           "name": "Call ID",

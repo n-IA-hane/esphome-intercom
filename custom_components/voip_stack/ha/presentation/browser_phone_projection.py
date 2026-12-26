@@ -11,6 +11,7 @@ from . import call_occurrence
 from ..diagnostics import registry_snapshot
 
 
+from ...drivers.ws.hold import document_hold_actions
 from ...drivers.sip import calls as sip_calls
 from ...drivers.sip.dialog_observations import provisional_status
 
@@ -511,6 +512,7 @@ def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
         "media_prepared": media_prepared,
         **({"media_handoff": media_handoff} if media_handoff is not None else {}),
         "can_answer": can_answer,
+        **document_hold_actions(session, endpoint_id),
         "media_is_local": can_attach_media,
         "owns_media": False,
         "media_owner": "available" if can_attach_media else "other",

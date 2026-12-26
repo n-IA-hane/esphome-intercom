@@ -1518,6 +1518,68 @@ set_send_video:
           required: false
           selector:
             text: null
+hold:
+  name: Hold call
+  description: Pause audio and video on the selected account's active browser call. The call stays on this account.
+  fields:
+    device_id:
+      name: SIP account
+      required: true
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: SIP account
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
+        call_id:
+          name: Call ID
+          required: false
+          selector:
+            text: null
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
+        media_client_id:
+          name: Browser document
+          description: Select the HA card or popup that owns the active call. Requires that call's ID.
+          required: false
+          selector:
+            text: null
+resume:
+  name: Resume call
+  description: Resume the browser call placed on hold by this account.
+  fields:
+    device_id:
+      name: SIP account
+      required: true
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: SIP account
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
+        call_id:
+          name: Call ID
+          required: false
+          selector:
+            text: null
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
+        media_client_id:
+          name: Browser document
+          description: Select the HA card or popup that owns the active call. Requires that call's ID.
+          required: false
+          selector:
+            text: null
 set_phone_settings:
   name: Configure phone routing
   description: Set persistent defaults for future calls to a browser, SIP or ESPHome phone. Omitted fields stay

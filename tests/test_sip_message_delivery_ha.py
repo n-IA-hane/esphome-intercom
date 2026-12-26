@@ -230,3 +230,12 @@ async def test_removed_sip_account_cannot_call_or_refresh_over_its_open_tcp_flow
     finally:
         writer.close()
         await writer.wait_closed()
+
+
+async def test_message_without_registered_contacts_explains_requirement(messaging):
+    owner = messaging.registrar
+    binding, = owner.registered_contacts("outbound-phone")
+    assert owner.remove_contact(binding.flow_key)
+    with pytest.raises(ServiceValidationError) as failure:
+        await deliver(messaging, message="No current receiver")
+    assert failure.value.translation_key == "message_no_sip_client"

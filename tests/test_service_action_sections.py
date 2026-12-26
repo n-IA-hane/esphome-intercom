@@ -38,7 +38,7 @@ def flat_fields(fields):
 def test_all_registered_actions_keep_supported_metadata_fields():
     actions = action_metadata()
     schemas = load_service_schemas()
-    assert len(actions) == 60 and "send_message" in actions
+    assert len(actions) == 62 and {"hold", "resume", "send_message"} <= set(actions)
     assert set(schemas) <= set(actions)
     assert schema_fields(schemas["export_phonebook"]) == {"include_contacts"}
     assert schemas["export_phonebook"]({}) == {}

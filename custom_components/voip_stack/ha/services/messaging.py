@@ -14,6 +14,7 @@ from homeassistant.exceptions import ServiceValidationError
 
 from ...core.trace import call_progress
 from ..configuration.account_references import resolve_service_phone
+from ..configuration.const import DOMAIN
 from ..runtime.entry import require_runtime_data, sip_endpoint_manager, sip_registrar
 from .mailbox_commands import selected_message
 from .service_endpoints import async_require_phone_service_control
@@ -55,7 +56,7 @@ async def async_send_message(call):
         raise ServiceValidationError("The SIP account changed or is disabled")
     contacts = registrar.registered_contacts(username)
     if not contacts:
-        raise ServiceValidationError("This account has no registered SIP clients")
+        raise ServiceValidationError(translation_domain=DOMAIN, translation_key="message_no_sip_client")
 
     async def deliver(contact):
         def current():

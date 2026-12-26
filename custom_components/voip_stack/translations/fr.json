@@ -40,7 +40,7 @@
           "rtp_port": "Port UDP RTP de base pour les médias et les relais de HA.",
           "advertise_host": "Remplacement facultatif publié dans les annuaires des téléphones ESP. À utiliser lorsque HA se trouve derrière un routage, un NAT, un LXC, un VPN ou plusieurs sous-réseaux et que l'adresse annoncée automatiquement n'est pas joignable par les appareils ESP.",
           "sip_remote_phones": "Utilise le nom d'hôte de l'URL externe de Home Assistant pour la signalisation SIP, l'audio et la vidéo hors du réseau local. Les téléphones sur le réseau local conservent l'adresse locale. Redirigez les ports SIP et RTP sur votre routeur. Aucun port ne s'ouvre automatiquement.",
-          "assist_intents": "Enregistre les gestionnaires Assist facultatifs pour appeler, raccrocher, répondre et refuser (« Hey Jarvis, appelle la cuisine »). Les noms de contacts prononcés sont résolus dynamiquement dans l'annuaire VoIP actif.",
+          "assist_intents": "Enregistre les gestionnaires Assist facultatifs pour appeler, raccrocher, répondre et refuser (« Hey Jarvis, appelle la cuisine »). Les noms de contacts prononcés sont résolus dynamiquement dans l'annuaire VoIP actif. Pour Assist natif, copiez le fichier de phrases de votre langue dans custom_sentences et exécutez conversation.reload. Consultez le guide Assist.",
           "assist_endpoint_enabled": "Ajoute une extension SIP adossée directement à un pipeline Assist de Home Assistant. Aucune intégration VoIP ni aucun écouteur SIP distinct n'est nécessaire.",
           "debug_mode": "Ajoute des diagnostics SIP, RTP et média sans enregistrer l'audio des appels. Pour suivre le routage, choisissez Activer la journalisation de débogage sur la page de l'intégration VoIP Stack.",
           "media_capture": "Enregistre explicitement l'audio privé des appels : jusqu'à 15 secondes par sens pour chaque client navigateur et 8 secondes par segment de relais, stocké en WAV/JSON dans Médias > Médias locaux > voip_stack > debug (ou le premier répertoire média configuré ; mode 0700) et limité à 24 fichiers / 64 MiB. À laisser désactivé sauf pour recueillir une capture de diagnostic.",
@@ -2576,6 +2576,9 @@
     "contact_route_conflict": {
       "message": "{field} « {value} » est déjà utilisé par {kind} « {owner} »."
     },
+    "message_no_sip_client": {
+      "message": "Aucun téléphone SIP enregistré sur ce compte. Connectez un téléphone SIP ou un softphone pour recevoir les messages."
+    },
     "destination_required": {
       "message": "Une destination d'appel est obligatoire."
     },
@@ -4523,6 +4526,52 @@
         },
         "send_video": {
           "name": "Send video"
+        },
+        "call_id": {
+          "name": "Call ID",
+          "description": "Select a different call only when needed. Leave empty when a native VoIP trigger already selects the call."
+        },
+        "media_client_id": {
+          "name": "Browser document",
+          "description": "Select the HA card or popup that owns the active call. Requires that call's ID."
+        }
+      },
+      "sections": {
+        "specific_call": {
+          "name": "Specific call",
+          "description": "Only for manual testing or controlling a different call. Leave empty in an automation started by a native VoIP trigger."
+        }
+      }
+    },
+    "hold": {
+      "name": "Mettre en attente",
+      "description": "Suspend le son et la vidéo dans le navigateur. L'appel reste sur ce compte.",
+      "fields": {
+        "device_id": {
+          "name": "Compte SIP"
+        },
+        "call_id": {
+          "name": "Call ID",
+          "description": "Select a different call only when needed. Leave empty when a native VoIP trigger already selects the call."
+        },
+        "media_client_id": {
+          "name": "Browser document",
+          "description": "Select the HA card or popup that owns the active call. Requires that call's ID."
+        }
+      },
+      "sections": {
+        "specific_call": {
+          "name": "Specific call",
+          "description": "Only for manual testing or controlling a different call. Leave empty in an automation started by a native VoIP trigger."
+        }
+      }
+    },
+    "resume": {
+      "name": "Reprendre l'appel",
+      "description": "Reprend l'appel mis en attente dans le navigateur par ce compte.",
+      "fields": {
+        "device_id": {
+          "name": "Compte SIP"
         },
         "call_id": {
           "name": "Call ID",

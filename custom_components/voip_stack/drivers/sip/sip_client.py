@@ -2899,7 +2899,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 answer_document,
                 self.supported_send_formats,
                 self.supported_recv_formats,
-                local_offer_direction=current.local_audio_direction,
+                local_offer_direction=str(sdp.parse_sdp(offer_document)["direction"]),
                 codec_policy=self.codec_policy,
                 compatibility=current.audio_compatibility or self.audio_compatibility,
                     evidence=current.audio_evidence,

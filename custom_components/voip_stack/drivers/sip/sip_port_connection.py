@@ -62,6 +62,14 @@ def prepare_port_strategy(
         from .sip_local_media import admit_local_offer
         validate()
         session = driver.session
+        # A remote re-offer cannot lift a local participant's hold. Permit
+        # refreshes that preserve the inactive contract on every stream.
+        if (method != "LOCAL_OFFER" and any(
+                item.accepted_media is not None and item.accepted_media.local_hold_requested
+                for item in session.legs.values())
+                and (candidate.remote_audio_direction != "inactive"
+                     or candidate.video_format is not None and candidate.video_format.direction != "inactive")):
+            return MediaUpdateRefusal.PEER_REFUSED
         if method != "LOCAL_OFFER" and session.video_intent_lock.locked():
             return MediaUpdateRefusal.NEGOTIATION_PENDING
         admission = None if method == "LOCAL_OFFER" else await admit_local_offer(session)
