@@ -9,13 +9,13 @@ from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
 from ...core.task_cleanup import async_wait_for_cleanup
-from ...drivers.sip.local_hold import prepare_hold_offer
+from ...drivers.sip.sip_endpoint import prepare_hold_offer
 from ...drivers.sip.media_leg_updates import prepare_accepted_leg_update
 from ...drivers.ws.camera import camera_send_authorized
 from ...drivers.ws.frame_ports import document_audio_port, document_video_port
 from ...drivers.ws.hold import DocumentHold, hold_participants, commit_document_hold
 from ...drivers.ws.browser_media_descriptor import browser_media_descriptor, record_browser_media_observation
-from ...drivers.ws.media_session_updates import commit_audio_session_update
+from ...drivers.ws.media_session_updates import publish_document_audio_contract
 from ..media.source_offer import compensate_camera_offer
 from ..runtime.entry import require_runtime_data
 from ..sip.signaling import inbound_sip_dialog
@@ -86,14 +86,8 @@ async def _change_hold(hass, target, peer, enabled):
             await update.commit()
             update.commit_accepted(candidate)
             descriptor = browser_media_descriptor(registry, session.call_id, endpoint_id)
-            if descriptor is not None and descriptor.get("invite") is prepared.previous:
-                descriptor["invite"] = candidate
             worker = runtime.media.sessions_for("audio").get((session.call_id, endpoint_id))
-            if worker is not None and getattr(worker, "audio_leg", None) is peer.media.audio:
-                event = candidate.recv_dtmf_format
-                commit_audio_session_update(worker, candidate,
-                    dtmf_payload_type=event.payload_type if event else None,
-                    dtmf_events=event.events if event else frozenset())
+            publish_document_audio_contract(descriptor, worker, peer.media.audio, prepared.previous, candidate)
         if not current():
             raise RuntimeError("The conversation changed while applying hold")
         descriptor = browser_media_descriptor(registry, session.call_id, endpoint_id)

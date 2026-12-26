@@ -11,6 +11,17 @@ from collections.abc import Collection
 from typing import Any
 
 
+def publish_document_audio_contract(descriptor, worker, audio_leg, previous, accepted) -> None:
+    """Refresh only the document and worker bound to the accepted media revision."""
+    if descriptor is not None and descriptor.get("invite") is previous:
+        descriptor["invite"] = accepted
+    if worker is not None and getattr(worker, "audio_leg", None) is audio_leg:
+        event = accepted.recv_dtmf_format
+        commit_audio_session_update(worker, accepted,
+            dtmf_payload_type=event.payload_type if event else None,
+            dtmf_events=event.events if event else frozenset())
+
+
 def commit_audio_session_update(
     session: Any,
     negotiated: Any,

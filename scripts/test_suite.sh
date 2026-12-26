@@ -670,6 +670,7 @@ PY
       tests/test_phonebook_card_browser.py
       tests/test_frontend_card_browser_layout.py
       tests/test_frontend_card_ux_browser.py
+      tests/test_frontend_call_hold_browser.py
       tests/test_esp_mirror_editor_browser.py
       tests/test_remote_screen_browser.py
       tests/test_esp_mirror_native_controls_browser.py
