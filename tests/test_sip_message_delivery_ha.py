@@ -183,3 +183,50 @@ async def test_rejected_sip_message_does_not_create_history(messaging):
         if not task.done():
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_removed_sip_account_cannot_call_or_refresh_over_its_open_tcp_flow(trunks):
+    from custom_components.voip_stack.ha.runtime.entry import sip_registrar
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+    from .test_sip_capabilities_ha import authorized_register, read_stream_message, CAPS, build_digest_authorization
+
+    registrar = sip_registrar(trunks.hass)
+    registrar.enabled = True
+    registrar.update_accounts([SipAccount("caps", "Caps", "fixture-only")])
+    reader, writer = await asyncio.open_connection("127.0.0.1", trunks.runtime.transport_config["sip_port"])
+    try:
+        request = authorized_register(registrar, transport="TCP")
+        writer.write(sip.build_request(request.method, request.uri, request.headers, request.body))
+        await writer.drain()
+        messages = [await read_stream_message(reader), await read_stream_message(reader)]
+        assert next(row for row in messages if row.is_response).status_code == 200
+        probe = next(row for row in messages if row.is_request)
+        headers = [(key, probe.header(key)) for key in ("Via", "From", "Call-ID", "CSeq")]
+        headers += [("To", probe.header("To") + ";tag=tcp"), ("Content-Type", "application/sdp")]
+        writer.write(sip.build_response(200, "OK", headers, CAPS))
+        await writer.drain()
+        assert registrar.registered_contacts("caps")
+        uri = "sip:bedroom0@127.0.0.1"
+        auth = build_digest_authorization(challenge_header=registrar._challenge()[1],
+            username="caps", password="fixture-only", method="INVITE", uri=uri)
+        refresh = authorized_register(registrar, transport="TCP", cseq=2)
+        registrar.update_accounts([])
+        assert not registrar.registered_contacts("caps")
+        headers = [("Via", "SIP/2.0/TCP 127.0.0.1:41000;branch=z9hG4bK-removed;rport"),
+                   ("From", request.header("From")), ("To", f"<{uri}>"),
+                   ("Call-ID", "removed-line"), ("CSeq", "1 INVITE"),
+                   ("Contact", request.header("Contact")), ("Authorization", auth),
+                   ("Content-Type", "application/sdp")]
+        writer.write(sip.build_request("INVITE", uri, headers, CAPS))
+        await writer.drain()
+        invite = await asyncio.wait_for(read_stream_message(reader), 2)
+        assert invite.status_code in (401, 403)
+        writer.write(sip.build_request(refresh.method, refresh.uri, refresh.headers, refresh.body))
+        await writer.drain()
+        renewed = await asyncio.wait_for(read_stream_message(reader), 2)
+        assert renewed.status_code in (401, 403)
+        assert not registrar.registered_contacts("caps")
+        assert not trunks.calls.sessions
+    finally:
+        writer.close()
+        await writer.wait_closed()

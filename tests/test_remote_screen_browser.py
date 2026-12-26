@@ -83,3 +83,57 @@ def test_remote_screen_gestures_visibility_and_classic_mode(card_page):
     count = page.evaluate("sent.length")
     page.wait_for_timeout(1200)
     assert page.evaluate("sent.length") == count
+
+
+@pytest.mark.parametrize("light,initial", [
+    ("on", "error"), ("on", "stale"), ("on", "fresh"), ("on", "disabled"),
+    ("off", "error"), ("unavailable", "error"), (None, "error"),
+])
+def test_remote_recovers_automatic_blank_once_and_respects_manual_off(card_page, light, initial):
+    page = card_page
+    page.set_default_timeout(5000)
+    page.evaluate("""([light,initial])=>{
+      window.sent=[];
+      window.device={language:'en',entities:{},devices:{esp:{name:'desk'}},states:{},
+        services:{esphome:{desk_take_screenshot:{},desk_take_screenshot_if_changed:{}}},
+        async callService(domain, name, data){
+          sent.push([domain,name,data]);
+          if(name==='desk_take_screenshot'){
+            device.states['sensor.desk_screenshot_id'].state='fresh'+sent.length;
+            device.states['sensor.desk_screenshot_status'].state='Ready';
+            card.hass=device;
+          }
+        },
+        async fetchWithAuth(){
+          return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="360" height="360"></svg>',
+            {headers:{'Content-Type':'image/svg+xml'}});
+        }};
+      const values={'sensor.desk_screenshot_id':'previous','image.desk_screen':'available',
+        'sensor.desk_screenshot_status':'Error: A complete display capture is unavailable',
+        'number.desk_screen_timeout':'988'};
+      if(initial!=='error')values['sensor.desk_screenshot_status']='Ready';
+      if(initial==='disabled')values['number.desk_screen_timeout']='0';
+      if(light!==null)values['light.desk_display_backlight']=light;
+      for(const [key,state] of Object.entries(values)){
+        device.entities[key]={device_id:'esp'};device.states[key]={state};
+      }
+      device.states['sensor.desk_screenshot_id'].last_updated=
+        new Date(Date.now()-(initial==='fresh'?0:1000000)).toISOString();
+      card.style.cssText='display:block;width:320px;height:520px';
+      card.setConfig({mode:'esp_mirror',device_id:'esp',remote_control:true});
+      card.hass=device;
+    }""", [light,initial])
+    page.wait_for_function("card._remoteScreen?.visible")
+    if light == "on" and initial in ("error", "stale"):
+        page.wait_for_function("card._remoteScreen.frame==='fresh2' && !card._remoteScreen.busy")
+        assert page.evaluate("sent") == [
+            ["light", "turn_on", {"entity_id": "light.desk_display_backlight", "transition": 0}],
+            ["esphome", "desk_take_screenshot", {}],
+        ]
+    else:
+        assert page.evaluate("sent") == []
+    page.get_by_role("button", name="Refresh now").click()
+    page.wait_for_function("card._remoteScreen.frame.startsWith('fresh') && !card._remoteScreen.busy")
+    page.get_by_role("button", name="Live off").click()
+    page.wait_for_function("sent.filter(x=>x[1]==='desk_take_screenshot_if_changed').length>=2")
+    assert page.evaluate("sent.filter(x=>x[0]==='light').length") == int(light == "on" and initial != "disabled")

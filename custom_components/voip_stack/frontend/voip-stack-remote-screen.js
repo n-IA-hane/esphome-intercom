@@ -24,7 +24,7 @@ function resolve(hass, config) {
   if ([id, status, image, light].some(k => k && hass.entities?.[k]?.device_id &&
       hass.entities[k].device_id !== device)) return null;
   const action = suffix => services[prefix + "_" + suffix] ? prefix + "_" + suffix : "";
-  return {id, status, image, light, name, capture:action("take_screenshot"),
+  return {id, status, image, light, timeout:find("number", "_screen_timeout"), name, capture:action("take_screenshot"),
     poll:action("take_screenshot_if_changed"), tap:action("touch"), swipe:action("swipe")};
 }
 
@@ -105,7 +105,7 @@ export class RemoteScreen {
     };
     this.toggle.onclick = () => {
       this.setLive(!this.live);
-      if (this.live) void this.capture(!this.frame || this.state(this.source.status) !== "Ready");
+      if (this.live) void this.capture(!this.frame || this.state(this.source.status) !== "Ready", false, true);
     };
     this.snap.onclick = () => this.capture(true);
     this.setLive(false);
@@ -136,7 +136,12 @@ export class RemoteScreen {
     };
     this.img.onpointerup = e => this.release(e);
     this.visibility = () => {
-      if (document.hidden || !this.visible) {this.setLive(false); this.gesture = null; this.cursor.hidden = true;}
+      if (document.hidden || !this.visible) {
+        this.opened = false;
+        this.setLive(false);
+        this.gesture = null;
+        this.cursor.hidden = true;
+      } else this.onOpen();
     };
     document.addEventListener("visibilitychange", this.visibility);
     this.observer = new IntersectionObserver(rows => {
@@ -156,6 +161,8 @@ export class RemoteScreen {
     if (discover && JSON.stringify(this.source) !== JSON.stringify(next)) {
       this.version++;
       this.nextCapture = 0;
+      this.lastWake = 0;
+      this.opened = false;
       this.awaitFrame = false;
       this.source = next;
       this.frame = "";
@@ -175,6 +182,7 @@ export class RemoteScreen {
       this.hint.textContent = this.t("Screen unavailable");
       return;
     }
+    this.onOpen();
     const id = this.state(s.id);
     if (!available(id)) {
       this.img.removeAttribute("src");
@@ -247,7 +255,22 @@ export class RemoteScreen {
     }
   }
 
-  async capture(manual, afterGesture = false) {
+  onOpen() {
+    const s = this.source;
+    if (this.dead || this.opened || !this.visible || document.hidden || !s?.capture) return;
+    this.opened = true;
+    if (!s.light || this.state(s.light) !== "on") return;
+    const timeout = Number(this.state(s.timeout)) * 1000;
+    const status = this.state(s.status);
+    const lastCapture = Date.parse(this.hass.states[s.id]?.last_updated);
+    const stale = timeout > 0 && Date.now() - lastCapture >= timeout;
+    if (status === "Error: A complete display capture is unavailable" ||
+        (stale && (status === "Ready" || status === "No screenshot"))) {
+      void this.capture(true);
+    }
+  }
+
+  async capture(manual, afterGesture = false, wake = manual && !afterGesture) {
     const s = this.source;
     if (this.dead || this.busy || this.sending || !s?.capture || (!manual && !s.poll)) return;
     this.busy = this.snap.disabled = true;
@@ -256,10 +279,17 @@ export class RemoteScreen {
       if (manual) {
         this.until = Date.now()+60000;
         this.hint.textContent = this.t("Waiting for screen");
-        if (s.light && available(this.state(s.light))) {
-          await this.hass.callService("light","turn_on",{entity_id:s.light,transition:0});
-          await pause(250);
-        }
+      }
+      // Automatic blanking pauses LVGL without publishing OFF. A published
+      // OFF is a manual choice. Never wake on live ticks or gesture refreshes.
+      const timeout = Number(this.state(s.timeout));
+      const awakeFor = Number.isFinite(timeout) ? timeout * 1000 : 15000;
+      if (wake && awakeFor > 0 && s.light && this.state(s.light) === "on" &&
+          (!this.lastWake || Date.now() - this.lastWake >= awakeFor)) {
+        await this.hass.callService("light","turn_on",{entity_id:s.light,transition:0});
+        if (this.dead || s !== this.source) return;
+        this.lastWake = Date.now();
+        await pause(250);
       }
       // A conditional capture deliberately emits no completion event on an
       // identical screen. Space requests even when that happens.
