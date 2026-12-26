@@ -191,3 +191,24 @@ async def test_initial_gate_cannot_replace_an_existing_group_decision(hass, rout
         assert not future.done()
     finally:
         future.cancel()
+
+
+async def test_route_window_defaults_when_last_observer_finishes(hass, route_registry):
+    session = route_registry.upsert("observers", state="connecting", owner="router")
+    first, last = object(), object()
+    filters = routing_automation.registration_data(hass).route_trigger_filters
+    filters.update({first: {}, last: {}})
+    task = asyncio.create_task(routing_automation.request_route_window(hass, session))
+    try:
+        await asyncio.sleep(0)
+        route = route_registry.artifact_for(session.call_id, "pending_route")
+        route.proposals.complete(first)
+        assert not route.future.done()
+        route.proposals.complete(last)
+        assert route.future.done()
+        assert (await task).action == "default"
+        assert route_registry.artifact_for(session.call_id, "pending_route") is None
+    finally:
+        filters.pop(first)
+        filters.pop(last)
+        await task

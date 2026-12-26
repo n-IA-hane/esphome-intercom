@@ -73,12 +73,13 @@ class RouteProposalWindow:
     """
 
     def __init__(self, candidates: Mapping[object, Mapping[str, object]], *, valid: Callable[[], bool],
-                 ambiguous: Callable[[], None]) -> None:
+                 ambiguous: Callable[[], None], exhausted: Callable[[], None] | None = None) -> None:
         self._scores = {actor: route_precedence(options) for actor, options in candidates.items()}
         self._complete: set[object] = set()
         self._proposals: dict[object, _Proposal] = {}
         self._valid = valid
         self._ambiguous = ambiguous
+        self._exhausted = exhausted
         self.closed = False
 
     def submit(self, actor: object, choice: RouteChoice, commit: Callable[[], None]) -> None:
@@ -96,6 +97,11 @@ class RouteProposalWindow:
     def complete(self, actor: object) -> None:
         if actor in self._scores and not self.closed:
             self._complete.add(actor)
+            if (not self._proposals and len(self._complete) == len(self._scores)
+                    and self._exhausted is not None and self._valid()):
+                self.close()
+                self._exhausted()
+                return
             self._settle()
 
     def expire(self) -> None:

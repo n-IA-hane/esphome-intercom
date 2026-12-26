@@ -190,6 +190,11 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
                         policy["hold_media"] = str(media.get("media_content_id") or "")
                     if user_input.get("clear_hold_media"):
                         policy["hold_media"] = ""
+                if (self._kind == "ring" and policy.get("strategy", "parallel") == "parallel"
+                        and not policy.get("member_tiers") and not policy.get("tier_strategies")
+                        and policy.get("overall_timeout") and "step_timeout" in policy):
+                    # HA submits the step even when everyone rings together.
+                    policy["step_timeout"] = min(policy["step_timeout"], policy["overall_timeout"])
                 data = normalize_group_data({**previous, **user_input, "kind": self._kind, "members": selected,
                     "origin": "manual" if user_input.get("keep_empty", previous.get("origin") != "auto") else "auto",
                     "policy": policy}, identity=previous.get("group_id", ""))

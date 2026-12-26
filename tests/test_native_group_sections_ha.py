@@ -75,3 +75,20 @@ async def test_invalid_group_keeps_native_error_and_opens_policy_sections(phone_
     sections = [value for key, value in result["data_schema"].schema.items() if key.schema in GROUP_FORM_SECTIONS]
     assert all(cv.custom_serializer(value)["expanded"] is True for value in sections)
     assert not any(row.subentry_type == "group" for row in lab.entry.subentries.values())
+
+
+@pytest.mark.parametrize("strategy", ["parallel", "sequential"])
+async def test_short_group_timeout_only_limits_unused_parallel_step(phone_lab, strategy):
+    form, device = await group_form(phone_lab, "ring")
+    result = await phone_lab.hass.config_entries.subentries.async_configure(form["flow_id"], {
+        "name": "Support", "members": [{"device": device.id}],
+        "ringing": {"strategy": strategy, "inherit_ringing_timeout": False,
+                    "overall_timeout": 10, "step_timeout": 15},
+    })
+    if strategy == "sequential":
+        assert result["errors"] == {"base": "invalid_group"}
+        return
+    assert result["type"] == "create_entry"
+    policy = next(row.data["policy"] for row in phone_lab.entry.subentries.values() if row.subentry_type == "group")
+    assert policy["strategy"] == "parallel"
+    assert policy["overall_timeout"] == policy["step_timeout"] == 10

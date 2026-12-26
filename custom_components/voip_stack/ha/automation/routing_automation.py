@@ -92,7 +92,8 @@ async def request_route_window(hass, session, *, invite=None, decision=None,
                                           decline_reason="ambiguous_destination"))
 
     proposals = RouteProposalWindow(dict(registration_data(hass).route_trigger_filters),
-                                    valid=valid, ambiguous=ambiguous)
+                                    valid=valid, ambiguous=ambiguous,
+                                    exhausted=lambda: future.set_result(RouteChoice.from_payload(timeout_result)))
     route.proposals = proposals
 
     async def settle():
