@@ -1930,3 +1930,66 @@ def test_route_conflict_shows_the_field_and_its_owner_in_italian():
                 field:'Extension', value:'101', kind:'SIP account', owner:'Studio'}})""")
         assert text == "Interno '101' è già in uso da Account SIP 'Studio'."
         browser.close()
+
+
+def test_unlink_before_save_restores_only_automatic_mobile_privacy():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        linked_panel(page)
+        page.get_by_role("button", name="Add contact").click()
+        edit = page.get_by_role("dialog")
+        edit.get_by_label("Name", exact=True).fill("Mario")
+        numbers = edit.get_by_label("Number", exact=True)
+        privacy = edit.get_by_label("Hide this number from Phonebook and exports")
+        numbers.first.fill("03111111")
+        for value in ("03222222", "03333333"):
+            edit.get_by_role("button", name="Add number").click()
+            numbers.last.fill(value)
+        privacy.nth(1).check()
+        edit.get_by_role("radio", name="Use an existing SIP account").check()
+        expect(privacy.first).to_be_checked()
+        privacy.last.uncheck()
+        edit.get_by_label("Choose an existing SIP account").select_option("home")
+        edit.get_by_role("button", name="Unlink from this contact").click()
+        expect(privacy.first).not_to_be_checked()
+        expect(privacy.nth(1)).to_be_checked()
+        expect(privacy.last).not_to_be_checked()
+        edit.get_by_role("radio", name="Use an existing SIP account").check()
+        expect(privacy.last).not_to_be_checked()
+        expect(edit.locator(".accounts").get_by_text("New mobile numbers are hidden", exact=False)).to_be_visible()
+        edit.get_by_role("radio", name="Address book only").check()
+        edit.get_by_role("button", name="Save", exact=True).click()
+        expect(edit).to_have_count(0)
+        saved, = calls(page, "save")
+        assert [row["private"] for row in saved["contact"]["numbers"]] == [False, True, False]
+        browser.close()
+
+
+def test_linked_extension_favorites_are_separate_from_saved_private_numbers():
+    from playwright.sync_api import expect, sync_playwright
+
+    with sync_playwright() as runner:
+        browser, page = open_panel(runner)
+        linked_panel(page)
+        page.evaluate("""async () => {
+          person = {...fixtures.pizza, name:'Mario', display_name:'Mario', shared:false,
+            numbers:[{raw:'03111111', label:'cell', private:true, preferred:true}],
+            account_links:[{entry_id:'pbx', subentry_id:'home'}]};
+          handlers.list = async () => ({total:1, items:[{...person, accounts:[accounts[1]],
+            assignments:[{label:'SIP · Living room',key:'linked',selected:['desk'],eligible:['desk']}]}]});
+          await panel.loadList();
+        }""")
+        row = page.get_by_role("listitem").filter(has_text="Mario")
+        expect(row.locator(".contact-visibility")).to_contain_text("Private numbers")
+        expect(row.get_by_text("Linked extensions keep their own visibility and favorites settings.")).to_be_visible()
+        expect(row.get_by_role("button", name="Favorites · Mario · 1 of 1")).to_be_visible()
+        expect(row).not_to_contain_text("Nobody")
+        page.evaluate("panel.items[0].assignments = []; panel.renderList()")
+        expect(row).not_to_contain_text("Nobody")
+        row.get_by_role("button", name="Edit Mario").click()
+        edit = page.get_by_role("dialog")
+        edit.get_by_role("button", name="Unlink from this contact").click()
+        expect(edit.get_by_label("Hide this number from Phonebook and exports")).to_be_checked()
+        browser.close()

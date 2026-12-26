@@ -844,6 +844,7 @@ class ContactsPanel extends HTMLElement {
     const t = (text) => this.translate(text);
     const manual = item.source_id === MANUAL;
     const managed = item.source_id === SUBENTRY || item.source_id === DIRECTORY;
+    const privateLinked = manual && item.accounts?.length && item.numbers?.length && !this.hasPublicNumber(item);
     const configurable = managed ? (item.subentry_id || item.kind === "assist") && ["quick", "book", "hidden"].includes(item.directory_visibility)
       : (this.sourcesData?.entry_id || item.visible_to?.length) && item.enabled && (!manual || this.hasPublicNumber(item));
     const hasEditor = item.source_id === SUBENTRY || (managed && (item.subentry_id || item.kind === "assist"));
@@ -919,12 +920,14 @@ class ContactsPanel extends HTMLElement {
         h("div", {class: "main"},
           h("strong", {textContent: name}),
           h("div", {class: "badges"}, badges),
+          privateLinked ? h("small", {class: "muted", textContent:
+            t("Linked extensions keep their own visibility and favorites settings.")}) : null,
           !manual && !managed ? h("small", {class: "muted", textContent: this.fmt("Edit names and numbers in {source}.", {source: this.sourceLabel(item)})}) : null)),
       h("span", {class: "contact-number muted", textContent: this.summary(item)}),
       h("div", {class: "contact-visibility"}, h("small", {textContent: t("Phonebook")}),
-        visibility || (this.accountOnly(item) ? "" : t(item.shared ? "Everyone" : "Nobody"))),
+        visibility || (privateLinked ? t("Private numbers") : this.accountOnly(item) ? "" : t(item.shared ? "Everyone" : "Nobody"))),
       h("div", {class: "contact-quick"}, h("small", {textContent: t("Favorites")}),
-        quick || (this.accountOnly(item) ? "" : t(!item.assignments && item.shared && item.quick_dial !== false
+        quick || (privateLinked || this.accountOnly(item) ? "" : t(!item.assignments && item.shared && item.quick_dial !== false
           ? "In shared favorites" : "Nobody"))),
       actions.length ? h("div", { class: "actions" }, actions) : null);
   }
@@ -1627,7 +1630,7 @@ class ContactsPanel extends HTMLElement {
 
   addNumber() {
     const draft = this.draft;
-    draft.numbers.push({raw: "", label: "cell", preferred: false, private: draft.accountMode !== "contact"});
+    draft.numbers.push({raw: "", label: "cell", preferred: false, automaticPrivacy: true});
   }
 
   inheritIdentity(draft) {
@@ -1879,10 +1882,6 @@ class ContactsPanel extends HTMLElement {
       h("input", {type: "radio", name: "account-mode", value, checked: draft.accountMode === value,
         onchange: () => {
           draft.accountMode = value;
-          for (const row of draft.numbers) {
-            // Keep explicit visibility choices when changing how the contact is used.
-            if (!row.number_id && row.label === "cell" && !row.visibilityChosen) row.private = value !== "contact";
-          }
           this.renderEditor("");
           this.editDialog.querySelector(".account-mode :checked")?.focus({preventScroll: true});
         }}), t(label));
@@ -1902,6 +1901,10 @@ class ContactsPanel extends HTMLElement {
         !links.length && mode("contact", "Address book only"),
         mode("link", "Use an existing SIP account"),
         mode("create", "Create a new SIP account")));
+    }
+    if (draft.accountMode !== "contact" && draft.numbers.some(row => row.automaticPrivacy && row.private)) {
+      body.push(h("p", {class: "notice", role: "status",
+        textContent: t("New mobile numbers are hidden by default when linking an account. Clear the checkbox to share a number.")}));
     }
     const mobileIds = new Set(draft.numbers.filter(n => n.label === "cell" && n.raw.trim()).map(n => n.number_id));
     for (const link of links) {
@@ -2034,11 +2037,14 @@ class ContactsPanel extends HTMLElement {
       oninput: () => { draft.categories = categories.value.split(",").map((c) => c.trim()).filter(Boolean); },
     });
     const privateOnly = h("p", {class: "muted", textContent:
-      t("All numbers are hidden. To share a number, clear its checkbox and choose who can find it in Phonebook.")});
+      [t("All numbers are hidden. To share a number, clear its checkbox and choose who can find it in Phonebook."),
+        draft.links.length && t("Linked extensions keep their own visibility and favorites settings.")].filter(Boolean).join(" ")});
     const disabledHelp = h("p", {class: "muted", textContent:
       t("Disabled contacts stay saved but no longer identify callers or appear in phone directories.")});
 
     const numbers = draft.numbers.map((entry, index) => {
+      // Only untouched, newly added numbers follow mode and label changes.
+      if (entry.automaticPrivacy) entry.private = draft.accountMode !== "contact" && entry.label === "cell";
       const labels = LABELS.includes(entry.label) ? LABELS : [...LABELS, entry.label];
       const raw = h("input", {
         type: "text", dir: "ltr", inputmode: "tel", value: entry.raw, "aria-label": t("Number"),
@@ -2048,9 +2054,6 @@ class ContactsPanel extends HTMLElement {
       const label = h("select", {
         "aria-label": t("Label"), onchange: () => {
           entry.label = label.value;
-          if (draft.options && !entry.visibilityChosen && !entry.number_id) {
-            entry.private = draft.accountMode !== "contact" && entry.label === "cell";
-          }
           if (draft.options) {
             this.renderEditor("");
             this.editDialog.querySelectorAll(".number-row select").item(index)?.focus();
@@ -2077,7 +2080,7 @@ class ContactsPanel extends HTMLElement {
       const count = draft.links.reduce((sum, link) => sum + (draft.options?.accounts.find(
         row => row.subentry_id === link.subentry_id)?.usage?.[entry.number_id] || 0), 0);
       const privacy = h("input", {type: "checkbox", checked: entry.private,
-        onchange: () => { entry.private = privacy.checked; entry.visibilityChosen = true; }});
+        onchange: () => { entry.private = privacy.checked; entry.automaticPrivacy = false; }});
       return h("div", { class: "number-row" }, raw, label,
         h("label", {class: "choice"}, preferred, t("Preferred")),
         draft.options ? h("label", {class: "choice"}, privacy, t("Hide this number from Phonebook and exports")) : null, remove,
@@ -2651,7 +2654,6 @@ class ContactsPanel extends HTMLElement {
       if (!taken) {
         draft.accountMode = "create";
         draft.accountExtension = hint.extension;
-        for (const n of draft.numbers) if (!n.number_id && n.label === "cell") n.private = true;
       } else if (!taken.contact_id && !draft.links.length) {
         draft.accountMode = "link";
       }
