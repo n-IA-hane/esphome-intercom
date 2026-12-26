@@ -1311,8 +1311,8 @@ async def test_linked_quick_dial_honors_both_audiences_on_esp_and_physical_keys(
         "numbers": [{"raw": n, "label": "cell", "private": n == secret, "preferred": False}
                     for n in [*public, secret]]}))
     await async_refresh_directory(hass, peers=[])
-    for account in (home, guest, other):
-        view = quick_view(hass, account.subentry_id)
+    for viewer_account in (home, guest, other):
+        view = quick_view(hass, viewer_account.subentry_id)
         assert not any(r.get("endpoint_id") == "casa" or r["number"] in public for r in view["items"])
         assert secret not in repr(view)
     item, = ok(await ws.call("list", query="Casa", include_quick=True))["items"]
