@@ -2,6 +2,32 @@
 
 ## 2027.1.0-dev
 
+### Answer a door call even when video negotiation fails
+
+If an initial SIP answer accepts audio but returns an unsupported video codec,
+VoIP Stack can keep the audio call connected. Home Assistant **Repairs** now
+identifies the last known phone or trunk whose incoming offer could not be
+used. A malformed optional frame rate no longer discards usable audio.
+
+[Video calls](docs/SIP_VIDEO.md) can switch between agreed formats on a
+dashboard or a direct SIP relay. Compatible Main and High H.264 door cameras
+can reach the browser without conversion. A phone that only receives video
+leaves the dashboard on the contact list.
+
+### Keep the doorbell reachable
+
+**Select inbound call destination** can send a caller straight to a mailbox
+or use it if the selected phone is offline. When equally ranked automations
+choose conflicting routes, Repairs lists the identified automations.
+[Check the priority rules](docs/AUTOMATION_DIALPLAN.md) before relying on
+an unattended door station.
+
+### Stay in control during a call
+
+Hold and resume calls from either phone card. A minimized call stays above
+the Map panel. If someone rings while the line is busy, the card keeps the
+latest missed caller visible after hangup. Tap the notice to dismiss it.
+
 ### Control a distant ESP display
 
 [Watch the ESP mirror demo](docs/WHATS_NEW_2027_1_0_DEV.md#reach-the-esp-screen-from-your-dashboard).

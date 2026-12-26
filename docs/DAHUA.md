@@ -1,13 +1,9 @@
 # Dahua SIP door stations
 
-Use the Dahua compatibility profile when a door station expects an H.264 media
-section even when the Home Assistant browser is only receiving video. The
-profile also preserves its legacy 20 ms audio preference catalog. Ordinary
-unknown SIP destinations already start with the standard compressed-codec
-baseline, so that audio default alone does not require the Dahua profile.
-
-This configuration is available in the updated **2026.11.0** release.
-It requires no Python patch, fabricated User-Agent, or `registered: true` flag.
+Use the Dahua compatibility profile for a station that needs its legacy
+20 ms audio preferences or PCM/16000. The same SIP video negotiation applies
+to all phones. A browser can receive the door camera while **Send camera**
+is off. See [direct video and conversion](SIP_VIDEO.md#direct-media-and-conversion).
 
 ## Dahua registered with Home Assistant
 
@@ -76,12 +72,9 @@ data:
   dahua_audio: standard
 ```
 
-Call the contact by name. Its explicit Dahua profile supplies the audio/video
-capabilities while the trunk retains its normal routing and authentication.
-The profile belongs to this destination, not the trunk: ordinary numbers and
-other contacts using that same trunk retain their existing behavior. A trunk
-must be enabled and ready. The automatic-video exception on this route requires
-an explicitly Dahua contact; a bare dialed number has no such profile.
+Call the contact by name. Its audio settings apply to that destination.
+The trunk must be enabled and ready. It keeps its routing, authentication
+and codec policy. Check that the trunk allows H.264 before testing video.
 
 ## Audio choices and a controlled comparison
 

@@ -1,5 +1,22 @@
 # Breaking changes
 
+## Checks before updating to 2027.1.0
+
+- **Doorbell automations.** Two matching rules with the same rank and
+  different destinations still reject the call. Check **Settings > System >
+  Repairs** and give one rule a higher priority. An offline fallback is used
+  only after a route has been selected.
+- **Queue keys.** Newly generated keys use `queuelogin+1002` and
+  `queuepause+1002`. Existing keys with a hyphen continue to work.
+- **Voicemail.** Keep the mailbox enabled if you need its messages. As in
+  previous versions, switching it off removes the recordings, PIN and settings.
+- **ESP phones.** Install the updated firmware for touchscreen control and
+  the new keypad shortcut on Spotpear FULL. Check your saved microphone gain
+  and test incoming and outgoing calls after updating.
+- **Native Assist.** If you installed custom sentences, [update the language
+  file and reload the sentences](ASSIST_INTENTS.md#install-or-update-your-sentences)
+  to use area calls.
+
 <a id="development-firmware-for-esphome-202612"></a>
 
 <a id="firmware-requirements-for-2026121"></a>
