@@ -316,3 +316,47 @@ async def test_phone_png_cache_evicts_the_least_recently_used_photo(photo_lab, m
     assert encode.call_count == 3
     assert await store.async_read_phone_png(blue)
     assert encode.call_count == 4
+
+
+@pytest.mark.parametrize("value,allowed", [
+    ("https://pbx.example/avatars/me.jpg", True),
+    ("https://pbx.example/other/me.jpg", False),
+    ("https://pbx.example.invalid/avatars/me.jpg", False),
+    ("https://pbx.example@other.invalid/avatars/me.jpg", False),
+    ("https://pbx.example/avatars/../other", False),
+    ("http://pbx.example/avatars/me.jpg", False),
+    ("file:///avatars/me.jpg", False),
+])
+async def test_caller_icon_requires_an_allowed_origin_and_path(hass, value, allowed):
+    from custom_components.voip_stack.ha.contacts.call_photo import _allowed
+
+    hass.config.allowlist_external_urls.add("https://pbx.example/avatars/")
+    assert _allowed(hass, value) is allowed
+
+
+@pytest.mark.parametrize("case", ["valid", "redirect", "invalid", "large", "timeout"])
+async def test_caller_icon_fetch_is_bounded_and_normalizes_the_response(hass, monkeypatch, case):
+    from unittest.mock import MagicMock
+    from custom_components.voip_stack.ha.contacts import call_photo
+
+    async def chunks(size):
+        if case == "timeout":
+            raise TimeoutError
+        if case == "large":
+            for _ in range(65):
+                yield bytes(size)
+        yield b"bad" if case == "invalid" else png()
+
+    client = MagicMock()
+    result = client.get.return_value.__aenter__.return_value
+    result.status = 302 if case == "redirect" else 200
+    result.content_length = None
+    result.content.iter_chunked = chunks
+    monkeypatch.setattr(call_photo, "async_create_clientsession", lambda *a, **kw: client)
+    data = await call_photo._fetch(hass, "https://pbx.example/avatars/me.jpg")
+    assert client.get.call_args.kwargs["allow_redirects"] is False
+    client.detach.assert_called_once_with()
+    if case == "valid":
+        assert data == await hass.async_add_executor_job(call_photo.normalize_photo, png())
+    else:
+        assert data is None

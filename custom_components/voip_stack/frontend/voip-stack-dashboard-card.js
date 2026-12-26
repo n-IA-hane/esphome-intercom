@@ -269,8 +269,12 @@ class VoipStackDashboardCard extends HTMLElement {
     const rows = scope?.contacts.length ? [...this._common.rows, ...scope.contacts] : this._common.rows;
     if (refresh || changed) this._directory = AccountDirectory.bookRows(rows, scope);
     this._quick = scope?.quick;
-    this._ordered = AccountDirectory.ordered(rows, this._quick);
-    this._roster = this._ordered || rows.filter(row => row.metadata?.quick_dial !== false);
+    const photos = new Map((this._quick?.items || []).filter(item => item.kind === "contact" && item.photo_url)
+      .map(item => [item.id, item.photo_url]));
+    const targets = photos.size ? rows.map(row => photos.has(row.id)
+      ? {...row, photo_url:photos.get(row.id)} : row) : rows;
+    this._ordered = AccountDirectory.ordered(targets, this._quick);
+    this._roster = this._ordered || targets.filter(row => row.metadata?.quick_dial !== false);
     this._renderKey = "";
   }
 
@@ -515,6 +519,7 @@ class VoipStackDashboardCard extends HTMLElement {
     const identity = [tile.name.textContent, tile.extension.textContent].filter(Boolean).join(", ");
     const typeLabel = this._t(dashboardTypeFor(phone));
     tile.icon.setAttribute("icon", dashboardIconFor(phone));
+    renderDashboardPhoto(tile.icon, phone.kind === "contact" ? phone.photo_url : phone.photo);
     const offline = ["offline", "unavailable"].includes(phone.availability);
     tile.availability.hidden = phone.kind === "contact" || (!offline && phone.availability !== "available");
     tile.availability.className = `availability-icon${offline ? " offline" : ""}`;

@@ -13,6 +13,7 @@ import asyncio
 from dataclasses import replace
 from typing import Callable
 from .sip_listener_request import SipRequestResult
+from .caller_icons import updated_icon
 from ...core.task_cleanup import run_cleanup
 from ...core import sdp, sip
 from ...core.sip_auth import DigestChallengeTracker
@@ -73,6 +74,13 @@ class SipServerDialogs:
     ) -> None:
         """Commit the peer identity carried by one accepted mid-dialog request."""
 
+        invite = dialog.invite
+        if invite is not None and invite.icon_updates is not None:
+            publish = invite.icon_updates.publish
+            # A local phone cannot claim another user's image via From changes.
+            username = "" if invite.received_via_trunk else invite.authenticated_username
+            if publish is not None and (icon := updated_icon(request, dialog.remote_uri, username=username)) is not None:
+                publish(icon)
         try:
             remote_uri = str(sip.parse_sip_uri(request.header("From")))
         except (TypeError, ValueError, sip.SipError):

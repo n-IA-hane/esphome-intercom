@@ -174,7 +174,27 @@ agree with the admitted caller's name and number. Anonymous calls carry
 no photo. For an internal call, the caller's assigned Home Assistant
 person can supply the picture when there is no visible contact photo.
 
-An ESP screen advertising caller images receives a JPEG link through
+An admitted SIP trunk or a verified, authenticated phone can offer an
+image using [Call-Info with purpose=icon](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.9).
+For example, to accept your provider's avatar directory, add its exact URL
+prefix to Home Assistant's existing `homeassistant` configuration and restart
+Home Assistant. Prefer a dedicated HTTPS image directory.
+
+```yaml
+homeassistant:
+  allowlist_external_urls:
+    - "https://pbx.example.org/avatars/"
+```
+
+The SIP card, Dashboard and supported phones request a local Home Assistant
+image URL. The PBX fetches the provider image on demand with a two-second
+timeout, without following redirects. It accepts JPEG, PNG and WebP images
+up to 1 MiB and four million pixels. The provider picture takes priority
+during the call. If unavailable, the PBX uses the visible local match, even
+when the incoming mobile number is a secondary number. A hidden caller
+keeps the generic icon. A phone may ignore the SIP image hint.
+
+Registered SIP softphones and ESP screens advertising images receive a JPEG link through
 `Call-Info` with `purpose=icon`. A managed desk phone whose profile
 requests `caller_image_png_96` receives a single `Caller-Image` link
 instead. This requires a verified local registration for that device.

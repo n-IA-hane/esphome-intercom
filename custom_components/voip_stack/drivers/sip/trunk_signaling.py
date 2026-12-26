@@ -22,6 +22,8 @@ def reuse_registered_trunk_flow(
         from ...core.codec_policy import CodecPolicy
         from ...core.sip_invite_size import InviteSizePolicy
 
+        # Only the configured provider leg can supply remote presentation hints.
+        client.accept_trunk_icons = True
         client.invite_size_policy = InviteSizePolicy(
             allow_large_tcp=getattr(trunk.config, "allow_large_invite_tcp", False),
             path_mtu=getattr(trunk.config, "path_mtu", 0),

@@ -27,6 +27,7 @@ from .sip_client_types import (
 from .audio_rtcp import remote_audio_rtcp_fields as remote_audio_rtcp_fields
 from .media_address import MediaAddressError, async_normalize_media_contract
 from .sip_client_invite import SipInviteTransactions
+from .caller_icons import updated_icon
 from .peer_capabilities import SipAudioCapabilityProfile
 from ...core.media.capability import MediaCompatibility
 from ...core.rtp_capabilities import PeerEvidence
@@ -392,6 +393,8 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self.last_sip_status_code = 0
         self.last_sip_reason = ""
         self.connected_party = ""
+        self.accept_trunk_icons = False
+        self.connected_icon_uri = ""
 
     @property
     def dialog(self) -> SipDialog | None:
@@ -2147,6 +2150,15 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 now=asyncio.get_running_loop().time(),
             )
             self._dialog_changed.set()
+        if method == "UPDATE" and 200 <= status < 300 and self.dialog is not None and self.accept_trunk_icons:
+            icon = updated_icon(request, self.dialog.remote_uri)
+            if icon is not None and self.connected_icon_uri != icon:
+                self.connected_icon_uri = icon
+                binding = getattr(self, "_media_signaling", None)
+                if binding is not None:
+                    session, attachment, _ = binding.current()
+                    if session is not None and attachment is not None:
+                        session.icon_changed()
         if (
             method == "UPDATE"
             and 200 <= status < 300

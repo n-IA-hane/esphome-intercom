@@ -435,6 +435,10 @@ class CallSession:
         self.dtmf_input = CallDtmfInput(self)
         self.outcome = ""
         self.caller = ""
+        # Never put untrusted image hints in public metadata or activity history.
+        self.caller_icon_uri: str | None = None
+        self.caller_icon_endpoint_id = ""
+        self.icon_revision = 0
         self.callee = ""
         self.route_kind = ""
         self.phase = phase
@@ -565,6 +569,22 @@ class CallSession:
     @property
     def generation(self) -> int:
         return self._generation
+
+    def icon_changed(self) -> None:
+        """Refresh presentation without publishing the URI or changing call preconditions."""
+        self.icon_revision += 1
+        self.state_changed()
+
+    @property
+    def connected_icon_uri(self) -> str:
+        """Only the currently answered provider dialog owns its presentation."""
+        if not self.live:
+            return ""
+        dialogs = [leg.dialog for leg in self.legs.values()
+                   if leg.kind is LegKind.TRUNK and leg.role == "callee"
+                   and leg.phase in {LegPhase.ANSWERED, LegPhase.HELD}
+                   and leg.dialog is not None and leg.leg_id not in self.retired_signaling_ids]
+        return getattr(dialogs[0], "connected_icon_uri", "") if len(dialogs) == 1 else ""
 
     @property
     def metadata(self) -> CallMetadata:

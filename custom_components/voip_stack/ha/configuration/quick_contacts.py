@@ -16,7 +16,7 @@ from .entry import config_entry
 QUICK_CHANGED = "voip_stack_quick_changed"
 
 
-def choices(entry, viewer, *, selected=None, include_all=False, destinations=None):
+def choices(entry, viewer, *, selected=None, include_all=False, destinations=None, photo_ids=None):
     """Offer only public numbers. Search passes just the contacts on its current page."""
     runtime = entry.runtime_data
     directory = runtime.directory
@@ -50,6 +50,10 @@ def choices(entry, viewer, *, selected=None, include_all=False, destinations=Non
         if not include_all and not contact.quick_dial and (not selected_cards or card_key(owner) not in selected_cards):
             continue
         for index, item in enumerate(recipients(owner, contact)):
+            # Only the authorized card asks for photos. Keep this side index
+            # out of phone/LDAP rows and use the exact visible number key.
+            if photo_ids is not None and contact.photo:
+                photo_ids[item["key"]] = contact.photo
             yield dict(item, automatic=index == 0 and contact.quick_dial)
 
 
@@ -60,7 +64,7 @@ def _order(item):
             item["name"].casefold(), item["key"])
 
 
-def quick_view(hass, viewer, *, catalog=None):
+def quick_view(hass, viewer, *, catalog=None, photo_ids=None):
     entry = config_entry(hass)
     account = entry.subentries.get(viewer) if entry else None
     if not account or not is_sip_account(account) or not account.data.get("enabled", True):
@@ -68,7 +72,7 @@ def quick_view(hass, viewer, *, catalog=None):
     runtime = entry.runtime_data
     store = runtime.contacts
     if catalog is None:
-        catalog = {row["key"]: row for row in choices(entry, viewer)}
+        catalog = {row["key"]: row for row in choices(entry, viewer, photo_ids=photo_ids)}
     defaults = [r["key"] for r in sorted((row for row in catalog.values() if row["automatic"]), key=_order)]
     saved = store.quick.layout(viewer)
     if viewer in store.quick.legacy:

@@ -476,6 +476,7 @@ class SipServerOffers:
                 cseq=initial.cseq,
                 signaling_transport=initial.signaling_transport,
                 received_via_trunk=initial.received_via_trunk,
+                caller_icon_uri=initial.caller_icon_uri, icon_updates=initial.icon_updates,
                 trunk_id=initial.trunk_id,
                 outbound_trunk_id=initial.outbound_trunk_id,
                 identified_source_endpoint_id=initial.identified_source_endpoint_id,

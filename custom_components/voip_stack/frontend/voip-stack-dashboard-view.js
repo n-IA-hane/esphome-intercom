@@ -22,13 +22,15 @@ export function dashboardIcon(name) {
 // image immediately, even when a transfer keeps the same call ID.
 export function renderDashboardPhoto(icon, url) {
   const src = /^\/api\/voip_stack\/contact_photo\/[\w-]+\/[\w-]+\.jpg$/.test(url) ? url : "";
-  const previous = icon.nextElementSibling;
+  const sibling = icon.nextElementSibling;
+  const previous = sibling?.classList.contains("account-photo") ? sibling : null;
   if ((previous?.getAttribute("src") || "") === src) return;
   previous?.remove();
   icon.hidden = false;
   if (!src) return;
   const image = dashboardElement("img", "account-photo");
   image.alt = "";
+  image.draggable = false;
   image.hidden = true;
   image.onload = () => {
     if (icon.nextElementSibling !== image) return;
@@ -133,6 +135,7 @@ const STYLES = `
   .tile-main:hover { background:color-mix(in srgb,var(--dash-ink) 4%,transparent); }
   .tile-head { display:flex; align-items:center; gap:12px; min-width:0; }
   .tile-icon { position:relative; width:48px; height:48px; }
+  .tile-icon .account-photo { pointer-events:none; }
   .tile-icon ha-icon { --mdc-icon-size:29px; }
   .tile-icon .availability-icon { position:absolute; right:-4px; bottom:-4px; --mdc-icon-size:17px;
     width:20px; height:20px; border-radius:50%; background:var(--dash-surface); color:var(--success-color,#53df64); }

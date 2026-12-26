@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Protocol, TYPE_CHECKING
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
-from dataclasses import KW_ONLY, dataclass
+from dataclasses import KW_ONLY, dataclass, field
 from enum import StrEnum
 
 from ..call.causes import TerminalReason
@@ -160,6 +160,7 @@ class IncomingPresentation:
     ringtone_source: str = ""
     alert_info: str = ""
     caller_photo_ref: tuple[str, str] | None = None
+    caller_icon_uri: str = field(default="", repr=False)
 
 
 class AccountOfferObserver(Protocol):

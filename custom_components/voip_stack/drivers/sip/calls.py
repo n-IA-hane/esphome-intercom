@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from weakref import ref
 from dataclasses import dataclass, replace
 from typing import Any, Iterator
 
@@ -90,10 +91,55 @@ def source_sip_client_for(registry, call_id: str) -> Any | None:
                and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}]
     return clients[0] if len(clients) == 1 else None
 
+def current_icon_uri(session, direction: str, offer=None) -> str:
+    """Private presentation input, never a URL to relay to the recipient."""
+    if not session.live or session.metadata.get("conference_room"):
+        return ""
+    if direction == "initiator":
+        return session.connected_icon_uri
+    if direction != "recipient":
+        return ""
+    source = session.legs.get(session.call_id)
+    if (source is None or source.phase in {LegPhase.CLOSING, LegPhase.CLOSED}
+            or session.call_id in session.retired_signaling_ids):
+        return ""
+    if session.caller_icon_endpoint_id:
+        if (source.kind is not LegKind.SIP or source.role != "caller"
+                or source.endpoint_id != session.caller_icon_endpoint_id
+                or source.endpoint_id != session.participants.source_endpoint_id):
+            return ""
+    elif source.kind is not LegKind.TRUNK or source.role not in {"trunk", "caller"}:
+        return ""
+    if session.caller_icon_uri is not None:
+        return session.caller_icon_uri
+    if offer is None or offer.caller_number != session.metadata.get("caller_number"):
+        return ""
+    return offer.caller_icon_uri
+
+
+def _bind_caller_icon(session, invite):
+    updates = getattr(invite, "icon_updates", None)
+    if updates is None or updates.publish is not None or invite.call_id != session.call_id:
+        return
+    owner = ref(session)
+    session.caller_icon_endpoint_id = "" if invite.received_via_trunk else invite.identified_source_endpoint_id
+    session.caller_icon_uri = invite.caller_icon_uri
+
+    def publish(uri: str):
+        session = owner()
+        if session is None or not session.live or session.caller_icon_uri == uri:
+            return
+        session.caller_icon_uri = uri
+        session.icon_changed()
+
+    updates.publish = publish
+
+
 def remember_invite_identity(registry, call_id: str, invite: Any) -> None:
     """Retain the first ingress identity while routing changes destinations."""
     session = registry.get_session(call_id)
     if session is not None:
+        _bind_caller_icon(session, invite)
         if getattr(invite, "received_via_trunk", False):
             session.set_routing(origin=replace(session.routing_origin,
                 ingress=session.routing_origin.ingress or "trunk",

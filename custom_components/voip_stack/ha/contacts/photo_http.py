@@ -136,6 +136,13 @@ class ContactPhotoView(HomeAssistantView):
         if not valid_photo_id(pid):
             return _not_found()
         runtime = _runtime_for_token(hass, token, pid)
+        # SIP images are available only for their own live call generation.
+        if runtime is not None and (image := runtime.contact_photos.call_photos.get(pid)):
+            data = await image.read(hass, runtime, pid, bool(icon))
+            if not data or _runtime_for_token(hass, token, pid) is not runtime:
+                return _not_found()
+            return web.Response(body=data, content_type="image/png" if icon else "image/jpeg",
+                                headers={**_HEADERS, "Cache-Control": "private, no-store"})
         # Only a photo a contact of this entry uses: never a leftover or another entry's file.
         if runtime is None or pid not in runtime.contacts.photo_ids():
             return _not_found()

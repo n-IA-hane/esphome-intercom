@@ -1235,6 +1235,17 @@ class VoipStackCard extends HTMLElement {
     return this._activeSessionDeviceId || this._activeDeviceInfo?.device_id || this._getConfigDeviceId();
   }
 
+  _accountCallPhoto() {
+    const {endpoint_id, call_id, generation, direction} = this._accountSnapshot || {};
+    if (!endpoint_id || !call_id || !Number.isSafeInteger(generation) || generation <= 0) return "";
+    // The monitor supplies the authorized photo of the current leg. A dialed
+    // contact or a previous call with the same ID may be a different person.
+    const phone = voipStackEngine.phoneStateFor(endpoint_id);
+    const call = phone?.calls?.find(row => row.id === call_id && row.generation === generation &&
+      (!direction || row.direction === direction));
+    return call?.peer_photo || "";
+  }
+
   _mirroredPhoneState() {
     const deviceId = this._getConfigDeviceId() || this._activeDeviceInfo?.device_id;
     const phone = voipStackEngine.phoneStateFor?.("", deviceId);
@@ -1970,6 +1981,7 @@ class VoipStackCard extends HTMLElement {
     espDeviceName = espDeviceName || displayName;
 
     if (!this._isSipAccountMode() && this._isEspUnavailable()) {
+      els.renderCallPhoto("");
       els.headerName.textContent = this._formatHeaderTitle(displayName);
       els.header.hidden = this._dashboardEmbedded || !displayName;
       els.destRow.hidden = true;
@@ -2192,6 +2204,9 @@ class VoipStackCard extends HTMLElement {
     els.answerBtn.hidden = !showAnswer;
     els.declineBtn.hidden = !showAnswer;
     els.hangupBtn.hidden = !showHangup || transferring;
+    const showPhoto = accountMode && !this._dashboardEmbedded && !this._incomingPopupMode &&
+      !visualMediaVisible && !transferring && (showAnswer || showHangup);
+    els.renderCallPhoto(showPhoto ? this._accountCallPhoto() : "", showAnswer);
     els.callBtn.hidden = !(showCall || transferring);
     els.placeholderBtn.hidden = showAnswer || showHangup || showCall;
     els.answerBtn.disabled = buttonDisabled || browserMediaBusy;

@@ -90,6 +90,7 @@ class PhotoStore:
         self.on_write: Callable[[], None] | None = None
         self.next_cleanup: float | None = None
         self.sources = None
+        self.call_photos = OrderedDict()
         self._phone_pngs: OrderedDict[str, bytes] = OrderedDict()
         self._phone_png_lock = threading.Lock()
 

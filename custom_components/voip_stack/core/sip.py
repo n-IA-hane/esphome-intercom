@@ -20,7 +20,7 @@ import re
 from secrets import token_hex
 from typing import Iterable, Protocol
 from xml.etree import ElementTree
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
 
 
 CRLF = "\r\n"
@@ -793,6 +793,37 @@ def _split_semicolon_params(value: str) -> tuple[str, tuple[tuple[str, str | Non
         else:
             params.append((part.strip().lower(), None))
     return head, tuple(params)
+
+
+def call_info_icon(message: SipMessage) -> str:
+    """Read an explicit RFC 3261 icon hint. This never authorizes URL access."""
+    for value in message.header_values("Call-Info"):
+        if len(value) > MAX_SIP_MESSAGE_BYTES or any(ord(c) < 32 and c != "\t" for c in value):
+            continue
+        try:
+            entries = _split_comma_header_values(value)
+        except SipError:
+            continue
+        for item in entries:
+            head, params = _split_semicolon_params(item)
+            purposes = [v for k, v in params if k == "purpose"]
+            if len(purposes) != 1 or (purposes[0] or "").lower() not in ("icon", '"icon"'):
+                continue
+            if not head.startswith("<") or not head.endswith(">"):
+                continue
+            uri = head[1:-1]
+            if (not uri or len(uri) > 512 or not uri.isascii()
+                    or any(not 32 < ord(c) < 127 or c in '<>"\\#' for c in uri)
+                    or re.search(r"%(?![a-fA-F0-9]{2})|%(?:0[0-9a-f]|1[0-9a-f]|7f)", uri, re.I)):
+                continue
+            try:
+                parsed = urlsplit(uri)
+                if (parsed.scheme in ("http", "https") and parsed.hostname and parsed.port != 0
+                        and not parsed.netloc.endswith(":") and not set("@%").intersection(parsed.netloc)):
+                    return uri
+            except ValueError:
+                continue
+    return ""
 
 
 def parse_via(value: str) -> SipVia:

@@ -36,7 +36,7 @@ def test_dashboard_updates_photos_and_device_after_forwarding(dashboard_page):
     page.route("**/contact_photo/test/*", lambda route: route.fulfill(status=404)
                if route.request.url.endswith("missing.jpg") else route.fulfill(path=photo))
     set_party(page, 1, "Casa", "Waveshare S3 Touch", prefix + "home.jpg")
-    page.wait_for_function("card.shadowRoot.querySelectorAll('img:not([hidden])').length===2")
+    page.wait_for_function("card.shadowRoot.querySelectorAll('.dashboard-header img:not([hidden])').length===2")
     assert page.locator(".identity-icon img").get_attribute("src") == prefix + "owner.jpg"
     assert page.locator(".owner-call-icon img").get_attribute("src") == prefix + "home.jpg"
     assert page.locator(".call-label").inner_text() == "In call with"
@@ -71,3 +71,30 @@ def test_dashboard_updates_photos_and_device_after_forwarding(dashboard_page):
     page.locator(".owner-call").wait_for(state="hidden")
     assert page.locator(".identity-icon img").count() == 0
     assert not page.evaluate("card._els.ownerIcon.hidden")
+
+
+def test_tile_photo_retains_blf_and_restores_type_icon(dashboard_page):
+    page = dashboard_page
+    photo = Path(__file__).resolve().parents[1] / "docs/images/spotpear-raven-idle.jpg"
+    prefix = "/api/voip_stack/contact_photo/test/"
+    page.route("**/contact_photo/test/*", lambda route: route.fulfill(status=404)
+               if route.request.url.endswith("missing.jpg") else route.fulfill(path=photo))
+    tile = page.locator('[data-key="endpoint:office"] .tile-icon')
+
+    def update(revision, url):
+        page.evaluate("""([revision,photo])=>{
+          const phone=card._store.phones.get('office');
+          host.push({kind:'delta',revision,phones:[{...phone,photo}]});
+        }""", [revision, url])
+        page.wait_for_function("rev=>card._store.revision===rev", arg=revision)
+
+    update(1, prefix + "home.jpg")
+    tile.locator("img").wait_for(timeout=2500)
+    assert tile.locator(".availability-icon").is_visible()
+    assert tile.locator("ha-icon").first.is_hidden()
+    update(2, prefix + "missing.jpg")
+    page.wait_for_function("""()=>card.shadowRoot.querySelector('.tile-icon img[src$="missing.jpg"]')?.complete""")
+    assert tile.locator("ha-icon").first.evaluate("icon => !icon.hidden")
+    update(3, "")
+    assert tile.locator("img").count() == 0
+    assert tile.locator(".availability-icon").is_visible()

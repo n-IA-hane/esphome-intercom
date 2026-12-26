@@ -23,6 +23,7 @@ from ...core.sip_invite_size import InviteSizeError
 import logging
 
 from .sip_client_types import SipDialog, dialog_audio_fields
+from .caller_icons import icon_identity
 from .media_address import MediaAddressError, async_normalize_media_contract
 from .reinvite_request import finalize_reinvite
 
@@ -607,6 +608,8 @@ class SipLocalOffers:
         )
 
         def ack(body: bytes = b"") -> bool:
+            if self.accept_trunk_icons:
+                self.connected_icon_uri = sip.call_info_icon(msg) if icon_identity(msg, "To") else ""
             return self._send_ack(remote_host, int(remote_sip_port), remote_target_uri,
                                   local_uri, remote_uri, route_set=route_set, body=body)
 

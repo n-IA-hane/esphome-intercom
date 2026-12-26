@@ -1,0 +1,121 @@
+"""Serve trusted SIP icons through a short-lived, call-scoped HA photo URL."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+import hashlib
+from io import BytesIO
+
+import aiohttp
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from PIL import Image
+from yarl import URL
+
+from ...drivers.sip.calls import current_icon_uri
+from .photos import normalize_photo
+
+_MAX_BYTES = 1024 * 1024
+
+
+def _allowed(hass, uri):
+    """Only operator-authorized origins. Never delegate a header URL to a client."""
+    if not uri or len(uri) > 2048 or "\\" in uri:
+        return False
+    try:
+        url = URL(uri)
+        return bool(url.scheme in ("https", "http") and url.host and url.user is None
+                    and url.password is None and not url.fragment
+                    and hass.config.is_allowed_external_url(str(url))
+                    and any(URL(base).origin() == url.origin() for base in hass.config.allowlist_external_urls))
+    except (ValueError, UnicodeError):
+        return False
+
+
+def _decode(data):
+    with Image.open(BytesIO(data), formats=("JPEG", "PNG", "WEBP")) as image:
+        if image.width * image.height > 4_000_000:
+            return None
+    return normalize_photo(data)
+
+
+async def _fetch(hass, uri):
+    client = async_create_clientsession(hass, auto_cleanup=False, cookie_jar=aiohttp.DummyCookieJar(),
+                                        auto_decompress=False)
+    try:
+        async with asyncio.timeout(2), client.get(uri, allow_redirects=False,
+                                                  headers={"Accept-Encoding": "identity"}) as response:
+            if response.status != 200 or (response.content_length or 0) > _MAX_BYTES:
+                return None
+            data = bytearray()
+            async for chunk in response.content.iter_chunked(16384):
+                if len(data) + len(chunk) > _MAX_BYTES:
+                    return None
+                data.extend(chunk)
+            return await hass.async_add_executor_job(_decode, bytes(data))
+    except (TimeoutError, aiohttp.ClientError, OSError, ValueError, Image.DecompressionBombError):
+        return None
+    finally:
+        client.detach()
+
+
+@dataclass
+class CallPhoto:
+    call_id: str
+    generation: int
+    direction: str
+    viewer: str
+    fallback: str
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    loaded: bool = False
+    jpeg: bytes | None = field(default=None, repr=False)
+
+    def key(self, uri):
+        value = (self.call_id, self.generation, self.direction, self.viewer, self.fallback, uri)
+        return hashlib.sha256(repr(value).encode()).hexdigest()[:40]
+
+    def current(self, hass, runtime, pid):
+        call = runtime.sip.get_session(self.call_id, generation=self.generation) if runtime.sip else None
+        if not call or not call.live or call.metadata.get("conference_room"):
+            return ""
+        leg = call.artifacts.dial_attempt
+        uri = current_icon_uri(call, self.direction, leg.incoming_presentation if leg else None)
+        return uri if uri and self.key(uri) == pid and _allowed(hass, uri) else ""
+
+    async def read(self, hass, runtime, pid, png):
+        # Fetch lazily on the HTTP path. A slow provider never delays SIP signaling.
+        async with self.lock:
+            uri = self.current(hass, runtime, pid)
+            if not uri:
+                return None
+            if not self.loaded:
+                self.jpeg = await _fetch(hass, uri)
+                self.loaded = True
+        photos = runtime.contact_photos
+        data = self.jpeg
+        if data and png:
+            data = await hass.async_add_executor_job(photos._encode_phone_png, data)
+        if not data and self.fallback:
+            from .photo_http import offered_photo
+
+            call = runtime.sip.get_session(self.call_id, generation=self.generation)
+            dial = call.artifacts.dial_attempt if call and call.live else None
+            offer = dial.incoming_presentation if dial else None
+            if (self.direction == "recipient" and offer and offer.caller_photo_ref
+                    and offered_photo(hass, self.viewer, offer.caller_photo_ref) == self.fallback):
+                data = await (photos.async_read_phone_png(self.fallback) if png else photos.async_read(self.fallback))
+        return data if self.current(hass, runtime, pid) else None
+
+
+def call_photo_id(hass, runtime, session, direction, viewer, offer, fallback):
+    uri = current_icon_uri(session, direction, offer)
+    if not _allowed(hass, uri) or runtime.contact_photos is None or runtime.contacts is None:
+        return fallback
+    image = CallPhoto(session.call_id, session.generation, direction, viewer, fallback)
+    pid = image.key(uri)
+    cache = runtime.contact_photos.call_photos
+    if pid not in cache:
+        if len(cache) >= 128:
+            cache.popitem(last=False)
+        cache[pid] = image
+    return pid

@@ -64,6 +64,7 @@ class CallStateSnapshot:
     parking: CallParking | None = None
     answer_committed: bool = False
     application_active: bool = field(default=False, compare=False)
+    icon_revision: int = 0
 
     def without_media_observations(self) -> "CallStateSnapshot":
         """The call occurrence, excluding a participant's media acknowledgement.
@@ -72,7 +73,7 @@ class CallStateSnapshot:
         an unchanged call-state guard. Ownership, phases, topology, activities
         and accepted contracts retain their ordinary occurrence semantics.
         """
-        return replace(self, legs=tuple(replace(leg, media_observation=None) for leg in self.legs))
+        return replace(self, icon_revision=0, legs=tuple(replace(leg, media_observation=None) for leg in self.legs))
 
     @classmethod
     def capture(cls, session: "CallSession", media_contracts: Iterable[tuple[str, tuple[str, ...]]] = (),
@@ -98,6 +99,7 @@ class CallStateSnapshot:
             parking=session.parking,
             answer_committed=session.answer_committed,
             application_active=session.control.application is not None,
+            icon_revision=session.icon_revision,
         )
 
 

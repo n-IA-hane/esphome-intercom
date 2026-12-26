@@ -5,6 +5,7 @@ from homeassistant.helpers import device_registry as dr
 from ...core import sip
 from ..configuration.account_records import phone_subentry_by_endpoint_id
 from ..configuration.destination_visibility import viewer_id
+from ..contacts.call_photo import call_photo_id
 from ..contacts.photo_http import offered_photo, photo_path
 from ..runtime.esphome_inventory import device_info, runtime_for_entry
 
@@ -16,6 +17,10 @@ def _photo(runtime, pid):
 
 
 def account_photo(hass, entry, identity, *, viewer=""):
+    return _photo(entry.runtime_data, account_photo_id(hass, entry, identity, viewer=viewer))
+
+
+def account_photo_id(hass, entry, identity, *, viewer=""):
     """Use the account's own picture or an explicitly linked, visible contact."""
     runtime = entry.runtime_data
     store = runtime.contacts
@@ -36,7 +41,7 @@ def account_photo(hass, entry, identity, *, viewer=""):
             pid = offered_photo(hass, viewer, ref)
         else:
             pid = contact.photo
-    return _photo(runtime, pid)
+    return pid
 
 
 def _handset(hass, entry, peer, user, display):
@@ -68,16 +73,15 @@ def monitor_peer(hass, entry, owner, call, readable):
     if not name or name.casefold() in {"anonymous", "restricted", "unavailable"}:
         return {}
     if peer is None:
-        # A trunk has no local account. Only use the admitted caller match,
-        # never a provider's raw SIP headers or a remote URL.
+        if call.get("peer_endpoint_id") or runtime.contacts is None:
+            return {}
         dial = session.artifacts.dial_attempt
         offer = dial.incoming_presentation if dial else None
-        if (call["direction"] == "recipient" and offer and offer.caller_photo_ref
-                and not call.get("peer_endpoint_id") and runtime.contacts is not None):
-            pid = offered_photo(hass, owner, offer.caller_photo_ref)
-            if path := _photo(runtime, pid):
-                return {"peer_photo": path}
-        return {}
+        fallback = ""
+        if call["direction"] == "recipient" and offer and offer.caller_photo_ref:
+            fallback = offered_photo(hass, owner, offer.caller_photo_ref)
+        pid = call_photo_id(hass, runtime, session, call["direction"], owner, offer, fallback)
+        return {"peer_photo": path} if (path := _photo(runtime, pid)) else {}
     result = {}
     if call["direction"] == "initiator" and call["state"] == "confirmed":
         uri = session.metadata.get("connected_uri")
@@ -100,6 +104,12 @@ def monitor_peer(hass, entry, owner, call, readable):
                 return {}
         if not result and name not in (peer.name, peer.username, peer.extension, peer.sip_uri_user):
             return {}
-    if readable and (path := account_photo(hass, entry, peer.endpoint_id, viewer=owner)):
-        result["peer_photo"] = path
+    if readable:
+        pid = account_photo_id(hass, entry, peer.endpoint_id, viewer=owner)
+        if call["direction"] == "recipient" and session.participants.source_endpoint_id == peer.endpoint_id:
+            dial = session.artifacts.dial_attempt
+            pid = call_photo_id(hass, runtime, session, "recipient", owner,
+                                dial.incoming_presentation if dial else None, pid)
+        if path := _photo(runtime, pid):
+            result["peer_photo"] = path
     return result

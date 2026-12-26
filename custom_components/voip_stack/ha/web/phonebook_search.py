@@ -9,12 +9,13 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 
 from ...pbx.contacts.book import contact_matches, ldap_contact_uid
-from ...pbx.contacts.model import MANUAL_SOURCE, Contact
+from ...pbx.contacts.model import MANUAL_SOURCE, Contact, valid_photo_id
 from ...pbx.contacts.portable import portable_sip_uris
 from ...pbx.plan.roster import parse_roster_json, roster_contacts
 from ..configuration.destination_visibility import viewer_id
 from ..configuration.entry import config_entry
 from ..configuration.quick_contacts import QUICK_CHANGED, choices, prepare_quick, quick_view, save_quick
+from ..contacts.photo_http import photo_path
 from ..contacts.projection import number_labels, publishable_target, remote_dial_target, remote_numbers, remote_roster_entry
 from ..runtime.entity_identity import shared_entity_ids
 from ..runtime.entry import runtime_data
@@ -120,6 +121,20 @@ def _viewer(hass, connection, endpoint_id):
     return viewer_id(config_entry(hass), endpoint.endpoint_id) or None
 
 
+def _card_quick_view(hass, viewer):
+    """Issue local photo URLs only for the account's visible, selected contacts."""
+    runtime = runtime_data(hass)
+    if runtime.contact_photos is None:
+        return quick_view(hass, viewer)
+    photo_ids = {}
+    view = quick_view(hass, viewer, photo_ids=photo_ids)
+    for item in view["items"]:
+        pid = photo_ids.get(item["key"])
+        if valid_photo_id(pid):
+            item["photo_url"] = photo_path(runtime.contacts.photo_token(pid), pid)
+    return view
+
+
 _ENDPOINT = vol.All(str, vol.Length(min=1, max=512))
 
 
@@ -165,7 +180,7 @@ async def websocket_for_account(hass, connection, msg):
         rows = visible_references(rows, directory.snapshot(), directory.contact_book, viewer, codes=mailbox_codes(hass))
     connection.send_result(msg["id"], {"contacts": roster_contacts(rows),
                                        **({"links": links} if links else {}),
-                                       **({"quick": quick_view(hass, viewer)} if msg.get("include_quick") else {}),
+                                       **({"quick": _card_quick_view(hass, viewer)} if msg.get("include_quick") else {}),
                                        "account_directory": runtime.phonebook.account_directory})
 
 
@@ -250,7 +265,7 @@ async def websocket_set_quick(hass, connection, msg):
         connection.send_error(msg["id"], "phonebook_changed", "Reload the phonebook")
         return
     save_quick(hass, viewer, keys)
-    view = quick_view(hass, viewer)
+    view = _card_quick_view(hass, viewer)
     if msg["action"] in ("add", "remove") and previous != keys:
         lists.remember_change(viewer, client, view["revision"], previous)
     connection.send_result(msg["id"], {"quick": view})

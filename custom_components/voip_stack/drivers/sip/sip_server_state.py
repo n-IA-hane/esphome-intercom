@@ -52,6 +52,13 @@ class _SipRequestNotSent(ConnectionError):
     """The transport rejected a request before accepting any bytes."""
 
 
+@dataclass(slots=True)
+class IconUpdates:
+    """A private observer shared only by copies of one admitted ingress."""
+
+    publish: Callable[[str], None] | None = field(default=None, repr=False)
+
+
 @dataclass(frozen=True, slots=True)
 class SipInvite:
     source_host: str
@@ -116,6 +123,8 @@ class SipInvite:
     audio_offer_plan: OfferPlan | None = field(default=None, repr=False)
     audio_compatibility: MediaCompatibility | None = field(default=None, repr=False)
     audio_evidence: PeerEvidence | None = field(default=None, repr=False)
+    caller_icon_uri: str = field(default="", repr=False, kw_only=True)
+    icon_updates: IconUpdates | None = field(default=None, repr=False, compare=False, kw_only=True)
 
     @property
     def selected_format(self) -> sdp.RtpPcmFormat:
@@ -240,6 +249,8 @@ class SipInitialInvite:
     audio_offer_plan: OfferPlan | None = field(default=None, repr=False)
     audio_compatibility: MediaCompatibility | None = field(default=None, repr=False)
     audio_evidence: PeerEvidence | None = field(default=None, repr=False)
+    caller_icon_uri: str = field(default="", repr=False, kw_only=True)
+    icon_updates: IconUpdates | None = field(default=None, repr=False, compare=False, kw_only=True)
     offer_contact: RosterEntry | None = field(default=None, repr=False)
 
     @property

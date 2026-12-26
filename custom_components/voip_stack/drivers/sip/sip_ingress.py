@@ -11,7 +11,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from ...core.sip import SipMessage, SipUri, make_tag
+from ...core.sip import SipMessage, SipUri, call_info_icon, make_tag
+from .caller_icons import WITHHELD as _WITHHELD, icon_identity
+from .sip_server_state import IconUpdates
 from ...core.sip_auth import parse_digest_challenge
 from ...pbx.account.identity import normalize_roster_key
 from ...pbx.call.phases import LegPhase
@@ -20,8 +22,6 @@ from .inbound_identity import apply_inbound_identity
 from .sip_listener_request import SipRequestResult
 from .sip_registrar import REALM
 from .trunk_identity import authenticated_inbound_trunk, identify_inbound_trunk, trunk_inbound_source_available
-
-_WITHHELD = {"anonymous", "restricted", "unavailable", "unknown", "withheld", "private"}
 
 if TYPE_CHECKING:
     from ...pbx.account.endpoint_registry import EndpointRegistry
@@ -203,6 +203,16 @@ def apply_caller_identity(
             return replace(classified, caller=label, caller_uri=SipUri("anonymous", "anonymous.invalid"),
                            caller_route="anonymous")
         return classified
+    # For local users admission alone does not establish a registered phone.
+    # incoming_contact already matched the authenticated account, flow and Contact.
+    account = classified.authenticated_username.casefold()
+    contact = classified.offer_contact
+    local_phone = (account and classified.identified_source_endpoint_id
+                   and user.casefold() == account and contact is not None
+                   and contact.account_username.casefold() == account and len(contact.contact_leases) == 1
+                   and contact.contact_leases[0].account_username.casefold() == account)
+    if (classified.received_via_trunk or local_phone) and user and icon_identity(request, "From"):
+        classified = replace(classified, caller_icon_uri=call_info_icon(request), icon_updates=IconUpdates())
     number_key = normalize_roster_key(user)
     # Resolve a trunk's admitted number, never a provider-supplied label.
     # An authenticated local account still owns its explicit display name.

@@ -518,6 +518,23 @@ export function buildMainCardSkeleton(cardVersion) {
         transform: scale(var(--voip-hangup-scale, 1));
         transition: transform 80ms linear;
       }
+      .call-photo {
+        object-fit: cover; border-radius: 50%; pointer-events: none; user-select: none;
+      }
+      .button-container:has(> .call-photo:not([hidden])) { padding-inline: 3px; }
+      .button-container > .call-photo {
+        width: var(--voip-button-size, 100px); min-width: 0; aspect-ratio: 1;
+        margin-inline: calc(-1 * var(--voip-fluid-space, 16px) - 8px);
+        z-index: -1;
+      }
+      .hangup-pulse > .call-photo {
+        position: absolute; inset: 4px; width: calc(100% - 8px); height: calc(100% - 8px);
+      }
+      .hangup-pulse:has(.call-photo:not([hidden])) + .hangup-label {
+        transform: translateY(calc(var(--voip-button-size, 100px) * .32));
+        background: #a91e28; color: white; border-radius: 1em;
+        padding: .18em .45em; margin-inline: -.45em;
+      }
       .hangup-icon, .hangup-copy, .hangup-duration { display: none; }
       ha-card.card.video-active > .button-container:has(> .hangup:not([hidden])) {
         box-sizing: border-box;
@@ -1184,6 +1201,26 @@ export function buildMainCardSkeleton(cardVersion) {
     hangupPulse.className = "hangup-pulse";
     hangupPulse.setAttribute("aria-hidden", "true");
     hangupBtn.appendChild(hangupPulse);
+    let photo;
+    function renderCallPhoto(url, incoming) {
+      // Only accept the local contact photo capability issued by HA.
+      if (!/^\/api\/voip_stack\/contact_photo\/[\w-]+\/[\w-]+\.jpg$/.test(url)) {
+        photo?.remove();
+        photo = null;
+        return;
+      }
+      if (photo?.getAttribute("src") !== url) {
+        photo?.remove();
+        photo = document.createElement("img");
+        photo.className = "call-photo";
+        photo.alt = "";
+        photo.hidden = true;
+        photo.onload = event => { event.currentTarget.hidden = false; };
+        photo.src = url;
+      }
+      if (incoming && photo.parentElement !== buttonContainer) declineBtn.before(photo);
+      if (!incoming && photo.parentElement !== hangupPulse) hangupPulse.append(photo);
+    }
     const hangupLabel = document.createElement("span");
     hangupLabel.className = "hangup-label";
     hangupLabel.textContent = translate("Hang up");
@@ -1635,7 +1672,7 @@ export function buildMainCardSkeleton(cardVersion) {
       header, headerName,
       destRow, destValueWrap, destLabel, destValue, destSelect, prevBtn, nextBtn, offlinePanel,
       keypadPanel, keypadInput, keypadKeys, keypadGrid,
-      answerBtn, declineBtn, hangupBtn, hangupState, hangupPeer, hangupStats, hangupDuration, callBtn, placeholderBtn,
+      renderCallPhoto, answerBtn, declineBtn, hangupBtn, hangupState, hangupPeer, hangupStats, hangupDuration, callBtn, placeholderBtn,
       statusIndicator, statusText, statusReason,
       audioCallSummary, audioCallDuration, microphoneBtn, microphoneLabel, microphoneIcon,
       transferLabel: transferBtn.querySelector(".settings-label"),

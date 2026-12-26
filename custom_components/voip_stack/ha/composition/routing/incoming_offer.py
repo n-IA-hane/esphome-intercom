@@ -62,7 +62,9 @@ def incoming_presentation(hass, invite, source_endpoint_id, decision, queue_offe
             if phone is not None:
                 contact = runtime.contacts.contact_for_account(entry.entry_id, phone.subentry_id)
 
-    # Carry only the matched directory key. Each ringing account has its own visibility.
+    # Keep the private SIP hint independent of each account's directory visibility.
+    same_source = source_endpoint_id and source_endpoint_id == getattr(invite, "identified_source_endpoint_id", "")
+    icon = getattr(invite, "caller_icon_uri", "") if same_source or getattr(invite, "received_via_trunk", False) else ""
     photo_ref = None
     if contact and contact.enabled and contact.photo:
         if phone and not contact.has_directory_target():
@@ -72,5 +74,5 @@ def incoming_presentation(hass, invite, source_endpoint_id, decision, queue_offe
     for identity in (contact.ringtone_id if contact and contact.enabled else "",
                      group.get("ringtone_id"), trunk.get("ringtone_id")):
         if profile := ringtone_profile(entry, identity):
-            return IncomingPresentation(name, number, profile["media"], profile["alert_info"], photo_ref)
-    return IncomingPresentation(name, number, caller_photo_ref=photo_ref)
+            return IncomingPresentation(name, number, profile["media"], profile["alert_info"], photo_ref, caller_icon_uri=icon)
+    return IncomingPresentation(name, number, caller_photo_ref=photo_ref, caller_icon_uri=icon)

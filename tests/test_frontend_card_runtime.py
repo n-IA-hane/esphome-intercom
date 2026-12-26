@@ -480,6 +480,7 @@ function elements() {{
     "videoCameraRow", "videoCanvas", "nativeCameraHost", "videoShade",
   ];
   const result = Object.fromEntries(names.map((name) => [name, new FakeElement()]));
+  result.renderCallPhoto = (url, incoming) => {{ result.callPhoto = {{url, incoming}}; }};
   result.keypadKeys = {{ one: new FakeElement() }};
   return result;
 }}

@@ -1443,3 +1443,64 @@ async def test_assist_shortcut_is_selectable_per_account_and_shared(hass, ws, pr
     ok(await ws.call("remove_all_quick", key=option["key"], revision=revision))
     await async_refresh_directory(hass, peers=[])
     assert not shortcuts(kitchen) and not shortcuts(desk)
+
+
+async def test_quick_photos_are_scoped_to_authorized_card_numbers(hass, ws, hass_ws_client, hass_read_only_access_token,
+                                                                  tmp_path):
+    from custom_components.voip_stack.ha.configuration.quick_contacts import esp_quick_items, quick_view
+    from custom_components.voip_stack.ha.contacts.photo_http import photo_path
+    from custom_components.voip_stack.ha.contacts.photos import PhotoStore
+    from custom_components.voip_stack.ha.web.phonebook_search import websocket_for_account, websocket_set_quick
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
+    from .test_contact_book_directory_ha import manual
+    from .test_contact_photo_http_ha import get, png
+
+    for handler in (websocket_for_account, websocket_set_quick):
+        websocket_api.async_register_command(hass, handler)
+    client = await hass_ws_client(hass)
+    visitor = await hass_ws_client(hass, hass_read_only_access_token)
+    sales, _ = add_account(ws, "sales", extension="403")
+    add_account(ws, "desk", extension="400")
+    for identity in ("sales", "desk"):
+        ws.runtime.endpoints.update(identity, entity_ids=(f"event.test_{identity}",))
+    hass.config.config_dir = str(tmp_path)
+    photos = ws.runtime.contact_photos = PhotoStore(hass, ws.entry.entry_id)
+    red = await photos.async_store(png("red"))
+    blue = await photos.async_store(png("blue"))
+    ws.store.upsert_manual([
+        replace(manual("vendor", "Supplier", "+12025550122", "+12025550123"),
+                photo=red, quick_dial=True, share_override="share"),
+        replace(manual("no-photo", "No picture", "+12025550124"), quick_dial=True, share_override="share"),
+    ])
+    synced = remote(ws.source_id, "vendor", "Supplier", "+12025550125", photo=blue)
+    ws.store.replace_partition(ws.source_id, [synced])
+    ws.store.set_contact_visibility(ws.source_id, synced.id, value="share", quick_dial=True,
+                                    visible_to=(sales.subentry_id,))
+    snapshot = await async_refresh_directory(hass, peers=[])
+
+    async def command(endpoint="sales", user=client, operation="for_account", **payload):
+        await user.send_json_auto_id({"type": "voip_stack/phonebook/" + operation, "endpoint_id": endpoint, **payload})
+        return await user.receive_json()
+
+    failed(await command(user=visitor, include_quick=True), "unauthorized")
+    assert "photo_url" not in str(ok(await command()))
+    view = ok(await command(include_quick=True))["quick"]
+    urls = {pid: photo_path(ws.store.photo_token(pid), pid) for pid in (red, blue)}
+    expected = {"+12025550122": urls[red], "+12025550125": urls[blue]}
+
+    def pictures(view):
+        return {r["number"]: r["photo_url"] for r in view["items"] if "photo_url" in r}
+
+    assert pictures(view) == expected
+    assert pictures(ok(await command("desk", include_quick=True))["quick"]) == {"+12025550122": urls[red]}
+    for pid in (red, blue):
+        assert (await get(hass, ws.store.photo_token(pid), pid + ".jpg")).status == 200
+    updated = ok(await command(operation="set_quick", revision=view["revision"], action="replace",
+                               keys=[r["key"] for r in reversed(view["items"])]))["quick"]
+    assert pictures(updated) == expected
+    assert "photo_url" not in str(quick_view(hass, sales.subentry_id))
+    assert "photo_url" not in str(esp_quick_items(hass, sales.subentry_id))
+    assert "contact_photo/" not in dump_roster_json(ws.runtime.phonebook._published_rows(snapshot))
+    ws.store.set_contact_visibility(ws.source_id, synced.id, value="hide", quick_dial=True, visible_to=())
+    assert urls[blue] not in str(ok(await command(include_quick=True)))
+    await ws.store.async_flush()

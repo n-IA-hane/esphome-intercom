@@ -82,9 +82,12 @@ def _incoming_icon(hass, member_entry, uri, invite, source_call_id, source_drive
     runtime = runtime_data(hass)
     if contact is None or runtime is None or runtime.sip is None:
         return "", False
-    png = "Call-Info-Icon/1" not in contact.media.user_agent.split()
-    if png and not (runtime.physical_phones and runtime.physical_phones.caller_image_png(contact.lease)):
+    # Standard SIP clients (including softphones) can ignore an optional
+    # Call-Info icon. Only a verified vendor profile selects Caller-Image.
+    ua = contact.media.user_agent
+    if ua.startswith("ESPHome-VoIP-Stack") and "Call-Info-Icon/1" not in ua.split():
         return "", False
+    png = bool(runtime.physical_phones and runtime.physical_phones.caller_image_png(contact.lease))
     call_id = source_call_id or (source_driver.session.call_id if source_driver is not None
                                  else getattr(invite, "call_id", ""))
     session = runtime.sip.get_session(call_id) if call_id else None
@@ -98,9 +101,15 @@ def _incoming_icon(hass, member_entry, uri, invite, source_call_id, source_drive
     trunk = (session.routing_origin.inbound_trunk_id or session.routing_origin.ingress == "trunk"
              or getattr(invite, "received_via_trunk", False))
     url = ""
-    if offer and offer.caller_photo_ref:
-        receiver = runtime.endpoints.by_username(contact.lease.account_username)
-        pid = offered_photo(hass, receiver.endpoint_id, offer.caller_photo_ref) if receiver else ""
+    receiver = runtime.endpoints.by_username(contact.lease.account_username)
+    if receiver:
+        from ...contacts.call_photo import call_photo_id
+
+        pid = ""
+        if offer and offer.caller_photo_ref:
+            pid = offered_photo(hass, receiver.endpoint_id, offer.caller_photo_ref)
+        if trunk or not source_driver or source_driver.endpoint_id == session.participants.source_endpoint_id:
+            pid = call_photo_id(hass, runtime, session, "recipient", receiver.endpoint_id, offer, pid)
         if pid:
             url = phone_photo_url(hass, runtime, pid, png=png)
     if not url and not trunk:
