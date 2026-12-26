@@ -26,6 +26,12 @@ from ...drivers.sip.sip_registrar import SipRegistration
 _LOGGER = logging.getLogger(__name__)
 
 
+def _lease_fields(row):
+    """Probe state belongs to one listener generation and monotonic clock."""
+    return {key: value for key, value in row.items()
+            if key != "capabilities" and not key.startswith("capability_")}
+
+
 class RegistrarLeaseStore:
     """Flush before signaling shutdown; coalesce ordinary Contact updates."""
 
@@ -48,9 +54,7 @@ class RegistrarLeaseStore:
             if (binding.transport.upper() != "UDP" or binding.expires_at <= now
                     or account is None or not account.enabled):
                 continue
-            row = asdict(binding)
-            row.pop("capabilities", None)
-            row.pop("capability_generation", None)
+            row = _lease_fields(asdict(binding))
             rows.append({"credential_stamp": self._stamp(account), "binding": row})
         tokens = self.registrar._gruu_tokens
         return {"bindings": rows, "gruu_key": tokens.persistence_key.hex() if tokens is not None else ""}
@@ -71,7 +75,7 @@ class RegistrarLeaseStore:
                 records = ()
             for record in records:
                 try:
-                    values = dict(record["binding"])
+                    values = _lease_fields(dict(record["binding"]))
                     account = self.registrar.accounts.get(str(values["username"]).casefold())
                     if (account is None or not account.enabled
                             or not hmac.compare_digest(str(record.get("credential_stamp", "")), self._stamp(account))):

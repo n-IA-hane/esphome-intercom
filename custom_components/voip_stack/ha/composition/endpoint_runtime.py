@@ -279,6 +279,13 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
                 runtime.sip = None
             return False
         runtime.forwarding = routing.forwarding
+        # Restored UDP contacts can be dialled before the next REGISTER.
+        # Probe only after both the listener and registrar have live owners.
+        if registrar.registrations:
+            from ..sip.capabilities import schedule_capability_probe
+            for username in {binding.username for binding in registrar.registrations.values()
+                             if binding.capability_probe_due}:
+                schedule_capability_probe(hass, username)
         _LOGGER.info(
             "SIP endpoint enabled on UDP+TCP/%s (RTP base %s)",
             cfg["sip_port"],

@@ -32,6 +32,11 @@ async def test_restart_keeps_only_unexpired_udp_leases_for_the_same_credentials(
     prior = RegistrarLeaseStore(hass, original, "prior")
     data = prior.snapshot()
     assert len(data["bindings"]) == 1
+    row = data["bindings"][0]["binding"]
+    assert not any(key.startswith("capabilit") for key in row)
+    # Older snapshots persisted process-relative timers without their SDP.
+    row.update(capability_probe_due=False, capability_valid_until=time.monotonic() + 300,
+               capability_refresh_at=time.monotonic() + 200, capability_observation_id="expired-owner")
     restored = registrar(password)
     state = RegistrarLeaseStore(hass, restored, "new")
     state.store.async_load = AsyncMock(return_value=data)
@@ -44,6 +49,9 @@ async def test_restart_keeps_only_unexpired_udp_leases_for_the_same_credentials(
             assert contacts[0].contact_uri == lease.contact_uri
             assert contacts[0].source_port == lease.source_port
             assert contacts[0].capability_generation != lease.capability_generation
+            assert contacts[0].capability_probe_due
+            assert not contacts[0].capability_valid_until and not contacts[0].capability_refresh_at
+            assert not contacts[0].capability_observation_id
         assert not restored.nonces
     finally:
         await state.async_close()
