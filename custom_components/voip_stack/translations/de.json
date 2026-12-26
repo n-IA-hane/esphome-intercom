@@ -4227,6 +4227,14 @@
           "name": "Abgehender SIP-Trunk",
           "description": "Optionale konfigurierte abgehende Leitung für dieses Ziel."
         },
+        "fallback_to_original": {
+          "name": "Bei Nichterreichbarkeit das ursprüngliche Ziel verwenden",
+          "description": "Bei eingehenden SIP-Anrufen bleibt das ursprüngliche Ziel erhalten, wenn das gewählte Telefon vor dem Klingeln offline ist. Lass das Ersatzziel leer."
+        },
+        "fallback_destination": {
+          "name": "Ersatzziel bei Nichterreichbarkeit",
+          "description": "Bei eingehenden SIP-Anrufen wird dieses Ziel versucht, wenn das gewählte Telefon vor dem Klingeln offline ist. Deaktiviere die Option für das ursprüngliche Ziel."
+        },
         "ringing_timeout": {
           "name": "Standard-Klingeldauer",
           "description": "Optionale Klingelzeit für diesen Versuch. Ohne Angabe gelten Konto- oder Gruppen- und PBX-Regeln; null Sekunden bedeutet unbegrenzt. Wartezeitgrenzen der Warteschlange gelten weiterhin."

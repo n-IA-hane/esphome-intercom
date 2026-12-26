@@ -268,7 +268,7 @@ def test_everyday_call_actions_hide_technical_fields_in_collapsed_sections() -> 
         "hangup": {"specific_call": {"device_id", "line_id", "call_id"}},
         "forward": {"options": {"ringing_timeout"},
                     "specific_call": {"device_id", "call_id", "expected_state", "expected_sequence"}},
-        "select_inbound_destination": {"options": {"ringing_timeout", "trunk_id"},
+        "select_inbound_destination": {"options": {"ringing_timeout", "trunk_id", "fallback_to_original", "fallback_destination"},
                     "specific_call": {"call_id", "expected_state", "expected_sequence"}},
     }
     for service, primary in expected_primary.items():
@@ -296,6 +296,14 @@ def test_everyday_call_actions_hide_technical_fields_in_collapsed_sections() -> 
             payload["call_id"] = "existing-call"
         with pytest.raises(vol.Invalid):
             schemas[service]({**payload, "specific_call": {"call_id": "existing-call"}})
+
+    select = schemas["select_inbound_destination"]
+    with pytest.raises(vol.Invalid):
+        select({"destination": "Office", "fallback_to_original": True, "fallback_destination": "Lobby"})
+    assert select({"destination": "Office", "fallback_to_original": False,
+                   "fallback_destination": "Lobby"})["fallback_destination"] == "Lobby"
+    with pytest.raises(vol.Invalid):
+        schemas["forward"]({"destination": "Office", "fallback_to_original": True})
 
     external = document["forward"]["fields"]["allow_external_numbers"]
     assert external["default"] is False

@@ -4227,6 +4227,14 @@
           "name": "Odchozí SIP trunk",
           "description": "Volitelný nakonfigurovaný odchozí trunk pro tento cíl."
         },
+        "fallback_to_original": {
+          "name": "Při nedostupnosti použít původní cíl",
+          "description": "Pokud je vybraný telefon před vyzváněním offline, použije se u příchozích hovorů SIP původní cíl. Náhradní cíl ponechte prázdný."
+        },
+        "fallback_destination": {
+          "name": "Náhradní cíl při nedostupnosti",
+          "description": "Pokud je vybraný telefon před vyzváněním offline, zkusí se u příchozích hovorů SIP tento cíl. Vypněte volbu původního cíle."
+        },
         "ringing_timeout": {
           "name": "Výchozí doba vyzvánění",
           "description": "Volitelný limit vyzvánění pro tento pokus. Vynechte pro převzetí pravidel účtu nebo skupiny a ústředny; nula znamená neomezeně. Limity čekání fronty stále platí."

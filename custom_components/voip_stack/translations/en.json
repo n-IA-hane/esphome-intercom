@@ -4227,6 +4227,14 @@
           "name": "Outgoing SIP trunk",
           "description": "Optional configured outgoing line for this destination."
         },
+        "fallback_to_original": {
+          "name": "Use the original destination if offline",
+          "description": "For incoming SIP calls, keep the original destination if the selected phone is offline before ringing. Leave the fallback destination empty."
+        },
+        "fallback_destination": {
+          "name": "Fallback destination if offline",
+          "description": "For incoming SIP calls, try this destination if the selected phone is offline before ringing. Leave the original destination option off."
+        },
         "ringing_timeout": {
           "name": "Default ringing time",
           "description": "Optional ringing limit for this attempt. Omit to inherit the account or group and PBX policy; zero is unlimited. Existing queue wait limits still apply."

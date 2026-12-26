@@ -83,6 +83,8 @@ class RouteChoice:
     trunk_id: str = ""
     ringing_timeout: float | None = None
     termination_intent: TerminationIntent | None = None
+    fallback_to_original: bool = False
+    fallback_destination: str = ""
 
     def __post_init__(self) -> None:
         if self.termination_intent is not None and not isinstance(self.termination_intent, TerminationIntent):
@@ -118,4 +120,6 @@ class RouteChoice:
             trunk_id=str(payload.get("trunk_id") or "").strip(),
             ringing_timeout=payload.get("ringing_timeout"),
             termination_intent=payload.get("termination_intent"),
+            fallback_to_original=bool(payload.get("fallback_to_original", False)),
+            fallback_destination=str(payload.get("fallback_destination") or "").strip(),
         )

@@ -4227,6 +4227,14 @@
           "name": "Tronco SIP de saída",
           "description": "Linha de saída configurada opcional para este destino."
         },
+        "fallback_to_original": {
+          "name": "Usar o destino original se o telefone estiver offline",
+          "description": "Nas chamadas SIP recebidas, mantenha o destino original se o telefone escolhido estiver offline antes de tocar. Deixe o destino alternativo em branco."
+        },
+        "fallback_destination": {
+          "name": "Destino alternativo se o telefone estiver offline",
+          "description": "Nas chamadas SIP recebidas, tente este destino se o telefone escolhido estiver offline antes de tocar. Desative a opção de destino original."
+        },
         "ringing_timeout": {
           "name": "Tempo padrão de toque",
           "description": "Limite opcional de toque para esta tentativa. Omita para herdar a regra da conta ou grupo e do PBX; zero é ilimitado. Os limites de espera da fila continuam válidos."

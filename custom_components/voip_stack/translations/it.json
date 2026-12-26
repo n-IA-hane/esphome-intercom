@@ -4227,6 +4227,14 @@
           "name": "Trunk SIP in uscita",
           "description": "Linea in uscita configurata facoltativa per questa destinazione."
         },
+        "fallback_to_original": {
+          "name": "Usa la destinazione originale se il telefono è offline",
+          "description": "Per le chiamate SIP in ingresso, mantieni la destinazione originale se il telefono scelto è offline prima dello squillo. Lascia vuota la destinazione di riserva."
+        },
+        "fallback_destination": {
+          "name": "Destinazione di riserva se il telefono è offline",
+          "description": "Per le chiamate SIP in ingresso, prova questa destinazione se il telefono scelto è offline prima dello squillo. Disattiva l’opzione per la destinazione originale."
+        },
         "ringing_timeout": {
           "name": "Durata squillo predefinita",
           "description": "Limite facoltativo dello squillo per questo tentativo. Ometti per ereditare la regola di account o gruppo e PBX; zero è illimitato. Restano validi i limiti di attesa della coda."

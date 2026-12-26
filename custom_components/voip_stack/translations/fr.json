@@ -4227,6 +4227,14 @@
           "name": "Outgoing SIP trunk",
           "description": "Optional configured outgoing line for this destination."
         },
+        "fallback_to_original": {
+          "name": "Utiliser la destination initiale si le téléphone est hors ligne",
+          "description": "Pour les appels SIP entrants, conservez la destination initiale si le téléphone choisi est hors ligne avant la sonnerie. Laissez la destination de secours vide."
+        },
+        "fallback_destination": {
+          "name": "Destination de secours si le téléphone est hors ligne",
+          "description": "Pour les appels SIP entrants, essayez cette destination si le téléphone choisi est hors ligne avant la sonnerie. Désactivez l’option de destination initiale."
+        },
         "ringing_timeout": {
           "name": "Default ringing time",
           "description": "Optional ringing limit for this attempt. Omit to inherit the account or group and PBX policy; zero is unlimited. Existing queue wait limits still apply."

@@ -19,6 +19,7 @@ from ...core.trace import trace_call
 
 if TYPE_CHECKING:
     from ..account.endpoint_registry import EndpointRegistry
+    from ..call.route_selection import RouteChoice
     from .roster import RosterEntry
     from .routing import RouteDecision
 
@@ -79,6 +80,31 @@ def _decision_endpoint(
         return None
     endpoint_id = str((decision.entry.metadata or {}).get("endpoint_id") or "").strip()
     return endpoint_registry.get(endpoint_id) if endpoint_id else None
+
+
+def initial_phone_fallback(
+    choice: RouteChoice, decision: RouteDecision, endpoints: EndpointRegistry, call_id: str,
+) -> RouteChoice:
+    """Select one alternative before Dial, never on a busy, declined or forbidden call."""
+    from dataclasses import replace
+    from ..call.route_selection import RouteChoice
+
+    endpoint = _decision_endpoint(endpoints, decision)
+    if (endpoint is None or endpoint.availability is EndpointAvailability.UNAVAILABLE
+            or decision.reason is RouteReason.TARGET_DISABLED
+            or (decision.action is RouteAction.REJECT and decision.reason is not RouteReason.TARGET_UNREACHABLE)):
+        return choice
+    refusal = phone_refusal(endpoint, call_id)
+    if refusal is not None and refusal.cause is not TerminalReason.UNAVAILABLE:
+        return choice
+    if refusal is None and decision.reason is not RouteReason.TARGET_UNREACHABLE:
+        return choice
+    if choice.fallback_to_original:
+        return RouteChoice(ringing_timeout=choice.ringing_timeout)
+    if choice.fallback_destination:
+        return replace(choice, selection=choice.selection.redirected(choice.fallback_destination),
+            fallback_destination="")
+    return choice
 
 
 def resolve_phone_target(

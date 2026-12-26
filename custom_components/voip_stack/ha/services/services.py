@@ -68,6 +68,12 @@ def _forward_destination_selection(data):
     return data
 
 
+def _inbound_fallback(data):
+    if data.get("fallback_to_original") and data.get("fallback_destination", "").strip():
+        raise vol.Invalid("Choose the original destination or a fallback destination")
+    return data
+
+
 def _finite_duration(value):
     """Keep booleans and nonfinite values out of per-object duration updates."""
     try:
@@ -442,19 +448,21 @@ def _register_call_control_services(hass: HomeAssistant, handler_for: ActionHand
         },
         extra=vol.PREVENT_EXTRA,
     )
-    select_inbound_destination_schema = vol.Schema(
+    select_inbound_destination_schema = vol.All(vol.Schema(
         {
             vol.Optional("dial_id"): SEQUENCE,
             vol.Optional("expected_generation"): SEQUENCE,
             vol.Optional("call_id", default=""): SHORT_TEXT,
             vol.Required("destination"): URI_TEXT,
+            vol.Optional("fallback_to_original"): cv.boolean,
+            vol.Optional("fallback_destination"): URI_TEXT,
             vol.Optional("trunk_id"): IDENTIFIER_TEXT,
             vol.Optional("ringing_timeout"): vol.All(vol.Coerce(float), vol.Range(min=0, max=3600)),
             vol.Optional("expected_state", default=""): IDENTIFIER_TEXT,
             vol.Optional("expected_sequence", default=0): SEQUENCE,
         },
         extra=vol.PREVENT_EXTRA,
-    )
+    ), _inbound_fallback)
 
     hass.services.async_register(DOMAIN, "forward", handler_for("forward"), schema=sip_forward_schema)
     hass.services.async_register(

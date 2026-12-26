@@ -869,6 +869,23 @@ pending. This is the normal automation action for initial trunk routing.
   Legacy actions may omit it only when exactly one inbound route is pending.
 - `expected_state` / `expected_sequence`: optional stale-event guards.
 
+For incoming SIP calls, you can choose one fallback under **Options**. If the
+selected phone is offline before ringing, set `fallback_to_original: true`
+to keep the original route, or set `fallback_destination` to another destination.
+For example, a weekend rule can send a door call to Office and keep Kitchen as
+the original destination when Office is offline.
+
+```yaml
+action: voip_stack.select_inbound_destination
+data:
+  destination: Office
+  fallback_to_original: true
+```
+
+Leave both options unset to keep the usual behavior. Busy phones, Do Not
+Disturb, rejected calls and unanswered attempts do not trigger this fallback.
+The final destination remains subject to permissions and phone availability.
+
 This action does not forward an already-ringing call. Use
 `voip_stack.forward` for that later lifecycle operation.
 

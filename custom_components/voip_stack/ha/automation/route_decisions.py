@@ -267,6 +267,8 @@ def set_pending_route_decision(hass: HomeAssistant, data: dict, *, selection=Non
         accept_video=bool(data.get("accept_video", True)),
         on_failure=str(data.get("on_failure") or ""),
         trunk_id=selected_trunk_id, ringing_timeout=ringing_timeout,
+        fallback_to_original=bool(data.get("fallback_to_original")),
+        fallback_destination=str(data.get("fallback_destination") or "").strip(),
         termination_intent=termination_intent,
     )
     if _proposal_window is None and native_window is not None:
@@ -286,6 +288,20 @@ def set_pending_route_decision(hass: HomeAssistant, data: dict, *, selection=Non
     session = registry.get_session(call_id)
     if session is None or not session.live:
         raise _service_error("The pending call has ended", "call_inactive", call_id=call_id)
+    if (action in {"forward", "bridge"} and (choice.fallback_to_original or choice.fallback_destination)
+            and route.decision_scope and route.decision_scope[0] == "initial"):
+        from ...drivers.sip.sip_listener import SipInvite
+        from ...pbx.plan.targets import initial_phone_fallback
+
+        if isinstance(route.invite, SipInvite):
+            # Recheck the winning proposal against live contacts, before
+            # publishing its route, claiming an endpoint or sending an offer.
+            resolved = initial_phone_fallback(choice, resolve_selected_destination(), endpoint_directory(hass), call_id)
+            if resolved is not choice:
+                trace_call(_LOGGER, call_id, "Selected phone %s is offline, using %s",
+                    destination, resolved.destination or "the original destination")
+                choice = resolved
+                action, destination, selected_trunk_id = choice.action, choice.destination, choice.trunk_id
     control, route_token = session.control, session.artifacts.route_token
     dial = session.artifacts.dial_attempt
     # Complete the fallible publication before waking or revoking the old Dial.

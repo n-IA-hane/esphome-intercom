@@ -1075,6 +1075,19 @@ select_inbound_destination:
       description: Optional settings for this action.
       collapsed: true
       fields:
+        fallback_to_original:
+          name: Use the original destination if offline
+          description: For incoming SIP calls, keep the original destination if the selected phone is offline before ringing. Leave the fallback destination empty.
+          selector:
+            boolean: {}
+        fallback_destination:
+          name: Fallback destination if offline
+          description: For incoming SIP calls, try this destination if the selected phone is offline before ringing. Leave the original destination option off.
+          selector:
+            select:
+              options: []
+              custom_value: true
+              mode: dropdown
         ringing_timeout:
           name: Default ringing time
           description: Optional ringing limit for this attempt. Omit to inherit the account or group and PBX policy;
