@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
-from ...pbx.account.phone_endpoint import EndpointKind
 from ...pbx.plan.directory import GroupKind
 from ...pbx.plan.ring_settings import ForkStrategy, RingSettings
 from ...pbx.plan.roster import RosterEntry, RosterError
@@ -65,7 +64,7 @@ def resolve_area(hass, runtime, name, entries, *, approved=None):
                 or not row.metadata.get("directory_shared", True) or not runtime.directory.listing_current(row)):
             continue
         endpoint = runtime.endpoints.get(row.reference.endpoint_id)
-        if (endpoint is None or endpoint.kind is not EndpointKind.SIP_ACCOUNT or not endpoint.username
+        if (endpoint is None or not endpoint.sip_account_username
                 or not endpoint.ha_device_id or endpoint.endpoint_id in runtime.endpoints.pending_removals):
             continue
         key = destination_key(runtime, row)
@@ -74,11 +73,11 @@ def resolve_area(hass, runtime, name, entries, *, approved=None):
         device = devices.async_get(endpoint.ha_device_id)
         if device and device.area_id == area_id:
             try:
-                target_row = runtime.directory.resolve(endpoint.username)
+                target_row = runtime.directory.resolve(endpoint.sip_account_username)
             except RosterError:
                 continue
             if target_row is not None and target_row.reference.endpoint_id == endpoint.endpoint_id:
-                members[endpoint.username] = key
+                members[endpoint.sip_account_username] = key
     return AreaTarget(label, tuple(members), tuple(members.values()),
                       error="" if members else "area_empty")
 

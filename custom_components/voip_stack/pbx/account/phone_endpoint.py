@@ -217,6 +217,11 @@ class PhoneEndpoint:
         return tuple(aliases)
 
     @property
+    def sip_account_username(self) -> str:
+        """Return the dialable account identity, excluding physical client names."""
+        return self.username if self.kind is EndpointKind.SIP_ACCOUNT else ""
+
+    @property
     def sip_uri_user(self) -> str:
         """Return the public SIP user without exposing the opaque endpoint id."""
         if self.kind is EndpointKind.SIP_ACCOUNT:
