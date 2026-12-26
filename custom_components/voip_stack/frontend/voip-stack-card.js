@@ -1425,13 +1425,65 @@ class VoipStackCard extends HTMLElement {
     return targets;
   }
 
-  _getAccountTargetDevice() {
-    const choice = this._transferDraft ? this._transferDraft.directoryChoice : this._directoryChoice;
+  _transferParticipants() {
+    const snapshot = this._accountSnapshot || {};
+    const phone = this._isSipAccountMode() ? voipStackEngine.phoneStateFor(snapshot.endpoint_id) : this._mirroredPhoneState();
+    const draft = this._transferDraft;
+    const call = phone?.calls?.find(row => row.id === draft.callId && row.generation === draft.generation);
+    const aliases = new Set();
+    const add = value => { if (value) aliases.add(String(value).trim().toLowerCase()); };
+    const peer = call?.peer_endpoint_id || snapshot.peer_endpoint_id;
+    const ids = [phone?.endpoint_id, snapshot.endpoint_id, peer].filter(Boolean);
+    const devices = [this._getConfigDeviceId(), !peer && snapshot.target_device_id].filter(Boolean);
+    const peerName = String(call?.peer_name || snapshot.peer_name || terminalPeerLabel(snapshot)).trim().toLowerCase();
+    for (const value of [...ids, phone?.extension, phone?.name, snapshot.name, snapshot.extension,
+      snapshot.local_name, call?.peer_name, snapshot.peer_name, terminalPeerLabel(snapshot),
+      snapshot.direction === "incoming" && snapshot.caller_number]) add(value);
+    for (const row of this._rosterEntries || []) {
+      const metadata = row.metadata || {};
+      if (!ids.includes(metadata.endpoint_id) && !devices.includes(metadata.device_id) &&
+          !(!peer && peerName && peerName === String(row.name).trim().toLowerCase())) continue;
+      for (const value of [row.name, row.extension, row.number, row.sip_uri, metadata.username,
+        metadata.endpoint_id, publicDialTarget(row)]) add(value);
+    }
+    return aliases;
+  }
+
+  _transferTargets() {
+    const participants = this._transferParticipants();
+    return this._accountTargets().filter(target => {
+      const address = publicDialTarget(target);
+      return address && !participants.has(address.toLowerCase());
+    });
+  }
+
+  _transferDestination() {
+    const draft = this._transferDraft;
+    if (!draft) return "";
+    if (!draft.keypad) return publicDialTarget(this._getAccountTargetDevice());
+    const address = draft.manual.trim();
+    return this._transferParticipants().has(address.toLowerCase()) ? "" : address;
+  }
+
+  _getAccountTargetDevice(available) {
+    const draft = this._transferDraft;
+    if (draft) {
+      const choice = draft.directoryChoice;
+      if (choice !== undefined) {
+        return choice && stillListed(this._directory, choice) &&
+          !this._transferParticipants().has(publicDialTarget(choice).toLowerCase()) ? choice : null;
+      }
+      if (!draft.destination) return null;
+      const matches = (available || this._transferTargets()).filter(target => publicDialTarget(target) === draft.destination &&
+        (!draft.quickKey || target.quickKey === draft.quickKey) && (!draft.routeId || draft.routeId === target.id));
+      return matches.length === 1 ? matches[0] : null;
+    }
+    const choice = this._directoryChoice;
     if (choice !== undefined) return choice;
-    const targets = this._accountTargets();
+    const targets = available || this._accountTargets();
     if (targets.length === 0) return null;
-    const wanted = this._transferDraft?.destination || this._accountDestination;
-    const key = this._transferDraft?.destination ? this._transferDraft.quickKey : this._accountQuickKey;
+    const wanted = this._accountDestination;
+    const key = this._accountQuickKey;
     if (key) return targets.find(target => target.quickKey === key && publicDialTarget(target) === wanted) || null;
     if (wanted) {
       const addressed = targets.filter(target => publicDialTarget(target) === wanted);
@@ -2256,7 +2308,7 @@ class VoipStackCard extends HTMLElement {
     // timer B expires, so `_starting` must never lock out Hangup.
     els.hangupBtn.disabled = !canControl || this._stopping;
     els.callBtn.disabled = buttonDisabled || browserMediaBusy || !!this._transferBusy ||
-      ((accountMode || transferring) && !keypadOpen && !this._getAccountTargetDevice());
+      (transferring ? !this._transferDestination() : accountMode && !keypadOpen && !this._getAccountTargetDevice());
     els.callBtn.textContent = this._t(transferring ? "Transfer" : "Call");
     els.callBtn.setAttribute("aria-label", this._t(transferring ? "Transfer" : "Call"));
     els.callBtn.title = this._t(transferring ? "Transfer" : "Call");
@@ -2770,20 +2822,26 @@ class VoipStackCard extends HTMLElement {
     if (els.destSelect) {
       els.destSelect.onchange = (event) => {
         if (event.target.selectedOptions[0]?.dataset.phonebook) this._openPhonebook(event.target);
-        else this._setAccountTarget(event.target.value, event.target.selectedOptions[0]?.quickKey);
+        else this._setAccountTarget(event.target.value, event.target.selectedOptions[0]?.quickKey,
+          event.target.selectedOptions[0]?.routeId);
       };
     }
   }
 
   _renderAccountDestinationSelect(select) {
-    const targets = this._accountTargets();
-    const current = this._getAccountTargetDevice();
+    const targets = this._transferDraft ? this._transferTargets() : this._accountTargets();
+    const current = this._getAccountTargetDevice(targets);
+    if (this._transferDraft && !current) {
+      // A removed choice must not become selected again when a route reappears.
+      this._transferDraft.destination = "";
+      delete this._transferDraft.directoryChoice;
+    }
     const directory = !!this._directory?.length;
-    const temporary = this._transferDraft ? this._transferDraft.directoryChoice : this._directoryChoice;
+    const temporary = this._transferDraft ? current && this._transferDraft.directoryChoice : this._directoryChoice;
     const optionsKey = JSON.stringify({
       directory, custom:!!this._ordered, temporary, transfer: !!this._transferDraft, language: this._hass?.language,
       selected: current?.quickKey || publicDialTarget(current),
-      targets: targets.map(target => [publicDialTarget(target), target.name, target.quickKey, target.quickLabel]),
+      targets: targets.map(target => [target.id, publicDialTarget(target), target.name, target.quickKey, target.quickLabel]),
     });
     select.disabled = this._starting || this._stopping || !!this._transferBusy || (!directory && !targets.length);
     // Active SIP state transitions may render several times in a fraction of
@@ -2827,6 +2885,7 @@ class VoipStackCard extends HTMLElement {
         const opt = document.createElement("option");
         opt.value = publicDialTarget(target);
         opt.quickKey = target.quickKey;
+        opt.routeId = target.id;
         opt.textContent = [target.name, target.quickLabel].filter(Boolean).join(" · ");
         if (!temporary && (target.quickKey ? target.quickKey === current?.quickKey :
           publicDialTarget(target) === publicDialTarget(current))) opt.selected = true;
@@ -2837,10 +2896,11 @@ class VoipStackCard extends HTMLElement {
     select.replaceChildren(...options);
   }
 
-  _setAccountTarget(destination, key) {
+  _setAccountTarget(destination, key, routeId) {
     if (this._transferDraft) {
       delete this._transferDraft.directoryChoice;
       this._transferDraft.quickKey = key;
+      this._transferDraft.routeId = routeId;
       this._transferDraft.destination = destination;
       this._render();
       return;
@@ -2883,11 +2943,14 @@ class VoipStackCard extends HTMLElement {
     if (!current()) return;
     this._picker?.close();
     this._picker = openPhonebook({root:this.shadowRoot, hass:this._hass, t:text => this._t(text),
-      transfer:!!draft, account:this._directoryVersion != null ? this._directoryScope : undefined,
+      transfer:!!draft, excluded: draft ? this._transferParticipants() : undefined,
+      account:this._directoryVersion != null ? this._directoryScope : undefined,
       release:picker => { if (this._picker === picker) this._picker = null; },
       rows:() => this._directory, current, choose:target => {
-        if (draft) draft.directoryChoice = target;
-        else this._directoryChoice = target;
+        if (draft) {
+          draft.destination = "";
+          draft.directoryChoice = target;
+        } else this._directoryChoice = target;
         this._render();
       }});
   }
@@ -2904,8 +2967,10 @@ class VoipStackCard extends HTMLElement {
 
   _setManualTarget(value) {
     const clean = String(value || "").replace(/[\r\n]/g, "").trimStart();
-    if (this._transferDraft) this._transferDraft.manual = clean;
-    else if (this._isSipAccountMode()) this._accountManualTarget = clean;
+    if (this._transferDraft) {
+      this._transferDraft.manual = clean;
+      this._render();
+    } else if (this._isSipAccountMode()) this._accountManualTarget = clean;
     else this._mirrorManualTarget = clean;
   }
 
@@ -3722,7 +3787,8 @@ class VoipStackCard extends HTMLElement {
     if (!draft || this._transferBusy || draft.callId !== this._sessionCallId() || this._getEspState() !== "in_call") return;
     if ((draft.deviceId != null && draft.deviceId !== this._getConfigDeviceId()) ||
         (draft.generation != null && draft.generation !== this._sessionCallGeneration())) return;
-    const destination = draft.keypad ? draft.manual.trim() : publicDialTarget(this._getAccountTargetDevice());
+    if (this._isSipAccountMode() && this._accountSnapshot?.can_control === false) return;
+    const destination = this._transferDestination();
     if (!destination) { this._showError("No destination entered"); return; }
     const operation = {draft, callId: draft.callId, deviceId: this._getConfigDeviceId(),
       generation: this._sessionCallGeneration()};

@@ -1374,3 +1374,44 @@ def test_forwarding_distinguishes_mailboxes_services_and_phones(card_page, dashb
     }""")
     assert page.evaluate("sent.length") == 5
     assert "elenco aggiornato" in page.evaluate("card._els.err.textContent")
+
+
+def test_transfer_requires_fresh_selection_and_excludes_both_participants(card_page):
+    page = card_page
+    page.evaluate("""() => {
+      window.sent = [];
+      card._hass.callWS = async request => {sent.push(request.service_data);return {response:{success:true}}};
+      card._accountSnapshot = {...card._accountSnapshot,state:'in_call',call_id:'talk',generation:4,
+        direction:'outgoing',peer_name:'Kitchen',target_device_id:'kitchen-device',extension:'101'};
+      card._rosterEntries = ['desk','kitchen','office'].map((id,i)=>({
+        id,name:['Desk','Kitchen','Office'][i],extension:String(101+i),
+        metadata:{endpoint_id:id,device_id:id+'-device',endpoint_kind:'sip_account',registered:true}
+      }));
+      card._accountDestination = 'kitchen';
+      card._toggleTransfer();
+    }""")
+    menu = page.locator(".destination-select")
+    assert menu.input_value() == ""
+    assert menu.locator("option").evaluate_all("items => items.map(item=>item.value)") == ["", "office"]
+    assert page.evaluate("card._els.callBtn.disabled")
+    page.evaluate("card._submitTransfer()")
+    menu.select_option("office")
+    assert not page.evaluate("card._els.callBtn.disabled")
+    page.evaluate("window.removed = card._rosterEntries.pop();card._render()")
+    assert menu.input_value() == "" and page.evaluate("card._els.callBtn.disabled")
+    page.evaluate("card._rosterEntries.push(removed);card._render()")
+    assert menu.input_value() == "" and page.evaluate("card._els.callBtn.disabled")
+    page.evaluate("card._submitTransfer()")
+    page.evaluate("card._toggleKeypad()")
+    number = page.locator(".keypad-input")
+    for value in ("", "desk", "Kitchen", "101", "102"):
+        number.fill(value)
+        assert page.evaluate("card._els.callBtn.disabled"), value
+        page.evaluate("card._submitTransfer()")
+    assert page.evaluate("sent") == []
+    number.fill("204")
+    assert not page.evaluate("card._els.callBtn.disabled")
+    page.evaluate("card._els.callBtn.click()")
+    assert page.evaluate("sent") == [{"device_id":"desk-device", "call_id":"talk",
+                                      "expected_generation":4, "destination":"204"}]
+    assert page.evaluate("card._accountDestination") == "kitchen"

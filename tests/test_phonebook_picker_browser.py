@@ -209,7 +209,7 @@ def test_card_requires_confirmation_and_preserves_the_saved_quick_target(card_pa
     page.wait_for_function("calls.length===1 && !card._starting")
     assert page.evaluate("calls") == ["+12025550138"]
     page.evaluate("startTransfer()")
-    assert picker.input_value() == "712"
+    assert picker.input_value() == ""
     picker.select_option(index=0)
     page.get_by_text("Person 0002", exact=True).click()
     assert page.evaluate("transfers") == []
@@ -391,7 +391,7 @@ def test_extension_is_a_dial_choice_only_when_the_number_has_a_sip_route(card_pa
     page.wait_for_function("calls.length===1 && !card._starting")
     assert page.evaluate("calls") == ["+12025550111"]
     page.evaluate("startTransfer()")
-    assert picker.input_value() == "+12025550111"
+    assert picker.input_value() == ""
     picker.select_option(index=0)
     page.locator(".directory-person").click()
     assert page.locator(".directory-number").all_text_contents() == ["+12025550111", "+12025550112"]
@@ -768,7 +768,7 @@ def test_dashboard_and_embedded_transfer_share_one_account_directory(popup_page,
     card.get_by_role("button", name="Transfer call", exact=True).click()
     menu = card.get_by_role("combobox", name="Destination", exact=True)
     assert menu.locator("option").all_text_contents() == (
-        ["Annunci ufficio · 7998", "Phonebook…"] if custom else ["Phonebook…", "Annunci ufficio"])
+        ["Destination", "Annunci ufficio · 7998", "Phonebook…"] if custom else ["Phonebook…", "Destination", "Annunci ufficio"])
     menu.select_option(value="phonebook")
     card.locator(".directory-person").click()
     card.get_by_role("button", name="Transfer", exact=True).click()
@@ -950,6 +950,8 @@ def test_sip_phonebook_stars_explicit_numbers_and_keeps_dialing_separate(card_pa
     page.wait_for_function("calls.length===1 && !card._starting")
     assert page.evaluate("calls") == ["222"]
     page.evaluate("startTransfer()")
+    assert menu.input_value() == ""
+    menu.select_option(label="Alex · 222")
     page.evaluate("card._els.callBtn.click()")
     assert page.evaluate("transfers[0].destination") == "222"
 

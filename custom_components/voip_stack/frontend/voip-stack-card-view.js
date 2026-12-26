@@ -525,8 +525,7 @@ export function buildMainCardSkeleton(cardVersion) {
       .button-container:has(> .call-photo:not([hidden])) { padding-inline: 3px; }
       .button-container > .call-photo {
         width: var(--voip-button-size, 100px); min-width: 0; aspect-ratio: 1;
-        margin-inline: calc(-1 * var(--voip-fluid-space, 16px) - 8px);
-        z-index: -1;
+        flex: 0 1 var(--voip-button-size, 100px);
       }
       .hangup-pulse > .call-photo {
         position: absolute; inset: 4px; width: calc(100% - 8px); height: calc(100% - 8px);

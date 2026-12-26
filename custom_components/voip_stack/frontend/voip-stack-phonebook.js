@@ -556,7 +556,7 @@ const pickerStyles = `
   .directory-status { padding:8px; }
 `;
 
-export function openPhonebook({root, hass, t, rows, current, choose, direct = false, transfer = false, release, account, favorite, deposit}) {
+export function openPhonebook({root, hass, t, rows, current, choose, direct = false, transfer = false, excluded, release, account, favorite, deposit}) {
   const dialog = element("dialog", "phonebook-picker");
   const title = favorite ? publicDisplayAddress(publicDisplayName(favorite)) : t("Phonebook");
   dialog.setAttribute("aria-label", title);
@@ -621,9 +621,10 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
       if (!source || !isPhone(source) || source.enabled === false ||
           String(source.extension || "") !== String(link.extension || "")) continue;
       const address = publicDialTarget(source);
-      if (address) options.push({source, address, choices:link.quick_choices, text:accountLabel(source)});
+      if (address && !excluded?.has(address.toLowerCase())) options.push({source, address, choices:link.quick_choices, text:accountLabel(source)});
     }
     for (const address of destinations(row)) {
+      if (excluded?.has(address.toLowerCase())) continue;
       const kind = numberLabel(row, address, t);
       const text = (kind ? kind + " · " : "") + publicDisplayAddress(address);
       if (isPhone(row) && options.length) options.unshift({source:row, address, choices, text:accountLabel(row)});

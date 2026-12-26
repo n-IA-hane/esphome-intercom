@@ -79,3 +79,26 @@ def test_sip_photo_follows_forwarding_and_permission_changes(sip_photo):
     assert page.locator(".call-photo").count() == 0
     page.evaluate("card.setIncomingPopupMode(false);card.setDashboardMode(true);present('in_call','outgoing','Casa','home')")
     assert page.locator(".call-photo").count() == 0
+
+
+@pytest.mark.parametrize("width", [320, 360, 390, 420, 480])
+def test_incoming_photo_spacing_at_largest_ringing_pulse(sip_photo, width):
+    page = sip_photo
+    page.set_viewport_size({"width": width + 20, "height": 600})
+    page.evaluate("w=>{card.style.width=w+'px';present('ringing','incoming','Caller','caller')}", width)
+    photo = page.locator(".button-container > .call-photo")
+    photo.wait_for()
+    gaps = photo.evaluate("""async img => {
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      for(const button of [card._els.answerBtn,card._els.declineBtn]) {
+        for(const animation of button.getAnimations()) {
+          if(animation.animationName==='ring-pulse') {animation.pause();animation.currentTime=500;}
+        }
+      }
+      const pic=img.getBoundingClientRect();
+      const left=card._els.answerBtn.getBoundingClientRect();
+      const right=card._els.declineBtn.getBoundingClientRect();
+      return [pic.left-left.right,right.left-pic.right,pic.width,pic.height];
+    }""")
+    assert min(gaps[:2]) >= 3, gaps
+    assert gaps[2] >= 48 and abs(gaps[2]-gaps[3]) < 1
