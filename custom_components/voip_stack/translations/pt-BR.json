@@ -353,11 +353,13 @@
           "name": "Name",
           "mac": "MAC address",
           "profile_id": "Modelo do telefone",
+          "yealink_check_sync": "Solicitar atualização do Yealink ao salvar",
           "update_profile": "Atualizar as instruções de configuração deste modelo",
           "account_id": "Outra conta SIP",
           "account_device": "Primeira conta SIP (opcional)"
         },
         "data_description": {
+          "yealink_check_sync": "Ative somente após confirmar sip.notify_reboot_enable = 0 neste telefone. Com o valor padrão 1, o telefone pode reiniciar ao receber a solicitação.",
           "update_profile": "O VoIP Stack usa as instruções mais recentes do catálogo para configurar as linhas SIP, as teclas e as funções compatíveis e enviar as configurações ao telefone. A atualização do firmware é feita separadamente.",
           "account_id": "Use esta opção quando o campo de dispositivo estiver vazio.",
           "account_device": "Deixe o campo vazio para atribuir a linha depois."
@@ -1430,11 +1432,13 @@
             "name": "Name",
             "mac": "MAC address",
             "profile_id": "Modelo do telefone",
+            "yealink_check_sync": "Solicitar atualização do Yealink ao salvar",
             "update_profile": "Atualizar as instruções de configuração deste modelo",
             "account_id": "Outra conta SIP",
             "account_device": "Primeira conta SIP (opcional)"
           },
           "data_description": {
+            "yealink_check_sync": "Ative somente após confirmar sip.notify_reboot_enable = 0 neste telefone. Com o valor padrão 1, o telefone pode reiniciar ao receber a solicitação.",
             "update_profile": "O VoIP Stack usa as instruções mais recentes do catálogo para configurar as linhas SIP, as teclas e as funções compatíveis e enviar as configurações ao telefone. A atualização do firmware é feita separadamente.",
             "account_id": "Use esta opção quando o campo de dispositivo estiver vazio.",
             "account_device": "Deixe o campo vazio para atribuir a linha depois."
@@ -2167,6 +2171,7 @@
     },
     "physical_phone_quick_action": {
       "options": {
+        "page": "Página",
         "follow": "Seguir esta conta",
         "copy": "Copiar uma vez",
         "personalize": "Personalizar estas teclas",

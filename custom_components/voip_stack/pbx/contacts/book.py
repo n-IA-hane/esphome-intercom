@@ -86,6 +86,14 @@ class ContactBook:
         )
         self._all: tuple[Contact, ...] = tuple(kept)
         # Project each published row once, retaining source order across audiences.
+        # No public route means no public contact, even for an account-only
+        # card. Only group independently visible lines, within its audience.
+        self._line_groups = {
+            c.id: c.visible_to for c in kept
+            if c.source_id == MANUAL_SOURCE and len(c.account_links) > 1 and not c.has_directory_target()
+            and (c.share_override == "share" or
+                 (c.share_override == "inherit" and not c.visible_to and manual_share_mode == "all"))
+        }
         self._published_by_id = {}
         for original in kept:
             scoped = original.visible_to and original.share_override == "share" and original.has_directory_target()
@@ -133,6 +141,11 @@ class ContactBook:
     def personal(self, viewer: str) -> tuple[Contact, ...]:
         """Additional publishable rows for one account, in source priority order."""
         return tuple(public for allowed, public in self._personal if viewer in allowed) if viewer else ()
+
+    def group_lines(self, contact_id: str, viewer: str) -> bool:
+        """Allow grouping without exposing the underlying contact or its key."""
+        audience = self._line_groups.get(contact_id)
+        return audience is not None and (not audience or viewer in audience)
 
     def has_personal_contacts(self) -> bool:
         return bool(self._personal)

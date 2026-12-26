@@ -139,6 +139,7 @@ def compose_directory_entries(hass, peers, registered):
             metadata={"endpoint_kind": "group", "auto": group.auto})
     from ..configuration.destination_visibility import destination_owners
     from ..contacts.panel_directory import destination_owner
+    from ..contacts.projection import number_labels
 
     visibility = getattr(getattr(runtime, "contacts", None), "destination_visibility", None)
     owners = destination_owners(entry) if entry is not None and visibility else {}
@@ -182,6 +183,8 @@ def compose_directory_entries(hass, peers, registered):
         linked_contact_id = ""
         if metadata.get("contact_source") and visibility:
             contact = runtime.contacts.manual_contact(row.id)
+            if contact and (labels := number_labels(contact)):
+                metadata["number_labels"] = labels
             if contact and contact.share_override == "share" and contact.has_directory_target():
                 viewers = contact.visible_to
         elif owners and (owner := destination_owner(row, owners)):

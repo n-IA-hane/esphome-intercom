@@ -75,7 +75,7 @@ def phonebook_contact_dicts(hass: HomeAssistant) -> list[dict]:
 def _manual_rows(hass):
     from dataclasses import replace
     from ...pbx.plan.roster import parse_roster_json
-    from ..contacts.runtime import account_owns_name
+    from .account_records import account_owns_name
 
     entry = config_entry(hass)
     store = _contact_store(entry)

@@ -353,11 +353,13 @@
           "name": "Name",
           "mac": "MAC address",
           "profile_id": "Phone model",
+          "yealink_check_sync": "Request Yealink updates on save",
           "update_profile": "Update setup instructions for this phone model",
           "account_id": "Other SIP account",
           "account_device": "First SIP account (optional)"
         },
         "data_description": {
+          "yealink_check_sync": "Enable only after confirming sip.notify_reboot_enable = 0 on this phone. The default value 1 can reboot the phone when it receives a request.",
           "update_profile": "The catalog tells VoIP Stack which SIP lines, keys and key functions this model supports and how to send settings to the phone. Firmware updates are separate.",
           "account_id": "Only choose this option when the device field is empty.",
           "account_device": "Clear the field to assign the line later."
@@ -1430,11 +1432,13 @@
             "name": "Name",
             "mac": "MAC address",
             "profile_id": "Phone model",
+            "yealink_check_sync": "Request Yealink updates on save",
             "update_profile": "Update setup instructions for this phone model",
             "account_id": "Other SIP account",
             "account_device": "First SIP account (optional)"
           },
           "data_description": {
+            "yealink_check_sync": "Enable only after confirming sip.notify_reboot_enable = 0 on this phone. The default value 1 can reboot the phone when it receives a request.",
             "update_profile": "The catalog tells VoIP Stack which SIP lines, keys and key functions this model supports and how to send settings to the phone. Firmware updates are separate.",
             "account_id": "Only choose this option when the device field is empty.",
             "account_device": "Clear the field to assign the line later."
@@ -2167,6 +2171,7 @@
     },
     "physical_phone_quick_action": {
       "options": {
+        "page": "Page",
         "follow": "Follow this account",
         "copy": "Copy once",
         "personalize": "Personalize these keys",

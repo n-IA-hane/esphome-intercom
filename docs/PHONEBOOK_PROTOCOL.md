@@ -203,6 +203,14 @@ before paging search results, including contacts visible only to the
 selected account. The SIP route uses the username even when an extension
 is displayed. Each favorite still calls one specific route.
 
+When a shared contact has no public number or address, the sensor still
+publishes only the visible SIP lines. For two or more such lines,
+`metadata.linked_account_id` can point to the first visible line's roster
+`id`. That line supplies the group heading. The contact's name, ID, email
+and private numbers remain absent. Hiding the contact also hides this link.
+An optional `metadata.number_labels` map identifies visible numbers by
+dialable digits and label. Older clients can ignore both fields.
+
 The sensor keeps its existing entity ID, unique ID, count state and `roster_json`
 attribute. Its diagnostic `phonebook` attribute uses six fields per entry:
 `name|SIP username|host|SIP port|RTP port|transport`. RTP port `0` means that no

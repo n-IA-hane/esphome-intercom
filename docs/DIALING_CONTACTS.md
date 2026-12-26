@@ -17,7 +17,19 @@ private mobile number never appears in this menu. A favorite always calls
 the specific line or number you starred. An offline account can still
 forward calls or take a message.
 
+When a shared contact has several visible SIP lines but no public number
+or address, look for the name of the first visible line. Search by either
+line to find the group. A hidden contact leaves its visible lines separate.
+
+The standalone **VoIP phonebook** card displays SIP lines with their
+extensions or logins. Its telephone links open the device's dialer.
+Use the SIP account card or Dashboard to place a VoIP call.
+
 ### On an ESP phone
+
+You can uncheck **Preferred** on the only mobile linked to a SIP account.
+Follow Me keeps the same number. Visibility and favorite stars are separate
+choices. Existing shortcuts still dial their saved destination.
 
 Open the full phonebook. With one visible number, tap to call it.
 With several numbers, a star marks the preferred number from **Contacts**.

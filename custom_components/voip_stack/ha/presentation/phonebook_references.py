@@ -42,11 +42,23 @@ def visible_references(published, rows, book, viewer="", *, codes=MailboxCodes()
     from ...pbx.contacts.model import MANUAL_SOURCE
 
     listed = {row.id for row in published if row.enabled and row.metadata.get("contact_source") == MANUAL_SOURCE}
-    published = [
-        replace(row, metadata={**row.metadata, "linked_contact_id": row.linked_contact_id})
-        if row.enabled and row.linked_contact_id and row.linked_contact_id in listed else row
-        for row in published
-    ]
+    first_line = {}
+
+    def link(row):
+        contact = row.linked_contact_id
+        if not row.enabled or not contact:
+            return row
+        if contact in listed:
+            return replace(row, metadata={**row.metadata, "linked_contact_id": contact})
+        if book and row.addressing.managed_account and book.group_lines(contact, viewer):
+            # Use a public SIP row as the heading. No contact identifier,
+            # private number or contact label is needed on the wire.
+            anchor = first_line.setdefault(contact, row.id)
+            if anchor != row.id:
+                return replace(row, metadata={**row.metadata, "linked_account_id": anchor})
+        return row
+
+    published = [link(row) for row in published]
     hidden = _reference_keys(rows, book, viewer)
     if not hidden:
         return published

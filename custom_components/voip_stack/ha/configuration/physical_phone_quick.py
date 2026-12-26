@@ -14,6 +14,12 @@ def following(phone):
     return selection if selection.get("mode") == "follow" else None
 
 
+def position_order(slot):
+    """Use physical page order even when vendor identifiers are not sequential."""
+    index = int(slot["slot"])
+    return int(slot.get("page", 1)), int(slot.get("position", index)), index
+
+
 def key_positions(phone, profile, *, automatic):
     """Only opt in to sparse, individually clearable positions on the pinned model."""
     caps = profile["capabilities"]
@@ -26,8 +32,8 @@ def key_positions(phone, profile, *, automatic):
                           caps.get("retirement_qualification") in {"vendor_documented", "source_documented_candidate"})
         if caps.get("clear_keys") is not True or sparse is not True:
             return {}
-    return {str(slot["slot"]): slot for slot in sorted(caps.get("key_slots", ()), key=lambda s: int(s["slot"]))
-            if (not automatic or slot.get("clearable", True) is True)
+    return {str(slot["slot"]): slot for slot in sorted(caps.get("key_slots", ()), key=position_order)
+            if not slot.get("reserved") and (not automatic or slot.get("clearable", True) is True)
             and {"speed_dial", "blf"}.intersection(slot.get("functions", ()))}
 
 
@@ -100,9 +106,12 @@ def _destination(runtime, item):
 def project_keys(runtime, phone, profile, selection, items, *, sip_lines=()):
     """Fill confirmed positions in account order, preserving manual keys and commands."""
     available = key_positions(phone, profile, automatic=selection["mode"] == "follow")
-    slots = [slot for slot in selection["slots"] if slot in available]
+    confirmed = set(selection["slots"])
+    slots = [slot for slot in available if slot in confirmed]
     used = {key.get("target") for key in phone["keys"] if key["function"] in {"blf", "speed_dial"}}
     result = KeyLayout()
+    from collections import Counter
+    counts = Counter(item.get("id") for item in items)
     cursor = 0
     for index, item in enumerate(items):
         if cursor == len(slots):
@@ -123,6 +132,8 @@ def project_keys(runtime, phone, profile, selection, items, *, sip_lines=()):
             if function not in cap["functions"]:
                 continue
             name = " ".join((item.get("name") or item.get("label") or target).split())
+            if item.get("number") and counts[item["id"]] > 1:
+                name = f"{item['number'][-4:]} {name}"
             label = name.encode()[:int(cap.get("max_label_bytes", 31))].decode(errors="ignore").rstrip()
             key = dict(slot=slot, line=selection["line"], function=function, target=target, label=label)
             try:

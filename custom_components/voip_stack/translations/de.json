@@ -353,11 +353,13 @@
           "name": "Name",
           "mac": "MAC address",
           "profile_id": "Telefonmodell",
+          "yealink_check_sync": "Yealink beim Speichern zur Aktualisierung auffordern",
           "update_profile": "Konfigurationsanleitung für dieses Telefonmodell aktualisieren",
           "account_id": "Anderes SIP-Konto",
           "account_device": "Erstes SIP-Konto (optional)"
         },
         "data_description": {
+          "yealink_check_sync": "Nur aktivieren, wenn Sie sip.notify_reboot_enable = 0 auf diesem Telefon bestätigt haben. Beim Standardwert 1 kann die Anfrage das Telefon neu starten.",
           "update_profile": "VoIP Stack verwendet die neueste Anleitung aus dem Katalog, um unterstützte SIP-Leitungen, Tasten und Tastenfunktionen einzurichten und Einstellungen an das Telefon zu senden. Firmware-Updates erfolgen separat.",
           "account_id": "Verwende diese Auswahl bei leerem Gerätefeld.",
           "account_device": "Lasse das Feld leer, um die Leitung später zuzuweisen."
@@ -1430,11 +1432,13 @@
             "name": "Name",
             "mac": "MAC address",
             "profile_id": "Telefonmodell",
+            "yealink_check_sync": "Yealink beim Speichern zur Aktualisierung auffordern",
             "update_profile": "Konfigurationsanleitung für dieses Telefonmodell aktualisieren",
             "account_id": "Anderes SIP-Konto",
             "account_device": "Erstes SIP-Konto (optional)"
           },
           "data_description": {
+            "yealink_check_sync": "Nur aktivieren, wenn Sie sip.notify_reboot_enable = 0 auf diesem Telefon bestätigt haben. Beim Standardwert 1 kann die Anfrage das Telefon neu starten.",
             "update_profile": "VoIP Stack verwendet die neueste Anleitung aus dem Katalog, um unterstützte SIP-Leitungen, Tasten und Tastenfunktionen einzurichten und Einstellungen an das Telefon zu senden. Firmware-Updates erfolgen separat.",
             "account_id": "Verwende diese Auswahl bei leerem Gerätefeld.",
             "account_device": "Lasse das Feld leer, um die Leitung später zuzuweisen."
@@ -2167,6 +2171,7 @@
     },
     "physical_phone_quick_action": {
       "options": {
+        "page": "Seite",
         "follow": "Diesem Konto folgen",
         "copy": "Einmal kopieren",
         "personalize": "Diese Tasten anpassen",

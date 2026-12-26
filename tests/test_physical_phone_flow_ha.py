@@ -1498,3 +1498,31 @@ async def test_internet_address_always_requires_tls(physical_flow):
     lab.hass.config.external_url = "http://phones.example.org"
     with pytest.raises(ValueError):
         provisioning_base_url(lab.hass, lab.entry, config={"allow_insecure_http": True}, address="internet")
+
+
+async def test_yealink_refresh_confirmation_is_per_handset_and_resets_on_identity_change(physical_flow):
+    state = physical_flow
+    for model in ("t46u", "t46s", "w7xp"):
+        profile = deepcopy(state.catalog.profiles[PROFILE][0])
+        profile.update(id=f"yealink/{model}", vendor="yealink", model=model)
+        state.catalog.profiles[profile["id"]] = profile, {}
+        state.catalog.manifest["profiles"].append(profile)
+    form = await start(state)
+    field = next(key for key in form["data_schema"].schema if key == "yealink_check_sync")
+    assert field.default() is False
+    assert field.visible == {"field": "profile_id", "operator": "in", "value": ["yealink/t46u", "yealink/t46s"]}
+    values = identity(profile_id="yealink/t46u", mac="805e0c000001")
+    assert (await submit(state, form, values))["reason"] == "phone_configured"
+    record = physical_record(state)
+    assert not record.data.get("yealink_check_sync")
+    for changes, expected in [
+        ({"yealink_check_sync": True}, True),
+        ({"mac": "805e0c000002"}, False),
+        ({"yealink_check_sync": True}, True),
+        ({"profile_id": "yealink/t46s"}, False),
+        ({"profile_id": "yealink/w7xp"}, False),
+    ]:
+        values.update(changes)
+        result = await submit(state, await reconfigure(state, "user"), values)
+        assert result["reason"] == "reconfigure_successful"
+        assert record.data.get("yealink_check_sync", False) is expected

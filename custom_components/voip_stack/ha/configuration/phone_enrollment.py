@@ -13,6 +13,22 @@ import time
 from .physical_phone import matches_announced_model
 
 
+_YEALINK_DESK_MODELS = frozenset({
+    "t23g", "t23p", "t27g", "t27p", "t29g", "t31g", "t33g", "t40g", "t40p",
+    "t41p", "t41s", "t42g", "t42s", "t42u", "t43u", "t46g", "t46s", "t46u",
+    "t48g", "t48s", "t52s", "t53", "t53w", "t54s", "t57w",
+})
+
+
+def yealink_sync_profile(profile):
+    """Only stock, validated profiles with an exact DHCP model match are eligible."""
+    model = profile.get("model")
+    return (profile.get("vendor") == "yealink" and not profile.get("catalog_origin")
+            and profile.get("status") in {"software_validated", "protocol_verified", "hardware_qualified"}
+            and isinstance(model, str) and (model in _YEALINK_DESK_MODELS or model == "w70b")
+            and profile.get("id") == f"yealink/{model}")
+
+
 def _model_matches(profile_id, vendor, model):
     brand, _, name = profile_id.partition("/")
     return matches_announced_model(brand, name, vendor, model)
@@ -54,11 +70,7 @@ def dhcp_identity(info):
         if hostname == "w70b":
             return mac, address, "yealink", "W70B"
         prefix, _, model = hostname.partition("-")
-        if prefix == "sip" and model in {
-            "t23g", "t23p", "t27g", "t27p", "t29g", "t31g", "t33g", "t40g", "t40p",
-            "t41p", "t41s", "t42g", "t42s", "t42u", "t43u", "t46g", "t46s", "t46u",
-            "t48g", "t48s", "t52s", "t53", "t53w", "t54s", "t57w",
-        }:
+        if prefix == "sip" and model in _YEALINK_DESK_MODELS:
             return mac, address, "yealink", model.upper()
     raise ValueError("invalid_phone_discovery")
 

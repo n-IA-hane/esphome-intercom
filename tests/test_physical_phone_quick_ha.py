@@ -336,3 +336,64 @@ async def test_inherit_keys_in_same_submission_as_first_line(quick_desk):
     assert "Front desk" in preview["description_placeholders"]["layout"]
     await confirm(state, preview)
     assert physical_record(state).data["quick_keys"]["account"] == state.second
+
+
+@pytest.mark.parametrize("confirm_selection", [False, True])
+async def test_new_phone_offers_favorites_without_claiming_unconfirmed_slots(quick_desk, confirm_selection):
+    from .test_physical_phone_flow_ha import start, identity
+    state = quick_desk
+    device = state.lab.runtime.endpoints.get("482").device_id
+    form = await start(state)
+    preview = await submit(state, form, identity(mac="00:11:22:33:44:99", account_device=device))
+    assert preview["step_id"] == "quick_preview", preview.get("errors")
+    assert "Front desk" in preview["description_placeholders"]["layout"]
+    result = await submit(state, preview, {"confirm": confirm_selection})
+    assert result.get("reason") == "phone_configured"
+    phone, = [s for s in state.lab.entry.subentries.values()
+              if s.subentry_type == "physical_phone" and s is not state.record]
+    assert ("quick_keys" in phone.data) is confirm_selection
+    if confirm_selection:
+        assert phone.data["quick_keys"]["account"] == state.second
+
+
+async def test_paged_key_order_skips_page_button_and_reflows_on_reorder(quick_desk):
+    from custom_components.voip_stack.ha.configuration.physical_phone_quick import project_keys
+    state = quick_desk
+    profile = state.catalog.profiles[PROFILE][0]
+    slots = [dict(slot=str(i), page=(i-1)//8+1, position=(i-1)%8+1,
+                  functions=["blf","speed_dial"], reserved=i%8 == 0) for i in range(1,17)]
+    profile["capabilities"]["key_slots"] = list(reversed(slots))
+    phone = physical_phone_data(state.record)
+    phone["keys"] = []
+    items = [dict(id=str(n), name=f"Test {n}", number=f"+120255501{n:02}", kind="contact")
+             for n in range(15)]
+    items[7] = dict(id="481", endpoint_id="481", name="Desk", kind="sip_account")
+    selection = {"mode":"follow","line":"2","slots":[s["slot"] for s in slots]}
+    first = project_keys(state.lab.runtime, phone, profile, selection, items)
+    assert [k["slot"] for k in first.keys] == [str(i) for i in range(1,16) if i != 8]
+    assert first.keys[7]["function"] == "blf" and first.keys[7]["slot"] == "9"
+    assert first.overflow == items[14:]
+    items.insert(0, items.pop(7))
+    updated = project_keys(state.lab.runtime, phone, profile, selection, items)
+    assert updated.keys[0]["function"] == "blf" and updated.keys[0]["target"] == "481"
+    assert updated.keys[7]["function"] == "speed_dial" and updated.keys[7]["target"] == items[7]["number"]
+
+
+async def test_profile_mailbox_code_is_scoped_to_the_enabled_line(quick_desk):
+    state = quick_desk
+    lab = state.lab
+    profile, _ = state.catalog.profiles[PROFILE]
+    profile["capabilities"]["line_mailbox"] = True
+    lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data, "voicemail_own_code": "*72"})
+    owner = lab.entry.subentries[state.second]
+    lab.hass.config_entries.async_update_subentry(lab.entry, owner,
+        data={**owner.data, "voicemail": {"enabled": True}})
+    manager = lab.runtime.physical_phones = PhysicalPhoneProvisioner(lab.hass, lab.entry)
+    await manager.async_start()
+    await lab.hass.async_block_till_done()
+    phone = physical_phone_data(state.record)
+    context = await manager.async_context(phone, profile)
+    assert [row["mailbox_code"] for row in context["lines"]] == ["", "*72"]
+    profile["capabilities"].pop("line_mailbox")
+    context = await manager.async_context(phone, profile)
+    assert not any("mailbox_code" in row for row in context["lines"])

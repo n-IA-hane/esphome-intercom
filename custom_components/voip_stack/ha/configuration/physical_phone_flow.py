@@ -24,6 +24,7 @@ from homeassistant.helpers.selector import (
 from .const import DOMAIN
 from .device_selection import selection_device_picker, selection_device_refs
 from .destination_visibility import viewer_id
+from .phone_enrollment import yealink_sync_profile
 from .physical_phone_quick import account_layout, available_actions, following, preview_keys
 from .group_config import group_records
 from .phone_config import _add_phone_subentry, endpoint_from_data, validate_sip_account_namespace
@@ -46,7 +47,7 @@ from .physical_phone_validation import (
 CREATE_ACCOUNT = "__create_account__"
 _IDENTITY_FIELDS = frozenset({
     "name", "mac", "profile_id", "host", "area_id",
-    "follow_ha_language", "enabled",
+    "follow_ha_language", "enabled", "yealink_check_sync",
 })
 _PROFILE_FIELDS = {"mac", "profile_id", "catalog_origin", "catalog_revision", "catalog_commit"}
 _EDITABLE_IDENTITY = _IDENTITY_FIELDS | _PROFILE_FIELDS | {"admin_username", "admin_password", "language", "catalog_model"}
@@ -258,7 +259,17 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                     self._manifest = None
                     raise ValueError("invalid_phone_configuration")
                 self._draft.update(edits)
-        return self._store_inventory(self._validate_phone())
+        data = self._validate_phone()
+        if self._current is None and data["lines"] and available_actions(data, self._profile) == ["follow"]:
+            entry = self._get_entry()
+            owner = viewer_id(entry, data["lines"][0]["endpoint_id"])
+            directory = getattr(entry.runtime_data, "directory", None)
+            if owner and directory and directory.contact_book is not None:
+                self._quick_primary = "1"
+                self._quick_lines = {"1": owner}
+                _, preview = self._review_quick(data, {"quick_action": "follow"}, None)
+                return preview
+        return self._store_inventory(data)
 
     async def async_step_user(self, user_input=None):
         if not provisioning_enabled(self._get_entry()):
@@ -326,6 +337,8 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 choice = next((item for item in profiles if item["id"] == identity), None)
                 if choice is None:
                     raise ValueError("invalid_phone_profile")
+                if not yealink_sync_profile(choice):
+                    self._draft.pop("yealink_check_sync", None)
                 origin = choice.get("catalog_origin", "")
                 update = user_input.get("update_profile") or changed
                 previous = self._previous()
@@ -399,6 +412,10 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                 vol.Required("enabled", default=values.get("enabled", True)): BooleanSelector(),
             }), {"collapsed": True}),
         }
+        eligible = [profile["id"] for profile in profiles if yealink_sync_profile(profile)]
+        if eligible:
+            fields[visible_optional("yealink_check_sync", default=values.get("yealink_check_sync") is True,
+                visible={"field": "profile_id", "operator": "in", "value": eligible})] = BooleanSelector()
         if self._current is not None:
             fields[vol.Optional("update_profile", default=False)] = BooleanSelector()
         else:
@@ -730,8 +747,12 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         return self._option_label("physical_phone_quick_action", value)
 
     def _layout_text(self, selection, layout, manual, *, replaced=()):
-        labels = {str(pos["slot"]): pos.get("label") or pos["slot"]
-                  for pos in self._profile["capabilities"]["key_slots"]}
+        labels = {}
+        for pos in self._profile["capabilities"]["key_slots"]:
+            slot = str(pos["slot"])
+            labels[slot] = pos.get("label") or slot
+            if pos.get("page") and pos.get("position"):
+                labels[slot] = f"{self._quick_label('page')} {pos['page']} · {pos['position']}"
         previous = {key["slot"]: key for key in replaced}
         assigned = {key["slot"]: key for key in layout.keys}
         rows = []
@@ -831,6 +852,16 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
     async def async_step_quick_preview(self, user_input=None):
         values, witness = self._preview
         self._preview = None
+        if self._current is None and "lines" not in values and "line" not in values:
+            try:
+                data = self._validate_phone()
+                if user_input and user_input.get("confirm"):
+                    data, preview = self._review_quick(data, values, witness)
+                    if preview is not None:
+                        return preview
+                return self._store_inventory(data)
+            except ValueError as err:
+                return self.async_abort(reason=self._error(err))
         if not user_input or not user_input.get("confirm"):
             return await self.async_step_bindings()
         return await self.async_step_bindings(values, confirmation=witness)

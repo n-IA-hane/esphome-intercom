@@ -41,7 +41,7 @@ def _describe_conflict(occupied, conflict):
     for row in occupied:
         if not isinstance(row, Mapping) or not owner:
             continue
-        if str(row.get("name") or row.get("id") or "").strip() != owner:
+        if str(row.get("name") or row.get("id") or row.get("username") or "").strip() != owner:
             continue
         if RouteOccupancy([row]).route_conflict(conflict) is None:
             continue

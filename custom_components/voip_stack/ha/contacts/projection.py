@@ -98,6 +98,7 @@ def remote_roster_entry(contact: Contact, target=None) -> dict[str, Any]:
         "metadata": {
             "endpoint_kind": "contact",
             "contact_source": contact.source_id,
+            **({"number_labels": labels} if (labels := number_labels(contact)) else {}),
             **({"contact_numbers": list(remote_numbers(contact))} if len(contact.numbers) > 1 else {}),
             **({"categories": sorted(contact.categories)} if contact.categories else {}),
             **({"quick_dial": False} if not contact.quick_dial else {}),

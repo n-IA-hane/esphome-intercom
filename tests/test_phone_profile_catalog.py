@@ -199,14 +199,19 @@ def test_real_manifest_all_98_bundles_decode_without_catalog_widening(real_asset
             assert "bundle" not in metadata and metadata["reason"]
 
 
-def test_automatic_positions_render_and_clear_only_the_selected_slot(real_assets):
+@pytest.mark.parametrize("family", ["fanvil", "grandstream", "snom", "yealink"])
+def test_automatic_positions_render_and_clear_only_the_selected_slot(real_assets, family):
     import re
     from custom_components.voip_stack.ha.configuration.physical_phone_quick import key_positions
 
-    def positions(vendor, body):
+    def positions(vendor, body, slots):
+        if vendor == "grandstream":
+            return {item.attrib["name"].split(".")[2]: item.text == "-1"
+                    for item in ElementTree.fromstring(body).iter("item") if item.attrib["name"].endswith(".keyMode")}
         if vendor == "fanvil":
-            return {item.attrib["index"]: item.findtext("Type") == "0"
-                    for item in ElementTree.fromstring(body).iter("Fkey")}
+            by_position = {(s.get("page", 1), s.get("position", int(slot))): slot for slot, s in slots.items()}
+            return {by_position[(int(group.get("index")), int(item.get("index")))]: item.findtext("Type") == "0"
+                    for group in ElementTree.fromstring(body).findall("./dsskey/*") for item in group.findall("Fkey")}
         if vendor == "snom":
             return {str(int(item.attrib["idx"]) + 1): item.text == "none"
                     for item in ElementTree.fromstring(body).iter("fkey")}
@@ -216,7 +221,7 @@ def test_automatic_positions_render_and_clear_only_the_selected_slot(real_assets
 
     eligible = 0
     for metadata in real_assets[1]["profiles"]:
-        if metadata["status"] == "imported":
+        if metadata["status"] == "imported" or metadata["vendor"] != family:
             continue
         slots = key_positions({}, metadata, automatic=True)
         if not slots:
@@ -230,10 +235,20 @@ def test_automatic_positions_render_and_clear_only_the_selected_slot(real_assets
                     "slot": slot, "line": 1, "function": action, "dial_target": "401",
                     "label": "Office", "event_package": profile_keys.key_event_package(action)}]
                 context["retired"] = {"keys": [slot] if action == "clear" else []}
+                expected = {slot: action == "clear"}
+                first = profile["capabilities"].get("complete_key_range_start")
+                if first and int(slot) >= first:
+                    with pytest.raises(ValueError, match="phone_key_unsupported"):
+                        phone_profile.render_phone_bundle(profile, templates, context)
+                    rest = {s: True for s in slots if int(s) >= first and s != slot}
+                    context["retired"]["keys"].extend(rest)
+                    expected.update(rest)
                 files, _ = phone_profile.render_phone_bundle(profile, templates, context)
-                body, = files.values()
-                assert positions(profile["vendor"], body) == {slot: action == "clear"}, metadata["id"]
-    assert eligible == 9
+                for body in files.values():
+                    assert positions(profile["vendor"], body, slots) == expected, metadata["id"]
+    assert eligible == sum(bool(p["capabilities"].get("clear_keys") and p["capabilities"]["key_slots"])
+                           for p in real_assets[1]["profiles"] if p["status"] == "software_validated" and p["vendor"] == family)
+    assert eligible >= {"fanvil": 1, "grandstream": 0, "snom": 3, "yealink": 5}[family]
 
 
 def test_all_real_bundles_root_and_mit_reference_render_identical_bytes(real_assets):

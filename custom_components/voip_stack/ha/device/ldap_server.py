@@ -391,6 +391,8 @@ class LdapDirectoryServer:
         rows = list(self.ranked_records(viewer))
         visible = {dn for dn, _, _ in rows}
         accounts = {}
+        first_line = {}
+        book = self.contact_book() if self.contact_book else None
         for dn, attrs, _ in rows:
             if dn not in self._links:
                 continue
@@ -398,6 +400,12 @@ class LdapDirectoryServer:
             target = self._contact_dns.get(contact)
             if target in visible:
                 accounts.setdefault(target, []).append((dn, attrs, endpoint))
+            elif book and endpoint != own and book.group_lines(contact, viewer):
+                # ESP includes the base SIP route when there are no number
+                # labels. Send only its alternatives, never a private contact.
+                anchor = first_line.setdefault(contact, dn)
+                if anchor != dn:
+                    accounts.setdefault(anchor, []).append((dn, attrs, endpoint))
 
         merged = {}
         omitted = set()
@@ -412,7 +420,8 @@ class LdapDirectoryServer:
                       for _, account, endpoint in group if not own or own != endpoint]
             labeled = [(number.encode(), kinds[number].encode()) for value in numbers
                        if (number := dialable(value.decode())) in kinds] if labels else []
-            if not _esp_choices_fit(routes, labeled):
+            budget = [*routes, (attrs["uid"][0], b"SIP")] if dn in self._links and group else routes
+            if not _esp_choices_fit(budget, labeled):
                 # Keep accounts individually reachable and retain the primary URI.
                 merged[dn] = {**attrs, "telephonenumber": numbers[:16]} if numbers else attrs
                 continue

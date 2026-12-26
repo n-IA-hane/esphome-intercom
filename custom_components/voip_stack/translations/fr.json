@@ -353,11 +353,13 @@
           "name": "Name",
           "mac": "MAC address",
           "profile_id": "Phone model",
+          "yealink_check_sync": "Demander la mise à jour du Yealink à l'enregistrement",
           "update_profile": "Update setup instructions for this phone model",
           "account_id": "Other SIP account",
           "account_device": "First SIP account (optional)"
         },
         "data_description": {
+          "yealink_check_sync": "Activez cette option uniquement après avoir vérifié que sip.notify_reboot_enable = 0 sur ce téléphone. Avec la valeur par défaut 1, la demande peut provoquer un redémarrage.",
           "update_profile": "The catalog tells VoIP Stack which SIP lines, keys and key functions this model supports and how to send settings to the phone. Firmware updates are separate.",
           "account_id": "Only choose this option when the device field is empty.",
           "account_device": "Clear the field to assign the line later."
@@ -1369,11 +1371,13 @@
             "name": "Name",
             "mac": "MAC address",
             "profile_id": "Phone model",
+            "yealink_check_sync": "Demander la mise à jour du Yealink à l'enregistrement",
             "update_profile": "Update setup instructions for this phone model",
             "account_id": "Other SIP account",
             "account_device": "First SIP account (optional)"
           },
           "data_description": {
+            "yealink_check_sync": "Activez cette option uniquement après avoir vérifié que sip.notify_reboot_enable = 0 sur ce téléphone. Avec la valeur par défaut 1, la demande peut provoquer un redémarrage.",
             "update_profile": "The catalog tells VoIP Stack which SIP lines, keys and key functions this model supports and how to send settings to the phone. Firmware updates are separate.",
             "account_id": "Only choose this option when the device field is empty.",
             "account_device": "Clear the field to assign the line later."
@@ -2167,6 +2171,7 @@
     },
     "physical_phone_quick_action": {
       "options": {
+        "page": "Page",
         "follow": "Suivre ce compte",
         "copy": "Copier une fois",
         "personalize": "Personnaliser ces touches",

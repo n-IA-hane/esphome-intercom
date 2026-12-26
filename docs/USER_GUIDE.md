@@ -325,12 +325,16 @@ image (`remote_image`), backlight (`remote_backlight`) and screenshot sensors
 only the ESPHome action prefix, for example `waveshare_p4_touch`, without
 `esphome.`. Selecting a different phone clears these manual settings.
 
-Press **Screenshot** to wake the display and refresh it before touching any
+Press **Refresh now** to wake the display and refresh it before touching any
 controls. Tap to press a button, hold to open its alternatives, or drag to
 scroll. Use **Enlarge** on narrow screens. Gestures go to the actual device,
 including dial and hangup actions.
 
-With `take_screenshot_if_changed` in the firmware, **Live updates** samples
+Choose **Live off** to start updates. **Live on** means the card is checking
+the display. Press it to stop and show **Refresh now** again. Each gesture
+requests an updated view even when live updates are off.
+
+With `take_screenshot_if_changed` in the firmware, the card samples
 once a second on small displays and every two seconds on large displays
 such as the 1280 by 800 P4. It stops when hidden or after one minute
 without interaction.

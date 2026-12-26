@@ -1605,6 +1605,7 @@ class ContactsPanel extends HTMLElement {
     draft.accountMode = draft.links.length ? "link" : "contact";
     draft.accountExtension = "";
     if (draft.identityAccount) {
+      draft.visibility.quick = false;
       draft.original = this.contactSnapshot(draft);
       draft.originalDetails = this.contactSnapshot(draft, false);
     }
@@ -1618,7 +1619,7 @@ class ContactsPanel extends HTMLElement {
 
   addNumber() {
     const draft = this.draft;
-    draft.numbers.push({raw: "", label: "cell", preferred: !draft.numbers.length, private: draft.accountMode !== "contact"});
+    draft.numbers.push({raw: "", label: "cell", preferred: false, private: draft.accountMode !== "contact"});
   }
 
   inheritIdentity(draft) {
@@ -2050,14 +2051,18 @@ class ContactsPanel extends HTMLElement {
       }, labels.map((value) => h("option", { value, textContent: LABELS.includes(value) ? t(LABEL_TEXT[value]) : value })));
       label.value = entry.label;
       const preferred = h("input", {
-        type: "radio", name: "preferred", checked: entry.preferred, "aria-label": t("Preferred"),
-        onchange: () => { draft.numbers.forEach((other, i) => { other.preferred = i === index; }); },
+        type: "checkbox", name: "preferred", checked: entry.preferred, "aria-label": t("Preferred"),
+        onchange: () => {
+          draft.numbers.forEach((other, i) => { other.preferred = preferred.checked && i === index; });
+          for (const box of this.editDialog.querySelectorAll('input[name="preferred"]')) {
+            if (box !== preferred) box.checked = false;
+          }
+        },
       });
       const remove = h("button", {
         type: "button", textContent: t("Remove"), "aria-label": t("Remove number"),
         onclick: () => {
           draft.numbers.splice(index, 1);
-          if (draft.numbers.length && !draft.numbers.some((n) => n.preferred)) draft.numbers[0].preferred = true;
           this.renderEditor("");
         },
       });
@@ -2117,7 +2122,7 @@ class ContactsPanel extends HTMLElement {
       mailboxAccounts.length > 1 ? h("p", {class: "muted",
         textContent: t("Changing this private address updates email delivery for all checked mailboxes. Clearing it stops email delivery.")}) : "",
       h("fieldset", {}, h("legend", { textContent: t("Numbers") }), numbers,
-        numbers.length > 1 ? h("p", {class: "muted", textContent: t("Choose a preferred number for Favorites. You can still pick another number in Phonebook.")}) : null,
+        numbers.length && (draft.links.length || numbers.length > 1) ? h("p", {class: "muted", textContent: t("Preferred is optional. When several destinations are visible, a short tap in the ESP phonebook calls the preferred number. Leave it unchecked to choose each time. Follow Me works either way.")}) : null,
         draft.options && numbers.length ? privacyHelp : null,
         h("button", {
           type: "button", textContent: t("Add number"),

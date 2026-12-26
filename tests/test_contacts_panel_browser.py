@@ -1845,7 +1845,7 @@ def test_casa_standalone_sip_account_saves_public_preferred_mobile_and_email_wit
         person = dialog.get_by_label("Persona di Home Assistant")
         email = dialog.get_by_label("Indirizzo email", exact=True)
         number = dialog.get_by_label("Numero", exact=True)
-        preferred = dialog.get_by_role("radio", name="Preferito")
+        preferred = dialog.get_by_role("checkbox", name="Preferito")
         hidden = dialog.get_by_label("Nascondi questo numero in rubrica e nei file esportati")
         expect(dialog.get_by_label("Nome", exact=True)).to_have_value("Casa")
         expect(dialog.get_by_text("Casa · 401 · casa", exact=True)).to_be_visible()
@@ -1855,7 +1855,11 @@ def test_casa_standalone_sip_account_saves_public_preferred_mobile_and_email_wit
         dialog.get_by_role("button", name="Aggiungi numero").click()
         number.fill("+12025550123")
         expect(dialog.get_by_label("Etichetta", exact=True)).to_have_value("cell")
-        expect(preferred).to_be_checked()
+        expect(preferred).not_to_be_checked()
+        preferred.check()
+        preferred.uncheck()
+        expect(preferred).not_to_be_checked()
+        preferred.check()
         expect(hidden).to_be_checked()
         hidden.uncheck()
         dialog.get_by_role("button", name="Salva", exact=True).click()
@@ -1870,7 +1874,7 @@ def test_casa_standalone_sip_account_saves_public_preferred_mobile_and_email_wit
                              "number_id": "", "private": False}],
                 "account_links": [{"entry_id": "pbx", "subentry_id": "account-7"}],
                 "extension": "", "sip_uris": [], "categories": [], "enabled": True,
-                "share_override": "inherit", "quick_dial": True, "ringtone_id": "",
+                "share_override": "inherit", "quick_dial": False, "ringtone_id": "",
             },
         }]
         page.get_by_role("button", name="Modifica Casa", exact=True).click()

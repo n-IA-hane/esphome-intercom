@@ -1003,3 +1003,96 @@ async def test_snom_resync_targets_downloaded_handset_once_after_idle(cached_phy
         await manager._async_apply_if_needed(data)
         assert state["apply_status"] == "uncertain"
     sender.async_snom_check_sync.assert_awaited_once()
+
+
+@pytest.mark.parametrize(("model", "product", "firmware"), [
+    ("t46u", "SIP-T46U", "108.86.0.77"),
+    ("w70b", "W70B", "146.85.0.20"),
+])
+async def test_yealink_sync_requires_confirmation_download_and_current_idle_contact(
+        cached_physical_config, monkeypatch, model, product, firmware):
+    from custom_components.voip_stack.ha.device import physical_phone_enrollment
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipRegistration
+    from .test_physical_phone_dhcp_ha import native_cache
+    from .test_physical_phone_runtime_ha import add, phone
+
+    manager, lab = cached_physical_config.manager, cached_physical_config.lab
+    host = "192.168.10.67"
+    data = phone(profile_id=f"yealink/{model}", mac="805e0c000001")
+    record = add(lab, data)
+    profile, _ = manager.catalog.async_profile.return_value
+    profile = {**profile, "id": data["profile_id"], "vendor": "yealink", "model": model,
+               "status": "software_validated", "capabilities": {**profile["capabilities"], "apply": {}}}
+    manager.catalog.async_profile.return_value = (profile, {"templates/config.jinja2": "name={{ physical.name }}\n"})
+    watcher = native_cache(lab)
+    watcher.async_process_client(host, product, data["mac"])
+    monkeypatch.setattr(physical_phone_enrollment, "async_same_phone_lan", AsyncMock(return_value=True))
+    agent = f"Yealink {product} {firmware}"
+    contact = SipRegistration("first", f"sip:first@{host}:5060", host, 5060, "UDP", float("inf"), user_agent=agent)
+    contacts = [contact]
+    monkeypatch.setattr(lab.registrar, "registered_contacts", lambda username: contacts if username == "first" else [])
+
+    async def send(uri, address, transport, *, active, on_sent):
+        assert (uri, address, transport) == (contact.contact_uri, (host, 5060), "UDP")
+        assert active()
+        on_sent()
+        return SimpleNamespace(status_code=200)
+
+    sender = SimpleNamespace(async_check_sync=AsyncMock(side_effect=send))
+    lab.runtime.services.adopt("udp_listener", sender)
+    await manager.async_prepare(data)
+    identity = data["phone_id"]
+    state = manager.states[identity]
+
+    async def read(peer):
+        return await manager.async_file(identity, data["provisioning_token"], data["mac"] + ".cfg", peer_host=peer)
+
+    async def save(**fields):
+        data.update(fields)
+        lab.hass.config_entries.async_update_subentry(lab.entry, record, data=dict(data))
+        await manager.async_prepare(data)
+        await manager._async_apply_if_needed(data)
+
+    assert await read("192.168.10.71")
+    await save(yealink_check_sync=True)
+    assert state["apply_status"] == "manual" and not state.get("device_download_revision")
+    assert await read(host)
+    downloaded = state["device_download_revision"]
+    await save(yealink_check_sync=False, name="New display name")
+    assert state["apply_status"] == "manual" and state["desired_revision"] != downloaded
+    await save(yealink_check_sync="true")
+    assert state["apply_status"] == "manual"
+    lab.runtime.endpoints.claim_call("sip:first", "busy")
+    await save(yealink_check_sync=True)
+    assert state["apply_status"] == "waiting_idle"
+    lab.runtime.endpoints.release_call("sip:first", "busy")
+    for invalid in ("Yealink SIP-T46UX 108.86.0.77", f"{agent} 805e0c000002", f"Yealink {product}", ""):
+        contact.user_agent = invalid
+        await manager._async_apply_if_needed(data)
+        assert state["apply_status"] == "pending"
+    contact.user_agent = agent
+    contacts.append(contact)
+    await manager._async_apply_if_needed(data)
+    contacts.pop()
+    sender.async_check_sync.assert_not_awaited()
+    contact.user_agent = f"{agent} {data['mac']}"
+    await manager._async_apply_if_needed(data)
+    await manager._async_apply_if_needed(data)
+    sender.async_check_sync.assert_awaited_once()
+    assert state["apply_method"] == "yealink_check_sync" and state["apply_status"] == "requested"
+    assert state["device_download_revision"] == downloaded
+    assert await read(host) and state["device_download_revision"] == state["desired_revision"]
+    # Revocation during the durable reservation must still stop this request.
+    persist = manager._persist_fields
+
+    async def revoke_before_send(owner, *fields):
+        await persist(owner, *fields)
+        if "apply_attempted_revision" in fields:
+            lab.hass.config_entries.async_update_subentry(lab.entry, record, data={**data, "yealink_check_sync": False})
+
+    monkeypatch.setattr(manager, "_persist_fields", revoke_before_send)
+    await save(name="Revoked before dispatch")
+    assert record.data["yealink_check_sync"] is False
+    await manager._async_apply_if_needed(dict(record.data))
+    assert state["apply_status"] == "manual"
+    sender.async_check_sync.assert_awaited_once()

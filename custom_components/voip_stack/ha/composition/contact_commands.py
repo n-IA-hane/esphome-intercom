@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from ...pbx.contacts.model import AccountLink
 from ...pbx.plan.roster import parse_roster_json
 from ..configuration.account_records import (
-    account_identity, phone_endpoint_id, route_account_identity, sip_account_subentries, validate_account_person,
+    account_identity, account_owns_name, phone_endpoint_id, route_account_identity, sip_account_subentries, validate_account_person,
 )
 from ..configuration.contact_rules import bulk_namespace_conflicts
 from ..configuration.contact_config import contact_subentries, contact_subentry_identity
@@ -178,7 +178,7 @@ def async_register_contact_websocket(hass: HomeAssistant) -> None:
     from .contact_mailbox import async_mailbox_options, async_remove_recipient, async_set_voicemail
     async_register_contact_commands(
         hass,
-        ContactCommandPorts(domain=DOMAIN, subentry_contacts=_subentry_contacts, check_namespace=_check_namespace,
+        ContactCommandPorts(domain=DOMAIN, account_owns_name=account_owns_name, subentry_contacts=_subentry_contacts, check_namespace=_check_namespace,
             bulk_check_namespace=_bulk_check_namespace, prepare_group_release=_prepare_group_release,
             directory_uri=directory_uri, directory_owners=destination_owners,
             check_destination=check_destination, prepare_destination=prepare_destination,

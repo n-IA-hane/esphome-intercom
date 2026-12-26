@@ -375,7 +375,7 @@ export function dialableExtension(row) {
 export function phonebookFields(row) {
   return [row.id, publicDisplayName(row), row.extension, dialableExtension(row), contactNumbers(row),
     row.metadata?.organization, row.metadata?.categories, row.sip_uri, row.metadata?.linked_contact_id,
-    publicDialTarget(row)];
+    row.metadata?.linked_account_id, row.metadata?.number_labels, publicDialTarget(row)];
 }
 
 // The sensor can retain formatting from an imported file. Search returns
@@ -385,6 +385,13 @@ export function telephoneAddress(raw) {
   if (/^\s*sips?:/i.test(text) || text.includes("@")) return "";
   const digits = text.replace(/[^\d*#]/g, "");
   return digits && (/^[\s(]*\+/.test(text) ? "+" : "") + digits;
+}
+
+const NUMBER_LABELS = {cell:"Mobile", home:"Home", work:"Work", fax:"Fax", other:"Other"};
+
+export function numberLabel(row, address, t) {
+  const kind = row.metadata?.number_labels?.[telephoneAddress(address)];
+  return Object.hasOwn(NUMBER_LABELS, kind) ? t(NUMBER_LABELS[kind]) : "";
 }
 
 function routeKey(address) {
@@ -416,14 +423,16 @@ export function stillListed(rows, choice) {
 export function groupPhonebook(rows) {
   const people = new Map(rows.filter(row => row.enabled !== false && row.metadata?.contact_source === "manual")
     .map(row => [row.id, []]));
+  const lines = new Map(rows.filter(row => row.enabled !== false && isPhone(row) &&
+    !row.metadata?.linked_account_id).map(row => [row.id, []]));
   const visible = rows.filter(row => {
-    const accounts = people.get(row.metadata?.linked_contact_id);
+    const accounts = people.get(row.metadata?.linked_contact_id) || lines.get(row.metadata?.linked_account_id);
     if (!accounts || !isPhone(row) || row.enabled === false) return true;
     accounts.push(row);
     return false;
   });
   return visible.map(row => {
-    const accounts = people.get(row.id);
+    const accounts = people.get(row.id) || lines.get(row.id);
     return accounts?.length ? {...row, metadata:{...row.metadata, linked_accounts:accounts}} : row;
   });
 }
@@ -600,12 +609,11 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
       const address = publicDialTarget(source);
       if (address) options.push({source, address, choices:link.quick_choices, text:accountLabel(source)});
     }
-    const labels = {cell:"Mobile", home:"Home", work:"Work", fax:"Fax", other:"Other"};
     for (const address of destinations(row)) {
-      const kind = row.metadata?.number_labels?.[address];
-      const prefix = Object.hasOwn(labels, kind) ? t(labels[kind]) + " · " : "";
-      const text = prefix + publicDisplayAddress(address);
-      options.push({source:row, address, choices, text});
+      const kind = numberLabel(row, address, t);
+      const text = (kind ? kind + " · " : "") + publicDisplayAddress(address);
+      if (isPhone(row) && options.length) options.unshift({source:row, address, choices, text:accountLabel(row)});
+      else options.push({source:row, address, choices, text});
     }
     if (!options.length || row.enabled === false) return;
     const entry = element("div", "directory-entry");
@@ -701,7 +709,8 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
         const publishedAddress = publicDialTarget(source);
         if (isPhone(source) ? String(row.extension || "") !== String(source.extension || "") : address !== publishedAddress &&
             (!/^sips?:/i.test(address) || routeKey(address) !== routeKey(publishedAddress))) continue;
-        append(source, request, row.quick_choices);
+        const links = isPhone(source) && row.metadata?.linked_accounts;
+        append(links ? {...source, metadata:{...source.metadata, linked_accounts:links}} : source, request, row.quick_choices);
       } else append(row, request, row.quick_choices);
     }
     refreshStars(true);

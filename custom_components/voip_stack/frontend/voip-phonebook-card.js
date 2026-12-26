@@ -9,10 +9,10 @@ const PHONEBOOK_MODULE_VERSION = (() => {
 })();
 const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 
-const { publicDisplayName, publicDisplayAddress } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
+const { publicDialTarget, publicDisplayName, publicDisplayAddress } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 const { installWheelScrollHandoff } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
-const { AccountDirectory, accountLabel, groupPhonebook, localPhonebookPage, contactNumbers, telephoneAddress, dialableExtension, phonebookControls, phonebookStyles, openPhonebook, stillListed, inPhonebook, phonebookFields, renderQuickContacts } =
+const { AccountDirectory, accountLabel, groupPhonebook, localPhonebookPage, contactNumbers, numberLabel, telephoneAddress, dialableExtension, phonebookControls, phonebookStyles, openPhonebook, stillListed, inPhonebook, phonebookFields, renderQuickContacts } =
   await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(PHONEBOOK_MODULE_VERSION)}`);
 export { AccountDirectory, openPhonebook, stillListed, dialableExtension, inPhonebook, renderQuickContacts };
 
@@ -106,12 +106,16 @@ class VoipPhonebookView extends HTMLElement {
 
     const details = document.createElement("div");
     details.className = "details";
-    for (const account of contact.metadata?.linked_accounts || []) {
+    const linked = contact.metadata?.linked_accounts || [];
+    const lineGroup = linked.length && !contact.metadata?.contact_source;
+    for (const account of lineGroup ? [contact, ...linked] : linked) {
       const route = document.createElement("div");
-      route.textContent = "↳ " + accountLabel(account);
+      const login = publicDisplayAddress(publicDialTarget(account));
+      const label = accountLabel(account);
+      route.textContent = "↳ " + label + (!account.extension && login && login !== label ? " · " + login : "");
       details.appendChild(route);
     }
-    const dialExtension = dialableExtension(contact);
+    const dialExtension = !lineGroup && dialableExtension(contact);
     if (dialExtension) {
       const extension = document.createElement("div");
       const arrow = document.createElement("span");
@@ -130,7 +134,8 @@ class VoipPhonebookView extends HTMLElement {
       arrow.className = "arrow";
       arrow.textContent = "↳";
       const label = document.createElement("span");
-      label.textContent = voipStackTranslate(this._hass, "Number:");
+      const kind = numberLabel(contact, raw, text => voipStackTranslate(this._hass, text));
+      label.textContent = kind || voipStackTranslate(this._hass, "Number:");
       // A SIP address in an imported number field is not a telephone number.
       const digits = telephoneAddress(raw);
       const link = document.createElement(digits ? "a" : "span");

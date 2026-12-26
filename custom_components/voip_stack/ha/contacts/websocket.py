@@ -122,6 +122,7 @@ class ContactCommandPorts:
     check_destination: Callable[[HomeAssistant, Any, dict], Any]
     prepare_destination: Callable[[HomeAssistant, Any, dict], Callable[[], None]]
     accounts: Callable[[Any], dict[str, dict[str, Any]]]
+    account_owns_name: Callable
     account_key: Callable
     save_identity: Callable
     start_account: Callable
@@ -499,7 +500,9 @@ def _numbers(value: Any, region: str, previous: Contact | None, *, linked: bool)
             raise _Invalid("Choose whether the number is private")
         out.append(ContactNumber(raw=raw, label=label, preferred=bool(item.get("preferred", False)),
                                  number_id=number_id, private=private))
-    if out and not any(n.preferred for n in out):
+    # Older standalone clients sent just strings. An explicit all-false
+    # selection and a linked account both allow no preferred number.
+    if out and not linked and not any(isinstance(item, dict) and "preferred" in item for item in value):
         out[0] = replace(out[0], preferred=True)
     first = next((i for i, n in enumerate(out) if n.preferred), None)
     out = [replace(n, preferred=i == first) for i, n in enumerate(out)]
@@ -597,11 +600,9 @@ def _taken_ids(hass, entry, runtime) -> set[str]:
     return taken
 
 
-def _route_record(entry, contact):
-    from .runtime import account_owns_name
-
+def _route_record(hass, entry, contact):
     record = roster_record_from_contact(contact)
-    if account_owns_name(entry, contact):
+    if _ports(hass).account_owns_name(entry, contact):
         # The account already owns this name. Validate all actual contact routes.
         record["name"] = contact.id
     return record
@@ -610,7 +611,7 @@ def _route_record(entry, contact):
 def _check_namespace(hass: HomeAssistant, entry, contacts: list[Contact], *, replacing: set[str]) -> None:
     """Reject a contact whose extension, number or name shadows an existing route."""
     if contacts:
-        _ports(hass).check_namespace(hass, [_route_record(entry, c) for c in contacts], replacing)
+        _ports(hass).check_namespace(hass, [_route_record(hass, entry, c) for c in contacts], replacing)
 
 
 def _conflicts(
@@ -619,7 +620,7 @@ def _conflicts(
     """Route conflicts of many contacts: ``incoming`` (id), ``name``, ``field`` and ``with`` (owner)."""
     if not contacts:
         return []
-    found = _ports(hass).bulk_check_namespace(hass, [_route_record(entry, c) for c in contacts], replacing)
+    found = _ports(hass).bulk_check_namespace(hass, [_route_record(hass, entry, c) for c in contacts], replacing)
     return [
         {"incoming": contacts[i].id, "name": contacts[i].name, "field": field, "with": owner}
         for i, field, owner in found

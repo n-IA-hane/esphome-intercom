@@ -383,14 +383,14 @@ lvgl:
         align: TOP_MID
         y: 90%
         text: ''
-        text_color: 0xA8A8A8
+        text_color: 0x606060
         text_font: font_clock
     - label:
         id: top_battery_label
         align: TOP_MID
         y: 82%
         text: ''
-        text_color: 0xA8A8A8
+        text_color: 0x606060
         text_font: font_clock
   pages: ${ _phone_pages + _settings_page }
 defaults:
@@ -438,7 +438,7 @@ defaults:
         align: TOP_MID
         y: 8%
         text: "\U000F06CB"
-        text_color: 0xFFFFFF
+        text_color: 0x606060
         text_font: font_title
     - obj:
         id: phone_contacts_container

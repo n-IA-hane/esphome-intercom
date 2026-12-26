@@ -41,8 +41,7 @@ def _load_phonebook_services(monkeypatch):
     const.CONF_ASSIST_EXTENSION = "assist_extension"
     config = types.ModuleType(f"{PACKAGE}.ha.configuration.config")
     config.assist_config = lambda _hass: {}
-    validation = types.ModuleType(f"{PACKAGE}.ha.configuration.config_validation")
-    validation.route_namespace_conflicts = lambda **_kwargs: False
+    const.CONF_PHONEBOOK_CONTACTS = "phonebook_contacts"
     runtime = types.ModuleType(f"{PACKAGE}.ha.presentation.phonebook_runtime")
     runtime.push_roster_json_to_esps = lambda *_args, **_kwargs: None
     runtime_data = types.ModuleType(f"{PACKAGE}.ha.runtime.entry")
@@ -72,7 +71,6 @@ def _load_phonebook_services(monkeypatch):
     for dependency in (
         config,
         const,
-        validation,
         runtime,
         runtime_data,
         roster,
@@ -134,7 +132,7 @@ def test_contact_group_lists_are_validated_as_individual_router_aliases():
     })
     validate_contact_namespace([contact], existing=[{"name": "Reception"}])
     for alias in ("Night", "Ground Floor", "Staff"):
-        with pytest.raises(ValueError, match="conflicts with an existing phone"):
+        with pytest.raises(ValueError, match=f"Contact group '{alias}' conflicts with Contact '{alias}'"):
             validate_contact_namespace([contact], existing=[{"name": alias}])
 
 
@@ -143,5 +141,5 @@ def test_contact_namespace_conflict_is_rejected_before_persistence():
     from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     contact = RosterEntry("kitchen", name="Kitchen", extension="401")
-    with pytest.raises(ValueError, match="conflicts with an existing phone"):
+    with pytest.raises(ValueError, match="Contact extension '401' conflicts with SIP account 'existing'"):
         validate_contact_namespace([contact], existing=[{"username": "existing", "extension": "401"}])

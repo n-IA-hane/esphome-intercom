@@ -195,6 +195,14 @@ reported slot from that card using the same account. See
 
 ### Follow an account's favorites
 
+When adding a phone with an account and supported keys, review the proposed
+layout and confirm it to keep following changes. Leave confirmation off to
+keep manual keys. For an existing phone, use the bindings editor. Saved
+positions stay reserved across pages. Page controls are skipped. With seven
+available positions per page the eighth favorite starts page two. Saving
+the card order queues the latest configuration for each linked phone.
+A phone without automatic refresh needs to fetch it through provisioning.
+
 If Alex and Sam share one desk phone, choose which account supplies the
 buttons. The phone uses a single layout. Picking a different outgoing line
 leaves those buttons in place.
@@ -234,6 +242,13 @@ Local profile providers can declare `sparse_keys: true` together with
 `clear_keys: true` only if their template updates exclusively the requested
 positions, including when retiring a key. Mark a slot `clearable: false`
 when its reset command is unavailable.
+
+### Voicemail on a provisioned line
+
+Profiles with per-line message waiting support receive the PBX's own-mailbox
+code for enabled mailboxes. Select the line on the phone and use its message
+key to listen. A waiting-message count does not provide transcripts or a list
+of recordings. No mailbox PIN is sent to the phone.
 
 ### Managed positions and queue keys
 
@@ -501,6 +516,26 @@ Fanvil documents AutoP separately from its reboot and factory-reset commands.
 See [Active URI specification, sections 3.3 and 3.4](https://www.fanvil.com/Uploads/Temp/download/20200717/5f1124d378924.pdf).
 Actual download, setting readback and uptime continuity are still required to
 qualify a model and firmware; command acceptance alone does not establish them.
+
+### Yealink updates on save
+
+**Request Yealink updates on save** is off by default. It appears for the
+[desk phones and W70B base with exact DHCP matches](PHONE_DISCOVERY_MATRIX.md)
+in the built-in catalog. First confirm **on that phone** that
+`sip.notify_reboot_enable = 0`. The default value `1` can reboot the phone
+on receipt of a notification. VoIP Stack cannot read this setting from a SIP
+registration. Leave the option off if you cannot verify it. Disable it before
+a factory reset and check again after a firmware change. Changing the MAC or
+model clears confirmation.
+
+After the phone has downloaded its own configuration on the LAN, a saved
+revision can trigger one SIP `NOTIFY` with `Event: check-sync;reboot=false`.
+The assigned line must be idle and its registered client must match the
+download address, current DHCP record and model. A custom SIP User-Agent
+may prevent a match. A successful response means the request was accepted.
+Check for a new download and verify the settings on the phone. This path has
+software tests only. See the [Yealink desk phone guide](https://support.yealink.com/docs/sip-t46u/trigger-the-ip-phone-to-perform-auto-provisioning/1a90d9040f38425eb59021e2b6e3911d)
+and [W70B guide](https://support.yealink.com/docs/w70b/trigger-the-ip-phone-to-perform-auto-provisioning/8e81964bcb1b44abbcf8a924ef309095).
 
 ## State and evidence
 

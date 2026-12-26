@@ -14,6 +14,7 @@ import hashlib
 import ipaddress
 import json
 from pathlib import Path
+import re
 import secrets
 import socket
 import time
@@ -36,7 +37,7 @@ from ..configuration.physical_phone_quick import account_layout, bound_owner, fo
 from ...core.utilities.profile_path import safe_profile_path
 from .physical_phone_apply import is_safe_phone_error, safe_phone_error
 from .phone_sync import PhoneSync, desk_name, desk_password, matches_handset
-from ..configuration.phone_enrollment import phone_enrollment_identity
+from ..configuration.phone_enrollment import phone_enrollment_identity, yealink_sync_profile
 from ..runtime.entry import runtime_data
 from ..runtime.phone_profile_catalog import profile_selector
 
@@ -142,8 +143,9 @@ def _freeze(value):
 
 
 def _render_inventory(phone):
-    """Administrative credentials never enter renderer input or dependencies."""
-    return {key: value for key, value in phone.items() if key not in {"admin_username", "admin_password", "pnp_enrollment"}}
+    """Credentials and local delivery permissions do not change the rendered file."""
+    excluded = {"admin_username", "admin_password", "pnp_enrollment", "yealink_check_sync"}
+    return {key: value for key, value in phone.items() if key not in excluded}
 
 
 def _stored_phone_fields(path, identity, fields):
@@ -342,7 +344,8 @@ class PhysicalPhoneProvisioner:
         return {identity for identity, state in self.states.items()
                 if (phone := records.get(identity)) is not None and phone.get("enabled", True)
                 and ((phone.get("admin_username") and phone.get("admin_password"))
-                     or (phone["profile_id"] == "snom/360" and state.get("device_download_revision"))
+                     or ((phone["profile_id"] == "snom/360" or phone.get("yealink_check_sync") is True)
+                         and state.get("device_download_revision"))
                      or self.sync.effective(phone))
                 and not state.get("error")
                 and state.get("apply_status") not in {"requesting", "uncertain", "error", "manual", "not_qualified"}
@@ -441,7 +444,7 @@ class PhysicalPhoneProvisioner:
         return str(URL.build(scheme=capability.get("scheme", "http"), host=host,
                              port=int(capability.get("port", 80)))), instance
 
-    def _snom_resync_contact(self, phone, firmware):
+    def _resync_contact(self, phone, agent_pattern, *, require_dhcp=False):
         """Use a verified physical contact from one of the phone's assigned lines."""
         registrar = self.runtime.services.get("registrar") if self.runtime.sip is not None else None
         if registrar is None:
@@ -450,10 +453,12 @@ class PhysicalPhoneProvisioner:
             endpoint = self.runtime.endpoints.get(line["endpoint_id"])
             if endpoint is None:
                 continue
-            contacts = self._device_contacts(phone, registrar.registered_contacts(endpoint.username))
+            contacts = self._device_contacts(phone, registrar.registered_contacts(endpoint.username),
+                                             require_dhcp=require_dhcp)
             if len(contacts) == 1:
                 contact = contacts[0]
-                if contact.user_agent.casefold() == f"snom360/{firmware}" and contact.transport.upper() in {"UDP", "TCP"}:
+                if (contact.transport.upper() in {"UDP", "TCP"}
+                        and re.fullmatch(agent_pattern, contact.user_agent, re.ASCII | re.IGNORECASE)):
                     return contact
         return None
 
@@ -487,6 +492,11 @@ class PhysicalPhoneProvisioner:
                 and isinstance(resync, dict) and resync.get("method") == "snom_check_sync"
                 and resync.get("qualification") == "documented_request"
                 and isinstance(resync.get("firmwares"), list) and snom_firmware in resync["firmwares"])
+        yealink = (not phone.get("catalog_origin") and phone["profile_id"] == prepared.profile.get("id")
+                   and yealink_sync_profile(prepared.profile))
+        if yealink and phone.get("yealink_check_sync") is not True:
+            status("manual")
+            return
         managed = sync_capability(phone, prepared.profile)
         if managed:
             if self.busy(phone) or state.get("state") == "waiting_idle":
@@ -495,18 +505,23 @@ class PhysicalPhoneProvisioner:
             if prepared.dependencies.phone != _freeze(_render_inventory(phone)):
                 return
             self.sync.reconcile(phone, prepared.profile)
+            if "sync_binding" not in state:
+                await self.sync.recover_download(phone, prepared, state)
             self.sync.verify(phone, managed, state)
             if not self.sync.effective(phone):
                 status("manual")
                 return
-        notify = bool(snom or managed)
+        downloaded_phone = snom or yealink
+        notify = bool(downloaded_phone or managed)
         if not notify and (not isinstance(capability, dict) or capability.get("qualified") is not True
                          or capability.get("method") != "fanvil_native_http"):
             status("not_qualified")
             return
-        if ((snom and (not state.get("device_download_revision")
-                       or state.get("device_download_identity") != phone_enrollment_identity(phone)))
-                or (not notify and (not phone.get("admin_username") or not phone.get("admin_password")))):
+        if downloaded_phone and (not state.get("device_download_revision")
+                                 or state.get("device_download_identity") != phone_enrollment_identity(phone)):
+            status("manual")
+            return
+        if not notify and (not phone.get("admin_username") or not phone.get("admin_password")):
             status("manual")
             return
         revision = state.get("desired_revision", "")
@@ -522,7 +537,7 @@ class PhysicalPhoneProvisioner:
             elif binding.get("registered_revision") == revision:
                 status("registered" if self.sync.sender_target(phone, managed) else "offline")
             return
-        if snom and state.get("device_download_revision") == revision:
+        if downloaded_phone and state.get("device_download_revision") == revision:
             if state.get("apply_status") in {"waiting_idle", "manual", "pending"}:
                 state.pop("apply_status", None)
                 self._changed(identity)
@@ -573,7 +588,12 @@ class PhysicalPhoneProvisioner:
                 def target():
                     if managed:
                         return self.sync.sender_target(phone, managed)
-                    return self._snom_resync_contact(phone, snom_firmware)
+                    if yealink:
+                        model = prepared.profile["model"]
+                        product = "W70B" if model == "w70b" else f"SIP-{model}"
+                        agent = rf"Yealink {product} [0-9]+(?:[.][0-9]+){{3}}(?: {re.escape(phone['mac'])})?"
+                        return self._resync_contact(phone, agent, require_dhcp=True)
+                    return self._resync_contact(phone, re.escape(f"snom360/{snom_firmware}"))
                 contact = target()
                 sender = self.runtime.services.get("udp_listener") if self.runtime.sip else None
                 if contact is None or sender is None:
@@ -607,7 +627,7 @@ class PhysicalPhoneProvisioner:
                 if not still_current or downloaded == revision:
                     raise PhoneApplyDeferred("phone_apply_waiting_idle" if self.busy(phone) else "phone_configuration_changed")
                 try:
-                    send = sender.async_check_sync if managed else sender.async_snom_check_sync
+                    send = sender.async_snom_check_sync if snom else sender.async_check_sync
                     response = await send(contact.contact_uri,
                         (contact.source_host, contact.source_port), contact.transport,
                         active=contact_current, on_sent=dispatch)
@@ -626,7 +646,8 @@ class PhysicalPhoneProvisioner:
                         state.update(apply_status="error", apply_error="phone_apply_authentication_failed"
                             if response.status_code in {401, 407} else "phone_apply_sip_rejected")
                     return
-                result, instance = {"method": "sip_check_sync" if managed else "snom_check_sync"}, ""
+                method = "snom_check_sync" if snom else "yealink_check_sync" if yealink else "sip_check_sync"
+                result, instance = {"method": method}, ""
             else:
                 from homeassistant.helpers.aiohttp_client import async_create_clientsession
                 session = async_create_clientsession(self.hass, auto_cleanup=False,
@@ -696,6 +717,8 @@ class PhysicalPhoneProvisioner:
                     or before.get("host") != phone.get("host") or before.get("catalog_origin") != phone.get("catalog_origin"))):
                 self.sync.forget(identity)
                 state.pop("sync_binding", None)
+                if phone.get("catalog_origin"):
+                    state.pop("device_download_identity", None)
             if (before is not None and self.states.get(identity, {}).get("apply_status") == "error"
                     and any(before.get(key) != phone.get(key) for key in ("admin_username", "admin_password"))):
                 self.states.setdefault(identity, {}).pop("apply_attempted_revision", None)
@@ -871,6 +894,14 @@ class PhysicalPhoneProvisioner:
                 "display_name": endpoint.name, "server": host, "domain": host,
                 "port": int(cfg["sip_port"]), "transport": transport,
                 "expires": 300, "outbound_proxy": ""})
+        if lines and caps.get("line_mailbox") is True:
+            from ..configuration.mailbox_config import mailbox_settings
+            from ..configuration.voicemail_config import mailbox_codes, mailbox_routes_available
+
+            own = mailbox_codes(self.hass).own if mailbox_routes_available(self.hass) else ""
+            for line, binding in zip(lines, phone["lines"], strict=True):
+                settings = mailbox_settings(self.hass, binding["endpoint_id"])
+                line["mailbox_code"] = own if settings.get("enabled") else ""
         requested = getattr(self.hass.config, "language", "en") if phone["follow_ha_language"] else phone["language"]
         language_code, language = "", ""
         if caps.get("languages"):
@@ -960,6 +991,8 @@ class PhysicalPhoneProvisioner:
         state = self.states.setdefault(identity, {})
         if not phone.get("enabled", True):
             state.pop("sync_binding", None)
+            if phone.get("catalog_origin"):
+                state.pop("device_download_identity", None)
             self.sync.forget(identity)
             state.update(state="disabled")
             self.files.pop(identity, None)
@@ -1215,7 +1248,7 @@ class PhysicalPhoneProvisioner:
             return None
         return ContactLease(endpoint.username, contact.contact_uri, contact.capability_generation)
 
-    def _device_contacts(self, phone, contacts):
+    def _device_contacts(self, phone, contacts, *, require_dhcp=False):
         """Correlate an authenticated registration with this physical handset."""
         from ..configuration.phone_enrollment import phone_dhcp_host
 
@@ -1234,7 +1267,7 @@ class PhysicalPhoneProvisioner:
                        and c.username == confirmed.get("current")]
             return matches if len(matches) == 1 else []
         paired = state.get("apply_target_instance")
-        if paired:
+        if paired and not require_dhcp:
             matches = [contact for contact in contacts if contact.instance_id == paired]
             if matches:
                 return matches

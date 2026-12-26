@@ -353,11 +353,13 @@
           "name": "Name",
           "mac": "MAC address",
           "profile_id": "Model telefonu",
+          "yealink_check_sync": "Při uložení požádat telefon Yealink o aktualizaci",
           "update_profile": "Aktualizovat pokyny k nastavení tohoto modelu",
           "account_id": "Jiný SIP účet",
           "account_device": "První účet SIP (volitelné)"
         },
         "data_description": {
+          "yealink_check_sync": "Zapněte až po ověření, že na tomto telefonu platí sip.notify_reboot_enable = 0. Při výchozí hodnotě 1 může požadavek telefon restartovat.",
           "update_profile": "VoIP Stack používá nejnovější pokyny z katalogu k nastavení podporovaných SIP linek, tlačítek a jejich funkcí a k odeslání nastavení do telefonu. Firmware se aktualizuje samostatně.",
           "account_id": "Tuto volbu použijte, když je pole zařízení prázdné.",
           "account_device": "Ponechte pole prázdné pro pozdější přiřazení linky."
@@ -1430,11 +1432,13 @@
             "name": "Name",
             "mac": "MAC address",
             "profile_id": "Model telefonu",
+            "yealink_check_sync": "Při uložení požádat telefon Yealink o aktualizaci",
             "update_profile": "Aktualizovat pokyny k nastavení tohoto modelu",
             "account_id": "Jiný SIP účet",
             "account_device": "První účet SIP (volitelné)"
           },
           "data_description": {
+            "yealink_check_sync": "Zapněte až po ověření, že na tomto telefonu platí sip.notify_reboot_enable = 0. Při výchozí hodnotě 1 může požadavek telefon restartovat.",
             "update_profile": "VoIP Stack používá nejnovější pokyny z katalogu k nastavení podporovaných SIP linek, tlačítek a jejich funkcí a k odeslání nastavení do telefonu. Firmware se aktualizuje samostatně.",
             "account_id": "Tuto volbu použijte, když je pole zařízení prázdné.",
             "account_device": "Ponechte pole prázdné pro pozdější přiřazení linky."
@@ -2167,6 +2171,7 @@
     },
     "physical_phone_quick_action": {
       "options": {
+        "page": "Stránka",
         "follow": "Sledovat tento účet",
         "copy": "Jednorázově zkopírovat",
         "personalize": "Přizpůsobit tato tlačítka",

@@ -161,7 +161,9 @@ an optional space and extension. Each labeled number carries the type
 (`cell`, `home`, `work`, `fax` or `other`), a space and the dialable number.
 The selected account is excluded from its own choices. If a combined entry
 exceeds the firmware choice budget, the server keeps separate entries.
-Quick lists still offer direct dialing for each shortcut.
+When only SIP lines are visible for a shared contact, the first visible line
+supplies the name and primary route. The remaining lines appear in
+`voipSipAccount`. Each favorite still dials its own route directly.
 
 ### Contact photos
 

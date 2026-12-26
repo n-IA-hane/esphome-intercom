@@ -1432,3 +1432,61 @@ def test_standalone_phonebook_groups_public_rows_and_searches_both_routes(phoneb
         assert page.locator(".contact-name").inner_text() == "Alex"
         assert "Office (418)" in page.get_by_role("listitem").inner_text()
         assert page.locator(".details a").get_attribute("href") == "tel:111"
+
+
+def test_standalone_labels_and_shared_sip_lines_without_a_contact_row(phonebook):
+    page = phonebook
+    page.evaluate("""async () => {
+      const first={id:"lab",name:"Study",metadata:{endpoint_kind:"sip_account",username:"lab"}};
+      const next={id:"office",name:"Desk",extension:"418",
+        metadata:{endpoint_kind:"sip_account",username:"office",linked_account_id:"lab"}};
+      const person={id:"alex",name:"Alex",number:"+1 202 555 0111",metadata:{contact_source:"manual",
+        contact_numbers:["+1 202 555 0111","222"],number_labels:{"+12025550111":"cell","222":"work"}}};
+      hass.states["sensor.team"]=sensor([first,next,person]);
+      await mount({entity:"sensor.team"});
+    }""")
+    assert page.get_by_role("listitem").count() == 2
+    alex = page.get_by_role("listitem").filter(has_text="Alex")
+    assert "Mobile" in alex.inner_text() and "Work" in alex.inner_text()
+    assert alex.get_by_role("link").evaluate_all("els=>els.map(e=>e.getAttribute('href'))") == [
+        "tel:+12025550111", "tel:222"]
+    page.get_by_role("searchbox").fill("418")
+    assert page.get_by_role("listitem").count() == 1
+    assert page.locator(".contact-name").inner_text() == "Study"
+    assert "Desk (418)" in page.locator(".details").inner_text()
+    assert "lab" in page.locator(".details").inner_text()
+    assert not page.get_by_role("link").count()
+
+
+@pytest.mark.parametrize("dashboard", [False, True])
+def test_linked_sip_lines_without_public_numbers_use_distinct_logins(request, dashboard):
+    page = request.getfixturevalue("dashboard_page" if dashboard else "card_page")
+    install_quick_contacts(page, dashboard=dashboard)
+    page.evaluate("""dashboard => {
+      const first={id:"kitchen", name:"Kitchen", extension:"102",
+        metadata:{endpoint_kind:"sip_account", username:"kitchen", endpoint_id:"kitchen"}};
+      const next={id:"lab", name:"Study",
+        metadata:{endpoint_kind:"sip_account", username:"lab", endpoint_id:"lab", linked_account_id:"kitchen"}};
+      const client=dashboard?hass:card._hass;
+      const send=client.callWS;
+      client.callWS=async request=>{
+        if (!request.type.endsWith("/search")) return send(request);
+        return {total:1,items:[{...first,metadata:{contact_source:"internal",linked_accounts:[
+          {id:"lab",extension:"",quick_choices:[{key:"second"}]}]},quick_choices:[{key:"first"}]}]};
+      };
+      installBook("A",[first,next]);
+    }""", dashboard)
+    if dashboard:
+        page.locator(".directory-tile button").click()
+    else:
+        page.locator(".destination-select").select_option(label="Phonebook…")
+    page.locator(".directory-person").filter(has_text="Kitchen").click()
+    assert page.locator(".directory-person").count() == 1
+    options = page.locator(".directory-number")
+    assert options.all_text_contents() == ["Kitchen (102)", "Study"]
+    assert page.locator(".directory-numbers .directory-star").count() == 2
+    options.last.click()
+    if not dashboard:
+        page.evaluate("card._els.callBtn.click()")
+    page.wait_for_function("calls.length===1")
+    assert page.evaluate("calls") == ([["studio", "lab"]] if dashboard else ["lab"])

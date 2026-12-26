@@ -936,7 +936,7 @@ async def test_linked_directory_routes_before_paging_and_after_authorization(has
     ws.runtime.endpoints.update("reception", entity_ids=("event.test_reception",))
     contact = ok(await ws.call("save", contact={"name": "Daniele", "share_override": "share",
         "account_links": [{"entry_id": ws.entry.entry_id, "subentry_id": p.subentry_id} for p in (phone, other)],
-        "numbers": [{"raw": "+12025550101", "label": "cell", "private": False},
+        "numbers": [{"raw": "+12025550101", "label": "cell", "private": False, "preferred": True},
                     {"raw": "+12025550102", "label": "work", "private": True}]}))["contact"]
     snapshot = await async_refresh_directory(hass, peers=[])
     published = ws.runtime.phonebook._published_rows(snapshot)
@@ -1007,7 +1007,12 @@ async def test_linked_directory_routes_before_paging_and_after_authorization(has
     await async_refresh_directory(hass, peers=[])
     page = ok(await search(client, endpoint_id="reception", include_quick=True, query="418"))
     row, = page["items"]
-    assert row["id"] == "studio" and "linked_accounts" not in row["metadata"]
+    # The viewer can still see both SIP lines. Their grouping must not
+    # reveal the contact label or either of its now-private numbers.
+    assert {row["id"], *(a["id"] for a in row["metadata"]["linked_accounts"])} == {"studio", "desk"}
+    assert "Daniele" not in str(page) and "1202555010" not in str(page)
+    assert "linked_account_id" not in dump_roster_json(ws.runtime.phonebook._published_rows(directory.snapshot()))
+    assert not any("voipsipaccount" in attrs for _, attrs, _ in server.browse_records(""))
 
 
 async def test_quick_one_exception_still_follows_shared_changes(hass, ws, hass_ws_client, hass_read_only_access_token):
@@ -1089,8 +1094,8 @@ async def test_unmanaged_directory_service_cannot_create_phantom_stars(ws):
     assert _assignments(ws.store, PanelRow(service, "assist", True), {"desk"}) == []
 
 
-@pytest.mark.parametrize("private", [False, True])
-async def test_esp_linked_sip_name_only_offers_public_preferred_mobile(hass, ws, private):
+@pytest.mark.parametrize(("private", "preferred"), [(False, True), (False, False), (True, False)])
+async def test_esp_linked_sip_name_only_offers_public_preferred_mobile(hass, ws, private, preferred):
     from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer
     from .test_contact_sharing_ldap_ha import query
 
@@ -1098,7 +1103,7 @@ async def test_esp_linked_sip_name_only_offers_public_preferred_mobile(hass, ws,
     add_account(ws, "reception", extension="420")
     ok(await ws.call("save", contact={"name": "Casa", "share_override": "share",
         "account_links": [{"entry_id": ws.entry.entry_id, "subentry_id": phone.subentry_id}],
-        "numbers": [{"raw": "+12025550129", "label": "cell", "private": private, "preferred": True}]}))
+        "numbers": [{"raw": "+12025550129", "label": "cell", "private": private, "preferred": preferred}]}))
     await async_refresh_directory(hass, peers=[])
     directory = ws.runtime.directory
 
@@ -1115,7 +1120,7 @@ async def test_esp_linked_sip_name_only_offers_public_preferred_mobile(hass, ws,
             assert any(row["uid"] == ("casa",) for _, row in rows)
         else:
             row, = [r for _, r in rows if r.get("cn") == ("Casa",)]
-            assert row["voippreferrednumber"] == ("+12025550129",)
+            assert row.get("voippreferrednumber") == (("+12025550129",) if preferred else None)
             assert row["voipsipaccount"] == ("casa",)
             assert row["voipnumberlabel"] == ("cell +12025550129",)
     finally:
@@ -1142,3 +1147,67 @@ async def test_grouped_private_mobile_keeps_the_sip_star_and_its_audience(hass, 
                      add=[], remove=[viewer.subentry_id]))
     updated, = ok(await ws.call("list", query="Casa", include_quick=True))["items"]
     assert viewer.subentry_id not in updated["assignments"][0]["selected"]
+
+
+async def test_visible_sip_siblings_group_without_exposing_private_details(hass, ws, hass_ws_client):
+    from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer
+    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
+    from .test_contact_sharing_ldap_ha import query
+
+    websocket_api.async_register_command(hass, websocket_search)
+    client = await hass_ws_client(hass)
+    viewer, _ = add_account(ws, "reception", extension="420")
+    ws.runtime.endpoints.update("reception", entity_ids=("event.test_reception",))
+    lines = [add_account(ws, key, extension=ext)[0] for key, ext in
+             (("studio", "418"), ("desk", ""), ("hiddenline", "439"))]
+    ws.store.set_destination_visibility(lines[-1].subentry_id, "hidden", ())
+    saved = ok(await ws.call("save", contact={"name": "Confidential", "email": "private@example.org",
+        "account_links": [{"entry_id": ws.entry.entry_id, "subentry_id": row.subentry_id} for row in lines],
+        "numbers": [{"raw": "+12025550129", "label": "cell", "private": True}]}))["contact"]
+    snapshot = await async_refresh_directory(hass, peers=[])
+    serialized = dump_roster_json(ws.runtime.phonebook._published_rows(snapshot))
+    rows = json.loads(serialized)["contacts"]
+    visible = [r for r in rows if r["id"] in {"studio", "desk"}]
+    assert len(visible) == 2
+    assert visible[1]["metadata"]["linked_account_id"] == visible[0]["id"]
+    for term in ("418", "desk"):
+        result = ok(await search(client, endpoint_id="reception", include_quick=True, query=term, limit=1))
+        assert result["total"] == 1
+        main, = result["items"]
+        linked, = main["metadata"]["linked_accounts"]
+        assert {main["id"], linked["id"]} == {"studio", "desk"}
+        assert main["quick_choices"][0]["key"] != linked["quick_choices"][0]["key"]
+
+    async def authenticate(username, password):
+        return username if username == "reception" and password == b"fixture-only-password" else None
+
+    directory = ws.runtime.directory
+    server = LdapDirectoryServer(directory, authenticate, contact_book=lambda: directory.contact_book)
+    await server.async_start("127.0.0.1", 0)
+    try:
+        async def read(*attributes):
+            return [r for _, r in await query(server, "reception", managed=False,
+                                              attributes=("uid", "cn", "telephoneNumber", *attributes))
+                    if "uid" in r]
+
+        plain = await read()
+        assert {r["uid"][0] for r in plain} >= {"studio", "desk"}
+        grouped = await read("voipSipAccount", "voipNumberLabel")
+        primary, = [r for r in grouped if r["uid"][0] in {"studio", "desk"}]
+        extra, = primary["voipsipaccount"]
+        assert {primary["uid"][0], extra.split()[0]} == {"studio", "desk"}
+        assert "voipnumberlabel" not in primary
+        for secret in ("confidential", saved["id"], "12025550129", "hiddenline", "private@example.org",
+                       viewer.subentry_id, *(r.subentry_id for r in lines)):
+            assert secret.casefold() not in str((serialized, result, plain, grouped)).casefold()
+        for own in ("desk", "studio"):
+            assert not any("voipsipaccount" in attrs for _, attrs, _ in server.browse_records("", own=own))
+        ok(await ws.call("save", contact={**saved, "share_override": "hide"}))
+        snapshot = await async_refresh_directory(hass, peers=[])
+        assert "linked_account_id" not in dump_roster_json(ws.runtime.phonebook._published_rows(snapshot))
+        assert not any("voipsipaccount" in r for r in await read("voipSipAccount"))
+        page = ok(await search(client, endpoint_id="reception", include_quick=True, query="418"))
+        row, = page["items"]
+        assert row["id"] == "studio" and "linked_accounts" not in row["metadata"]
+    finally:
+        await server.async_close()

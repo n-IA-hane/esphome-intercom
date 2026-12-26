@@ -4,6 +4,12 @@
 // https://github.com/sponsors/n-IA-hane
 
 const CS = {
+  "Refresh now": "Obnovit",
+  "Live on": "Živě zapnuto",
+  "Live off": "Živě vypnuto",
+  "Pause live updates": "Pozastavit",
+  "Start live updates": "Spustit",
+  "Screen changed. Tap again.": "Obraz se změnil. Klepněte znovu.",
   "{field} '{value}' is already used by {kind} '{owner}'.": "{field} '{value}' již používá {kind} '{owner}'.",
   "Parking": "Parkování",
   "Route": "Cíl",
@@ -96,7 +102,7 @@ const CS = {
   "Add a contact or import a file to start your phonebook.": "Začněte přidáním kontaktu nebo importem souboru do telefonního seznamu.",
   "No matches. Try a different name or clear the filters.": "Nic nenalezeno. Zkuste jiné jméno nebo zrušte filtry.",
   "All numbers are hidden. To share a number, clear its checkbox and choose who can find it in Phonebook.": "Všechna čísla jsou skrytá. Chcete-li číslo sdílet, zrušte u něj zaškrtnutí a vyberte, kdo ho najde v telefonním seznamu.",
-  "Choose a preferred number for Favorites. You can still pick another number in Phonebook.": "Vyberte preferované číslo pro oblíbené. V telefonním seznamu můžete zvolit i jiné číslo.",
+  "Preferred is optional. When several destinations are visible, a short tap in the ESP phonebook calls the preferred number. Leave it unchecked to choose each time. Follow Me works either way.": "Volba je nepovinná. Pokud je vidět více cílů, klepnutím v seznamu ESP zavoláte na preferované číslo. Bez výběru se telefon zeptá. Follow Me funguje v obou případech.",
   "Want this person to have an extension?": "Chcete této osobě přidělit linku?",
   "Save just the contact for an outside number. To register a phone, link or create a SIP account.": "Pro externí číslo stačí uložit kontakt. K registraci telefonu propojte nebo vytvořte účet SIP.",
   "Choose the SIP account that belongs to this person. Linking it keeps the existing phone settings.": "Vyberte účet SIP této osoby. Při propojení se zachová stávající nastavení telefonu.",
@@ -718,6 +724,12 @@ const CS = {
 };
 
 const PT_BR = {
+  "Refresh now": "Atualizar agora",
+  "Live on": "Ao vivo",
+  "Live off": "Pausado",
+  "Pause live updates": "Pausar",
+  "Start live updates": "Iniciar",
+  "Screen changed. Tap again.": "Tela alterada. Toque novamente.",
   "{field} '{value}' is already used by {kind} '{owner}'.": "{field} '{value}' já está em uso por {kind} '{owner}'.",
   "Parking": "Estacionamento",
   "Route": "Destino",
@@ -810,7 +822,7 @@ const PT_BR = {
   "Add a contact or import a file to start your phonebook.": "Para começar, adicione um contato ou importe um arquivo para a agenda.",
   "No matches. Try a different name or clear the filters.": "Nenhum resultado. Tente outro nome ou limpe os filtros.",
   "All numbers are hidden. To share a number, clear its checkbox and choose who can find it in Phonebook.": "Todos os números estão ocultos. Para compartilhar um número, desmarque a caixa dele e escolha quem pode encontrá-lo na agenda.",
-  "Choose a preferred number for Favorites. You can still pick another number in Phonebook.": "Escolha o número preferido para os favoritos. Você ainda pode selecionar outro número na agenda.",
+  "Preferred is optional. When several destinations are visible, a short tap in the ESP phonebook calls the preferred number. Leave it unchecked to choose each time. Follow Me works either way.": "A preferência é opcional. Com vários destinos visíveis, um toque na agenda ESP liga para o número preferido. Deixe desmarcado para escolher a cada chamada. Follow Me funciona nos dois casos.",
   "Want this person to have an extension?": "Quer atribuir um ramal a esta pessoa?",
   "Save just the contact for an outside number. To register a phone, link or create a SIP account.": "Para um número externo, basta salvar o contato. Para registrar um telefone, vincule ou crie uma conta SIP.",
   "Choose the SIP account that belongs to this person. Linking it keeps the existing phone settings.": "Escolha a conta SIP dessa pessoa. O vínculo mantém as configurações atuais do telefone.",
@@ -1517,6 +1529,12 @@ const PT_BR = {
 };
 
 const DE = {
+  "Refresh now": "Jetzt aktualisieren",
+  "Live on": "Live an",
+  "Live off": "Live aus",
+  "Pause live updates": "Live pausieren",
+  "Start live updates": "Live starten",
+  "Screen changed. Tap again.": "Bild geändert. Erneut tippen.",
   "{field} '{value}' is already used by {kind} '{owner}'.": "{field} '{value}' wird bereits von {kind} '{owner}' verwendet.",
   "Parking": "Parken",
   "Route": "Ziel",
@@ -1609,7 +1627,7 @@ const DE = {
   "Add a contact or import a file to start your phonebook.": "Fügen Sie den ersten Kontakt hinzu oder importieren Sie eine Datei ins Telefonbuch.",
   "No matches. Try a different name or clear the filters.": "Keine Treffer. Versuchen Sie einen anderen Namen oder setzen Sie die Filter zurück.",
   "All numbers are hidden. To share a number, clear its checkbox and choose who can find it in Phonebook.": "Alle Nummern sind ausgeblendet. Entferne das Häkchen bei einer Nummer und wähle, wer sie im Telefonbuch finden darf.",
-  "Choose a preferred number for Favorites. You can still pick another number in Phonebook.": "Wählen Sie eine bevorzugte Nummer für die Favoriten. Im Telefonbuch können Sie weiterhin eine andere Nummer auswählen.",
+  "Preferred is optional. When several destinations are visible, a short tap in the ESP phonebook calls the preferred number. Leave it unchecked to choose each time. Follow Me works either way.": "Bei mehreren sichtbaren Zielen wählt ein kurzes Tippen im ESP-Telefonbuch die bevorzugte Nummer. Ohne Auswahl fragt das Telefon jedes Mal. Follow Me funktioniert in beiden Fällen.",
   "Want this person to have an extension?": "Möchten Sie dieser Person eine Nebenstelle zuweisen?",
   "Save just the contact for an outside number. To register a phone, link or create a SIP account.": "Für eine externe Rufnummer genügt es, den Kontakt zu speichern. Um ein Telefon zu registrieren, verknüpfen oder erstellen Sie ein SIP-Konto.",
   "Choose the SIP account that belongs to this person. Linking it keeps the existing phone settings.": "Wählen Sie das SIP-Konto dieser Person. Die bisherigen Telefoneinstellungen bleiben erhalten.",
@@ -2231,6 +2249,12 @@ const DE = {
 };
 
 const FR = {
+  "Refresh now": "Actualiser",
+  "Live on": "Direct actif",
+  "Live off": "Direct arrêté",
+  "Pause live updates": "Suspendre le direct",
+  "Start live updates": "Lancer le direct",
+  "Screen changed. Tap again.": "Écran modifié. Touchez à nouveau.",
   "{field} '{value}' is already used by {kind} '{owner}'.": "{field} « {value} » est déjà utilisé par {kind} « {owner} ».",
   "Parking": "Parcage",
   "Route": "Destination",
@@ -2323,7 +2347,7 @@ const FR = {
   "Add a contact or import a file to start your phonebook.": "Pour commencer, ajoutez un contact ou importez un fichier dans l'annuaire.",
   "No matches. Try a different name or clear the filters.": "Aucun résultat. Essayez un autre nom ou effacez les filtres.",
   "All numbers are hidden. To share a number, clear its checkbox and choose who can find it in Phonebook.": "Tous les numéros sont masqués. Pour en partager un, décochez sa case et choisissez qui peut le trouver dans l'annuaire.",
-  "Choose a preferred number for Favorites. You can still pick another number in Phonebook.": "Choisissez un numéro préféré pour les favoris. Vous pourrez toujours en choisir un autre dans l'annuaire.",
+  "Preferred is optional. When several destinations are visible, a short tap in the ESP phonebook calls the preferred number. Leave it unchecked to choose each time. Follow Me works either way.": "Le choix est facultatif. Si plusieurs destinations sont visibles, un appui bref dans l'annuaire ESP appelle le numéro préféré. Décochez pour choisir à chaque appel. Follow Me reste disponible.",
   "Want this person to have an extension?": "Voulez-vous attribuer un poste à cette personne ?",
   "Save just the contact for an outside number. To register a phone, link or create a SIP account.": "Pour un numéro externe, il suffit d'enregistrer le contact. Pour enregistrer un téléphone, associez ou créez un compte SIP.",
   "Choose the SIP account that belongs to this person. Linking it keeps the existing phone settings.": "Choisissez le compte SIP de cette personne. L'association conserve les paramètres du téléphone.",
@@ -2945,6 +2969,12 @@ const FR = {
 };
 
 const IT = {
+  "Refresh now": "Aggiorna ora",
+  "Live on": "Live attivo",
+  "Live off": "Live spento",
+  "Pause live updates": "Pausa aggiornamenti",
+  "Start live updates": "Avvia aggiornamenti",
+  "Screen changed. Tap again.": "Schermata cambiata. Tocca di nuovo.",
   "{field} '{value}' is already used by {kind} '{owner}'.": "{field} '{value}' è già in uso da {kind} '{owner}'.",
   "Parking": "Parcheggio",
   "Route": "Destinazione",
@@ -3037,7 +3067,7 @@ const IT = {
   "Add a contact or import a file to start your phonebook.": "Per iniziare, aggiungi un contatto o importa un file.",
   "No matches. Try a different name or clear the filters.": "Nessun risultato. Prova un altro nome o rimuovi i filtri.",
   "All numbers are hidden. To share a number, clear its checkbox and choose who can find it in Phonebook.": "Tutti i numeri sono nascosti. Per condividerne uno, togli la spunta e scegli chi può trovarlo in rubrica.",
-  "Choose a preferred number for Favorites. You can still pick another number in Phonebook.": "Scegli il numero da usare nei preferiti. In Rubrica puoi scegliere anche gli altri.",
+  "Preferred is optional. When several destinations are visible, a short tap in the ESP phonebook calls the preferred number. Leave it unchecked to choose each time. Follow Me works either way.": "Preferito è facoltativo. Con più recapiti visibili, un tocco breve nella rubrica ESP chiama il numero preferito. Lascia la casella vuota per scegliere ogni volta. Follow Me funziona in entrambi i casi.",
   "Want this person to have an extension?": "Vuoi assegnare un interno a questa persona?",
   "Save just the contact for an outside number. To register a phone, link or create a SIP account.": "Per un numero esterno basta il contatto. Per registrare un telefono, associa o crea un account SIP.",
   "Choose the SIP account that belongs to this person. Linking it keeps the existing phone settings.": "Scegli l'account SIP della persona. Il telefono mantiene le sue impostazioni.",
@@ -3659,6 +3689,12 @@ const IT = {
 };
 
 const AR = {
+  "Refresh now": "تحديث الآن",
+  "Live on": "البث يعمل",
+  "Live off": "البث متوقف",
+  "Pause live updates": "إيقاف مؤقت",
+  "Start live updates": "تشغيل البث",
+  "Screen changed. Tap again.": "تغيرت الشاشة. المس مجددا.",
   "{field} '{value}' is already used by {kind} '{owner}'.": "{field} «{value}» مستخدم بالفعل من قبل {kind} «{owner}».",
   "Parking": "انتظار المكالمة",
   "Route": "وجهة",
@@ -3751,7 +3787,7 @@ const AR = {
   "Add a contact or import a file to start your phonebook.": "ابدأ بإضافة جهة اتصال أو استيراد ملف إلى دليل الهاتف.",
   "No matches. Try a different name or clear the filters.": "لا توجد نتائج. جرّب اسمًا آخر أو أزل عوامل التصفية.",
   "All numbers are hidden. To share a number, clear its checkbox and choose who can find it in Phonebook.": "جميع الأرقام مخفية. لمشاركة رقم، أزل علامة الاختيار بجانبه واختر من يمكنه العثور عليه في دليل الهاتف.",
-  "Choose a preferred number for Favorites. You can still pick another number in Phonebook.": "اختر رقمًا مفضّلًا للمفضلة. يمكنك اختيار رقم آخر من دليل الهاتف.",
+  "Preferred is optional. When several destinations are visible, a short tap in the ESP phonebook calls the preferred number. Leave it unchecked to choose each time. Follow Me works either way.": "اختيار الرقم المفضل اختياري. عند توفر عدة وجهات تتصل النقرة القصيرة في دليل ESP بالرقم المفضل. اتركه فارغًا للاختيار في كل مرة. تعمل ميزة Follow Me في الحالتين.",
   "Want this person to have an extension?": "هل تريد تخصيص رقم داخلي لهذا الشخص؟",
   "Save just the contact for an outside number. To register a phone, link or create a SIP account.": "للأرقام الخارجية، يكفي حفظ جهة الاتصال. لتسجيل هاتف، اربط حساب SIP أو أنشئ حسابًا جديدًا.",
   "Choose the SIP account that belongs to this person. Linking it keeps the existing phone settings.": "اختر حساب SIP لهذا الشخص. يحتفظ الهاتف بإعداداته الحالية عند الربط.",

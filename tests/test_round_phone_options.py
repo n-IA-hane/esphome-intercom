@@ -86,3 +86,18 @@ def test_v1_full_preserves_its_direct_swipe_from_assist_to_contacts_or_options(w
         assert "ui_voip_gain_slider" in text(by_id(options, "settings_voip_controls"))
     else:
         assert "ui_sip_accounts" not in text(options)
+
+
+@pytest.mark.parametrize("recipe", [
+    "voip-only/single-bus/spotpear-ball-v2-voip.yaml",
+    "full-experience/single-bus/spotpear-ball-v2-full-afe.yaml",
+    "voip-only/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-voip.yaml",
+    "experimental/waveshare-s3-touch-lcd-1.85c/waveshare-s3-touch-lcd-1.85c-box-full-afe.yaml",
+])
+def test_round_static_status_and_contacts_icon_share_dim_gray(recipe):
+    display = profile(recipe)["lvgl"]
+    for name in ("top_clock_label", "top_battery_label"):
+        assert by_id(display["top_layer"], name)["text_color"] == 0x606060
+    contacts = by_id(display["pages"], "call_idle_page")
+    icon, = [label for label in nodes(contacts) if label.get("text") == "\U000F06CB"]
+    assert icon["text_color"] == 0x606060

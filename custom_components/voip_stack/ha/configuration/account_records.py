@@ -85,6 +85,18 @@ def validate_account_person(hass, value, *, current=None) -> str:
     return value
 
 
+def account_owns_name(entry, contact):
+    """Only an explicit link can reserve this label for its own SIP login."""
+    if not contact or not contact.name or not entry:
+        return False
+    for link in contact.account_links:
+        account = entry.subentries.get(link.subentry_id)
+        if (link.entry_id == entry.entry_id and account and is_sip_account(account)
+                and str(account.data.get("username") or "").strip().casefold() == contact.name.strip().casefold()):
+            return True
+    return False
+
+
 def linked_contact(entry, row):
     store = getattr(getattr(entry, "runtime_data", None), "contacts", None)
     if store is not None and getattr(row, "subentry_id", None):

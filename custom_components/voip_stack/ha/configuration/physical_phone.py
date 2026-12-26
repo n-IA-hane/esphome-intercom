@@ -209,8 +209,12 @@ def normalize_physical_phone(data, *, previous=None):
     if (len(admin_username) > 128 or ":" in admin_username or len(admin_password) > 512
             or any(ord(char) < 32 or ord(char) == 127 for char in admin_username + admin_password)):
         raise ValueError("invalid_phone_admin_credentials")
+    # Confirmation of the running Yealink setting belongs to this handset only.
+    same_handset = not old or (old.get("mac", mac) == mac and old.get("profile_id", profile) == profile)
+    confirmed = same_handset and data.get("yealink_check_sync", old.get("yealink_check_sync")) is True
     return {
         "schema_version": 1,
+        **({"yealink_check_sync": confirmed} if confirmed or "yealink_check_sync" in old else {}),
         **({"provisioning_address": address} if address else {}),
         "phone_id": str(old.get("phone_id") or data.get("phone_id") or physical_phone_id(draft_physical_subentry())),
         "mac": mac, "name": name, "profile_id": profile,

@@ -64,12 +64,20 @@ def directory_page(book, query, offset, limit, viewer="", destinations=(), selec
             continue
         identity = contact.id if manual else ldap_contact_uid(contact)
         candidates.append((contact.display_name(), identity, contact, number, uri, extension))
+    siblings = {}
     if merge:
+        folded = set()
+        for key, lines in links.items():
+            if len(lines) > 1 and book.group_lines(key, viewer):
+                siblings[lines[0].id] = lines[1:]
+                folded.update(line.id for line in lines[1:])
         for row in destinations:
             if not row.metadata.get("directory_destination") or row.linked_contact_id in grouped:
                 continue
             uri = next(portable_sip_uris([row.sip_uri]), "") if row.sip_uri and not row.addressing.managed_account else ""
-            if not matches(row, uri):
+            if row.id in folded:
+                continue
+            if not matches(row, uri) and not any(map(matches, siblings.get(row.id, ()))):
                 continue
             candidates.append((row.display_name, row.id, row, row.number, uri, row.extension))
         candidates.sort(key=lambda item: (item[0].casefold(), item[1]))
@@ -91,6 +99,8 @@ def directory_page(book, query, offset, limit, viewer="", destinations=(), selec
                 metadata["linked_accounts"] = [{"id": a.id, "extension": a.extension} for a in links[identity]]
         else:
             metadata = {"contact_source": "internal", "quick_dial": record.metadata.get("quick_dial", True)}
+            if identity in siblings:
+                metadata["linked_accounts"] = [{"id": a.id, "extension": a.extension} for a in siblings[identity]]
         items.append({"id": identity, "name": name, "extension": extension,
                       "number": number, "sip_uri": uri, "metadata": metadata})
     return {"items": items, "total": total}

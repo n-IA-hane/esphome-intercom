@@ -353,11 +353,13 @@
           "name": "Nome",
           "mac": "Indirizzo MAC",
           "profile_id": "Modello del telefono",
+          "yealink_check_sync": "Richiedi l'aggiornamento dello Yealink al salvataggio",
           "update_profile": "Aggiorna le istruzioni di configurazione per questo modello",
           "account_id": "Altro account SIP",
           "account_device": "Primo account SIP (facoltativo)"
         },
         "data_description": {
+          "yealink_check_sync": "Attiva solo dopo aver verificato che sip.notify_reboot_enable = 0 su questo telefono. Con il valore predefinito 1 il telefono può riavviarsi alla ricezione della richiesta.",
           "update_profile": "VoIP Stack usa le istruzioni più recenti del catalogo per configurare le linee SIP, i tasti e le funzioni supportate e per inviare le impostazioni al telefono. Il firmware si aggiorna separatamente.",
           "account_id": "Usa questa scelta quando il campo del dispositivo è vuoto.",
           "account_device": "Lascia il campo vuoto per assegnare la linea in seguito."
@@ -1430,11 +1432,13 @@
             "name": "Nome",
             "mac": "Indirizzo MAC",
             "profile_id": "Modello del telefono",
+            "yealink_check_sync": "Richiedi l'aggiornamento dello Yealink al salvataggio",
             "update_profile": "Aggiorna le istruzioni di configurazione per questo modello",
             "account_id": "Altro account SIP",
             "account_device": "Primo account SIP (facoltativo)"
           },
           "data_description": {
+            "yealink_check_sync": "Attiva solo dopo aver verificato che sip.notify_reboot_enable = 0 su questo telefono. Con il valore predefinito 1 il telefono può riavviarsi alla ricezione della richiesta.",
             "update_profile": "VoIP Stack usa le istruzioni più recenti del catalogo per configurare le linee SIP, i tasti e le funzioni supportate e per inviare le impostazioni al telefono. Il firmware si aggiorna separatamente.",
             "account_id": "Usa questa scelta quando il campo del dispositivo è vuoto.",
             "account_device": "Lascia il campo vuoto per assegnare la linea in seguito."
@@ -2167,6 +2171,7 @@
     },
     "physical_phone_quick_action": {
       "options": {
+        "page": "Pagina",
         "follow": "Segui questo account",
         "copy": "Copia una volta",
         "personalize": "Personalizza questi tasti",

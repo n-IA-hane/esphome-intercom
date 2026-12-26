@@ -63,19 +63,6 @@ def _e164(raw: str, region: str) -> str:
     return normalize_number(raw, region)
 
 
-def account_owns_name(entry, contact):
-    """Only an explicit link can reserve this label for its own SIP login."""
-    if not contact or not contact.name or not entry:
-        return False
-    for link in contact.account_links:
-        account = entry.subentries.get(link.subentry_id)
-        if (link.entry_id == entry.entry_id and account and account.subentry_type == "phone"
-                and account.data.get("kind") == "sip_account"
-                and str(account.data.get("username") or "").strip().casefold() == contact.name.strip().casefold()):
-            return True
-    return False
-
-
 def in_region(contact: Contact, region: str) -> Contact:
     """Re-derive every e164 so a region change needs no re-sync."""
     return replace(

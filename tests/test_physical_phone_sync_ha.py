@@ -510,3 +510,86 @@ async def test_https_proxy_only_proposes_verified_lan_handset_after_registration
     assert lab.state["device_download_host"] == HOST
     await edit(lab, lines=LINE)
     assert len(lab.notify) == 1 and lab.notify[0][1] == (HOST, 5062)
+
+
+async def test_recent_direct_download_rebuilds_missing_binding_on_fresh_register(desk):
+    lab = desk
+    await edit(lab, lines=LINE)
+    user = await fetch(lab)
+    stamp = lab.state["last_download"]
+    lab.state.pop("sync_binding")
+    assert lab.manager.sync.changed(lab.data, {"first"})
+    assert not lab.manager.sync.changed(lab.data, {"another"})
+    await register(lab, user, host=NEXT, ua="Other")
+    assert "sync_binding" not in lab.state
+    await register(lab, user)
+    binding = lab.state["sync_binding"]
+    assert binding["current"] == "first" and binding["downloaded_at"] == stamp
+    assert binding["registered_revision"] == lab.state["desired_revision"]
+    assert lab.state["apply_status"] == "registered" and not lab.notify
+    await edit(lab, name="Next revision")
+    assert len(lab.notify) == 1 and lab.notify[0][1] == (HOST, 5062)
+
+
+@pytest.mark.parametrize("reason", [
+    "expired", "stale_registration", "wrong_agent", "wrong_mac", "wrong_ip", "ambiguous_dhcp",
+    "wrong_identity", "stale_revision", "proxy", "not_on_link", "duplicate", "missing_evidence",
+])
+async def test_registration_alone_never_rebuilds_a_managed_binding(desk, reason, monkeypatch):
+    lab = desk
+    await edit(lab, lines=LINE)
+    user = await fetch(lab)
+    await register(lab, user, host=NEXT if reason == "wrong_ip" else HOST,
+                   ua={"wrong_agent": f"Other D1 {MAC}", "wrong_mac": "Demo D1 000000000022"}.get(reason, UA))
+    if reason == "duplicate":
+        await register(lab, user, port=5063)
+    lab.state.pop("sync_binding")
+    if reason == "expired":
+        lab.state["last_download"] -= 3601
+    elif reason == "stale_registration":
+        lab.state["last_download"] = lab.registrar.registered_contacts("first")[0].registered_at
+    elif reason == "ambiguous_dhcp":
+        lab.leases.append(SimpleNamespace(macaddress="000000000001", ip=HOST))
+    elif reason == "wrong_identity":
+        lab.state["device_download_identity"] = "previous"
+    elif reason == "stale_revision":
+        lab.state["downloaded_revision"] = "previous"
+    elif reason == "proxy":
+        lab.state.pop("device_download_revision", None)
+    elif reason == "not_on_link":
+        monkeypatch.setattr(network, "async_get_adapters", AsyncMock(return_value=[]))
+    elif reason == "missing_evidence":
+        lab.state.pop("device_download_identity", None)
+    await lab.manager._async_apply_if_needed(lab.data)
+    assert "sync_binding" not in lab.state and not lab.notify
+
+
+async def test_explicit_disable_invalidates_download_recovery(desk):
+    lab = desk
+    await edit(lab, lines=LINE)
+    user = await fetch(lab)
+    await register(lab, user)
+    assert lab.state["apply_status"] == "registered"
+    await edit(lab, enabled=False)
+    await edit(lab, enabled=True)
+    await register(lab, user, seq=2)
+    assert "sync_binding" not in lab.state and not lab.notify
+
+
+async def test_recent_internet_download_and_fresh_register_keep_earlier_lan_receipt(desk):
+    lab = desk
+    lab.hass.config.external_url = "https://remote.example.org"
+    await edit(lab, lines=LINE)
+    user = await fetch(lab)
+    direct = lab.state["device_download_revision"]
+    lab.state.pop("sync_binding")
+    await edit(lab, name="New display name")
+    assert await lab.manager.async_file(lab.identity, lab.data["provisioning_token"], MAC + ".cfg",
+                                        internet_file=True, secure=True)
+    assert lab.state["downloaded_revision"] == lab.state["desired_revision"] != direct
+    assert "sync_binding" not in lab.state
+    await register(lab, user)
+    assert lab.state["apply_status"] == "registered"
+    assert lab.state["sync_binding"]["registered_revision"] == lab.state["desired_revision"]
+    assert lab.state["device_download_revision"] == direct
+    assert not lab.notify

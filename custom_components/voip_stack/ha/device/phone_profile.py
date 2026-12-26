@@ -108,6 +108,9 @@ def validate_context(profile: dict, context: dict) -> dict:
     strings(c)
     slots = []
     for line in c["lines"]:
+        if "mailbox_code" in line and (not isinstance(line["mailbox_code"], str)
+                or not re.fullmatch(r"(?:\*[0-9]{1,8})?", line["mailbox_code"])):
+            raise ValueError("invalid_mailbox_codes")
         slot = line["slot"]
         if type(slot) is not int or not 1 <= slot <= caps["max_lines"] or slot in slots:
             raise ValueError("line slot outside the projection or duplicated")
@@ -163,6 +166,12 @@ def validate_context(profile: dict, context: dict) -> dict:
             raise ValueError(f"retired_{kind}_still_active")
         if retired and caps.get(feature, False) is not True:
             raise ValueError(f"profile_{feature}_unsupported")
+    if first := caps.get("complete_key_range_start"):
+        # A partial dynamic VPK sequence can delete subsequent handset keys.
+        required = {slot for slot in key_caps if int(slot) >= int(first)}
+        selected = seen.union(c["retired"]["keys"])
+        if selected.intersection(required) and not required <= selected:
+            raise ValueError("phone_key_unsupported")
     if any(key_caps[slot].get("clearable") is False for slot in c["retired"]["keys"]):
         raise ValueError("profile_clear_keys_unsupported")
     if c["physical"]["language"] not in ("", *caps["languages"].values()):

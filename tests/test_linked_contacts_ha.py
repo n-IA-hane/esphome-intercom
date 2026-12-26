@@ -634,3 +634,23 @@ async def test_casa_unlink_requires_a_distinct_public_contact_name(ws):
     assert named.entry.addressing.managed_account and named.action != RouteAction.TRUNK
     alias = resolve_ha_router("Casa mobile", entries, trunk_ready=True)
     assert alias.action == RouteAction.TRUNK and alias.target == mobile
+
+
+@pytest.mark.parametrize("private", [False, True])
+async def test_clearing_last_preferred_number_keeps_follow_me_target(ws, private):
+    from custom_components.voip_stack.ha.configuration.mobile import mobile_route_choices
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+
+    owner = account(ws, "casa", "", "Casa")
+    original = ok(await ws.call("save", contact={"name": "Casa", "account_links": [owner],
+        "numbers": [{"raw": "+9613222222", "label": "cell", "private": private, "preferred": True}]}))["contact"]
+    number, = original["numbers"]
+    options = mobile_route_choices(ws.entry, ws.runtime, owner["subentry_id"])
+    saved = ok(await ws.call("save", contact={**original, "numbers": [{**number, "preferred": False}]}))["contact"]
+    assert saved["numbers"][0]["preferred"] is False
+    assert options and options == mobile_route_choices(ws.entry, ws.runtime, owner["subentry_id"])
+    await ws.store.async_flush()
+    store = ContactStore(ws.hass, ws.entry.entry_id)
+    await store.async_load()
+    after, = store.manual_contact(saved["id"]).numbers
+    assert after.number_id == number["number_id"] and not after.preferred and after.private == private

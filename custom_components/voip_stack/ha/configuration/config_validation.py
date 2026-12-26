@@ -113,7 +113,7 @@ class RouteOccupancy:
     def add(self, item: Mapping[str, Any]) -> None:
         if not isinstance(item, Mapping):
             return
-        label = str(item.get("name") or item.get("id") or "").strip()
+        label = str(item.get("name") or item.get("id") or item.get("username") or "").strip()
         if parking := item.get("parking_feature_routes"):
             self._features.append(("parking", parking, "parking"))
         if mailbox := item.get("mailbox_feature_routes"):

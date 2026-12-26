@@ -14,8 +14,13 @@ from ipaddress import ip_address
 import re
 import time
 
+from homeassistant.exceptions import HomeAssistantError
+
 from ..configuration.phone_enrollment import phone_dhcp_host, phone_enrollment_identity
 from ..configuration.physical_phone import physical_phone_records, sync_capability
+from .physical_phone_enrollment import async_same_phone_lan
+
+_RECOVERY_WINDOW = 3600
 
 
 def desk_name(phone):
@@ -117,8 +122,9 @@ class PhoneSync:
         if not phone.get("catalog_origin"):
             return False
         saved = self.effective(phone)
+        destination = self.destination(phone) if not saved and phone["lines"] else None
         return any(user and user.casefold() in usernames
-                   for user in (saved.get("current"), saved.get("pending"), desk_name(phone)))
+                   for user in (saved.get("current"), saved.get("pending"), destination, desk_name(phone)))
 
     def busy(self, phone):
         old = self.effective(phone).get("endpoint") if phone.get("catalog_origin") else None
@@ -175,16 +181,62 @@ class PhoneSync:
         rows = self.contacts(phone, spec, saved.get("current"))
         return rows[0] if len(rows) == 1 else None
 
-    def downloaded(self, phone, state, host):
+    async def recover_download(self, phone, prepared, state):
+        """Match a recent download to a previously enrolled LAN phone and a later REGISTER."""
+        identity = phone["phone_id"]
+        spec = sync_capability(phone, prepared.profile)
+        host = state.get("device_download_host")
+        stamp = state.get("last_download")
+        revision = state.get("desired_revision")
+        if (not spec or not phone["lines"] or "sync_binding" in state or not revision
+                or not isinstance(host, str) or not private_address(host)
+                or type(stamp) not in (int, float) or not 0 <= time.time() - stamp <= _RECOVERY_WINDOW
+                or not self.dhcp_matches(phone, host)):
+            return
+        try:
+            if not await async_same_phone_lan(self.owner.hass, host, host):
+                return
+        except (HomeAssistantError, OSError, ValueError):
+            return
+        # The network lookup yielded. Revalidate the inventory, download, DHCP
+        # lease and live contact together before creating any pending binding.
+        registrar = self.owner.runtime.services.get("registrar")
+        if (not registrar or not registrar.enabled or not self.owner.owned()
+                or self.owner.files.get(identity) is not prepared or self.owner.states.get(identity) is not state
+                or physical_phone_records(self.owner.entry).get(identity) != phone or self.owner.busy(phone)
+                or "sync_binding" in state or not state.get("device_download_revision")
+                or state.get("device_download_identity") != phone_enrollment_identity(phone)
+                or state.get("device_download_host") != host or state.get("last_download") != stamp
+                or state.get("desired_revision") != revision or state.get("downloaded_revision") != revision
+                or not self.dhcp_matches(phone, host) or not self.authorized_host(phone, host)):
+            return
+        user = self.destination(phone)
+        if not user:
+            return
+        contacts = [row for row in registrar.registered_contacts(user) if row.source_host == host]
+        now = time.time()
+        if (len(contacts) != 1 or contacts[0].username != user or not matches_handset(phone, spec, contacts[0], host)
+                or not stamp < contacts[0].registered_at <= now or now - stamp > _RECOVERY_WINDOW):
+            return
+        self.downloaded(phone, state, host, downloaded_at=stamp)
+
+    def downloaded(self, phone, state, host, *, downloaded_at=None):
         registrar = self.owner.runtime.services.get("registrar")
         if not registrar or not registrar.enabled or not self.authorized_host(phone, host):
             return False
         saved = dict(self.effective(phone))
         saved.update(identity=phone_enrollment_identity(phone), pending_host=host,
-                     host=saved.get("host") or phone.get("host", ""), downloaded_at=time.time(),
+                     host=saved.get("host") or phone.get("host", ""),
+                     downloaded_at=time.time() if downloaded_at is None else downloaded_at,
                      pending=self.destination(phone),
                      pending_endpoint=phone["lines"][0]["endpoint_id"] if phone["lines"] else "",
                      revision=state.get("desired_revision"))
+        # A recovered REGISTER proves the current line, not which client fetched
+        # the file. Preserve the earlier handset receipt across verification.
+        if downloaded_at is not None:
+            saved["recovered"] = True
+        else:
+            saved.pop("recovered", None)
         state["sync_binding"] = saved
         self._update_desk(phone, saved, registrar, host)
         # The next change can return to an earlier revision (A -> B -> A).
@@ -215,8 +267,9 @@ class PhoneSync:
         saved.update(current=user, endpoint=saved.pop("pending_endpoint", ""), host=saved.pop("pending_host"),
                      flow=_flow_id(contact), registered_revision=saved.get("revision"))
         saved.pop("pending", None)
-        state.update(device_download_host=contact.source_host, device_download_revision=saved["registered_revision"],
-                     device_download_identity=phone_enrollment_identity(phone))
+        if not saved.get("recovered"):
+            state.update(device_download_host=contact.source_host, device_download_revision=saved["registered_revision"],
+                         device_download_identity=phone_enrollment_identity(phone))
         if previous == desk_name(phone) and previous != user:
             self.forget(phone["phone_id"])
         elif previous_flow and previous and (previous != user or moved):
