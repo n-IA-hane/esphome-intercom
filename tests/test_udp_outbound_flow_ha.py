@@ -8,13 +8,13 @@ from custom_components.voip_stack.drivers.sip import calls as sip_calls
 
 from tests.terminal_test_inputs import legacy_intent_from
 
+from .sip_peer_sockets import reserve_udp_tcp_sockets as reserve_udp_tcp_sockets
 from .support.sip_policy import configured_registrar_policy
 
 import asyncio
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from dataclasses import replace
 import errno
-import secrets
 import socket
 import struct
 import time
@@ -39,28 +39,6 @@ from tests.test_trunk_calls_ha import trunks as trunks, sip_test_account
 
 pytestmark = [pytest.mark.ha, pytest.mark.parametrize("trunks", [True], indirect=True)]
 PASSWORD = "fixture-only-password"
-
-
-def reserve_udp_tcp_sockets(*, host="127.0.0.1", port=None):
-    """Reserve one listener address on both transports before advertising it."""
-    first = 31000 + secrets.randbelow(1000) if port is None else port
-    for offset in range(128 if port is None else 1):
-        selected = 31000 + (first - 31000 + offset) % 1000 if port is None else port
-        with ExitStack() as pending:
-            try:
-                tcp = pending.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
-                tcp.bind((host, selected))
-                udp = pending.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
-                udp.bind((host, selected))
-            except OSError as err:
-                if port is not None or err.errno != errno.EADDRINUSE:
-                    raise
-                continue
-            udp.setblocking(False)
-            tcp.setblocking(False)
-            pending.pop_all()
-            return udp, tcp
-    raise RuntimeError("No free UDP/TCP port in the SIP fixture range")
 
 
 def sip_listener_port():

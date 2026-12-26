@@ -7,6 +7,7 @@ import re
 
 import pytest
 
+from .sip_peer_sockets import reserve_udp_tcp_sockets
 from .voip_phase1_support import audio_format, sdp, sip, sip_client, sip_trunk
 from custom_components.voip_stack.core.codec_policy import CodecPolicy, available_audio_codecs
 from custom_components.voip_stack.core.media.local_offer import LocalOfferStatus
@@ -150,7 +151,8 @@ async def test_trunk_authenticated_invite_uses_the_original_udp_flow(status, qop
                 failures.append(error)
 
     loop = asyncio.get_running_loop()
-    peer, _protocol = await loop.create_datagram_endpoint(Provider, local_addr=("127.0.0.1", 0))
+    udp, tcp = reserve_udp_tcp_sockets()
+    peer, _ = await loop.create_datagram_endpoint(Provider, sock=udp)
     port = peer.get_extra_info("sockname")[1]
     trunk = sip_trunk.SipTrunkClient(
         config=sip_trunk.SipTrunkConfig(
@@ -170,7 +172,7 @@ async def test_trunk_authenticated_invite_uses_the_original_udp_flow(status, qop
         writer.close()
         await writer.wait_closed()
 
-    server = await asyncio.start_server(reject_tcp, "127.0.0.1", port)
+    server = await asyncio.start_server(reject_tcp, sock=tcp)
     try:
         await trunk._connect_udp()
         trunk._ensure_receive_task()
@@ -365,9 +367,10 @@ async def test_registered_digest_budget_selects_tcp_before_video_invite(status, 
             writer.close()
             await writer.wait_closed()
 
-    peer, _ = await asyncio.get_running_loop().create_datagram_endpoint(Registrar, local_addr=("127.0.0.1", 0))
+    udp, tcp = reserve_udp_tcp_sockets()
+    peer, _ = await asyncio.get_running_loop().create_datagram_endpoint(Registrar, sock=udp)
     port = peer.get_extra_info("sockname")[1]
-    server = await asyncio.start_server(provider, "127.0.0.1", port)
+    server = await asyncio.start_server(provider, sock=tcp)
     trunk = sip_trunk.SipTrunkClient(config=sip_trunk.SipTrunkConfig(
         enabled=True, transport="udp", server="127.0.0.1", port=port, domain="provider.example",
         username="line", auth_username="line", password="fixture-only", expires=300,

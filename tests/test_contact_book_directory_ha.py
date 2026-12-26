@@ -168,15 +168,19 @@ async def test_unique_private_number_names_peer_without_rewriting_original_from(
     from custom_components.voip_stack.core.sip import parse_sip_uri
     from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
     from custom_components.voip_stack.ha.sip.ingress import SipIngressPolicy
-    from .test_invite_router_behavior import _invite
+    from custom_components.voip_stack.drivers.sip.sip_server_state import SipInitialInvite
 
     runtime = book_lab.runtime
     runtime.trunk_configs["remote"] = normalized_trunk_config(
         {"trunk_enabled": True, "trunk_server": "127.0.0.7", "trunk_options_interval": 0})
     book_lab.store.replace_partition(book_lab.source_id, [remote(book_lab.source_id, "u1", "Mom", MOM)])
     # An admitted peer trunk call: admission already bound it to the trunk's account.
-    invite = replace(_invite(), identified_source_endpoint_id="", received_via_trunk=True, trunk_id="remote",
-                     authenticated_username="remote_pbx", source_host="127.0.0.7", caller_uri=parse_sip_uri(f"sip:{MOM}@peer.example"))
+    invite = SipInitialInvite(
+        source_host="127.0.0.7", source_port=5060, received_via_trunk=True, trunk_id="remote",
+        authenticated_username="remote_pbx", caller_uri=parse_sip_uri(f"sip:{MOM}@peer.example"),
+        request_uri=parse_sip_uri("sip:Casa@home.example"), target="Casa", caller=MOM,
+        call_id="from-name", cseq="1 INVITE",
+    )
     policy = SipIngressPolicy(hass, runtime.transport_config, "127.0.0.1", None)
 
     def admitted(from_header, *, privacy=False):
