@@ -148,6 +148,7 @@ class EndpointRegistry:
         self._extension_index: dict[str, set[str]] = {}
         self._username_index: dict[str, str] = {}
         self._route_index: dict[str, set[str]] = {}
+        self._route_signature: tuple[tuple[str, ...], ...] | None = None
         self._listeners: set[EndpointRegistryListener] = set()
         self.subentry_ids: dict[str, str] = {}
         self.pending_removals: set[str] = set()
@@ -156,6 +157,15 @@ class EndpointRegistry:
     def endpoints(self) -> tuple[PhoneEndpoint, ...]:
         """Return a stable registration-order snapshot."""
         return tuple(self._endpoints.values())
+
+    @property
+    def route_signature(self) -> tuple[tuple[str, ...], ...]:
+        """Exact address owners and aliases, independent of call claims and availability."""
+        if self._route_signature is None:
+            self._route_signature = tuple(
+                (e.endpoint_id, e.kind, e.name, e.extension, e.username) for e in self._endpoints.values()
+            )
+        return self._route_signature
 
     def __len__(self) -> int:
         return len(self._endpoints)
@@ -531,6 +541,7 @@ class EndpointRegistry:
         return self._endpoints.get(endpoint_key) if endpoint_key is not None else None
 
     def _rebuild_indexes(self) -> None:
+        self._route_signature = None
         self._device_index.clear()
         self._entity_index.clear()
         self._name_index.clear()

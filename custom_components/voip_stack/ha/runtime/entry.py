@@ -85,6 +85,8 @@ class VoipStackRuntime:
     entity_managers: dict[str, Any] = field(default_factory=dict)
     entry_runtime_signature: dict[str, Any] | None = None
     entry_configuration_signature: str | None = field(default=None, repr=False)
+    parking_validation: tuple[tuple, dict[str, Any]] | None = field(
+        default=None, init=False, repr=False, compare=False)
     entry_update_revision: int = 0
     entry_update_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     entry_phone_signature: tuple[Any, ...] | None = None

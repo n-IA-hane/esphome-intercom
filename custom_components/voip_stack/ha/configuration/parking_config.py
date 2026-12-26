@@ -20,6 +20,34 @@ def parking_settings(hass):
     entry = config_entry(hass)
     if entry is None:
         return {"enabled": False, "unavailable_reason": "not_ready"}
+    runtime = getattr(entry, "runtime_data", None)
+    # Before setup installs the HA update listener, and during reconciliation,
+    # there is no stable configuration revision to cache against.
+    if not getattr(runtime, "entry_configuration_signature", None):
+        return _validated_settings(entry)
+    contacts = runtime.contacts
+    revision = getattr(contacts, "revision", None)
+    if contacts is not None and not revision:
+        return _validated_settings(entry)
+    # The listener advances entry_update_revision synchronously on parent and
+    # subentry edits. The contact store and runtime-only routes can change
+    # independently, including while a deleted account still owns its aliases.
+    registry = runtime.endpoints
+    key = (
+        runtime.entry_update_revision, entry.modified_at, revision,
+        frozenset(registry.pending_removals), registry.route_signature,
+    )
+    cached = runtime.parking_validation
+    if cached is None or cached[0] != key:
+        cached = runtime.parking_validation = (key, _validated_settings(entry))
+    # Public callers own the returned mapping and its mutable list of slots.
+    result = cached[1].copy()
+    if "slots" in result:
+        result["slots"] = result["slots"].copy()
+    return result
+
+
+def _validated_settings(entry):
     try:
         settings = normalize_parking_config(entry.data.get("parking", {}))
     except (TypeError, ValueError):

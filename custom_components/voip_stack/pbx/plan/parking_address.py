@@ -6,6 +6,7 @@
 """Configured parking addressing and pickup syntax in the PBX destination namespace."""
 
 from collections.abc import Iterable, Mapping
+from functools import lru_cache
 import re
 from typing import TypedDict
 
@@ -34,6 +35,12 @@ def parking_addresses(value: object) -> ParkingAddresses:
     return {"access": access, "slots": list(slots)}
 
 
+@lru_cache(maxsize=1)
+def _slot_index(configured: tuple[str, ...]) -> dict[str, str]:
+    """Share one case-insensitive lookup across all aliases of the same slot list."""
+    return {slot.casefold(): slot for slot in configured}
+
+
 def parse_parking_address(settings: Mapping[str, object], target: object) -> tuple[str, str] | None:
     if settings.get("enabled") is False:
         return None
@@ -43,7 +50,7 @@ def parse_parking_address(settings: Mapping[str, object], target: object) -> tup
     configured = settings.get("slots", DEFAULT_SLOTS)
     if not isinstance(configured, Iterable):
         raise TypeError("Parking slots must be iterable")
-    slots = {str(slot).casefold(): str(slot) for slot in configured}
+    slots = _slot_index(tuple(map(str, configured)))
     if raw in {str(settings.get("access") or "700").casefold(), "park"}:
         return "deposit", ""
     for prefix, mode in (("park.", "deposit"), ("pickup.", "pickup")):
