@@ -45,10 +45,10 @@ def mount_dashboard(page, request, encoding):
     return peer
 
 
-def originate(page, send_camera):
+def originate(page, send_camera, *, view=None):
     page.evaluate("window.call=null")
     page.evaluate("enabled=>__voipStackEngine.setCameraSendPreference(enabled)", send_camera)
-    page.get_by_role("button", name="Phone, 104", exact=False).click()
+    (view or page).get_by_role("button", name="Phone, 104", exact=False).click()
     page.wait_for_function("!!window.call")
     assert page.evaluate("call.receive_video")
     assert page.evaluate("call.send_video") is send_camera
@@ -225,3 +225,119 @@ def test_standalone_answer_preserves_camera_consent_when_phone_later_adds_video(
     assert bool(peer["packets"][call_id]) is send_camera
     assert page.evaluate("cameraRequests") == int(send_camera)
     retire_camera_media(page, peer, call_id)
+
+
+@pytest.mark.parametrize("second_view", [False, True])
+@pytest.mark.parametrize("preview", [False, True])
+def test_send_only_camera_never_replaces_dashboard_contacts(popup_page, request, second_view, preview):
+    """The account contract can precede the peer's SIP capability refresh."""
+    import json
+
+    page = popup_page
+    peer = mount_dashboard(page, request, "JPEG")
+    if second_view:
+        page.evaluate("""() => {
+          window.second = document.createElement('voip-stack-dashboard-card');
+          second.setConfig({device_id:phone.device_id});
+          document.body.append(second); root.provideHass(second);
+        }""")
+        page.wait_for_function("second._phoneView?._accountSnapshot?.endpoint_id===phone.endpoint_id")
+    page.evaluate("""preview => {
+      window.views = [dashboard,window.second].filter(Boolean);
+      window.videoEntries = [];
+      window.previewLoads = 0;
+      window.loadCardHelpers = () => { previewLoads++; return new Promise(()=>{}); };
+      if (preview) hass.states['camera.preview']={state:'idle'};
+      for(const view of views) {
+        const card = view._phoneView;
+        card._availableDevices.push({endpoint_id:'phone',device_id:'sip-phone',name:'Phone',
+          ...(preview ? {camera_entity_id:'camera.preview',capabilities:['audio','camera_preview']} :
+            {capabilities:['audio','video'],sip_video_codec:'jpeg'})});
+        card.addEventListener('voip-presentation-changed', event => {
+          if (event.detail.video) videoEntries.push(__voipStackEngine._video?.stats.rendered || 0);
+        });
+      }
+    }""", preview)
+    call_id = "send-only"
+    originate(page, True, view=page.locator("voip-stack-dashboard-card").first)
+    publish_camera_media(page, peer, call_id, 27, send=False, receive=False)
+    peer["contracts"][call_id] = (True, False)
+    page.evaluate("""() => {
+      push({state:'in_call', target_device_id:'sip-phone',peer_name:'Phone',
+        media_prepared:false, send_video:true, video_negotiated:true, video_active:true,
+        video_direction:'sendonly'});
+      finish({response:current});
+    }""")
+    page.wait_for_function("__voipStackEngine._video?.stats.sent >= 2")
+    page.evaluate("""() => {
+      for (const d of views) {
+        d._phoneView._availableDevices.find(p=>p.device_id==='sip-phone').capabilities.push('video');
+        d._phoneView._render();
+      }
+    }""")
+    assert page.evaluate("videoEntries") == []
+    assert page.evaluate("previewLoads") == 0
+    assert page.evaluate("views.every(v=>!v._els.scroller.hidden && v._phoneView._els.videoCanvas.hidden)")
+    assert page.evaluate("cameraRequests") == 1
+    # A later bidirectional update keeps the same sender but does not show
+    # anything until the receiver decodes and paints the first remote image.
+    peer["video"][call_id].send(json.dumps({
+        "type": "media_update", "media_generation": 1, "direction": "sendrecv",
+        "can_send": True, "can_receive": True, "camera_send_enabled": True,
+        "send": {"encoding": "JPEG", "codec": "jpeg", "clock_rate": 90000, "max_framerate": 10},
+        "receive": {"encoding": "JPEG", "codec": "jpeg", "clock_rate": 90000},
+    }))
+    page.evaluate("push({video_direction:'sendrecv'})")
+    page.wait_for_function("__voipStackEngine._video._canReceive")
+    assert page.evaluate("videoEntries") == []
+    assert show_remote(page, peer, call_id, "JPEG")[0] > 200
+    assert page.evaluate("videoEntries.every(n=>n>0) && videoEntries.length>0")
+    assert page.evaluate("views.filter(v=>v._els.card.classList.contains('video-mode')).length") == 1
+    assert page.evaluate("cameraRequests") == 1
+    retire_camera_media(page, peer, call_id)
+
+
+@pytest.mark.parametrize("change", ["new-call", "new-generation", "sendonly"])
+def test_dashboard_hides_previous_frame_before_audio_or_video_handoff(popup_page, request, change):
+    """The account stream can change while a previous decoder still owns the canvas."""
+    page = popup_page
+    peer = mount_dashboard(page, request, "JPEG")
+    start_outgoing(page, peer, "first", 31, False)
+    assert show_remote(page, peer, "first", "JPEG")[0] > 200
+    # Observe the synchronous presentation, before the next audio socket
+    # attaches or the direction-only video update arrives on the media WS.
+    hidden = page.evaluate("""change=>{
+      push({call_id:change==='new-call'?'next':'first',generation:change==='new-generation'?32:31,
+        video_direction:change==='sendonly'?'sendonly':'recvonly',video_active:true,
+        video_negotiated:true,can_attach_media:true,media_owner:'self'});
+      return dashboard._phoneView._els.videoCanvas.hidden && !dashboard._els.card.classList.contains('video-mode')
+        && !dashboard._els.scroller.hidden;
+    }""", change)
+    assert hidden
+    retire_camera_media(page, peer, "first")
+
+
+@pytest.mark.parametrize("handoff", [False, True])
+def test_dashboard_pending_audio_camera_never_opens_an_empty_video_view(popup_page, handoff):
+    from .test_dashboard_transfer_surface_browser import mount_active_call
+
+    page = popup_page
+    mount_active_call(page, True)
+    page.evaluate("""() => {
+      window.loadCardHelpers=()=>new Promise(resolve=>{window.ready=resolve});
+      hass.states['camera.preview']={state:'idle'};
+      card._availableDevices.push({device_id:'sip-phone',name:'Phone',
+        camera_entity_id:'camera.preview',capabilities:['audio','camera_preview']});
+      push({target_device_id:'sip-phone',video_direction:'inactive',video_active:false,video_negotiated:false});
+      card._render();
+    }""")
+    page.wait_for_function("typeof window.ready==='function'")
+    assert page.evaluate("!host._els.scroller.hidden && card._els.nativeCameraHost.hidden")
+    page.evaluate("""async handoff=>{
+      const pending=card._nativeCameraMountTask;
+      if(handoff) push({video_direction:'sendonly',video_negotiated:true,video_active:true});
+      ready({createCardElement:()=>document.createElement('ha-card')});
+      await pending;
+    }""", handoff)
+    assert page.evaluate("host._els.card.classList.contains('video-mode')") is not handoff
+    assert page.evaluate("card._els.nativeCameraHost.childElementCount") == int(not handoff)

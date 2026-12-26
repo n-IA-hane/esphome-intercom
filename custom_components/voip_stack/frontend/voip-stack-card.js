@@ -1590,6 +1590,10 @@ class VoipStackCard extends HTMLElement {
       !this._isSipAccountMode() ||
       !isEstablishedCallState(espState)
     ) return "";
+    // A native camera is a fallback for audio-only calls. The accepted
+    // SIP line wins even if the device directory has not caught up yet.
+    const snapshot = this._accountSnapshot;
+    if (snapshot?.video_active || snapshot?.video_negotiated || snapshot?.video_direction === "sendonly") return "";
     const peer = this._activeAccountPeerDevice();
     if (!peer) return "";
     const capabilities = this._formatListFromMetadata(peer.capabilities)
@@ -1633,17 +1637,19 @@ class VoipStackCard extends HTMLElement {
       return false;
     }
 
-    host.hidden = false;
     if (wanted === this._nativeCameraEntityId) {
-      if (this._nativeCameraCard) {
-        this._nativeCameraCard.hass = this._hass;
-        if (this._nativeCameraCard.parentNode !== host) {
-          host.replaceChildren(this._nativeCameraCard);
-        }
+      if (!this._nativeCameraCard) return false;
+      this._nativeCameraCard.hass = this._hass;
+      if (this._nativeCameraCard.parentNode !== host) {
+        host.replaceChildren(this._nativeCameraCard);
       }
+      host.hidden = false;
       return true;
     }
 
+    // Loading the HA helpers is not a visible camera. Keep the current
+    // surface until this exact mount has produced its card.
+    host.hidden = true;
     const generation = ++this._nativeCameraMountGeneration;
     this._nativeCameraEntityId = wanted;
     this._nativeCameraCard = null;
@@ -1668,7 +1674,7 @@ class VoipStackCard extends HTMLElement {
       card.classList.add("native-camera-card");
       card.hass = this._hass;
       this._nativeCameraCard = card;
-      host.replaceChildren(card);
+      this._render();
     })().catch((err) => {
       if (generation !== this._nativeCameraMountGeneration) return;
       this._nativeCameraEntityId = "";
@@ -1679,7 +1685,7 @@ class VoipStackCard extends HTMLElement {
         this._nativeCameraMountTask = null;
       }
     });
-    return true;
+    return false;
   }
 
   _loadSharedRoster() {

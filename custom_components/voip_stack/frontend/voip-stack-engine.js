@@ -1229,7 +1229,13 @@ class VoipStackEngine extends EventTarget {
   get videoCanvasOwner() { return this._videoCanvasOwner; }
 
   get videoVisible() {
-    return Boolean(this._callId && this._video?.callId === this._callId && this._video.visible);
+    if (!this._callId || this._video?.callId !== this._callId || !this._video.visible) return false;
+    // Account publication can precede both WebSocket handoffs. A rendered
+    // picture belongs only to its original, still receiving participation.
+    const phone = this._snapshotStore.endpoint(this._endpointId);
+    return !phone || (this._video.endpointId === this._endpointId &&
+      phone.call_id === this._callId && Number(phone.generation || 0) === this._callGeneration &&
+      phone.video_active !== false && phone.video_direction !== "sendonly");
   }
 
   setVideoCanvas(canvas) {
