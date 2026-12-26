@@ -95,6 +95,9 @@ async def test_public_unknown_video_negotiates_without_relaxing_profile_validati
         offered.append(formats)
         video = formats[0] if formats else None
         if video is not None and policy == "unknown_bad_profile":
+            # Exercise the original Baseline mapping even when the constrained
+            # profile is preferred. A sub-profile remap must still be rejected.
+            video = next(fmt for fmt in formats if fmt.payload_type == 103)
             assert video.profile_level_id == "42801f"
             video = replace(video, profile_level_id="42e01f")
         body = sdp.build_answer_directional("127.0.0.1", "127.0.0.1",
@@ -123,7 +126,7 @@ async def test_public_unknown_video_negotiates_without_relaxing_profile_validati
         assert dialog.send_format.frame_ms == dialog.recv_format.frame_ms
         if request_video and policy == "unknown_compliant":
             assert dialog.video_format is not None
-            assert dialog.video_format.profile_level_id == "42801f"
+            assert dialog.video_format.profile_level_id == "42c028"
             assert dialog.local_video_direction == "recvonly"
         else:
             assert dialog.video_format is None

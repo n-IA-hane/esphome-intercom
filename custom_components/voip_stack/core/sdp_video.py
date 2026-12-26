@@ -113,6 +113,13 @@ def plan_browser_video_offer(target_codec, *, camera_send=False, receive=False,
         # mode 0. The existing receiver supports that mode and Level 3.1.
         return (replace(DEFAULT_H264_FORMAT, payload_type=105, profile_level_id="42001f",
                         packetization_mode=0, level_asymmetry_allowed=False),)
+    if receive and not target_codec and not trunk:
+        # Prefer the common Constrained Baseline subset for camera senders.
+        # Advertise Level 4 reception, while retaining the original Baseline
+        # alternative and payload numbers. The answer still bounds local TX.
+        if CONSTRAINED_BASELINE_H264_FORMAT in formats and DEFAULT_H264_FORMAT in formats:
+            constrained = replace(CONSTRAINED_BASELINE_H264_FORMAT, profile_level_id="42c028")
+            formats = (constrained, *(fmt for fmt in formats if fmt != CONSTRAINED_BASELINE_H264_FORMAT))
     return formats
 
 

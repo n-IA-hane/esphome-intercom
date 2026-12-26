@@ -124,10 +124,10 @@ async def test_outgoing_video_offer_preserves_the_source_technical_contract(
     for row in offered:
         if row.encoding == "H264":
             assert row.packetization_mode == 1
-            profiles = {"42801f", "42c01f"}
-            if source == "retained-sip" or target == "H264":
-                profiles = {"42c01f"}
-            assert row.profile_level_id in profiles
+            if source == "document-native" and target is None:
+                assert row.profile_level_id == {103: "42801f", 105: "42c028"}[row.payload_type]
+            else:
+                assert row.profile_level_id == "42c01f"
     assert captured["supported_send_rtp_formats"]
     assert captured["supported_recv_rtp_formats"]
     # This destination has no Contact audio evidence or configured PCM override.
