@@ -293,7 +293,10 @@ new trunk proposes the preferred HA account when one is configured. Keep that
 selection for ordinary incoming calls to HA, or choose another destination.
 Existing saved destinations, including an explicitly empty one, are preserved.
 This is independent of the outgoing default trunk. A called destination that already
-matches the phonebook takes precedence over this fallback target.
+matches the phonebook takes precedence over this fallback target. If a
+provider sends its own registration username as the unchanged Request-URI,
+the configured incoming destination handles that technical address, even
+if a local phone shares the login. Explicit DID mappings still take priority.
 
 Deleting the default trunk clears that selection immediately and does not
 choose another provider, even when only one line remains. The integration also
