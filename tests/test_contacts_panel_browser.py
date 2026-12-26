@@ -1365,10 +1365,26 @@ def decoded_image(data):
     return image
 
 
-def vcard_photo_values(content):
-    """The base64 PHOTO values of an unfolded vCard text."""
+def vcard_properties(content):
+    """Separate names and parameters from values after unfolding vCard lines."""
     unfolded = content.replace("\r\n ", "").replace("\r\n\t", "")
-    return [line.split(":", 1)[1] for line in unfolded.split("\r\n") if line.upper().startswith("PHOTO")]
+    for line in unfolded.split("\r\n"):
+        if not line:
+            continue
+        header, separator, value = line.partition(":")
+        assert separator
+        field, _, parameters = header.partition(";")
+        yield field.rsplit(".", 1)[-1].upper(), parameters.upper(), value
+
+
+def test_vcard_property_names_are_independent_of_photo_bytes():
+    content = ("PHOTO;ENCODING=b;TYPE=JPEG:AAAA\r\n LOGOBBBB\r\n"
+               "item1.loGO;VALUE=uri:https://example.test/logo.png\r\nLOGO:icon\r\n")
+    assert list(vcard_properties(content)) == [
+        ("PHOTO", "ENCODING=B;TYPE=JPEG", "AAAALOGOBBBB"),
+        ("LOGO", "VALUE=URI", "https://example.test/logo.png"),
+        ("LOGO", "", "icon"),
+    ]
 
 
 def with_photo(page, photo_url="/api/voip_stack/contact_photo/token/" + "a" * 40 + ".jpg"):
@@ -1736,8 +1752,13 @@ def test_import_keeps_shrunk_vcard_photo(header):
         expect(page.get_by_role("table")).to_contain_text("Anna")
         content = calls(page, "import_preview")[-1]["content"]
         assert len(content.encode()) < 3 * 1024 * 1024
-        assert "LOGO" not in content and "image/png" not in content
-        photos = [decoded_image(value) for value in vcard_photo_values(content)]
+        fields = list(vcard_properties(content))
+        assert all(name != "LOGO" for name, _, _ in fields)
+        photos = []
+        for name, parameters, value in fields:
+            if name == "PHOTO":
+                assert set(parameters.split(";")) == {"ENCODING=B", "TYPE=JPEG"}
+                photos.append(decoded_image(value))
         assert [(p.format, p.size) for p in photos] == [("JPEG", (256, 256)), ("JPEG", (40, 40))]
         assert all(len(line.encode()) <= 75 for line in content.split("\r\n"))
         browser.close()
