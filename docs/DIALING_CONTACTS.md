@@ -36,6 +36,10 @@ Home skips its own extension in Favorites. Follow Me can still use the mobile.
 Choose a public mobile as **Preferred** to make it the shared shortcut.
 A number you starred separately stays a shortcut to that number. The
 **VoIP Dashboard Card** also supports a long press with a finger or mouse.
+If the destination has voicemail enabled, hold the Dashboard tile and
+choose **Leave a message** to record a message without ringing the phone.
+For a contact with several lines, each mailbox shows its account name.
+
 Desk phones following the account layout get a BLF key for a SIP line
 or a speed dial for a number. Their key gestures depend on the model.
 

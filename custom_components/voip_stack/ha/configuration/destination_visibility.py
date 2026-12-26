@@ -10,6 +10,13 @@ def destination_owners(entry) -> dict[tuple[str, str], str]:
     """Share one identity map between the directory and its admin panel."""
     owners = {("contact", contact_subentry_identity(row).casefold()): row.subentry_id
               for row in contact_subentries(entry)}
+    from .assist_profiles import ASSIST_REFERENCE, profiles
+
+    # The built-in assistant belongs to the entry, not a phone subentry.
+    owners["assist", ASSIST_REFERENCE] = ASSIST_REFERENCE
+    for profile in profiles(entry):
+        ref = ASSIST_REFERENCE + ":" + profile.identity
+        owners["assist", ref] = ref
     for row in group_subentries(entry):
         owners["group", str(row.data.get("group_id") or row.subentry_id)] = row.subentry_id
     for row in entry.subentries.values():

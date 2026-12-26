@@ -1217,10 +1217,7 @@ def test_dashboard_account_grid_retains_live_phone_and_reacts_to_other_clients(d
     expect(page.locator("#dashboard-contacts-heading")).to_have_text("Favorites (3)")
     description = page.locator("#dashboard-contacts-heading + .section-description")
     expect(description).to_have_text("Saved numbers, groups and automations")
-    assert page.locator(".tile-dial").first.get_attribute("icon") == "mdi:phone"
-    assert not page.locator(".tile-dial").first.evaluate("icon=>icon.hidden")
-    assert page.locator(".directory-tile .tile-dial").count() == 0
-    assert page.locator('[data-key="endpoint:kitchen"] .tile-dial').evaluate("icon=>icon.hidden")
+    expect(page.locator(".tile-dial")).to_have_count(0)
     page.locator(".tile-main").first.click()
     assert page.evaluate("calls") == [["studio", "222"]]
     kitchen = page.locator('[data-key="endpoint:kitchen"]')
@@ -1522,6 +1519,7 @@ def test_dashboard_linked_favorite_tap_or_hold(dashboard_page, touch):
     page.wait_for_function("card._ordered?.[0]?.id==='kitchen'")
     tile = page.locator(".tile[data-key] .tile-main")
     expect(tile).to_have_count(1)
+    expect(tile.locator(".tile-dial")).to_have_count(0)
     tile.click()
     assert page.evaluate("calls") == [["studio", "kitchen"]]
     box = tile.bounding_box()
@@ -1541,3 +1539,29 @@ def test_dashboard_linked_favorite_tap_or_hold(dashboard_page, touch):
     assert page.evaluate("calls") == [["studio", "kitchen"]]
     options.last.click()
     assert page.evaluate("calls") == [["studio", "kitchen"], ["studio", "222"]]
+
+
+def test_dashboard_hold_offers_deposit_only_while_mailbox_enabled(dashboard_page):
+    from playwright.sync_api import expect
+
+    page = dashboard_page
+    install_quick_contacts(page, dashboard=True, custom=True)
+    page.evaluate("""() => {
+      const kitchen=fixture.phones.find(p=>p.endpoint_id==="kitchen");
+      window.mailbox=(enabled,revision)=>host.push({kind:"delta",revision,
+        phones:[{...kitchen,state:"idle",calls:[],mailbox:{enabled,new:0,old:0}}]});
+      mailbox(true,2);
+    }""")
+    tile = page.locator('[data-key="endpoint:kitchen"] .tile-main')
+    options = page.locator(".directory-number")
+    tile.click(delay=650)
+    expect(options).to_have_count(2)
+    expect(options.last).to_have_text("Leave a message")
+    assert page.evaluate("calls") == []
+    page.evaluate("mailbox(false,3)")
+    options.last.click()
+    assert page.evaluate("calls") == []
+    page.evaluate("mailbox(true,4)")
+    tile.click(delay=650)
+    options.last.click()
+    assert page.evaluate("calls") == [["studio", "voicemail.kitchen"]]

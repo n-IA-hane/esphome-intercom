@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 
 from ...pbx.contacts.model import Contact
 from ...pbx.plan.directory import DirectoryService
-from ...pbx.plan.directory_aliases import directory_account_id
+from ...pbx.plan.directory_aliases import directory_account_id, service_directory_reference
 from ...pbx.plan.phone_directory import directory_destination_kind
 from ...pbx.plan.roster import RosterEntry
 
@@ -55,6 +55,8 @@ def destination_owner(row: RosterEntry, owners: Mapping[tuple[str, str], str]) -
     """Resolve the native editor by durable identity even after a rename."""
     if account := directory_account_id(row):
         return owners.get(("phone", account), "")
+    if row.service_identity(DirectoryService.ASSIST):
+        return owners.get(("assist", service_directory_reference(row)), "")
     if queue := row.service_identity(DirectoryService.QUEUE):
         return owners.get(("group", queue), "")
     if paging := row.service_identity(DirectoryService.PAGING):

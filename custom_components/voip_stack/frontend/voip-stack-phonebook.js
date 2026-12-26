@@ -414,10 +414,11 @@ function destinations(row) {
   return [...new Set([dialableExtension(row), ...numbers, row.sip_uri].filter(Boolean).map(String))];
 }
 
-export function stillListed(rows, choice) {
+export function stillListed(rows, choice, deposit) {
   const row = rows?.find(entry => entry.id === choice?.id && entry.enabled !== false);
   if (!row || isInternal(row) !== !!choice.internal) return false;
   const address = publicDialTarget(choice);
+  if (choice.deposit) return isPhone(row) && address === deposit?.(row);
   if (choice.internal) return address === publicDialTarget(row);
   return destinations(row).some(value => routeKey(value) === routeKey(address));
 }
@@ -440,10 +441,11 @@ export function groupPhonebook(rows) {
 }
 
 // Find alternatives only in the current account's visible phonebook.
-export function favoriteOptions(rows, id) {
+export function favoriteOptions(rows, id, deposit) {
   const group = groupPhonebook(rows).find(row => row.id === id ||
     row.metadata?.linked_accounts?.some(line => line.id === id));
   if (!group) return null;
+  if (isPhone(group) && deposit?.(group)) return group;
   return destinations(group).length + (group.metadata?.linked_accounts?.length || 0) > 1 ? group : null;
 }
 
@@ -554,7 +556,7 @@ const pickerStyles = `
   .directory-status { padding:8px; }
 `;
 
-export function openPhonebook({root, hass, t, rows, current, choose, direct = false, transfer = false, release, account, favorite}) {
+export function openPhonebook({root, hass, t, rows, current, choose, direct = false, transfer = false, release, account, favorite, deposit}) {
   const dialog = element("dialog", "phonebook-picker");
   const title = favorite ? publicDisplayAddress(publicDisplayName(favorite)) : t("Phonebook");
   dialog.setAttribute("aria-label", title);
@@ -597,13 +599,13 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
   const endpoint = account?.endpoint;
   let local = !hass.callWS || (account !== undefined && !account?.ready);
   const active = () => dialog.open && dialog.isConnected && current();
-  const select = (row, address, request) => {
+  const select = (row, address, request, message = false) => {
     if (!active() || generation !== request) return;
     const target = {id: row.id, kind: "contact", name: publicDisplayAddress(publicDisplayName(row)),
-      internal: isInternal(row),
+      internal: isInternal(row), ...(message && {deposit:true}),
       label: publicDisplayAddress(address),
       ...(/^sips?:/i.test(address) ? {sip_uri:address} : {number:address})};
-    if (!stillListed(rows(), target)) {
+    if (!stillListed(rows(), target, deposit)) {
       if (favorite) return dialog.close();
       change(controls.search.value, 0);
       return;
@@ -627,6 +629,15 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
       if (isPhone(row) && options.length) options.unshift({source:row, address, choices, text:accountLabel(row)});
       else options.push({source:row, address, choices, text});
     }
+    if (favorite && deposit) {
+      const lines = options.filter(option => isPhone(option.source));
+      for (const {source} of lines) {
+        const address = deposit(source);
+        if (!address) continue;
+        const text = [t("Leave a message"), lines.length > 1 && accountLabel(source)].filter(Boolean).join(" · ");
+        options.push({source, address, text, message:true});
+      }
+    }
     if (!options.length || row.enabled === false) return;
     const entry = element("div", "directory-entry");
     const button = element("button", "directory-person");
@@ -637,12 +648,12 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
     const detail = [row.metadata?.organization, label !== name && label].filter(Boolean).join(" · ");
     if (detail) copy.append(element("small", "", detail));
     button.append(copy);
-    function optionLine(control, {source, address, choices}) {
+    function optionLine(control, {source, address, choices, message}) {
       if (!choose) control.disabled = true;
       else {
         const icon = element("ha-icon");
         icon.setAttribute("aria-hidden", "true");
-        icon.setAttribute("icon", direct ? "mdi:phone" : transfer ? "mdi:arrow-right-bold" : "mdi:check");
+        icon.setAttribute("icon", message ? "mdi:voicemail" : direct ? "mdi:phone" : transfer ? "mdi:arrow-right-bold" : "mdi:check");
         control.append(icon);
       }
       const choice = account?.quick && choices?.find(item => isInternal(source) ||
@@ -670,7 +681,7 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
       numbers.hidden = !favorite;
       for (const route of options) {
         const option = element("button", "directory-number", route.text);
-        option.onclick = () => select(route.source, route.address, request);
+        option.onclick = () => select(route.source, route.address, request, route.message);
         numbers.append(optionLine(option, route));
       }
       button.setAttribute("aria-expanded", "false");

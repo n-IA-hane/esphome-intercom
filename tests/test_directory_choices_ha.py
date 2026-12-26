@@ -1397,3 +1397,49 @@ async def test_esp_signature_tracks_public_long_press_choices_only(hass, ws, fav
     assert len({original, renamed, changed, hidden}) == 4
     assert await update(raw="+12025550132", label="cell") == hidden
     assert await update(private=False) != hidden
+
+
+@pytest.mark.parametrize("profile", [False, True])
+async def test_assist_shortcut_is_selectable_per_account_and_shared(hass, ws, profile):
+    from custom_components.voip_stack.ha.configuration.quick_contacts import quick_view
+    from custom_components.voip_stack.ha.configuration.const import CONF_ASSIST_ENDPOINT_ENABLED, CONF_ASSIST_EXTENSION
+    from custom_components.voip_stack.ha.configuration.physical_phone_quick import _destination
+
+    desk, _ = add_account(ws, "desk", extension="420")
+    kitchen, _ = add_account(ws, "kitchen", extension="421")
+    if profile:
+        record = ConfigSubentry(subentry_type="assist_phone", title="Helper", unique_id="helper",
+                                data={"extension":"666", "name":"Helper"})
+        hass.config_entries.async_add_subentry(ws.entry, record)
+    else:
+        ws.runtime.assist_config.update({CONF_ASSIST_ENDPOINT_ENABLED:True, CONF_ASSIST_EXTENSION:"666", "name":"Helper"})
+    await async_refresh_directory(hass, peers=[])
+    async def listing():
+        result = ok(await ws.call("list", kind="assist", include_quick=True))
+        item, = result["items"]
+        return item, result["quick_revision"]
+
+    def shortcuts(viewer):
+        return [r for r in quick_view(hass, viewer.subentry_id)["items"] if r["kind"] == "assist"]
+
+    row, revision = await listing()
+    option, = row["assignments"]
+    assert row["directory_visibility"] == "quick" and option["selected"] == option["eligible"]
+    ok(await ws.call("set_destination_visibility", subentry_id=row["id"], previous="quick", visibility="book"))
+    await async_refresh_directory(hass, peers=[])
+    row, revision = await listing()
+    option, = row["assignments"]
+    assert row["directory_visibility"] == "book" and not option["selected"]
+    assert {desk.subentry_id, kitchen.subentry_id} <= set(option["eligible"])
+    ok(await ws.call("assign_quick", key=option["key"], revision=revision, add=[desk.subentry_id], remove=[]))
+    route, = shortcuts(desk)
+    assert not shortcuts(kitchen)
+    assert route["extension"] == "666" and not route["endpoint_id"]
+    assert _destination(ws.runtime, route) == (row["id"], False)
+    ok(await ws.call("set_destination_visibility", subentry_id=row["id"], previous="book", visibility="quick"))
+    await async_refresh_directory(hass, peers=[])
+    assert shortcuts(kitchen) and len(shortcuts(desk)) == 1
+    row, revision = await listing()
+    ok(await ws.call("remove_all_quick", key=option["key"], revision=revision))
+    await async_refresh_directory(hass, peers=[])
+    assert not shortcuts(kitchen) and not shortcuts(desk)

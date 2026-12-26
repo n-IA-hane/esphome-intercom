@@ -94,7 +94,7 @@ class VoipStackDashboardCard extends HTMLElement {
       hold = {button, x, y, pointerId, timer:setTimeout(() => {
         if (!button.isConnected || button.disabled || this._commandKeys.get(button) !== pressed.pointer ||
             this._tileData.get(tileKey)?.id !== target.id || !this._directory?.length) return;
-        const favorite = favoriteOptions(this._directory, target.id);
+        const favorite = favoriteOptions(this._directory, target.id, row => this._depositAddress(row));
         if (!favorite || !this._canOpenPhonebook(this._owner())) return;
         pressed.pointer = null;
         this._openPhonebook(favorite);
@@ -531,7 +531,6 @@ class VoipStackDashboardCard extends HTMLElement {
     tile.pickupLabel.textContent = this._t(eligible.length > 1 ? "Choose call" : "Pick up");
     tile.pickup.setAttribute("aria-label", `${tile.pickupLabel.textContent}: ${phone.duplicate_name ? identity : phone.name}`);
     const canCall = dashboardCanCall(owner, phone, this._store.ready && !this._pending);
-    tile.dial.hidden = !canCall;
     const description = [phone.owner ? this._t("Your phone") : "", tile.mail.hidden ? "" : mailLabel].filter(Boolean).join(". ");
     tile.main.setAttribute("aria-label", [identity, typeLabel,
       tile.statusCopy.textContent || this._t(state.summaryLabel), description,
@@ -550,10 +549,17 @@ class VoipStackDashboardCard extends HTMLElement {
       owner?.device_id && owner.state === "idle" && !["offline", "unavailable"].includes(owner.availability);
   }
 
+  _depositAddress(row) {
+    const id = row.metadata?.endpoint_id || row.id;
+    const line = this._store.phones.get(id);
+    return line?.mailbox?.enabled && id !== this._owner()?.endpoint_id ? "voicemail." + id : "";
+  }
+
   _openPhonebook(favorite = null) {
     const owner = this._owner();
     if (!this._canOpenPhonebook(owner)) return;
     const epoch = this._epoch;
+    const deposit = row => this._depositAddress(row);
     const current = () => {
       const active = this._owner();
       return this._epoch === epoch && this._canOpenPhonebook(active) &&
@@ -561,11 +567,11 @@ class VoipStackDashboardCard extends HTMLElement {
     };
     this._picker?.close();
     this._picker = openPhonebook({root:this.shadowRoot, hass:this._hass, t:text => this._t(text),
-      favorite, account:!favorite && this._common?.version != null ? this._directoryScope : undefined,
+      favorite, deposit, account:!favorite && this._common?.version != null ? this._directoryScope : undefined,
       release:picker => { if (this._picker === picker) this._picker = null; },
       direct:true, rows:() => this._directory, current, choose:target => this._runAction("call", target, null,
         () => this._epoch !== epoch || this._owner()?.endpoint_id !== owner.endpoint_id ||
-          !stillListed(this._directory, target))});
+          !stillListed(this._directory, target, deposit))});
   }
 
   _selectTile(key) {

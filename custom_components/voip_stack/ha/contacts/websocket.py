@@ -387,7 +387,10 @@ def _item(entry, runtime, row: _Row, duplicate_of: str, accounts, active, groupe
         display_name=row.contact.display_name(), shared=row.shared, kind=row.kind, duplicate_of=duplicate_of,
         **({"assignments": _assignments(runtime.contacts, row, active, book)} if active is not None else {}),
     )
-    if row.subentry_id and (owner := entry.subentries.get(row.subentry_id)) is not None:
+    if row.subentry_id and row.kind == "assist":
+        item["directory_visibility"] = runtime.contacts.destination_visibility(row.subentry_id)
+        item["visible_to"] = list(runtime.contacts.destination_viewers(row.subentry_id))
+    elif row.subentry_id and (owner := entry.subentries.get(row.subentry_id)) is not None:
         item["subentry_id"] = row.subentry_id
         item["editor_title"] = owner.title
         if row.subentry_id in accounts and accounts[row.subentry_id].get("person"):
@@ -1242,7 +1245,7 @@ async def websocket_bulk_visibility(hass, connection, msg, entry, runtime):
         restricted = audience and (not viewers or not set(viewers).issubset(audience))
         if native:
             record = entry.subentries.get(native)
-            if not record or record.subentry_type not in _DESTINATION_TYPES or restricted:
+            if restricted or (row.kind != "assist" and (not record or record.subentry_type not in _DESTINATION_TYPES)):
                 protected += 1
                 continue
             if (store.destination_visibility(native) == "hidden") != (value == "hide") or audience != viewers:
@@ -1331,13 +1334,15 @@ async def websocket_set_contact_visibility(hass, connection, msg, entry, runtime
 })
 async def websocket_set_destination_visibility(hass, connection, msg, entry, runtime):
     """Update presentation without disabling a service or touching its settings."""
-    owner = entry.subentries.get(msg["subentry_id"])
-    if owner is None or owner.subentry_type not in _DESTINATION_TYPES:
+    identity = msg["subentry_id"]
+    owner = entry.subentries.get(identity)
+    if (owner is None or owner.subentry_type not in _DESTINATION_TYPES) and not any(
+            row.kind == "assist" and row.subentry_id == identity for row in _rows(hass, entry, runtime)):
         connection.send_error(msg["id"], "not_found", "Unknown contact")
         return
     store = runtime.contacts
-    if (store.destination_visibility(owner.subentry_id) != msg["previous"]
-            or list(store.destination_viewers(owner.subentry_id)) != msg["previous_visible_to"]):
+    if (store.destination_visibility(identity) != msg["previous"]
+            or list(store.destination_viewers(identity)) != msg["previous_visible_to"]):
         connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
         return
     try:
@@ -1345,7 +1350,7 @@ async def websocket_set_destination_visibility(hass, connection, msg, entry, run
     except _Invalid as err:
         connection.send_error(msg["id"], "invalid_contact", str(err))
         return
-    store.set_destination_visibility(owner.subentry_id, msg["visibility"], viewers)
+    store.set_destination_visibility(identity, msg["visibility"], viewers)
     if runtime.phonebook is not None:
         await runtime.phonebook.async_refresh()
     connection.send_result(msg["id"], {})

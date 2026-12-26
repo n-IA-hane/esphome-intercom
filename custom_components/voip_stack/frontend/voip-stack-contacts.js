@@ -845,7 +845,7 @@ class ContactsPanel extends HTMLElement {
     const t = (text) => this.translate(text);
     const manual = item.source_id === MANUAL;
     const managed = item.source_id === SUBENTRY || item.source_id === DIRECTORY;
-    const configurable = managed ? item.subentry_id && ["quick", "book", "hidden"].includes(item.directory_visibility)
+    const configurable = managed ? (item.subentry_id || item.kind === "assist") && ["quick", "book", "hidden"].includes(item.directory_visibility)
       : (this.sourcesData?.entry_id || item.visible_to?.length) && item.enabled && (!manual || this.hasPublicNumber(item));
     const hasEditor = item.source_id === SUBENTRY || (managed && (item.subentry_id || item.kind === "assist"));
     const badges = [];
@@ -1196,7 +1196,7 @@ class ContactsPanel extends HTMLElement {
       const audience = {visible_to: visibleTo(state), previous_visible_to: previousViewers, ...previous};
       if (state.destination) {
         return submit("set_destination_visibility", {
-          subentry_id: item.subentry_id, visibility: state.mode === "hide" ? "hidden" : state.quick ? "quick" : "book",
+          subentry_id: item.subentry_id || item.id, visibility: state.mode === "hide" ? "hidden" : state.quick ? "quick" : "book",
           ...audience,
         });
       }

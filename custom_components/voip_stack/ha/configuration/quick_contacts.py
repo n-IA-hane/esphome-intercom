@@ -29,7 +29,7 @@ def choices(entry, viewer, *, selected=None, include_all=False, destinations=Non
         owner = destination_owner(row, owners)
         if not owner or owner == viewer:
             continue
-        endpoint = directory_account_id(row) if is_sip_account(entry.subentries[owner]) else ""
+        endpoint = directory_account_id(row) if owner in entry.subentries and is_sip_account(entry.subentries[owner]) else ""
         # A destination ID can be an internal queue reference or the name
         # itself. It still identifies the route, but is not a second label.
         address = row.extension or row.number or ""

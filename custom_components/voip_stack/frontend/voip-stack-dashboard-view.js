@@ -122,7 +122,6 @@ const STYLES = `
   .tile-name-copy { min-width:0; flex:1; }
   .tile-name { display:block; font-size:16px; font-weight:650; line-height:1.2; overflow-wrap:anywhere; }
   .tile-extension { display:block; margin-top:5px; color:var(--dash-muted); font-size:13px; overflow-wrap:anywhere; }
-  .tile-dial { --mdc-icon-size:19px; color:var(--primary-color,#4895ee); }
   .tile-badges { display:flex; flex-wrap:wrap; justify-content:flex-end; align-self:flex-start; gap:5px; max-width:43%; }
   .badge { display:inline-flex; align-items:center; gap:4px; border-radius:7px; font-size:11px; padding:4px 6px; line-height:1.15;
     background:color-mix(in srgb,var(--dash-ink) 12%,transparent); color:var(--dash-ink); white-space:nowrap; }
@@ -284,9 +283,8 @@ export function buildDashboardTile(key, callbacks) {
   const badges = dashboardElement("span", "tile-badges"); const owner = dashboardElement("span", "badge owner-badge");
   const ringingBell = dashboardIcon("mdi:bell-ring"); ringingBell.className = "ringing-bell";
   const mail = dashboardElement("span", "badge mail-badge"); const mailCount = dashboardElement("span"); mail.append(dashboardIcon("mdi:email"), mailCount);
-  const callCount = dashboardElement("span", "badge call-count"); const dial = dashboardIcon("mdi:phone");
-  dial.className = "tile-dial";
-  badges.append(owner, mail, callCount, ringingBell, dial); head.append(iconBox, copy, badges);
+  const callCount = dashboardElement("span", "badge call-count");
+  badges.append(owner, mail, callCount, ringingBell); head.append(iconBox, copy, badges);
   const status = dashboardElement("span", "tile-status"); const dot = dashboardElement("span", "status-dot"); dot.setAttribute("aria-hidden", "true");
   const statusCopy = dashboardElement("span", "tile-status-copy"); status.append(dot, statusCopy);
   const held = dashboardElement("span", "held-line"); const heldCopy = dashboardElement("span"); held.append(dashboardIcon("mdi:pause-circle"), heldCopy);
@@ -294,5 +292,5 @@ export function buildDashboardTile(key, callbacks) {
   main.append(head, status, held, attended);
   const actions = dashboardElement("div", "tile-actions"); const pickup = action("", "mdi:phone", "pickup"); const pickupLabel = pickup.querySelector("span"); pickup.onclick = () => callbacks.pickup(key); actions.append(pickup);
   root.append(main, actions);
-  return { root, main, icon, dial, availability, name, extension, owner, mail, mailCount, callCount, ringingBell, status, dot, statusCopy, held, heldCopy, attended, attendedCopy, actions, pickup, pickupLabel };
+  return { root, main, icon, availability, name, extension, owner, mail, mailCount, callCount, ringingBell, status, dot, statusCopy, held, heldCopy, attended, attendedCopy, actions, pickup, pickupLabel };
 }
