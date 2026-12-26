@@ -142,6 +142,25 @@ async def test_only_selected_trunk_response_and_accepted_updates_supply_connecte
     assert not current_icon_uri(session, "initiator")
 
 
+def test_connected_icon_follows_one_active_provider_across_hold_and_replacement():
+    session = CallSession("local", 1)
+    original = session.add_leg(CallLeg("original", LegKind.TRUNK, role="callee", phase=LegPhase.HELD,
+        dialog=SimpleNamespace(connected_icon_uri=ICON)))
+    fresh = "https://provider.invalid/replacement"
+    replacement = session.add_leg(CallLeg("replacement", LegKind.TRUNK, role="callee", phase=LegPhase.RINGING,
+        dialog=SimpleNamespace(connected_icon_uri=fresh)))
+    session.add_leg(CallLeg("phone", LegKind.SIP, role="callee", phase=LegPhase.ANSWERED,
+        dialog=SimpleNamespace(connected_icon_uri=fresh)))
+    assert current_icon_uri(session, "initiator") == ICON
+    replacement.phase = LegPhase.ANSWERED
+    assert not current_icon_uri(session, "initiator")
+    session.retired_signaling_ids = frozenset({original.leg_id})
+    assert current_icon_uri(session, "initiator") == fresh
+    session.update_metadata(conference_room="room")
+    assert not current_icon_uri(session, "initiator")
+    assert ICON not in repr(dict(session.metadata)) and fresh not in repr(dict(session.metadata))
+
+
 @pytest.mark.parametrize("auth,lease,source,visible", [
     ("001111", "001111", "desk", True), ("", "001111", "desk", False),
     ("001111", "", "desk", False), ("001111", "other", "desk", False),

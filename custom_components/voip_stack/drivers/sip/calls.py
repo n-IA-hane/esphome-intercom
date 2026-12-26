@@ -96,7 +96,13 @@ def current_icon_uri(session, direction: str, offer=None) -> str:
     if not session.live or session.metadata.get("conference_room"):
         return ""
     if direction == "initiator":
-        return session.connected_icon_uri
+        # A transfer may temporarily leave two answered trunks. Keep their
+        # private hints on the clients until the connected party is unambiguous.
+        clients = [leg.dialog for leg in session.legs.values()
+                   if leg.kind is LegKind.TRUNK and leg.role == "callee"
+                   and leg.phase in {LegPhase.ANSWERED, LegPhase.HELD}
+                   and leg.leg_id not in session.retired_signaling_ids and leg.dialog is not None]
+        return getattr(clients[0], "connected_icon_uri", "") if len(clients) == 1 else ""
     if direction != "recipient":
         return ""
     source = session.legs.get(session.call_id)

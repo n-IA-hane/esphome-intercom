@@ -576,17 +576,6 @@ class CallSession:
         self.state_changed()
 
     @property
-    def connected_icon_uri(self) -> str:
-        """Only the currently answered provider dialog owns its presentation."""
-        if not self.live:
-            return ""
-        dialogs = [leg.dialog for leg in self.legs.values()
-                   if leg.kind is LegKind.TRUNK and leg.role == "callee"
-                   and leg.phase in {LegPhase.ANSWERED, LegPhase.HELD}
-                   and leg.dialog is not None and leg.leg_id not in self.retired_signaling_ids]
-        return getattr(dialogs[0], "connected_icon_uri", "") if len(dialogs) == 1 else ""
-
-    @property
     def metadata(self) -> CallMetadata:
         """Read-only boundary projection; application values use explicit APIs."""
         return self._metadata_view
