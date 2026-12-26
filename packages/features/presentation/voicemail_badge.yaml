@@ -39,7 +39,7 @@ defaults:
       on_short_click:
       - lambda: id(phone).call_mailbox();
   _voicemail_font_extra:
-  - file: https://github.com/Templarian/MaterialDesign-Webfont/raw/master/fonts/materialdesignicons-webfont.ttf
+  - file: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/57b567a448bd579892174cd47c47f9e187ea56c6/fonts/materialdesignicons-webfont.ttf
     glyphs:
     - "\U000F01EE"
 

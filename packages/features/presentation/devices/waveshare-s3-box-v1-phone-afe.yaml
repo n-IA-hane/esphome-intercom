@@ -60,7 +60,7 @@ font:
   id: font_state
   size: 28
   glyphs: ' ACDEGILNR'
-- file: https://github.com/Templarian/MaterialDesign-Webfont/raw/master/fonts/materialdesignicons-webfont.ttf
+- file: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/57b567a448bd579892174cd47c47f9e187ea56c6/fonts/materialdesignicons-webfont.ttf
   id: call_icons
   size: 48
   glyphs:

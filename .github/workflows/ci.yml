@@ -253,7 +253,7 @@ jobs:
           import xml.etree.ElementTree as ET
           path = Path(os.environ['GTEST_OUTPUT'].removeprefix('xml:'))
           cases = ET.parse(path).getroot().findall('.//testcase')
-          assert len(cases) == 32, len(cases)
+          assert len(cases) == 40, len(cases)
           assert not any(case.find('skipped') is not None for case in cases)
           PY
       - name: Preserve driver boundary results and exact source identities

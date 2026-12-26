@@ -67,7 +67,7 @@ font:
   id: font_timer
   size: 36
   glyphs: '0123456789:'
-- file: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/master/fonts/materialdesignicons-webfont.ttf
+- file: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/57b567a448bd579892174cd47c47f9e187ea56c6/fonts/materialdesignicons-webfont.ttf
   id: font_weather_icon
   size: 100
   glyphs:
@@ -86,7 +86,7 @@ font:
   - 󰙾
   - 󰙿
   - 󰼷
-- file: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/master/fonts/materialdesignicons-webfont.ttf
+- file: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/57b567a448bd579892174cd47c47f9e187ea56c6/fonts/materialdesignicons-webfont.ttf
   id: font_weather_icon_sm
   size: 48
   glyphs:

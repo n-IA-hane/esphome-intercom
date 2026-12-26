@@ -70,7 +70,7 @@ async def test_registered_source_controls_local_contact_and_media(lab, transport
         registrar_uri="sip:pbx.invalid"
         callee="sip:desk@pbx.invalid"
         call_id="remote-phone"
-        offer=(f"v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Phone\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
+        offer=("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Phone\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
             "m=audio 35000 RTP/AVP 96\r\na=rtpmap:96 L16/16000/1\r\na=ptime:20\r\na=sendrecv\r\n").encode()
 
         async def exchange(method,seq,*,challenge=None,to=None):

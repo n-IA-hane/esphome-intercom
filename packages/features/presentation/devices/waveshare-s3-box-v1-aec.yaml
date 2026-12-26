@@ -42,7 +42,7 @@ font:
   size: 20
   glyphs: 0123456789:%
   extras:
-  - file: https://github.com/Templarian/MaterialDesign-Webfont/raw/master/fonts/materialdesignicons-webfont.ttf
+  - file: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/57b567a448bd579892174cd47c47f9e187ea56c6/fonts/materialdesignicons-webfont.ttf
     glyphs:
     - ${ "󰁹󰂎󰁺󰁻󰁼󰁽󰁾󰁿󰂀󰂁󰂂󰢟󰢜󰂆󰂇󰂈󰢝󰂉󰢞󰂊󰂋" if _fw_battery_saver else "" }
     - 󰕓
@@ -53,7 +53,7 @@ font:
     - 󰟐
     - 󱗐
     - ${ "\U000F01EE" if _fw_voip else "" }
-- file: https://github.com/Templarian/MaterialDesign-Webfont/raw/master/fonts/materialdesignicons-webfont.ttf
+- file: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/57b567a448bd579892174cd47c47f9e187ea56c6/fonts/materialdesignicons-webfont.ttf
   id: call_icons
   size: 42
   glyphs:
@@ -70,7 +70,7 @@ font:
   glyphsets:
   - GF_Latin_Core
   extras:
-  - file: https://github.com/Templarian/MaterialDesign-Webfont/raw/master/fonts/materialdesignicons-webfont.ttf
+  - file: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/57b567a448bd579892174cd47c47f9e187ea56c6/fonts/materialdesignicons-webfont.ttf
     glyphs:
     - 󰛋
     - "\U000F061C"

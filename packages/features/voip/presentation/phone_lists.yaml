@@ -12,7 +12,7 @@ external_components:
     components:
       - phone_list_view
 font:
-  - file: https://github.com/Templarian/MaterialDesign-Webfont/raw/master/fonts/materialdesignicons-webfont.ttf
+  - file: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/57b567a448bd579892174cd47c47f9e187ea56c6/fonts/materialdesignicons-webfont.ttf
     id: phone_list_icons
     size: 20
     glyphs: ${ _contacts_base_glyphs + (_contacts_blf_glyphs if 'blf' in firmware_features
