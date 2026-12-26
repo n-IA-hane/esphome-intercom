@@ -61,18 +61,18 @@ screen_dim_percent: !include
     slider_id: ui_screen_dim_percent_slider
     sync_id: settings_sync_screen_dim_percent
 screen_dim_after: !include
-  file: number_control.yaml
+  file: delay_control.yaml
   vars:
     number_id: screen_dim_after
-    control_label: Dim after (0 = never)
+    control_label: Dim after
     label_id: ui_screen_dim_after_label
     slider_id: ui_screen_dim_after_slider
     sync_id: settings_sync_screen_dim_after
 screen_timeout: !include
-  file: number_control.yaml
+  file: delay_control.yaml
   vars:
     number_id: screen_timeout
-    control_label: Screen off (0 = never)
+    control_label: Screen off after
     label_id: ui_screen_timeout_label
     slider_id: ui_screen_timeout_slider
     sync_id: settings_sync_screen_timeout

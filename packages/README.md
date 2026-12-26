@@ -192,6 +192,11 @@ share the same settings. The device remembers them after a restart.
 | Dim the screen | **Screen brightness reduction** and **Screen dim delay** | Reduce by 30% after 30 seconds. A brightness of 80% becomes 56%. |
 | Turn off the screen | **Screen timeout** | Turn off after 120 seconds of inactivity. |
 
+On the display, drag either delay slider in 10-second steps. The first
+five minutes use nearly half of the bar for easier selection. The label
+previews the time while dragging. Release to save. **Never** disables the
+timer. Existing exact values remain unchanged until edited.
+
 Both timers count from the last interaction. Set either delay to **0** to
 disable that action. Both start at zero. If the timeout comes first, the
 screen goes straight to black. The reduction applies once to your chosen

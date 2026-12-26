@@ -1,0 +1,75 @@
+# From https://github.com/n-IA-hane/esphome-intercom
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
+# Reserve nearly half the slider for 0-5 minutes. HA keeps exact seconds.
+widgets:
+  - label:
+      id: ${label_id}
+      width: ${_settings_control_width}
+      text: '${control_label}: waiting'
+      text_align: LEFT
+      text_color: 16777215
+      text_font: ${_settings_font}
+      long_mode: WRAP
+  - slider:
+      id: ${slider_id}
+      width: ${_settings_control_width}
+      height: ${settings_slider_height}
+      ext_click_area: ${_settings_slider_touch_pad}
+      margin_bottom: ${_settings_slider_touch_pad}
+      min_value: 0
+      max_value: 630
+      adv_hittest: true
+      state:
+        disabled: true
+      on_change:
+        - script.execute: ${sync_id}
+      on_release:
+        - lambda: |-
+            auto &owner = *id(${number_id});
+            if (!owner.has_state() || !std::isfinite(owner.state) ||
+                lv_obj_is_scrolling(id(settings_page_wrapper))) return;
+            const int tick = std::clamp<int>(std::lround(x), 0, 630);
+            const int seconds = tick <= 300 ? ((tick + 5) / 10) * 10 : 300 + (tick - 300) * 10;
+            if (owner.state == seconds) return;
+            auto call = owner.make_call();
+            call.set_value(seconds);
+            call.perform();
+        - script.execute: ${sync_id}
+package:
+  script:
+    - id: ${sync_id}
+      then:
+        - lambda: |-
+            if (lv_disp_get_scr_act(nullptr) != id(${_settings_page_id})->obj ||
+                lv_obj_is_scrolling(id(settings_page_wrapper))) return;
+            auto &owner = *id(${number_id});
+            auto *slider_widget = id(${slider_id});
+            const bool ready = owner.has_state() && std::isfinite(owner.state);
+            const bool disabled = lv_obj_has_state(slider_widget, LV_STATE_DISABLED);
+            if (!ready) {
+              if (!disabled) lv_obj_add_state(slider_widget, LV_STATE_DISABLED);
+              return;
+            }
+            if (disabled) lv_obj_remove_state(slider_widget, LV_STATE_DISABLED);
+            int seconds = std::clamp<int>(std::lround(owner.state), 0, 3600);
+            const int tick = lv_slider_get_value(slider_widget);
+            if (lv_obj_has_state(slider_widget, LV_STATE_PRESSED)) {
+              seconds = tick <= 300 ? ((tick + 5) / 10) * 10 : 300 + (tick - 300) * 10;
+            } else {
+              const int position = seconds <= 300 ? seconds : 300 + (seconds - 300 + 5) / 10;
+              if (tick != position) lv_slider_set_value(slider_widget, position, LV_ANIM_OFF);
+            }
+            char text[64];
+            if (!seconds) snprintf(text, sizeof(text), "${control_label}: Never");
+            else if (seconds < 60) snprintf(text, sizeof(text), "${control_label}: %d s", seconds);
+            else if (seconds % 60 == 0) snprintf(text, sizeof(text), "${control_label}: %d min", seconds / 60);
+            else snprintf(text, sizeof(text), "${control_label}: %d min %d s", seconds / 60, seconds % 60);
+            if (strcmp(lv_label_get_text(id(${label_id})), text) != 0)
+              lv_label_set_text(id(${label_id}), text);
+callback: >-
+  id(${number_id}).add_on_state_callback([](float) { id(${sync_id}).execute(); });
+refresh:
+  - script.execute: ${sync_id}
