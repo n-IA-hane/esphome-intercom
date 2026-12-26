@@ -737,6 +737,11 @@ To test a fix on the development channel, follow the [illustrated prerelease gui
 
 ### Fastest start
 
+For browser calls, open Home Assistant over HTTPS with a certificate your
+device trusts. Allow microphone access on each browser. A phone using
+[remote SIP registration](docs/ACCOUNTS_AND_CLIENTS.md#sip-phones-over-the-internet)
+uses a separate network connection.
+
 1. Open **Settings > Marketplace**, search for **VoIP Stack** and select
    **Install** on its repository page. Restart Home Assistant if prompted.
 2. Add **VoIP Stack** under **Settings > Devices & services > Add integration**.

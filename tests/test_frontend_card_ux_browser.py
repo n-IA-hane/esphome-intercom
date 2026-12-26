@@ -1150,7 +1150,7 @@ def test_empty_groups_show_setup_then_queue_login_is_independent_of_membership(c
 
 
 @pytest.mark.parametrize("language,expected", [
-    ("it", "Per usare l’audio del browser, apri Home Assistant tramite HTTPS."),
+    ("it", "Per usare l'audio del browser, apri Home Assistant tramite HTTPS."),
     ("en", "Browser audio requires Home Assistant over HTTPS or another secure context."),
 ])
 def test_insecure_audio_keeps_number_visible(card_page, language, expected):

@@ -2372,7 +2372,7 @@ const FR = {
   "Linked SIP account": "Compte SIP associé",
   "Private numbers": "Numéros privés",
   "Linked extensions keep their own visibility and favorites settings.": "Les postes associés conservent leurs propres réglages de visibilité et de favoris.",
-  "New mobile numbers are hidden by default when linking an account. Clear the checkbox to share a number.": "Les nouveaux numéros de portable sont masqués par défaut lors de l’association d’un compte. Décochez la case pour partager un numéro.",
+  "New mobile numbers are hidden by default when linking an account. Clear the checkbox to share a number.": "Les nouveaux numéros de portable sont masqués par défaut lors de l'association d'un compte. Décochez la case pour partager un numéro.",
   "Unlink from this contact": "Dissocier de ce contact",
   "To save this contact separately, add a number or link another account. The extension and voicemail stay active.": "Pour garder ce contact séparément, ajoutez un numéro ou associez un autre compte. Le poste et la messagerie restent actifs.",
   "Only the link is removed. The account, phones and voicemail stay in place.": "Seule l'association est supprimée. Le compte, les téléphones et la messagerie restent en place.",
@@ -3045,11 +3045,11 @@ const FR = {
 };
 
 const IT = {
-  "Choose a unique destination from the current list.": "Scegli una destinazione univoca dall’elenco aggiornato.",
+  "Choose a unique destination from the current list.": "Scegli una destinazione univoca dall'elenco aggiornato.",
   "A phone cannot forward to itself. Select its voicemail to take a message.": "Un telefono non può inoltrare le chiamate a sé stesso. Scegli la sua segreteria per registrare un messaggio.",
   "Voicemail for {name}": "Segreteria di {name}",
   "The browser blocked the ringtone. Tap the page or press a key to enable it.": "Il browser ha bloccato la suoneria. Tocca la pagina o premi un tasto per attivarla.",
-  "Browser audio requires Home Assistant over HTTPS or another secure context.": "Per usare l’audio del browser, apri Home Assistant tramite HTTPS.",
+  "Browser audio requires Home Assistant over HTTPS or another secure context.": "Per usare l'audio del browser, apri Home Assistant tramite HTTPS.",
   "Refresh now": "Aggiorna ora",
   "Live on": "Live attivo",
   "Live off": "Live spento",

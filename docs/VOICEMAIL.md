@@ -102,7 +102,13 @@ mailed when you enable delivery.
 
 Voicemail is available without a global enable switch. Create only the phone
 mailboxes you need. Depositing a message uses the optional recorded greeting
-and recording tone; it does not require a TTS provider.
+and recording tone. A microphone-only caller can start recording directly.
+No speech provider is needed for either path.
+
+Play on a specific message in your own browser mailbox works even if the
+speech provider is unavailable. The card still calls your mailbox and
+selects the recording. Your line stays busy until playback ends. Configure
+the busy rule to let other callers leave a message or ring another phone.
 
 For spoken mailbox navigation, open **VoIP Stack > Reconfigure > Voicemail voice**
 and choose an existing Home Assistant TTS entity and language. English, Italian,

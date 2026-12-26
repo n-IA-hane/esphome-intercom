@@ -322,7 +322,7 @@ See [managed phones](PHONE_PROVISIONING.md), [routing](PHONE_ROUTING.md) and
 
 <a id="companion-phone-on-android"></a>
 
-## SIP phones over the Internet
+## SIP phones over the internet
 
 A desk phone can ring at home while a softphone on mobile data rings for
 the same extension. Both use the same SIP account. Each registered phone

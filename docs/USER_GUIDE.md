@@ -51,7 +51,7 @@ Devices & services > VoIP Stack** in Home Assistant (HA). A phone card's
 
 ### Install Home Assistant VoIP Stack
 
-1. Download **VoIP Stack** in HACS. If it is missing, follow the
+1. Install **VoIP Stack** under **Settings > Marketplace** (formerly HACS). If it is missing, follow the
    [installation instructions](../README.md#installation) to add the repository.
 2. Restart Home Assistant. Open **Settings > Devices & services > Add integration**
    and select **VoIP Stack**.
@@ -77,7 +77,13 @@ later under **Settings > System > Repairs**.
 
 ### Add the dashboard phone
 
-1. Open a dashboard, edit it and add **VoIP Stack Card**.
+Use a trusted HTTPS address before placing a browser call. A plain HTTP
+address on your LAN can display the dashboard while the browser blocks
+microphone access. Check the URL first, then the site's permissions.
+
+1. Open an editable dashboard. If Overview only shows preferences, create
+   a dashboard under **Settings > Dashboards**. Edit it and choose **Add card**.
+   Open the card picker, search by card and select **VoIP Stack Card**.
 2. Under **Card Mode**, choose **SIP account**. In the **SIP account** list
    below it, select **Kitchen (101)** and save.
 3. Add a second card on another dashboard view. Select **Office (102)** and save.
@@ -841,8 +847,10 @@ firmware after changes. The `on_call_progress` trigger exposes `code` for
 
 ### Ringtones and automatic answering
 
-A new card starts with its incoming ringtone off. A browser with incoming
-popups enabled rings by default. Set **Options > Ringtone** to choose the
+A SIP card with an explicitly selected account starts with ringing enabled
+when the browser has no saved ringtone choice. If the browser blocks sound,
+interact with the page to unlock it. Existing choices take precedence.
+Incoming popups ring by default. Set **Options > Ringtone** to choose the
 behavior for this account on this browser, including its dashboard and popup.
 
 For a custom ringtone, put a browser-compatible audio clip in Home Assistant

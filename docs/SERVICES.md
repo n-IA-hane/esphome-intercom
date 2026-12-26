@@ -552,6 +552,11 @@ camera only on a call they control.
 Set persistent routing defaults for a selected browser, SIP-account or ESPHome
 phone. Select the Phone in the HA action editor; it supplies `device_id`.
 
+- `forward_mailbox`, `busy_mailbox` and `unavailable_mailbox`: select an enabled
+  mailbox for the corresponding rule. Use one destination per rule. For
+  example, set `busy_mailbox` alone to send busy calls to voicemail. Supplying
+  `busy_to` in the same request conflicts with that choice. An empty mailbox
+  value clears the rule. Omitting both fields keeps the existing destination.
 - `forward_to`: always forward future calls to this contact, extension or SIP URI.
 - `busy_to`: forward when busy or Do not disturb is enabled.
 - `unavailable_to`: forward when the endpoint is unavailable or the SIP attempt

@@ -297,7 +297,7 @@ async def test_extension_is_dialed_and_device_aliases_survive(hass, contact_dire
         assert result.destination == expected
 
 
-@pytest.mark.parametrize("phrase", ["l'ufficio", "l’ufficio", "il telefono dell'ufficio", "telefono ufficio"])
+@pytest.mark.parametrize("phrase", ["l'ufficio", "l\u2019ufficio", "il telefono dell'ufficio", "telefono ufficio"])
 async def test_italian_phone_phrase_after_literal_miss(hass, contact_directory, phrase):
     contact_directory([RosterEntry("Ufficio")])
     result = await assist_intents._resolve_contact_or_area(hass, phrase)

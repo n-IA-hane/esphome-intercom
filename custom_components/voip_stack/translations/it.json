@@ -4529,15 +4529,15 @@
         },
         "forward_mailbox": {
           "name": "Invia sempre in segreteria",
-          "description": "Inserisci il nome o l’interno di un telefono con segreteria attiva. Lascia non impostato il campo di inoltro corrispondente."
+          "description": "Inserisci il nome o l'interno di un telefono con segreteria attiva. Lascia non impostato il campo di inoltro corrispondente."
         },
         "busy_mailbox": {
           "name": "Segreteria se occupato o in modalità Non disturbare",
-          "description": "Inserisci il nome o l’interno di un telefono con segreteria attiva. Lascia non impostato il campo di inoltro corrispondente."
+          "description": "Inserisci il nome o l'interno di un telefono con segreteria attiva. Lascia non impostato il campo di inoltro corrispondente."
         },
         "unavailable_mailbox": {
           "name": "Segreteria se non disponibile",
-          "description": "Inserisci il nome o l’interno di un telefono con segreteria attiva. Lascia non impostato il campo di inoltro corrispondente."
+          "description": "Inserisci il nome o l'interno di un telefono con segreteria attiva. Lascia non impostato il campo di inoltro corrispondente."
         }
       },
       "sections": {
