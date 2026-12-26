@@ -101,7 +101,7 @@ class CurrentCallTool(Tool):
             from .transfer_policy import approved_account
             if not agent:
                 return {"error": "call_context_expired"}
-            endpoint = approved_account(require_runtime_data(hass), arguments.get("target"), agent.profile.destinations)
+            endpoint = approved_account(require_runtime_data(hass), arguments.get("target"), agent.profile.destinations, hass=hass)
             if endpoint is None:
                 return {"error": "destination_not_allowed"}
             if self.action == "presence":
@@ -140,10 +140,22 @@ class CurrentCallTool(Tool):
                 return {"error": "invalid_destination"}
             from ...pbx.plan.routing import RouteAction
             from ...pbx.plan.router import resolve_ha_router
+            from ...pbx.plan.routing import RouteReason
+            from .spoken_target import spoken_alternative
             entries = list(runtime.directory.snapshot()) if runtime.directory is not None else []
             route = resolve_ha_router(destination, entries, trunk_ready=False)
+            if route.reason == RouteReason.ROUTE_NOT_FOUND and (name := spoken_alternative(destination)):
+                destination = name
+                route = resolve_ha_router(destination, entries, trunk_ready=False)
             if application.profile is not None and application.profile.identity:
-                from .transfer_policy import transfer_allowed
+                from .transfer_policy import approved_person, transfer_allowed
+                if route.reason == RouteReason.ROUTE_NOT_FOUND and runtime.directory is not None:
+                    person_line = approved_person(hass, runtime, destination, application.profile.destinations)
+                    if person_line is not None:
+                        destination = person_line.username
+                        route = resolve_ha_router(destination, entries, trunk_ready=False)
+                        if route.entry is None or route.entry.reference.endpoint_id != person_line.endpoint_id:
+                            return {"error": "destination_not_allowed"}
                 if not transfer_allowed(runtime, route, application.profile.destinations):
                     return {"error": "destination_not_allowed"}
             target = runtime.endpoints.get(str((route.entry.metadata if route.entry else {}).get("endpoint_id") or ""))

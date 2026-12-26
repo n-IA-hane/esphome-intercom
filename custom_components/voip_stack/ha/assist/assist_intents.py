@@ -312,14 +312,19 @@ async def _resolve_area_contact(hass: HomeAssistant, raw_name: str) -> ContactRe
 
 async def _resolve_contact_or_area(hass: HomeAssistant, raw_name: str) -> ContactResolution:
     """Resolve target first as a phonebook contact, then as a HA area."""
+    from .spoken_target import spoken_alternative
+
     contacts = await _phonebook_contacts(hass)
-    contact = _resolve_contact_name(raw_name, contacts)
-    if contact.error != "not_found":
-        return contact
-    area = await _resolve_area_contact(hass, raw_name)
-    if area.error == "not_found":
-        return contact
-    return area
+    for name in (raw_name, spoken_alternative(raw_name)):
+        if not name:
+            continue
+        contact = _resolve_contact_name(name, contacts)
+        if contact.error != "not_found":
+            return contact
+        area = await _resolve_area_contact(hass, name)
+        if area.error != "not_found":
+            return area
+    return _resolve_contact_name(raw_name, contacts)
 
 
 async def _start_call_to_ha_peer(

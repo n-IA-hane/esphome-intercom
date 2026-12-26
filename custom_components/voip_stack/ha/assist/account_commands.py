@@ -65,7 +65,8 @@ async def phone_availability(hass, request, target):
         return {"error": "not_found"}
     try:
         await async_require_service_read(hass, request)
-        row = directory.resolve(target)
+        from .spoken_target import spoken_row
+        row = spoken_row(directory, target)
         if (row is None or not directory.listing_current(row) or row.visible_to
                 or not row.metadata.get("directory_shared", True)):
             return {"error": "not_found"}
@@ -126,7 +127,7 @@ def receptionist_availability(hass, endpoint):
     return {"phone_status": status}
 
 
-def receptionist_presence(hass, endpoint):
+def assigned_person_state(hass, endpoint):
     """Use only the SIP account's assigned person, without disclosing their zone."""
     account = _current_account(hass, endpoint)
     if account is not None and endpoint.availability is not EndpointAvailability.UNAVAILABLE:
@@ -135,7 +136,13 @@ def receptionist_presence(hass, endpoint):
             person = validate_account_person(hass, person)
         except ValueError:
             person = ""
-        state = hass.states.get(person) if person else None
-        if state and state.state not in ("", STATE_UNKNOWN, STATE_UNAVAILABLE):
-            return {"presence": "present" if state.state == STATE_HOME else "away"}
+        return hass.states.get(person) if person else None
+    return None
+
+
+def receptionist_presence(hass, endpoint):
+    """Never include the person name, coordinates or zone in the tool response."""
+    state = assigned_person_state(hass, endpoint)
+    if state and state.state not in ("", STATE_UNKNOWN, STATE_UNAVAILABLE):
+        return {"presence": "present" if state.state == STATE_HOME else "away"}
     return {"presence": "unknown"}

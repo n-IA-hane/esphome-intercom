@@ -295,3 +295,16 @@ async def test_extension_is_dialed_and_device_aliases_survive(hass, contact_dire
         result = await assist_intents._resolve_contact_or_area(hass, target)
         assert not result.error
         assert result.destination == expected
+
+
+@pytest.mark.parametrize("phrase", ["l'ufficio", "l’ufficio", "il telefono dell'ufficio", "telefono ufficio"])
+async def test_italian_phone_phrase_after_literal_miss(hass, contact_directory, phrase):
+    contact_directory([RosterEntry("Ufficio")])
+    result = await assist_intents._resolve_contact_or_area(hass, phrase)
+    assert result.canonical == "Ufficio"
+
+
+async def test_article_in_real_contact_wins_over_short_form(hass, contact_directory):
+    contact_directory([RosterEntry("Ufficio"), RosterEntry("L'Ufficio")])
+    result = await assist_intents._resolve_contact_or_area(hass, "l'ufficio")
+    assert result.canonical == "L'Ufficio"

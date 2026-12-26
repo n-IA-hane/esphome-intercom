@@ -44,7 +44,7 @@ def destination_choices(runtime):
             for row in runtime.directory.snapshot() if (key := destination_key(runtime, row))}
 
 
-def approved_account(runtime, target, selected):
+def approved_account(runtime, target, selected, *, hass=None):
     """Match one approved extension or display name, never a SIP command or an entity ID."""
     from ...pbx.plan.roster import RosterError
 
@@ -52,14 +52,39 @@ def approved_account(runtime, target, selected):
         return None
     target = target.strip()
     try:
+        from .spoken_target import spoken_alternative
         row = runtime.directory.resolve(target)
+        if row is None and (name := spoken_alternative(target)):
+            target = name
+            row = runtime.directory.resolve(name)
     except RosterError:
         return None
+    if row is None and hass is not None:
+        return approved_person(hass, runtime, target, selected)
     if (row is None or not row.enabled or row.service or row.group
             or target.casefold() not in (row.display_name.casefold(), row.extension.casefold())):
         return None
     endpoint = runtime.endpoints.get(row.reference.endpoint_id)
     return endpoint if endpoint and _phone_key(runtime, endpoint) in selected else None
+
+
+def approved_person(hass, runtime, target, selected):
+    """Match one exact friendly name among approved lines without publishing a roster."""
+    from .account_commands import assigned_person_state
+
+    if not target or not target[0].isalpha() or any(ch in target for ch in ".:@*#+/"):
+        return None
+    matches = {}
+    for row in runtime.directory.snapshot():
+        if not row.enabled or row.group or row.service or destination_key(runtime, row) not in selected:
+            continue
+        endpoint = runtime.endpoints.get(row.reference.endpoint_id)
+        if endpoint is None:
+            continue
+        state = assigned_person_state(hass, endpoint)
+        if state and str(state.attributes.get("friendly_name") or "").strip().casefold() == target.casefold():
+            matches[endpoint.endpoint_id] = endpoint
+    return next(iter(matches.values())) if len(matches) == 1 else None
 
 
 def transfer_allowed(runtime, decision, selected: frozenset[str]) -> bool:
