@@ -105,6 +105,7 @@ struct Script {
 Script apply_media_artwork, ui_call_ended, runtime_reconcile_ha_presence;
 struct Runtime {
   std::vector<std::string> events;
+  bool is_activity_active(const char *) const { return false; }
   void event(const char *name) { events.emplace_back(name); }
   void observe_event(const char *name) { event(name); }
 } runtime;
@@ -274,3 +275,110 @@ def test_lvgl_profiles_delegate_semantics_to_common_adapter(profile):
     alias = scripts["set_idle_or_mute_phase"]["then"]
     assert len(alias) == 1
     assert action_id(alias[0], "script.execute") == "runtime_project_ui_phase"
+
+
+@pytest.mark.parametrize("profile", [
+    PROFILES[0],
+    "full-experience/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-full-afe.yaml",
+], ids=["spotpear-240", "ws3-360"])
+@pytest.mark.timeout(240)
+def test_round_assist_returns_to_the_connected_call(profile, tmp_path):
+    """Run each composed phase, call lifecycle and page selector, including redraws."""
+    config = native_profile(profile)
+    scripts = _scripts(config)
+    render = scripts["render_ui_state"]["then"]
+    assert action_id(render[0], "script.execute") == "runtime_project_ui_phase"
+    assert action_id(render[-1], "script.execute") == "draw_display"
+    project = scripts["runtime_project_ui_phase"]["then"][0]["lambda"]
+    phone_step = "\n".join(step["lambda"] for step in render[1:-1] if "lambda" in step)
+    draw = scripts["draw_display"]["then"][0]["lambda"]
+    # Stop at the actual LVGL handoff. No animation, SPI or widget mocks
+    # participate in the board's decision about which page to display.
+    draw = draw[:draw.index("id(runtime_rendered_page) = page_name;")]
+    pages = sorted(set(re.findall(r"id\((\w+_page)\)->obj", draw)))
+    begin = scripts["runtime_ui_call_begin"]["then"][1]["lambda"]
+    end = scripts["runtime_ui_call_end"]["then"][0]["lambda"]
+    close_keypad = scripts["ui_call_ended"]["then"][1]["lambda"]
+    cleanup = scripts["ui_va_end"]["then"][0]["globals.set"]
+    assert cleanup["id"] == "runtime_response_text_ready"
+    constants = "\n".join(f"constexpr int {key} = {value};" for key, value in config["substitutions"].items()
+                          if key.startswith(("ui_state_", "voice_assist_")))
+    source = r"""
+#include <cassert>
+#include <string>
+#include <vector>
+#define id(name) name
+struct lv_obj_t { lv_obj_t *obj=this; };
+struct Phone {
+  bool active=false;
+  bool is_active() const { return active; }
+  bool is_in_call() const { return active; }
+  bool is_calling() const { return false; }
+  bool is_ringing() const { return false; }
+} phone;
+struct Runtime {
+  bool responding=false;
+  bool is_activity_active(const std::string &name) const { return responding && name=="va_responding"; }
+} runtime;
+namespace wifi { struct Wifi { bool is_connected() const {return true;} } network, *global_wifi_component=&network; }
+struct Video {bool has_remote_frame() const {return false;}} s3_video;
+struct Switch {bool state=false;} mute;
+struct Script {void execute() {}} sync_avatar,apply_media_artwork;
+struct Clip {int *get_src() const {return nullptr;} void set_src(int *) {}} mood_bg;
+int neutral=1,*mood_neutral=&neutral;
+int ui_state=0, voice_assistant_phase=0, current_mode=0, previous_mode=0, runtime_visual_source=0;
+bool runtime_response_text_ready=false, runtime_ui_call_session_active=false, call_ended_active=false;
+bool settings_active=false, init_in_progress=false, voip_dialer_active=false;
+int g_settings_index=0;
+std::vector<lv_obj_t *> g_settings_pages;
+std::string displayed;
+"""
+    source += constants + "\n"
+    source += "\n".join(f"lv_obj_t {page}_obj, *{page}=&{page}_obj;" for page in pages)
+    source += "\nvoid draw_display() {\n" + draw + "\ndisplayed=page_name;\n}\n"
+    source += "void render(int value) { ui_state=value;\n" + project + "\n" + phone_step + "\ndraw_display(); }\n"
+    source += f"void ui_va_end() {{ runtime_response_text_ready={cleanup['value']}; }}\n"
+    source += "void start_call() {\n" + begin + "\n}\nvoid end_call() {\n" + end + "\n" + close_keypad + "\n}\n"
+    source += r"""
+int main() {
+  for (int initial : {0, 1}) for (bool muted : {false,true}) {
+    mute.state=false;
+    phone.active=true;
+    current_mode=0;
+    // A runtime event can precede the deferred call callback.
+    render(ui_state_idle);
+    render(ui_state_call_in_call);
+    assert(!runtime_ui_call_session_active && displayed=="idle");
+    current_mode=initial;
+    start_call();
+    render(ui_state_call_in_call); assert(displayed=="call_in_call");
+    render(ui_state_va_listening); assert(displayed=="listening");
+    render(ui_state_va_thinking); assert(displayed=="thinking");
+    runtime.responding=true;
+    runtime_response_text_ready=true;
+    render(ui_state_va_replying); assert(displayed=="replying");
+    draw_display(); assert(displayed=="replying" && current_mode==0);
+    // The response drains without another on_in_call callback.
+    runtime.responding=false;
+    ui_va_end();
+    draw_display(); assert(displayed=="replying" && current_mode==0);
+    mute.state=muted;
+    render(ui_state_call_in_call);
+    assert(displayed=="call_in_call" && current_mode==1 && previous_mode==initial);
+    assert(voice_assistant_phase==(muted ? voice_assist_muted_phase_id : voice_assist_idle_phase_id));
+    assert(!runtime_response_text_ready);
+    voip_dialer_active=true;
+    render(ui_state_call_in_call); assert(displayed=="call_dialer");
+    phone.active=false;
+    end_call();
+    render(ui_state_idle);
+    assert(!runtime_ui_call_session_active && current_mode==initial);
+    assert(displayed==(initial ? "call_idle" : muted ? "muted" : "idle"));
+  }
+}
+"""
+    cpp = tmp_path / "round_call.cpp"
+    cpp.write_text(source)
+    binary = tmp_path / "round_call"
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", str(cpp), "-o", str(binary)], check=True)
+    subprocess.run([binary], check=True)

@@ -49,6 +49,17 @@ script:
             id(voice_assistant_phase) = ${voice_assist_replying_phase_id};
           }
           break;
+        case ${ui_state_call_ringing}:
+        case ${ui_state_ic_calling}:
+        case ${ui_state_call_in_call}:
+          // A call can regain the display directly after Reply, without an
+          // idle transition. Ringing may also interrupt a still-active reply.
+          if (id(voice_assistant_phase) == ${voice_assist_replying_phase_id} &&
+              !id(runtime).is_activity_active("va_responding")) {
+            id(voice_assistant_phase) = id(mute).state ?
+                ${voice_assist_muted_phase_id} : ${voice_assist_idle_phase_id};
+          }
+          break;
         case ${ui_state_spk_muted}:
         case ${ui_state_idle}:
           // A cached media cover must not remain bound after idle wins.
@@ -60,7 +71,6 @@ script:
               ${voice_assist_muted_phase_id} : ${voice_assist_idle_phase_id};
           break;
         default:
-          // Call states select their own page/tile in the renderer.
           break;
       }
 - id: set_idle_or_mute_phase

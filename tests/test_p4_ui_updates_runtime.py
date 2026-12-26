@@ -149,3 +149,75 @@ int main() {
 }
 '''.replace("REGISTER_EXIT", bind)
     _run_p4_fixture(code, round_text_binary, tmp_path)
+
+
+def _p4_actions(actions):
+    """Run the composed scripts with LVGL widgets and synchronous ESPHome actions."""
+    import json
+    from tests.native_profile import action_id
+
+    lines = []
+    for action in actions:
+        (kind, value), = action.items()
+        if kind == "lambda":
+            lines.append("[&]() {\n" + value + "\n}();")
+        elif kind == "script.execute":
+            lines.append(action_id(action, kind) + "();")
+        elif kind == "script.stop":
+            lines.append(action_id(action, kind) + ".stop();")
+        elif kind == "if":
+            lines.append("if ([&]() {" + value["condition"]["lambda"] + "}()) {\n"
+                         + _p4_actions(value["then"]) + "\n}")
+        elif kind == "globals.set":
+            lines.append(value["id"] + " = " + value["value"] + ";")
+        elif kind == "text_sensor.template.publish":
+            lines.append(value["id"] + ".publish_state(" + json.dumps(value["state"]) + ");")
+        elif kind == "lvgl.page.show":
+            lines.append("lv_screen_load(" + action_id(action, kind) + "->obj);")
+        elif kind == "lvgl.label.update":
+            text = value["text"]
+            expression = "[&]() {" + text + "}().c_str()" if "return " in text else json.dumps(text)
+            lines.append(f'lv_label_set_text({value["id"]}, {expression});')
+        else:
+            raise AssertionError(action)
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize("layout", ["portrait", "landscape-videophone-jpeg"])
+def test_assist_reply_drains_to_the_same_p4_call_and_keypad(round_text_binary, tmp_path, layout):
+    from tests.native_profile import nodes, profile
+
+    config = profile(f"full-experience/single-bus/waveshare-p4-touch-full-afe-{layout}.yaml")
+    scripts = {item["id"]: item["then"] for item in config["script"]}
+    display = config["runtime_controller"]["policies"]["display_status"]
+    assert display["output"] == "ui_state" and display["on_change"] == [{"script.execute": "render_ui_state"}]
+    constants = "\n".join(f"constexpr int state_{name}={value};" for name, value in display["values"].items())
+    constants += "\n" + "\n".join(f"constexpr int {key}={value};" for key, value in config["substitutions"].items()
+                                if key.startswith("voice_assist_"))
+    portrait = layout == "portrait"
+    keypad = "sip_in_call_keypad_matrix" if portrait else "call_keypad_matrix"
+    buttons, = (row["on_click"] for row in nodes(config["lvgl"]) if row.get("id") == keypad and "on_click" in row)
+    end = scripts["ui_call_ended"]
+    assert end[-2] == {"delay": "4s"}
+    bodies = {
+        "runtime_project_ui_phase()": scripts["runtime_project_ui_phase"],
+        "set_idle_or_mute_phase()": scripts["set_idle_or_mute_phase"],
+        "clear_replying_text()": scripts["clear_replying_text"],
+        "draw()": scripts["draw_display"][:1],
+        "render_ui_state()": scripts["render_ui_state"],
+        "runtime_ui_call_begin()": scripts["runtime_ui_call_begin"],
+        "runtime_ui_call_end()": scripts["runtime_ui_call_end"],
+        "ui_call_started()": scripts["ui_call_started"],
+        "tts_started(std::string text)": scripts["ui_tts_started"],
+        "va_ended()": scripts["ui_va_end"],
+        "open_keypad()": scripts["open_sip_in_call_keypad" if portrait else "show_voip_keypad"],
+        "close_keypad()": scripts["close_sip_in_call_keypad" if portrait else "hide_voip_keypad"],
+        "key(unsigned x)": buttons,
+        "hangup(std::string peer, std::string reason)": end[:-2],
+        "expire_notice()": end[-1:],
+    }
+    source = (ROOT / "tests/fixtures/p4_assist_call.cpp").read_text()
+    functions = "\n".join("void " + signature + " {\n" + _p4_actions(actions) + "\n}"
+                          for signature, actions in bodies.items())
+    code = source.replace("PROFILE_CONSTANTS", constants).replace("PROFILE_ACTIONS", functions)
+    _run_p4_fixture(code.replace("IS_PORTRAIT", str(portrait).lower()), round_text_binary, tmp_path)

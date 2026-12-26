@@ -251,6 +251,14 @@ defaults:
       then:
       - script.execute: update_call_idle_labels
   _round_render_phone_step:
+  - lambda: |-
+      // Assist temporarily selects voice mode. When the same call regains
+      // display priority, restore its controls without restarting the call UI
+      // or overwriting its saved pre-call mode and connected keypad.
+      if (id(ui_state) == ${ui_state_call_in_call} && id(runtime_ui_call_session_active) &&
+          id(phone).is_in_call()) {
+        id(current_mode) = 1;
+      }
   - if:
       condition:
         lambda: |-
