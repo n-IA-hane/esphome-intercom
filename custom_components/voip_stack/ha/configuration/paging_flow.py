@@ -12,8 +12,9 @@ from homeassistant.data_entry_flow import Required as visible_required
 from homeassistant.helpers.selector import BooleanSelector, NumberSelector, SelectSelector, TextSelector
 
 from .duration_config import INITIAL_PAGING_TIMEOUT
+from .group_records import InvalidGroupExtension
 from .device_selection import selection_device_refs
-from .group_flow import member_rows, ordered_members_selector, selected_members
+from .group_flow import MemberInputError, member_rows, ordered_members_selector, selected_members
 from .paging_config import normalize_paging_group
 
 
@@ -44,6 +45,7 @@ class PagingSubentryFlowHandler(ConfigSubentryFlow):
             identities.update(dict.fromkeys(endpoint.endpoint_id for endpoint in runtime.endpoints.endpoints))
         device_refs = selection_device_refs(self.hass, entry, identities)
         errors = {}
+        placeholders = {}
         values = {"timeout": INITIAL_PAGING_TIMEOUT, **previous, **(user_input or {})}
         if user_input is not None:
             try:
@@ -59,6 +61,11 @@ class PagingSubentryFlowHandler(ConfigSubentryFlow):
                 if route_namespace_conflicts(candidate_routes=(
                         f"paging:{data['paging_group_id']}", data["name"], data["extension"]), existing=existing):
                     raise ValueError("The paging name or extension belongs to another destination")
+            except InvalidGroupExtension:
+                errors["extension"] = "invalid_extension"
+            except MemberInputError as error:
+                errors["members"] = error.key
+                placeholders = error.placeholders
             except (ValueError, TypeError, KeyError):
                 errors["base"] = "invalid_paging_group"
             else:
@@ -67,7 +74,8 @@ class PagingSubentryFlowHandler(ConfigSubentryFlow):
                 return self.async_create_entry(title=data["name"], data=data,
                                                unique_id=f"paging:{data['paging_group_id']}")
         member_field = vol.Optional if labels else vol.Required
-        return self.async_show_form(step_id="user", errors=errors, data_schema=vol.Schema({
+        return self.async_show_form(step_id="user", errors=errors,
+            description_placeholders=placeholders, data_schema=vol.Schema({
             vol.Required("name", default=values.get("name", "")): TextSelector(),
             vol.Optional("extension", default=values.get("extension", "")): TextSelector(),
             member_field("members", default=values.get("members") if user_input is not None and "members" in user_input

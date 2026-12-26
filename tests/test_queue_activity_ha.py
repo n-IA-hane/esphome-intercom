@@ -237,3 +237,18 @@ async def test_emitter_never_places_queries_or_invalid_observations_on_call_path
     fired = emit_queue_event(hass, {"event_type": "entered", "queue_id": "support", "entry_id": "one",
         "wait_seconds": float("nan"), "talk_seconds": -1, "authorization": "never-record"})
     assert "wait_seconds" not in fired and "talk_seconds" not in fired and "authorization" not in fired
+
+
+async def test_queue_activity_labels_keep_the_raw_automation_event(hass, enable_custom_integrations):
+    from homeassistant.helpers.translation import async_get_translations
+    from custom_components.voip_stack.logbook import async_describe_events
+
+    hass.config.language = "it"
+    await async_get_translations(hass, "it", "entity", {"voip_stack"})
+    entity = activity.QueueActivityEvent("support", "Support")
+    assert entity.translation_key == "queue_activity"
+    descriptions = {}
+    async_describe_events(hass, lambda domain, event_type, fn: descriptions.update({event_type: fn}))
+    event = Event(activity.QUEUE_EVENT, {"event_type": "agent_state_changed", "queue_name": "Support"})
+    assert descriptions[activity.QUEUE_EVENT](event)["message"] == "Stato operatore cambiato"
+    assert event.data["event_type"] == "agent_state_changed"

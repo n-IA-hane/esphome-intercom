@@ -807,6 +807,7 @@ forward:
           - resume
           - terminate
           - busy
+          translation_key: forward_failure
     trunk_id:
       name: Outgoing SIP trunk
       description: Optional line for an external forwarding destination. Omit to retain the call's trunk choice

@@ -716,7 +716,7 @@
                 "forward_route": "Choose No rule, Voicemail, End the call, or a destination from the directory. A destination forwards incoming calls there.",
                 "busy_route": "When this account is busy, choose No rule, Voicemail, End the call, or a directory destination.",
                 "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a directory destination.",
-                "no_answer_route": "Choose the action after the ringing time expires: No rule, Voicemail, End the call, or a directory destination.",
+                "no_answer_route": "Choose a rule or directory entry. You can also enter a number, extension or SIP address.",
                 "ringing_timeout": "Custom ringing time for this account, in seconds, before the unanswered-call rule. 0 removes this limit. A per-call value takes precedence.",
                 "inherit_ringing_timeout": "Use the PBX ringing time. Turn this off to set a time for this account. A per-call setting takes precedence."
               }
@@ -826,7 +826,7 @@
                 "forward_route": "Choose No rule, Voicemail, End the call, or a destination from the directory. A destination forwards incoming calls there.",
                 "busy_route": "When this account is busy, choose No rule, Voicemail, End the call, or a directory destination.",
                 "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a directory destination.",
-                "no_answer_route": "Choose the action after the ringing time expires: No rule, Voicemail, End the call, or a directory destination.",
+                "no_answer_route": "Choose a rule or directory entry. You can also enter a number, extension or SIP address.",
                 "ringing_timeout": "Custom ringing time for this account, in seconds, before the unanswered-call rule. 0 removes this limit. A per-call value takes precedence.",
                 "inherit_ringing_timeout": "Use the PBX ringing time. Turn this off to set a time for this account. A per-call setting takes precedence."
               }
@@ -1192,13 +1192,13 @@
         },
         "group": {
           "title": "Configure group",
-          "description": "Add members to one list and drag them into order. Phone settings display membership from this group.",
+          "description": "Add one destination per row and drag the rows into order. For conferences, enable Ring for conferences on each account you want to call. Other members can join by dialing the extension.",
           "data": {
             "name": "Name",
             "members": "Members in order"
           },
           "data_description": {
-            "members": "Choose accounts and drag them into order. Ring groups also accept contacts, numbers and SIP addresses.",
+            "members": "Choose an account device or enter one destination per row. Queue level 1 rings first.",
             "name": "Name shown in the directory and used to call this group."
           },
           "sections": {
@@ -1328,7 +1328,10 @@
         }
       },
       "error": {
-        "invalid_group": "The name or extension conflicts, or the selected phones or settings are invalid."
+        "invalid_group": "The name or extension conflicts, or the selected phones or settings are invalid.",
+        "duplicate_member": "Row {row} repeats the destination in row {first}. Remove one of them.",
+        "choose_member": "Select one account or one destination in row {row}.",
+        "invalid_extension": "Use up to 32 digits for the extension."
       },
       "abort": {
         "reconfigure_successful": "Group updated"
@@ -1364,7 +1367,10 @@
         }
       },
       "error": {
-        "invalid_paging_group": "Invalid paging group or conflicting destination."
+        "invalid_paging_group": "Invalid paging group or conflicting destination.",
+        "duplicate_member": "Row {row} repeats the destination in row {first}. Remove one of them.",
+        "choose_member": "Select one account or one destination in row {row}.",
+        "invalid_extension": "Use up to 32 digits for the extension."
       },
       "abort": {
         "reconfigure_successful": "Paging group updated"
@@ -2202,6 +2208,13 @@
         "stop_notice": "This clears only the automatic positions shown above. Manual keys stay in place.",
         "restore_notice": "This replaces the listed personalized positions, including edits, and follows the account again. Empty positions can fill automatically later."
       }
+    },
+    "forward_failure": {
+      "options": {
+        "resume": "Resume the original call",
+        "terminate": "End the call",
+        "busy": "Return busy"
+      }
     }
   },
   "system_health": {
@@ -2741,6 +2754,23 @@
       },
       "phone_endpoint_call": {
         "name": "Call"
+      },
+      "queue_activity": {
+        "name": "Activity",
+        "state_attributes": {
+          "event_type": {
+            "name": "Event",
+            "state": {
+              "entered": "Caller joined",
+              "offer_started": "Agent offered call",
+              "offer_ended": "Agent offer ended",
+              "answered": "Call answered",
+              "exited": "Caller left",
+              "agent_state_changed": "Agent status changed",
+              "policy_changed": "Queue settings changed"
+            }
+          }
+        }
       }
     },
     "sensor": {

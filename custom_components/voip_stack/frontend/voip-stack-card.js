@@ -292,6 +292,7 @@ class VoipStackCard extends HTMLElement {
     this._lifecycleGeneration++;
     this._forgetMailboxContent();
     this._ringtoneBrowse = null;
+    this._missedWhileBusy = null;
     voipStackEngine.unregisterAccountView(this);
     this._videoCameraPending = null;
     window.removeEventListener("location-changed", this._answerLinkListener);
@@ -398,6 +399,18 @@ class VoipStackCard extends HTMLElement {
   }
 
   _onCallEvent(event) {
+    const data = event?.data;
+    const active = this._accountSnapshot;
+    if (this._isSipAccountMode() && active?.call_id && isEstablishedCallState(active.state) &&
+        data?.pbx_phase === "terminated" && data.state === "busy" && data.reason === "busy" &&
+        data.call_id && data.call_id !== active.call_id && active.endpoint_id &&
+        data.dest_endpoint_id === active.endpoint_id) {
+      // The refused attempt owns no media. Keep its notice on this conversation only.
+      this._missedWhileBusy = {id:active.call_id, generation:active.generation,
+        endpoint:active.endpoint_id, caller:data.caller || ""};
+      this._render();
+      return;
+    }
     const scope = (event?.data?.scope || "").toLowerCase();
     if (!this._isSipAccountMode() && scope === "sip_bridge") {
       this._onMirroredBridgeStateEvent(event);
@@ -1275,15 +1288,31 @@ class VoipStackCard extends HTMLElement {
     return this._activeSessionDeviceId || this._activeDeviceInfo?.device_id || this._getConfigDeviceId();
   }
 
-  _accountCallPhoto() {
+  _monitoredCall() {
     const {endpoint_id, call_id, generation, direction} = this._accountSnapshot || {};
-    if (!endpoint_id || !call_id || !Number.isSafeInteger(generation) || generation <= 0) return "";
+    if (!endpoint_id || !call_id || !Number.isSafeInteger(generation) || generation <= 0) return null;
     // The monitor supplies the authorized photo of the current leg. A dialed
     // contact or a previous call with the same ID may be a different person.
     const phone = voipStackEngine.phoneStateFor(endpoint_id);
-    const call = phone?.calls?.find(row => row.id === call_id && row.generation === generation &&
+    return phone?.calls?.find(row => row.id === call_id && row.generation === generation &&
       (!direction || row.direction === direction));
-    return call?.peer_photo || "";
+  }
+
+  _callNotice(call) {
+    const snapshot = this._accountSnapshot;
+    const missed = this._missedWhileBusy;
+    if (missed && (!isEstablishedCallState(snapshot?.state) || missed.id !== snapshot.call_id ||
+        missed.generation !== snapshot.generation || missed.endpoint !== snapshot.endpoint_id)) {
+      this._missedWhileBusy = null;
+    }
+    const parts = [];
+    if (call?.conference_count === 1) parts.push(this._t("You are alone in the conference"));
+    else if (call?.conference_count > 1) {
+      parts.push(this._t("Participants") + " " + call.conference_count, ...(call.conference_peers || []));
+    }
+    if (call?.paging_speaker) parts.push(call.paging_speaker);
+    if (this._missedWhileBusy) parts.push(this._t("Missed while busy"), missed.caller);
+    return parts.filter(Boolean).join(" · ");
   }
 
   _mirroredPhoneState() {
@@ -2114,7 +2143,9 @@ class VoipStackCard extends HTMLElement {
         } else if (this._isSipAccountMode() && this._lastEndInfo) {
           const peerLabel = this._lastEndInfo.peer ? ` with ${this._lastEndInfo.peer}` : "";
           statusText = `Call${peerLabel} ended.`;
-          statusReason = `Reason: ${this._formatEndReason(this._lastEndInfo)}`;
+          if (this._lastEndInfo.reason !== "completed") {
+            statusReason = `Reason: ${this._formatEndReason(this._lastEndInfo)}`;
+          }
           statusClass = "idle";
           showCall = true;
         } else if (!this._isSipAccountMode() && this._lastEndInfo) {
@@ -2299,7 +2330,9 @@ class VoipStackCard extends HTMLElement {
     els.hangupBtn.hidden = !showHangup || transferring;
     const showPhoto = accountMode && !this._dashboardEmbedded && !this._incomingPopupMode &&
       !visualMediaVisible && !transferring && (showAnswer || showHangup);
-    els.renderCallPhoto(showPhoto ? this._accountCallPhoto() : "", showAnswer);
+    const monitored = accountMode && (showAnswer || showHangup) ? this._monitoredCall() : null;
+    const callNotice = accountMode ? this._callNotice(monitored) : "";
+    els.renderCallPhoto(showPhoto ? monitored?.peer_photo || "" : "", showAnswer);
     els.callBtn.hidden = !(showCall || transferring);
     els.placeholderBtn.hidden = showAnswer || showHangup || showCall;
     els.answerBtn.disabled = buttonDisabled || browserMediaBusy;
@@ -2331,7 +2364,7 @@ class VoipStackCard extends HTMLElement {
     els.statusText.textContent = videoOffer
       ? [this._t("Incoming video call"), caller].filter(Boolean).join(" · ") : this._t(statusText);
     const number = showAnswer && accountMode && this._accountSnapshot?.caller_number;
-    els.statusReason.textContent = [number !== caller && number, this._t(statusReason)].filter(Boolean).join(" · ");
+    els.statusReason.textContent = [number !== caller && number, callNotice, this._t(statusReason)].filter(Boolean).join(" · ");
     els.statusReason.hidden = !els.statusReason.textContent;
 
     // Reuse the normal Options surface during calls. The same control moves
@@ -2523,7 +2556,7 @@ class VoipStackCard extends HTMLElement {
     if (this._dashboardEmbedded) {
       const presentation = {
         video: visualMediaVisible && !reading, settings: showSettingsPanel, transfer: transferring,
-        controls: activeControls, mailbox: mailboxVisible, reading,
+        controls: activeControls, mailbox: mailboxVisible, reading, callNotice,
         mailboxAvailable: mailboxControls, mailboxUnread,
         keypad: !showSettingsPanel && !els.keypadPanel.hidden,
         keypadAvailable: !els.keypadBtn.hidden, optionsAvailable: !els.settingsBtn.hidden,

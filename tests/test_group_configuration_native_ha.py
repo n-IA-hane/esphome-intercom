@@ -46,8 +46,13 @@ async def test_queue_editor_offers_department_mailbox_separately_from_its_phone(
                    if key.schema == "fallback_no_agents")
     choices = {item["value"]: item["label"] for item in options}
     assert "voicemail.sales" not in choices
-    assert choices["voicemail.receipts"] != choices["receipts"]
-    assert "3000" in choices["voicemail.receipts"]
+    mailbox = next(value for value in choices if "3000" in value)
+    assert mailbox != choices["receipts"] and "receipts" in mailbox
+    result = await flows.async_configure(form["flow_id"], {"name": "Reception", "members": [],
+        "fallback_no_agents": mailbox})
+    assert result["type"] == "create_entry"
+    saved = next(row for row in lab.entry.subentries.values() if row.subentry_type == "group")
+    assert saved.data["policy"]["fallback_no_agents"] == "voicemail.receipts"
     from custom_components.voip_stack.ha.configuration.account_migration_records import rewrite_account_record
     renamed = rewrite_account_record(
         {"policy": {"fallback_no_agents": "voicemail.receipts"}}, "group", {"receipts": "billing"})

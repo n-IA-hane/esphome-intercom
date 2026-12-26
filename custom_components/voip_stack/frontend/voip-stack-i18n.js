@@ -4,6 +4,9 @@
 // https://github.com/sponsors/n-IA-hane
 
 const CS = {
+  "Participants": "Účastníci",
+  "You are alone in the conference": "Jste jediným účastníkem konference",
+  "Missed while busy": "Zmeškaný hovor během hovoru",
   "Incoming video call": "Příchozí videohovor",
   "Video is off. In VoIP Stack settings, select 'Enable SIP video for browser clients'.": "Video je vypnuté. V nastavení VoIP Stack vyberte 'Povolit SIP video pro klienty v prohlížeči'.",
   "Video is off for this account. Select 'Allow video calls' in its settings.": "Video je pro tento účet vypnuté. V jeho nastavení vyberte 'Povolit videohovory'.",
@@ -750,6 +753,9 @@ const CS = {
 };
 
 const PT_BR = {
+  "Participants": "Participantes",
+  "You are alone in the conference": "Só você está na conferência",
+  "Missed while busy": "Chamada perdida durante outra chamada",
   "Incoming video call": "Videochamada recebida",
   "Video is off. In VoIP Stack settings, select 'Enable SIP video for browser clients'.": "Vídeo desativado. Nas configurações do VoIP Stack, selecione 'Ativar vídeo SIP para clientes no navegador'.",
   "Video is off for this account. Select 'Allow video calls' in its settings.": "O vídeo está desativado nesta conta. Nas configurações da conta, selecione 'Permitir videochamadas'.",
@@ -1581,6 +1587,9 @@ const PT_BR = {
 };
 
 const DE = {
+  "Participants": "Teilnehmer",
+  "You are alone in the conference": "Du bist allein in der Konferenz",
+  "Missed while busy": "Anruf während eines Gesprächs verpasst",
   "Incoming video call": "Eingehender Videoanruf",
   "Video is off. In VoIP Stack settings, select 'Enable SIP video for browser clients'.": "Video ist aus. Wähle in den Einstellungen von VoIP Stack 'SIP-Video für Browser-Clients aktivieren'.",
   "Video is off for this account. Select 'Allow video calls' in its settings.": "Video ist für dieses Konto aus. Wähle in den Kontoeinstellungen 'Videoanrufe erlauben'.",
@@ -2327,6 +2336,9 @@ const DE = {
 };
 
 const FR = {
+  "Participants": "Participants",
+  "You are alone in the conference": "Vous êtes seul dans la conférence",
+  "Missed while busy": "Appel manqué pendant une conversation",
   "Incoming video call": "Appel vidéo entrant",
   "Video is off. In VoIP Stack settings, select 'Enable SIP video for browser clients'.": "Vidéo désactivée. Dans les paramètres de VoIP Stack, sélectionnez « Activer la vidéo SIP pour les clients navigateur ».",
   "Video is off for this account. Select 'Allow video calls' in its settings.": "La vidéo est désactivée pour ce compte. Autorisez les appels vidéo dans ses paramètres.",
@@ -3073,6 +3085,9 @@ const FR = {
 };
 
 const IT = {
+  "Participants": "Partecipanti",
+  "You are alone in the conference": "Sei l’unica persona in conferenza",
+  "Missed while busy": "Chiamata persa mentre eri occupato",
   "Incoming video call": "Videochiamata in arrivo",
   "Video is off. In VoIP Stack settings, select 'Enable SIP video for browser clients'.": "Video disattivato. Nelle impostazioni di VoIP Stack seleziona «Abilita il video SIP per i client browser».",
   "Video is off for this account. Select 'Allow video calls' in its settings.": "Video disattivato per questo account. Nelle sue impostazioni seleziona «Consenti videochiamate».",
@@ -3821,6 +3836,9 @@ const IT = {
 };
 
 const AR = {
+  "Participants": "المشاركون",
+  "You are alone in the conference": "أنت وحدك في المؤتمر",
+  "Missed while busy": "مكالمة فائتة أثناء الانشغال",
   "Incoming video call": "مكالمة فيديو واردة",
   "Video is off. In VoIP Stack settings, select 'Enable SIP video for browser clients'.": "الفيديو معطّل. اختر «تفعيل فيديو SIP لعملاء المتصفح» في إعدادات VoIP Stack.",
   "Video is off for this account. Select 'Allow video calls' in its settings.": "الفيديو معطّل لهذا الحساب. اختر «السماح بمكالمات الفيديو» في إعداداته.",

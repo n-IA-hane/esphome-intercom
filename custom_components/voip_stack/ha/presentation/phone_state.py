@@ -68,7 +68,7 @@ def phone_state_dto(phone, *, peer_readable, hass=None):
             "peer_endpoint_id": peer_id if readable else "",
             "peer_name": str(call.get("peer_name") or ""),
             "pickup_available": bool(call.get("pickup_available")),
-            **(monitor_peer(hass, entry, owner, call, readable) if entry else {}),
+            **(monitor_peer(hass, entry, owner, call, peer_readable) if entry else {}),
             **{key: call[key] for key in ("incoming_display_name", "caller_number", "ringtone_source") if key in call},
         })
     mailbox = phone["mailbox"]

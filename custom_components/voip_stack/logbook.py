@@ -191,6 +191,8 @@ def _account_terminal_message(occurrence, endpoint_id="", row=None):
     failed = occurrence.get("type") in {"failed", "missed"} or occurrence.get("state") in {"failed", "error", "declined"}
     message = _account_call_label(occurrence, endpoint_id, row) + (" failed" if failed else " ended")
     reason = str(occurrence.get("terminal_reason") or occurrence.get("reason") or "").strip()
+    if reason == "busy" and endpoint_id and endpoint_id == occurrence.get("dest_endpoint_id"):
+        message = "Missed call from " + (_party(occurrence, "caller") or "unknown caller")
     if reason:
         message += " · " + reason.replace("_", " ")
     message += _sip_code(occurrence)
@@ -295,7 +297,7 @@ def _describe_call(data: Mapping[str, Any], entity_id: str | None = None) -> dic
     )
     unanswered_incoming = (
         event_type == "ended"
-        and direction == "incoming"
+        and (direction == "incoming" or (state == "busy" and data.get("dest_endpoint_id")))
         and not duration
         and not declined
     )
@@ -334,11 +336,13 @@ def _describe_call(data: Mapping[str, Any], entity_id: str | None = None) -> dic
 
 
 @callback
-def describe_queue_event(event):
+def describe_queue_event(event, translations=None):
     """Describe the raw queue occurrence without querying Recorder."""
     data = event.data
     name = data.get("queue_name") or data.get("queue_id") or "Queue"
-    action = str(data.get("event_type") or "changed").replace("_", " ")
+    kind = str(data.get("event_type") or "changed")
+    key = f"component.{DOMAIN}.entity.event.queue_activity.state_attributes.event_type.state.{kind}"
+    action = (translations or {}).get(key, kind.replace("_", " "))
     reason = str(data.get("outcome") or data.get("reason") or "").replace("_", " ")
     return {"name": str(name), "message": action + (f": {reason}" if reason else ""), "icon": "mdi:account-clock"}
 
@@ -363,4 +367,11 @@ def async_describe_events(
         return description
 
     async_describe_event(DOMAIN, SIP_CALL_ENDED_EVENT, async_describe_call_event)
-    async_describe_event(DOMAIN, QUEUE_EVENT, describe_queue_event)
+    @callback
+    def async_describe_queue(event):
+        from homeassistant.helpers.translation import async_get_cached_translations
+
+        catalog = async_get_cached_translations(hass, hass.config.language, "entity", DOMAIN)
+        return describe_queue_event(event, catalog)
+
+    async_describe_event(DOMAIN, QUEUE_EVENT, async_describe_queue)

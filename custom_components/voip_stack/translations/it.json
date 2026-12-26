@@ -716,7 +716,7 @@
                 "forward_route": "Scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica. Una destinazione inoltra lì le chiamate in arrivo.",
                 "busy_route": "Quando l'account è occupato, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
                 "unavailable_route": "Quando l'account non può ricevere chiamate, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
-                "no_answer_route": "Azione alla scadenza dello squillo: Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
+                "no_answer_route": "Scegli una regola o una voce in rubrica. Puoi anche digitare un numero, un interno o un indirizzo SIP.",
                 "ringing_timeout": "Tempo di squillo per questo account, in secondi, prima della regola Se non risponde. 0 elimina questo limite. Un valore per la singola chiamata ha la precedenza.",
                 "inherit_ringing_timeout": "Usa il tempo di squillo del PBX. Disattiva per impostare un tempo per questo account. Un valore indicato nella singola chiamata ha la precedenza."
               }
@@ -826,7 +826,7 @@
                 "forward_route": "Scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica. Una destinazione inoltra lì le chiamate in arrivo.",
                 "busy_route": "Quando l'account è occupato, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
                 "unavailable_route": "Quando l'account non può ricevere chiamate, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
-                "no_answer_route": "Azione alla scadenza dello squillo: Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
+                "no_answer_route": "Scegli una regola o una voce in rubrica. Puoi anche digitare un numero, un interno o un indirizzo SIP.",
                 "ringing_timeout": "Tempo di squillo per questo account, in secondi, prima della regola Se non risponde. 0 elimina questo limite. Un valore per la singola chiamata ha la precedenza.",
                 "inherit_ringing_timeout": "Usa il tempo di squillo del PBX. Disattiva per impostare un tempo per questo account. Un valore indicato nella singola chiamata ha la precedenza."
               }
@@ -1192,13 +1192,13 @@
         },
         "group": {
           "title": "Configura gruppo",
-          "description": "Add members to one list and drag them into order. Phone settings display membership from this group.",
+          "description": "Aggiungi una riga per destinatario e trascina le righe per ordinarle. Per le conferenze abilita «Squilla per le conferenze» sugli account da chiamare. Gli altri membri possono entrare componendo l’interno.",
           "data": {
             "name": "Nome",
             "members": "Destinatari"
           },
           "data_description": {
-            "members": "Scegli gli account che devono ricevere le chiamate. Per un gruppo di squillo puoi anche inserire una destinazione, un numero o un indirizzo SIP. Puoi sostituire i membri non più disponibili.",
+            "members": "Scegli il dispositivo dell’account oppure inserisci una destinazione per riga. Nelle code il livello 1 squilla per primo.",
             "name": "Nome mostrato nella rubrica e utilizzato per chiamare questo gruppo."
           },
           "sections": {
@@ -1328,7 +1328,10 @@
         }
       },
       "error": {
-        "invalid_group": "Nome o interno in conflitto, telefoni o parametri non validi."
+        "invalid_group": "Nome o interno in conflitto, telefoni o parametri non validi.",
+        "duplicate_member": "La riga {row} ripete la destinazione della riga {first}. Elimina una delle due.",
+        "choose_member": "Nella riga {row} scegli un solo account oppure una destinazione.",
+        "invalid_extension": "Per l’interno usa al massimo 32 cifre."
       },
       "abort": {
         "reconfigure_successful": "Group updated"
@@ -1338,7 +1341,7 @@
       "entry_type": "Configurazione gruppo annunci",
       "initiate_flow": {
         "user": "Aggiungi gruppo annunci",
-        "reconfigure": "Edit paging group"
+        "reconfigure": "Modifica gruppo annunci"
       },
       "title": "Gruppo annunci",
       "step": {
@@ -1349,32 +1352,35 @@
             "two_way": "Audio bidirezionale (interfono)",
             "name": "Nome",
             "extension": "Interno",
-            "members": "Ordered receivers",
+            "members": "Destinatari in ordine",
             "answer_timeout": "Tempo per rispondere (secondi)",
             "timeout": "Durata massima (secondi)",
             "inherit_ringing_timeout": "Eredita durata squillo del PBX"
           },
-          "description": "Select account devices, then drag receivers into order. Saved unavailable receivers remain editable. Disabling the group preserves its membership.",
+          "description": "Scegli gli account che ricevono l’annuncio e trascinali nell’ordine desiderato. Disattivando il gruppo conservi i destinatari.",
           "data_description": {
             "physical_phones": "Per annunci a una via lascia vuoti i destinatari per account e scegli i telefoni fissi gestiti. Ogni telefono usa la prima linea assegnata. I telefoni non verificati, le app e gli altri client restano silenziosi.",
             "two_way": "Nelle chiamate in diretta ogni destinatario deve rispondere. Solo chi chiama sente le risposte. Gli annunci registrati o con sintesi vocale restano a senso unico.",
-            "inherit_ringing_timeout": "Use each destination account and the stored PBX ringing setting. Turn off inheritance to store an explicit answer window, including 0 for unlimited.",
-            "answer_timeout": "Per-recipient answer window when inheritance is disabled. Zero is unlimited; the separate maximum announcement duration still applies."
+            "inherit_ringing_timeout": "Usa il limite di risposta di ogni account o del centralino. Disattiva per impostare un limite per questo gruppo.",
+            "answer_timeout": "Tempo a disposizione di ogni destinatario per rispondere. Con zero resta solo il limite di durata dell’annuncio."
           }
         }
       },
       "error": {
-        "invalid_paging_group": "Gruppo annunci non valido o destinazione in conflitto."
+        "invalid_paging_group": "Gruppo annunci non valido o destinazione in conflitto.",
+        "duplicate_member": "La riga {row} ripete la destinazione della riga {first}. Elimina una delle due.",
+        "choose_member": "Nella riga {row} scegli un solo account oppure una destinazione.",
+        "invalid_extension": "Per l’interno usa al massimo 32 cifre."
       },
       "abort": {
-        "reconfigure_successful": "Paging group updated"
+        "reconfigure_successful": "Gruppo annunci aggiornato"
       }
     },
     "address_book": {
-      "entry_type": "Address book",
+      "entry_type": "Rubrica",
       "initiate_flow": {
-        "user": "Add address book",
-        "reconfigure": "Edit address book"
+        "user": "Aggiungi rubrica",
+        "reconfigure": "Modifica rubrica"
       },
       "title": "Address book",
       "step": {
@@ -1967,20 +1973,20 @@
     "group_members": {
       "fields": {
         "device": {
-          "name": "Account device"
+          "name": "Dispositivo dell’account"
         },
         "destination": {
-          "name": "Directory or manual destination"
+          "name": "In alternativa, contatto, numero o indirizzo SIP"
         },
         "level": {
-          "name": "Livello"
+          "name": "Livello di priorità in coda"
         }
       }
     },
     "ring_strategy": {
       "options": {
-        "parallel": "Parallel",
-        "sequential": "Sequential"
+        "parallel": "Tutti insieme",
+        "sequential": "Uno alla volta"
       }
     },
     "call_match": {
@@ -2201,6 +2207,13 @@
         "personalize_notice": "Potrai modificare questi tasti. Le modifiche ai rapidi dell'account non li aggiorneranno più.",
         "stop_notice": "Verranno svuotate solo le posizioni automatiche indicate. I tasti manuali resteranno al loro posto.",
         "restore_notice": "I rapidi dell'account sostituiranno i tasti personalizzati indicati, comprese le modifiche. Le posizioni vuote potranno riempirsi automaticamente in seguito."
+      }
+    },
+    "forward_failure": {
+      "options": {
+        "resume": "Riprendi la chiamata originale",
+        "terminate": "Termina la chiamata",
+        "busy": "Rispondi con occupato"
       }
     }
   },
@@ -2741,6 +2754,23 @@
       },
       "phone_endpoint_call": {
         "name": "Chiamata"
+      },
+      "queue_activity": {
+        "name": "Attività",
+        "state_attributes": {
+          "event_type": {
+            "name": "Evento",
+            "state": {
+              "entered": "Chiamante entrato in coda",
+              "offer_started": "Chiamata proposta a un operatore",
+              "offer_ended": "Proposta di chiamata terminata",
+              "answered": "Chiamata risposta",
+              "exited": "Chiamante uscito dalla coda",
+              "agent_state_changed": "Stato operatore cambiato",
+              "policy_changed": "Impostazioni coda modificate"
+            }
+          }
+        }
       }
     },
     "sensor": {
@@ -2835,7 +2865,7 @@
         "name": "Risposta automatica"
       },
       "service_enabled": {
-        "name": "Enabled"
+        "name": "Attivo"
       },
       "phone_endpoint_allow_external_calls": {
         "name": "Può chiamare numeri esterni"
@@ -2898,7 +2928,7 @@
           "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
         },
         "called_number": {
-          "name": "Numero chiamato",
+          "name": "Numero ricevuto dalla linea SIP",
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
         },
         "caller_account": {
@@ -2918,7 +2948,7 @@
           "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Numero chiamato",
+          "name": "Numero di destinazione dopo la riscrittura",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
@@ -2972,7 +3002,7 @@
           "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
         },
         "called_number": {
-          "name": "Numero chiamato",
+          "name": "Numero ricevuto dalla linea SIP",
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
         },
         "caller_account": {
@@ -2992,7 +3022,7 @@
           "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Numero chiamato",
+          "name": "Numero di destinazione dopo la riscrittura",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
@@ -3062,7 +3092,7 @@
           "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
         },
         "called_number": {
-          "name": "Numero chiamato",
+          "name": "Numero ricevuto dalla linea SIP",
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
         },
         "caller_account": {
@@ -3082,7 +3112,7 @@
           "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Numero chiamato",
+          "name": "Numero di destinazione dopo la riscrittura",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
@@ -3140,7 +3170,7 @@
           "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
         },
         "called_number": {
-          "name": "Numero chiamato",
+          "name": "Numero ricevuto dalla linea SIP",
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
         },
         "caller_account": {
@@ -3160,7 +3190,7 @@
           "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Numero chiamato",
+          "name": "Numero di destinazione dopo la riscrittura",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
@@ -3222,7 +3252,7 @@
           "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
         },
         "called_number": {
-          "name": "Numero chiamato",
+          "name": "Numero ricevuto dalla linea SIP",
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
         },
         "caller_account": {
@@ -3242,7 +3272,7 @@
           "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Numero chiamato",
+          "name": "Numero di destinazione dopo la riscrittura",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
@@ -3304,7 +3334,7 @@
           "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
         },
         "called_number": {
-          "name": "Numero chiamato",
+          "name": "Numero ricevuto dalla linea SIP",
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
         },
         "caller_account": {
@@ -3324,7 +3354,7 @@
           "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Numero chiamato",
+          "name": "Numero di destinazione dopo la riscrittura",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
@@ -3382,7 +3412,7 @@
           "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
         },
         "called_number": {
-          "name": "Numero chiamato",
+          "name": "Numero ricevuto dalla linea SIP",
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
         },
         "caller_account": {
@@ -3402,7 +3432,7 @@
           "description": "Confronta il numero interno di chi chiama."
         },
         "destination_number": {
-          "name": "Numero chiamato",
+          "name": "Numero di destinazione dopo la riscrittura",
           "description": "Confronta il numero telefonico chiamato dopo la riscrittura del trunk in ingresso, se configurata."
         },
         "destination_extension": {
@@ -4037,7 +4067,7 @@
     },
     "forward": {
       "name": "Inoltra chiamata",
-      "description": "Inoltra la chiamata attualmente in squillo o attiva a un'altra destinazione.",
+      "description": "Sposta una chiamata già in corso o che sta squillando. Scegli una destinazione oppure usa le cifre raccolte da Attendi tasti.",
       "fields": {
         "device_id": {
           "name": "Telefono per prove manuali",
@@ -4170,7 +4200,7 @@
     },
     "route": {
       "name": "Avanzate: applica decisione di instradamento",
-      "description": "Applica una decisione del piano di chiamata dell'automazione a un instradamento SIP in ingresso ancora in attesa.",
+      "description": "Durante la scelta iniziale puoi anche rifiutare la chiamata o mantenere il percorso normale. Per scegliere solo il destinatario usa Seleziona destinazione della chiamata in ingresso.",
       "fields": {
         "call_id": {
           "name": "ID chiamata",
@@ -4213,7 +4243,7 @@
     },
     "select_inbound_destination": {
       "name": "Seleziona destinazione della chiamata in ingresso",
-      "description": "Invia una nuova chiamata in ingresso a un telefono, gruppo, interno o Assist. Di norma basta la destinazione.",
+      "description": "Scegli dove far squillare la chiamata prima che inizi lo squillo. Usa questa azione con l’attivatore Destinazione della chiamata VoIP da scegliere.",
       "fields": {
         "destination": {
           "name": "Destinazione",

@@ -16,6 +16,7 @@ from ...pbx.plan.durations import validate_duration
 from ...pbx.plan.roster import RosterEntry
 from ...pbx.plan.ringing_policy import validate_ringing_timeout
 from .group_devices import group_device_enabled
+from .group_records import InvalidGroupExtension
 
 MAX_PAGING_TARGETS = 16
 
@@ -24,8 +25,10 @@ def normalize_paging_group(data, *, identity=""):
     name = str(data.get("name") or "").strip()
     extension = str(data.get("extension") or "").strip()
     members = tuple(dict.fromkeys(str(value).strip() for value in data.get("members", ()) if str(value).strip()))
-    if not name or len(name) > 128 or (extension and (not extension.isdecimal() or len(extension) > 32)):
-        raise ValueError("A paging group needs a name and an optional numeric extension")
+    if extension and (not extension.isdecimal() or len(extension) > 32):
+        raise InvalidGroupExtension("The extension must contain at most 32 digits")
+    if not name or len(name) > 128:
+        raise ValueError("A paging group needs a name of at most 128 characters")
     if len(members) > MAX_PAGING_TARGETS:
         raise ValueError("Select at most sixteen paging phones")
     two_way = data.get("two_way", False)

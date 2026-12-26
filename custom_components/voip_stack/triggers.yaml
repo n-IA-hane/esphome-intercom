@@ -54,6 +54,19 @@ call_started:
           translation_key: call_ingress
 call_received:
   fields:
+    destination_device:
+      selector:
+        device:
+          filter:
+          - integration: voip_stack
+            model: Automation contact
+    destination_entity:
+      selector:
+        entity:
+          filter:
+          - integration: voip_stack
+            domain: event
+    destination_account: *id002
     caller_account: *id002
     original_caller_account: *id002
     queue_exit_reason:
@@ -72,7 +85,6 @@ call_received:
     caller_extension: *id001
     caller_match: *id003
     caller_range_end: *id001
-    destination_account: *id002
     destination_number: *id001
     destination_extension: *id001
     destination_match: *id003
@@ -89,50 +101,37 @@ call_received:
     called_number:
       selector:
         text: {}
-    destination_device:
+route_requested:
+  fields:
+    caller_account: *id002
+    destination_account: *id002
+    caller_number: *id001
+    caller_extension: *id001
+    caller_match: *id003
+    caller_range_end: *id001
+    destination_number: *id001
+    destination_extension: *id001
+    destination_match: *id003
+    destination_range_end: *id001
+    caller: *id004
+    destination: *id005
+    ingress: *id006
+    trunk:
       selector:
         device:
           filter:
           - integration: voip_stack
-            model: Automation contact
-    destination_entity:
+            model: SIP trunk
+    called_number:
       selector:
-        entity:
-          filter:
-          - integration: voip_stack
-            domain: event
-route_requested:
-  fields:
+        text: {}
     priority:
-      default: 0
       selector:
         number:
           min: -1000
           max: 1000
           step: 1
           mode: box
-    caller_account: *id002
-    caller_number: *id001
-    caller_extension: *id001
-    caller_match: *id003
-    caller_range_end: *id001
-    destination_account: *id002
-    destination_number: *id001
-    destination_extension: *id001
-    destination_match: *id003
-    destination_range_end: *id001
-    caller: *id004
-    destination: *id005
-    ingress: *id006
-    trunk:
-      selector:
-        device:
-          filter:
-          - integration: voip_stack
-            model: SIP trunk
-    called_number:
-      selector:
-        text: {}
 call_connected:
   fields:
     caller_account: *id002

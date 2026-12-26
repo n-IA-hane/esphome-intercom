@@ -155,3 +155,19 @@ def test_existing_flat_yaml_keeps_technical_guards_and_explicit_keypad_choices(s
     validated = load_service_schemas()[service](compiled["data"])
     for key, value in payload.items():
         assert validated[key] == value
+
+
+def test_automation_editor_promotes_account_filters_and_completed_keypad_input():
+    triggers = yaml.safe_load((COMPONENT / "triggers.yaml").read_text())
+    received = triggers["call_received"]["fields"]
+    assert list(received)[:2] == ["destination_device", "destination_entity"]
+    route = triggers["route_requested"]["fields"]
+    assert list(route)[:2] == ["caller_account", "destination_account"]
+    assert "default" not in route["priority"]
+    conditions = yaml.safe_load((COMPONENT / "conditions.yaml").read_text())
+    assert conditions["is_dtmf_result"]["fields"]["status"]["default"] == "completed"
+    failure = action_metadata()["forward"]["fields"]["on_failure"]["selector"]["select"]
+    translated = json.loads((COMPONENT / "translations/it.json").read_text())
+    labels = translated["selector"][failure["translation_key"]]["options"]
+    assert set(labels) == set(failure["options"])
+    assert all(value != labels[value] for value in labels)

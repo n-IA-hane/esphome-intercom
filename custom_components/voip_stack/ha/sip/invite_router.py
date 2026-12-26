@@ -355,6 +355,14 @@ async def route_invite(
                       source_endpoint.name if source_endpoint else "Caller", external_number(decision) or "External line")
         return refuse_invite(TerminalReason.FORBIDDEN, detail='external_calls_disabled')
     if invalid_target := phone_refusal_response(target_endpoint, invite.call_id):
+        if target_endpoint is not None and invalid_target.decline_reason == "busy":
+            # The listener retires this attempt after sending the final response.
+            # Bind its identities without claiming or ringing the occupied phone.
+            registry.upsert(invite.call_id, state="connecting", owner="router",
+                caller=invite.caller, callee=target_endpoint.name, route_kind=decision.action.value,
+                ingress="trunk" if trunk_invite else "extension", inbound_trunk_id=invite.trunk_id,
+                source_endpoint_id=source_endpoint_id, dest_endpoint_id=target_endpoint.endpoint_id)
+            return replace(invalid_target, decline_reason=f"sip_{invalid_target.status}")
         return invalid_target
     if not force_browser_phone:
         _route_session = registry.observe_session(invite.call_id)

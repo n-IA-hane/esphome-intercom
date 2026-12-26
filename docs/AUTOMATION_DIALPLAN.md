@@ -101,9 +101,9 @@ all the call triggers together:
    choose an empty automation. No blueprint is required.
 4. Under **When**, select **Add trigger**, search for `VoIP`, and choose
    **VoIP call received**.
-5. Enable the optional **Destination** field and enter `Welcome`. Leave
-   **Caller** and **Call origin** unused to accept calls from any supported
-   source. An unused filter means "all", not "unknown".
+5. Enable **Automation contact device** and select **Welcome**. Alternatively,
+   use **Destination name or alias** and enter `Welcome`. Choose just one of
+   these filters and leave the caller and origin filters empty.
 6. Leave **And if** empty. The trigger already filters the destination, so
    there is no additional condition to write.
 7. Under **Then do**, choose **Add action**, search for **Speak to the caller**,
@@ -113,8 +113,7 @@ all the call triggers together:
 9. Save the automation as `Welcome greeting` and make sure it is enabled.
 10. From your VoIP card or phone, call the phonebook contact **Welcome**.
 
-Only Destination is enabled in this example. Caller and Call origin stay
-unused, so the automation accepts any supported caller to Welcome:
+This example uses the destination name. Any supported caller can reach Welcome.
 
 ![Call-received trigger with Welcome as its destination](images/automation-call-filter.png)
 
@@ -842,10 +841,16 @@ the configured destination transparently.
 
 ### Route to reception during office hours
 
-In the automation editor, select the VoIP destination request trigger.
-Filter **Call origin** to incoming trunk calls. Add a time condition for
-Monday through Friday, 08:30 to 18:00. Choose **Select inbound destination**
-and select **Reception**. Save, then call inside and outside that time window.
+In the automation editor, choose **VoIP call destination requested**.
+Set **Call origin** to incoming trunk calls. Add a time condition for
+Monday through Friday, 08:30 to 18:00. Choose **Select inbound call destination**
+and select **Reception**. In the action menu, rename this step to **Ring Reception**
+so the destination is visible with the action collapsed. Save, then call inside
+and outside that time window.
+
+For a doorbell on a local SIP account, use **Caller account** instead of the
+trunk filter. Choose the doorbell and set the destination to the phone that
+should ring during those hours.
 
 For a single office phone that can go offline, enable **Use the original
 destination if offline** or choose a specific fallback destination. Leave both

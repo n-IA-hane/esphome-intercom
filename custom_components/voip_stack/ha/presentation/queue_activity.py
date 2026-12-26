@@ -224,7 +224,7 @@ class QueueActivityEvent(EventEntity):
     _attr_event_types = QUEUE_EVENT_TYPES
     _attr_should_poll = False
     _attr_has_entity_name = True
-    _attr_name = "Activity"
+    _attr_translation_key = "queue_activity"
     _attr_icon = "mdi:account-clock"
 
     def __init__(self, queue_id, name):

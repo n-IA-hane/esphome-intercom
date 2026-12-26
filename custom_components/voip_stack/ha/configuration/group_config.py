@@ -13,7 +13,7 @@ from ...pbx.plan.roster import RosterEntry
 from ...pbx.account.identity import normalize_roster_key
 
 from .group_memberships import iter_phone_memberships, legacy_phone_memberships, sync_group_membership_projection
-from .group_records import CONFERENCE_MEMBERSHIP_VERSION, GROUP_SUBENTRY_TYPE, group_records, group_subentries
+from .group_records import InvalidGroupExtension, CONFERENCE_MEMBERSHIP_VERSION, GROUP_SUBENTRY_TYPE, group_records, group_subentries
 GROUP_KINDS = frozenset({"queue", "ring", "conference"})
 INITIAL_RING_STEP_TIMEOUT = 15.0
 _LOGGER = logging.getLogger(__name__)
@@ -48,7 +48,7 @@ def normalize_group_data(data, *, identity="", legacy_policy=False):
     if any(ord(char) < 32 or ord(char) == 127 or char in ",;|" for char in name):
         raise ValueError("Group names cannot contain control characters or delimiters")
     if extension and (not extension.isascii() or not extension.isdigit() or len(extension) > 32):
-        raise ValueError("The extension must contain at most 32 digits")
+        raise InvalidGroupExtension("The extension must contain at most 32 digits")
     raw_members = data.get("members", ())
     if not isinstance(raw_members, (list, tuple)) or any(not isinstance(value, str) for value in raw_members):
         raise ValueError("Group members must be an ordered list of destinations")

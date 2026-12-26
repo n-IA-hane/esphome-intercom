@@ -99,6 +99,8 @@ def is_logbook_call_summary(payload: Mapping[str, object]) -> bool:
     owner = str(payload.get("owner") or "").strip().lower()
     if phase and phase not in {"terminating", "terminated"}:
         return False
+    if state == "busy" and phase == "terminated":
+        return True
     if payload.get("duration_seconds") is not None or state == "idle":
         return True
     if owner not in {"router", "bridge"}:

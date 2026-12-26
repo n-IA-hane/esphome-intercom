@@ -226,7 +226,8 @@ async def test_native_group_flow_updates_canonical_membership_rename_and_empty_l
         assert form["data_schema"]({})["members"] == membership("first")["members"]
         bad = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], form["data_schema"]({
             "name": "Team", **membership("first", "first")}))
-        assert bad["errors"] == {"base": "invalid_group"}
+        assert bad["errors"] == {"members": "duplicate_member"}
+        assert bad["description_placeholders"] == {"row": "2", "first": "1"}
         assert next(iter(group_records(lab.entry).values()))["policy"]["agent_order"] == ["first"]
         group_device = dr.async_get(lab.hass).async_get_device_by_identifier(("voip_stack", "group:"+identity), lab.entry.entry_id)
         bad = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], form["data_schema"]({

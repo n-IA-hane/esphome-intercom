@@ -92,3 +92,44 @@ async def test_short_group_timeout_only_limits_unused_parallel_step(phone_lab, s
     policy = next(row.data["policy"] for row in phone_lab.entry.subentries.values() if row.subentry_type == "group")
     assert policy["strategy"] == "parallel"
     assert policy["overall_timeout"] == policy["step_timeout"] == 10
+
+
+@pytest.mark.parametrize("kind", ["ring", "queue", "conference"])
+async def test_duplicate_group_member_identifies_both_rows_and_preserves_input(phone_lab, kind):
+    form, device = await group_form(phone_lab, kind)
+    members = [{"device": device.id}, {"device": device.id}]
+    result = await phone_lab.hass.config_entries.subentries.async_configure(
+        form["flow_id"], {"name": "Reception", "members": members})
+    assert result["errors"] == {"members": "duplicate_member"}
+    assert result["description_placeholders"] == {"row": "2", "first": "1"}
+    assert result["data_schema"]({})["members"] == members
+
+
+async def test_paging_extension_error_is_local_and_no_queue_level_is_offered(phone_lab):
+    prepare_flows(phone_lab)
+    _, device = add_account(phone_lab, "Receiver")
+    flows = phone_lab.hass.config_entries.subentries
+    form = await flows.async_init((phone_lab.entry.entry_id, "paging"), context={"source": "user"})
+    members = next(field for key, field in form["data_schema"].schema.items() if key.schema == "members")
+    assert set(members.config["fields"]) == {"device"}
+    result = await flows.async_configure(form["flow_id"], {"name": "Page", "extension": "AB",
+        "members": [{"device": device.id}]})
+    assert result["errors"] == {"extension": "invalid_extension"}
+    assert result["data_schema"]({})["members"] == [{"device": device.id}]
+
+
+async def test_queue_fallback_menu_keeps_name_but_saves_the_original_number(phone_lab):
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    phone_lab.runtime.directory = PhoneDirectory([RosterEntry("family", name="Family", extension="600")])
+    form, device = await group_form(phone_lab, "queue")
+    section = next(field for key, field in form["data_schema"].schema.items() if key.schema == "fallbacks")
+    choices = next(field.config["options"] for key, field in section.schema.schema.items()
+                   if key.schema == "fallback_no_agents")
+    assert {"value": "Family (600)", "label": "Family (600)"} in choices
+    result = await phone_lab.hass.config_entries.subentries.async_configure(form["flow_id"], {
+        "name": "Reception", "members": [{"device": device.id}], "fallback_no_agents": "Family (600)"})
+    assert result["type"] == "create_entry"
+    row = next(item for item in phone_lab.entry.subentries.values() if item.subentry_type == "group")
+    assert row.data["policy"]["fallback_no_agents"] == "600"

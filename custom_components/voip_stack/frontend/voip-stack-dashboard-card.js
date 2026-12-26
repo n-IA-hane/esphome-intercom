@@ -453,6 +453,11 @@ class VoipStackDashboardCard extends HTMLElement {
   _renderPhoneSurface() {
     if (!this._els) return;
     const {video,settings,keypad,transfer,controls,mailbox,reading,mailboxAvailable,mailboxUnread,keypadAvailable,optionsAvailable} = this._owner() ? this._phonePresentation : {};
+    if (this._store.ready && !this._error && !this._store.error) {
+      const notice = this._owner() && this._phonePresentation.callNotice || "";
+      this._els.notice.textContent = notice;
+      this._els.notice.hidden = !notice;
+    }
     this._els.card.classList.toggle("mailbox-reading", !!reading);
     renderMailboxIndicator(this._els.voicemail, this._els.voicemailCount, mailboxAvailable, mailboxUnread);
     this._els.voicemail.setAttribute("aria-expanded", String(!!mailbox));

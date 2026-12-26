@@ -62,13 +62,26 @@ def _handset(hass, entry, peer, user, display):
     return device.name_by_user or device.name or display
 
 
-def monitor_peer(hass, entry, owner, call, readable):
+def monitor_peer(hass, entry, owner, call, peer_readable):
     """Only the live conversation may supply the other party's photo or client."""
     runtime = entry.runtime_data
     session = runtime.sip.get_session(call["call_id"], generation=call["generation"])
-    if session is None or not session.live or session.metadata.get("conference_room"):
+    if session is None or not session.live:
         return {}
+    if session.metadata.get("conference_room"):
+        room = getattr(session.control.application, "room", None)
+        member = room.legs.get(session.call_id) if room is not None else None
+        if member is None or member.session is not session:
+            return {}
+        names = [endpoint.name for leg in room.legs.values()
+                 if leg.endpoint_id and leg.endpoint_id != owner and peer_readable(leg.endpoint_id)
+                 and (endpoint := runtime.endpoints.get(leg.endpoint_id)) is not None]
+        return {"conference_count": room.count, "conference_peers": names}
+    if session.route_kind == "paging" and (speaker := session.metadata.get("paging_speaker_id")):
+        endpoint = runtime.endpoints.get(speaker)
+        return {"paging_speaker": endpoint.name} if endpoint is not None and peer_readable(speaker) else {}
     peer = runtime.endpoints.get(call.get("peer_endpoint_id"))
+    readable = bool(peer and peer_readable(peer.endpoint_id))
     name = call.get("peer_name", "")
     if not name or name.casefold() in {"anonymous", "restricted", "unavailable"}:
         return {}

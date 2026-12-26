@@ -169,6 +169,10 @@ async def test_named_live_paging_preserves_group_display_and_caller_identity(que
         evidence.update(ha_caller=offered["caller"], application_name=output.application.contact.display_name,
                         child_caller=recipient.caller, parent_caller=parent.caller, parent_callee=parent.callee)
         assert offered["caller"] == recipient.caller == output.application.contact.display_name == group_name
+        from custom_components.voip_stack.ha.presentation.phone_state import phone_state, phone_state_dto
+        row = phone_state(lab.hass, "bedroom0")
+        assert phone_state_dto(row, peer_readable=lambda _: True, hass=lab.hass)["calls"][0]["paging_speaker"] == "Casa"
+        assert "paging_speaker" not in phone_state_dto(row, peer_readable=lambda _: False, hass=lab.hass)["calls"][0]
         escaped = group_name.replace("\\", "\\\\").replace('"', '\\"')
         for item in evidence["recipients"]:
             assert item["display_name"] == group_name

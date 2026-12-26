@@ -116,6 +116,7 @@ class PagingAccountDial:
     answer_timeout: float | None
     display_name: str
     physical_phones: tuple[str, ...] = ()
+    speaker_id: str = ""
     selected_leases: dict[str, tuple[str, ContactLease]] = field(default_factory=dict, init=False)
     candidates: GroupCandidates = field(default_factory=GroupCandidates, init=False)
     contacts: dict[str, SipPagingContact] = field(default_factory=dict, init=False)
@@ -129,7 +130,7 @@ class PagingAccountDial:
             state="ringing", owner="paging", caller=self.display_name, callee=self.endpoint.name,
             route_kind="paging", endpoint_id=self.endpoint.endpoint_id, dest_endpoint_id=self.endpoint.endpoint_id,
             session_device_id=self.endpoint.device_id, application_ringing_owned=True,
-            announcement_id=self.announcement_id, application="paging",
+            announcement_id=self.announcement_id, application="paging", paging_speaker_id=self.speaker_id,
             answer_mode="manual" if self.delivery.two_way else "auto",
             audio_direction="sendrecv" if self.delivery.two_way else "recvonly")
         self.initial_control = self.session.control

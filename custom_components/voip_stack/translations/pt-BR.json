@@ -1328,7 +1328,10 @@
         }
       },
       "error": {
-        "invalid_group": "The name or extension conflicts, or the selected phones or settings are invalid."
+        "invalid_group": "The name or extension conflicts, or the selected phones or settings are invalid.",
+        "duplicate_member": "A linha {row} repete o destino da linha {first}. Remova uma delas.",
+        "choose_member": "Escolha uma conta ou um destino na linha {row}.",
+        "invalid_extension": "Use até 32 dígitos no ramal."
       },
       "abort": {
         "reconfigure_successful": "Group updated"
@@ -1364,7 +1367,10 @@
         }
       },
       "error": {
-        "invalid_paging_group": "Invalid paging group or conflicting destination."
+        "invalid_paging_group": "Invalid paging group or conflicting destination.",
+        "duplicate_member": "A linha {row} repete o destino da linha {first}. Remova uma delas.",
+        "choose_member": "Escolha uma conta ou um destino na linha {row}.",
+        "invalid_extension": "Use até 32 dígitos no ramal."
       },
       "abort": {
         "reconfigure_successful": "Paging group updated"
@@ -2202,6 +2208,13 @@
         "stop_notice": "Apenas as posições automáticas indicadas serão limpas. As teclas manuais ficarão no lugar.",
         "restore_notice": "Os favoritos da conta substituirão as posições personalizadas indicadas, incluindo as alterações. As posições vazias poderão ser preenchidas automaticamente depois."
       }
+    },
+    "forward_failure": {
+      "options": {
+        "resume": "Retomar a chamada original",
+        "terminate": "Encerrar a chamada",
+        "busy": "Retornar ocupado"
+      }
     }
   },
   "system_health": {
@@ -2741,6 +2754,23 @@
       },
       "phone_endpoint_call": {
         "name": "Chamada"
+      },
+      "queue_activity": {
+        "name": "Atividade",
+        "state_attributes": {
+          "event_type": {
+            "name": "Evento",
+            "state": {
+              "entered": "Entrada na fila",
+              "offer_started": "Chamada oferecida ao atendente",
+              "offer_ended": "Oferta encerrada",
+              "answered": "Chamada atendida",
+              "exited": "Saída da fila",
+              "agent_state_changed": "Estado do atendente alterado",
+              "policy_changed": "Configurações da fila alteradas"
+            }
+          }
+        }
       }
     },
     "sensor": {

@@ -135,6 +135,13 @@ class PhoneStateSubscription:
             for identity in update.call_endpoints:
                 if identity in self.observer.previous:
                     changed_phones[identity] = self.observer.previous[identity]
+            # Joining or leaving changes the remaining participants' view even
+            # when their own media and call phases remain unchanged.
+            if update.call_endpoints or update.removed or update.phones:
+                for identity, phone in self.sent.items():
+                    if identity in self.observer.previous and any(
+                            "conference_count" in call or "paging_speaker" in call for call in phone["calls"]):
+                        changed_phones[identity] = self.observer.previous[identity]
             for identity in update.removed:
                 current.pop(identity, None)
             # A deleted peer loses its endpoint link while its already visible

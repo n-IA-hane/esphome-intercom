@@ -12,6 +12,7 @@ from homeassistant.helpers.selector import (
     BooleanSelector, EntitySelector, MediaSelector, NumberSelector, ObjectSelector, SelectSelector, TextSelector,
 )
 
+from .group_records import InvalidGroupExtension
 from .device_selection import selection_device_picker, selection_device_refs
 from .group_config import (
     INITIAL_RING_STEP_TIMEOUT, group_members, normalize_group_data, validate_group_namespace,
@@ -32,6 +33,35 @@ GROUP_FORM_SECTIONS = {
     "hold_audio": {"hold_media", "clear_hold_media", "waiting_tone", "announcement_tts", "announcement_language",
                    "announcements", "announcement_interval"},
 }
+
+
+FALLBACK_FIELDS = GROUP_FORM_SECTIONS["fallbacks"] - {"exit_key"}
+
+
+class MemberInputError(ValueError):
+    """Report one invalid row without exposing an internal destination ID."""
+
+    def __init__(self, key, row, first=None):
+        super().__init__(key)
+        self.key = key
+        self.placeholders = {"row": str(row)}
+        if first is not None:
+            self.placeholders["first"] = str(first)
+
+
+def fallback_choices(options, values):
+    """Custom-value selectors show literal values. Map their labels for this form only."""
+    reserved = {values.get(key) for key in FALLBACK_FIELDS} | {item["value"] for item in options}
+    choices = {}
+    for item in options:
+        value, name = item["value"], item["label"]
+        display = name if name == value or value.startswith("voicemail.") else f"{name} ({value})"
+        label, suffix = display, 2
+        while label in choices or (label in reserved and label != value):
+            label = f"{display} ({suffix})"
+            suffix += 1
+        choices[label] = value
+    return choices
 
 
 def destination_options(hass, entry):
@@ -65,7 +95,7 @@ def member_rows(members, device_refs, agent_levels=()):
              **({"level": levels[identity]} if identity in levels else {})} for identity in members]
 
 
-def ordered_members_selector(hass, device_refs, options, *, allow_destinations, previous=()):
+def ordered_members_selector(hass, device_refs, options, *, allow_destinations, previous=(), levels=False):
     """Keep removed members editable while offering native account devices."""
     fields = {}
     if device_refs:
@@ -83,7 +113,7 @@ def ordered_members_selector(hass, device_refs, options, *, allow_destinations, 
     if allow_destinations or choices:
         fields["destination"] = {"selector": SelectSelector({"options": choices, "custom_value": allow_destinations,
                                                               "mode": "dropdown"})}
-    if not allow_destinations and fields:
+    if levels and fields:
         fields["level"] = {"selector": NumberSelector({"min": 1, "max": 16, "step": 1, "mode": "box"})}
     return ObjectSelector({"multiple": True, "read_only": not fields,
                            "translation_key": "group_members", "fields": fields})
@@ -95,12 +125,12 @@ def selected_members(hass, entry, rows, device_refs, *, allow_destinations, prev
     from homeassistant.exceptions import ServiceValidationError
     runtime = getattr(entry, "runtime_data", None)
     selected = []
-    for row in rows:
+    for index, row in enumerate(rows, 1):
         if not isinstance(row, dict):
             raise ValueError("Select a device or destination in each member row")
         values = [key for key in ("device", "destination") if row.get(key)]
         if len(values) != 1:
-            raise ValueError("Select exactly one device or destination per member")
+            raise MemberInputError("choose_member", index)
         if values[0] == "device":
             identity = device_refs[row["device"]]
         else:
@@ -114,8 +144,10 @@ def selected_members(hass, entry, rows, device_refs, *, allow_destinations, prev
                     raise ValueError("Select an unambiguous public destination") from error
                 if endpoint is not None:
                     identity = endpoint.endpoint_id
-        if not identity or identity in selected:
-            raise ValueError("Each member must appear exactly once")
+        if not identity:
+            raise MemberInputError("choose_member", index)
+        if identity in selected:
+            raise MemberInputError("duplicate_member", index, selected.index(identity) + 1)
         selected.append(identity)
     return selected
 
@@ -124,6 +156,7 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
     def __init__(self):
         self._current = None
         self._kind = "ring"
+        self._fallback_choices = {}
 
     async def async_step_reconfigure(self, user_input=None):
         self._current = self._get_reconfigure_subentry()
@@ -150,11 +183,14 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
         options = destination_options(self.hass, entry)
         values = {**previous.get("policy", {}), **previous}
         errors = {}
+        placeholders = {}
         if user_input is not None:
             try:
                 # The native flow may submit the sections intact. Resolve them
                 # before merging saved defaults, including repeatable prompts.
                 user_input = flatten_form_sections(user_input, GROUP_FORM_SECTIONS)
+                for key in FALLBACK_FIELDS.intersection(user_input):
+                    user_input[key] = self._fallback_choices.get(user_input[key], user_input[key])
                 values.update(user_input)
                 rows = user_input.get("members", member_rows(members, device_refs, values.get("agent_levels", ())))
                 selected = selected_members(self.hass, entry, rows,
@@ -199,6 +235,11 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
                     "origin": "manual" if user_input.get("keep_empty", previous.get("origin") != "auto") else "auto",
                     "policy": policy}, identity=previous.get("group_id", ""))
                 validate_group_namespace(self.hass, entry, data, exclude=previous.get("group_id", ""))
+            except InvalidGroupExtension:
+                errors["extension"] = "invalid_extension"
+            except MemberInputError as error:
+                errors["members"] = error.key
+                placeholders = error.placeholders
             except (ValueError, TypeError, KeyError):
                 errors["base"] = "invalid_group"
             else:
@@ -210,7 +251,7 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
             vol.Optional("extension", default=values.get("extension", "")): TextSelector(),
             vol.Required("members", default=values.get("members") if user_input is not None and "members" in user_input
                          else member_rows(members, device_refs, values.get("agent_levels", ()))): ordered_members_selector(self.hass, device_refs, options,
-                             allow_destinations=self._kind != "queue", previous=members),
+                             allow_destinations=self._kind != "queue", previous=members, levels=self._kind == "queue"),
             vol.Required("keep_empty", default=values.get("origin") != "auto"): BooleanSelector(),
         }
         timeout_key = "ring_timeout" if self._kind == "queue" else "overall_timeout"
@@ -226,7 +267,12 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
                     visible={"field": "inherit_ringing_timeout", "value": False})] = NumberSelector({
                         "min": 0, "max": 3600, "step": 0.1, "unit_of_measurement": "s", "mode": "box"})
         from .mailbox_config import mailbox_options
-        fallbacks = options + await mailbox_options(self.hass, entry, self.context.get("language"))
+        self._fallback_choices = fallback_choices(
+            options + await mailbox_options(self.hass, entry, self.context.get("language")), values)
+        fallbacks = [{"value": label, "label": label} for label in self._fallback_choices]
+        by_value = {value: label for label, value in self._fallback_choices.items()}
+        for key in FALLBACK_FIELDS.intersection(values):
+            values[key] = by_value.get(values[key], values[key])
         if self._kind == "ring":
             fields[vol.Required("strategy", default=values.get("strategy", "parallel"))] = SelectSelector({
                 "options": ["parallel", "sequential"], "translation_key": "ring_strategy"})
@@ -282,5 +328,6 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
                 }})
         expanded_errors = ({**errors, **{name: errors["base"] for name in GROUP_FORM_SECTIONS}}
                            if "base" in errors else errors)
-        return self.async_show_form(step_id="group", errors=errors, data_schema=SectionedSchema(
+        return self.async_show_form(step_id="group", errors=errors,
+            description_placeholders=placeholders, data_schema=SectionedSchema(
             vol.Schema(fields), GROUP_FORM_SECTIONS, errors=expanded_errors, error_key="invalid_group"))

@@ -23,6 +23,10 @@ CONFERENCE_MEMBERSHIP_VERSION = "conference_membership_version"
 GROUP_MEMBERSHIP_FIELDS = {**MEMBERSHIP_FIELDS, "conference": "conference_group"}
 
 
+class InvalidGroupExtension(ValueError):
+    """The group editor can identify the invalid extension without parsing a message."""
+
+
 def group_subentries(entry):
     return [item for item in entry.subentries.values() if item.subentry_type == GROUP_SUBENTRY_TYPE]
 

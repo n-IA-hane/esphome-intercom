@@ -142,7 +142,8 @@ class PagingJob:
             target = self.targets[identity]
             account = PagingAccountDial(self.manager.hass, self.identity, target.endpoint,
                 self.preparation, self.delivery, self.status, self.data.get("answer_timeout"), self.display_name,
-                physical_phones=target.physical_phones)
+                physical_phones=target.physical_phones,
+                speaker_id=self.session.participants.source_endpoint_id if self.live_source else "")
             self.calls[identity] = account
             await account.run()
             return self.delivery.has_account_output(identity)

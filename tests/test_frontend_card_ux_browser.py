@@ -1459,3 +1459,35 @@ def test_browser_video_option_explains_pbx_account_and_camera_separately(card_pa
     assert "automaticamente" in hint.inner_text() and not camera.is_visible()
     page.evaluate("settings({video_camera_send_enabled:true})")
     assert "solo" in hint.inner_text() and camera.is_visible()
+
+
+def test_call_notices_follow_readable_conference_paging_and_busy_occurrences(card_page):
+    page = card_page
+    page.evaluate("""async () => {
+      const {voipStackEngine: engine}=await import('/voip-stack-engine.js?v=dev');
+      Object.assign(card._accountSnapshot,{state:'in_call',direction:'incoming',call_id:'talk',
+        generation:4,caller:'Famiglia'});
+      window.line = patch => {
+        engine._phoneStateRevision = 1;
+        engine._phoneStates.set('desk',{endpoint_id:'desk',calls:[
+          {id:'talk',generation:4,direction:'incoming',state:'confirmed',...patch}]});
+        engine._publishPhoneState({kind:'delta'});
+      };
+      line({conference_count:3,conference_peers:['Casa']});
+      window.busy = endpoint => engine._onBusEvent({event_type:'voip_stack.call',
+        data:{state:'busy',pbx_phase:'terminated',reason:'busy',dest_endpoint_id:endpoint,caller:'Citofono',
+          call_id:'rejected',generation:5}});
+    }""")
+    reason = page.locator(".status-reason")
+    assert reason.inner_text() == "Partecipanti 3 · Casa"
+    page.evaluate("line({conference_count:1,conference_peers:[]})")
+    assert reason.inner_text() == "Sei l’unica persona in conferenza"
+    page.evaluate("line({paging_speaker:'Porta $&'})")
+    assert reason.inner_text() == "Porta $&"
+    page.evaluate("line({generation:3,paging_speaker:'Old'});busy('other')")
+    assert not reason.is_visible()
+    page.evaluate("busy('desk')")
+    assert reason.inner_text() == "Chiamata persa mentre eri occupato · Citofono"
+    assert page.evaluate("card._accountSnapshot.call_id") == "talk"
+    page.evaluate("card._accountSnapshot.generation++;card._render()")
+    assert not reason.is_visible()

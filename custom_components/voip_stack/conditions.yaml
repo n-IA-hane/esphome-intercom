@@ -65,7 +65,7 @@ is_dtmf_result:
   fields:
     status:
       required: true
-      default: received
+      default: completed
       selector:
         select:
           options:

@@ -1328,7 +1328,10 @@
         }
       },
       "error": {
-        "invalid_group": "Der Name oder die Nebenstelle ist bereits vergeben oder die ausgewählten Telefone bzw. Einstellungen sind ungültig."
+        "invalid_group": "Der Name oder die Nebenstelle ist bereits vergeben oder die ausgewählten Telefone bzw. Einstellungen sind ungültig.",
+        "duplicate_member": "Zeile {row} wiederholt das Ziel aus Zeile {first}. Entferne eine der beiden Zeilen.",
+        "choose_member": "Wähle in Zeile {row} ein Konto oder ein Ziel.",
+        "invalid_extension": "Die Nebenstelle darf bis zu 32 Ziffern enthalten."
       },
       "abort": {
         "reconfigure_successful": "Gruppe aktualisiert"
@@ -1364,7 +1367,10 @@
         }
       },
       "error": {
-        "invalid_paging_group": "Invalid paging group or conflicting destination."
+        "invalid_paging_group": "Invalid paging group or conflicting destination.",
+        "duplicate_member": "Zeile {row} wiederholt das Ziel aus Zeile {first}. Entferne eine der beiden Zeilen.",
+        "choose_member": "Wähle in Zeile {row} ein Konto oder ein Ziel.",
+        "invalid_extension": "Die Nebenstelle darf bis zu 32 Ziffern enthalten."
       },
       "abort": {
         "reconfigure_successful": "Paging group updated"
@@ -2202,6 +2208,13 @@
         "stop_notice": "Nur die gezeigten automatischen Positionen werden geleert. Manuelle Tasten bleiben erhalten.",
         "restore_notice": "Die Favoriten des Kontos ersetzen die aufgeführten angepassten Positionen samt Änderungen. Leere Positionen können später automatisch belegt werden."
       }
+    },
+    "forward_failure": {
+      "options": {
+        "resume": "Ursprünglichen Anruf fortsetzen",
+        "terminate": "Anruf beenden",
+        "busy": "Besetzt melden"
+      }
     }
   },
   "system_health": {
@@ -2741,6 +2754,23 @@
       },
       "phone_endpoint_call": {
         "name": "Anruf"
+      },
+      "queue_activity": {
+        "name": "Aktivität",
+        "state_attributes": {
+          "event_type": {
+            "name": "Ereignis",
+            "state": {
+              "entered": "Anrufer in Warteschlange",
+              "offer_started": "Anruf angeboten",
+              "offer_ended": "Angebot beendet",
+              "answered": "Anruf angenommen",
+              "exited": "Warteschlange verlassen",
+              "agent_state_changed": "Agentenstatus geändert",
+              "policy_changed": "Warteschlangeneinstellungen geändert"
+            }
+          }
+        }
       }
     },
     "sensor": {

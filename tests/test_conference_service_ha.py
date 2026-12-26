@@ -83,6 +83,15 @@ async def test_inviter_hangup_cancels_pending_offer_and_preserves_committed_nati
         assert invitation is not None and not invitation.done()
         assert children[2].state == "ringing"
         assert set(room.legs) == {inviter.call_id, children[0].call_id, children[1].call_id}
+        from custom_components.voip_stack.ha.presentation.phone_state import phone_state, phone_state_dto
+
+        def participants(readable):
+            state = phone_state(lab.hass, phones[1].endpoint_id)
+            return phone_state_dto(state, peer_readable=readable, hass=lab.hass)["calls"][0]
+
+        assert participants(lambda identity: False)["conference_count"] == 3
+        assert participants(lambda identity: False)["conference_peers"] == []
+        assert participants(lambda identity: identity == phones[2].endpoint_id)["conference_peers"] == [phones[2].name]
         members = tuple(room.legs[session.call_id] for session in children[:2])
         receipts = tuple(session.control.application.commit_receipt for session in children[:2])
         ports = tuple(channel.media.frame_audio for channel in channels)
@@ -97,6 +106,7 @@ async def test_inviter_hangup_cancels_pending_offer_and_preserves_committed_nati
             await asyncio.gather(invitation, return_exceptions=True)
         assert room._task is mixer and not mixer.done() and not room._closed
         assert set(room.legs) == {session.call_id for session in children[:2]}
+        assert participants(lambda identity: True)["conference_count"] == 2
         assert all(session.live and room.legs[session.call_id] is member
             and member.call.current and session.control.application.commit_receipt is receipt and receipt.current
             for session, member, receipt in zip(children[:2], members, receipts, strict=True))

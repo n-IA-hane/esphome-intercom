@@ -1328,7 +1328,10 @@
         }
       },
       "error": {
-        "invalid_group": "The name or extension conflicts, or the selected phones or settings are invalid."
+        "invalid_group": "The name or extension conflicts, or the selected phones or settings are invalid.",
+        "duplicate_member": "La ligne {row} répète la destination de la ligne {first}. Supprimez une des deux.",
+        "choose_member": "Choisissez un seul compte ou une destination à la ligne {row}.",
+        "invalid_extension": "Le numéro interne peut contenir jusqu’à 32 chiffres."
       },
       "abort": {
         "reconfigure_successful": "Group updated"
@@ -1364,7 +1367,10 @@
         }
       },
       "error": {
-        "invalid_paging_group": "Invalid paging group or conflicting destination."
+        "invalid_paging_group": "Invalid paging group or conflicting destination.",
+        "duplicate_member": "La ligne {row} répète la destination de la ligne {first}. Supprimez une des deux.",
+        "choose_member": "Choisissez un seul compte ou une destination à la ligne {row}.",
+        "invalid_extension": "Le numéro interne peut contenir jusqu’à 32 chiffres."
       },
       "abort": {
         "reconfigure_successful": "Paging group updated"
@@ -2202,6 +2208,13 @@
         "stop_notice": "Seules les positions automatiques indiquées seront vidées. Les touches manuelles resteront en place.",
         "restore_notice": "Les favoris du compte remplaceront les positions personnalisées indiquées, modifications comprises. Les positions vides pourront ensuite se remplir automatiquement."
       }
+    },
+    "forward_failure": {
+      "options": {
+        "resume": "Reprendre l’appel initial",
+        "terminate": "Terminer l’appel",
+        "busy": "Renvoyer le signal occupé"
+      }
     }
   },
   "system_health": {
@@ -2741,6 +2754,23 @@
       },
       "phone_endpoint_call": {
         "name": "Appel"
+      },
+      "queue_activity": {
+        "name": "Activité",
+        "state_attributes": {
+          "event_type": {
+            "name": "Événement",
+            "state": {
+              "entered": "Entrée dans la file",
+              "offer_started": "Appel proposé à un agent",
+              "offer_ended": "Fin de la proposition",
+              "answered": "Appel décroché",
+              "exited": "Sortie de la file",
+              "agent_state_changed": "État de l’agent modifié",
+              "policy_changed": "Paramètres de la file modifiés"
+            }
+          }
+        }
       }
     },
     "sensor": {
