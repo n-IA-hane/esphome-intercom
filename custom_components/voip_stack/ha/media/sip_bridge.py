@@ -114,11 +114,25 @@ def _source_video_leg_id(hass, call_id, invite):
 async def async_prepare_invite_pair_video(hass, left_invite, right_invite, *, enable_transcoding=False,
                                           left_peer: VideoRtpPeer | None = None,
                                           right_peer: VideoRtpPeer | None = None,
-                                          call_id=None, left_leg_id=None, right_leg_id=None):
+                                          call_id=None, left_leg_id=None, right_leg_id=None,
+                                          source_unanswered=False):
     """Negotiate relay media for two offers using the common video contracts."""
     if left_invite.video_format is None or right_invite.video_format is None:
         return None, None, None
-    compatible = video_pair_passthrough_compatible(
+    direct = ()
+    if (source_unanswered and left_peer is None and isinstance(left_invite, SipInvite)
+            and left_invite.video_offer_alternatives):
+        from ...core.media.bridge_video import direct_answer_formats
+
+        opposite = right_peer or negotiated_video_rtp_peer(right_invite)
+        direct = direct_answer_formats(left_invite, opposite)
+        if direct:
+            primary = direct[0]
+            left_invite = replace(left_invite, video_format=primary.send,
+                local_video_format=primary.recv, video_answer_format=primary.answer_format,
+                recv_video_formats=tuple(item.recv for item in direct),
+                send_video_formats=tuple(item.send for item in direct))
+    compatible = bool(direct) or video_pair_passthrough_compatible(
         left_invite.recv_video_format, right_invite.send_video_format,
         right_invite.recv_video_format, left_invite.send_video_format,
     )
@@ -141,6 +155,9 @@ async def async_prepare_invite_pair_video(hass, left_invite, right_invite, *, en
                 allow_send=remote_can_send(peer.video_format) and not current.connection_held,
                 allow_receive=remote_can_receive(peer.video_format, connection_held=peer.connection_held))
             answer = invite.answer_video_format
+            if direct and current is relay.left:
+                answers.append(VideoBridgeAnswer(answer, direction, alternatives=direct[1:]))
+                continue
             if compatible:
                 # The other decoder's receive constraints apply to the encoded
                 # stream this endpoint will send us. Its offer describes the reverse path.
@@ -155,8 +172,12 @@ async def async_prepare_invite_pair_video(hass, left_invite, right_invite, *, en
                 setattr(relay, side, video_leg(stream).retained_peer(peer))
                 continue
             if video_leg(stream).peer is None:
-                peer.video_format = replace(peer.video_format,
-                    direction=sdp.local_direction_for_remote(answers[index].direction))
+                remote_direction = sdp.local_direction_for_remote(answers[index].direction)
+                peer.video_format = replace(peer.video_format, direction=remote_direction)
+                if direct and index == 0:
+                    peer.local_video_format = replace(peer.recv_format, direction=remote_direction)
+                    peer.recv_formats = tuple(replace(fmt, direction=remote_direction) for fmt in peer.recv_formats)
+                    peer.send_formats = tuple(replace(fmt, direction=remote_direction) for fmt in peer.send_formats)
             else:
                 # A new consumer cannot narrow the already accepted SDP of
                 # its signaling leg. Forwarding intersects the two peers.

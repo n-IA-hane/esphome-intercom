@@ -367,6 +367,8 @@ class SipLegDriver(ParticipantDriver):
                     call_id=self.session.call_id,
                     source_leg=self.leg,
                 ),
+                alternatives=(getattr(contract, "video_offer_alternatives", ())
+                              if not self.session.answer_committed else ()),
             )
         elif self.client is None and self._admitted_video_formats:
             # A menu or queue can answer audio only before it knows the

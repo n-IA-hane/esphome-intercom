@@ -230,7 +230,7 @@ class PreparedLegNegotiation:
         return replace(peer, port=0, rtcp_port=0, advertised_port=0,
             advertised_rtcp_port=0, connection_held=True,
             video_format=replace(peer.send_format, direction="inactive"),
-            local_video_format=replace(peer.recv_format, direction="inactive"), recv_formats=())
+            local_video_format=replace(peer.recv_format, direction="inactive"), recv_formats=(), send_formats=())
 
     async def rollback(self):
         if self.rolled_back or self.finalized:

@@ -69,7 +69,19 @@ account advertising H.264 may still accept only Constrained Baseline.
 With transcoding enabled, VoIP Stack offers Constrained Baseline first
 on a separate payload type and keeps Baseline available for direct relay.
 When the selected Contact advertises mode 1 Baseline reception in OPTIONS,
-the original payload goes first to avoid an extra encode. The answer must match the subprofile of the selected payload.
+the original payload goes first to avoid an extra encode.
+
+When both Baseline variants are available, VoIP Stack checks a compatible
+H.264 answer before moving on to a lower-ranked codec. The common subset
+limits what it sends. A receive-only card can also receive single NAL units
+from cameras that omit the optional H.264 packetization parameter.
+
+A phone may switch between agreed formats during a call. For direct H.264,
+VP8 and JPEG reception, the browser waits for a complete key frame before
+switching decoders. This leaves outgoing camera transmission alone.
+If the phone uses an unexpected payload number, check the Home Assistant
+log for the received number and the accepted mappings. The two sides of a
+call can use different numbers for the same codec.
 
 If the converter cannot prepare the initial video relay, VoIP Stack can
 decline video on the unanswered leg and connect audio. An FFmpeg input
@@ -261,8 +273,12 @@ The HA profile supports:
 
 The direct bridge changes only the leg-local RTP payload type. Encoded payload,
 timestamp, sequence, marker, SSRC and RTP extensions remain intact. H.264
-packetization mode, profile and RTP transport profile must match, and other
-codecs must have matching normalized format parameters.
+packetization mode and RTP transport profile must match. The source stream
+must fit the receiving decoder's profile and level. For example, Constrained
+Baseline fits a compatible Baseline or Main receiver at a sufficient level.
+The reverse direction needs its own check. A direct relay forwards only
+formats negotiated on both legs. An active FFmpeg worker continues to expect
+its configured input codec until renegotiation.
 
 When direct relay is impossible and transcoding is enabled, each active media
 direction is evaluated independently. HA converts only the incompatible

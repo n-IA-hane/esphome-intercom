@@ -34,18 +34,18 @@ def _inactive_peer(previous):
     return replace(previous, port=0, rtcp_port=0, advertised_port=0,
         advertised_rtcp_port=0, connection_held=True,
         video_format=replace(previous.send_format, direction="inactive"),
-        local_video_format=replace(previous.recv_format, direction="inactive"), recv_formats=())
+        local_video_format=replace(previous.recv_format, direction="inactive"), recv_formats=(), send_formats=())
 
 
 def decline_video_contract(candidate):
     """Answer an optional remote stream with port zero, retaining all audio."""
-    values = dict(video_format=None, local_video_format=None, recv_video_formats=(),
+    values = dict(video_format=None, local_video_format=None, recv_video_formats=(), send_video_formats=(),
         remote_video_rtp_port=0, remote_video_rtcp_port=0)
     if isinstance(candidate, SipDialog):
         values.update(local_video_rtp_port=0, local_video_direction="inactive",
             video_answer_format=None)
     else:
-        values["video_answer_format"] = None
+        values.update(video_answer_format=None, video_offer_alternatives=())
     return replace(candidate, **values)
 
 

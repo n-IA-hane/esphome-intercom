@@ -1479,6 +1479,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             and previous.video_format == updated.video_format
             and previous.local_video_format == updated.local_video_format
             and previous.recv_video_formats[1:] == updated.recv_video_formats[1:]
+            and previous.send_video_formats[1:] == updated.send_video_formats[1:]
             and previous.video_answer_format == updated.video_answer_format
             and previous.remote_video_rtp_host == updated.remote_video_rtp_host
             and previous.remote_video_rtp_port == updated.remote_video_rtp_port
@@ -1591,13 +1592,15 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 else None
             )
             receive_video = video_directional.recv_accept if video_directional is not None else ()
+            send_video = video_directional.send_accept if video_directional is not None else ()
             try:
-                video_payloads = _video_payload_update(current.video_payloads, video, local_video, receive_video)
+                video_payloads = _video_payload_update(
+                    current.video_payloads, video, local_video, receive_video, send_video)
             except PayloadConflict:
                 if local_offer_sdp:
                     return None  # The existing offer owner handles a remotely committed answer.
                 video = local_video = video_answer = None
-                receive_video = ()
+                receive_video = send_video = ()
                 video_payloads = _video_payload_update(current.video_payloads, None, None)
             remote_video = sdp.parse_video_sdp(request.body) if video is not None else None
             remote_video_target = sdp.RemoteMediaTarget.from_section(
@@ -1655,7 +1658,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 remote_target_uri=remote_target,
                 video_format=video,
                 local_video_format=local_video,
-                recv_video_formats=receive_video,
+                recv_video_formats=receive_video, send_video_formats=send_video,
                 video_answer_format=None if local_offer_sdp else video_answer,
                 imageattr_fallback_needed=imageattr_fallback,
                 local_video_rtp_port=(local_video_port if video is not None else 0),
@@ -1853,7 +1856,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 if pair is None:
                     return updated, answer, None
                 updated = replace(updated, video_format=pair.send, local_video_format=pair.recv,
-                                  recv_video_formats=pair.recv_accept,
+                                  recv_video_formats=pair.recv_accept, send_video_formats=pair.send_accept,
                                   video_answer_format=update.answer_video_format)
             elif update.answer_video_rtp_port is None or rebuilt_video_answer:
                 return updated, answer, commit
@@ -2965,6 +2968,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 video_format=video_send,
                 local_video_format=video_recv,
                 recv_video_formats=video_pair.recv_accept if video_pair is not None else (),
+                send_video_formats=video_pair.send_accept if video_pair is not None else (),
                 video_answer_format=None,
                 imageattr_fallback_needed=imageattr_fallback,
                 local_video_rtp_port=(

@@ -170,7 +170,7 @@ def invite_video_rtp_peer(invite: SipInvite) -> VideoRtpPeer:
         ),
         video_format=invite.video_format,
         local_video_format=invite.recv_video_format,
-        recv_formats=invite.recv_video_formats,
+        recv_formats=invite.recv_video_formats, send_formats=invite.send_video_formats,
         signaling_host=getattr(invite, "video_source_hint", "") or invite.source_host,
         connection_held=invite.remote_video_connection_held,
     )
@@ -190,7 +190,7 @@ def dialog_video_rtp_peer(dialog: SipDialog) -> VideoRtpPeer:
         ),
         video_format=dialog.video_format,
         local_video_format=dialog.recv_video_format,
-        recv_formats=dialog.recv_video_formats,
+        recv_formats=dialog.recv_video_formats, send_formats=dialog.send_video_formats,
         signaling_host=dialog.signaling_host or dialog.remote_host,
         connection_held=dialog.remote_video_connection_held,
     )
@@ -343,6 +343,21 @@ class RetainedVideoAnswer[Contract]:
     contract: Contract
     direction: str
     refusal: str = ""
+    alternatives: tuple[sdp.RtpVideoDirection, ...] = ()
+
+
+def prefer_direct_video[Contract: (SipInvite, SipDialog)](updated: Contract, peer: VideoRtpPeer) -> Contract:
+    """Select the common format before planning converters or validating a refresh."""
+    if not isinstance(updated, SipInvite) or not updated.video_offer_alternatives:
+        return updated
+    from ...core.media.bridge_video import direct_answer_formats
+
+    shared = direct_answer_formats(updated, peer)
+    if not shared:
+        return replace(updated, video_offer_alternatives=())
+    primary = shared[0]
+    return replace(updated, video_format=primary.send, local_video_format=primary.recv,
+                   video_answer_format=primary.answer_format, video_offer_alternatives=shared[1:])
 
 
 def retained_receiver_answer[Contract: (SipInvite, SipDialog)](
@@ -364,12 +379,17 @@ def retained_receiver_answer[Contract: (SipInvite, SipDialog)](
     direction = sdp.constrained_video_direction(updated.video_format.direction,
         allow_send=sdp.remote_can_send(peer.video_format) and not updated.remote_video_connection_held,
         allow_receive=sdp.remote_can_receive(peer.video_format, connection_held=peer.connection_held))
-    return RetainedVideoAnswer(updated, direction)
+    alternatives = ()
+    if (passthrough and not destination_transcodes and direction != "inactive"
+            and isinstance(updated, SipInvite) and updated.video_offer_alternatives):
+        alternatives = updated.video_offer_alternatives
+    return RetainedVideoAnswer(updated, direction, alternatives=alternatives)
 
 
 def bridge_media_answer[Contract: (SipInvite, SipDialog)](
     updated: Contract, opposite_audio: RtpPeer, *, local_ip: str, audio_port: int,
     video_port: int, video_format: RtpVideoFormat | None, video_direction: str,
+    alternatives: tuple[sdp.RtpVideoDirection, ...] = (),
 ) -> BridgeSdpAnswer[Contract]:
     """Build the exact directional contract and SDP sent to the offering SIP leg."""
     audio_direction = sdp.constrained_media_direction(updated.remote_audio_direction,
@@ -377,6 +397,15 @@ def bridge_media_answer[Contract: (SipInvite, SipDialog)](
         allow_receive=opposite_audio.can_receive)
     updated = bridge_answer_contract(updated, audio_direction=audio_direction, video_direction=video_direction,
                                      video_port=video_port, video_answer=video_format)
+    if alternatives and video_format is not None and video_port and video_direction != "inactive":
+        remote_direction = sdp.local_direction_for_remote(video_direction)
+        updated = replace(updated,
+            recv_video_formats=(updated.recv_video_format,
+                *(replace(item.recv, direction=remote_direction) for item in alternatives)),
+            send_video_formats=(updated.send_video_format,
+                *(replace(item.send, direction=remote_direction) for item in alternatives)))
+    else:
+        alternatives = ()
     audio = negotiated_audio_rtp_peer(updated)
     description = sdp.build_answer_directional(
         local_ip, local_ip, audio_port, audio.outbound_rtp_format, audio.inbound_rtp_format,
@@ -384,6 +413,7 @@ def bridge_media_answer[Contract: (SipInvite, SipDialog)](
         audio_rtcp=updated.audio_rtcp_min_interval > 0, remote_sdp=remote_offer_sdp(updated),
         dtmf_direction=updated.dtmf_direction, audio_direction=audio_direction, video_port=video_port,
         video_format=video_format, video_direction=video_direction,
+        video_alternatives=tuple(item.answer_format for item in alternatives),
     )
     return BridgeSdpAnswer(updated, description)
 
@@ -396,14 +426,17 @@ def answer_video_reinvite[Contract: (SipInvite, SipDialog)](
     """Answer an opposite re-INVITE with the same receiver limits as a single-leg refresh."""
     video_format = None
     direction = "inactive"
+    alternatives = ()
     if added_answer is not None:
         video_format, direction = added_answer.video_format, added_answer.direction
+        alternatives = added_answer.alternatives
     elif retained_video is not None and updated.video_format is not None:
         peer = optional_video_peer(candidate)
         if peer is None:
             return MediaUpdateRefusal.PEER_REFUSED
         # Inactive directions have no live converter. Validate the paths
         # negotiated by this exchange, just as the next relay generation will.
+        updated = prefer_direct_video(updated, peer)
         source = negotiated_video_rtp_peer(updated)
         left, right = (source, peer) if source_side == "left" else (peer, source)
         try:
@@ -418,9 +451,11 @@ def answer_video_reinvite[Contract: (SipInvite, SipDialog)](
         if answer.refusal:
             return MediaUpdateRefusal.UNSUPPORTED_FORMAT
         updated, direction = answer.contract, answer.direction
+        alternatives = answer.alternatives
         video_format = updated.answer_video_format
     return bridge_media_answer(updated, negotiated_audio_rtp_peer(candidate), local_ip=local_ip,
-        audio_port=source_audio.local_port, video_port=video_port, video_format=video_format, video_direction=direction)
+        audio_port=source_audio.local_port, video_port=video_port, video_format=video_format,
+        video_direction=direction, alternatives=alternatives)
 
 
 def configure_answered_video_relay(
@@ -484,6 +519,7 @@ def configure_answered_video_relay(
         getattr(relay, source_side).video_format = source_directional.send
         getattr(relay, source_side).local_video_format = source_directional.recv
         getattr(relay, source_side).recv_formats = source_directional.recv_accept
+        getattr(relay, source_side).send_formats = source_directional.send_accept
         candidate = negotiated_video_rtp_peer(dialog)
         if relay.started:
             relay.reconfigure_peer(destination_side, candidate)
@@ -502,6 +538,7 @@ def configure_answered_video_relay(
         getattr(relay, source_side).video_format = invite.send_video_format
         getattr(relay, source_side).local_video_format = invite.recv_video_format
         getattr(relay, source_side).recv_formats = invite.recv_video_formats
+        getattr(relay, source_side).send_formats = invite.send_video_formats
         candidate = negotiated_video_rtp_peer(dialog)
         if relay.started:
             relay.reconfigure_peer(destination_side, candidate)

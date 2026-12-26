@@ -115,6 +115,7 @@ class VideoMediaLeg:
     @staticmethod
     def _contract(peer):
         return (_wire_contract(peer), sdp.video_format_signature(peer.send_format),
+                tuple(sdp.video_format_signature(item) for item in peer.send_formats[1:]),
                 sdp.video_format_signature(peer.recv_format), peer.send_format.direction,
                 peer.recv_format.direction, peer.connection_held)
 

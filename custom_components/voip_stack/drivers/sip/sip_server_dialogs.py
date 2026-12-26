@@ -1007,6 +1007,7 @@ class SipServerDialogs:
                 if updated_invite is None or updated_invite.call_id != call_id:
                     raise sdp.SdpError("answer has no matching committed media contract")
                 sdp.validate_sdp_answer(request.body, answer_sdp)
+                dialog.proposed_video_payloads(updated_invite)
                 validate_answer_contract(sdp.RtpPcmDirection(updated_invite.send_format,
                     updated_invite.recv_format, updated_invite.recv_formats, updated_invite.send_formats),
                     answer_sdp, events=updated_invite.dtmf_direction,

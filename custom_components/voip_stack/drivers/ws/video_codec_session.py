@@ -64,6 +64,7 @@ class VideoCodecSession:
 
     recv_video_formats: tuple[sdp.RtpVideoFormat, ...] = ()
     active_receive_format: sdp.RtpVideoFormat | None = None
+    send_video_formats: tuple[sdp.RtpVideoFormat, ...] = ()
 
     @property
     def requires_receive_transcoding(self) -> bool:

@@ -19,6 +19,35 @@ class VideoBridgeAnswer:
 
     video_format: sdp.RtpVideoFormat
     direction: str
+    alternatives: tuple[sdp.RtpVideoDirection, ...] = ()
+
+    @property
+    def video_alternatives(self) -> tuple[sdp.RtpVideoFormat, ...]:
+        return tuple(item.answer_format for item in self.alternatives)
+
+
+def direct_answer_formats(invite, peer) -> tuple[sdp.RtpVideoDirection, ...]:
+    """Intersect both directions without copying payload numbers across legs."""
+    if invite.video_format is None or invite.recv_video_format is None:
+        return ()
+    local = (sdp.RtpVideoDirection(send=invite.send_video_format, recv=invite.recv_video_format,
+                                  answer=invite.answer_video_format),
+             *getattr(invite, "video_offer_alternatives", ()))
+    accepted = []
+    used = set()
+    for destination in peer.send_formats or (peer.send_format,):
+        for pair in local:
+            pt = pair.answer_format.payload_type
+            if pt in used or not sdp.video_formats_passthrough_compatible(pair.recv, destination):
+                continue
+            if not any(sdp.video_formats_passthrough_compatible(incoming, pair.send)
+                       for incoming in peer.recv_formats or (peer.recv_format,)):
+                continue
+            used.add(pt)
+            answer = replace(pair.answer_format, max_framerate=destination.max_framerate)
+            accepted.append(replace(pair, answer=answer,
+                                    recv=replace(pair.recv, max_framerate=destination.max_framerate)))
+    return tuple(accepted)
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +57,7 @@ class RetainedVideoOffer:
     send: sdp.RtpVideoFormat
     receive: sdp.RtpVideoFormat
     direction: str
+    alternatives: tuple[sdp.RtpVideoDirection, ...] = ()
 
     def formats(
         self,
@@ -40,6 +70,7 @@ class RetainedVideoOffer:
         return video_bridge_offer_formats(
             replace(self.send, direction=self.direction),
             source_receive=replace(self.receive, direction=self.direction),
+            alternatives=self.alternatives,
             enable_transcoding=enable_transcoding,
             target_codec=target_codec,
             prefer_constrained_baseline=prefer_constrained_baseline,
@@ -50,6 +81,7 @@ def video_bridge_offer_formats(
     source_send: sdp.RtpVideoFormat,
     *,
     source_receive: sdp.RtpVideoFormat | None = None,
+    alternatives: tuple[sdp.RtpVideoDirection, ...] = (),
     enable_transcoding: bool,
     target_codec: str | None = None,
     prefer_constrained_baseline: bool | None = None,
@@ -67,6 +99,21 @@ def video_bridge_offer_formats(
                 sdp.ANY_IMAGE_ATTRIBUTES if enable_transcoding else None))
     if target_codec == "":
         return ()
+
+    if alternatives and (not enable_transcoding or not target_codec):
+        # Offer exact source mappings before any generated conversion options.
+        direct = [source]
+        used = {source.payload_type}
+        for item in alternatives:
+            if (item.recv.payload_type not in used and item.recv.transport_profile == source.transport_profile
+                    and item.recv.encoding == item.send.encoding):
+                direct.append(replace(item.recv, direction=source.direction, max_framerate=item.send.max_framerate))
+                used.add(item.recv.payload_type)
+        if enable_transcoding:
+            for candidate in (sdp.CONSTRAINED_BASELINE_H264_FORMAT, sdp.DEFAULT_VIDEO_FORMATS[3]):
+                if candidate.encoding not in {fmt.encoding for fmt in direct} and candidate.payload_type not in used:
+                    direct.append(replace(candidate, direction=source.direction, transport_profile=source.transport_profile))
+        return tuple(direct)
 
     if not enable_transcoding:
         if source_send.encoding != source.encoding:

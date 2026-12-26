@@ -22,6 +22,7 @@ from ...core.media.rtp_peer import VideoRtpPeer
 from ...core.video_rtp import JpegDepacketizer, parse_jpeg_rtp_header
 from ...core.sip_stun import is_stun_message
 from ...core.sdp import (
+    RtpVideoFormat,
     remote_can_receive,
     remote_can_send,
     video_formats_passthrough_compatible,
@@ -66,6 +67,25 @@ class _TranscodeGeneration:
 
 class VideoTranscodeRestoreError(RuntimeError):
     """A failed replacement also lost the previous conversion contract."""
+
+
+def _receive_mapping(peer: VideoRtpPeer, payload_type: int) -> RtpVideoFormat | None:
+    """Resolve the source's local RX number, never its peer-facing TX number."""
+    if peer.recv_format.payload_type == payload_type:
+        return peer.recv_format
+    return next((fmt for fmt in peer.recv_formats
+                 if fmt.payload_type == payload_type and remote_can_send(fmt)), None)
+
+
+def _passthrough_mapping(incoming: RtpVideoFormat, destination: VideoRtpPeer) -> RtpVideoFormat:
+    """Choose the first compatible receiver independent of PT and list position."""
+    if video_formats_passthrough_compatible(incoming, destination.send_format):
+        return destination.send_format
+    for fmt in destination.send_formats:
+        if (fmt.payload_type != destination.send_format.payload_type
+                and remote_can_receive(fmt) and video_formats_passthrough_compatible(incoming, fmt)):
+            return fmt
+    raise ValueError("directional RTP codec contracts are incompatible")
 
 
 class _VideoRelayProtocol(asyncio.DatagramProtocol):
@@ -164,6 +184,7 @@ class SipVideoRtpRelay:
         }
         self._transcode_startup_bytes = {"left": 0, "right": 0}
         self._keyframe_requests: dict[str, int | None] = {}
+        self._feedback_pt: dict[str, int] = {}
         self._keyframe_attempts: dict[str, tuple[int, int, float]] = {}
         self._transcoded_ssrc: dict[str, int] = {}
         self._staged_peers: dict[str, _StagedVideoPeer] = {}
@@ -562,6 +583,12 @@ class SipVideoRtpRelay:
         self._keyframe_requests.setdefault(side, None)
         return True
 
+    def _feedback_format(self, side: str, source: VideoRtpPeer) -> RtpVideoFormat:
+        """Local feedback must use the active payload's negotiated attributes."""
+        if side in self._feedback_pt and side not in self._transcode.directions:
+            return _receive_mapping(source, self._feedback_pt[side]) or source.recv_format
+        return source.recv_format
+
     def request_keyframe(self, side: str) -> bool:
         """Use the same validated RTCP request for feedback and legacy SIP INFO.
 
@@ -571,7 +598,7 @@ class SipVideoRtpRelay:
         if side not in {"left", "right"} or self._stop_requested:
             return False
         source, _destination = self._peers(side)
-        if not set(source.recv_format.rtcp_feedback).intersection({"ccm fir", "nack pli"}):
+        if not set(self._feedback_format(side, source).rtcp_feedback).intersection({"ccm fir", "nack pli"}):
             return False
         previous = self._keyframe_attempts.get(side)
         if previous is not None and (side not in self._keyframe_requests or previous[1] >= 3):
@@ -595,7 +622,7 @@ class SipVideoRtpRelay:
             return
         for side in ("left", "right"):
             source, destination = self._peers(side)
-            if (source.recv_format.encoding in {"H264", "VP8"}
+            if (self._feedback_format(side, source).encoding in {"H264", "VP8"}
                     and remote_can_send(source.video_format)
                     and remote_can_receive(destination.video_format,
                         connection_held=destination.connection_held)):
@@ -607,7 +634,7 @@ class SipVideoRtpRelay:
             or source.rx_ssrc is None
         ):
             return
-        feedback = set(source.recv_format.rtcp_feedback)
+        feedback = set(self._feedback_format(side, source).rtcp_feedback)
         if not feedback.intersection({"ccm fir", "nack pli"}):
             return
         now = monotonic()
@@ -999,6 +1026,7 @@ class SipVideoRtpRelay:
             self._nat_timer.cancel()
             self._nat_timer = None
         self._staged_peers.clear()
+        self._feedback_pt.clear()
         for stream in self._streams.values():
             stream.resources.pop(f"video_connection:{id(self)}", None)
         for attachment in self._attachments.values():
@@ -1034,6 +1062,8 @@ class SipVideoRtpRelay:
             candidate.rx_ssrc = None
             candidate.receive_state = rtp.RtpReceiveState()
             candidate.rtcp_source_port = None
+        if candidate.receive_state is not previous.receive_state:
+            self._feedback_pt.pop(side, None)
         self._retain_jpeg_observation(previous, candidate)
 
     def prepare_peer_reconfiguration(
@@ -1470,18 +1500,27 @@ class SipVideoRtpRelay:
                 connection_held=destination.connection_held,
             ):
                 raise ValueError("RTP direction is not negotiated")
-            if side not in self._transcode.directions and not (
-                video_formats_passthrough_compatible(
-                    source.recv_format,
-                    destination.send_format,
-                )
-            ):
-                raise ValueError("directional RTP codec contracts are incompatible")
             if not source.accepts_rtp_source_host(str(addr[0])):
                 raise ValueError("unexpected RTP source host")
             packet = rtp.parse_packet(data)
-            if packet.payload_type != int(source.recv_format.payload_type):
+            incoming = _receive_mapping(source, packet.payload_type)
+            if incoming is None:
                 raise ValueError("unexpected RTP payload type")
+            if side in self._transcode.directions:
+                # The worker owns a fixed input codec and a separate output
+                # SSRC. Do not mix direct RTP with its reports or decoder.
+                if incoming is not source.recv_format:
+                    raise ValueError("unexpected transcoder input payload type")
+                outgoing = destination.send_format
+            else:
+                outgoing = _passthrough_mapping(incoming, destination)
+            primary = incoming is source.recv_format and outgoing is destination.send_format
+            if not primary and incoming.encoding == "JPEG" and outgoing.image_attributes is not None:
+                # Secondary mappings never start a new converter. Check the
+                # actual frame against this receiver, not the primary codec.
+                header = parse_jpeg_rtp_header(packet.payload)
+                if jpeg_size_transcode_required(incoming, outgoing, dimensions=(header.width, header.height)):
+                    raise ValueError("actual JPEG exceeds the receiver contract")
             if source.receive_state.ssrc is None and source.rx_ssrc is not None:
                 source.receive_state.ssrc = source.rx_ssrc
             if not source.receive_state.admit(packet):
@@ -1495,10 +1534,12 @@ class SipVideoRtpRelay:
                     # SSRC change; this does not arm an idle pure relay.
                     self._keyframe_requests[side] = None
             source.rx_ssrc = packet.ssrc
+            if len(source.recv_formats) > 1 and (source.receive_state.highest & 0xFFFF) == packet.sequence:
+                self._feedback_pt[side] = packet.payload_type
             self._send_armed_keyframe_request(side, source)
             source.host = str(addr[0])
             source.port = int(addr[1])
-            if self._bounded_jpeg(side):
+            if primary and self._bounded_jpeg(side):
                 facts, resize = self._observe_jpeg_packet(side, source, destination, packet)
                 current_frame = packet.timestamp == source.jpeg_timestamp
                 if current_frame and self._queue_jpeg_processing(side, data, facts):
@@ -1506,7 +1547,7 @@ class SipVideoRtpRelay:
                 if side not in self._transcode.directions and resize:
                     self._notify_media_processing()
                     raise ValueError("actual JPEG exceeds the receiver contract")
-            self._deliver_admitted_rtp(side, data, packet)
+            self._deliver_admitted_rtp(side, data, packet, output_format=outgoing)
             self._notify_media_processing()
         except (OSError, RuntimeError, ValueError) as err:
             self.dropped += 1
@@ -1515,7 +1556,7 @@ class SipVideoRtpRelay:
             _LOGGER.debug("SIP video RTP relay drop side=%s: %s", side, err)
             return
 
-    def _deliver_admitted_rtp(self, side, data, packet, *, received=True):
+    def _deliver_admitted_rtp(self, side, data, packet, *, received=True, output_format=None):
         """Deliver an already admitted packet, counting its input at most once."""
         source, destination = self._peers(side)
         destination_side = "right" if side == "left" else "left"
@@ -1537,18 +1578,20 @@ class SipVideoRtpRelay:
         output = self._output(destination_side)
         if output is None or destination.port <= 0 or destination.connection_held:
             raise ValueError("destination RTP leg is not ready")
-        payload_type = int(destination.send_format.payload_type)
+        payload_type = int((output_format or destination.send_format).payload_type)
         if not 0 <= payload_type <= 127:
             raise ValueError("invalid destination RTP payload type")
         outgoing = data
-        if source.jpeg_raw_bootstrap and source.jpeg_parser is not None:
+        bootstrap = packet.payload_type == source.recv_format.payload_type and source.jpeg_raw_bootstrap
+        if bootstrap and source.jpeg_parser is not None:
             if parse_jpeg_rtp_header(packet.payload).fragment_offset:
                 raise ValueError("JPEG passthrough restart needs a first fragment")
             outgoing = source.jpeg_parser.bootstrap_rtp(data, packet)
         if payload_type != packet.payload_type:
             outgoing = bytes((outgoing[0], (outgoing[1] & 0x80) | payload_type)) + outgoing[2:]
         output.sendto(outgoing, (destination.host, int(destination.port)))
-        source.jpeg_raw_bootstrap = False
+        if bootstrap:
+            source.jpeg_raw_bootstrap = False
         if received:
             self._account_received(side, len(data))
         self._account_sent(destination_side, len(outgoing))
@@ -1570,7 +1613,7 @@ class SipVideoRtpRelay:
             packet = rtp.parse_packet(data)
         except ValueError:
             return False
-        return packet.payload_type == int(candidate.recv_format.payload_type)
+        return _receive_mapping(candidate, packet.payload_type) is not None
 
     def handle_transcoded_rtp(self, source_side: str, data: bytes) -> None:
         _source, destination = self._peers(source_side)

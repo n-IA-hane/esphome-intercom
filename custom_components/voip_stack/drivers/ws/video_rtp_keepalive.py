@@ -46,6 +46,8 @@ async def run_symmetric_video_keepalive(
         if generation != observed_generation:
             negotiated_payload_types = {
                 *session.remote_video_payload_types,
+                *(fmt.payload_type for fmt in session.send_video_formats),
+                *(fmt.payload_type for fmt in session.recv_video_formats),
                 session.send_video_format.payload_type,
                 session.recv_video_format.payload_type,
             }
@@ -108,6 +110,9 @@ async def run_symmetric_video_keepalive(
             async with rtp_send_lock:
                 if not session.media_current:
                     return
+                # A negotiated alternative may now own the previously free PT.
+                if generation != session.media_generation:
+                    continue
                 source = sender.source
                 keepalive = source.build_keepalive(
                     keepalive_payload_type,

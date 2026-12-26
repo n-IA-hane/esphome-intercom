@@ -216,13 +216,15 @@ async def test_multiple_video_formats_follow_local_numbers_and_retire_on_reinvit
     assert await client._commit_200_ok(answer, "peer", "192.0.2.2", 5060, "sip:peer@192.0.2.2",
         "sip:home@192.0.2.1", "sip:peer@192.0.2.2")
     accepted = client.dialog
-    assert accepted.video_payloads.send == {120: ("H264", 90000, 1)}
+    assert accepted.video_payloads.send == {120: ("H264", 90000, 1), 116: ("VP8", 90000, 1)}
     assert accepted.video_payloads.receive == {103: ("H264", 90000, 1), 104: ("VP8", 90000, 1)}
     assert accepted.remote_video_payload_types == (120, 116, 118)
     source = application_source_from_dialog(accepted, call_id="retained", caller="peer", allow_video=True)
     for contract in (accepted, source):
         peer = negotiated_video_rtp_peer(contract)
         assert peer.send_format.payload_type == 120
+        assert peer.send_formats == accepted.send_video_formats
+        assert [(fmt.payload_type, fmt.encoding) for fmt in peer.send_formats] == [(120, "H264"), (116, "VP8")]
         assert peer.recv_format == accepted.recv_video_format
         assert peer.recv_formats == accepted.recv_video_formats
         assert [(fmt.payload_type, fmt.encoding) for fmt in peer.recv_formats] == [(103, "H264"), (104, "VP8")]
@@ -232,9 +234,13 @@ async def test_multiple_video_formats_follow_local_numbers_and_retire_on_reinvit
     assert narrowed is not None
     assert narrowed.video_payloads.receive == {103: ("H264", 90000, 1)}
     assert narrowed.video_payloads.receive_history[104] == ("VP8", 90000, 1)
+    assert narrowed.video_payloads.send == {120: ("H264", 90000, 1)}
+    assert narrowed.video_payloads.send_history[116] == ("VP8", 90000, 1)
+    assert answer_candidate(client, narrowed, _video_set(103), _video_set(116), video=(formats[0],)) is None
     replacement = negotiated_video_rtp_peer(narrowed)
     assert replacement.recv_formats == (replacement.recv_format,)
-    legacy = replace(narrowed, recv_video_formats=())
+    assert replacement.send_formats == (replacement.send_format,)
+    legacy = replace(narrowed, recv_video_formats=(), send_video_formats=())
     assert same_media_contract(narrowed, legacy)
     assert client._same_dialog_media(narrowed, legacy)
     assert not client._same_dialog_media(accepted, narrowed)
@@ -250,23 +256,25 @@ async def test_multiple_video_formats_follow_local_numbers_and_retire_on_reinvit
 
 async def test_listener_local_video_reoffer_limits_all_received_alternatives_and_drops_retired():
     import asyncio
-    from types import SimpleNamespace
-    from custom_components.voip_stack.core.rtp_payload_map import PayloadMap
+    from custom_components.voip_stack.core.rtp_payload_map import PayloadConflict
     from custom_components.voip_stack.drivers.sip.bridge_contract import negotiated_video_rtp_peer
     from custom_components.voip_stack.drivers.sip.sip_server_offers import SipServerOffers
-    from custom_components.voip_stack.drivers.sip.sip_server_state import SipInvite
+    from custom_components.voip_stack.drivers.sip.sip_server_state import SipInvite, _ActiveDialog
 
     pcm = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20)
     initial = SipInvite("192.0.2.2", 5060, sip.parse_sip_uri("sip:home@192.0.2.1"), None,
         "home", "peer", "incoming", "1 INVITE", description((0, "PCMU/8000")).encode(),
         pcm, pcm, "192.0.2.2", 40000)
     offer = _video_set(103, 104, direction="recvonly")
+    request = sip.parse_message(sip.build_request("INVITE", "sip:home@192.0.2.1",
+        [("Content-Type", "application/sdp")], initial.remote_sdp))
+    active = _ActiveDialog(request, ("192.0.2.2", 5060), "tag", 1, "UDP", invite=initial)
 
     async def candidate(previous, body):
         response = sip.parse_message(sip.build_response(200, "OK", [
             ("Content-Type", "application/sdp")], body.encode()))
         return await SipServerOffers()._local_offer_answer_candidate("incoming",
-            SimpleNamespace(audio_payloads=PayloadMap()), previous, offer, response,
+            active, previous, offer, response,
             current_audio_formats=(pcm,), local_video_rtp_port=40004,
             video_formats=tuple(sdp.offered_video_formats(offer)),
             deadline=asyncio.get_running_loop().time() + 2)
@@ -275,5 +283,49 @@ async def test_listener_local_video_reoffer_limits_all_received_alternatives_and
     peer = negotiated_video_rtp_peer(original)
     assert peer.send_format.payload_type == 120
     assert [(fmt.payload_type, fmt.direction) for fmt in peer.recv_formats] == [(103, "sendonly"), (104, "sendonly")]
+    assert [(fmt.payload_type, fmt.direction) for fmt in peer.send_formats] == [(120, "sendonly"), (116, "sendonly")]
+    active.install_invite(original)
     withdrawn = await candidate(original, _video_set(120).replace("m=video 42000", "m=video 0"))
     assert withdrawn.recv_video_formats == () and withdrawn.recv_video_format is None
+    assert withdrawn.send_video_formats == () and withdrawn.send_video_format is None
+    active.install_invite(withdrawn)
+    assert not active.video_payloads.receive and not active.video_payloads.send
+    assert active.video_payloads.receive_history[104] == active.video_payloads.send_history[116] == ("VP8", 90000, 1)
+    with pytest.raises(PayloadConflict):
+        await candidate(withdrawn, _video_set(116))
+    assert active.invite is withdrawn
+
+
+@pytest.mark.parametrize("selection", [(0,), (1,), (1, 0)])
+def test_listener_uses_only_the_formats_published_in_its_actual_answer(selection):
+    from custom_components.voip_stack.drivers.sip.bridge_contract import negotiated_video_rtp_peer
+    from custom_components.voip_stack.drivers.sip.sip_server_state import SipInvite, answered_media_contract, _PendingInvite
+    from custom_components.voip_stack.drivers.sip.sip_server_invite import SipIncomingInvites
+
+    pcm = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20)
+    offer = _video_set(103, 104)
+    primary = sdp.negotiate_video_offer_directional(offer)
+    assert primary is not None
+    proposal = SipInvite("192.0.2.2", 5060, sip.parse_sip_uri("sip:home@192.0.2.1"), None,
+        "home", "peer", "incoming", "1 INVITE", offer.encode(), pcm, pcm, "192.0.2.2", 40000,
+        video_format=primary.send, local_video_format=primary.recv, video_answer_format=primary.answer_format,
+        video_offer_alternatives=primary.offer_alternatives)
+    assert not proposal.send_video_formats and not proposal.recv_video_formats
+    pairs = (primary, *primary.offer_alternatives)
+    chosen = [pairs[i].answer_format for i in selection]
+    answer = sdp.build_answer_directional("192.0.2.1", "192.0.2.1", 41000, pcm, pcm,
+        remote_sdp=offer, video_port=41002, video_format=chosen[0], video_alternatives=tuple(chosen[1:]))
+    accepted = answered_media_contract(proposal, answer)
+    assert not accepted.video_offer_alternatives
+    peer = negotiated_video_rtp_peer(accepted)
+    expected = [fmt.payload_type for fmt in chosen]
+    assert [fmt.payload_type for fmt in peer.send_formats or (peer.send_format,)] == expected
+    assert [fmt.payload_type for fmt in peer.recv_formats or (peer.recv_format,)] == expected
+    assert accepted == answered_media_contract(accepted, answer)
+    request = sip.parse_message(sip.build_request("INVITE", "sip:home@192.0.2.1",
+        [("Content-Type", "application/sdp"), ("Call-ID", proposal.call_id)], proposal.remote_sdp))
+    pending = _PendingInvite(request, ("192.0.2.2", 5060), "tag", "UDP", identity=proposal)
+    assert SipIncomingInvites()._stage_answer_contract(pending, answer, proposal)
+    assert pending.media_contract == accepted
+    with pytest.raises(sdp.SdpError):
+        answered_media_contract(proposal, answer.replace("VP8/90000", "H265/90000").replace("H264/90000", "H265/90000"))

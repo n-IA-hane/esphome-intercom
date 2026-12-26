@@ -308,6 +308,7 @@ def _active_video_session(
                 video_format=video_format,
                 local_video_format=getattr(invite, "recv_video_format", video_format),
                 recv_video_formats=tuple(getattr(invite, "recv_video_formats", ())),
+                send_video_formats=tuple(getattr(invite, "send_video_formats", ())),
                 local_direction=str(
                     item.get("video_direction")
                     or getattr(invite, "local_video_direction", "")
@@ -362,6 +363,7 @@ def _active_video_session(
         video_format=dialog.video_format,
         local_video_format=dialog.recv_video_format,
         recv_video_formats=tuple(getattr(dialog, "recv_video_formats", ())),
+        send_video_formats=tuple(getattr(dialog, "send_video_formats", ())),
         local_direction=str(dialog.local_video_direction or "inactive"),
         signaling_host=str(dialog.signaling_host or dialog.remote_host),
         remote_video_payload_types=tuple(dialog.remote_video_payload_types),
@@ -439,6 +441,7 @@ def _bind_video_stream(hass: HomeAssistant, session: _VideoMediaSession) -> None
         rtcp_host=session.remote_rtcp_host, rtcp_port=session.remote_rtcp_port,
         signaling_host=session.signaling_host, video_format=session.send_video_format,
         local_video_format=session.recv_video_format, recv_formats=session.recv_video_formats,
+        send_formats=session.send_video_formats,
         connection_held=session.remote_connection_held)
     leg.accept(leg.retained_peer(peer))
     if "video_sender" in stream.state:

@@ -34,7 +34,8 @@ JPEG = sdp.RtpVideoFormat(payload_type=26, encoding="JPEG")
 
 
 class Peer(asyncio.DatagramProtocol):
-    def __init__(self, *, initial_video):
+    def __init__(self, *, initial_video, vp8_pt=None):
+        self.vp8_pt = vp8_pt
         self.initial_video = initial_video
         self.audio, self.rtcp = bind_media_pair()
         self.video, self.video_rtcp = bind_media_pair()
@@ -74,6 +75,9 @@ class Peer(asyncio.DatagramProtocol):
                 video_format=offered[0] if offered else JPEG,
                 video_direction=sdp.local_direction_for_remote(offered[0].direction) if active else "inactive")
             body = re.sub(r"a=ptime:[^\r]+", f"a=ptime:{self.answer_ms}", body)
+            if active and self.vp8_pt and any(fmt.encoding == "VP8" for fmt in offered):
+                body = body.replace("RTP/AVP 26\r\n",
+                    f"RTP/AVP 26 {self.vp8_pt}\r\na=rtpmap:{self.vp8_pt} VP8/90000\r\n")
             headers.append(("Content-Type", "application/sdp"))
         self.transport.sendto(sip.build_response(200, "OK", headers, body.encode()), address)
 
@@ -111,7 +115,7 @@ class Peer(asyncio.DatagramProtocol):
 
 
 @asynccontextmanager
-async def connected(initial_video):
+async def connected(initial_video, *, multi=False):
     peers, clients, watchers, audio, streams = [], [], [], [], []
     relay = None
     try:
@@ -122,11 +126,12 @@ async def connected(initial_video):
             stream = MediaStream(data.getsockname()[1], rtp_socket=data, rtcp_socket=control)
             streams.append(stream)
             transport, peer = await asyncio.get_running_loop().create_datagram_endpoint(
-                lambda: Peer(initial_video=initial_video), local_addr=("127.0.0.1", 0))
+                lambda: Peer(initial_video=initial_video, vp8_pt=116 + index if multi else None), local_addr=("127.0.0.1", 0))
             peers.append(peer)
             client = SipCallClient(local_ip="127.0.0.1", local_name=f"source-{index}",
                 local_sip_port=0, local_rtp_port=audio_stream.local_port,
-                local_video_rtp_port=stream.local_port, video_formats=(JPEG,), audio_rtcp_min_interval=5,
+                local_video_rtp_port=stream.local_port, audio_rtcp_min_interval=5,
+                video_formats=(JPEG, sdp.RtpVideoFormat(104 + index, encoding="VP8")) if multi else (JPEG,),
                 supported_formats=(AudioFormat(16000, "s16le", 1, 20),))
             clients.append(client)
             assert await client.invite(target="peer", remote_host="127.0.0.1",
@@ -292,3 +297,62 @@ async def test_source_video_compensation_applies_fresh_full_answer(socket_enable
         assert len(offers) == 3
         assert sdp.parse_video_sdp(offers[1].body)["media_port"] == state.streams[other].local_port
         assert sdp.parse_video_sdp(offers[2].body) is None and b"m=video 0" in offers[2].body
+
+
+async def test_two_uac_sip_answers_remap_vp8_and_reinvite_withdraws_it(socket_enabled, monkeypatch):
+    from custom_components.voip_stack.ha.presentation import call_projection
+    from .test_browser_video_lifecycle import encoded_picture
+
+    monkeypatch.setattr(call_projection, "publish_bridge_projection", lambda *a, **k: None)
+    picture = await asyncio.to_thread(encoded_picture, "VP8", "lime")
+    jpeg = await _jpeg_frame((160, 120))
+    loop = asyncio.get_running_loop()
+    async with connected(True, multi=True) as state:
+        relay = state.relay.video_relay
+        assert relay and not relay.transcoding
+        sequences = [0, 0]
+
+        async def send(index, vp8=True):
+            packetizer = video_rtp.packetize_vp8 if vp8 else video_rtp.packetize_jpeg
+            packets = packetizer(picture if vp8 else jpeg,
+                payload_type=104 + index if vp8 else 26, sequence=sequences[index],
+                timestamp=9000 * (1 + sequences[index]), ssrc=0x8400 + index)
+            for packet in packets:
+                await loop.sock_sendto(state.peers[index].video, rtp.build_packet(packet),
+                    ("127.0.0.1", state.streams[index].local_port))
+            sequences[index] += len(packets)
+
+        async def receive(index, vp8=True):
+            decoder = video_rtp.Vp8Depacketizer() if vp8 else video_rtp.JpegDepacketizer()
+            async with asyncio.timeout(1):
+                while True:
+                    data = await loop.sock_recv(state.peers[index].video, 65535)
+                    if data[0] >> 6 != 2:
+                        continue
+                    packet = rtp.parse_packet(data)
+                    assert packet.payload_type == (116 + index if vp8 else 26)
+                    frame = decoder.push(packet)
+                    if frame is not None:
+                        if vp8:
+                            assert frame.data == picture
+                        else:
+                            assert video_rtp.jpeg_dimensions(frame.data) == (160, 120)
+                        return
+
+        for i in range(2):
+            assert sdp.parse_video_sdp(state.peers[i].requests[0].body)["payload_order"] == [26, 104+i]
+            assert [fmt.payload_type for fmt in state.clients[i].dialog.send_video_formats] == [26, 116+i]
+            await send(i)
+            await receive(1-i)
+
+        previous = state.clients[0].dialog
+        result = await state.peers[0].offer(state.clients[0], video=True)
+        assert result.status_code == 200 and sdp.parse_video_sdp(result.body)["payload_order"] == [26]
+        async with asyncio.timeout(2):
+            while state.clients[0].dialog is previous:
+                await asyncio.sleep(.01)
+        assert state.relay.video_relay and not state.relay.video_relay.transcoding
+        for i in range(2):
+            await send(i)
+            await send(i, False)
+            await receive(1-i, False)

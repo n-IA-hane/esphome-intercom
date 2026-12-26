@@ -227,6 +227,7 @@ def _connection_answer_sdp(contract, local_ip, audio_port, *, video_answer=None,
         remote_sdp=contract.remote_sdp, dtmf_direction=getattr(contract, "dtmf_direction", None),
         **({"video_port": video_port,
             "video_format": video_answer.video_format,
+            "video_alternatives": video_answer.video_alternatives,
             "video_direction": video_answer.direction}
            if video_answer is not None else {}))
 
@@ -336,12 +337,14 @@ class PreparedMediaConnection:
                 await prepare_retained_source(hass, media, remote_invite))
             if source_update is not None:
                 source = source_update.candidate_invite
+            source_unanswered = False
             if getattr(media, "initial_offer", False) and not source.initial_response_sent:
                 from ..runtime.entry import sip_endpoint_manager
                 from ...drivers.sip.bridge_contract import bridge_source_audio
                 manager = sip_endpoint_manager(hass)
                 described = manager.local_sdp_for_call(source_id) if manager is not None else ""
                 if not described:
+                    source_unanswered = True
                     ranked = bridge_source_audio(source, remote_invite)
                     if ranked is not source:
                         source = ranked
@@ -386,6 +389,7 @@ class PreparedMediaConnection:
                 video, source_video_answer, video_answer = await async_prepare_invite_pair_video(
                     hass, source, remote_invite, call_id=session_id,
                     left_leg_id=source_id, right_leg_id=target_id, left_peer=source_peer,
+                    source_unanswered=source_unanswered,
                     right_peer=(dialog_video_rtp_peer(destination_update.candidate_dialog)
                         if destination_update is not None else None),
                     enable_transcoding=transcoding)

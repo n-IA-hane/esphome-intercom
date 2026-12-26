@@ -126,6 +126,7 @@ class VideoRtpPeer:
     # Active local receive mappings only. An empty set keeps the single
     # negotiated recv_format, never all payloads from the remote SDP.
     recv_formats: tuple[RtpVideoFormat, ...] = field(default=(), kw_only=True)
+    send_formats: tuple[RtpVideoFormat, ...] = field(default=(), kw_only=True)
     rtcp_host: str = ""
     signaling_host: str = ""
     advertised_host: str = ""

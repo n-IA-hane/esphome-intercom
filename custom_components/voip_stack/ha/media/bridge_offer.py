@@ -51,6 +51,7 @@ async def prepare_bridge_offer[Contract: (SipInvite, SipDialog)](
     right_peer = getattr(relay, opposite)
     video_relay = getattr(relay, "video_relay", None)
     video_direction = "inactive"
+    alternatives = ()
     local_video_port = 0
     video_presence_changed = (previous.video_format is None) != (
         updated.video_format is None
@@ -94,6 +95,9 @@ async def prepare_bridge_offer[Contract: (SipInvite, SipDialog)](
                 call_id,
             )
             return MediaUpdateRefusal.MISSING_ATTACHMENT
+        from ...drivers.sip.bridge_contract import prefer_direct_video
+
+        updated = prefer_direct_video(updated, getattr(video_relay, opposite))
         planned_directions = None
         if stage_direction:
             try:
@@ -119,10 +123,11 @@ async def prepare_bridge_offer[Contract: (SipInvite, SipDialog)](
             )
             return MediaUpdateRefusal.UNSUPPORTED_FORMAT
         updated, video_direction = selection.contract, selection.direction
+        alternatives = selection.alternatives
         local_video_port = int(getattr(video_relay, f"{side}_port"))
     answer = bridge_media_answer(updated, right_peer, local_ip=local_ip,
         audio_port=int(getattr(relay, f"{side}_port")), video_port=local_video_port,
-        video_format=updated.answer_video_format, video_direction=video_direction)
+        video_format=updated.answer_video_format, video_direction=video_direction, alternatives=alternatives)
     updated = answer.contract
     audio_leg = getattr(relay, f"{side}_media")
     previous_audio_contract = audio_leg.contract

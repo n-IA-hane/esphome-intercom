@@ -71,12 +71,16 @@ class SipIncomingInvites:
         from ...core.media.negotiator import validate_answer_contract
         try:
             sdp.validate_sdp_answer(pending.request.body, answer_sdp)
-            if media_contract is None:
+            if media_contract is None or chosen.video_offer_alternatives:
                 from .sip_server_state import answered_media_contract
                 video = answered_media_contract(chosen, answer_sdp)
-                if (video.video_format, video.local_video_format, video.video_answer_format) != (
-                        chosen.video_format, chosen.local_video_format, chosen.video_answer_format):
+                if media_contract is None and (video.video_format, video.local_video_format,
+                        video.video_answer_format, video.send_video_formats[1:], video.recv_video_formats[1:]) != (
+                        chosen.video_format, chosen.local_video_format, chosen.video_answer_format,
+                        chosen.send_video_formats[1:], chosen.recv_video_formats[1:]):
                     raise sdp.SdpError("changed video requires an explicit media contract")
+                if chosen.video_offer_alternatives:
+                    chosen = video
             validate_answer_contract(sdp.RtpPcmDirection(chosen.send_format, chosen.recv_format,
                 chosen.recv_formats, chosen.send_formats), answer_sdp,
                 events=chosen.dtmf_direction, compatibility=(chosen.audio_compatibility
@@ -1254,6 +1258,9 @@ class SipIncomingInvites:
                 video_format=video_format,
                 local_video_format=local_video_format,
                 recv_video_formats=video_directional.recv_accept if video_directional is not None else (),
+                send_video_formats=video_directional.send_accept if video_directional is not None else (),
+                video_offer_alternatives=(video_directional.offer_alternatives
+                    if video_directional is not None and not local_offer_sdp else ()),
                 video_answer_format=video_answer_format,
                 # This UAS deliberately answers with separate RTP/RTCP ports.
                 # RFC 5761 requires the offerer to stop multiplexing when the

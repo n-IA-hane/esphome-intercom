@@ -29,6 +29,7 @@ class ApplicationCallSource[Format: (AudioFormat, RtpPcmFormat) = RtpPcmFormat](
     send_video_format: RtpVideoFormat | None = None
     recv_video_format: RtpVideoFormat | None = None
     recv_video_formats: tuple[RtpVideoFormat, ...] = field(default=(), kw_only=True)
+    send_video_formats: tuple[RtpVideoFormat, ...] = field(default=(), kw_only=True)
     answer_video_format: RtpVideoFormat | None = None
     remote_video_rtp_host: str = ""
     remote_video_rtp_port: int = 0

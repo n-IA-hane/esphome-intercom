@@ -77,6 +77,7 @@ def test_first_baseline_family_answer_keeps_its_payload_and_bounds_tx(pt, profil
     if (pt == 103) != profile.startswith("4280"):
         assert sdp.h264_subprofile(result.send.profile_level_id) == "constrained-baseline"
     assert [f.payload_type for f in result.recv_accept] == ([pt, 104] if with_vp8 else [pt])
+    assert [f.payload_type for f in result.send_accept] == ([pt, 116] if with_vp8 else [pt])
 
 
 @pytest.mark.parametrize(("source", "sink", "allowed"), [
@@ -117,3 +118,23 @@ def test_new_offer_may_switch_baseline_variants_but_cannot_relabel_live_packets(
     assert sdp.video_formats_renegotiation_compatible(constrained, baseline)
     assert not sdp.video_formats_passthrough_compatible(baseline, constrained)
     assert not sdp.video_formats_renegotiation_compatible(baseline, replace(constrained, packetization_mode=0))
+
+
+def test_remote_video_mappings_preserve_independent_limits_and_payload_order():
+    answer = ("v=0\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\n"
+              "m=video 6400 RTP/AVP 120 121 116 118\r\na=sendrecv\r\n"
+              "a=rtpmap:120 VP8/90000\r\na=fmtp:120 max-fs=800\r\n"
+              "a=rtpmap:121 VP8/90000\r\na=fmtp:121 max-fs=500\r\n"
+              "a=rtpmap:116 H264/90000\r\na=fmtp:116 profile-level-id=42801f;packetization-mode=1\r\n"
+              "a=rtpmap:118 H264/90000\r\na=fmtp:118 profile-level-id=42801f;packetization-mode=0\r\n")
+    offered = (sdp.DEFAULT_H264_FORMAT, sdp.RtpVideoFormat(104, encoding="VP8", fmtp="max-fs=400"))
+    pair = sdp.negotiate_video_answer_directional(answer, offered)
+    assert pair.send_accept[0] == pair.send and pair.recv_accept[0] == pair.recv
+    assert [(fmt.payload_type, fmt.encoding) for fmt in pair.send_accept] == [
+        (120, "VP8"), (121, "VP8"), (116, "H264")]
+    assert [fmt.fmtp for fmt in pair.send_accept[:2]] == ["max-fs=800", "max-fs=500"]
+    assert [(fmt.payload_type, fmt.encoding) for fmt in pair.recv_accept] == [(104, "VP8"), (103, "H264")]
+    assert pair.recv_accept[0].fmtp == "max-fs=400"
+    incoming = sdp.negotiate_video_offer_directional(answer, local_formats=offered)
+    assert incoming is not None
+    assert not incoming.recv_accept and not incoming.send_accept

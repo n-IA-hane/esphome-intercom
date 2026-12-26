@@ -455,6 +455,7 @@ class EndpointDialer:
                     video_offer_formats = video_bridge_offer_formats(
                         replace(invite.send_video_format, direction=video_offer_direction),
                         source_receive=replace(invite.recv_video_format, direction=video_offer_direction),
+                        alternatives=getattr(invite, "video_offer_alternatives", ()),
                         enable_transcoding=bool(self.config.get(CONF_VIDEO_TRANSCODING, False)),
                         target_codec=target_video_codec,
                         prefer_constrained_baseline=prefer_constrained_baseline,

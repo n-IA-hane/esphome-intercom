@@ -56,6 +56,7 @@ def same_media_contract(previous, candidate):
     # The primary is compared above. A legacy empty tuple and a one-entry
     # tuple both mean that no alternate receive payload was negotiated.
     return (getattr(previous, "recv_video_formats", ())[1:] == getattr(candidate, "recv_video_formats", ())[1:]
+            and getattr(previous, "send_video_formats", ())[1:] == getattr(candidate, "send_video_formats", ())[1:]
             and all(getattr(previous, key, None) == getattr(candidate, key, None) for key in fields))
 
 

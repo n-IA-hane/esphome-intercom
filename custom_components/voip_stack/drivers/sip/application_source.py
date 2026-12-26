@@ -58,6 +58,7 @@ def application_source_from_dialog(
         remote_audio_direction=dialog.remote_audio_direction,
         video_format=dialog.video_format, send_video_format=dialog.send_video_format,
         recv_video_format=dialog.recv_video_format, recv_video_formats=dialog.recv_video_formats,
+        send_video_formats=dialog.send_video_formats,
         answer_video_format=dialog.answer_video_format,
         remote_video_rtp_host=dialog.remote_video_rtp_host, remote_video_rtp_port=dialog.remote_video_rtp_port,
         remote_video_rtcp_host=dialog.remote_video_rtcp_host, remote_video_rtcp_port=dialog.remote_video_rtcp_port,

@@ -87,6 +87,10 @@ class SipInvite:
     # receiver-only fmtp limits.
     local_video_format: sdp.RtpVideoFormat | None = None
     recv_video_formats: tuple[sdp.RtpVideoFormat, ...] = field(default=(), kw_only=True)
+    send_video_formats: tuple[sdp.RtpVideoFormat, ...] = field(default=(), kw_only=True)
+    # Eligible alternatives in a pending remote offer are not accepted
+    # mappings until the exact local answer lists them on the wire.
+    video_offer_alternatives: tuple[sdp.RtpVideoDirection, ...] = field(default=(), kw_only=True)
     video_answer_format: sdp.RtpVideoFormat | None = None
     remote_video_rtp_host: str = ""
     remote_video_rtp_port: int = 0
@@ -197,32 +201,43 @@ def answered_media_contract[Contract: (SipInvite, SipDialog)](
         return invite
     _connection, _direction, sections = sdp.parse_media_sections(answer_sdp)
     section = next((value for value in sections if value["media"] == "video"), None)
+    offered = invite.video_offer_alternatives if isinstance(invite, SipInvite) else ()
+    cleared = {"video_offer_alternatives": ()} if offered else {}
     if section is None or not section["port"]:
         if (invite.video_format is None and invite.local_video_format is None
-                and not invite.remote_video_payload_types and not invite.recv_video_formats):
+                and not invite.remote_video_payload_types
+                and not invite.recv_video_formats and not invite.send_video_formats and not offered):
             return invite
         return replace(invite, video_format=None, local_video_format=None, video_answer_format=None,
-            recv_video_formats=(), remote_video_payload_types=())
+            recv_video_formats=(), send_video_formats=(), remote_video_payload_types=(), **cleared)
     selected = invite.answer_video_format
-    if selected is None:
+    if selected is None or invite.send_video_format is None:
         raise sdp.SdpError("active video answer requires its chosen media contract")
     formats = sdp.offered_video_formats(answer_sdp)
-    actual = next((value for value in formats
-                   if (value.payload_type, value.encoding, value.clock_rate) ==
-                      (selected.payload_type, selected.encoding, selected.clock_rate)), None)
-    if actual is None:
-        raise sdp.SdpError("video answer changed the chosen codec mapping")
     remote_direction = sdp.local_direction_for_remote(section["direction"])
-    send = replace(invite.send_video_format, direction=remote_direction) if invite.send_video_format else None
-    receive = replace(actual, direction=remote_direction)
-    # A generated local answer can narrow the negotiated receive set.
-    # Never promote unselected capabilities from its SDP to accepted formats.
-    advertised = {(fmt.payload_type, fmt.encoding, fmt.clock_rate) for fmt in formats}
-    alternatives = tuple(replace(fmt, direction=remote_direction) for fmt in invite.recv_video_formats[1:]
-        if (fmt.payload_type, fmt.encoding, fmt.clock_rate) in advertised)
-    return replace(invite, video_format=send, local_video_format=receive, video_answer_format=actual,
-        recv_video_formats=(receive, *alternatives) if invite.recv_video_formats else (),
-        remote_video_payload_types=tuple(value.payload_type for value in formats))
+
+    # An offer lists possibilities. Publish only the matched payloads in the
+    # actual answer, including a different first choice made by the bridge.
+    def key(fmt):
+        return fmt.payload_type, fmt.encoding, fmt.clock_rate
+
+    sends = {key(selected): invite.send_video_format}
+    sends.update((key(pair.answer_format), pair.send) for pair in offered)
+    sends.update((key(fmt), fmt) for fmt in invite.send_video_formats[1:])
+    receive = []
+    send = []
+    for fmt in formats:
+        sender = sends.get(key(fmt))
+        if sender is None:
+            raise sdp.SdpError("video answer changed the chosen codec mapping")
+        send.append(replace(sender, direction=remote_direction))
+        receive.append(replace(fmt, direction=remote_direction))
+    if not send:
+        raise sdp.SdpError("video answer changed the chosen codec mapping")
+    return replace(invite, video_format=send[0], local_video_format=receive[0], video_answer_format=formats[0],
+        recv_video_formats=tuple(receive) if len(receive) > 1 or invite.recv_video_formats else (),
+        send_video_formats=tuple(send) if len(send) > 1 or invite.send_video_formats else (),
+        remote_video_payload_types=tuple(value.payload_type for value in formats), **cleared)
 
 
 @dataclass(frozen=True, slots=True)
@@ -465,22 +480,32 @@ class _ActiveDialog(DialogSignalingState):
     codec_policy: CodecPolicy = CodecPolicy()
     event_credentials: Callable[[], SipDigestCredentials | None] | None = None
     audio_payloads: PayloadMap = field(default_factory=PayloadMap)
+    video_payloads: PayloadMap = field(default_factory=PayloadMap, kw_only=True)
     authenticated_flow: asyncio.StreamWriter | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         if self.invite is not None:
             self.install_invite(self.invite)
 
+    def proposed_video_payloads(self, invite: SipInvite) -> PayloadMap:
+        """Check both receiver namespaces against this exact dialog's history."""
+        from .sip_client_types import _video_payload_update
+
+        return _video_payload_update(self.video_payloads, invite.send_video_format, invite.recv_video_format,
+                                     invite.recv_video_formats, invite.send_video_formats)
+
     def install_invite(self, invite):
         """Commit one media generation without retiring its payload meanings."""
         from ...core.media.negotiator import payload_history
 
+        video = self.proposed_video_payloads(invite)
         candidate = payload_history(invite.audio_payloads or self.audio_payloads,
             sdp.RtpPcmDirection(invite.send_format, invite.recv_format, invite.recv_formats, invite.send_formats),
             invite._events())
         history = self.audio_payloads.with_mappings(
             receive=candidate.receive_history, send=candidate.send_history)
         self.audio_payloads = history.with_mappings(receive=candidate.receive, send=candidate.send)
+        self.video_payloads = video
         self.invite = invite
 
 
@@ -627,6 +652,7 @@ def _same_video_media(previous: SipInvite, updated: SipInvite) -> bool:
         previous.video_format == updated.video_format
         and previous.local_video_format == updated.local_video_format
         and previous.recv_video_formats[1:] == updated.recv_video_formats[1:]
+        and previous.send_video_formats[1:] == updated.send_video_formats[1:]
         and previous.video_answer_format == updated.video_answer_format
         and previous.remote_video_rtp_host == updated.remote_video_rtp_host
         and previous.video_source_hint == updated.video_source_hint

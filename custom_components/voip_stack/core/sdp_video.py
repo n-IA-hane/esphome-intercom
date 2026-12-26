@@ -1126,17 +1126,14 @@ def negotiate_video_offer_directional(
             else:
                 negotiated.append(directional)
     negotiated.extend(single_nal)
+    if not negotiated:
+        return None
+    selected = None
     if prefer_browser_send:
-        selected = next(
-            (item for item in negotiated if browser_video_send_supported(item.send)),
-            None,
-        )
-        if selected is not None:
-            return selected
-    return next(
-        (item for item in negotiated if browser_video_receive_supported(item.recv)),
-        None,
-    ) or next(iter(negotiated), None)
+        selected = next((item for item in negotiated if browser_video_send_supported(item.send)), None)
+    if selected is None:
+        selected = next((item for item in negotiated if browser_video_receive_supported(item.recv)), negotiated[0])
+    return replace(selected, offer_alternatives=tuple(item for item in negotiated if item is not selected))
 
 
 def negotiate_h264(remote_sdp: str | bytes) -> RtpH264Format | None:
@@ -1261,7 +1258,8 @@ def negotiate_video_answer_directional(
         (offered,) if isinstance(offered, RtpVideoFormat) else tuple(offered)
     )
     primary = None
-    accepted: dict[int, RtpVideoFormat] = {}
+    receive: dict[int, RtpVideoFormat] = {}
+    send: dict[int, RtpVideoFormat] = {}
     for selected in offered_video_formats(remote_sdp):
         candidate = _matching_offered_video_answer(selected, offered_formats)
         pair = (_video_answer_pair(candidate, selected) if candidate is not None
@@ -1270,10 +1268,13 @@ def negotiate_video_answer_directional(
             continue
         if primary is None:
             primary = pair
-        accepted.setdefault(pair.recv.payload_type, pair.recv)
+        # Multiple peer payloads can match one offered mapping. Retain
+        # each receiver's own PTs and limits in peer preference order.
+        receive.setdefault(pair.recv.payload_type, pair.recv)
+        send.setdefault(pair.send.payload_type, pair.send)
     if primary is None:
         return None
-    return replace(primary, recv_accept=tuple(accepted.values()))
+    return replace(primary, recv_accept=tuple(receive.values()), send_accept=tuple(send.values()))
 
 
 def _video_answer_pair(

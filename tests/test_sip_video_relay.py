@@ -205,6 +205,52 @@ class SipVideoRelayTests(unittest.TestCase):
         self.assertEqual(parsed.ssrc, 0x11223344)
         self.assertEqual(self.left.port, 10008)
 
+    def test_secondary_pt_requires_compatible_receiver_before_latching(self):
+        high = _format(106, profile="428028")
+        self.left.recv_formats = (self.left.recv_format, high)
+        packet = rtp.build_packet(rtp.RtpPacket(106, 1, 123, 1234, b"\x65picture", True))
+        for incompatible in (
+            _format(119, profile="42801f"), replace(high, payload_type=119, packetization_mode=0),
+            replace(high, payload_type=119, direction="sendonly"),
+            replace(high, payload_type=119, transport_profile="RTP/AVPF"),
+        ):
+            self.right.send_formats = (self.right.send_format, incompatible)
+            self.relay.handle_rtp("left", packet, (self.left.host, 10005))
+            self.assertEqual(self.left.port, 10000)
+            self.assertIsNone(self.left.rx_ssrc)
+            self.assertFalse(self.right_rtp.sent)
+        self.right.send_formats += (replace(high, payload_type=120),)
+        self.relay.handle_rtp("left", packet, (self.left.host, 10005))
+        self.assertEqual(self.left.port, 10005)
+        self.assertEqual(rtp.parse_packet(self.right_rtp.sent[0][0]).payload_type, 120)
+
+    def test_keyframe_request_tracks_active_payload_not_late_packets(self):
+        vp8 = RtpVideoFormat(104, encoding="VP8", rtcp_feedback=("nack pli",))
+        self.left.recv_formats = (self.left.recv_format, vp8)
+        self.right.send_formats = (self.right.send_format, replace(vp8, payload_type=116))
+        target = self.left.host, self.left.port
+        for pt, seq in ((102, 1), (104, 3), (102, 2)):
+            raw = rtp.build_packet(rtp.RtpPacket(pt, seq, seq * 3000, 0x1234, b"encoded"))
+            self.relay.handle_rtp("left", raw, target)
+        self.assertTrue(self.relay.request_keyframe("left"))
+        feedback = video_rtcp.parse_compound(self.left_rtcp.sent[-1][0])[-1]
+        self.assertEqual((feedback.packet_type, feedback.fmt), (206, 1))
+        self.relay.handle_rtp("left", rtp.build_packet(rtp.RtpPacket(102, 4, 12000, 0x1234, b"idr")), target)
+        self.assertFalse(self.relay.request_keyframe("left"))
+
+    def test_secondary_jpeg_enforces_geometry_without_starting_a_worker(self):
+        jpeg = RtpVideoFormat(payload_type=26, encoding="JPEG")
+        bounded = replace(jpeg, image_attributes=sdp.parse_imageattr(
+            "26 recv [x=[8:8:320],y=[8:8:240]]")[1])
+        self.left.recv_formats = (self.left.recv_format, jpeg)
+        self.right.send_formats = (self.right.send_format, bounded)
+        for seq, size in enumerate(((800, 600), (320, 240)), 1):
+            self.relay.handle_rtp("left", _jpeg_wire_fragment(seq, seq * 3000, size=size),
+                (self.left.host, self.left.port))
+        self.assertEqual([rtp.parse_packet(raw).sequence for raw, _ in self.right_rtp.sent], [2])
+        self.assertFalse(self.relay.transcoding)
+        self.assertIsNone(self.relay._jpeg_geometry_task)
+
     def test_accepts_signaling_host_for_nat_media_but_rejects_other_hosts(self) -> None:
         self.left.host = "10.0.0.20"
         self.left.signaling_host = "198.51.100.20"
@@ -623,6 +669,9 @@ class SipVideoRelayTests(unittest.TestCase):
         self.relay.handle_rtp("left", left_packet, (self.left.host, self.left.port))
         self.relay.handle_rtp("right", right_packet, (self.right.host, self.right.port))
 
+        # No direct RTP may be mixed into an active FFmpeg SSRC/RTCP path.
+        self.left.recv_formats = (jpeg, h264)
+        self.relay.handle_rtp("left", right_packet, (self.left.host, self.left.port))
         self.assertEqual(left_transcoder.received, [left_packet])
         self.assertEqual(right_transcoder.received, [right_packet])
         self.assertFalse(self.left_rtp.sent)
@@ -1372,3 +1421,88 @@ async def test_compatible_jpeg_fragments_remain_raw_when_reordered():
             build.assert_not_awaited()
         finally:
             await relay.stop()
+
+
+async def test_direct_multi_payload_relay_tracks_both_sdp_legs_on_real_udp():
+    """Each leg owns independent RX/TX PTs, including through a live re-offer."""
+    from .sip_peer_sockets import bind_media_pair
+
+    loop = asyncio.get_running_loop()
+    host = "127.0.0.1"
+    local = [bind_media_pair() for _ in range(2)]
+    remote = [bind_media_pair() for _ in range(2)]
+    streams = [MediaStream(sock.getsockname()[1], rtp_socket=sock, rtcp_socket=control)
+               for sock, control in local]
+
+    def peer(i, tx_h264, tx_vp8, rx_h264, rx_vp8):
+        tx, rx = _format(tx_h264), _format(rx_h264)
+        return VideoRtpPeer(host, remote[i][0].getsockname()[1], remote[i][1].getsockname()[1],
+            tx, local_video_format=rx, recv_formats=(rx, RtpVideoFormat(rx_vp8, encoding="VP8")),
+            send_formats=(tx, RtpVideoFormat(tx_vp8, encoding="VP8")))
+
+    left, right = peer(0, 100, 101, 102, 104), peer(1, 110, 116, 105, 117)
+    relay = SipVideoRtpRelay(left=left, right=right, left_stream=streams[0], right_stream=streams[1])
+
+    async def send(i, pt, seq, payload, *, marker=True):
+        packet = rtp.RtpPacket(pt, seq, 3000 * seq, 0x11223344 + i, payload, marker)
+        await loop.sock_sendto(remote[i][0], rtp.build_packet(packet), (host, streams[i].local_port))
+        return packet
+
+    async def receive(sock):
+        async with asyncio.timeout(1):
+            while True:
+                data, address = await loop.sock_recvfrom(sock, 2048)
+                if not sip_video_relay.is_stun_message(data):
+                    return data, address
+
+    async def expect(i, packet, pt):
+        data, address = await receive(remote[1-i][0])
+        assert address == (host, streams[1-i].local_port)
+        assert rtp.parse_packet(data) == replace(packet, payload_type=pt)
+
+    try:
+        await relay.start()
+        for i, h264, vp8, out_h264, out_vp8 in ((0, 102, 104, 110, 116), (1, 105, 117, 100, 101)):
+            # An incomplete FU-A does not change how subsequent PTs map.
+            for seq, (pt, output, payload, marker) in enumerate((
+                (h264, out_h264, b"\x65first", True),
+                (h264, out_h264, b"\x7c\x85start", False),
+                (vp8, out_vp8, b"\x10\x00vp8", True),
+                (h264, out_h264, b"\x65next", True),
+            ), 1):
+                packet = await send(i, pt, seq, payload, marker=marker)
+                await expect(i, packet, output)
+            await send(i, out_vp8, 5, b"\x10\x00wrong-leg")
+            await send(i, vp8, 3, b"\x10\x00duplicate")
+            await expect(i, await send(i, vp8, 6, b"\x10\x00again"), out_vp8)
+            feedback = build_pli(55, 0x11223344 + i)
+            await loop.sock_sendto(remote[1-i][1], feedback, (host, streams[1-i].local_port + 1))
+            assert (await receive(remote[i][1]))[0] == feedback
+        assert relay.forwarded == 10 and relay.dropped == 4 and not relay.transcoding
+
+        # A re-INVITE removes only the remote receive mapping. Its send
+        # direction remains active, including RTP staged before commit.
+        updated = replace(right, send_formats=())
+        relay.stage_peer_reconfiguration("right", updated)
+        packet = await send(1, 117, 7, b"\x10\x00staged")
+        async with asyncio.timeout(1):
+            while not relay._staged_peers["right"].packets:
+                await asyncio.sleep(.001)
+        commit, _rollback = await relay.async_prepare_peer_generation(left=left, right=updated)
+        await commit()
+        await expect(1, packet, 101)
+        await send(0, 104, 7, b"\x10\x00withdrawn")
+        await expect(0, await send(0, 102, 8, b"\x65valid"), 110)
+        relay.reconfigure_peer("right", replace(updated, recv_formats=()))
+        await send(1, 117, 8, b"\x10\x00withdrawn")
+        await expect(1, await send(1, 105, 9, b"\x65valid"), 100)
+        assert relay.forwarded == 13 and relay.dropped == 6 and relay.rtcp_forwarded == 2
+        await relay.stop()
+        assert all(stream.attachment is None and not stream.closed for stream in streams)
+    finally:
+        await relay.stop()
+        await _close_legs(relay)
+        for pair in remote:
+            for sock in pair:
+                sock.close()
+    assert all(sock.fileno() < 0 for pair in local for sock in pair)

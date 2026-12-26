@@ -313,6 +313,7 @@ class SipServerOffers:
         video_send = video_pair.send if video_pair is not None else None
         video_recv = video_pair.recv if video_pair is not None else None
         receive_video = video_pair.recv_accept if video_pair is not None else ()
+        send_video = video_pair.send_accept if video_pair is not None else ()
         remote_video = (
             sdp.parse_video_sdp(response.body)
             if video_send is not None
@@ -333,6 +334,7 @@ class SipServerOffers:
             video_send = replace(video_send, direction=effective)
             video_recv = replace(video_recv, direction=effective)
             receive_video = tuple(replace(fmt, direction=effective) for fmt in receive_video)
+            send_video = tuple(replace(fmt, direction=effective) for fmt in send_video)
         # A rejected video stream does not undo the accepted audio answer.
         # Its port, payloads and timing must reach the same atomic commit.
         candidate = replace(
@@ -355,12 +357,14 @@ class SipServerOffers:
             remote_audio_connection_held=bool(parsed["connection_held"]),
             video_format=video_send,
             local_video_format=video_recv,
-            recv_video_formats=receive_video,
+            recv_video_formats=receive_video, send_video_formats=send_video,
+            video_offer_alternatives=(),
             video_answer_format=video_recv,
             **sdp.RemoteMediaTarget.from_section(
                 remote_video, rtcp_mux=False
             ).as_remote_video_fields(),
         )
+        dialog.proposed_video_payloads(candidate)
         return await async_normalize_media_contract(candidate,
             timeout=max(0.0, deadline - asyncio.get_running_loop().time()))
 
@@ -542,6 +546,7 @@ class SipServerOffers:
             try:
                 result = await accept_answer(updated_invite)
                 updated_invite = result.media_contract or updated_invite
+                dialog.proposed_video_payloads(updated_invite)
             except asyncio.CancelledError:
                 raise
             except Exception:

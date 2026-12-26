@@ -70,6 +70,7 @@ class SipDialog(DialogSignalingState):
     # VP8 receiver limits).
     local_video_format: sdp.RtpVideoFormat | None = None
     recv_video_formats: tuple[sdp.RtpVideoFormat, ...] = field(default=(), kw_only=True)
+    send_video_formats: tuple[sdp.RtpVideoFormat, ...] = field(default=(), kw_only=True)
     # The answer to a remote offer retains both imageattr directions. The
     # independent TX/RX projections cannot reconstruct that wire contract.
     video_answer_format: sdp.RtpVideoFormat | None = field(default=None, kw_only=True)
@@ -103,8 +104,11 @@ class SipDialog(DialogSignalingState):
             receive_events=self.recv_dtmf_formats, send_events=self.send_dtmf_formats)
         if self.recv_video_format is None:
             self.recv_video_formats = ()
+        if self.send_video_format is None:
+            self.send_video_formats = ()
         self.video_payloads = _video_payload_update(
-            self.video_payloads, self.video_format, self.recv_video_format, self.recv_video_formats)
+            self.video_payloads, self.video_format, self.recv_video_format,
+            self.recv_video_formats, self.send_video_formats)
 
     @property
     def recv_payload_history(self) -> tuple[sdp.RtpPcmFormat, ...]:
@@ -205,8 +209,8 @@ def _audio_payload_update(previous: PayloadMap, *, send, receive, send_dtmf=None
     return previous.with_mappings(send=_payload_numbers(outgoing), receive=_payload_numbers(incoming))
 
 
-def _video_payload_update(previous: PayloadMap, send, receive, receive_formats=()) -> PayloadMap:
-    return previous.with_mappings(send=_payload_numbers((send,)),
+def _video_payload_update(previous: PayloadMap, send, receive, receive_formats=(), send_formats=()) -> PayloadMap:
+    return previous.with_mappings(send=_payload_numbers(send_formats or (send,)),
                                   receive=_payload_numbers(receive_formats or (receive,)))
 
 

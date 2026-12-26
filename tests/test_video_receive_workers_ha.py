@@ -720,3 +720,33 @@ async def test_direct_websocket_serializes_receive_update_and_reuses_only_same_p
         lab.closed.set()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_keepalive_excludes_new_send_and_receive_alternatives_while_waiting_for_writer(processing):
+    from custom_components.voip_stack.drivers.ws.video_rtp_keepalive import run_symmetric_video_keepalive
+
+    lab = processing
+    transport = DatagramBoundary()
+    sender = SimpleNamespace(sequence=lab.source.sequence, last_regular_rtp_tx_at=0,
+        source=lab.source, transport=transport)
+    await lab.rtp_lock.acquire()
+    task = asyncio.create_task(run_symmetric_video_keepalive(lab.session, closed=lab.closed,
+        keepalive_updated=lab.updated, counters=lab.state.counters, sender=sender,
+        rtp_send_lock=lab.rtp_lock, rtp_source=lab.source, transport=transport,
+        destination=lab.state.route.rtp_destination, store_counters=lab.stored,
+        probe_interval=.01, probe_attempts=1, refresh_interval=1))
+    try:
+        await until(lambda: lab.state.counters["video_symmetric_rtp_keepalive_payload_type"] == 127)
+        lab.session.send_video_formats = (lab.session.send_video_format, sdp.RtpVideoFormat(127))
+        lab.session.recv_video_formats = (lab.session.recv_video_format, sdp.RtpVideoFormat(126))
+        lab.session.remote_video_payload_types = (125,)
+        lab.session.media_generation += 1
+        lab.rtp_lock.release()
+        await until(lambda: transport.packets)
+        assert rtp.parse_packet(transport.packets[0][0]).payload_type == 124
+    finally:
+        if lab.rtp_lock.locked():
+            lab.rtp_lock.release()
+        lab.closed.set()
+        lab.updated.set()
+        await asyncio.wait_for(task, 1)

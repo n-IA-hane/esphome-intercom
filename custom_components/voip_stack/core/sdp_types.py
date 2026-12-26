@@ -180,6 +180,12 @@ class RtpVideoDirection:
     # Local receive payloads accepted in the same m= section, primary first.
     # An empty tuple denotes the single recv contract.
     recv_accept: tuple[RtpVideoFormat, ...] = ()
+    # Peer receive mappings are independent of local PT numbering. The
+    # primary send format remains the default when no alternatives are set.
+    send_accept: tuple[RtpVideoFormat, ...] = ()
+    # Candidates from an incoming offer. They are not admitted until
+    # serialized in a local answer, unlike recv_accept and send_accept.
+    offer_alternatives: tuple[RtpVideoDirection, ...] = ()
 
     @property
     def selected_format(self) -> RtpVideoFormat:

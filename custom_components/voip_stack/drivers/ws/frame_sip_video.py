@@ -151,7 +151,7 @@ class FrameSipVideoConnection:
             self.peer.host, self.peer.port, self.peer.rtcp_host, self.peer.rtcp_port,
             self.peer.rtcp_port == self.peer.port, self.peer.send_format,
             self.direction, local_video_format=self.peer.recv_format,
-            recv_video_formats=self.peer.recv_formats,
+            recv_video_formats=self.peer.recv_formats, send_video_formats=self.peer.send_formats,
             signaling_host=self.peer.signaling_host, remote_connection_held=self.peer.connection_held,
             camera_send_enabled=self.direction in {"sendrecv", "sendonly"},
             media_stream=self.stream, request_remote_keyframe=self.request_remote_keyframe,

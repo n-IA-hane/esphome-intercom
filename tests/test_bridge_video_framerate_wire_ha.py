@@ -516,14 +516,7 @@ def test_sip_listener_avoids_a_port_used_on_just_one_transport(socket_enabled, m
             tcp.bind(("0.0.0.0", selected))
 
 
-@pytest.mark.parametrize("caller_fps", [10, 2])
-@pytest.mark.parametrize("direction,receiver_limit,expected_invites", [
-    pytest.param("sendrecv", 2, 2, id="direction-only-unchanged-receiver"),
-    pytest.param("sendonly", 2, 1, id="unchanged-direction"),
-    pytest.param("sendrecv", 5, 2, id="fresh-receiver-budget"),
-    pytest.param("sendrecv", None, 2, id="removed-receiver-budget"),
-])
-async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, direction, receiver_limit, expected_invites, caller_fps):
+async def _start_video_bridge(lab, monkeypatch):
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
     listener_port = sip_listener_port()
     lab.runtime.transport_config.update(sip_port=listener_port)
@@ -535,6 +528,18 @@ async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, 
     assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
     lab.calls = lab.runtime.sip
     lab.runtime.endpoints.update("bedroom0", availability="available")
+    return listener_port
+
+
+@pytest.mark.parametrize("caller_fps", [10, 2])
+@pytest.mark.parametrize("direction,receiver_limit,expected_invites", [
+    pytest.param("sendrecv", 2, 2, id="direction-only-unchanged-receiver"),
+    pytest.param("sendonly", 2, 1, id="unchanged-direction"),
+    pytest.param("sendrecv", 5, 2, id="fresh-receiver-budget"),
+    pytest.param("sendrecv", None, 2, id="removed-receiver-budget"),
+])
+async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, direction, receiver_limit, expected_invites, caller_fps):
+    listener_port = await _start_video_bridge(lab, monkeypatch)
     from .test_automation_originate_ha import PHONE_CAPABILITIES, refresh_shared_phone
     await refresh_shared_phone(lab, 0, capabilities=PHONE_CAPABILITIES + (
         b"m=video 0 RTP/AVP 26\r\na=rtpmap:26 JPEG/90000\r\n"
@@ -694,3 +699,141 @@ async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, 
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
         for media_socket in sockets:
             media_socket.close()
+
+
+@pytest.mark.parametrize("selection", ["both", "vp8", "h264"])
+async def test_two_sip_phones_negotiate_only_shared_direct_video(lab, monkeypatch, selection):
+    """Use actual UAS and UAC dialogs and the receiver's own payload numbers."""
+    from .test_automation_originate_ha import PHONE_CAPABILITIES, refresh_shared_phone
+    from .test_browser_video_lifecycle import encoded_picture
+    from .sip_peer_sockets import bind_media_pair
+
+    lab.runtime.transport_config[CONF_VIDEO_TRANSCODING] = False
+    listener_port = await _start_video_bridge(lab, monkeypatch)
+    h264 = sdp.RtpVideoFormat(payload_type=105, encoding="H264", profile_level_id="42c01f")
+    vp8 = sdp.RtpVideoFormat(payload_type=104, encoding="VP8")
+    h264_sdp = ("a=rtpmap:105 H264/90000\r\n"
+                "a=fmtp:105 profile-level-id=42c01f;packetization-mode=1;level-asymmetry-allowed=1\r\n")
+    await refresh_shared_phone(lab, 0, capabilities=PHONE_CAPABILITIES + (
+        f"m=video 0 RTP/AVP 105 116\r\n{h264_sdp}a=rtpmap:116 VP8/90000\r\na=sendrecv\r\n").encode())
+    receiver = lab.phones[0]
+    audio_pair, sender_pair, receiver_pair = (bind_media_pair() for _ in range(3))
+    expected = {"both": ["H264", "VP8"], "vp8": ["VP8"], "h264": ["H264"]}[selection]
+    answer_pts = {"H264": 105, "VP8": 116}
+    offered = []
+
+    def answer():
+        request = receiver.last_request
+        audio = next(fmt for fmt in sdp.offered_pcm_formats(request.body)
+            if fmt.encoding == "L16" and fmt.sample_rate == 16000)
+        offered[:] = sdp.offered_video_formats(request.body)
+        selected = [name for name in expected if name in {fmt.encoding for fmt in offered}]
+        payloads = " ".join(str(answer_pts[name]) for name in selected) or "105"
+        port = receiver_pair[0].getsockname()[1] if selected else 0
+        body = ("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Independent camera\r\n"
+            "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
+            f"m=audio {receiver.rtp_socket.getsockname()[1]} RTP/AVP {audio.payload_type}\r\n"
+            f"a=rtpmap:{audio.payload_type} L16/16000/1\r\na=ptime:10\r\na=sendrecv\r\n"
+            f"m=video {port} RTP/AVP {payloads}\r\n")
+        if "H264" in selected:
+            body += h264_sdp
+        if "VP8" in selected:
+            body += "a=rtpmap:116 VP8/90000\r\n"
+        receiver.respond(request, receiver.remote, 200, (body + "a=sendrecv\r\n").encode())
+        receiver.answered.set()
+
+    monkeypatch.setattr(receiver, "answer", answer)
+    account = sip_test_account(lab, "bedroom1")
+    caller = SipCallClient(local_ip="127.0.0.1", local_name="Multi-codec camera",
+        username=account.username, password=account.password,
+        local_sip_port=0, local_rtp_port=audio_pair[0].getsockname()[1],
+        supported_formats=[AudioFormat(16000, frame_ms=10)],
+        local_video_rtp_port=sender_pair[0].getsockname()[1], video_formats=(h264, vp8))
+    answers = []
+    read = caller._read_response
+
+    async def observe(*args, **kwargs):
+        response = await read(*args, **kwargs)
+        if response and response[0].status_code == 200 and response[0].header("CSeq").endswith(" INVITE"):
+            answers.append(sdp.offered_video_formats(response[0].body))
+        return response
+
+    monkeypatch.setattr(caller, "_read_response", observe)
+    try:
+        result = await caller.invite(target="bedroom0", remote_host="127.0.0.1",
+            remote_sip_port=listener_port, timeout=3)
+        if result == "ringing":
+            result = await caller.wait_for_final(timeout=3)
+        assert [fmt.encoding for fmt in offered] == ["H264", "VP8"]
+        assert result == "in_call"
+        assert [fmt.encoding for fmt in answers[0]] == expected
+        call_id = caller.dialog_ids.call_id
+        relay = lab.calls.resource_for(call_id, "relay").video_relay
+        assert relay is not None and not relay.transcoding
+        outbound = {fmt.encoding: fmt.payload_type for fmt in offered}
+        inbound = {"H264": 105, "VP8": 104}
+        assert {fmt.encoding: fmt.payload_type for fmt in answers[0]} == {k: inbound[k] for k in expected}
+        packets = {
+            "H264": await asyncio.to_thread(encoded_picture, "H264", "red"),
+            "VP8": await asyncio.to_thread(encoded_picture, "VP8", "lime"),
+        }
+
+        async def verify(accepted, phase):
+            active = lab.runtime.services.get("udp_listener").invite_for_call(call_id)
+            assert not active.video_offer_alternatives
+            assert [fmt.encoding for fmt in (active.send_video_formats or (active.send_video_format,))] == accepted
+            assert [fmt.encoding for fmt in (active.recv_video_formats or (active.recv_video_format,))] == accepted
+            for side, source, destination, rx, tx, ssrc in (
+                    ("left", sender_pair[0], receiver_pair[0], inbound, answer_pts, 0x12121212),
+                    ("right", receiver_pair[0], sender_pair[0], outbound, inbound, 0x34343434)):
+                seq = 1 + phase * 300
+                for index, codec in enumerate(("H264", "VP8", "H264", accepted[0])):
+                    packetizer = video_rtp.packetize_vp8 if codec == "VP8" else video_rtp.packetize_annex_b
+                    chunks = packetizer(packets[codec], payload_type=rx[codec], sequence=seq,
+                        timestamp=9000 * (index + 1 + phase * 4), ssrc=ssrc, max_payload=110)
+                    seq += len(chunks)
+                    for chunk in chunks:
+                        await lab.hass.loop.sock_sendto(source, rtp.build_packet(chunk),
+                            ("127.0.0.1", getattr(relay, f"{side}_port")))
+                    if codec not in accepted:
+                        continue
+                    async with asyncio.timeout(1):
+                        for chunk in chunks:
+                            while True:
+                                raw = await lab.hass.loop.sock_recv(destination, 65535)
+                                if raw[0] >> 6 == 2:
+                                    break
+                            assert rtp.parse_packet(raw) == replace(chunk, payload_type=tx[codec])
+
+        await verify(expected, 0)
+        revisions = [(h264, vp8)]
+        if selection == "both":
+            revisions.append((h264,))
+        for phase, formats in enumerate(revisions, 1):
+            initial = caller.dialog
+            candidate = await caller.async_prepare_video_reinvite(
+                local_video_rtp_port=sender_pair[0].getsockname()[1],
+                video_formats=formats, video_direction="sendrecv", session_refresh=phase == 1)
+            assert candidate is not None and caller.commit_prepared_reinvite(initial, candidate)
+            accepted = [fmt.encoding for fmt in formats if fmt.encoding in expected]
+            assert len(answers) == phase + 1
+            assert [fmt.encoding for fmt in answers[-1]] == accepted
+            async with asyncio.timeout(2):
+                while len(relay.left.recv_formats or (relay.left.recv_format,)) != len(accepted):
+                    await asyncio.sleep(.01)
+            await verify(accepted, phase)
+        session = lab.calls.get_session(call_id)
+        assert caller.bye()
+        await asyncio.wait_for(session.termination_started.wait(), 3)
+        barrier = lab.calls.request_termination(call_id, session.termination_intent)
+        if barrier is not None:
+            await barrier
+        assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
+    finally:
+        await caller.close()
+        for session in tuple(lab.calls.sessions.values()):
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
+        await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
+        for pair in (audio_pair, sender_pair, receiver_pair):
+            for sock in pair:
+                sock.close()

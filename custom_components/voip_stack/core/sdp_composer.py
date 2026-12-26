@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import ipaddress
+import math
 
 from .rtp_codecs import DEFAULT_OPUS_RECEIVE_FMTP
 from .imageattr import serialize_imageattr
@@ -22,6 +23,7 @@ from .sdp_document import SdpDocument
 from .sdp_parser import (
     AUDIO_RTP_PROFILES,
     audio_rtcp_allowed,
+    constrained_media_direction,
     local_direction_for_offer,
     local_direction_for_remote,
     normalize_direction,
@@ -44,6 +46,7 @@ from .sdp_video import (
     _unique_video_payloads,
     h264_subprofile,
     offered_video_formats,
+    video_offer_answer_directional,
 )
 
 
@@ -261,8 +264,9 @@ def _video_media_lines_many(
     selected: tuple[RtpVideoFormat, ...] | list[RtpVideoFormat],
     *,
     direction: str,
+    offer: bool = True,
 ) -> list[str]:
-    """Build one offer m-line containing all supported video payloads."""
+    """Write all selected video payloads on one media section."""
 
     formats = tuple(selected)
     if not formats:
@@ -293,12 +297,11 @@ def _video_media_lines_many(
             lines.append(
                 "a=" + serialize_imageattr(payload_type, item.image_attributes)
             )
-        if profile == "RTP/AVPF" or item.rtcp_feedback:
-            feedback = item.rtcp_feedback or (
-                ("nack pli", "ccm fir") if item.encoding in {"H264", "VP8"} else ()
-            )
-            for value in feedback:
-                lines.append(f"a=rtcp-fb:{payload_type} {value}")
+        feedback = item.rtcp_feedback
+        if offer and not feedback and profile == "RTP/AVPF" and item.encoding in {"H264", "VP8"}:
+            feedback = ("nack pli", "ccm fir")
+        for value in feedback:
+            lines.append(f"a=rtcp-fb:{payload_type} {value}")
     frame_limits = [
         item.max_framerate for item in formats if item.max_framerate is not None
     ]
@@ -308,6 +311,40 @@ def _video_media_lines_many(
         lines.append(f"a=rtcp:{int(media_port) + 1}")
     lines.append(f"a={direction}")
     return lines
+
+
+def _video_answer_lines(
+    remote_sdp: str | bytes | SdpDocument,
+    port: int,
+    primary: RtpVideoFormat,
+    alternatives: tuple[RtpVideoFormat, ...],
+    direction: str,
+) -> list[str]:
+    """Check the selected mappings against the first offered video section."""
+    if not alternatives or direction == "inactive":
+        return _video_media_lines(port, primary, direction=direction)
+    if not 0 < port < 65535:
+        raise SdpError("Video RTP and RTCP need valid ports")
+    offered = {fmt.payload_type: fmt for fmt in offered_video_formats(remote_sdp)}
+    formats = (primary, *alternatives)
+    for fmt in formats:
+        remote = offered.pop(fmt.payload_type, None)
+        if remote is None:
+            raise SdpError("Video answer requires distinct offered payload mappings")
+        pair = video_offer_answer_directional(remote, fmt)
+        if pair is None or (fmt.image_attributes and pair.answer_format.image_attributes is None):
+            raise SdpError("Video answer does not match the offered codec contract")
+        for source in (remote.direction, fmt.direction):
+            if constrained_media_direction(
+                source, allow_send=direction in {"sendrecv", "sendonly"},
+                allow_receive=direction in {"sendrecv", "recvonly"},
+            ) != direction:
+                raise SdpError("Video answer direction exceeds the selected mapping")
+        if not set(fmt.rtcp_feedback).issubset(remote.rtcp_feedback):
+            raise SdpError("Video answer adds unoffered RTCP feedback")
+        if fmt.max_framerate is not None and (not math.isfinite(fmt.max_framerate) or fmt.max_framerate <= 0):
+            raise SdpError("Invalid video answer frame rate")
+    return _video_media_lines_many(port, formats, direction=direction, offer=False)
 
 
 def _rejected_media_line(section: dict) -> str:
@@ -335,6 +372,7 @@ def _answer_with_offered_media_order(
     remote_sdp: str | bytes | SdpDocument,
     video_port: int,
     video_format: RtpH264Format | None,
+    video_alternatives: tuple[RtpVideoFormat, ...],
     video_direction: str | None = None,
 ) -> str:
     _session_connection, _session_direction, sections = _parse_media_sections(
@@ -372,9 +410,11 @@ def _answer_with_offered_media_order(
                 and str(video_format.payload_type) in offered_payloads
             ):
                 lines.extend(
-                    _video_media_lines(
+                    _video_answer_lines(
+                        remote_sdp,
                         int(video_port),
                         video_format,
+                        video_alternatives,
                         direction=(
                             suppress_local_send(
                                 video_direction
@@ -481,6 +521,7 @@ def build_answer_directional(
     remote_sdp: str | bytes | SdpDocument | None = None,
     video_port: int = 0,
     video_format: RtpH264Format | None = None,
+    video_alternatives: tuple[RtpVideoFormat, ...] = (),
     audio_direction: str | None = None,
     video_direction: str | None = None,
 ) -> str:
@@ -557,6 +598,7 @@ def build_answer_directional(
                 remote_sdp=remote_sdp,
                 video_port=video_port,
                 video_format=video_format,
+                video_alternatives=video_alternatives,
                 video_direction=video_direction,
             )
     lines = [
