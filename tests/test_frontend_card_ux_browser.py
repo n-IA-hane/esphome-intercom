@@ -1501,3 +1501,19 @@ def test_second_phone_in_the_same_document_explains_the_busy_browser_in_italian(
     }""")
     assert page.locator(".status-reason").inner_text() == "In questo browser è già in corso un'altra chiamata."
     assert page.get_by_role("button", name="Chiama", exact=True).is_disabled()
+
+
+@pytest.mark.parametrize(("language", "label"), [("it", "Occupato"), ("en", "Busy")])
+def test_busy_call_uses_translated_reason_without_ha_validation_prefix(card_page, language, label):
+    page = card_page
+    page.evaluate("""async language => {
+      card._hass.language = language;
+      card._getDeviceInfo = async () => card._activeDeviceInfo;
+      card._startAccountCall = async () => {
+        throw {code:"service_validation_error", translation_domain:"voip_stack",
+          translation_key:"phone_busy", translation_placeholders:{phone:"Kitchen $&"},
+          message:"Validation error: Kitchen $& is busy."};
+      };
+      await card._startCall("Kitchen");
+    }""", language)
+    assert page.evaluate("card._errorMsg") == f"Kitchen $& · {label}"

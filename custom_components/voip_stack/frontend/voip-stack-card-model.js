@@ -399,3 +399,11 @@ export function browserOutgoingVideoIntent(snapshot = {}, target = {}, options =
       options.sendVideo === true),
   };
 }
+
+export function formatCallError(error, busyLabel) {
+  if (error?.translation_domain === "voip_stack" && error.translation_key === "phone_busy") {
+    const phone = error.translation_placeholders?.phone;
+    return [phone, busyLabel].filter(Boolean).join(" · ");
+  }
+  return error?.message || String(error);
+}

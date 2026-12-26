@@ -9,7 +9,7 @@ const { voipStackEngine } = await import(`./voip-stack-engine.js?v=${encodeURICo
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VERSION)}`);
 const { openPhonebook, stillListed, favoriteOptions } = await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(VERSION)}`);
 const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIComponent(VERSION)}`);
-const { phoneCallPresentation, hasIncomingVideoOffer, publicDialTarget, parkedCalls, stillParked } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
+const { formatCallError, phoneCallPresentation, hasIncomingVideoOffer, publicDialTarget, parkedCalls, stillParked } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
 const { renderMailboxIndicator } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VERSION)}`);
 const {
   normaliseDashboardConfig, dashboardRoster, ownerDeviceInfo, AccountDirectory,
@@ -710,7 +710,7 @@ class VoipStackDashboardCard extends HTMLElement {
       }
       else await voipStackEngine.dashboardTerminate(action, owner, selected);
     } catch (error) {
-      if (epoch === this._epoch && this._pending === operation) this._error = error?.message || String(error);
+      if (epoch === this._epoch && this._pending === operation) this._error = formatCallError(error, this._t("Busy"));
     } finally {
       if (epoch === this._epoch && this._pending === operation) {
         this._pending = "";

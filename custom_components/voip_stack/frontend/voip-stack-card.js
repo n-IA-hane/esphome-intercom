@@ -47,6 +47,7 @@ const [
     formatListFromMetadata,
     formatCallDuration,
     formatDurationSeconds,
+    formatCallError,
     formatEndReason,
     formatVideoFailureReason,
     normaliseAudioMode,
@@ -2404,7 +2405,10 @@ class VoipStackCard extends HTMLElement {
     els.statusText.textContent = videoOffer
       ? [this._t("Incoming video call"), caller].filter(Boolean).join(" · ") : this._t(statusText);
     const number = showAnswer && accountMode && this._accountSnapshot?.caller_number;
-    els.statusReason.textContent = [number !== caller && number, callNotice, this._t(statusReason)].filter(Boolean).join(" · ");
+    // The hangup reason belongs to the completed conversation, not the missed caller.
+    els.statusReason.textContent = missed && this._accountSnapshot.state === "idle"
+      ? callNotice
+      : [number !== caller && number, callNotice, this._t(statusReason)].filter(Boolean).join(" · ");
     els.statusReason.hidden = !els.statusReason.textContent;
 
     // Reuse the normal Options surface during calls. The same control moves
@@ -3191,7 +3195,7 @@ class VoipStackCard extends HTMLElement {
     } catch (err) {
       if (!current()) return;
       if (manualDial && globalThis.isSecureContext === false) this._accountKeypadOpen = true;
-      this._showError(err.message || String(err));
+      this._showError(formatCallError(err, this._t("Busy")));
       // An ESP command owns no browser capture or attachment to retire.
       if (!accountAction) this._activeDeviceInfo = null;
     } finally {

@@ -338,6 +338,46 @@ async def _async_start_browser_route(call, resolved, *, endpoint_id, browser_end
         raise
 
 
+async def _record_busy_attempt(call, resolved, endpoint_id, destination, routing_scope):
+    """Retire the authorized attempt without claiming either phone or its media."""
+    from ...core.sip import make_call_id
+
+    runtime = require_runtime_data(call.hass)
+    source = runtime.endpoints.get(endpoint_id)
+    if active_plan(call.hass) is not resolved.plan or source is None or source.active_call_id:
+        return
+    document = call.data.get("media_client_id")
+    if not any(contact.document_id == document and contact.user_id == call.context.user_id
+               for contact in runtime.browser_documents.documents_for(endpoint_id)):
+        return
+
+    registry = _call_registry(call.hass)
+    if resolved.routing_call_id:
+        # A routing automation may have opened this occurrence already.
+        # Its original control and generation must still be authoritative.
+        session = routing_scope.get("session")
+        if (session is None or session.call_id != resolved.routing_call_id
+                or session.answer_committed or session.control is not routing_scope.get("control")):
+            return
+        session = registry.transition(session.call_id, expected_generation=session.generation,
+            expected_control=session.control, callee=destination.name,
+            dest_endpoint_id=destination.endpoint_id, route_kind=resolved.route.action.value)
+        if session is None:
+            return
+    else:
+        session = registry.upsert(make_call_id("ha"), state=CallState.CONNECTING, owner="router",
+            caller=resolved.local_name, callee=destination.name, route_kind=resolved.route.action.value,
+            ingress="extension", origin="ha", source_endpoint_id=endpoint_id,
+            caller_name=resolved.local_name, caller_number=source.extension or source.username,
+            called_number=resolved.target,
+            dest_endpoint_id=destination.endpoint_id, direction="outgoing",
+            dialed_target=resolved.dialed_target)
+        routing_scope.update(session=session, control=session.control)
+        _bind_service_call_controller(registry, session.call_id, call)
+    await EndpointTerminationHandler(call.hass).terminate_reason(
+        session.call_id, TerminalReason.BUSY, TerminationInitiator.ROUTING, generation=session.generation)
+
+
 async def _async_dispatch_browser_call_route(call, resolved, *, endpoint_id,
         browser_endpoint, force_ha_bridge=False, routing_scope=None):
     """Translate HA admission; Plan alone dispatches the selected destination."""
@@ -348,17 +388,22 @@ async def _async_dispatch_browser_call_route(call, resolved, *, endpoint_id,
         await async_require_service_admin(call.hass, call)
     if route.action is RouteAction.TRUNK and not resolved.trunk_ready:
         raise resolved.trunk_selection.unavailable_error()
+    resolved = replace(resolved, route=route)
+    if routing_scope is None:
+        routing_scope = {}
     endpoint = _logical_endpoint_for_route(call.hass, route)
     if endpoint is not None:
         if endpoint.endpoint_id == endpoint_id:
             raise _service_error("An account cannot call itself", "phone_self_target")
         if endpoint.dnd or endpoint.active_call_id:
+            if not endpoint.dnd and endpoint.active_call_id != resolved.routing_call_id:
+                await _record_busy_attempt(call, resolved, endpoint_id, endpoint, routing_scope)
             raise _service_error(f"{endpoint.name} is busy", "phone_busy", phone=endpoint.name)
         if endpoint.availability is not EndpointAvailability.AVAILABLE:
             raise _service_error(f"{endpoint.name} is unavailable", "phone_unavailable", phone=endpoint.name)
-    return await _async_start_browser_route(call, replace(resolved, route=route),
+    return await _async_start_browser_route(call, resolved,
         endpoint_id=endpoint_id, browser_endpoint=browser_endpoint,
-        routing_scope=routing_scope if routing_scope is not None else {})
+        routing_scope=routing_scope)
 
 
 async def _async_originate_browser_call(call, *, endpoint_id, browser_endpoint,

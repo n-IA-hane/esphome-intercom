@@ -134,7 +134,8 @@ def test_busy_caller_visible_over_video_then_idle_until_dismissed(popup_page, em
         r.callback({kind:'delta',revision:2,phones:[{...phone,state:'idle',calls:[]}]});
     }""")
     line = page.locator(".notice") if embedded else notice
-    assert line.is_visible() and "Citofono" in line.inner_text()
+    assert line.is_visible()
+    assert line.inner_text() == "Chiamata persa mentre eri occupato · Citofono"
     assert line.get_attribute("role") == "button"
     assert line.get_attribute("aria-live") == "polite"
     if embedded:
