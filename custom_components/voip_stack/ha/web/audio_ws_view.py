@@ -575,8 +575,7 @@ async def _run_frame_audio_session(
     frame_audio = session.frame_audio
 
     def is_current():
-        return (call is not None and call.live
-            and call.owns(session.call_token)
+        return (call is not None and call.owns(session.call_token)
             and registry.get_session(call.call_id) is call
             and participant is not None and find_document_participant(call, endpoint_id,
                 media_client_id=session.document_id, leg_id=session.participant_id) is participant
@@ -598,12 +597,12 @@ async def _run_frame_audio_session(
     remove_call_listener = None
 
     async def frames_to_browser():
-        while lease.current:
+        while True:
             try:
+                # The lease checks ownership before and after its queue wait.
+                # No suspension separates that check from sending the frame.
                 pcm = await lease.receive()
             except StaleMediaConnection:
-                return
-            if not lease.current:
                 return
             await ws.send_bytes(encode_audio_frame(pcm))
             counters["ws_tx"] += 1

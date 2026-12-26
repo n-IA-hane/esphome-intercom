@@ -195,7 +195,10 @@ class CallLeg:
 
     def media_port[Port: MediaStreamOwner](self, port_type: type[Port]) -> Port | None:
         """Return the port of this driver's requested type on this participation."""
-        return next((port for port in self.media_ports if isinstance(port, port_type)), None)
+        for port in self.media_ports:
+            if isinstance(port, port_type):
+                return port
+        return None
 
     def replace_media_port(self, previous: MediaStreamOwner | None, port: MediaStreamOwner | None) -> None:
         """Replace an exact owned port, preserving its binding across rollback."""

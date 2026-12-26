@@ -172,6 +172,18 @@ class FrameAudioWebSocketTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(publications, [("phone", self.hass.store)])
         self.assertEqual(journal, [])
 
+    async def test_revoked_document_cannot_receive_an_already_queued_frame(self):
+        ws, _owner, task = await self.start_document()
+        # Queue PCM for the old document and revoke its grant before the
+        # waiting output task can run. The same call and port remain live.
+        self.assertEqual(self.port.send_pcm(pcm(202), PCM), 1)
+        self.participant.media_client_id = "replacement"
+        await asyncio.wait_for(task, 1)
+        self.assertTrue(ws.output.empty())
+        self.assertTrue(self.attachment.current)
+        self.assertTrue(self.call.live)
+        self.assertIsNone(self.port.document)
+
     async def test_late_old_websocket_cannot_inject_or_release_reconnected_document(self):
         first, _owner, old_task = await self.start_document()
         old_lease = self.port.document
