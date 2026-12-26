@@ -22,3 +22,8 @@ api:
       then:
         - esp_screenshot.capture:
             id: ${screenshot_id}
+    - action: take_screenshot_if_changed
+      then:
+        - esp_screenshot.capture:
+            id: ${screenshot_id}
+            only_if_changed: true

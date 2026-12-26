@@ -71,8 +71,16 @@ def test_removed_esp_assignment_can_select_every_native_phone_and_keep_account_m
                 render(){
                   this.shadowRoot.replaceChildren();
                   for(const field of this._schema){
-                    if(!field.selector?.select)continue;
                     const label=document.createElement('label');label.textContent=this._label?.(field)||field.name;
+                    if(field.selector?.boolean){
+                      const input=document.createElement('input');input.type='checkbox';
+                      input.id=field.name;label.htmlFor=input.id;input.checked=!!this._data[field.name];
+                      input.addEventListener('change',()=>this.dispatchEvent(new CustomEvent('value-changed',{
+                        detail:{value:{...this._data,[field.name]:input.checked}},bubbles:true,composed:true})));
+                      this.shadowRoot.append(label,input);
+                      continue;
+                    }
+                    if(!field.selector?.select)continue;
                     const select=document.createElement('select');select.name=field.name;
                     select.id=field.name;label.htmlFor=select.id;
                     for(const option of field.selector.select.options){
@@ -116,7 +124,41 @@ def test_removed_esp_assignment_can_select_every_native_phone_and_keep_account_m
             assert picker.input_value() == "physical-headless"
             picker.select_option("physical-screen")
             assert page.evaluate("changes.at(-1).device_id") == "physical-screen"
+            toggle = page.get_by_label("Open in remote control mode", exact=True)
+            assert not toggle.is_checked()
+            assert "remote_control" not in page.evaluate("changes.at(-1)")
+            toggle.check()
+            assert page.evaluate("changes.at(-1).remote_control") is True
+            assert page.evaluate("changes.at(-1).device_id") == "physical-screen"
+            assert page.evaluate("""() => Object.fromEntries(editor._els.form.schema
+                .filter(f=>f.name.startsWith("remote_") && f.name !== "remote_control")
+                .map(f=>[f.name, f.selector.entity?.filter.domain || Object.keys(f.selector)[0]]))""") == {
+                "remote_image": "image", "remote_backlight": "light", "remote_service": "text",
+                "remote_capture_id": "sensor", "remote_capture_status": "sensor",
+            }
+            bindings = {"remote_image": "image.hall_screen", "remote_service": "waveshare_p4_touch",
+                        "remote_backlight": "light.hall_backlight", "remote_capture_id": "sensor.hall_screenshot_id",
+                        "remote_capture_status": "sensor.hall_screenshot_status"}
+            page.evaluate("""bindings => {
+              const form = editor._els.form;
+              form.dispatchEvent(new CustomEvent('value-changed',{detail:{value:{...form.data,...bindings}}}));
+              editor.setConfig(changes.at(-1));
+            }""", bindings)
+            assert bindings.items() <= page.evaluate("editor._els.form.data").items()
+            toggle.uncheck()
+            assert "remote_control" not in page.evaluate("changes.at(-1)")
+            assert not page.evaluate("editor._els.form.schema.some(f=>f.name==='remote_image')")
+            toggle.check()
+            assert bindings.items() <= page.evaluate("changes.at(-1)").items()
+            page.evaluate("editor.hass = {...editor._hass, language:'it'}")
+            assert page.get_by_label("Apri in modalità controllo remoto", exact=True).is_checked()
+            page.evaluate("editor.hass = {...editor._hass, language:'en'}")
+            picker.select_option("physical-headless")
+            assert not bindings.keys() & page.evaluate("changes.at(-1)").keys()
+            assert page.evaluate("changes.at(-1).custom_user_option.keep") is True
             page.get_by_label("Card Mode", exact=True).select_option("sip_account")
+            assert not toggle.count()
+            assert "remote_control" not in page.evaluate("changes.at(-1)")
             accounts_picker = page.get_by_label("SIP account", exact=True)
             assert set(accounts_picker.locator("option").evaluate_all("nodes=>nodes.map(node=>node.value)")) == {
                 "", "account-headless", "account-screen", "account-sip",

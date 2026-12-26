@@ -277,6 +277,7 @@ class VoipStackCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._closeRemote();
     this._closePhonebook();
     this._accountDirectory.reset();
     this._dashboardDirectory = null;
@@ -765,6 +766,7 @@ class VoipStackCard extends HTMLElement {
   }
 
   setConfig(config) {
+    this._closeRemote();
     const oldSelector = this.config?.entity_id || this.config?.device_id || "";
     const oldMode = this.config?.mode || this.config?.card_mode || "esp_mirror";
     const oldRuntimeKey = this._accountRuntimeKey();
@@ -813,7 +815,7 @@ class VoipStackCard extends HTMLElement {
         voipStackEngine.releaseAccountController(this, oldRuntimeKey);
       }
     }
-    if (this._isPhonebookMode()) {
+    if (this._isPhonebookMode() || this._isRemote()) {
       this._render();
       return;
     }
@@ -860,6 +862,12 @@ class VoipStackCard extends HTMLElement {
       selection: [keypad.selectionStart, keypad.selectionEnd, keypad.selectionDirection],
     } : null;
     this._hass = hass;
+    if (this._isRemote()) {
+      if (languageChanged || oldHass?.connection !== hass?.connection || oldHass?.user?.id !== hass?.user?.id)
+        this._closeRemote();
+      this._render();
+      return;
+    }
     this._sharedEntityIds.update(hass, () => {
       this._loadSharedRoster();
       this._render();
@@ -1859,7 +1867,40 @@ class VoipStackCard extends HTMLElement {
     }, 2000);
   }
 
+  _isRemote() {
+    return this.config?.remote_control === true && !this._isPhonebookMode() && !this._isSipAccountMode();
+  }
+
+  _closeRemote() {
+    this._remoteScreen?.close();
+    this._remoteScreen = null;
+    this._remoteLoad = null;
+    if (this._skeletonMode === "remote") {
+      this._skeletonMode = null;
+      this.shadowRoot.replaceChildren();
+    }
+  }
+
+  _renderRemote() {
+    if (!this.isConnected || !this._hass) return;
+    if (this._remoteScreen) return this._remoteScreen.update(this._hass);
+    if (this._remoteLoad) return;
+    this._closePhonebook();
+    this._els = null;
+    this._skeletonMode = "remote";
+    this.shadowRoot.replaceChildren();
+    const load = this._remoteLoad = {};
+    import(`./voip-stack-remote-screen.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`).then(({RemoteScreen}) => {
+      if (this._remoteLoad !== load || !this.isConnected || !this._isRemote()) return;
+      this._remoteScreen = new RemoteScreen(this.shadowRoot, this.config, text => this._t(text));
+      this._remoteScreen.update(this._hass);
+    }).catch(() => {
+      if (this._remoteLoad === load) this.shadowRoot.textContent = this._t("Screen unavailable");
+    });
+  }
+
   _render() {
+    if (this._isRemote()) return this._renderRemote();
     this._syncDirectory();
     if (this._isPhonebookMode()) {
       this._renderPhonebook();
@@ -4422,6 +4463,7 @@ class VoipStackCard extends HTMLElement {
   }
 
   getGridOptions() {
+    if (this._isRemote()) return {columns:12,rows:8,min_columns:5,min_rows:5};
     return this._isPhonebookMode()
       ? { columns: 12, rows: 7, min_columns: 4, min_rows: 3, max_rows: 8 }
       : { columns: 12, rows: 7, min_columns: 6, min_rows: 4, max_rows: 8 };

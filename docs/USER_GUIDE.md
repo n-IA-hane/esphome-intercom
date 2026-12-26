@@ -312,6 +312,31 @@ use **SIP account** mode and select the same account.
 
 <img src="images/phone-cards/esp-mirror.png" width="360" alt="An ESP mirror card controls the physical handset.">
 
+**Use the phone's screen instead of the dialer.** On an ESP with screenshot
+and touch support, create a Home Assistant [Template Image helper](https://github.com/n-IA-hane/esphome-screenshot#optional-home-assistant-capture-and-view-with-one-click)
+for its screenshot and attach it to the same ESPHome device. In the card editor,
+turn on **Open in remote control mode** (YAML `remote_control: true`). The
+remote screen replaces the contact picker and Call button. Leave this option
+off for the usual ESP mirror controls.
+
+Leave the five fields empty for automatic setup. If needed, choose the screen
+image (`remote_image`), backlight (`remote_backlight`) and screenshot sensors
+(`remote_capture_id` and `remote_capture_status`). For `remote_service`, enter
+only the ESPHome action prefix, for example `waveshare_p4_touch`, without
+`esphome.`. Selecting a different phone clears these manual settings.
+
+Press **Screenshot** to wake the display and refresh it before touching any
+controls. Tap to press a button, hold to open its alternatives, or drag to
+scroll. Use **Enlarge** on narrow screens. Gestures go to the actual device,
+including dial and hangup actions.
+
+With `take_screenshot_if_changed` in the firmware, **Live updates** samples
+once a second on small displays and every two seconds on large displays
+such as the 1280 by 800 P4. It stops when hidden or after one minute
+without interaction.
+Only changed JPEGs receive a new ID. The display is a sequence of snapshots,
+so refresh an old view before placing a call.
+
 </details>
 
 #### Move an ESPHome phone to another SIP account

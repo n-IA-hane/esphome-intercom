@@ -23,6 +23,14 @@ const {
 
 const { ensureNativeForm } = await import(`./voip-stack-form.js?v=${encodeURIComponent(VOIP_STACK_MODULE_VERSION)}`);
 
+const REMOTE_FIELDS = {
+  remote_image: { entity: { filter: { domain: "image" } } },
+  remote_service: { text: {} },
+  remote_backlight: { entity: { filter: { domain: "light" } } },
+  remote_capture_id: { entity: { filter: { domain: "sensor" } } },
+  remote_capture_status: { entity: { filter: { domain: "sensor" } } },
+};
+
 class VoipStackCardEditor extends HTMLElement {
   constructor() {
     super();
@@ -143,20 +151,34 @@ class VoipStackCardEditor extends HTMLElement {
       mode: "Card Mode",
       device_id: mode === "sip_account" ? "SIP account" : "VoIP Device",
       name: "Card Name (optional)", title: "Title (optional)",
+      remote_control: "Open in remote control mode",
+      remote_image: "Screen image",
+      remote_service: "ESPHome action prefix",
+      remote_backlight: "Screen backlight",
+      remote_capture_id: "Capture ID sensor",
+      remote_capture_status: "Capture status sensor",
       show_extended_info: "Extended information",
       show_recording_controls: "Show recording controls",
     }[name] || name);
   }
 
   _formData() {
-    return {
-      mode: this._config.mode || this._config.card_mode || "esp_mirror",
+    const mode = this._config.mode || this._config.card_mode || "esp_mirror";
+    const data = {
+      mode,
       device_id: this._config.device_id || this._config.entity_id || "",
       name: this._config.name || "",
       title: this._config.title ?? this._config.name ?? "",
       show_extended_info: !!this._config.show_extended_info,
       show_recording_controls: !!this._config.show_recording_controls,
     };
+    if (mode === "esp_mirror") {
+      data.remote_control = this._config.remote_control === true;
+      if (data.remote_control) {
+        for (const key of Object.keys(REMOTE_FIELDS)) data[key] = this._config[key] || "";
+      }
+    }
+    return data;
   }
 
   _formChanged(event) {
@@ -181,6 +203,10 @@ class VoipStackCardEditor extends HTMLElement {
         delete config.endpoint_id;
       }
     }
+    if (before.mode === "esp_mirror" && Object.hasOwn(values, "device_id") && values.device_id !== before.device_id) {
+      // Manual bindings belong to the previous phone.
+      for (const key of Object.keys(REMOTE_FIELDS)) delete config[key];
+    }
     if (changed) this._dispatchConfig(config);
   }
 
@@ -190,6 +216,7 @@ class VoipStackCardEditor extends HTMLElement {
     const mode = this._config.mode || this._config.card_mode || "esp_mirror";
     const accountMode = mode === "sip_account";
     const phonebookMode = mode === "phonebook";
+    const remote = mode === "esp_mirror" && this._config.remote_control === true;
     const selectableDevices = accountMode
       ? this._devices.filter(device => this._isAccountDevice(device) &&
         device.can_control !== false && !!device.device_id)
@@ -215,11 +242,15 @@ class VoipStackCardEditor extends HTMLElement {
       { name: "device_id", visible: controlVisible, selector: { select: { options, mode: "dropdown" } } },
       { name: "name", visible: controlVisible, selector: { text: {} } },
       { name: "title", visible: { field: "mode", value: "phonebook" }, selector: { text: {} } },
-      { name: "show_extended_info", visible: controlVisible, selector: { boolean: {} } },
+      ...(mode === "esp_mirror" ? [{ name: "remote_control", selector: { boolean: {} } }] : []),
+      ...(remote ? Object.entries(REMOTE_FIELDS).map(([name, selector]) => ({ name, selector })) :
+        [{ name: "show_extended_info", visible: controlVisible, selector: { boolean: {} } }]),
       { name: "show_recording_controls", visible: { field: "mode", value: "sip_account" }, selector: { boolean: {} } },
     ];
     els.form.data = this._formData();
-    els.modeInfo.textContent = this._t(phonebookMode
+    els.modeInfo.textContent = this._t(remote
+      ? "Leave these fields blank for automatic setup. Enter only the action prefix, for example waveshare_p4_touch."
+      : phonebookMode
       ? "Scrollable view of the shared VoIP phonebook."
       : accountMode
         ? "Use any authorized SIP account. Leave unselected to use the preferred account."
@@ -239,6 +270,8 @@ class VoipStackCardEditor extends HTMLElement {
     const newConfig = { ...this._config };
     if (value === "sip_account" || value === "phonebook") {
       newConfig.mode = value;
+      delete newConfig.remote_control;
+      for (const key of Object.keys(REMOTE_FIELDS)) delete newConfig[key];
       delete newConfig.device_id;
       delete newConfig.entity_id;
       delete newConfig.endpoint_id;
