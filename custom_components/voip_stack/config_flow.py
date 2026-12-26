@@ -663,13 +663,24 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         """Set the shared STT pair independently of the telephone menu voice."""
         from homeassistant.components import stt
         from homeassistant.exceptions import ServiceValidationError
+        from homeassistant.helpers.selector import LanguageSelector
+        from homeassistant.util.language import matches
 
         from .ha.configuration.account_records import phone_subentries
         from .ha.media.mailbox_actions import transcription_provider
 
         entry = self._get_reconfigure_entry()
         errors = {}
+        engines = {}
+        if stt.DATA_COMPONENT in self.hass.data:
+            for entity_id in self.hass.states.async_entity_ids(stt.DOMAIN):
+                engine = stt.async_get_speech_to_text_entity(self.hass, entity_id)
+                if engine is not None and engine.available:
+                    engines[entity_id] = set(engine.supported_languages)
+        previous = entry.data.get(CONF_VOICEMAIL_STT_ENTITY_ID), entry.data.get(CONF_VOICEMAIL_STT_LANGUAGE)
         if user_input is not None:
+            if user_input.get("voicemail_stt_clear"):
+                user_input = {}
             entity = user_input.get(CONF_VOICEMAIL_STT_ENTITY_ID, "")
             language = user_input.get(CONF_VOICEMAIL_STT_LANGUAGE, "").strip()
             data = dict(entry.data)
@@ -678,8 +689,9 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
             elif len(language) > 64:
                 errors["base"] = "voicemail_stt_unsupported"
             elif entity:
-                previous = data.get(CONF_VOICEMAIL_STT_ENTITY_ID), data.get(CONF_VOICEMAIL_STT_LANGUAGE)
-                if (entity, language) != previous:
+                if (entity, language) != previous and entity in engines and language not in engines[entity]:
+                    errors[CONF_VOICEMAIL_STT_LANGUAGE] = "phone_language_unsupported"
+                elif (entity, language) != previous:
                     try:
                         transcription_provider(self.hass, entity, language)
                     except ServiceValidationError:
@@ -698,25 +710,30 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
             if not errors:
                 return self.async_update_and_abort(entry, data=data, reason="reconfigure_successful")
 
-        # HA's language picker hides its clear button. Offer the STT language
-        # tags in a clearable selector and check the chosen engine on submit.
-        languages = set()
-        if stt.DATA_COMPONENT in self.hass.data:
-            for entity_id in self.hass.states.async_entity_ids(stt.DOMAIN):
-                if engine := stt.async_get_speech_to_text_entity(self.hass, entity_id):
-                    languages.update(engine.supported_languages)
-        schema = vol.Schema({
+        suggested = dict(entry.data if user_input is None else user_input)
+        if user_input is None and not any(previous) and len(engines) == 1:
+            provider, supported = next(iter(engines.items()))
+            suggested[CONF_VOICEMAIL_STT_ENTITY_ID] = provider
+            if preferred := matches(self.hass.config.language, sorted(supported), self.hass.config.country):
+                suggested[CONF_VOICEMAIL_STT_LANGUAGE] = preferred[0]
+
+        # HA renders localized language names and submits the provider's exact
+        # tag. Retain the saved pair even if the engine is temporarily offline.
+        selected = suggested.get(CONF_VOICEMAIL_STT_ENTITY_ID)
+        languages = set(engines[selected]) if selected in engines else set().union(*engines.values())
+        if previous[1]:
+            languages.add(previous[1])
+        fields = {
             vol.Optional(CONF_VOICEMAIL_STT_ENTITY_ID): EntitySelector(EntitySelectorConfig(domain="stt")),
-            vol.Optional(CONF_VOICEMAIL_STT_LANGUAGE): SelectSelector(
-                SelectSelectorConfig(options=sorted(languages), mode="dropdown", custom_value=True)
-            ),
-        })
+            vol.Optional(CONF_VOICEMAIL_STT_LANGUAGE): LanguageSelector({"languages": sorted(languages)}),
+        }
+        if any(previous):
+            # The native language selector has no clear button.
+            fields[vol.Optional("voicemail_stt_clear")] = BooleanSelector()
         return self.async_show_form(
             step_id="voicemail_transcription",
             errors=errors,
-            data_schema=self.add_suggested_values_to_schema(
-                schema, entry.data if user_input is None else user_input
-            ),
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(fields), suggested),
         )
 
     async def async_step_voicemail(self, user_input=None):

@@ -276,7 +276,8 @@
         "description": "اختر مزوّد تحويل الكلام إلى نص واللغة الافتراضيين. فعّل النسخ النصي لكل حساب SIP على حدة. إذا كان المزوّد سحابيًا، فسيتلقى الصوت.",
         "data": {
           "voicemail_stt_entity_id": "مزوّد تحويل الكلام إلى نص",
-          "voicemail_stt_language": "لغة النسخ النصي"
+          "voicemail_stt_language": "لغة النسخ النصي",
+          "voicemail_stt_clear": "إزالة المزوّد واللغة الافتراضيين"
         }
       },
       "voicemail_language": {

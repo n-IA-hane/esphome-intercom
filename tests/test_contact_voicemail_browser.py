@@ -466,3 +466,46 @@ def test_retarget_without_a_sender_requires_setup_or_turning_delivery_off(contac
     expect(dialog).to_have_count(0)
     action, = calls(page, "set_voicemail")
     assert action["enabled"] and action["delivery"] == "off"
+
+
+@pytest.mark.parametrize("conflict", ["none", "contact", "mailbox"])
+def test_transcription_is_checked_before_any_write_and_rechecks_after_setup(contacts, conflict):
+    from playwright.sync_api import expect
+
+    page = contacts
+    page.evaluate("""async () => {
+      accounts[0].voicemail.transcription_available = false;
+      person = {...fixtures.pizza, name:'Office', display_name:'Office', revision:'initial',
+        account_links:[{entry_id:'pbx', subentry_id:'desk'}]};
+      const previous = handlers.accounts;
+      handlers.accounts = async req => structuredClone(await previous(req));
+      await panel.loadList();
+    }""")
+    page.get_by_role("button", name="Edit Office").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Email address").fill("updated@example.org")
+    dialog.get_by_label("Voicemail", exact=True).check()
+    dialog.get_by_label("Transcribe new messages").check()
+    save = dialog.get_by_role("button", name="Save", exact=True)
+    save.click()
+    expect(dialog.get_by_role("alert")).to_contain_text("speech recognition")
+    expect(dialog.get_by_role("alert")).to_contain_text("Reconfigure > Voicemail transcription")
+    link = dialog.get_by_role("link", name="Open VoIP Stack settings")
+    expect(link).to_have_attribute("target", "_blank")
+    assert not calls(page, "save") and not calls(page, "set_voicemail")
+    page.evaluate("""conflict => {
+      accounts[0].voicemail.transcription_available = true;
+      person.revision = "after-reload";
+      if (conflict === "contact") person.name = "Renamed";
+      if (conflict === "mailbox") accounts[0].voicemail.revision = "changed";
+    }""", conflict)
+    save.click()
+    if conflict != "none":
+        expect(dialog.get_by_role("alert")).to_contain_text("changed")
+        assert not calls(page, "save") and not calls(page, "set_voicemail")
+        return
+    expect(dialog).to_have_count(0)
+    saved, = calls(page, "save")
+    assert saved["previous_revision"] == "after-reload"
+    assert saved["contact"]["email"] == "updated@example.org"
+    assert calls(page, "set_voicemail")[0]["transcription_enabled"]

@@ -276,7 +276,8 @@
         "description": "Choose the default speech-to-text provider and language. Turn on transcription separately for each SIP account. A cloud provider receives the audio.",
         "data": {
           "voicemail_stt_entity_id": "Speech-to-text provider",
-          "voicemail_stt_language": "Transcription language"
+          "voicemail_stt_language": "Transcription language",
+          "voicemail_stt_clear": "Clear the default provider and language"
         }
       },
       "voicemail_language": {

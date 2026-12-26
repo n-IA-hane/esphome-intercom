@@ -276,7 +276,8 @@
         "description": "Escolha o serviço de reconhecimento de fala e o idioma padrão. Ative a transcrição em cada conta SIP. Um serviço em nuvem recebe o áudio.",
         "data": {
           "voicemail_stt_entity_id": "Serviço de reconhecimento de fala",
-          "voicemail_stt_language": "Idioma da transcrição"
+          "voicemail_stt_language": "Idioma da transcrição",
+          "voicemail_stt_clear": "Remover o provedor e o idioma padrão"
         }
       },
       "voicemail_language": {

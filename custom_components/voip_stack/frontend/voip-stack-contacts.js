@@ -28,6 +28,12 @@ const AUDIENCE = {
   inherit: "Use address book settings",
 };
 
+// A configuration reload renews the directory revision. Compare the full
+// saved contact before accepting a new token for an open editor.
+function contactBaseline(item) {
+  return item && JSON.stringify({...item, revision: undefined});
+}
+
 function visibilityDraft(item, synced = false) {
   const destination = item?.directory_visibility;
   const ids = [...(item?.visible_to || [])];
@@ -1602,6 +1608,7 @@ class ContactsPanel extends HTMLElement {
     draft.hadAudience = Boolean(item?.visible_to?.length);
     draft.ringtone = item?.ringtone_id || "";
     draft.revision = item?.revision;
+    draft.baseline = contactBaseline(item);
     draft.links = [...(item?.account_links || [])];
     draft.previousLinks = [...draft.links];
     draft.accountIdentities = new Map(options?.accounts.map(row =>
@@ -1836,6 +1843,38 @@ class ContactsPanel extends HTMLElement {
   mailboxChanges(draft) {
     return [...draft.mailboxes.values()].filter(box => box.enabled !== box.row.voicemail.enabled
       || (box.enabled && (box.transcribe !== box.row.voicemail.transcription_enabled || box.delivery !== "keep")));
+  }
+
+  async checkMailboxes(draft, live) {
+    const changes = this.mailboxChanges(draft);
+    if (!changes.length) return true;
+    const fail = code => {
+      this.renderEditor(this.translate(MAILBOX_ERRORS[code]));
+      return false;
+    };
+    let latest;
+    try {
+      latest = await this.call("accounts", {include_voicemail: true,
+        ...(draft.id ? {contact_id: draft.id} : {})});
+    } catch (error) {
+      if (!live()) return false;
+      if (MAILBOX_ERRORS[error?.code]) return fail(error.code);
+      this.renderEditor(this.errorText(error));
+      return false;
+    }
+    if (!live()) return false;
+    if (draft.id && (!latest.contact || contactBaseline(latest.contact) !== draft.baseline)) {
+      return fail("contact_changed");
+    }
+    for (const box of changes) {
+      const row = latest.accounts.find(item => item.subentry_id === box.row.subentry_id);
+      if (!row?.voicemail || row.voicemail.revision !== box.row.voicemail.revision ||
+          (row.contact_id && row.contact_id !== draft.id)) return fail("contact_changed");
+      if (box.enabled && box.transcribe && !row.voicemail.transcription_enabled &&
+          row.voicemail.transcription_available === false) return fail("voicemail_transcription_unavailable");
+    }
+    if (draft.id) draft.revision = latest.contact.revision;
+    return true;
   }
 
   async saveMailboxes(draft, live) {
@@ -2116,7 +2155,11 @@ class ContactsPanel extends HTMLElement {
     this.editDialog.oninput = event => {
       if (event.target.type === "text") refreshQuick();
     };
-    const errorBox = error ? h("p", { role: "alert", class: "error", textContent: error }) : "";
+    const errorBox = error ? h("p", {role: "alert", class: "error"}, error,
+      error === t(MAILBOX_ERRORS.voicemail_transcription_unavailable)
+        ? [h("br"), t("Reconfigure > Voicemail transcription"), h("br"),
+          h("a", {class: "button", href: INTEGRATION_URL, target: "_blank", rel: "noopener",
+            textContent: t("Open VoIP Stack settings")})] : null) : "";
     const account = draft.options?.selected;
     const title = draft.id ? t("Edit contact")
       : account && draft.links.some(link => link.subentry_id === account.subentry_id)
@@ -2252,6 +2295,7 @@ class ContactsPanel extends HTMLElement {
     }
     let saved;
     try {
+      if (!await this.checkMailboxes(draft, live) || !live()) return;
       const result = await this.call("save", { contact,
         ...(added.length ? {previous_identities: previous} : {}),
         ...(standalone ? {identity_account_id: draft.identityAccount} : {}),
@@ -2287,6 +2331,7 @@ class ContactsPanel extends HTMLElement {
     // A retry after a failed photo upload updates this contact, never adds another.
     draft.id = saved?.id || draft.id;
     draft.revision = saved?.revision;
+    draft.baseline = contactBaseline(saved);
     if (saved?.numbers) draft.numbers = saved.numbers;
     draft.previousPerson = contact.person;
     draft.previousLinks = [...draft.links];

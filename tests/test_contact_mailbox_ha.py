@@ -130,8 +130,14 @@ async def test_voice_settings_reuse_native_mailbox_and_respect_deletion(ws, spee
     link = {"entry_id": ws.entry.entry_id, "subentry_id": row.subentry_id}
     contact = await linked(ws, link)
     msg = await request(ws, contact, link, transcription_enabled=True)
+    assert settings(await options(ws), link)["transcription_available"] is False
     failed(await ws.call("set_voicemail", **msg), "voicemail_transcription_unavailable")
+    global_speech(ws.hass, speech_entity.entity_id, "it")
+    assert settings(await options(ws), link)["transcription_available"] is False
     global_speech(ws.hass, speech_entity.entity_id, "en")
+    ready = settings(await options(ws), link)
+    assert ready["transcription_available"] and ready["revision"] == msg["revision"]
+    assert not speech_entity.received
     result = ok(await ws.call("set_voicemail", **msg))
     assert result["voicemail"]["transcription_enabled"]
     assert mailbox_settings(ws.hass, "kitchen")["max_seconds"] == 2

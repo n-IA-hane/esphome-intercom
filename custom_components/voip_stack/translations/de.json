@@ -276,7 +276,8 @@
         "description": "Wähle den Standarddienst für Spracherkennung und die Sprache. Aktiviere die Transkription für jedes SIP-Konto separat. Ein Cloud-Dienst erhält die Audiodaten.",
         "data": {
           "voicemail_stt_entity_id": "Spracherkennungsdienst",
-          "voicemail_stt_language": "Sprache der Transkription"
+          "voicemail_stt_language": "Sprache der Transkription",
+          "voicemail_stt_clear": "Standardanbieter und Sprache entfernen"
         }
       },
       "voicemail_language": {

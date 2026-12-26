@@ -276,7 +276,8 @@
         "description": "Choisissez le moteur de reconnaissance vocale et la langue par défaut. Activez la transcription pour chaque compte SIP. Un service cloud reçoit les enregistrements audio.",
         "data": {
           "voicemail_stt_entity_id": "Moteur de reconnaissance vocale",
-          "voicemail_stt_language": "Langue de transcription"
+          "voicemail_stt_language": "Langue de transcription",
+          "voicemail_stt_clear": "Effacer le moteur et la langue par défaut"
         }
       },
       "voicemail_language": {

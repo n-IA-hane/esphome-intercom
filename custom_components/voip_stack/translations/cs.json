@@ -276,7 +276,8 @@
         "description": "Vyberte výchozí službu rozpoznávání řeči a jazyk. Přepis zapněte pro každý účet SIP zvlášť. Cloudové služby obdrží zvukové nahrávky.",
         "data": {
           "voicemail_stt_entity_id": "Služba rozpoznávání řeči",
-          "voicemail_stt_language": "Jazyk přepisu"
+          "voicemail_stt_language": "Jazyk přepisu",
+          "voicemail_stt_clear": "Odebrat výchozího poskytovatele a jazyk"
         }
       },
       "voicemail_language": {

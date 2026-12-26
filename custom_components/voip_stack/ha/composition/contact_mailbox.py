@@ -52,11 +52,30 @@ async def async_mailbox_options(hass, entry):
     ownership = await smtp_delivery.async_recipient_usage(hass, entry)
     _check_runtime(hass, entry, runtime)
     recipients = smtp_delivery.smtp_recipient_details(hass)
+    from ..configuration.mailbox_config import effective_transcription
+    from ..media.mailbox_actions import transcription_provider
+
+    # Check each effective pair once per read. Availability can change without
+    # editing a mailbox, so it must not become part of the revision token.
+    available = {}
+    mailboxes = {}
+    for row in sip_account_subentries(entry):
+        pair = effective_transcription(hass, row.data.get("voicemail", {}))
+        if pair and pair not in available:
+            try:
+                transcription_provider(hass, *pair)
+            except HomeAssistantError:
+                available[pair] = False
+            else:
+                available[pair] = True
+        mailboxes[row.subentry_id] = {
+            **_summary(hass, row, ownership, recipients=recipients),
+            "transcription_available": available.get(pair, False),
+        }
     return {
         "smtp_senders": smtp_delivery.smtp_senders(hass),
         "unused_recipients": [item for item, users in ownership.values() if not users],
-        "voicemail": {row.subentry_id: _summary(hass, row, ownership, recipients=recipients)
-                      for row in sip_account_subentries(entry)},
+        "voicemail": mailboxes,
     }
 
 

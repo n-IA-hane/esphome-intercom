@@ -276,7 +276,8 @@
         "description": "Scegli il motore di riconoscimento vocale e la lingua predefiniti. Attiva la trascrizione sui singoli account SIP. Se scegli un servizio cloud, riceverà l'audio.",
         "data": {
           "voicemail_stt_entity_id": "Motore di riconoscimento vocale",
-          "voicemail_stt_language": "Lingua della trascrizione"
+          "voicemail_stt_language": "Lingua della trascrizione",
+          "voicemail_stt_clear": "Rimuovi il motore e la lingua predefiniti"
         }
       },
       "voicemail_language": {

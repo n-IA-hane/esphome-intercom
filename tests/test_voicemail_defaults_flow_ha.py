@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from homeassistant.data_entry_flow import InvalidData
-from homeassistant.helpers.selector import EntitySelector, SelectSelector
+from homeassistant.helpers.selector import EntitySelector, LanguageSelector
 
 from custom_components.voip_stack.ha.configuration import voicemail_config
 from custom_components.voip_stack.ha.configuration.entry import config_entry
@@ -46,9 +46,11 @@ async def test_stt_without_tts_survives_voice_changes_and_can_be_cleared(hass, e
     form = await open_panel(hass, entry)
     schema = form["data_schema"]
     assert isinstance(schema.schema[ENTITY], EntitySelector)
-    assert isinstance(schema.schema[LANGUAGE], SelectSelector)
-    assert schema.schema[LANGUAGE].config["options"] == ["en", "en-US"]
-    assert schema.schema[LANGUAGE].config["custom_value"]
+    assert isinstance(schema.schema[LANGUAGE], LanguageSelector)
+    assert schema.schema[LANGUAGE].config["languages"] == ["en", "en-US"]
+    with pytest.raises(InvalidData):
+        await hass.config_entries.flow.async_configure(form["flow_id"], {
+            ENTITY: speech_entity.entity_id, LANGUAGE: "ital"})
     assert schema({}) == {}
     configure = hass.config_entries.flow.async_configure
     with pytest.raises(InvalidData):
@@ -71,12 +73,12 @@ async def test_stt_without_tts_survives_voice_changes_and_can_be_cleared(hass, e
 
     form = await open_panel(hass, entry)
     schema = form["data_schema"]
-    assert {str(k): k.description["suggested_value"] for k in schema.schema} == settings
+    assert {str(k): k.description["suggested_value"] for k in schema.schema if k in settings} == settings
     # Defaults on optional keys would silently restore values removed in the UI.
     assert schema({}) == {}
     current = {**entry.data, "sip_registrar_enabled": True}
     hass.config_entries.async_update_entry(entry, data=current)
-    result = await configure(form["flow_id"], {})
+    result = await configure(form["flow_id"], {**settings, "voicemail_stt_clear": True})
     assert result["reason"] == "reconfigure_successful"
     assert dict(entry.data) == {k: v for k, v in current.items() if k not in settings}
 
@@ -104,10 +106,10 @@ async def test_stt_pair_and_provider_are_validated_only_on_change(hass, entry, s
         ({ENTITY: speech_entity.entity_id}, "voicemail_stt_pair"),
         ({LANGUAGE: "en"}, "voicemail_stt_pair"),
         ({ENTITY: "stt.missing", LANGUAGE: "en"}, "voicemail_stt_unsupported"),
-        ({ENTITY: speech_entity.entity_id, LANGUAGE: "it"}, "voicemail_stt_unsupported"),
+        ({ENTITY: speech_entity.entity_id, LANGUAGE: "it"}, "phone_language_unsupported"),
     ]:
         form = await configure(form["flow_id"], changes)
-        assert form["errors"] == {"base": error}
+        assert form["errors"] == {LANGUAGE if error == "phone_language_unsupported" else "base": error}
         assert dict(entry.data) == saved
     speech_entity.supported_sample_rates = []
     form = await configure(form["flow_id"], {ENTITY: speech_entity.entity_id, LANGUAGE: "en"})
@@ -138,3 +140,16 @@ async def test_removing_defaults_checks_current_mailboxes(hass, entry, mailbox, 
         assert result["reason"] == "reconfigure_successful"
         assert ENTITY not in entry.data and LANGUAGE not in entry.data
     assert entry.subentries[account.subentry_id].data == data
+
+
+async def test_single_speech_provider_suggests_ha_language_without_saving(hass, entry, speech_entity):
+    speech_entity.supported_languages = ["af-ZA", "en-US", "it-IT"]
+    hass.config.language = "it"
+    form = await open_panel(hass, entry)
+    schema = form["data_schema"]
+    assert {str(k): k.description["suggested_value"] for k in schema.schema} == {
+        ENTITY: speech_entity.entity_id, LANGUAGE: "it-IT",
+    }
+    assert schema.schema[LANGUAGE].config["languages"] == ["af-ZA", "en-US", "it-IT"]
+    assert ENTITY not in entry.data and LANGUAGE not in entry.data
+    assert not speech_entity.received
