@@ -1,5 +1,8 @@
 {
   "common": {
+    "activity_busy_missed": "Missed call from {caller} to {destination} · Line busy",
+    "activity_busy_incoming": "Missed call from {caller} · Line busy",
+    "activity_busy_outgoing": "Call to {destination} · Line busy",
     "mail_heading": "New voicemail from",
     "mail_caller": "Caller",
     "mail_number": "Number",
@@ -1808,6 +1811,8 @@
             "mode": "Access mode",
             "allow_external": "Allow external calls",
             "advanced_call_context": "Provide advanced call details",
+            "greeting": "Receptionist greeting",
+            "waiting_tone": "Waiting tone",
             "tools": "Call controls",
             "destinations": "Approved destinations",
             "max_calls": "Simultaneous calls to this extension"
@@ -1818,6 +1823,8 @@
             "mode": "An internal assistant can control devices you let it use. A receptionist can handle calls and transfer callers to approved destinations, but cannot control your devices.",
             "allow_external": "Let the receptionist answer outside callers. Choose which calls reach this extension in your incoming call settings.",
             "advanced_call_context": "Send the caller's name, number, Phonebook match, call origin and dialed extension when the call starts. These details do not verify identity. Leave this off to let the caller speak first.",
+            "greeting": "The selected voice reads this text on answer, without sending caller details to the agent. Leave blank for the usual opening.",
+            "waiting_tone": "Receptionist only. Play a short tone after 1.5 seconds if the agent is still preparing its reply.",
             "tools": "Phone availability and presence are separate checks. Each applies to all approved SIP accounts for this assistant. Presence uses the linked person's Home zone.",
             "destinations": "Choose which extensions, ring groups and queues callers can reach through this receptionist. These permissions are independent of the entities exposed to Assist in Home Assistant. Select each extension separately to let the receptionist check its status or transfer callers to its voicemail. A queue can still send unanswered calls to its own automation or voicemail."
           }
@@ -1830,7 +1837,8 @@
         "invalid_assist_limit": "Enter a whole number from 1 to 16.",
         "assist_phone_conflict": "The name or extension already belongs to another destination.",
         "assist_transfer_targets": "Choose an existing destination for the selected call controls.",
-        "assist_role_tools": "Only the internal assistant can set Do Not Disturb. Only the receptionist can check presence or transfer callers directly to voicemail."
+        "assist_role_tools": "Only the internal assistant can set Do Not Disturb. Only the receptionist can check presence or transfer callers directly to voicemail.",
+        "assist_greeting_invalid": "Only a receptionist can use the greeting or waiting tone. For a greeting, turn off advanced call details and enter up to 500 characters."
       },
       "abort": {
         "reconfigure_successful": "Telephone assistant updated"
@@ -2652,7 +2660,7 @@
     },
     "ambiguous_call_routing": {
       "title": "Conflicting call routes",
-      "description": "A call was declined because equally specific automations with the same priority chose different routes. Check the traces of automations using the destination request trigger. Narrow their conditions or give the preferred rule a higher priority."
+      "description": "{rules}\n\nA call was declined because equally specific automations with the same priority chose different routes. Check the traces of automations using the destination request trigger. Narrow their conditions or give the preferred rule a higher priority."
     }
   },
   "exceptions": {
@@ -4342,11 +4350,11 @@
     },
     "select_inbound_destination": {
       "name": "Select inbound call destination",
-      "description": "Send a new inbound call to a phone, group, extension or Assist. Normally only Destination is needed.",
+      "description": "Choose where to send an incoming call. Select a mailbox for immediate voicemail or as a fallback if the selected phone is offline.",
       "fields": {
         "destination": {
           "name": "Destination",
-          "description": "Phonebook name, group, extension, registered phone, Assist extension, SIP URI or routable number."
+          "description": "Phonebook name, group, extension, registered phone, voicemail, Assist extension, SIP URI or routable number."
         },
         "call_id": {
           "name": "Call ID",

@@ -1,5 +1,8 @@
 {
   "common": {
+    "activity_busy_missed": "Chiamata persa da {caller} a {destination} · Linea occupata",
+    "activity_busy_incoming": "Chiamata persa da {caller} · Linea occupata",
+    "activity_busy_outgoing": "Chiamata a {destination} · Linea occupata",
     "mail_heading": "Nuovo messaggio da",
     "mail_caller": "Chiamante",
     "mail_number": "Numero",
@@ -1808,6 +1811,8 @@
             "mode": "Modalità di accesso",
             "allow_external": "Consenti chiamate esterne",
             "advanced_call_context": "Fornisci dettagli avanzati sulla chiamata",
+            "greeting": "Saluto del receptionist",
+            "waiting_tone": "Segnale di attesa",
             "tools": "Comandi di chiamata",
             "destinations": "Destinazioni autorizzate",
             "max_calls": "Chiamate simultanee a questo interno"
@@ -1818,6 +1823,8 @@
             "mode": "L'assistente interno può controllare i dispositivi che gli hai autorizzato. Il receptionist può gestire le chiamate e trasferirle alle sole destinazioni consentite. Non può controllare i dispositivi di casa.",
             "allow_external": "Permetti al receptionist di rispondere a chi chiama da fuori. Nelle impostazioni delle chiamate in ingresso scegli quali chiamate inviare a questo interno.",
             "advanced_call_context": "A inizio chiamata invia nome, numero, contatto trovato in rubrica, provenienza e interno chiamato. Questi dati non provano chi stia chiamando. Lascia disattivato se vuoi che parli prima il chiamante.",
+            "greeting": "La voce scelta legge questo testo alla risposta, senza inviare i dati del chiamante all'agente. Lascia vuoto per mantenere l'avvio abituale.",
+            "waiting_tone": "Solo per il receptionist. Dopo 1,5 secondi emette un breve segnale se l'agente sta ancora preparando la risposta.",
             "tools": "Disponibilità telefonica e presenza della persona sono due verifiche indipendenti. Ciascuna vale per tutti gli account SIP autorizzati per questo assistente. La presenza si basa sulla zona Casa.",
             "destinations": "Scegli gli interni, i gruppi di squillo e le code raggiungibili tramite questa receptionist. Le autorizzazioni telefoniche sono indipendenti dalle entità esposte ad Assist in Home Assistant. Seleziona ogni interno singolarmente per consentire alla receptionist di verificarne lo stato o trasferire la chiamata alla sua segreteria. Se nessuno risponde, la coda può inviare la chiamata alla propria automazione o segreteria."
           }
@@ -1830,7 +1837,8 @@
         "invalid_assist_limit": "Inserisci un numero intero da 1 a 16.",
         "assist_phone_conflict": "Il nome o l'interno appartiene già a un'altra destinazione.",
         "assist_transfer_targets": "Scegli una destinazione esistente per i comandi di chiamata selezionati.",
-        "assist_role_tools": "Solo l'assistente interno può impostare Non disturbare. Solo il receptionist può verificare la presenza o trasferire le chiamate direttamente alla segreteria."
+        "assist_role_tools": "Solo l'assistente interno può impostare Non disturbare. Solo il receptionist può verificare la presenza o trasferire le chiamate direttamente alla segreteria.",
+        "assist_greeting_invalid": "Solo il receptionist può usare saluto e segnale di attesa. Per il saluto disattiva i dettagli avanzati e inserisci fino a 500 caratteri."
       },
       "abort": {
         "reconfigure_successful": "Assistente telefonico aggiornato"
@@ -2652,7 +2660,7 @@
     },
     "ambiguous_call_routing": {
       "title": "Regole di chiamata in conflitto",
-      "description": "Il centralino ha rifiutato una chiamata perché due automazioni con filtri di pari precisione e uguale priorità hanno scelto percorsi diversi. Controlla le tracce delle automazioni che scelgono la destinazione. Distingui meglio le condizioni o alza la priorità della regola che deve prevalere."
+      "description": "{rules}\n\nIl centralino ha rifiutato una chiamata perché due automazioni con filtri di pari precisione e uguale priorità hanno scelto percorsi diversi. Controlla le tracce delle automazioni che scelgono la destinazione. Distingui meglio le condizioni o alza la priorità della regola che deve prevalere."
     }
   },
   "exceptions": {
@@ -4342,11 +4350,11 @@
     },
     "select_inbound_destination": {
       "name": "Seleziona destinazione della chiamata in ingresso",
-      "description": "Scegli dove far squillare la chiamata prima che inizi lo squillo. Usa questa azione con l'attivatore Destinazione della chiamata VoIP da scegliere.",
+      "description": "Scegli dove inviare la chiamata in ingresso. Puoi selezionare una segreteria come destinazione immediata o di riserva se il telefono è offline.",
       "fields": {
         "destination": {
           "name": "Destinazione",
-          "description": "Nome in rubrica, gruppo, interno, telefono registrato, interno Assist, URI SIP o numero instradabile."
+          "description": "Nome in rubrica, gruppo, interno, telefono registrato, segreteria, interno Assist, URI SIP o numero instradabile."
         },
         "call_id": {
           "name": "ID chiamata",

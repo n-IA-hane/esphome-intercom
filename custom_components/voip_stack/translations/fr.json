@@ -1,5 +1,8 @@
 {
   "common": {
+    "activity_busy_missed": "Appel manqué de {caller} à {destination} · Ligne occupée",
+    "activity_busy_incoming": "Appel manqué de {caller} · Ligne occupée",
+    "activity_busy_outgoing": "Appel à {destination} · Ligne occupée",
     "mail_heading": "Nouveau message vocal de",
     "mail_caller": "Appelant",
     "mail_number": "Numéro",
@@ -1808,6 +1811,8 @@
             "mode": "Mode d'accès",
             "allow_external": "Autoriser les appels externes",
             "advanced_call_context": "Fournir les détails avancés de l'appel",
+            "greeting": "Message d'accueil",
+            "waiting_tone": "Signal d'attente",
             "tools": "Commandes d'appel",
             "destinations": "Destinations autorisées",
             "max_calls": "Appels simultanés vers ce poste"
@@ -1818,6 +1823,8 @@
             "mode": "L'assistant interne peut contrôler les appareils que vous lui autorisez. L'accueil peut gérer les appels et les transférer vers les seules destinations autorisées. Il ne peut pas contrôler vos appareils.",
             "allow_external": "Autorisez l'accueil à répondre aux appels externes. Dans les réglages des appels entrants, choisissez les appels à envoyer à ce poste.",
             "advanced_call_context": "Transmettez le nom, le numéro, la fiche trouvée, la provenance et le poste appelé en début d'appel. Ces données ne prouvent pas l'identité. Désactivez cette option pour laisser l'appelant parler en premier.",
+            "greeting": "La voix choisie lit ce texte au décroché sans envoyer les données de l'appelant à l'agent. Laissez vide pour conserver le début habituel.",
+            "waiting_tone": "Réception uniquement. Un court signal retentit après 1,5 seconde si l'agent prépare encore sa réponse.",
             "tools": "La disponibilité et la présence sont deux contrôles indépendants pour tous les comptes SIP autorisés de cet assistant. La présence utilise la zone Domicile.",
             "destinations": "Choisissez les postes, groupes de sonnerie et files d'attente que les appelants peuvent joindre via cet accueil. Ces autorisations sont indépendantes des entités exposées à Assist dans Home Assistant. Sélectionnez chaque poste individuellement pour autoriser l'accueil à vérifier son état ou à transférer les appels vers sa messagerie vocale. Une file peut envoyer les appels sans réponse à son automatisation ou à sa messagerie vocale."
           }
@@ -1830,7 +1837,8 @@
         "invalid_assist_limit": "Saisissez un entier de 1 à 16.",
         "assist_phone_conflict": "Le nom ou le poste appartient déjà à une autre destination.",
         "assist_transfer_targets": "Choisissez une destination existante pour les commandes d'appel sélectionnées.",
-        "assist_role_tools": "Seul l'assistant interne peut régler le mode Ne pas déranger. Seul l'accueil peut vérifier la présence ou transférer les appels directement vers la messagerie vocale."
+        "assist_role_tools": "Seul l'assistant interne peut régler le mode Ne pas déranger. Seul l'accueil peut vérifier la présence ou transférer les appels directement vers la messagerie vocale.",
+        "assist_greeting_invalid": "Ces options sont réservées à la réception. Pour le message d'accueil, désactivez les détails avancés et saisissez 500 caractères maximum."
       },
       "abort": {
         "reconfigure_successful": "Assistant téléphonique mis à jour"
@@ -2652,7 +2660,7 @@
     },
     "ambiguous_call_routing": {
       "title": "Conflit de routage des appels",
-      "description": "Un appel a été refusé car des automatisations de même priorité ont choisi des routes différentes. Consultez leurs traces et précisez les conditions ou augmentez la priorité de la règle souhaitée."
+      "description": "{rules}\n\nUn appel a été refusé car des automatisations de même priorité ont choisi des routes différentes. Consultez leurs traces et précisez les conditions ou augmentez la priorité de la règle souhaitée."
     }
   },
   "exceptions": {
@@ -4342,11 +4350,11 @@
     },
     "select_inbound_destination": {
       "name": "Select inbound call destination",
-      "description": "Send a new inbound call to a phone, group, extension or Assist. Normally only Destination is needed.",
+      "description": "Choisissez où envoyer l'appel entrant. Sélectionnez une messagerie vocale comme destination immédiate ou de secours si le téléphone choisi est hors ligne.",
       "fields": {
         "destination": {
           "name": "Destination",
-          "description": "Phonebook name, group, extension, registered phone, Assist extension, SIP URI or routable number."
+          "description": "Nom de l'annuaire, groupe, poste, téléphone enregistré, messagerie vocale, poste Assist, URI SIP ou numéro joignable."
         },
         "call_id": {
           "name": "Call ID",

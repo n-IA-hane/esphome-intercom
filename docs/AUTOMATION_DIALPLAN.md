@@ -586,7 +586,11 @@ priorities or use one automation with **Choose**. Equal-ranked proposals for
 the same destination and options are accepted once. Conflicting choices at
 the same rank reject the call with `ambiguous_destination` (SIP `485`) before
 any proposed destination rings. This includes choosing different outgoing
-lines for the same destination.
+lines for the same destination. Open **Settings > System > Repairs** to see
+the names and entity IDs of the conflicting automations. Only the highest
+ranked rules that submitted choices are listed. Give the intended rule a
+higher priority before testing the door station again. The offline fallback
+applies after selecting a route, so it cannot resolve a tie.
 
 A lower-ranked proposal waits while a higher-ranked rule is still evaluating
 its conditions. If that rule finishes without proposing a route, the lower
@@ -850,7 +854,11 @@ and outside that time window.
 
 For a doorbell on a local SIP account, use **Caller account** instead of the
 trunk filter. Choose the doorbell and set the destination to the phone that
-should ring during those hours.
+should ring during those hours. To let visitors leave a message immediately,
+choose **Voicemail for Office** under **Destination**. To use the mailbox
+only when the selected phone is offline, choose it under **Options > Fallback
+destination if offline** and leave **Use the original destination if offline**
+off. Office must have voicemail enabled.
 
 For a single office phone that can go offline, enable **Use the original
 destination if offline** or choose a specific fallback destination. Leave both

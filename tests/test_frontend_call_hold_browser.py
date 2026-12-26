@@ -106,3 +106,49 @@ def test_remote_hold_permissions_and_late_errors_never_control_a_successor(popup
     expect(control).to_have_accessible_name("Riprendi")
     page.evaluate("push({state:'idle',call_id:'active-call',generation:8,terminal_reason:'local_hangup'})")
     expect(control).to_be_hidden()
+
+
+@pytest.mark.parametrize("embedded", [False, True])
+def test_busy_caller_visible_over_video_then_idle_until_dismissed(popup_page, embedded):
+    page = popup_page
+    mount_active_call(page, embedded)
+    page.evaluate("""() => {
+      hass.language='it';
+      card._syncNativeCameraCard=()=>true;
+      card._render();
+      window.busy = dest => __voipStackEngine._onBusEvent({event_type:'voip_stack.call',
+        data:{state:'busy',pbx_phase:'terminated',reason:'busy',dest_endpoint_id:dest,
+        caller:'Citofono',call_id:'rejected',generation:8}});
+      busy("another");
+    }""")
+    notice = page.locator("voip-stack-card .status-reason")
+    assert not notice.is_visible()
+    page.evaluate("busy(phone.endpoint_id)")
+    assert notice.is_visible()
+    assert notice.inner_text() == "Chiamata persa mentre eri occupato · Citofono"
+    assert page.evaluate("card._els.card.classList.contains('video-active')")
+    page.evaluate("""() => {
+      card._syncNativeCameraCard=()=>false;
+      push({state:'idle',call_id:'active-call',terminal_reason:'local_hangup'});
+      if(embedded) for(const r of streams) if(r.active&&r.request.type==='voip_stack/subscribe_phone_states')
+        r.callback({kind:'delta',revision:2,phones:[{...phone,state:'idle',calls:[]}]});
+    }""")
+    line = page.locator(".notice") if embedded else notice
+    assert line.is_visible() and "Citofono" in line.inner_text()
+    line.click()
+    assert "Citofono" not in line.inner_text()
+    assert page.evaluate("services") == []
+
+
+@pytest.mark.parametrize("embedded", [False, True])
+def test_other_participant_hold_is_visible_without_granting_resume(popup_page, embedded):
+    page = popup_page
+    mount_active_call(page, embedded)
+    page.evaluate("push({remote_held:true,local_held:false,can_hold:false,can_resume:false})")
+    label = page.locator(".call-label" if embedded else ".status")
+    assert "On hold" in label.inner_text()
+    assert not page.locator(".hold-control").is_visible()
+    assert page.get_by_role("button", name="Transfer call", exact=True).is_visible()
+    assert page.get_by_role("button", name="Park call", exact=True).is_visible()
+    page.evaluate("push({remote_held:false,can_hold:true})")
+    assert "On hold" not in label.inner_text()

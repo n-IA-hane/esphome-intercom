@@ -129,7 +129,8 @@ async def async_update_phone_service_selectors(hass: HomeAssistant, directory: P
                            "fallback_join_empty", "fallback_key", "targets"}:
                 continue
             options = destination_options
-            if key == "destination" and action in {"call", "forward", "transfer"}:
+            if ((key == "destination" and action in {"call", "forward", "transfer"})
+                    or (action == "select_inbound_destination" and key in {"destination", "fallback_destination"})):
                 options = [*options, *choices]
             field["selector"] = {"select": {"options": options, "custom_value": True,
                                              "mode": "dropdown", "multiple": key == "targets"}}

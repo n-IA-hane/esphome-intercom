@@ -62,6 +62,14 @@ In **Add telephone assistant**, choose what this extension can do.
 - **Assist pipeline** selects the saved voice assistant. An internal
   extension can use your preferred assistant. Reception requires an
   explicit selection.
+- **Receptionist greeting** lets the selected voice say, for example,
+  "Good morning. How can I help?" before listening. The greeting goes
+  straight to text-to-speech. Leave **Provide advanced call details** off
+  when using a fixed greeting. To let the caller speak first, leave both
+  the greeting and advanced details off.
+- **Waiting tone** plays a quiet cue after 1.5 seconds while the receptionist
+  prepares a reply. The cue repeats during longer waits and stops before the
+  spoken reply. It does not shorten the provider's response time.
 - **Call controls** apply to the current call. Enable **Transfer this
   call** and choose at least one entry under **Approved destinations** to let
   Reception put callers through. If a direct transfer goes unanswered,
@@ -210,6 +218,12 @@ Additional assistants need **Transfer this call** and the destination in
 their approved list. For a tool-capable agent such as OpenAI Conversation,
 select the Assist API for this internal role. For local sentence recognition,
 install your language file as described below.
+
+If a contact and an area share a name, the internal assistant asks which
+one you mean. In English or Italian, answer **the area** or **the contact**
+(**l'area** or **il contatto**) on your next turn. For example, after
+**Chiama Cucina**, answering **l'area** rings the eligible phones in
+Cucina together. The same destination permissions still apply.
 
 Enable **Assist intents** to add two account features to the original
 internal assistant. For an additional internal assistant, also select each

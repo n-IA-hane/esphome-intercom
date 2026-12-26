@@ -98,10 +98,24 @@ async def request_route_window(hass, session, *, invite=None, decision=None,
             from ..configuration.const import DOMAIN
 
             issue_id = "ambiguous_call_routing"
-            if ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None:
+            from homeassistant.helpers import entity_registry as er
+
+            entities = er.async_get(hass)
+            labels = []
+            for rule_id in proposals.conflicting_rules:
+                entity_id = entities.async_get_entity_id("automation", "automation", rule_id)
+                state = hass.states.get(entity_id) if entity_id else None
+                if state is not None:
+                    labels.append(f"{state.name} ({entity_id})")
+                elif entity_id:
+                    labels.append(entity_id)
+            placeholders = {"rules": ", ".join(sorted(labels)) or "?"}
+            issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+            if issue is None or issue.translation_placeholders != placeholders:
                 _LOGGER.warning("Conflicting VoIP routing automations rejected a call. Check routing priorities")
                 ir.async_create_issue(hass, DOMAIN, issue_id, is_fixable=False, is_persistent=False,
-                    severity=ir.IssueSeverity.WARNING, translation_key=issue_id)
+                    severity=ir.IssueSeverity.WARNING, translation_key=issue_id,
+                    translation_placeholders=placeholders)
 
     proposals = RouteProposalWindow(dict(registration_data(hass).route_trigger_filters),
                                     valid=valid, ambiguous=ambiguous,

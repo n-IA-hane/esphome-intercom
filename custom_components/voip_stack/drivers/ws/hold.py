@@ -116,7 +116,7 @@ def adopt_document_media(driver: LegDriver, *, hold_requested: bool | None = Non
     return adopt_installed_media(driver, _InstalledDocumentMedia(audio, video, hold_requested))
 
 
-def hold_participants(session, endpoint_id):
+def _document_pair(session, endpoint_id):
     """Only a live, established two-party conversation can be held from a document."""
     from .participants import find_document_participant
     from .web_participation_driver import WebLegDriver
@@ -140,18 +140,29 @@ def hold_participants(session, endpoint_id):
     if not peer.driver.current() or (document_audio_port(peer) is None
             and (peer.media is None or peer.media.audio is None)):
         return None
-    if isinstance(peer.driver, WebLegDriver) and peer.driver.local_hold is not None:
-        return None
     return leg, peer
 
 
+def _peer_holds_document(peer):
+    from .web_participation_driver import WebLegDriver
+
+    return isinstance(peer.driver, WebLegDriver) and peer.driver.local_hold is not None
+
+
+def hold_participants(session, endpoint_id):
+    """Only the initiating document may release its own hold."""
+    pair = _document_pair(session, endpoint_id)
+    return pair if pair is not None and not _peer_holds_document(pair[1]) else None
+
+
 def document_hold_actions(session, endpoint_id):
-    pair = hold_participants(session, endpoint_id)
-    held = pair is not None and pair[0].driver.local_hold is not None
-    remote_held = bool(pair is not None and pair[1].accepted_media is not None
-                       and pair[1].accepted_media.remotely_held)
+    pair = _document_pair(session, endpoint_id)
+    peer_hold = pair is not None and _peer_holds_document(pair[1])
+    held = pair is not None and not peer_hold and pair[0].driver.local_hold is not None
+    remote_held = peer_hold or bool(pair is not None and pair[1].accepted_media is not None
+                                   and pair[1].accepted_media.remotely_held)
     return {"can_hold": pair is not None and not held and not remote_held,
-            "can_resume": held, "local_held": held}
+            "can_resume": held, "local_held": held, "remote_held": remote_held and not held}
 
 
 def commit_document_hold(leg, directions: DocumentHold | None, *, camera_allowed: bool) -> None:

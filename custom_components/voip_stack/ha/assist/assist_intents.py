@@ -347,15 +347,25 @@ async def _resolve_contact_or_area(hass: HomeAssistant, raw_name: str) -> Contac
 
 
 def _ask_contact_or_area(intent_obj: Intent, name: str) -> IntentResponse:
-    """Give callers complete utterances that also work with the wildcard sentences."""
+    """Bind a short answer only to an authorized internal telephone call."""
+    from .area import AreaQuestion
+    from .assist_call_tools import call_for_context
+
     response = intent_obj.create_response()
     response.response_type = intent.IntentResponseType.QUERY_ANSWER
+    current = call_for_context(intent_obj.hass, intent_obj.context) if not intent_obj.device_id else None
+    short_answer = (current is not None and current[1].telephone_agent is None
+                    and intent_obj.language.startswith(("it", "en")))
+    if short_answer:
+        current[1].conversation.area_question = AreaQuestion(name, intent_obj.language)
     if intent_obj.language.startswith("it"):
         speech = (f"Trovo {name} come contatto e come area. Chi vuoi chiamare? "
-                  f"Puoi dire chiama il contatto {name} oppure chiama l'area {name}.")
+                  + ("Dì il contatto oppure l'area." if short_answer
+                     else f"Puoi dire chiama il contatto {name} oppure chiama l'area {name}."))
     else:
         speech = (f"{name} is both a contact and an area. Who should I call? "
-                  f"Say call the contact {name} or call the area {name}.")
+                  + ("Say the contact or the area." if short_answer
+                     else f"Say call the contact {name} or call the area {name}."))
     response.async_set_speech(speech)
     return response
 

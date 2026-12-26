@@ -142,6 +142,7 @@ export class VoipStackPopup extends HTMLElement {
     const style = node("style");
     style.textContent = `:host { position:fixed; right:max(16px,env(safe-area-inset-right));
       bottom:calc(88px + env(safe-area-inset-bottom)); z-index:9999; }
+      :host([popover]) { top:auto; left:auto; margin:0; padding:0; border:0; overflow:visible; background:transparent; }
       section { display:flex; align-items:center; gap:8px; padding:8px; border:var(--ha-card-border,1px solid var(--divider-color));
         box-sizing:border-box; max-width:calc(100vw - 32px);
         border-radius:var(--ha-card-border-radius,12px); color:var(--primary-text-color);
@@ -176,6 +177,7 @@ export class VoipStackPopup extends HTMLElement {
     this._answerLink = () => {
       this.syncPreference();
       engine.requestAnswerFromUrl();
+      if (this.minimized) requestAnimationFrame(() => this.renderMini());
     };
     this._pageShown = () => { this.syncPreference(true); this._answerLink(); };
     this._ringtoneChanged = () => {
@@ -191,6 +193,7 @@ export class VoipStackPopup extends HTMLElement {
   }
   connectedCallback() {
     this._detached = false;
+    if (this.showPopover) this.popover = "manual";
     window.addEventListener("location-changed", this._answerLink);
     window.addEventListener("pageshow", this._pageShown);
     window.addEventListener("storage", this._storageChanged);
@@ -428,18 +431,34 @@ export class VoipStackPopup extends HTMLElement {
     catch (error) { this.error = error?.message || String(error); this._mini.title = translate(this._hass, this.error); }
     finally { this._pending = this._hangup.disabled = false; }
   }
+  _showMini(visible) {
+    this._mini.hidden = !visible;
+    if (!this.showPopover || !this.isConnected) return;
+    if (!visible) {
+      if (this.matches(":popover-open")) this.hidePopover();
+      return;
+    }
+    // A native sheet can enter the top layer after navigation. Raise the
+    // existing manual popover only if another surface covers its controls.
+    if (this.matches(":popover-open")) {
+      const box = this._hangup.getBoundingClientRect();
+      if (this._hangup.contains(this.shadowRoot.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) return;
+      this.hidePopover();
+    }
+    this.showPopover();
+  }
   renderMini() {
     const minimized = this.minimized && activeCall(this.state);
     const update = () => {
-      this._mini.hidden = engine.hasVisibleCallControls(this.state);
-      if (this._mini.hidden) return;
+      if (engine.hasVisibleCallControls(this.state)) { this._showMini(false); return; }
       this._caller.textContent = this.state.incoming_display_name || terminalPeerLabel(this.state);
       const start = Number(this.state?.connected_at || 0);
       this._duration.textContent = start ? formatCallDuration(start) : translate(this._hass, "Incoming call");
+      this._showMini(true);
     };
     if (minimized) { this.positionMini(); update(); if (!this._timer) this._timer = setInterval(update, 1000); }
     else {
-      this._mini.hidden = true;
+      this._showMini(false);
       this.restoreMiniHost();
       if (!activeCall(this.state)) this._returnModal = null;
       if (this._timer) { clearInterval(this._timer); this._timer = null; }

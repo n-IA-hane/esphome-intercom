@@ -180,3 +180,33 @@ async def test_slow_observer_uses_existing_route_deadline_without_discarding_rec
     finally:
         late.set()
         await cleanup(lab, source, runs)
+
+
+async def test_repair_names_only_conflicting_core_automations(browser_route_lab, enable_custom_integrations):
+    from homeassistant.helpers import issue_registry as ir
+    from homeassistant.setup import async_setup_component
+
+    lab, source = browser_route_lab
+    rules = [
+        {"id": key, "alias": label,
+         "triggers": [{"trigger": "voip_stack.route_requested",
+                       "options": {"destination": "bedroom0", "priority": priority}}],
+         "actions": [select(line)]}
+        for key, label, priority, line in (
+            ("door_day", "Door daytime", 1, "home"),
+            ("door_evening", "Door evening", 1, "work"),
+            ("door_fallback", "Fallback", 0, "work"),
+        )
+    ]
+    assert await async_setup_component(lab.hass, "automation", {"automation": rules})
+    await lab.hass.async_start()
+    await lab.hass.async_block_till_done()
+    with pytest.raises(ServiceValidationError):
+        await call_from_browser(lab, source, "bedroom0")
+    issue = ir.async_get(lab.hass).async_get_issue("voip_stack", "ambiguous_call_routing")
+    assert issue is not None
+    labels = issue.translation_placeholders["rules"]
+    assert "Door daytime" in labels and "Door evening" in labels
+    assert "Fallback" not in labels and "bedroom0" not in labels
+    assert not any(peer.invites for peer in lab.phones)
+    await cleanup(lab, source, [])

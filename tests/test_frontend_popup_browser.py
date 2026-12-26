@@ -3163,8 +3163,13 @@ def test_mini_stays_above_map_and_clear_of_bottom_action(popup_page):
       const add = window.add = document.createElement('button');
       add.style.cssText = 'position:fixed;right:16px;bottom:16px;width:56px;height:56px';
       add.textContent = 'Add';
-      map.append(add);
+      const sheet = window.mapSheet = document.createElement('ha-snap-bottom-sheet');
+      sheet.popover = 'manual';
+      sheet.style.cssText = 'position:fixed;inset:auto 0 0;margin:0;width:100%;height:50%;background:white';
+      sheet.append(add);
+      map.attachShadow({mode:'open'}).append(sheet);
       root.shadowRoot.append(map);
+      sheet.showPopover();
     }""")
     incoming(page)
     page.evaluate("push({state:'in_call',connected_at:Date.now()/1000-35})")
@@ -3174,8 +3179,17 @@ def test_mini_stays_above_map_and_clear_of_bottom_action(popup_page):
       return root.shadowRoot.elementFromPoint(b.x+b.width/2,b.y+b.height/2) === popup &&
         b.bottom < add.getBoundingClientRect().top && !!popup._duration.textContent;
     }""")
+    assert page.evaluate("mapSheet.matches(':popover-open')")
+    # An already minimized call also survives navigating into the map.
+    page.evaluate("mapSheet.hidePopover();mapSheet.showPopover();dispatchEvent(new Event('location-changed'))")
+    page.wait_for_function("""() => {
+      const popup = __voipStackPopup, b = popup._hangup.getBoundingClientRect();
+      return root.shadowRoot.elementFromPoint(b.x+b.width/2,b.y+b.height/2) === popup;
+    }""")
     page.locator("voip-stack-popup .hangup").click()
     assert page.evaluate("services.map(item=>item.service)") == ["hangup"]
+    page.evaluate("push({state:'idle',call_id:'incoming-A'})")
+    assert page.evaluate("mapSheet.matches(':popover-open') && !__voipStackPopup.matches(':popover-open')")
 
 
 def test_popup_mute_and_keypad_use_the_active_document_call(popup_page):

@@ -114,6 +114,7 @@ class AssistTurn:
     output: asyncio.Task[None] | None = None
     failed: bool = False
     recognized: str = ""
+    waiting: asyncio.Task[None] | None = None
 
 
 class AssistConversation:
@@ -128,6 +129,7 @@ class AssistConversation:
         self._turn: AssistTurn | None = None
         self.context = Context()
         self.telephone_agent = telephone_agent
+        self.area_question = None
         self.detached = False
 
     def begin_turn(self, *, listen: bool) -> AssistTurn:
@@ -137,6 +139,25 @@ class AssistConversation:
         self._turn = AssistTurn(self.media.acquire_input() if listen else None)
         return self._turn
 
+    async def _waiting_cues(self, turn: AssistTurn) -> None:
+        """Play only while the current receptionist still owns this call."""
+        from ...core.waiting_tone import waiting_tone
+
+        async def cue():
+            yield waiting_tone()
+
+        await self._call.delay(1.5)
+        while not self.detached and self._turn is turn and self._call.current and self._call.can_send:
+            await self._call.play(cue())
+            await self._call.delay(4)
+
+    @staticmethod
+    async def _stop_waiting(turn: AssistTurn) -> None:
+        task, turn.waiting = turn.waiting, None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
     async def stop_turn(self) -> None:
         """Release only this conversation's input, callbacks and TTS task."""
         turn, self._turn = self._turn, None
@@ -144,6 +165,7 @@ class AssistConversation:
             return
         if turn.input is not None:
             turn.input.close()
+        await self._stop_waiting(turn)
         if turn.output is not None and turn.output is not asyncio.current_task():
             turn.output.cancel()
             await asyncio.gather(turn.output, return_exceptions=True)
@@ -206,7 +228,7 @@ class AssistConversation:
             getattr(event, "type", None), "value", getattr(event, "type", "")
         )
         if event_type in {"stt-vad-end", "stt-end"}:
-            if self.telephone_agent is not None and event_type == "stt-end":
+            if event_type == "stt-end":
                 turn.recognized = str(((event.data or {}).get("stt_output") or {}).get("text") or "")
             if turn.input is not None:
                 turn.input.close()
@@ -251,9 +273,15 @@ class AssistConversation:
         """Let the selected agent speak first using the native text pipeline input."""
         self.media.counters["pipeline_runs"] += 1
         turn = self.begin_turn(listen=False)
-        await self._text_turn(conversation_id, self.call_connected_intent, turn)
+        greeting = self.telephone_agent.profile.greeting if self.telephone_agent is not None else ""
+        if greeting:
+            await self._call.wait_ready()
+            self.telephone_agent.verify(self.hass)
+            await self._text_turn(conversation_id, greeting, turn, speak_only=True)
+        else:
+            await self._text_turn(conversation_id, self.call_connected_intent, turn)
 
-    async def _text_turn(self, conversation_id, text, turn):
+    async def _text_turn(self, conversation_id, text, turn, *, speak_only=False):
         from homeassistant.components.assist_pipeline import AudioSettings, PipelineStage
         from homeassistant.components.assist_pipeline.pipeline import PipelineInput, PipelineRun
         from homeassistant.helpers import chat_session
@@ -263,7 +291,15 @@ class AssistConversation:
             pipeline = configured_pipeline(self.hass, self.pipeline_id)
         else:
             await self._call.wait_current()
-            reply = await self.telephone_agent.respond(self.hass, self.context, conversation_id, text)
+            if speak_only:
+                reply = text
+            else:
+                if self.telephone_agent.profile.waiting_tone and self._call.can_send:
+                    turn.waiting = self._call.spawn(self._waiting_cues(turn), name="assist-waiting-tone")
+                try:
+                    reply = await self.telephone_agent.respond(self.hass, self.context, conversation_id, text)
+                finally:
+                    await self._stop_waiting(turn)
             await self._call.wait_current()
             if not reply.strip():
                 return
@@ -303,11 +339,15 @@ class AssistConversation:
             reader.close()
             return False
         self.media.counters["pipeline_runs"] += 1
+        # A question belongs to exactly one following utterance. Keep native
+        # intent matching for that turn, including unrelated voice commands.
+        question, self.area_question = self.area_question, None
         try:
             stages = {}
-            if self.telephone_agent is not None:
+            if self.telephone_agent is not None or question is not None:
                 from homeassistant.components.assist_pipeline import PipelineStage
-                self.telephone_agent.verify(self.hass)
+                if self.telephone_agent is not None:
+                    self.telephone_agent.verify(self.hass)
                 stages["end_stage"] = PipelineStage.STT
             await async_pipeline_from_audio_stream(self.hass, context=self.context,
                 event_callback=partial(self._pipeline_event, turn),
@@ -326,8 +366,10 @@ class AssistConversation:
         await self._call.wait_current()
         if turn.failed:
             raise RuntimeError("Assist pipeline reported an error")
-        if self.telephone_agent is not None and turn.recognized.strip():
-            await self._text_turn(conversation_id, turn.recognized, turn)
+        if turn.recognized.strip() and (self.telephone_agent is not None or question is not None):
+            text = (question.complete(turn.recognized)
+                    if question is not None and self.telephone_agent is None else turn.recognized)
+            await self._text_turn(conversation_id, text, turn)
         return True
 
 

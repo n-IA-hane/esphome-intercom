@@ -51,8 +51,11 @@ async def telephone(lab, monkeypatch):
     return client, session, context
 
 
-@pytest.mark.parametrize("clarification", ["chiama il contatto cucina", "chiama l'area cucina"])
-async def test_real_italian_area_question_and_explicit_choice(queue_lab, monkeypatch, tmp_path, clarification):
+@pytest.mark.parametrize("clarification", [
+    "chiama il contatto cucina", "chiama l'area cucina", "L'area", "L'area, L.", "Il contatto",
+    "L\u2019area", "altra richiesta",
+])
+async def test_real_italian_area_question_and_explicit_choice(queue_lab, monkeypatch, tmp_path, clarification, hass_storage):
     state = queue_lab
     hass = state.hass
     hass.config.config_dir = str(tmp_path)
@@ -64,17 +67,64 @@ async def test_real_italian_area_question_and_explicit_choice(queue_lab, monkeyp
     assert await async_setup_component(hass, "conversation", {})
     assist_intents.async_register_assist_intents(hass)
     kitchen(state)
+    from custom_components.voip_stack.ha.assist.assist_pipeline import AssistConversation
+    audio_turn = AssistConversation._run_audio_turn
     client, session, context = await telephone(state, monkeypatch)
     for phone in state.phones:
         phone.auto_answer = False
     try:
         result = await async_converse(hass, "chiama cucina", None, context, language="it")
         assert "Trovo Cucina come contatto e come area" in result.response.speech["plain"]["speech"]
-        missing = await async_converse(hass, "chiama inesistente", None, context, language="it")
-        assert "Non trovo un contatto VoIP" in missing.response.speech["plain"]["speech"]
         assert not any(phone.invites for phone in state.phones)
         assert state.calls.task_for(session.call_id, "forward") is None
-        command = asyncio.create_task(async_converse(hass, clarification, result.conversation_id, context, language="it"))
+        if clarification.startswith("chiama"):
+            missing = await async_converse(hass, "chiama inesistente", None, context, language="it")
+            assert "Non trovo un contatto VoIP" in missing.response.speech["plain"]["speech"]
+            action = async_converse(hass, clarification, result.conversation_id, context, language="it")
+        else:
+            from types import SimpleNamespace
+            from homeassistant.components import assist_pipeline, tts
+            from homeassistant.components.assist_pipeline.pipeline import (
+                STORAGE_KEY, STORAGE_VERSION, STORAGE_VERSION_MINOR,
+            )
+            pipeline = dict(id="test-it", name="Test", language="it",
+                conversation_engine="conversation.home_assistant", conversation_language="it",
+                prefer_local_intents=False, stt_engine="stt.fixture", stt_language="it",
+                tts_engine="tts.fixture", tts_language="it-IT", tts_voice=None,
+                wake_word_id=None, wake_word_entity=None)
+            hass_storage[STORAGE_KEY] = {"version": STORAGE_VERSION, "minor_version": STORAGE_VERSION_MINOR,
+                "data": {"preferred_item": "test-it", "items": [pipeline]}}
+            assert await assist_pipeline.async_setup(hass, {})
+            conversation = session.control.application.conversation
+            assert conversation.area_question.name == "Cucina"
+
+            async def audio(_reader):
+                yield bytes(640)
+
+            async def stt(_hass, **options):
+                assert options["end_stage"] == assist_pipeline.PipelineStage.STT
+                options["event_callback"](SimpleNamespace(type="stt-end",
+                    data={"stt_output": {"text": clarification}}))
+
+            def speech(*, hass, engine, language, options):
+                return SimpleNamespace(engine=engine, token="fixture", content_type="audio/wav", url="/fixture",
+                    media_source_id="fixture", async_set_message=lambda text: None, supports_streaming_input=False)
+
+            monkeypatch.setattr(assist_pipeline, "async_pipeline_from_audio_stream", stt)
+            monkeypatch.setattr(conversation, "_audio_stream", audio)
+            monkeypatch.setattr(tts, "async_create_stream", speech)
+            if clarification == "L\u2019area":
+                session.set_routing(permissions=CallPermissions(allowed_routes=frozenset()))
+            if clarification in {"L\u2019area", "altra richiesta"}:
+                monkeypatch.setattr(conversation, "_stream_tts", AsyncMock())
+                assert await audio_turn(conversation, result.conversation_id)
+                await conversation._finish_tts_turn()
+                assert conversation.area_question is None
+                assert not any(phone.invites for phone in state.phones)
+                assert session.live
+                return
+            action = audio_turn(conversation, result.conversation_id)
+        command = asyncio.create_task(action)
         try:
             expected = 2 if "area" in clarification else 1
             await wait_until(lambda: sum(len(phone.invites) for phone in state.phones) == expected or command.done())

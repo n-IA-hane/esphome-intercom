@@ -405,8 +405,10 @@ class VoipStackCard extends HTMLElement {
         data?.pbx_phase === "terminated" && data.state === "busy" && data.reason === "busy" &&
         data.call_id && data.call_id !== active.call_id && active.endpoint_id &&
         data.dest_endpoint_id === active.endpoint_id) {
-      // The refused attempt owns no media. Keep its notice on this conversation only.
-      this._missedWhileBusy = {id:active.call_id, generation:active.generation,
+      // One refused call can publish terminal events for both legs and the bridge.
+      const occurrence = JSON.stringify([active.endpoint_id, data.call_id, data.generation]);
+      if (this._missedWhileBusy?.occurrence === occurrence) return;
+      this._missedWhileBusy = {id:active.call_id, generation:active.generation, occurrence,
         endpoint:active.endpoint_id, caller:data.caller || ""};
       this._render();
       return;
@@ -850,6 +852,7 @@ class VoipStackCard extends HTMLElement {
       this._resetDeviceBindings();
       this._accountStateLoaded = false;
       this._accountSnapshot = null;
+      this._missedWhileBusy = null;
       this._forgetMailboxContent();
       this._mailboxPlaybackScope = null;
       this._activeSessionDeviceId = null;
@@ -902,6 +905,7 @@ class VoipStackCard extends HTMLElement {
 
   set hass(hass) {
     const oldHass = this._hass;
+    if (oldHass?.user?.id !== hass?.user?.id) this._missedWhileBusy = null;
     const languageChanged = String(oldHass?.language || "") !== String(hass?.language || "");
     if (oldHass?.connection !== hass?.connection) this._closePhonebook();
     if (languageChanged) this._picker?.close();
@@ -1298,20 +1302,42 @@ class VoipStackCard extends HTMLElement {
       (!direction || row.direction === direction));
   }
 
-  _callNotice(call) {
-    const snapshot = this._accountSnapshot;
+  _busyNotice() {
     const missed = this._missedWhileBusy;
-    if (missed && (!isEstablishedCallState(snapshot?.state) || missed.id !== snapshot.call_id ||
-        missed.generation !== snapshot.generation || missed.endpoint !== snapshot.endpoint_id)) {
+    const snapshot = this._accountSnapshot;
+    if (!missed || missed.dismissed) return null;
+    if (missed.endpoint !== snapshot?.endpoint_id || snapshot.can_control === false || snapshot.enabled === false) {
       this._missedWhileBusy = null;
+      return null;
     }
+    // A new conversation owns its own status. Restore the reminder at idle.
+    return snapshot.state === "idle" || (missed.id === snapshot.call_id &&
+      missed.generation === snapshot.generation && isEstablishedCallState(snapshot.state)) ? missed : null;
+  }
+
+  bindBusyNotice(element, occurrence) {
+    const dismiss = () => {
+      if (!occurrence || this._busyNotice()?.occurrence !== occurrence) return;
+      this._missedWhileBusy.dismissed = true;
+      this._render();
+    };
+    element.classList.toggle("missed-busy", !!occurrence);
+    element.tabIndex = occurrence ? 0 : -1;
+    element.title = occurrence ? this._t("Close") : "";
+    element.onclick = occurrence ? dismiss : null;
+    element.onkeydown = occurrence ? event => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); dismiss(); }
+    } : null;
+  }
+
+  _callNotice(call, missed) {
     const parts = [];
     if (call?.conference_count === 1) parts.push(this._t("You are alone in the conference"));
     else if (call?.conference_count > 1) {
       parts.push(this._t("Participants") + " " + call.conference_count, ...(call.conference_peers || []));
     }
     if (call?.paging_speaker) parts.push(call.paging_speaker);
-    if (this._missedWhileBusy) parts.push(this._t("Missed while busy"), missed.caller);
+    if (missed) parts.push(this._t("Missed while busy"), missed.caller);
     return parts.filter(Boolean).join(" · ");
   }
 
@@ -2065,6 +2091,7 @@ class VoipStackCard extends HTMLElement {
     }
 
     const espState = this._getEspState();
+    const onHold = espState.toLowerCase() === "held" || (this._isSipAccountMode() && this._accountSnapshot?.remote_held);
     this._syncMirroredCallIdentity();
     // A pending response cannot retain controls after its call scope retires.
     const transfer = this._transferBusy;
@@ -2191,7 +2218,7 @@ class VoipStackCard extends HTMLElement {
         break;
       case "in_call":
       case "held":
-        statusText = `${espState.toLowerCase() === "held" ? this._t("On hold") : this._t("In Call")}: ${
+        statusText = `${onHold ? this._t("On hold") : this._t("In Call")}: ${
           (!this._isSipAccountMode() && this._mirroredConnectedPeer) ||
           caller || destination || "Active"
         }`;
@@ -2272,7 +2299,7 @@ class VoipStackCard extends HTMLElement {
               ? "Answering"
               : normalizedState === "terminating"
                 ? "Ending"
-            : normalizedState === "held" ? "On hold" : "In call");
+            : onHold ? "On hold" : "In call");
       els.hangupPeer.textContent = activePeer;
       els.hangupDuration.textContent = callDuration;
     }
@@ -2335,7 +2362,9 @@ class VoipStackCard extends HTMLElement {
     const showPhoto = accountMode && !this._dashboardEmbedded && !this._incomingPopupMode &&
       !visualMediaVisible && !transferring && (showAnswer || showHangup);
     const monitored = accountMode && (showAnswer || showHangup) ? this._monitoredCall() : null;
-    const callNotice = accountMode ? this._callNotice(monitored) : "";
+    const missed = accountMode ? this._busyNotice() : null;
+    const callNotice = accountMode ? this._callNotice(monitored, missed) : "";
+    this.bindBusyNotice(els.statusReason, missed?.occurrence);
     els.renderCallPhoto(showPhoto ? monitored?.peer_photo || "" : "", showAnswer);
     els.callBtn.hidden = !(showCall || transferring);
     els.placeholderBtn.hidden = showAnswer || showHangup || showCall;
@@ -2572,7 +2601,7 @@ class VoipStackCard extends HTMLElement {
     if (this._dashboardEmbedded) {
       const presentation = {
         video: visualMediaVisible && !reading, settings: showSettingsPanel, transfer: transferring,
-        controls: activeControls, mailbox: mailboxVisible, reading, callNotice,
+        controls: activeControls, mailbox: mailboxVisible, reading, callNotice, missed: missed?.occurrence,
         mailboxAvailable: mailboxControls, mailboxUnread,
         keypad: !showSettingsPanel && !els.keypadPanel.hidden,
         keypadAvailable: !els.keypadBtn.hidden, optionsAvailable: !els.settingsBtn.hidden,

@@ -283,7 +283,8 @@ def set_pending_route_decision(hass: HomeAssistant, data: dict, *, selection=Non
             proposal_context.run(set_pending_route_decision, hass, submitted, selection=selection,
                 termination_intent=termination_intent, _proposal_window=native_window, occurrence=occurrence)
 
-        native_window.submit(execution.route_actor, choice, commit_proposal)
+        from .automation_context import current_rule_id
+        native_window.submit(execution.route_actor, choice, commit_proposal, rule_id=current_rule_id())
         return
     session = registry.get_session(call_id)
     if session is None or not session.live:

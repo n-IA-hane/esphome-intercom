@@ -1,5 +1,8 @@
 {
   "common": {
+    "activity_busy_missed": "Verpasster Anruf von {caller} an {destination} · Besetzt",
+    "activity_busy_incoming": "Verpasster Anruf von {caller} · Besetzt",
+    "activity_busy_outgoing": "Anruf an {destination} · Besetzt",
     "mail_heading": "Neue Sprachnachricht von",
     "mail_caller": "Anrufer",
     "mail_number": "Nummer",
@@ -1808,6 +1811,8 @@
             "mode": "Zugriffsmodus",
             "allow_external": "Externe Anrufe zulassen",
             "advanced_call_context": "Erweiterte Anrufdetails bereitstellen",
+            "greeting": "Begrüßung am Empfang",
+            "waiting_tone": "Warteton",
             "tools": "Anrufsteuerung",
             "destinations": "Erlaubte Ziele",
             "max_calls": "Gleichzeitige Anrufe an diese Nebenstelle"
@@ -1818,6 +1823,8 @@
             "mode": "Der interne Assistent kann freigegebene Geräte steuern. Der Empfang kann Anrufe bearbeiten und nur an erlaubte Ziele weiterleiten. Er kann keine Geräte steuern.",
             "allow_external": "Erlauben Sie dem Empfang, externe Anrufe anzunehmen. Legen Sie bei den eingehenden Anrufen fest, welche diese Nebenstelle erreichen.",
             "advanced_call_context": "Zu Beginn werden Name, Nummer, Telefonbucheintrag, Herkunft und gewählte Nebenstelle gesendet. Diese Angaben belegen keine Identität. Lassen Sie die Option aus, damit der Anrufer zuerst spricht.",
+            "greeting": "Die gewählte Stimme liest diesen Text bei der Rufannahme vor, ohne Anruferdaten an den Agenten zu senden. Leer lassen, um den bisherigen Ablauf beizubehalten.",
+            "waiting_tone": "Nur für den Empfang. Nach 1,5 Sekunden ertönt ein kurzer Ton, falls der Agent noch an der Antwort arbeitet.",
             "tools": "Telefonische Erreichbarkeit und Anwesenheit lassen sich für alle freigegebenen SIP-Konten dieses Assistenten getrennt abfragen. Die Anwesenheit bezieht sich auf die Heimzone.",
             "destinations": "Wähle die Nebenstellen, Rufgruppen und Warteschlangen, die Anrufer über diesen Empfang erreichen können. Diese Berechtigungen sind unabhängig davon, welche Entitäten du in Home Assistant für Assist freigibst. Wähle jede Nebenstelle einzeln aus, damit der Empfang ihren Status abfragen oder Anrufe an ihre Mailbox weiterleiten darf. Eine Warteschlange kann unbeantwortete Anrufe an ihre Automatisierung oder Mailbox weiterleiten."
           }
@@ -1830,7 +1837,8 @@
         "invalid_assist_limit": "Gib eine ganze Zahl von 1 bis 16 ein.",
         "assist_phone_conflict": "Name oder Nebenstelle ist bereits einem anderen Ziel zugeordnet.",
         "assist_transfer_targets": "Wähle für die ausgewählten Anruffunktionen ein vorhandenes Ziel.",
-        "assist_role_tools": "Nur der interne Assistent kann den Modus Nicht stören einstellen. Nur der Empfang kann die Anwesenheit prüfen oder Anrufe direkt an die Mailbox weiterleiten."
+        "assist_role_tools": "Nur der interne Assistent kann den Modus Nicht stören einstellen. Nur der Empfang kann die Anwesenheit prüfen oder Anrufe direkt an die Mailbox weiterleiten.",
+        "assist_greeting_invalid": "Begrüßung und Warteton sind nur für den Empfang verfügbar. Für die Begrüßung die erweiterten Anrufdetails ausschalten und bis zu 500 Zeichen eingeben."
       },
       "abort": {
         "reconfigure_successful": "Telefonassistent aktualisiert"
@@ -2652,7 +2660,7 @@
     },
     "ambiguous_call_routing": {
       "title": "Widersprüchliche Anrufregeln",
-      "description": "Ein Anruf wurde abgewiesen, weil gleichrangige Automationen verschiedene Ziele gewählt haben. Prüfe die Ablaufverfolgung und ändere die Bedingungen oder die Priorität."
+      "description": "{rules}\n\nEin Anruf wurde abgewiesen, weil gleichrangige Automationen verschiedene Ziele gewählt haben. Prüfe die Ablaufverfolgung und ändere die Bedingungen oder die Priorität."
     }
   },
   "exceptions": {
@@ -4342,11 +4350,11 @@
     },
     "select_inbound_destination": {
       "name": "Ziel für eingehenden Anruf auswählen",
-      "description": "Leitet einen neuen eingehenden Anruf an ein Telefon, eine Gruppe, eine Nebenstelle oder Assist. In der Regel genügt die Angabe des Ziels.",
+      "description": "Wähle das Ziel für den eingehenden Anruf. Du kannst einen Anrufbeantworter direkt oder als Ersatzziel wählen, falls das ausgewählte Telefon offline ist.",
       "fields": {
         "destination": {
           "name": "Ziel",
-          "description": "Telefonbuchname, Gruppe, Nebenstelle, registriertes Telefon, Assist-Nebenstelle, SIP-URI oder erreichbare Rufnummer."
+          "description": "Telefonbuchname, Gruppe, Nebenstelle, registriertes Telefon, Anrufbeantworter, Assist-Nebenstelle, SIP-URI oder erreichbare Rufnummer."
         },
         "call_id": {
           "name": "Anruf-ID",

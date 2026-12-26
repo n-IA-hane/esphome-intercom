@@ -1,5 +1,8 @@
 {
   "common": {
+    "activity_busy_missed": "Chamada perdida de {caller} para {destination} · Linha ocupada",
+    "activity_busy_incoming": "Chamada perdida de {caller} · Linha ocupada",
+    "activity_busy_outgoing": "Chamada para {destination} · Linha ocupada",
     "mail_heading": "Nova mensagem de voz de",
     "mail_caller": "Chamador",
     "mail_number": "Número",
@@ -1808,6 +1811,8 @@
             "mode": "Modo de acesso",
             "allow_external": "Permitir chamadas externas",
             "advanced_call_context": "Fornecer detalhes avançados da chamada",
+            "greeting": "Saudação da recepção",
+            "waiting_tone": "Sinal de espera",
             "tools": "Controles de chamada",
             "destinations": "Destinos autorizados",
             "max_calls": "Chamadas simultâneas para este ramal"
@@ -1818,6 +1823,8 @@
             "mode": "O assistente interno pode controlar os dispositivos que você autorizar. A recepção pode atender e transferir chamadas apenas para destinos permitidos. Ela não pode controlar dispositivos.",
             "allow_external": "Permita que a recepção atenda chamadas externas. Nas configurações de chamadas recebidas, escolha quais serão encaminhadas para este ramal.",
             "advanced_call_context": "Envie nome, número, contato encontrado, origem e ramal discado no início da chamada. Esses dados não comprovam a identidade. Desative para deixar quem ligou falar primeiro.",
+            "greeting": "A voz selecionada lê o texto ao atender, sem enviar os dados de quem ligou ao agente. Deixe em branco para manter o início habitual.",
+            "waiting_tone": "Somente para recepção. Um sinal curto toca após 1,5 segundo se o agente ainda estiver preparando a resposta.",
             "tools": "Disponibilidade do telefone e presença são consultas independentes para todas as contas SIP autorizadas deste assistente. A presença considera a zona Casa.",
             "destinations": "Escolha os ramais, grupos de toque e filas que os chamadores podem acessar por meio desta recepção. Essas permissões independem das entidades expostas ao Assist no Home Assistant. Selecione cada ramal separadamente para permitir que a recepção consulte seu estado ou transfira chamadas para sua caixa postal. A fila pode encaminhar chamadas não atendidas para sua automação ou caixa postal."
           }
@@ -1830,7 +1837,8 @@
         "invalid_assist_limit": "Insira um número inteiro de 1 a 16.",
         "assist_phone_conflict": "O nome ou ramal já pertence a outro destino.",
         "assist_transfer_targets": "Escolha um destino existente para os controles de chamada selecionados.",
-        "assist_role_tools": "Somente o assistente interno pode configurar o modo Não perturbe. Somente a recepção pode verificar a presença ou transferir chamadas diretamente para a caixa postal."
+        "assist_role_tools": "Somente o assistente interno pode configurar o modo Não perturbe. Somente a recepção pode verificar a presença ou transferir chamadas diretamente para a caixa postal.",
+        "assist_greeting_invalid": "A saudação e o sinal são exclusivos da recepção. Para a saudação, desative os detalhes avançados e digite até 500 caracteres."
       },
       "abort": {
         "reconfigure_successful": "Assistente telefônico atualizado"
@@ -2652,7 +2660,7 @@
     },
     "ambiguous_call_routing": {
       "title": "Conflito de rotas de chamada",
-      "description": "Uma chamada foi recusada porque automações com a mesma prioridade escolheram rotas diferentes. Confira os rastreamentos e ajuste as condições ou aumente a prioridade da regra desejada."
+      "description": "{rules}\n\nUma chamada foi recusada porque automações com a mesma prioridade escolheram rotas diferentes. Confira os rastreamentos e ajuste as condições ou aumente a prioridade da regra desejada."
     }
   },
   "exceptions": {
@@ -4342,11 +4350,11 @@
     },
     "select_inbound_destination": {
       "name": "Selecionar destino da chamada recebida",
-      "description": "Envia uma nova chamada recebida para um telefone, grupo, ramal ou Assist. Normalmente basta o Destino.",
+      "description": "Escolha o destino da chamada recebida. Selecione o correio de voz como destino imediato ou alternativo se o telefone escolhido estiver offline.",
       "fields": {
         "destination": {
           "name": "Destino",
-          "description": "Nome na agenda, grupo, ramal, telefone registrado, ramal do Assist, URI SIP ou número roteável."
+          "description": "Nome na agenda, grupo, ramal, telefone registrado, correio de voz, ramal do Assist, URI SIP ou número roteável."
         },
         "call_id": {
           "name": "ID da chamada",

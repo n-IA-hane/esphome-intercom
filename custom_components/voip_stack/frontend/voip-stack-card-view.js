@@ -627,6 +627,14 @@ export function buildMainCardSkeleton(cardVersion) {
       .status { text-align: center; color: var(--secondary-text-color); font-size: 0.9em; }
       .status-reason { text-align: center; color: var(--secondary-text-color); font-size: 0.85em; margin-top: 4px; padding: 0 12px; word-wrap: break-word; }
       .status-reason[hidden] { display: none; }
+      .status-reason.missed-busy {
+        cursor:pointer; padding:8px 12px; color:var(--primary-text-color); font-weight:600;
+        border-radius:12px; background:color-mix(in srgb,var(--warning-color,#eea700) 18%,transparent);
+      }
+      .video-active:not(.settings-open) .status-reason.missed-busy:not([hidden]) {
+        display:block; position:absolute; z-index:3; inset:8px 8px auto; margin:0;
+        background:rgba(15,18,23,.9); color:white; max-height:30%; overflow:auto;
+      }
       .video-offer-icon { --mdc-icon-size:20px; display:inline-flex; width:20px; height:20px;
         vertical-align:middle; color:var(--primary-color,#1976d2); }
       .video-offer-icon[hidden], .browser-video-hint[hidden] { display:none; }
@@ -1301,6 +1309,7 @@ export function buildMainCardSkeleton(cardVersion) {
 
     const statusReason = document.createElement("div");
     statusReason.className = "status-reason";
+    statusReason.setAttribute("role", "status");
     statusReason.hidden = true;
     card.appendChild(statusReason);
 

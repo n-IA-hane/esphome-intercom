@@ -60,7 +60,11 @@ async def test_two_documents_hold_and_resume_keep_audio_leases(lab, hass_admin_u
         assert not lease.send(bytes(port.input_format.nominal_frame_bytes))
         state = _account_state(lab.hass, "caller")
         assert state["can_resume"] and state["local_held"] and not state["can_hold"]
+        waiting = _account_state(lab.hass, "callee")
+        assert waiting["remote_held"] and not waiting["can_hold"] and not waiting["can_resume"]
+        assert any(e.data.get("remote_held") and e.data.get("endpoint_id") == "callee" for e in events)
         await change("resume")
+        assert not _account_state(lab.hass, "callee")["remote_held"]
         if with_video:
             assert video.direction == "sendrecv"
         assert port.can_send and port.can_receive and lease.current

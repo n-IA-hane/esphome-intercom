@@ -46,6 +46,17 @@ current_execution: ContextVar[CallExecution | None] = ContextVar(
 )
 
 
+def current_rule_id() -> str:
+    """Capture the HA automation identity while its action context is active."""
+    from homeassistant.helpers.trace import trace_id_get
+
+    trace = trace_id_get()
+    if trace is None:
+        return ""
+    domain, _, unique_id = trace[0].partition(".")
+    return unique_id if domain == "automation" and unique_id != "None" else ""
+
+
 def call_action_actor(hass, call_id: str, *, logger: logging.Logger) -> str:
     """Name only the current automation of this still-current triggering call."""
     fallback = "Home Assistant action"
@@ -55,13 +66,9 @@ def call_action_actor(hass, call_id: str, *, logger: logging.Logger) -> str:
     if execution is None or not execution.active or execution.token.call_id != call_id:
         return fallback
     from homeassistant.helpers import entity_registry as er
-    from homeassistant.helpers.trace import trace_id_get
 
-    trace = trace_id_get()
-    if trace is None:
-        return fallback
-    domain, separator, unique_id = trace[0].partition(".")
-    if domain != "automation" or not separator or unique_id in {"", "None"}:
+    unique_id = current_rule_id()
+    if not unique_id:
         return fallback
     if not call_registry(hass).is_generation_current(call_id, execution.token.generation):
         return fallback

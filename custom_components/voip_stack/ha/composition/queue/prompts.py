@@ -10,14 +10,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
-from functools import cache
 import logging
 import math
-import struct
 from typing import TYPE_CHECKING
 
 from ....apps.queue.policy import QueuePolicy, QueuePrompt
-from ....core.audio_format import LOCAL_PCM_FORMAT
+from ....core.waiting_tone import WAITING_TONE_MS, waiting_tone
 from ....core.clock import Clock, sleep_until
 from ....pbx.application import ApplicationCall
 from ....pbx.call.application import AudioStream
@@ -31,19 +29,6 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 _TONE_INTERVAL = 10.0
-_TONE_MS = 140
-
-
-@cache
-def _waiting_tone() -> bytes:
-    """One quiet 660 Hz cue, with 10 ms fades and whole playback frames."""
-    rate = LOCAL_PCM_FORMAT.sample_rate
-    count = rate * _TONE_MS // 1000
-    fade = rate // 100
-    return struct.pack(f"<{count}h", *(
-        round(2000 * math.sin(math.tau * 660 * i / rate) * min(1, i / fade, (count - 1 - i) / fade))
-        for i in range(count)
-    ))
 
 
 def prompt_audio(hass: HomeAssistant, policy: QueuePolicy, item: QueuePrompt, name: str, position: int) -> AudioStream:
@@ -117,8 +102,8 @@ async def waiting_audio(hass: HomeAssistant, policy: QueuePolicy, name: str, pos
             if now >= next_tone:
                 if not position():
                     return
-                if now + _TONE_MS / 1000 < next_update:
-                    yield _waiting_tone()
+                if now + WAITING_TONE_MS / 1000 < next_update:
+                    yield waiting_tone()
                 next_tone = now + _TONE_INTERVAL
             await sleep_until(min(next_update, next_tone), clock=clock)
             continue

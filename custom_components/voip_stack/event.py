@@ -96,7 +96,7 @@ class VoipStackCallEvent(EventEntity):
         if is_logbook_call_summary(payload):
             from .logbook import _describe_call
 
-            payload["call_summary"] = _describe_call(payload)["message"]
+            payload["call_summary"] = _describe_call(payload, hass=self.hass)["message"]
         self.async_set_context(event.context)
         self._trigger_event(event_type, payload)
         self.async_write_ha_state()
@@ -148,7 +148,7 @@ class PhoneEndpointCallEvent(PhoneEndpointEntity, EventEntity):
         if is_logbook_call_summary(payload):
             from .logbook import _account_terminal_message
 
-            payload["call_summary"] = _account_terminal_message(payload, self.endpoint.endpoint_id)
+            payload["call_summary"] = _account_terminal_message(payload, self.endpoint.endpoint_id, hass=self.hass)
         payload["endpoint_id"] = self.endpoint.endpoint_id
         self.async_set_context(event.context)
         self._trigger_event(event_type, payload)

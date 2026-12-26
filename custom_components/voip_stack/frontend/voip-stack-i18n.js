@@ -4,6 +4,7 @@
 // https://github.com/sponsors/n-IA-hane
 
 const CS = {
+  "This browser is already handling another phone call.": "Tento prohlížeč už vyřizuje jiný hovor.",
   "Participants": "Účastníci",
   "You are alone in the conference": "Jste jediným účastníkem konference",
   "Missed while busy": "Zmeškaný hovor během hovoru",
@@ -1589,6 +1590,7 @@ const PT_BR = {
 };
 
 const DE = {
+  "This browser is already handling another phone call.": "In diesem Browser läuft bereits ein anderes Gespräch.",
   "Participants": "Teilnehmer",
   "You are alone in the conference": "Du bist allein in der Konferenz",
   "Missed while busy": "Anruf während eines Gesprächs verpasst",
@@ -2339,6 +2341,7 @@ const DE = {
 };
 
 const FR = {
+  "This browser is already handling another phone call.": "Ce navigateur gère déjà un autre appel.",
   "Participants": "Participants",
   "You are alone in the conference": "Vous êtes seul dans la conférence",
   "Missed while busy": "Appel manqué pendant une conversation",
@@ -3089,6 +3092,7 @@ const FR = {
 };
 
 const IT = {
+  "This browser is already handling another phone call.": "In questo browser è già in corso un'altra chiamata.",
   "Participants": "Partecipanti",
   "You are alone in the conference": "Sei l'unica persona in conferenza",
   "Missed while busy": "Chiamata persa mentre eri occupato",

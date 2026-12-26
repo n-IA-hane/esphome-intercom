@@ -1,7 +1,7 @@
 """HA controls select devices and dial destinations accept public strings."""
 
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 import subprocess
@@ -26,7 +26,8 @@ async def register_actions(hass):
     async def handler(call):
         return None
 
-    for name in ('call', 'forward', 'transfer', 'pickup', 'set_phone_queues', 'provision_phone'):
+    for name in ('call', 'forward', 'transfer', 'select_inbound_destination', 'pickup',
+                 'set_phone_queues', 'provision_phone'):
         hass.services.async_register('voip_stack', name, handler)
 
 
@@ -322,10 +323,11 @@ async def test_quick_manual_external_number_is_callable_from_a_group_and_an_acti
         assert target == route.target == entry.number
 
 
-async def test_visible_mailbox_offers_a_separate_public_deposit_route(phone_lab):
+async def test_visible_mailbox_offers_a_separate_public_deposit_route(phone_lab, monkeypatch):
     from homeassistant.config_entries import ConfigSubentry
 
     lab = phone_lab
+    monkeypatch.setattr(lab.hass.config, "language", "it")
     await register_actions(lab.hass)
     lab.hass.config_entries.async_add_subentry(lab.entry, ConfigSubentry(
         subentry_type="phone", title="Casa", unique_id="phone:private-casa",
@@ -334,10 +336,27 @@ async def test_visible_mailbox_offers_a_separate_public_deposit_route(phone_lab)
     rows = configured_rows()
     lab.runtime.directory = PhoneDirectory(rows)
     actions = await descriptions(lab)
-    for service in ("call", "transfer", "forward"):
-        options = actions[service]["fields"]["destination"]["selector"]["select"]["options"]
-        assert any(row["value"] == "voicemail.Casa" and "Casa" in row["label"] for row in options)
-        assert "private-casa" not in repr(options)
+    fields = [(service, ("destination",)) for service in
+              ("call", "transfer", "forward", "select_inbound_destination")]
+    fields.append(("select_inbound_destination", ("options", "fallback_destination")))
+    for service, path in fields:
+        selector = phone_field(actions, service, path)["selector"]["select"]
+        assert {"value": "voicemail.Casa", "label": "Segreteria di Casa"} in selector["options"]
+        assert SelectSelector(selector)("voicemail.Casa") == "voicemail.Casa"
+        assert "private-casa" not in repr(selector)
+
+    async def assert_unlisted():
+        updated = await descriptions(lab)
+        for service, path in fields:
+            assert "voicemail.Casa" not in repr(phone_field(updated, service, path))
+
+    for restricted in (replace(rows[1], visible_to=("owner",)), replace(rows[1], enabled=False)):
+        lab.runtime.directory.replace([restricted])
+        await assert_unlisted()
     lab.runtime.directory.replace([row for row in rows if row.id != "Casa"])
-    updated = await descriptions(lab)
-    assert "voicemail.Casa" not in repr(updated["call"])
+    await assert_unlisted()
+    lab.runtime.directory.replace(rows)
+    lab.hass.config_entries.async_add_subentry(lab.entry, ConfigSubentry(
+        subentry_type="contact", title="Existing", unique_id="contact:existing",
+        data={"id": "existing", "name": "voicemail.Casa", "number": "12345"}))
+    await assert_unlisted()

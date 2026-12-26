@@ -52,7 +52,7 @@ class AssistPhoneFlow(ConfigSubentryFlow):
                 reason = str(error)
                 errors["base"] = reason if reason in {
                     "assist_external_requires_receptionist", "assist_receptionist_pipeline", "invalid_assist_limit",
-                    "assist_phone_conflict", "assist_transfer_targets", "assist_role_tools"} else "invalid_assist_phone"
+                    "assist_phone_conflict", "assist_transfer_targets", "assist_role_tools", "assist_greeting_invalid"} else "invalid_assist_phone"
             except (KeyError, HomeAssistantError, TypeError):
                 errors["base"] = "invalid_assist_phone"
             else:
@@ -72,6 +72,10 @@ class AssistPhoneFlow(ConfigSubentryFlow):
                 "options": ["internal", "receptionist"], "translation_key": "assist_phone_mode", "mode": "dropdown"}),
             vol.Required("allow_external", default=values.get("allow_external", False)): BooleanSelector(),
             vol.Required("advanced_call_context", default=values.get("advanced_call_context", False)): BooleanSelector(),
+            vol.Optional("greeting", default=previous.get("greeting", ""),
+                         description={"suggested_value": values.get("greeting", "")}): TextSelector({"multiline": True}),
+            vol.Optional("waiting_tone", default=previous.get("waiting_tone", False),
+                         description={"suggested_value": values.get("waiting_tone", False)}): BooleanSelector(),
             vol.Required("tools", default=list(values.get("tools", ("status", "hangup")))): SelectSelector({
                 "options": list(CALL_TOOLS), "translation_key": "assist_phone_tools", "multiple": True}),
             vol.Optional("destinations", default=[d for d in values.get("destinations", ()) if d in destinations]):

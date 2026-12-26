@@ -61,6 +61,7 @@ def route_precedence(options: Mapping[str, object]) -> tuple[int, ...]:
 class _Proposal:
     choice: RouteChoice
     commit: Callable[[], None]
+    rule_id: str
 
 
 class RouteProposalWindow:
@@ -80,9 +81,10 @@ class RouteProposalWindow:
         self._valid = valid
         self._ambiguous = ambiguous
         self._exhausted = exhausted
+        self.conflicting_rules: tuple[str, ...] = ()
         self.closed = False
 
-    def submit(self, actor: object, choice: RouteChoice, commit: Callable[[], None]) -> None:
+    def submit(self, actor: object, choice: RouteChoice, commit: Callable[[], None], *, rule_id: str = "") -> None:
         if actor not in self._scores:
             raise ValueError("The routing execution does not belong to this decision window")
         if self.closed or not self._valid():
@@ -91,7 +93,7 @@ class RouteProposalWindow:
         previous = self._proposals.get(actor)
         if previous is not None and previous.choice != choice:
             raise ValueError("One routing execution may submit only one destination choice")
-        self._proposals.setdefault(actor, _Proposal(choice, commit))
+        self._proposals.setdefault(actor, _Proposal(choice, commit, rule_id))
         self._settle()
 
     def complete(self, actor: object) -> None:
@@ -124,6 +126,7 @@ class RouteProposalWindow:
         selected = [proposal for actor, proposal in self._proposals.items() if self._scores[actor] == score]
         self.close()
         if any(proposal.choice != selected[0].choice for proposal in selected[1:]):
+            self.conflicting_rules = tuple(sorted({p.rule_id for p in selected if p.rule_id}))
             self._ambiguous()
         else:
             selected[0].commit()

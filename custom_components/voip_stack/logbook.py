@@ -187,12 +187,31 @@ def _account_activity(data):
     return entries
 
 
-def _account_terminal_message(occurrence, endpoint_id="", row=None):
+def _busy_activity(hass, kind, *, caller="", destination=""):
+    """Read the installed HA language without changing the technical event."""
+    if hass is None:
+        return ""
+    from homeassistant.helpers.translation import async_get_cached_translations
+
+    catalog = async_get_cached_translations(hass, hass.config.language, "common", DOMAIN)
+    template = catalog.get(f"component.{DOMAIN}.common.activity_busy_{kind}", "")
+    return template.format(caller=caller, destination=destination)
+
+
+def _account_terminal_message(occurrence, endpoint_id="", row=None, *, hass=None):
     failed = occurrence.get("type") in {"failed", "missed"} or occurrence.get("state") in {"failed", "error", "declined"}
     message = _account_call_label(occurrence, endpoint_id, row) + (" failed" if failed else " ended")
     reason = str(occurrence.get("terminal_reason") or occurrence.get("reason") or "").strip()
-    if reason == "busy" and endpoint_id and endpoint_id == occurrence.get("dest_endpoint_id"):
-        message = "Missed call from " + (_party(occurrence, "caller") or "unknown caller")
+    if reason == "busy" and endpoint_id:
+        if endpoint_id == occurrence.get("dest_endpoint_id"):
+            caller = _party(occurrence, "caller") or "unknown caller"
+            if localized := _busy_activity(hass, "incoming", caller=caller):
+                return localized
+            message = "Missed call from " + caller
+        elif endpoint_id == occurrence.get("source_endpoint_id"):
+            destination = account_call_details(occurrence, endpoint_id, row)[1]
+            if destination and (localized := _busy_activity(hass, "outgoing", destination=destination)):
+                return localized
     if reason:
         message += " · " + reason.replace("_", " ")
     message += _sip_code(occurrence)
@@ -262,12 +281,12 @@ def async_setup_account_activity(hass, entry):
         for identity in participants:
             endpoint = owner.endpoints.get(identity)
             if endpoint is not None and endpoint.supports_ha_client:
-                publish(endpoint, _account_terminal_message(event.data, identity), event.context)
+                publish(endpoint, _account_terminal_message(event.data, identity, hass=hass), event.context)
     entry.async_on_unload(hass.bus.async_listen(PHONE_STATE_CHANGED, changed))
     entry.async_on_unload(hass.bus.async_listen(SIP_CALL_ENDED_EVENT, ended))
 
 
-def _describe_call(data: Mapping[str, Any], entity_id: str | None = None) -> dict[str, Any]:
+def _describe_call(data: Mapping[str, Any], entity_id: str | None = None, *, hass=None) -> dict[str, Any]:
     """Build one durable summary from the terminal event payload."""
 
     caller = _party(data, "caller", "peer_name") or "Unknown caller"
@@ -302,7 +321,11 @@ def _describe_call(data: Mapping[str, Any], entity_id: str | None = None) -> dic
         and not declined
     )
 
-    if event_type == "failed":
+    busy = (_busy_activity(hass, "missed", caller=caller, destination=destination)
+            if terminal_reason == "busy" and (event_type == "missed" or unanswered_incoming) else "")
+    if busy:
+        message = busy
+    elif event_type == "failed":
         reason = str(
             data.get("terminal_reason") or data.get("reason") or "call failed"
         ).strip()
@@ -317,11 +340,12 @@ def _describe_call(data: Mapping[str, Any], entity_id: str | None = None) -> dic
         message = f"{caller} called {destination}"
         if duration:
             message += f" · {duration}"
-    if event_type != "failed" and terminal_reason and not declined:
+    if not busy and event_type != "failed" and terminal_reason and not declined:
         # A reason describes the accepted terminal result. It does not identify
         # the person who hung up, even when a connected peer is known.
         message += " · " + terminal_reason.replace("_", " ")
-    message += _sip_code(data)
+    if not busy:
+        message += _sip_code(data)
     winner = _party(data, "answered_by")
     if winner and winner != destination:
         message += " · Answered by " + winner
@@ -360,7 +384,7 @@ def async_describe_events(
     def async_describe_call_event(
         event: Event[dict[str, Any]],
     ) -> dict[str, Any]:
-        description = _describe_call(event.data, shared_entity_ids(hass)["call_event"])
+        description = _describe_call(event.data, shared_entity_ids(hass)["call_event"], hass=hass)
         context_id = getattr(event, "context_id", None) or getattr(getattr(event, "context", None), "id", None)
         if context_id:
             description[LOGBOOK_ENTRY_CONTEXT_ID] = context_id

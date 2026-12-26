@@ -120,6 +120,10 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
     assert form["type"] == "form" and form["step_id"] == "user"
     for overrides, code in [
         ({"extension": "402"}, "assist_phone_conflict"),
+        ({"greeting": "Hello"}, "assist_greeting_invalid"),
+        ({"waiting_tone": True}, "assist_greeting_invalid"),
+        ({"mode": "receptionist", "pipeline": "reception", "greeting": "Hello",
+          "advanced_call_context": True}, "assist_greeting_invalid"),
         ({"extension": "call"}, "invalid_assist_phone"),
         ({"allow_external": True}, "assist_external_requires_receptionist"),
         ({"mode": "receptionist", "pipeline": "preferred"}, "assist_receptionist_pipeline"),
@@ -146,10 +150,12 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
     flows.async_abort(form["flow_id"])
     edit = await flows.async_init(key, context={"source": "reconfigure", "subentry_id": record.identity})
     done = await flows.async_configure(edit["flow_id"], profile_data(name="Reception", extension="405",
-        pipeline="reception", mode="receptionist", tools=[], max_calls=2))
+        pipeline="reception", mode="receptionist", tools=[], max_calls=2,
+        greeting="Welcome", waiting_tone=True))
     assert done["type"] == "abort" and done["reason"] == "reconfigure_successful"
     (updated,) = profiles(lab.entry)
     assert updated.identity == record.identity and updated.limit == 2 and not updated.tools
+    assert updated.greeting == "Welcome" and updated.waiting_tone
     assert profile_current(lab.hass, updated) and not profile_current(lab.hass, record)
     lab.hass.config_entries.async_remove_subentry(lab.entry, record.identity)
     assert not profile_current(lab.hass, updated)
@@ -868,3 +874,90 @@ async def test_receptionist_checks_only_selected_accounts_without_general_assist
     finally:
         await client.terminate()
         await wait_until(lambda: not lab.calls.sessions)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("hangup_during_cue", [False, True])
+async def test_reception_greeting_is_tts_only_and_slow_agent_cue_uses_the_call(
+    conversations, provider, monkeypatch, tmp_path, hass_storage, hangup_during_cue,
+):
+    from homeassistant.components import tts
+    from homeassistant.components.assist_pipeline.pipeline import (
+        STORAGE_KEY, STORAGE_VERSION, STORAGE_VERSION_MINOR, async_get_pipeline,
+    )
+    from custom_components.voip_stack.core import rtp
+
+    state = conversations
+    hass = state.hass
+    hass.config.config_dir = str(tmp_path)
+    pipeline = {**vars(provider.pipeline), "name": "Reception", "tts_voice": "fixture-voice",
+                "wake_word_id": None, "wake_word_entity": None}
+    hass_storage[STORAGE_KEY] = {"version": STORAGE_VERSION, "minor_version": STORAGE_VERSION_MINOR,
+        "data": {"preferred_item": "reception", "items": [pipeline]}}
+    monkeypatch.setattr(assist_pipeline, "async_get_pipeline", async_get_pipeline)
+    assert await assist_pipeline.async_setup(hass, {})
+    greeting = "Buongiorno, come posso aiutarla?"
+    profile = add_profile(hass, name="Front desk", extension="408", mode="receptionist",
+        pipeline="reception", greeting=greeting, waiting_tone=True)
+    state.roster.append(profile.roster_entry())
+    state.runtime.directory.replace(state.roster)
+    messages = []
+
+    async def output():
+        yield bytes(640)
+
+    def synthesize(*, hass, engine, language, options):
+        assert language == "it-IT" and engine == "tts.fixture" and options[tts.ATTR_VOICE] == "fixture-voice"
+        return SimpleNamespace(engine=engine, token="fixture", content_type="audio/wav", url="/fixture",
+            media_source_id="fixture", async_set_message=messages.append, supports_streaming_input=False,
+            async_stream_result=output)
+
+    monkeypatch.setattr(tts, "async_create_stream", synthesize)
+    monkeypatch.setattr(tts, "async_get_stream", lambda *args: SimpleNamespace(async_stream_result=output))
+    client, audio = await state.caller()
+    pending = None
+    try:
+        result = await client.invite(target="408", remote_host="127.0.0.1",
+            remote_sip_port=state.runtime.transport_config["sip_port"], timeout=3)
+        if result == "ringing":
+            result = await client.wait_for_final(timeout=3)
+        assert result == "in_call"
+        await wait_until(lambda: len(state.conversations) == 1)
+        (current, conversation_id), = state.conversations.values()
+        assert messages == [greeting] and not provider.agent.inputs
+        finish = asyncio.Event()
+        real_process = provider.agent.async_process
+
+        async def slow(user_input):
+            await finish.wait()
+            return await real_process(user_input)
+
+        monkeypatch.setattr(provider.agent, "async_process", slow)
+        turn = current.begin_turn(listen=False)
+        pending = asyncio.create_task(current._text_turn(conversation_id, "Buongiorno", turn))
+        async with asyncio.timeout(3):
+            while True:
+                packet = rtp.parse_packet(await hass.loop.sock_recv(audio, 4096))
+                if any(packet.payload):
+                    break
+        assert messages == [greeting] and not pending.done()
+        if hangup_during_cue:
+            cue_task = turn.waiting
+            await client.terminate()
+            await wait_until(lambda: not state.calls.sessions)
+            assert cue_task.done() and turn.waiting is None
+            assert messages == [greeting] and not provider.agent.inputs
+            return
+        finish.set()
+        await asyncio.wait_for(pending, 2)
+        await current._finish_tts_turn()
+        assert messages == [greeting, "Welcome"]
+        assert turn.waiting is None and current.media.output_playback.active is None
+        assert len(provider.agent.inputs) == 1
+        assert provider.agent.inputs[0][0].text == "Buongiorno"
+    finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        await client.terminate()
+        await wait_until(lambda: not state.calls.sessions)

@@ -42,6 +42,8 @@ class AssistProfile:
     limit: int
     tools: frozenset[str]
     destinations: frozenset[str]
+    greeting: str = ""
+    waiting_tone: bool = False
 
     @classmethod
     def from_data(cls, identity: str, data):
@@ -51,6 +53,12 @@ class AssistProfile:
         mode = data.get("mode", "internal")
         external = data.get("allow_external", False)
         advanced = data.get("advanced_call_context", False)
+        greeting = data.get("greeting", "")
+        waiting_tone = data.get("waiting_tone", False)
+        if (not isinstance(greeting, str) or len(greeting) > 500 or type(waiting_tone) is not bool
+                or ((greeting.strip() or waiting_tone) and mode != "receptionist")
+                or (greeting.strip() and advanced)):
+            raise ValueError("assist_greeting_invalid")
         tools = data.get("tools", ())
         targets = data.get("destinations", ())
         if (not isinstance(name, str) or not name.strip() or len(name) > 100
@@ -76,12 +84,15 @@ class AssistProfile:
         if "transfer" in tools and not targets:
             raise ValueError("assist_transfer_targets")
         return cls(identity, name.strip(), extension, pipeline.strip(), advanced, mode == "receptionist",
-                   external, call_limit(data.get("max_calls", 1)), frozenset(tools), frozenset(targets))
+                   external, call_limit(data.get("max_calls", 1)), frozenset(tools), frozenset(targets),
+                   greeting.strip(), waiting_tone)
 
     def as_data(self):
         return {"name": self.name, "extension": self.extension, "pipeline": self.pipeline,
                 "mode": "receptionist" if self.receptionist else "internal", "allow_external": self.external,
                 "advanced_call_context": self.advanced, "max_calls": self.limit,
+                **({"greeting": self.greeting} if self.greeting else {}),
+                **({"waiting_tone": True} if self.waiting_tone else {}),
                 "tools": sorted(self.tools), "destinations": sorted(self.destinations)}
 
     def roster_entry(self):

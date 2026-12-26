@@ -26,6 +26,28 @@ def spoken_choice(value: str) -> tuple[str, str]:
 
 
 @dataclass(frozen=True, slots=True)
+class AreaQuestion:
+    """One spoken clarification on the same telephone conversation."""
+
+    name: str
+    language: str
+
+    def complete(self, reply: str) -> str:
+        # Some Italian recognizers transcribe a trailing spoken article
+        # as a separate letter, as in "L'area, L.".
+        answer = " ".join(reply.casefold().replace("\u2019", "'").strip(" .!?,").split())
+        if self.language.startswith("it"):
+            if answer in {"area", "l'area", "l'area, l", "l area"}:
+                return f"chiama l'area {self.name}"
+            if answer in {"contatto", "il contatto"}:
+                return f"chiama il contatto {self.name}"
+        elif self.language.startswith("en"):
+            if answer in {"area", "the area", "contact", "the contact"}:
+                return f"call the {answer.removeprefix('the ')} {self.name}"
+        return reply
+
+
+@dataclass(frozen=True, slots=True)
 class AreaTarget:
     name: str
     members: tuple[str, ...] = ()

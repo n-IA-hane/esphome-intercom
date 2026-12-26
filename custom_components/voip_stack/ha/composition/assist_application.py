@@ -105,7 +105,7 @@ async def enter_assist_application(hass, request, local_ip):
             conversation = AssistConversation(application.media, profile.pipeline, prompt,
                                               call=call, telephone_agent=agent)
             application.conversation = conversation
-            return Assist(call, AssistServices(conversation, call), speak_first=bool(prompt))
+            return Assist(call, AssistServices(conversation, call), speak_first=bool(prompt or profile.greeting))
         bind_application_policy(application, policy)
         async def consume():
             try:

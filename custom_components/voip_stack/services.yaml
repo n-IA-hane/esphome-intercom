@@ -1060,11 +1060,11 @@ route:
             text: null
 select_inbound_destination:
   name: Select inbound call destination
-  description: Send a new inbound call to a phone, group, extension or Assist. Normally only Destination is needed.
+  description: Choose where to send an incoming call. Select a mailbox for immediate voicemail or as a fallback if the selected phone is offline.
   fields:
     destination:
       name: Destination
-      description: Phonebook name, group, extension, registered phone, Assist extension, SIP URI or routable number.
+      description: Phonebook name, group, extension, registered phone, voicemail, Assist extension, SIP URI or routable number.
       required: true
       selector:
         select:

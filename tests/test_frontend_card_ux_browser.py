@@ -1491,3 +1491,13 @@ def test_call_notices_follow_readable_conference_paging_and_busy_occurrences(car
     assert page.evaluate("card._accountSnapshot.call_id") == "talk"
     page.evaluate("card._accountSnapshot.generation++;card._render()")
     assert not reason.is_visible()
+
+
+def test_second_phone_in_the_same_document_explains_the_busy_browser_in_italian(card_page):
+    page = card_page
+    page.evaluate("""() => {
+      __voipStackEngine._localMediaResources.set("other", {callId:"existing",generation:1});
+      card._render();
+    }""")
+    assert page.locator(".status-reason").inner_text() == "In questo browser è già in corso un'altra chiamata."
+    assert page.get_by_role("button", name="Chiama", exact=True).is_disabled()

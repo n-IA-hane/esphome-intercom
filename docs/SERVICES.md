@@ -873,7 +873,9 @@ For incoming SIP calls, you can choose one fallback under **Options**. If the
 selected phone is offline before ringing, set `fallback_to_original: true`
 to keep the original route, or set `fallback_destination` to another destination.
 For example, a weekend rule can send a door call to Office and keep Kitchen as
-the original destination when Office is offline.
+the original destination when Office is offline. You can also select **Voicemail
+for Office** as the destination or the offline fallback. This sends the caller
+to `voicemail.Office` to leave a message without ringing Office.
 
 ```yaml
 action: voip_stack.select_inbound_destination

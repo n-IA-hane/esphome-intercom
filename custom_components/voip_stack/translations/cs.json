@@ -1,5 +1,8 @@
 {
   "common": {
+    "activity_busy_missed": "Zmeškaný hovor od {caller} pro {destination} · Obsazeno",
+    "activity_busy_incoming": "Zmeškaný hovor od {caller} · Obsazeno",
+    "activity_busy_outgoing": "Volání na {destination} · Obsazeno",
     "mail_heading": "Nová hlasová zpráva od",
     "mail_caller": "Volající",
     "mail_number": "Číslo",
@@ -1808,6 +1811,8 @@
             "mode": "Režim přístupu",
             "allow_external": "Povolit externí hovory",
             "advanced_call_context": "Poskytnout rozšířené údaje o hovoru",
+            "greeting": "Uvítání recepční",
+            "waiting_tone": "Tón při čekání",
             "tools": "Ovládání hovoru",
             "destinations": "Povolené cíle",
             "max_calls": "Souběžné hovory na tuto linku"
@@ -1818,6 +1823,8 @@
             "mode": "Interní asistent může ovládat zařízení, která mu povolíte. Recepce může vyřizovat hovory a přepojovat pouze na povolené cíle. Nemůže ovládat zařízení.",
             "allow_external": "Povolte recepci přijímat externí hovory. V nastavení příchozích hovorů vyberte, které hovory mají směřovat na tuto linku.",
             "advanced_call_context": "Na začátku hovoru se odešle jméno, číslo, nalezený kontakt, původ hovoru a volaná linka. Tyto údaje neověřují totožnost. Pokud má první promluvit volající, nechte volbu vypnutou.",
+            "greeting": "Po přijetí hovoru přečte vybraný hlas tento text bez odeslání údajů o volajícím agentovi. Prázdné pole zachová obvyklý začátek hovoru.",
+            "waiting_tone": "Pouze pro recepční. Pokud agent stále připravuje odpověď, po 1,5 sekundy zazní krátký tón.",
             "tools": "Dostupnost telefonu a přítomnost osoby lze ověřovat nezávisle pro všechny povolené SIP účty tohoto asistenta. Přítomnost vychází ze zóny Domov.",
             "destinations": "Vyberte linky, vyzváněcí skupiny a fronty, na které se volající přes tuto recepci dovolají. Tato oprávnění jsou nezávislá na tom, které entity v Home Assistant zpřístupníte službě Assist. Každou linku vyberte zvlášť, aby recepce mohla zjistit její stav nebo přepojit hovor do její hlasové schránky. Fronta může nezodpovězené hovory předat své automatizaci nebo hlasové schránce."
           }
@@ -1830,7 +1837,8 @@
         "invalid_assist_limit": "Zadejte celé číslo od 1 do 16.",
         "assist_phone_conflict": "Název nebo linka již patří jinému cíli.",
         "assist_transfer_targets": "Pro vybrané funkce hovoru zvolte existující cíl.",
-        "assist_role_tools": "Režim Nerušit může nastavit pouze interní asistent. Pouze recepce může zjistit přítomnost osoby nebo přepojit hovor přímo do hlasové schránky."
+        "assist_role_tools": "Režim Nerušit může nastavit pouze interní asistent. Pouze recepce může zjistit přítomnost osoby nebo přepojit hovor přímo do hlasové schránky.",
+        "assist_greeting_invalid": "Uvítání a tón může použít pouze recepční. Pro uvítání vypněte pokročilé údaje o hovoru a zadejte nejvýše 500 znaků."
       },
       "abort": {
         "reconfigure_successful": "Telefonní asistent byl aktualizován"
@@ -2652,7 +2660,7 @@
     },
     "ambiguous_call_routing": {
       "title": "Konflikt směrování hovorů",
-      "description": "Hovor byl odmítnut, protože automatizace se stejnou prioritou vybraly různé cíle. Zkontrolujte jejich průběh a změňte podmínky nebo prioritu."
+      "description": "{rules}\n\nHovor byl odmítnut, protože automatizace se stejnou prioritou vybraly různé cíle. Zkontrolujte jejich průběh a změňte podmínky nebo prioritu."
     }
   },
   "exceptions": {
@@ -4342,11 +4350,11 @@
     },
     "select_inbound_destination": {
       "name": "Vybrat cíl příchozího hovoru",
-      "description": "Odešle nový příchozí hovor na telefon, skupinu, klapku nebo Assist. Obvykle stačí Cíl.",
+      "description": "Vyberte cíl příchozího hovoru. Hlasovou schránku můžete zvolit přímo nebo jako náhradní cíl, pokud je vybraný telefon offline.",
       "fields": {
         "destination": {
           "name": "Cíl",
-          "description": "Název v telefonním seznamu, skupina, klapka, registrovaný telefon, klapka Assist, URI SIP nebo směrovatelné číslo."
+          "description": "Název v telefonním seznamu, skupina, klapka, registrovaný telefon, hlasová schránka, klapka Assist, URI SIP nebo směrovatelné číslo."
         },
         "call_id": {
           "name": "ID hovoru",

@@ -74,6 +74,21 @@ async def test_account_activity_native_bus_has_one_phase_and_fast_failure_withou
         "source_endpoint_id": "desk"}, context=context)
     await lab.hass.async_block_till_done()
     assert captured[-1].data["message"] == "Outgoing call failed · busy · SIP 486"
+    from homeassistant.helpers.translation import async_get_translations
+    from custom_components.voip_stack.logbook import async_describe_events
+    await async_get_translations(lab.hass, "it", "common", {"voip_stack"})
+    busy = {"call_id": "busy-at-door", "generation": 3, "direction": "incoming",
+        "type": "ended", "state": "busy", "reason": "busy", "sip_status_code": 486,
+        "caller": "Citofono", "callee": "Desk", "dest_endpoint_id": "desk"}
+    lab.hass.bus.async_fire(SIP_CALL_ENDED_EVENT, busy, context=context)
+    await lab.hass.async_block_till_done()
+    assert captured[-1].data["message"] == "Chiamata persa da Citofono · Linea occupata"
+    descriptions = {}
+    async_describe_events(lab.hass, lambda domain, kind, describe: descriptions.update({kind: describe}))
+    from homeassistant.core import Event
+    summary = descriptions[SIP_CALL_ENDED_EVENT](Event(SIP_CALL_ENDED_EVENT, busy, context=context))
+    assert summary["message"] == "Chiamata persa da Citofono a Desk · Linea occupata"
+    assert busy["reason"] == "busy" and busy["sip_status_code"] == 486
     assert all(event.data["entity_id"] == sensor.entity_id and event.context.id == context.id for event in captured)
     unsubscribe()
 
