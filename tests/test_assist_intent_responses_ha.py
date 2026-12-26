@@ -173,6 +173,19 @@ async def test_localized_error_keeps_target_and_error_type(hass, monkeypatch, la
     assert records == []
 
 
+async def test_reload_activates_updated_sentences_and_responses_without_restart(hass, monkeypatch):
+    """Use HA's conversation service after replacing a legacy file in the test directory."""
+    _resolve, records = await prepare(hass, monkeypatch, "it", legacy=True)
+    before = await async_converse(hass, "telephone cucina now", None, Context(), language="it")
+    assert before.response.speech["plain"]["speech"] == "Calling Kitchen phone."
+    path = Path(hass.config.path("custom_sentences", "it", "voip_stack.yaml"))
+    path.write_bytes((EXAMPLES / "it" / "voip_stack.yaml").read_bytes())
+    await hass.services.async_call("conversation", "reload", {"language": "it"}, blocking=True)
+    after = await async_converse(hass, "chiama cucina", None, Context(), language="it")
+    assert after.response.speech["plain"]["speech"] == "Chiamo Kitchen phone."
+    assert [call.service for call in records] == ["call", "call"]
+
+
 async def test_old_custom_sentences_keep_existing_fallback(hass, monkeypatch):
     await prepare(hass, monkeypatch, "en", legacy=True)
     result = await async_converse(hass, "telephone kitchen now", None, Context(), language="en")

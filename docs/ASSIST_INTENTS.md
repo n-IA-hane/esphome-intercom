@@ -258,11 +258,22 @@ contributed by [Gafielt](https://github.com/Gafielt) in
 
 ## Install or update your sentences
 
-Place the example for your Assist language under
-`custom_sentences/<language>/voip_stack.yaml` in Home Assistant's configuration
-directory. For German, that is `custom_sentences/de/voip_stack.yaml`. Restart
-Home Assistant after saving the file to reload its sentences and responses.
-These files are not installed or overwritten by a HACS update.
+**Assist intents** enables the actions. For native sentence recognition,
+Home Assistant also needs the phrases and replies for your Assist language.
+HACS leaves these files in your configuration directory under your control.
+
+1. Open the example for your language above. On Home Assistant OS, you can
+   use the File editor app to create the folders and paste the YAML.
+2. Save the file as `custom_sentences/<language>/voip_stack.yaml` under the
+   Home Assistant configuration directory. For Italian, use
+   `custom_sentences/it/voip_stack.yaml`.
+3. Run [Reload conversation agents](https://www.home-assistant.io/actions/conversation.reload/)
+   (`conversation.reload`) in Home Assistant's Actions tool. Set **Language**
+   to the same code, for example `it`. This reloads the sentences and replies
+   without restarting Home Assistant.
+
+Repeat the reload after editing your file. HACS updates do not install or
+replace custom sentences.
 
 If you already have customized sentences, merge the response settings into
 your file instead of replacing your phrases. Existing files without the new
@@ -361,7 +372,7 @@ for the standard file layout and response syntax.
 The [Czech example](../examples/home-assistant/custom_sentences/cs/voip_stack.yaml)
 includes call, answer, decline and hangup commands with localized responses.
 Copy it into `custom_sentences/cs/voip_stack.yaml` in your HA configuration and
-reload custom sentences or restart HA. HACS does not copy these example files
+run `conversation.reload` with language `cs`. HACS does not copy these example files
 into your configuration. The active Assist language must be Czech.
 
 Thanks to [hruba202](https://github.com/hruba202) for the Czech integration
