@@ -100,6 +100,13 @@ class ContactBook:
             if scoped or self.is_shared(original):
                 public = self._published(original)
                 self._published_by_id[public.source_id, original.id] = (original, public)
+        # A SIP shortcut inherits the card's audience only where the account itself
+        # is listed. Never guess which account to call on a multi-account card.
+        self.linked_favorites = {
+            c.account_links[0].subentry_id: c for c, _ in self._published_by_id.values()
+            if c.quick_dial and len(c.account_links) == 1 and c.source_id == MANUAL_SOURCE
+            and any(not n.private for n in c.numbers)
+        }
         self._shared = tuple(p for c, p in self._published_by_id.values() if not c.visible_to)
         self._personal = tuple((c.visible_to, p) for c, p in self._published_by_id.values() if c.visible_to)
         self._alphabetical = tuple(sorted(self._shared, key=lambda c: (c.display_name().casefold(), c.id)))
@@ -147,6 +154,9 @@ class ContactBook:
         audience = self._line_groups.get(contact_id)
         return audience is not None and (not audience or viewer in audience)
 
+    def has_line_groups(self) -> bool:
+        return bool(self._line_groups)
+
     def has_personal_contacts(self) -> bool:
         return bool(self._personal)
 
@@ -174,6 +184,8 @@ class ContactBook:
     @staticmethod
     def _published(contact: Contact) -> Contact:
         public = contact.public_copy()
+        if contact.use_linked_quick_dial():
+            public = replace(public, quick_dial=False)
         if contact.source_id == MANUAL_SOURCE and contact.directory_only:
             return replace(public, source_id="imported")
         return public

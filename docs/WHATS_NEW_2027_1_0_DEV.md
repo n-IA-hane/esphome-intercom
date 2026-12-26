@@ -2,6 +2,28 @@
 
 <img src="images/voip-stack-office.png" width="100%" alt="The office doorbell rings while two callers ask for technical support">
 
+## Reach the ESP screen from your dashboard
+
+The phone on the other floor can stay there. In **ESP mirror**, enable
+**Open in remote control mode** to see its screen and operate it from
+Home Assistant. Drag to scroll, tap to open the phonebook or hold a
+contact to choose which number to call.
+
+<p align="center">
+  <img src="images/phone-cards/esp-mirror-remote.gif" width="430" alt="A WS3 demo in ESP mirror with a swipe, a tap and a long press to choose between SIP and mobile">
+</p>
+
+*Recorded with the card in a test dashboard, WS3 captures and simulated
+ESPHome screens with fictional contacts.*
+
+**Live on** follows screen changes. **Live off** lets you refresh on
+demand. A gesture requests an update either way. The card uses snapshots,
+so expect a short delay. [Set up the display, touch actions and image helper](USER_GUIDE.md#control-the-esp-from-a-dashboard)
+before enabling remote control.
+
+Media players in the ESP contacts list now have a speaker icon.
+Update both the integration and ESP firmware for the new icon.
+
 ## Contacts in the Home Assistant sidebar
 
 VoIP Stack adds **Contacts** to the left sidebar for Home Assistant administrators.
@@ -59,9 +81,10 @@ has separate controls for phone availability and physical presence.
 
 ## ESP phonebook and screen timeout
 
-Tap the starred number in the full ESP phonebook to call it. Hold the
-contact to choose another number. Without a preferred number, a tap opens
-the choices. [See how the phonebook handles several numbers](DIALING_CONTACTS.md#on-an-esp-phone).
+Leave **Preferred** unchecked on a contact with one SIP line and a mobile.
+Other accounts get one shared favorite with a busy lamp. Tap to call the
+line or hold to pick the mobile on an ESP display or the VoIP Dashboard Card.
+Choosing a preferred mobile makes it the shared shortcut. [See how the phonebook handles several numbers](DIALING_CONTACTS.md#on-an-esp-phone).
 
 The clock and status icons use a softer gray. Set how much to dim after
 inactivity and when to turn the screen off. Both delays start at zero.

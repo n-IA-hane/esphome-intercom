@@ -131,10 +131,15 @@ async def connected(server):
 async def test_ldap_assist_uses_robot_category_and_other_services_keep_their_kind(server):
     for identity, virtual in (("assistant", "assist_pipeline"), ("other_service", "other_service")):
         server.directory.upsert(RosterEntry(identity, name=identity, metadata={"virtual_endpoint": virtual}))
+    server.directory.upsert(RosterEntry("nest", name="Nest Cucina",
+        metadata={"virtual_endpoint": "media", "media_target": "media_player.nest_cucina"}))
+    server.directory.upsert(RosterEntry("speaker", name="Dining room", extension="205",
+        metadata={"virtual_endpoint": "media", "media_target": "media_player.dining_room"}))
     reader, writer = await connected(server)
     try:
-        for identity, expected in (("assistant", b"automation"), ("other_service", b"service")):
-            writer.write(search(filter=equality("uid", identity.encode()), attributes=("uid", "ou")))
+        for identity, expected in (("assistant", b"automation"), ("other_service", b"service"),
+                                   ("media.nest_cucina", b"service"), ("205", b"service")):
+            writer.write(search(filter=equality("uid", identity.encode()), attributes=("uid", "ou", "voipService")))
             await writer.drain()
             frames = await collect(reader, 2)
             entry, = [frame for frame in frames if response(frame)[1] == 0x64]
@@ -145,6 +150,8 @@ async def test_ldap_assist_uses_robot_category_and_other_services_keep_their_kin
             }
             assert attributes[b"uid"] == (identity.encode(),)
             assert attributes[b"ou"] == (expected,)
+            assert attributes.get(b"voipservice") == ((b"media",) if identity in {"media.nest_cucina", "205"} else None)
+            assert b"media_player.nest_cucina" not in entry
     finally:
         writer.close()
         await writer.wait_closed()

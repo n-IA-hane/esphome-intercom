@@ -149,10 +149,22 @@ async def websocket_for_account(hass, connection, msg):
                 rows.extend(parse_roster_json([remote_roster_entry(contact, target)]))
             except ValueError:
                 continue
+    links = {}
     if rows:
+        # The public sensor cannot expose a link to a personal row. Join both
+        # halves only for the authorized account, without resending the sensor.
+        if msg.get("include_quick"):
+            private = {row.id for row in rows}
+            contacts = {contact.id for contact in chain(directory.contact_book.shared(),
+                                                        directory.contact_book.personal(viewer))
+                        if contact.source_id == MANUAL_SOURCE}
+            links = {line.id: line.linked_contact_id for line in directory.listed_destinations(viewer)
+                     if line.addressing.managed_account and line.linked_contact_id in contacts
+                     and (line.id in private) != (line.linked_contact_id in private)}
         from ..configuration.voicemail_config import mailbox_codes
         rows = visible_references(rows, directory.snapshot(), directory.contact_book, viewer, codes=mailbox_codes(hass))
     connection.send_result(msg["id"], {"contacts": roster_contacts(rows),
+                                       **({"links": links} if links else {}),
                                        **({"quick": quick_view(hass, viewer)} if msg.get("include_quick") else {}),
                                        "account_directory": runtime.phonebook.account_directory})
 

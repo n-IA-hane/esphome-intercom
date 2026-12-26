@@ -22,6 +22,7 @@ def choices(entry, viewer, *, selected=None, include_all=False, destinations=Non
     directory = runtime.directory
     source = directory.listed_destinations(viewer) if destinations is None else destinations
     owners = destination_owners(entry)
+    book = directory.contact_book
     for row in source:
         if row.metadata.get("contact_source"):
             continue
@@ -32,12 +33,15 @@ def choices(entry, viewer, *, selected=None, include_all=False, destinations=Non
         # A destination ID can be an internal queue reference or the name
         # itself. It still identifies the route, but is not a second label.
         address = row.extension or row.number or ""
+        favorite = book.linked_favorites.get(owner) if book and endpoint else None
+        automatic = row.metadata.get("quick_dial", True)
+        if favorite and (not favorite.visible_to or viewer in favorite.visible_to):
+            automatic = favorite.use_linked_quick_dial()
         yield dict(key=destination_key(owner), id=row.id, name=row.display_name,
                    kind=directory_destination_kind(row), extension=row.extension or "",
                    label="" if address == row.display_name else address, number=row.number or "",
                    sip_uri=next(portable_sip_uris([row.sip_uri]), "") if not endpoint and row.sip_uri else "",
-                   endpoint_id=endpoint, automatic=row.metadata.get("quick_dial", True))
-    book = directory.contact_book
+                   endpoint_id=endpoint, automatic=automatic)
     if book is None:
         return
     custom = runtime.contacts.quick.get(viewer) if not include_all else None
@@ -73,7 +77,23 @@ def quick_view(hass, viewer, *, catalog=None):
         keys = saved.resolve(defaults) if saved else defaults
     items = [catalog[k] for k in keys if k in catalog]
     revision = token(viewer, store.revision, store.quick.revision(viewer), *(r["key"] for r in items))
-    return {"custom": saved is not None, "revision": revision, "items": items}
+    book = runtime.directory.contact_book
+    linked = book and any((owner == viewer or destination_key(owner) in catalog)
+                          and (not contact.visible_to or viewer in contact.visible_to)
+                          for owner, contact in book.linked_favorites.items())
+    return {"custom": saved is not None, "revision": revision, "items": items,
+            **({"linked": True} if linked else {})}
+
+
+def esp_quick_items(hass, viewer):
+    """Use the same account view for linked favorites and explicitly arranged lists."""
+    entry = config_entry(hass)
+    runtime = entry.runtime_data
+    book = runtime.directory.contact_book
+    if runtime.contacts.quick.get(viewer) is None and not (book and book.linked_favorites):
+        return None
+    view = quick_view(hass, viewer)
+    return view["items"] if view["custom"] or view.get("linked") else None
 
 
 def _ordered(keys, defaults):

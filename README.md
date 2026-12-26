@@ -17,7 +17,7 @@ Turn an ESP32 into a hands-free kitchen phone or a wall-mounted videophone.
 With a FULL profile, the same device can play music, run timers and answer
 your voice commands through Assist.
 
-**[The PBX](#your-local-phone-system) · [Doorbells and video](#answer-your-door-and-call-another-room) · [ESP phones and FULL experience](#esp-phones-and-full-voice-devices) · [Cards and popups](#cards-dashboard-and-call-popups) · [LDAP and BLF](#shared-contacts-and-live-phone-status-ldap-and-blf) · [Install](#installation)**
+**[The PBX](#your-local-phone-system) · [ESP remote control](#use-an-esp-touchscreen-from-home-assistant) · [Doorbells and video](#answer-your-door-and-call-another-room) · [ESP phones and FULL experience](#esp-phones-and-full-voice-devices) · [Cards and popups](#cards-dashboard-and-call-popups) · [LDAP and BLF](#shared-contacts-and-live-phone-status-ldap-and-blf) · [Install](#installation)**
 
 <a id="one-home-every-phone"></a>
 
@@ -171,6 +171,25 @@ and [supported hardware](#supported-hardware) to choose the exact board and
 applications. The [FULL display guide](docs/DEPLOYMENT_GUIDE.md#full-display-examples)
 and [audio guide](docs/ESPRESSIF_COMPONENTS.md) cover presentation and audio choices.
 
+## Use an ESP touchscreen from Home Assistant
+
+The phone is upstairs. You are on the sofa. Open **ESP mirror**, swipe up
+to reach Contacts, tap **Phonebook** and hold a name to choose an extension
+or a mobile number. The phone gets the gesture and sends back its screen.
+
+<p align="center">
+  <img src="docs/images/phone-cards/esp-mirror-remote.gif" width="430" alt="ESP mirror demo. A swipe opens Contacts, a tap opens Phonebook and a long press reveals Alex's extension and mobile number.">
+</p>
+
+*Demo with the real card, WS3 captures and an ESPHome display simulation
+using fictional contacts. No call is placed.*
+
+[Set up remote control](docs/USER_GUIDE.md#control-the-esp-from-a-dashboard)
+with the screenshot and touch components. Use **Refresh now** for a single
+frame, or turn on **Live** to follow changes. In live mode the ESP sends a
+new image only when the picture changes. The classic call controls remain
+available with remote control turned off.
+
 ## Contacts in the Home Assistant sidebar
 
 VoIP Stack adds **Contacts** to the left sidebar for Home Assistant administrators.
@@ -203,7 +222,7 @@ The optional popup presents an existing SIP account over other HA views.
 | View | What it is for |
 | --- | --- |
 | Compact card, `sip_account` | Talk from a browser, tablet or Companion app using an existing SIP account. |
-| Compact card, `esp_mirror` | Call, answer, hang up and select contacts on a physical ESP phone. |
+| Compact card, `esp_mirror` | Use the call controls or [operate the ESP touchscreen](#use-an-esp-touchscreen-from-home-assistant). |
 | Compact card, `phonebook` | Browse shared contacts without adding another phone. |
 | VoIP Dashboard | See extension activity, contacts and call controls for the selected SIP account or ESP phone. |
 | Global call popup | Receive and control calls on an existing SIP account while using another HA view. |

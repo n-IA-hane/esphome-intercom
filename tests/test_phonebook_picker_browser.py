@@ -1490,3 +1490,54 @@ def test_linked_sip_lines_without_public_numbers_use_distinct_logins(request, da
         page.evaluate("card._els.callBtn.click()")
     page.wait_for_function("calls.length===1")
     assert page.evaluate("calls") == ([["studio", "lab"]] if dashboard else ["lab"])
+
+
+@pytest.mark.parametrize("touch", [False, True])
+def test_dashboard_linked_favorite_tap_or_hold(dashboard_page, touch):
+    from playwright.sync_api import expect
+
+    page = dashboard_page
+    install_quick_contacts(page, dashboard=True)
+    page.evaluate("""personal => {
+      const first={id:"kitchen", name:"Kitchen", extension:"102",
+        metadata:{endpoint_kind:"sip_account", username:"kitchen", endpoint_id:"kitchen",linked_contact_id:"alex"}};
+      const person={id:"alex", name:"Kitchen", number:"111",
+        metadata:{contact_source:"manual",contact_numbers:["111","222"],number_labels:{"111":"cell"}}};
+      const kitchen=fixture.phones.find(p=>p.endpoint_id==="kitchen");
+      host.push({kind:"delta",revision:2,phones:[{...kitchen,state:"idle",calls:[]}]});
+      if (personal) {
+        delete first.metadata.linked_contact_id;
+        const send=hass.callWS;
+        hass.callWS=async request => request.type.endsWith("/for_account")
+          ? {account_directory:"B", contacts:[person], links:{kitchen:"alex"}, quick:structuredClone(quick)}
+          : send(request);
+      }
+      quick={...quick,custom:false,linked:true,revision:"linked"};
+      if (personal) installBook("B",[first]);
+      else {
+        installBook("A",[person,first]);
+        watchers[0].notify({revision:quick.revision});
+      }
+    }""", touch)
+    page.wait_for_function("card._ordered?.[0]?.id==='kitchen'")
+    tile = page.locator(".tile[data-key] .tile-main")
+    expect(tile).to_have_count(1)
+    tile.click()
+    assert page.evaluate("calls") == [["studio", "kitchen"]]
+    box = tile.bounding_box()
+    x, y = box["x"] + box["width"]/2, box["y"] + box["height"]/2
+    if touch:
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Input.dispatchTouchEvent", {"type":"touchStart", "touchPoints":[{"x":x, "y":y}]})
+    else:
+        page.mouse.move(x, y)
+        page.mouse.down()
+    options = page.locator(".directory-number")
+    expect(options).to_have_text(["Kitchen (102)", "Mobile · 111", "222"])
+    if touch:
+        cdp.send("Input.dispatchTouchEvent", {"type":"touchEnd", "touchPoints":[]})
+    else:
+        page.mouse.up()
+    assert page.evaluate("calls") == [["studio", "kitchen"]]
+    options.last.click()
+    assert page.evaluate("calls") == [["studio", "kitchen"], ["studio", "222"]]

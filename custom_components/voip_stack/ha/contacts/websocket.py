@@ -94,7 +94,7 @@ _CONTACT_KEYS = frozenset({
 # ``photo`` is echoed but never taken from a save: only ``set_photo`` attaches a photo.
 _ECHO_KEYS = frozenset({
     "source_id", "remote_uid", "remote_etag", "display_name", "shared", "kind", "duplicate_of",
-    "photo", "photo_url", "photo_source", "accounts", "revision", "directory_only", "assignments",
+    "photo", "photo_url", "photo_source", "accounts", "revision", "directory_only", "assignments", "shared_target",
 })
 
 
@@ -347,7 +347,7 @@ def _contact_item(runtime, contact: Contact, *, photo_key: tuple[str, str] | Non
             **({"revision": store.revision} if contact.source_id == MANUAL_SOURCE else {})}
 
 
-def _assignments(store, row, active):
+def _assignments(store, row, active, book=None):
     """Use one reverse index, never a roster resolution per account on a page."""
     contact = row.contact
     # A runtime service without a destination owner is absent from the handset choices.
@@ -358,24 +358,34 @@ def _assignments(store, row, active):
         viewers = store.destination_viewers(row.subentry_id)
         if mode == "hidden" or not (row.shared or viewers):
             return []
-        choices = [(destination_key(row.subentry_id), contact.extension or "", mode == "quick")]
+        favorite = book.linked_favorites.get(row.subentry_id) if book else None
+        automatic = favorite.use_linked_quick_dial() if favorite else mode == "quick"
+        choices = [(destination_key(row.subentry_id), contact.extension or "", automatic)]
     else:
         viewers = contact.visible_to
         if not (row.shared or viewers and contact.share_override == "share"):
             return []
-        choices = [(r["key"], r["label"], not i and contact.quick_dial)
-                   for i, r in enumerate(recipients(contact, ContactBook._published(contact)))]
+        favorite = None
+        published = ContactBook._published(contact)
+        choices = [(r["key"], r["label"], not i and published.quick_dial)
+                   for i, r in enumerate(recipients(contact, published))]
     allowed = (active.intersection(viewers) if viewers else active) - {row.subentry_id}
-    return [{"key": k, "label": name, "eligible": sorted(allowed),
-             "automatic": auto, "personal_count": len(store.quick.personal_viewers(k)),
-             "selected": store.quick.viewers(k, auto, allowed)} for k, name, auto in choices]
+    inherited = allowed.intersection(favorite.visible_to) if favorite and favorite.visible_to else allowed
+    result = []
+    for key, name, automatic in choices:
+        selected = store.quick.viewers(key, automatic, inherited)
+        if favorite and inherited != allowed:
+            selected = sorted(selected + store.quick.viewers(key, mode == "quick", allowed - inherited))
+        result.append({"key": key, "label": name, "eligible": sorted(allowed), "automatic": automatic,
+                       "personal_count": len(store.quick.personal_viewers(key)), "selected": selected})
+    return result
 
 
-def _item(entry, runtime, row: _Row, duplicate_of: str, accounts, active, grouped_accounts) -> dict[str, Any]:
+def _item(entry, runtime, row: _Row, duplicate_of: str, accounts, active, grouped_accounts, book) -> dict[str, Any]:
     item = _contact_item(runtime, row.contact, photo_key=row.photo_key)
     item.update(
         display_name=row.contact.display_name(), shared=row.shared, kind=row.kind, duplicate_of=duplicate_of,
-        **({"assignments": _assignments(runtime.contacts, row, active)} if active is not None else {}),
+        **({"assignments": _assignments(runtime.contacts, row, active, book)} if active is not None else {}),
     )
     if row.subentry_id and (owner := entry.subentries.get(row.subentry_id)) is not None:
         item["subentry_id"] = row.subentry_id
@@ -397,11 +407,13 @@ def _item(entry, runtime, row: _Row, duplicate_of: str, accounts, active, groupe
                     continue
                 account = grouped_accounts.get(link.subentry_id)
                 if account is not None:
-                    for choice in _assignments(runtime.contacts, account, active):
+                    for choice in _assignments(runtime.contacts, account, active, book):
                         label = account.contact.display_name()
                         if choice["label"] and choice["label"] != label:
                             label += " · " + choice["label"]
                         item["assignments"].append({**choice, "label": "SIP · " + label})
+    if active is not None:
+        item["shared_target"] = next((choice["key"] for choice in item["assignments"] if choice["automatic"]), "")
     return item
 
 
@@ -719,8 +731,9 @@ async def websocket_list(hass, connection, msg, entry, runtime):
     duplicate_of = _duplicate_finder(rows, accounts) if page else None
     active = {key for key, row in accounts.items() if row["enabled"]} if msg.get("include_quick") else None
     store = runtime.contacts
+    book = _book(entry, runtime)
     connection.send_result(msg["id"], {
-        "items": [_item(entry, runtime, row, duplicate_of(row), accounts, active, grouped_accounts) for row in page],
+        "items": [_item(entry, runtime, row, duplicate_of(row), accounts, active, grouped_accounts, book) for row in page],
         **counts,
         **({"quick_accounts": [{"subentry_id": k, "name": a["name"], "extension": a["extension"],
                             "automatic": store.quick.get(k) is None} for k, a in accounts.items() if k in active],
@@ -740,13 +753,16 @@ async def websocket_remove_all_quick(hass, connection, msg, entry, runtime):
         connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
         return
     active = {k for k, a in _ports(hass).accounts(entry, usage=False).items() if a["enabled"]}
+    book = _book(entry, runtime)
     match = next(((row, choice) for row in _rows(hass, entry, runtime)
-                  for choice in _assignments(store, row, active) if choice["key"] == key), None)
+                  for choice in _assignments(store, row, active, book) if choice["key"] == key), None)
     if match is None:
         connection.send_error(msg["id"], "contact_changed", "Contacts changed. Refresh and retry.")
         return
     row, choice = match
     if choice["automatic"]:
+        if favorite := book.linked_favorites.get(row.subentry_id):
+            store.set_presentation([(favorite.source_id, favorite.id)], quick_dial=False, ringtone_id=None)
         if row.subentry_id:
             store.set_destination_visibility(row.subentry_id, "book", store.destination_viewers(row.subentry_id))
         else:

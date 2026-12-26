@@ -690,7 +690,7 @@ class ContactsPanel extends HTMLElement {
     const t = (text) => this.translate(text);
     const options = [
       ["", t("All sources")],
-      [MANUAL, t("Manual")],
+      [MANUAL, t("Local phonebook")],
       ["internal", t("Internal destinations")],
       [SUBENTRY, t("Call destinations")],
       ...(this.sourcesData?.sources || []).map((source) => [source.id, source.title || source.id]),
@@ -731,7 +731,7 @@ class ContactsPanel extends HTMLElement {
   }
 
   sourceLabel(item) {
-    if (item.source_id === MANUAL) return this.translate("Manual");
+    if (item.source_id === MANUAL) return this.translate("Local phonebook");
     const source = (this.sourcesData?.sources || []).find((entry) => entry.id === item.source_id);
     return source?.title || item.source_id;
   }
@@ -1066,6 +1066,7 @@ class ContactsPanel extends HTMLElement {
     const accounts = this.quickAccounts;
     const target = h("select", {"aria-label": t("Number"), hidden: rows.length === 1},
       rows.map(row => h("option", {value: row.key, textContent: row.label || name})));
+    if (rows.some(row => row.key === item.shared_target)) target.value = item.shared_target;
     const picker = h("div");
     const note = h("p", {class: "muted", role: "status"});
     const removeLabel = t("Remove from everyone's favorites");
@@ -1131,7 +1132,7 @@ class ContactsPanel extends HTMLElement {
       dialog.inert = true;
       this.say("");
       let feedback;
-      const key = payload.key || (initialQuick !== state.quick ? item.assignments?.[0]?.key : null);
+      const key = payload.key || (initialQuick !== state.quick ? item.shared_target || item.assignments?.[0]?.key : null);
       try {
         await this.call(command, payload);
         if (this.connection !== connection) return;
@@ -1170,7 +1171,7 @@ class ContactsPanel extends HTMLElement {
     };
     const fields = configurable ? this.visibilityFields(state, undefined, update) : null;
     if (fields && item.assignments?.length) {
-      const primary = item.assignments[0];
+      const primary = item.assignments.find(row => row.key === item.shared_target) || item.assignments[0];
       if (primary.label) fields.shortcutLabel.append(h("small", {class: "muted", textContent: primary.label}));
     }
     const stars = item.assignments?.length ? this.favoriteFields(item, name,
@@ -2122,7 +2123,7 @@ class ContactsPanel extends HTMLElement {
       mailboxAccounts.length > 1 ? h("p", {class: "muted",
         textContent: t("Changing this private address updates email delivery for all checked mailboxes. Clearing it stops email delivery.")}) : "",
       h("fieldset", {}, h("legend", { textContent: t("Numbers") }), numbers,
-        numbers.length && (draft.links.length || numbers.length > 1) ? h("p", {class: "muted", textContent: t("Preferred is optional. When several destinations are visible, a short tap in the ESP phonebook calls the preferred number. Leave it unchecked to choose each time. Follow Me works either way.")}) : null,
+        numbers.length && (draft.links.length || numbers.length > 1) ? h("p", {class: "muted", textContent: t("Tap to call the preferred number. Without a preference, a single linked SIP account takes priority. Hold to choose another number. Follow Me works either way.")}) : null,
         draft.options && numbers.length ? privacyHelp : null,
         h("button", {
           type: "button", textContent: t("Add number"),

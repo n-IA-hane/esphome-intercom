@@ -999,12 +999,19 @@ async def test_linked_directory_routes_before_paging_and_after_authorization(has
     contact = ok(await ws.call("save", contact=contact))["contact"]
     snapshot = await async_refresh_directory(hass, peers=[])
     public = dump_roster_json(ws.runtime.phonebook._published_rows(snapshot))
+    from custom_components.voip_stack.ha.web.phonebook_search import websocket_for_account
+    websocket_api.async_register_command(hass, websocket_for_account)
+    command = {"type": "voip_stack/phonebook/for_account", "endpoint_id": "reception", "include_quick": True}
+    await client.send_json_auto_id(command)
+    assert ok(await client.receive_json())["links"] == {"studio": contact["id"], "desk": contact["id"]}
     assert "linked_contact_id" not in public and "+12025550101" not in public
     assert b"Daniele" not in browse() and b"studio" in browse()
     assert any("voipsipaccount" in attrs for _, attrs, _ in server.browse_records(viewer.subentry_id))
     contact["numbers"][0]["private"] = True
     ok(await ws.call("save", contact=contact))
     await async_refresh_directory(hass, peers=[])
+    await client.send_json_auto_id(command)
+    assert "links" not in ok(await client.receive_json())
     page = ok(await search(client, endpoint_id="reception", include_quick=True, query="418"))
     row, = page["items"]
     # The viewer can still see both SIP lines. Their grouping must not
@@ -1211,3 +1218,182 @@ async def test_visible_sip_siblings_group_without_exposing_private_details(hass,
         assert row["id"] == "studio" and "linked_accounts" not in row["metadata"]
     finally:
         await server.async_close()
+
+
+@pytest.mark.parametrize("visibility", ["book", "quick"])
+async def test_linked_favorite_switches_between_public_mobile_and_sip_without_self_call(hass, ws, visibility):
+    from custom_components.voip_stack.ha.configuration.quick_contacts import esp_quick_items, quick_view, save_quick
+    from custom_components.voip_stack.ha.contacts.quick import QuickLayout, destination_key
+    from custom_components.voip_stack.ha.device.esphome_provisioning import EspHomeProvisioner
+
+    home, _ = add_account(ws, "casa", extension="420")
+    desk, _ = add_account(ws, "desk", extension="421")
+    other, _ = add_account(ws, "other", extension="422")
+    excluded, _ = add_account(ws, "excluded", extension="423")
+    ws.store.set_destination_visibility(home.subentry_id, visibility)
+    first, second = "+12025550129", "+12025550130"
+    ok(await ws.call("save", contact={"name": "Casa", "share_override": "share", "quick_dial": True,
+        "account_links": [{"entry_id": ws.entry.entry_id, "subentry_id": home.subentry_id}],
+        "numbers": [{"raw": first, "label": "cell", "private": False, "preferred": True},
+                    {"raw": second, "label": "cell", "private": False, "preferred": False}]}))
+    await async_refresh_directory(hass, peers=[])
+    async def listed():
+        row, = ok(await ws.call("list", query="Casa", include_quick=True))["items"]
+        return row
+
+    row = await listed()
+    a, b, sip = row["assignments"]
+    assert row["shared_target"] == a["key"]
+    assert a["automatic"] and not b["automatic"] and not sip["automatic"]
+    assert sip["key"] == destination_key(home.subentry_id)
+    keys = {item["key"] for item in row["assignments"]}
+
+    def relevant(account):
+        view = quick_view(hass, account.subentry_id)
+        assert view["linked"] and esp_quick_items(hass, account.subentry_id) == view["items"]
+        return [r for r in view["items"] if r["key"] in keys]
+
+    assert [r["number"] for r in relevant(desk)] == [first]
+    esp = EspHomeProvisioner(hass, ws.entry)
+    order = [a["key"], destination_key(other.subentry_id), b["key"]]
+    save_quick(hass, desk.subentry_id, tuple(order))
+    ws.store.save_quick(excluded.subentry_id, QuickLayout(excluded=frozenset({a["key"]})))
+    # An existing SIP star is still one SIP key when the shared choice moves to it.
+    ws.store.save_quick(other.subentry_id, QuickLayout((sip["key"],), frozenset({sip["key"]})))
+    signature = esp._contact_signature(ws.runtime.directory, "other")
+    row["numbers"][0]["preferred"] = False
+    ok(await ws.call("save", contact=row))
+    await async_refresh_directory(hass, peers=[])
+    assert not relevant(home) and not relevant(excluded)
+    route, = relevant(other)
+    assert route["kind"] == "sip_account" and route["endpoint_id"] == "casa" and not route["number"]
+    assert [item["key"] for item in quick_view(hass, desk.subentry_id)["items"]][:3] == [
+        sip["key"], destination_key(other.subentry_id), b["key"]]
+    assert [item["number"] for item in relevant(desk)] == ["", second]
+    assert signature != esp._contact_signature(ws.runtime.directory, "other")
+    updated = await listed()
+    assert updated["shared_target"] == sip["key"]
+    a, b, sip = updated["assignments"]
+    assert not a["selected"] and not a["automatic"]
+    assert b["selected"] == [desk.subentry_id] and not b["automatic"]
+    assert set(sip["selected"]) == set(sip["eligible"]) - {excluded.subentry_id} and sip["automatic"]
+    assert home.subentry_id not in sip["eligible"]
+    assert [n["raw"] for n in updated["numbers"]] == [first, second]
+    from custom_components.voip_stack.ha.contacts.store import ContactStore
+
+    await ws.store.async_flush()
+    restored = ContactStore(hass, ws.entry.entry_id)
+    await restored.async_load()
+    assert restored.quick.snapshot() == ws.store.quick.snapshot()
+    assert [n.raw for n in restored.manual_contact(updated["id"]).mobile_numbers()] == [first, second]
+    assert not restored.quick.layout(excluded.subentry_id).resolve([sip["key"]])
+    assert restored.quick.layout(desk.subentry_id).order == (sip["key"], destination_key(other.subentry_id), b["key"])
+
+
+async def test_linked_quick_dial_honors_both_audiences_on_esp_and_physical_keys(hass, ws, socket_enabled):
+    from custom_components.voip_stack.ha.configuration.quick_contacts import esp_quick_items, quick_view
+    from custom_components.voip_stack.ha.configuration.physical_phone_quick import account_layout
+    from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer
+    from .test_contact_sharing_ldap_ha import query
+    from .test_physical_phone_flow_ha import AssetCatalog, PROFILE
+    from .test_physical_phone_runtime_ha import phone
+
+    home, _ = add_account(ws, "casa", extension="420")
+    desk, _ = add_account(ws, "kitchen", extension="421")
+    guest, _ = add_account(ws, "guest", extension="422")
+    other, _ = add_account(ws, "other", extension="423")
+    ws.store.set_destination_visibility(home.subentry_id, "book", (home.subentry_id, desk.subentry_id, guest.subentry_id))
+    public = ["+12025550129", "+12025550130"]
+    secret = "+12025550131"
+    ok(await ws.call("save", contact={"name": "Casa", "share_override": "share", "quick_dial": True,
+        "visible_to": [home.subentry_id, desk.subentry_id, other.subentry_id],
+        "account_links": [{"entry_id": ws.entry.entry_id, "subentry_id": home.subentry_id}],
+        "numbers": [{"raw": n, "label": "cell", "private": n == secret, "preferred": False}
+                    for n in [*public, secret]]}))
+    await async_refresh_directory(hass, peers=[])
+    for account in (home, guest, other):
+        view = quick_view(hass, account.subentry_id)
+        assert not any(r.get("endpoint_id") == "casa" or r["number"] in public for r in view["items"])
+        assert secret not in repr(view)
+    item, = ok(await ws.call("list", query="Casa", include_quick=True))["items"]
+    assert item["assignments"][-1]["selected"] == [desk.subentry_id]
+    assert secret not in repr(item["assignments"])
+    directory = ws.runtime.directory
+    viewer = desk.subentry_id
+
+    async def authenticate(username, password):
+        return username if password == b"fixture-only-password" else None
+
+    server = LdapDirectoryServer(directory, authenticate, viewer_for=lambda _: viewer,
+        quick_for=lambda owner: esp_quick_items(hass, owner), quick_revision=ws.store.quick.revision,
+        number_uri=lambda n: f"sip:{n}@example.org", esp_reserve_for=lambda principal: 0,
+        contact_book=lambda: directory.contact_book)
+    await server.async_start("127.0.0.1", 0)
+    try:
+        rows = await query(server)
+        assert sum(r.get("uid") == ("casa",) for _, r in rows) == 1
+        assert not any(number in repr(rows) for number in [*public, secret])
+        attrs = ("uid", "cn", "telephoneNumber", "voipSipAccount", "voipNumberLabel")
+        enriched = await query(server, attributes=(*attrs, "voipPreferredNumber", "voipQuickDialPosition"))
+        favorite, = [r for _, r in enriched if r.get("uid") == ("casa",)]
+        assert favorite["telephonenumber"] == ("420",)
+        assert favorite["voipsipaccount"] == ("casa 420",)
+        assert favorite["voipnumberlabel"] == tuple(f"cell {n}" for n in public)
+        assert "voippreferrednumber" not in favorite and secret not in repr(enriched)
+        assert "voipquickdialposition" in favorite
+        book = await query(server, managed=False, attributes=attrs)
+        assert all(number in repr(book) for number in public) and secret not in repr(book)
+        viewer = home.subentry_id
+        own = await query(server)
+        assert not any(r.get("uid") == ("casa",) for _, r in own)
+        assert not any(number in repr(own) for number in [*public, secret])
+    finally:
+        await server.async_close()
+    profile, _ = AssetCatalog().profiles[PROFILE]
+    profile["capabilities"].update(clear_keys=True, sparse_keys=True)
+    physical = phone(lines=[{"endpoint_id": "kitchen", "slot": "1"}])
+    selection = {"mode": "follow", "line": "1", "account": desk.subentry_id, "slots": ["1", "2", "3"]}
+    layout = account_layout(hass, ws.entry, physical, profile, selection)
+    assert any(k["function"] == "blf" and k["target"] == "casa" for k in layout.keys)
+    assert not any(number in repr(layout) for number in [*public, secret])
+
+
+@pytest.mark.parametrize("favorite", ["automatic_sip", "personal_sip", "personal_number"])
+async def test_esp_signature_tracks_public_long_press_choices_only(hass, ws, favorite):
+    from custom_components.voip_stack.ha.configuration.quick_contacts import esp_quick_items, save_quick
+    from custom_components.voip_stack.ha.contacts.quick import destination_key, number_key
+    from custom_components.voip_stack.ha.device.esphome_provisioning import EspHomeProvisioner
+
+    home, _ = add_account(ws, "casa", extension="420")
+    desk, _ = add_account(ws, "desk", extension="421")
+    ws.store.set_destination_visibility(home.subentry_id, "book")
+    row = ok(await ws.call("save", contact={"name": "Casa", "share_override": "share",
+        "account_links": [{"entry_id": ws.entry.entry_id, "subentry_id": home.subentry_id}],
+        "quick_dial": favorite == "automatic_sip",
+        "numbers": [{"raw": "+12025550129", "label": "cell", "private": False, "preferred": False},
+                    {"raw": "+12025550130", "label": "work", "private": False, "preferred": False}]}))["contact"]
+    await async_refresh_directory(hass, peers=[])
+    card = ws.store.manual_contact(row["id"])
+    key = number_key(card, card.numbers[0]) if favorite == "personal_number" else destination_key(home.subentry_id)
+    if favorite != "automatic_sip":
+        save_quick(hass, desk.subentry_id, (key,))
+    esp = EspHomeProvisioner(hass, ws.entry)
+    directory = ws.runtime.directory
+    def signature():
+        assert key in {item["key"] for item in esp_quick_items(hass, desk.subentry_id)}
+        return esp._contact_signature(directory, "desk")
+
+    async def update(**fields):
+        current = ws.store.manual_contact(row["id"])
+        first, alternative = current.numbers
+        ws.store.upsert_manual([replace(current, numbers=(first, replace(alternative, **fields)))])
+        await async_refresh_directory(hass, peers=[])
+        return signature()
+
+    original = signature()
+    renamed = await update(label="home")
+    changed = await update(raw="+12025550131")
+    hidden = await update(private=True)
+    assert len({original, renamed, changed, hidden}) == 4
+    assert await update(raw="+12025550132", label="cell") == hidden
+    assert await update(private=False) != hidden

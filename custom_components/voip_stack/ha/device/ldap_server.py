@@ -36,7 +36,7 @@ DEFAULT_BASE_DN = "ou=phonebook,dc=voip"
 _CATEGORIES = ("esphome", "sip_account", "browser", "contact", "automation", "group", "service")
 _ALIASES = {"commonname": "cn", "surname": "sn", "userid": "uid", "2.5.4.3": "cn", "2.5.4.20": "telephonenumber"}
 _KNOWN = {"objectclass", "uid", "cn", "sn", "givenname", "displayname", "telephonenumber", "mobile", "homephone",
-          "voipsipaccount", "voipnumberlabel", "voippreferrednumber", "voipquickdialposition", "labeleduri", "ou", "description", "businesscategory", "supportedldapversion", "namingcontexts",
+          "voipservice", "voipsipaccount", "voipnumberlabel", "voippreferrednumber", "voipquickdialposition", "labeleduri", "ou", "description", "businesscategory", "supportedldapversion", "namingcontexts",
           "supportedcontrol", "supportedextension", "supportedsaslmechanisms"}
 _OPERATIONAL = {"supportedldapversion", "namingcontexts", "supportedcontrol", "supportedextension", "supportedsaslmechanisms"}
 _RESPONSES = {"modifyRequest": "modifyResponse", "addRequest": "addResponse", "delRequest": "delResponse",
@@ -279,7 +279,7 @@ class LdapDirectoryServer:
         for dn, attributes, _rank in self.ranked_records():
             yield dn, attributes
 
-    def ranked_records(self, viewer="", *, quick_only=False, ordered=None) -> Iterable[tuple[str, dict[str, tuple[bytes, ...]], int | None]]:
+    def ranked_records(self, viewer="", *, quick_only=False, ordered=None, choices_for=None) -> Iterable[tuple[str, dict[str, tuple[bytes, ...]], int | None]]:
         """Every record with its share rank: None for internal rows."""
         self.validate_records()
         base_attributes = {"objectclass": (b"top", b"organizationalUnit")}
@@ -289,18 +289,27 @@ class LdapDirectoryServer:
         yield self.base_dn, base_attributes, None
         for category in _CATEGORIES:
             yield f"ou={category},{self.base_dn}", {"objectclass": (b"top", b"organizationalUnit"), "ou": (category.encode(),)}, None
+        extras = {}
+        if choices_for is not None:
+            # Join before a per-number favorite replaces the directory uid.
+            wanted = {(item["key"].startswith("c"), item["id"]) for item in ordered} if ordered is not None else None
+            targets = {self._contact_dns.get(contact) for contact, _ in self._links.values()}
+            rows = [(dn, attrs, rank) for dn, attrs, rank, viewers, quick, key in self._directory_records
+                    if (not viewers or viewer in viewers)
+                    and (dn in self._links or dn in targets or (key in wanted if wanted is not None else quick))]
+            extras, _ = self._choice_rows(rows, viewer, choices_for, True, favorites=True)
         if ordered is not None:
-            yield from self._ordered_rows(ordered, viewer)
+            yield from self._ordered_rows(ordered, viewer, extras)
             return
         for dn, attributes, rank, viewers, quick, _key in self._directory_records:
             if (not viewers or viewer in viewers) and (not quick_only or quick):
-                yield dn, attributes, rank
+                yield dn, extras.get(dn, attributes), rank
 
-    def _ordered_rows(self, ordered, viewer):
+    def _ordered_rows(self, ordered, viewer, extras):
         """Apply one line's order to authorized records without modifying the shared cache."""
         from ..contacts.quick import token
 
-        records = {key: (dn, attrs) for dn, attrs, _, viewers, _, key in self._directory_records
+        records = {key: (dn, extras.get(dn, attrs)) for dn, attrs, _, viewers, _, key in self._directory_records
                    if not viewers or viewer in viewers}
         for item in ordered:
             external = item["key"].startswith("c")
@@ -389,6 +398,13 @@ class LdapDirectoryServer:
     def browse_records(self, viewer, *, own="", labels=False):
         """Join only visible records, before filtering or paging. Never group favorites."""
         rows = list(self.ranked_records(viewer))
+        merged, omitted = self._choice_rows(rows, viewer, own, labels)
+        for dn, attrs, rank in rows:
+            if dn not in omitted:
+                yield dn, merged.get(dn, attrs), rank
+
+    def _choice_rows(self, rows, viewer, own, labels, *, favorites=False):
+        """Keep each favorite's dial target and BLF identity while sharing the browse choices."""
         visible = {dn for dn, _, _ in rows}
         accounts = {}
         first_line = {}
@@ -404,7 +420,7 @@ class LdapDirectoryServer:
                 # ESP includes the base SIP route when there are no number
                 # labels. Send only its alternatives, never a private contact.
                 anchor = first_line.setdefault(contact, dn)
-                if anchor != dn:
+                if favorites or anchor != dn:
                     accounts.setdefault(anchor, []).append((dn, attrs, endpoint))
 
         merged = {}
@@ -420,7 +436,9 @@ class LdapDirectoryServer:
                       for _, account, endpoint in group if not own or own != endpoint]
             labeled = [(number.encode(), kinds[number].encode()) for value in numbers
                        if (number := dialable(value.decode())) in kinds] if labels else []
-            budget = [*routes, (attrs["uid"][0], b"SIP")] if dn in self._links and group else routes
+            budget = routes
+            if dn in self._links and group and not favorites:
+                budget = [*routes, (attrs["uid"][0], attrs.get("telephonenumber", (b"",))[0])]
             if not _esp_choices_fit(budget, labeled):
                 # Keep accounts individually reachable and retain the primary URI.
                 merged[dn] = {**attrs, "telephonenumber": numbers[:16]} if numbers else attrs
@@ -437,10 +455,21 @@ class LdapDirectoryServer:
             except ValueError:
                 continue  # Keep both original records when a combined entry would exceed LDAP limits.
             merged[dn] = data
-            omitted.update(key for key, _, _ in group)
-        for dn, attrs, rank in rows:
-            if dn not in omitted:
-                yield dn, merged.get(dn, attrs), rank
+            if favorites:
+                extra = {key: data[key] for key in ("voipnumberlabel", "voipsipaccount", "voippreferrednumber")
+                         if key in data}
+                for key, line, endpoint in group:
+                    if endpoint == own:
+                        continue
+                    enriched = {**line, **extra}
+                    try:
+                        self._check_bounds(key, enriched)
+                    except ValueError:
+                        continue
+                    merged[key] = enriched
+            else:
+                omitted.update(key for key, _, _ in group)
+        return merged, omitted
 
     def _remote_records(self, book):
         """Shared remote contacts, in share order. A bad one is skipped, never a fault."""
@@ -528,6 +557,9 @@ class LdapDirectoryServer:
         attributes = {"objectclass": (b"top", b"organizationalRole", b"uidObject", b"labeledURIObject"),
                       "uid": (identity.encode(),), "cn": (entry.display_name.encode(),),
                       "displayname": (entry.display_name.encode(),), "ou": (kind.encode(),)}
+        # Keep the existing service DN, OU and dial target for older clients.
+        if entry.service is not None and entry.service.kind is DirectoryService.MEDIA:
+            attributes["voipservice"] = (b"media",)
         given, _, surname = entry.display_name.rpartition(" ")
         attributes["givenname"] = ((given or entry.display_name).encode(),)
         attributes["sn"] = ((surname or entry.display_name).encode(),)
@@ -562,7 +594,7 @@ class LdapDirectoryServer:
             requested = ("*",)
         chosen = {_attribute(name) for name in requested if name not in {"*", "+", "1.1"}}
         if "*" in requested:
-            chosen |= attributes.keys() - _OPERATIONAL
+            chosen |= attributes.keys() - _OPERATIONAL - {"voipservice"}
         if "+" in requested:
             chosen |= attributes.keys() & _OPERATIONAL
         return {name: values for name, values in attributes.items() if name in chosen}
@@ -857,7 +889,9 @@ class _Connection:
                    if viewer and reserve is not None and self.server.quick_for else None)
         requested = {_attribute(attr) for attr in request.attributes}
         if reserve is not None:
-            rows = self.server.ranked_records(viewer, quick_only=True, ordered=ordered)
+            choices = {"voipsipaccount", "voipnumberlabel", "voipquickdialposition"} <= requested
+            rows = self.server.ranked_records(viewer, quick_only=True, ordered=ordered,
+                                              choices_for=self.endpoint_id if choices else None)
         elif "voipsipaccount" in requested:
             # Standard desk phones may show only the first value of telephoneNumber.
             # Only clients requesting the grouped routes can safely hide the original rows.

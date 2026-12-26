@@ -15,7 +15,8 @@ namespace {
 
 // Quick calls and BLF pickup use 0 and 1. An LDAP id can equal a label or
 // navigation key, so identity alone must never choose the action.
-enum BrowseAction : uint8_t { OPEN_BOOK = 2, CLOSE_BOOK, PREVIOUS_PAGE, NEXT_PAGE, RETRY_PAGE, CALL_ENTRY, CALL_PREFERRED, SHOW_CHOICES, BACK_TO_PAGE, FIRST_CHOICE };
+enum BrowseAction : uint8_t { OPEN_BOOK = 2, CLOSE_BOOK, PREVIOUS_PAGE, NEXT_PAGE, RETRY_PAGE, CALL_ENTRY, CALL_PREFERRED, SHOW_CHOICES, SHOW_QUICK_CHOICES, BACK_TO_PAGE, FIRST_CHOICE };
+constexpr auto SPEAKER_ICON = "\U000F04C3";
 constexpr auto BOOK_ICON = "\U000F011C";
 constexpr auto STAR_ICON = "\U000F04CE";
 constexpr auto LEFT_ICON = "\U000F0141";
@@ -72,7 +73,7 @@ void render_directory(const ldap_directory::LdapDirectory &directory, uint32_t i
     row.action = CALL_ENTRY;
     row.set_id(contact->stable_id());
     row.set_name(contact->name);
-    row.set_leading(BOOK_ICON);
+    row.set_leading(contact->kind == voip_stack::ContactKind::MEDIA_PLAYER ? SPEAKER_ICON : BOOK_ICON);
     if (directory.choice_count(index) > 1) {
       const auto preferred = directory.preferred_choice(index);
       row.set_trailing(RIGHT_ICON);
@@ -149,7 +150,9 @@ bool PhoneListView::navigate_(int step) {
 }
 
 void PhoneListView::request_directory_refresh() {
-  this->choice_row_ = this->focus_ = UINT8_MAX;
+  const bool quick = this->directory_ && this->directory_->quick_choices_open();
+  this->choice_row_ = quick ? 0 : UINT8_MAX;
+  this->focus_ = quick ? 1 : UINT8_MAX;
   // Only entering, leaving or changing a page starts at the top. A change
   // to the quick dial header keeps the existing contact as the scroll anchor.
   if (this->browsing_ || (this->directory_ != nullptr && this->directory_->browsing())) this->reset_scroll_ = true;
@@ -162,6 +165,7 @@ bool PhoneListView::select_directory(std::string_view id, uint8_t action, std::s
   if (directory == nullptr) return true;
   if (!directory->browsing()) {
     if (action == OPEN_BOOK && directory->browse_available()) directory->browse_open();
+    else if (action == SHOW_QUICK_CHOICES) directory->open_quick_choices(id, scope);
     return true;
   }
   if (scope != directory->browse_scope()) return true;
@@ -169,6 +173,10 @@ bool PhoneListView::select_directory(std::string_view id, uint8_t action, std::s
     const auto *person = directory->browse_contact(this->choice_row_);
     if (person == nullptr || person->stable_id() != id) return true;
     if (action == BACK_TO_PAGE) {
+      if (directory->quick_choices_open()) {
+        directory->browse_close();
+        return true;
+      }
       this->focus_ = 1 + directory->browse_has_previous() + this->choice_row_;
       this->choice_row_ = UINT8_MAX;
       this->reset_scroll_ = true;
@@ -518,8 +526,9 @@ void PhoneListView::row_event_(lv_event_t *event) {
     auto action = slot.row.action;
 #ifdef USE_LDAP_DIRECTORY_BROWSE
     if (code == LV_EVENT_LONG_PRESSED) {
-      if (action != CALL_ENTRY && action != CALL_PREFERRED) return;
-      action = SHOW_CHOICES;
+      if (action < OPEN_BOOK && slot.owner->quick_header_) action = SHOW_QUICK_CHOICES;
+      else if (action == CALL_ENTRY || action == CALL_PREFERRED) action = SHOW_CHOICES;
+      else return;
     }
 #endif
     slot.owner->selected_.trigger(slot.row.id.data(), action, slot.row.scope.data());

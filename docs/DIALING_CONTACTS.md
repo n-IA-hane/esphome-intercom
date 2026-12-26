@@ -27,21 +27,23 @@ Use the SIP account card or Dashboard to place a VoIP call.
 
 ### On an ESP phone
 
-You can uncheck **Preferred** on the only mobile linked to a SIP account.
-Follow Me keeps the same number. Visibility and favorite stars are separate
-choices. Existing shortcuts still dial their saved destination.
+Suppose Home has one SIP account and two mobile numbers. Leave **Preferred**
+unchecked to give other lines one Home button with a busy lamp (BLF).
+Tap it to call the SIP account. Hold it to choose the extension or either
+visible mobile. Releasing the button after a hold never places a call.
+Home skips its own extension in Favorites. Follow Me can still use the mobile.
 
-Open the full phonebook. With one visible number, tap to call it.
-With several numbers, a star marks the preferred number from **Contacts**.
-Tap to call that number, or hold the row to choose a different one. If
-there is no visible preferred number, tapping opens the choices. Releasing
-a long press does not place a call. With physical controls, use next,
-previous and call to choose from the open list.
+Choose a public mobile as **Preferred** to make it the shared shortcut.
+A number you starred separately stays a shortcut to that number. The
+**VoIP Dashboard Card** also supports a long press with a finger or mouse.
+Desk phones following the account layout get a BLF key for a SIP line
+or a speed dial for a number. Their key gestures depend on the model.
 
-The star in the full ESP phonebook indicates which number a tap will call.
-Your **Favorites** still dial the exact destination saved for the selected
-line. BLF pickup stays on the monitored extension. Update both the ESP
-firmware and VoIP Stack in Home Assistant for preferred numbers.
+In the full ESP phonebook, a tap calls the only visible destination.
+With several choices, a visible preferred number takes priority, followed
+by a single linked SIP account. Otherwise a tap opens the choices.
+With physical controls, use next, previous and call to choose from the list.
+Update both the ESP firmware and VoIP Stack in Home Assistant.
 
 Standard [LDAP desk phones](LDAP_PHONES.md) keep separate rows for the
 account and the contact so that both remain reachable on a single-number
@@ -122,8 +124,8 @@ only identify incoming callers, see [contact sharing](CONTACT_SOURCES.md).
 
 On an updated ESP display with LDAP enabled, select **Phonebook** at the
 top of the quick list. Use **Next page** and **Previous page** to browse
-the directory for the selected account. Tap a name to call its preferred
-number. Going back returns to the quick list. Changing the managed line
+the directory for the selected account. Hold a name to see its other
+numbers. Going back returns to the quick list. Changing the managed line
 closes the old page and loads that account's shortcuts.
 
 For example, an account can have two shortcuts and still browse 900 contacts.

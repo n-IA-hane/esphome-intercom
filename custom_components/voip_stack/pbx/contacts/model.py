@@ -159,6 +159,12 @@ class Contact:
             return self.organization
         return self.numbers[0].raw if self.numbers else ""
 
+    def use_linked_quick_dial(self) -> bool:
+        """A linked card needs an explicit public preference for one-touch number dialing."""
+        return (self.quick_dial and self.source_id == MANUAL_SOURCE and bool(self.account_links)
+                and any(not number.private for number in self.numbers)
+                and not any(number.preferred and not number.private for number in self.numbers))
+
     def preferred_number(self) -> ContactNumber | None:
         for number in self.numbers:
             if number.preferred:

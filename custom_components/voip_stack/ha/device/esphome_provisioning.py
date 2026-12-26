@@ -836,7 +836,7 @@ class EspHomeProvisioner:
         # Binding an ordinary desk phone to this same SIP account stays unlimited.
         book = getattr(self.runtime.directory, "contact_book", None)
         # A desk phone on the same account can still browse the entire directory.
-        personal = book is not None and (book.shared() or book.has_personal_contacts())
+        personal = book is not None and (book.shared() or book.has_personal_contacts() or book.has_line_groups())
         managed = self.runtime.directory is not None and any(
             row.visible_to or row.metadata.get("quick_dial") is False
             for row in self.runtime.directory.snapshot())
@@ -866,22 +866,28 @@ class EspHomeProvisioner:
             # Reordering changes only the revision. The book generation invalidates shared defaults.
             revision = quick.revision(owner) if quick else ""
             layout = quick.layout(owner) if quick else None
+            linked = owner and quick and book and book.linked_favorites
             selected = shared = membership = None
-            if layout is None:
+            if layout is None and not linked:
                 if "" not in self._contact_digests:
                     self._contact_digests[""] = (None, shared_set_signature(book, reserve))
                 shared = self._contact_digests[""][1]
                 if not owner or not book or not book.has_personal_contacts():
                     return owner, shared, revision
-            else:
+            elif layout is not None:
                 membership = token(*sorted(layout.added), "", *sorted(layout.excluded))
             cached = self._contact_digests.get(owner)
             if cached is None or cached[0] != membership:
-                if layout is not None:
-                    from ..configuration.quick_contacts import quick_view
+                ordered = None
+                if layout is not None or linked:
+                    from ..configuration.quick_contacts import esp_quick_items
 
-                    selected = {r["key"] for r in quick_view(self.hass, owner)["items"] if r["key"].startswith("c")}
+                    ordered = esp_quick_items(self.hass, owner)
+                    if ordered is not None:
+                        selected = {r["key"] for r in ordered}
                 digest = shared_set_signature(book, reserve, owner, selected=selected, shared=shared)
+                if linked and ordered is not None:
+                    digest = token(digest, *(item["key"] for item in ordered))
                 self._contact_digests[owner] = cached = membership, digest
             return owner, cached[1], revision
 

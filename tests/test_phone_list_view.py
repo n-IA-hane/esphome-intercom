@@ -287,6 +287,7 @@ def test_contact_names_use_latin_text_without_replacing_icons(name):
     config = profile(name)
     view = by_id(config["phone_list_view"], "contacts_list_view")
     assert view["icon_font"] == "phone_list_icons"
+    assert "\U000F04C3" in by_id(config["font"], view["icon_font"])["glyphs"]
     assert "text_font" in view
     font = by_id(config["font"], view["text_font"])
     assert "GF_Latin_Core" in font["glyphsets"]

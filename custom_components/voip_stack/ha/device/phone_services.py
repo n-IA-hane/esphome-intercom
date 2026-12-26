@@ -155,13 +155,12 @@ class PhoneServices:
             try:
                 from ..configuration.destination_visibility import viewer_id
 
-                from ..configuration.quick_contacts import quick_view
+                from ..configuration.quick_contacts import esp_quick_items
 
                 quick = getattr(getattr(self.runtime, "contacts", None), "quick", None)
                 server = LdapDirectoryServer(self.runtime.directory, self.auth.authenticate,
                     viewer_for=lambda endpoint_id: viewer_id(self.entry, endpoint_id),
-                    quick_for=lambda viewer: (quick_view(self.hass, viewer)["items"]
-                                              if quick and quick.get(viewer) is not None else None),
+                    quick_for=lambda viewer: esp_quick_items(self.hass, viewer) if quick else None,
                     quick_revision=quick.revision if quick else None,
                     base_dn=config["base_dn"], allow_anonymous=config["allow_anonymous"],
                     authorize_callback=self.auth.valid,

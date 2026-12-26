@@ -2,6 +2,12 @@
 
 ## 2027.1.0-dev
 
+### Control a distant ESP display
+
+[Watch the ESP mirror demo](docs/WHATS_NEW_2027_1_0_DEV.md#reach-the-esp-screen-from-your-dashboard).
+Swipe, tap or hold on the dashboard to operate the physical display. Updated
+ESP phones also show a speaker icon for media players in Contacts.
+
 ### Let reception take a message
 
 A receptionist can check an approved phone, optionally check whether its

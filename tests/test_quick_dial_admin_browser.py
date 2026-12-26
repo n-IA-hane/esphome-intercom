@@ -711,7 +711,7 @@ def test_shared_visibility_and_favorites_dialog_reviews_global_removal_per_numbe
             {subentry_id:"a", extension:"201", name:"Office", automatic:true},
             {subentry_id:"b", extension:"202", name:"Desk", automatic:false},
             {subentry_id:"self", extension:"203", name:"Other", automatic:true}],
-            items:[{...fixtures.pizza, quick_dial:true, assignments}]});
+            items:[{...fixtures.pizza, quick_dial:true, shared_target:"home", assignments:[...assignments].reverse()}]});
           handlers.remove_all_quick = async req => {
             const row = assignments.find(row => row.key === req.key);
             Object.assign(row, {selected:[], automatic:false, personal_count:0});
@@ -727,6 +727,7 @@ def test_shared_visibility_and_favorites_dialog_reviews_global_removal_per_numbe
         dialog = page.locator("dialog[open]").filter(has=page.locator(".favorites"))
         favorites = dialog.locator(".favorites")
         expect(favorites.get_by_role("checkbox")).to_have_count(2)
+        expect(favorites.locator("select")).to_have_value("home")
         expect(favorites).not_to_contain_text("Default list")
         expect(favorites).not_to_contain_text("Personal list")
         default = dialog.locator(".visibility input[type=checkbox]")

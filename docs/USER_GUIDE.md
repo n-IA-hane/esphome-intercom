@@ -303,8 +303,7 @@ If this is the only line you need, you're done. To use another line, decide
 whether to [move the phone](#move-an-esphome-phone-to-another-sip-account)
 or [keep both accounts](#keep-two-sip-accounts-on-the-same-esp).
 
-<details>
-<summary>Control the ESP from a dashboard</summary>
+#### Control the ESP from a dashboard
 
 Add a **VoIP Stack Card**, choose **ESP mirror** and select the phone.
 The ESP supplies the microphone and speaker. To answer on the tablet itself,
@@ -340,8 +339,6 @@ such as the 1280 by 800 P4. It stops when hidden or after one minute
 without interaction.
 Only changed JPEGs receive a new ID. The display is a sequence of snapshots,
 so refresh an old view before placing a call.
-
-</details>
 
 #### Move an ESPHome phone to another SIP account
 

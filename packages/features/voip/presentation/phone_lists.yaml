@@ -45,7 +45,7 @@ defaults:
     const auto state = id(phone).get_contact_blf(contact->stable_id(), id(phone).get_contact_account_view(*contact));
     if (!state.available && !contact->auto_blf &&
         (contact->kind == ContactKind::GROUP || contact->kind == ContactKind::AUTOMATION ||
-         contact->kind == ContactKind::SERVICE)) return;
+         contact->kind == ContactKind::SERVICE || contact->kind == ContactKind::MEDIA_PLAYER)) return;
     if (!state.available && !contact->auto_blf &&
         contact->kind == ContactKind::CONTACT && !number.empty()) return;
     if (state.presence == PresenceState::CLOSED &&
@@ -77,6 +77,7 @@ defaults:
     - "\U000F011C"
     - "\U000F06A9"
     - "\U000F0849"
+    - "\U000F04C3"
     - "\U000F0625"
   _contacts_blf_glyphs:
     - "\U000F11AB"
@@ -128,6 +129,7 @@ phone_list_view:
         case ContactKind::CONTACT: icon = "\U000F011C"; break;
         case ContactKind::AUTOMATION: icon = "\U000F06A9"; break;
         case ContactKind::GROUP: icon = "\U000F0849"; break;
+        case ContactKind::MEDIA_PLAYER: icon = "\U000F04C3"; break;
         default: break;
       }
       row.set_leading(icon);

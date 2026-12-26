@@ -138,12 +138,13 @@ def contact_from_roster_record(
 
 def roster_record_from_contact(contact: Contact, *, shared: bool = True) -> dict[str, Any]:
     """Project a manual contact into the roster record the directory consumes."""
+    quick = contact.quick_dial and not contact.use_linked_quick_dial()
     contact = contact.public_copy()
     preferred = contact.preferred_number()
     metadata: dict[str, Any] = {
         "contact_source": MANUAL_SOURCE,
         "directory_shared": bool(shared),
-        **({"quick_dial": False} if not contact.quick_dial else {}),
+        **({"quick_dial": False} if not quick else {}),
         "contact_numbers": [n.raw for n in contact.numbers],
         "categories": sorted(contact.categories),
     }

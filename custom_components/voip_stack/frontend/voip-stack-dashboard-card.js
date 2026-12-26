@@ -7,7 +7,7 @@
 const VERSION = (() => { try { return new URL(import.meta.url).searchParams.get("v") || "dev"; } catch (_) { return "dev"; } })();
 const { voipStackEngine } = await import(`./voip-stack-engine.js?v=${encodeURIComponent(VERSION)}`);
 const { VoipEntityIds } = await import(`./voip-stack-entity-ids.js?v=${encodeURIComponent(VERSION)}`);
-const { openPhonebook, stillListed } = await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(VERSION)}`);
+const { openPhonebook, stillListed, favoriteOptions } = await import(`./voip-stack-phonebook.js?v=${encodeURIComponent(VERSION)}`);
 const { voipStackTranslate } = await import(`./voip-stack-i18n.js?v=${encodeURIComponent(VERSION)}`);
 const { phoneCallPresentation, publicDialTarget } = await import(`./voip-stack-card-model.js?v=${encodeURIComponent(VERSION)}`);
 const { renderMailboxIndicator } = await import(`./voip-stack-card-view.js?v=${encodeURIComponent(VERSION)}`);
@@ -76,10 +76,42 @@ class VoipStackDashboardCard extends HTMLElement {
     };
     // A keyboard click must not consume a press still held by the pointer.
     const pressed = {};
+    let hold;
+    const cancelHold = () => {
+      clearTimeout(hold?.timer);
+      hold = null;
+    };
     root.addEventListener("pointerdown", event => {
-      if (event.isPrimary) pressed.pointer = key(event);
+      cancelHold();
+      if (!event.isPrimary) return;
+      pressed.pointer = key(event);
+      if (event.button !== 0 || !pressed.pointer || !this._canOpenPhonebook(this._owner())) return;
+      const button = event.composedPath().find(node => node.classList?.contains("tile-main"));
+      const tileKey = button?.closest("[data-key]")?.dataset.key;
+      const target = this._tileData.get(tileKey);
+      if (!target?.id || target.owner) return;
+      const {clientX:x, clientY:y, pointerId} = event;
+      hold = {button, x, y, pointerId, timer:setTimeout(() => {
+        if (!button.isConnected || button.disabled || this._commandKeys.get(button) !== pressed.pointer ||
+            this._tileData.get(tileKey)?.id !== target.id || !this._directory?.length) return;
+        const favorite = favoriteOptions(this._directory, target.id);
+        if (!favorite || !this._canOpenPhonebook(this._owner())) return;
+        pressed.pointer = null;
+        this._openPhonebook(favorite);
+      }, 500)};
     }, true);
+    root.addEventListener("contextmenu", event => {
+      if (hold && event.composedPath().includes(hold.button)) event.preventDefault();
+    }, true);
+    root.addEventListener("pointermove", event => {
+      if (hold?.pointerId === event.pointerId && Math.hypot(event.clientX-hold.x, event.clientY-hold.y) > 10) {
+        pressed.pointer = null;
+        cancelHold();
+      }
+    }, true);
+    root.addEventListener("pointerup", cancelHold, true);
     root.addEventListener("pointercancel", event => {
+      cancelHold();
       if (event.isPrimary) delete pressed.pointer;
     }, true);
     root.addEventListener("keydown", event => {
@@ -518,7 +550,7 @@ class VoipStackDashboardCard extends HTMLElement {
       owner?.device_id && owner.state === "idle" && !["offline", "unavailable"].includes(owner.availability);
   }
 
-  _openPhonebook() {
+  _openPhonebook(favorite = null) {
     const owner = this._owner();
     if (!this._canOpenPhonebook(owner)) return;
     const epoch = this._epoch;
@@ -529,7 +561,7 @@ class VoipStackDashboardCard extends HTMLElement {
     };
     this._picker?.close();
     this._picker = openPhonebook({root:this.shadowRoot, hass:this._hass, t:text => this._t(text),
-      account:this._common?.version != null ? this._directoryScope : undefined,
+      favorite, account:!favorite && this._common?.version != null ? this._directoryScope : undefined,
       release:picker => { if (this._picker === picker) this._picker = null; },
       direct:true, rows:() => this._directory, current, choose:target => this._runAction("call", target, null,
         () => this._epoch !== epoch || this._owner()?.endpoint_id !== owner.endpoint_id ||

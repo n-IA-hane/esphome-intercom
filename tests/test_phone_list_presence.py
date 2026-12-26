@@ -114,6 +114,10 @@ int main(){
   row=output(BlfState::ACTIVE,PresenceState::OPEN);
   assert(row.detail=="In call"&&row.color==0xF87171);
  }
+ phone.contact.kind=ContactKind::MEDIA_PLAYER;phone.contact.name="Nest Cucina";phone.contact.number="205";
+ row=output(BlfState::UNKNOWN,PresenceState::UNKNOWN,false);
+ assert(row.leading=="\U000F04C3"&&row.detail=="205"&&row.trailing.empty()&&!row.action&&!row.blink);
+ phone.contact.number.clear();
  phone.contact.kind=ContactKind::BROWSER;
  row=output(BlfState::UNKNOWN,PresenceState::UNKNOWN,false);assert(row.detail=="Unknown");
  phone.contact.kind=ContactKind::GROUP;phone.contact.auto_blf=true;

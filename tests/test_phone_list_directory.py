@@ -50,9 +50,11 @@ DIRECTORY = r"""
 #include <functional>
 #include <string>
 #include <string_view>
+namespace esphome::voip_stack { enum class ContactKind { CONTACT, MEDIA_PLAYER }; }
 namespace esphome::ldap_directory {
 struct Person {
   std::string name, number, id;
+  voip_stack::ContactKind kind{voip_stack::ContactKind::CONTACT};
   std::string_view stable_id() const { return id; }
 };
 class LdapDirectory {
@@ -65,9 +67,9 @@ class LdapDirectory {
   std::function<bool(int)> navigate;
   void set_navigation(std::function<bool(int)> fn) { navigate=fn; }
   struct Choice { std::string_view user, label; bool account; };
-  size_t choice_count(size_t row) const { return row==1 ? 2 : 0; }
+  size_t choice_count(size_t row) const { return row==(quick?0:1) ? 2 : 0; }
   Choice choice(size_t row,size_t option) const {
-    assert(row==1 && option<2);
+    assert(row==(quick?0:1) && option<2);
     return option ? Choice{"+39001","cell",false} : Choice{"Daniele","418",true};
   }
   size_t preferred=SIZE_MAX;
@@ -75,6 +77,14 @@ class LdapDirectory {
   size_t dialed=SIZE_MAX;
   std::array<Person,2> people{{{"Zulu","412","back"},{"Ada","413","next"}}};
   bool browse_available() const { return available; }
+  bool quick=false, multiple_pickup=false;
+  bool quick_choices_open() const { return quick; }
+  void open_quick_choices(std::string_view id, std::string_view line) {
+    if (!available || open || line!="desk" || (id!="back" && !(multiple_pickup && id=="pickup"))) return;
+    people[0].id=id;
+    quick=open=true; count=1;
+    scope="quick:"+std::to_string(++serial); changed();
+  }
   bool browsing() const { return open; }
   bool browse_busy() const { return busy; }
   bool browse_error() const { return error; }
@@ -89,7 +99,7 @@ class LdapDirectory {
   }
   void complete(size_t amount, bool failed=false) { count=amount; error=failed; busy=false; changed(); }
   void browse_open() { start(0); }
-  void browse_close() { open=busy=false; count=0; scope.clear(); changed(); }
+  void browse_close() { people[0].id="back"; quick=open=busy=false; count=0; scope.clear(); changed(); }
   void browse_previous() { assert(page==1); start(0); }
   void browse_next() { assert(page==0); start(1); }
   void browse_call(std::string_view id, std::string_view account, size_t option=SIZE_MAX) {
@@ -141,7 +151,14 @@ directory.available=true;
 directory.changed();paint();
 assert(label(0)=="Phonebook" && label(1)=="Quick 100");
 assert(lv_obj_get_child_count(id(rows))==10);
-hold(1);hold(2);
+hold(2);assert(!directory.open);
+directory.multiple_pickup=true;
+hold(2);assert(directory.quick && phone.pickups==0 && directory.calls==0);
+tap(0);assert(!directory.open && label(2)=="Quick 101");
+hold(1);
+assert(directory.quick && label(0)=="Zulu" && label(1)=="Daniele (418)" && label(2)=="+39001");
+assert(phone.calls==0 && phone.pickups==0 && directory.calls==0);
+tap(0);assert(!directory.open && label(1)=="Quick 100");
 assert(phone.calls==0 && phone.pickups==0);
 tap(1);tap(2);
 assert(phone.calls==1 && phone.pickups==1);
@@ -161,6 +178,10 @@ assert(label(0)=="Quick dial" && label(1)=="Loading...");
 tap(1);assert(directory.calls==0);
 directory.complete(2);paint();
 assert(field(2,2)=="Choose a number");
+directory.people[0].kind=esphome::voip_stack::ContactKind::MEDIA_PLAYER;
+paint();assert(field(1,0)=="\U000F04C3");
+directory.people[0].kind=esphome::voip_stack::ContactKind::CONTACT;
+paint();assert(field(1,0)=="\U000F011C");
 assert(label(1)=="Zulu" && label(2)=="Ada" && label(3)=="Next page");
 press(1);
 directory.browse_next(); directory.complete(2); paint();
@@ -196,6 +217,11 @@ for(int step:{-1,-1,0}) {assert(directory.navigate(step));paint();}
 assert(directory.calls==5 && label(0)=="Ada");
 tap(2);assert(directory.calls==6 && directory.dialed==1);
 assert(phone.calls==1 && phone.pickups==1);
+hold(1);assert(directory.quick && directory.calls==6);
+tap(2);assert(directory.calls==7 && directory.selected=="back" && directory.dialed==1);
+hold(1);assert(directory.quick);
+press(1);directory.browse_close();paint();input.release();
+assert(directory.calls==7 && phone.calls==1 && phone.pickups==1);
 tap(0);
 lv_screen_load(id(blank_page)->obj);lv_refr_now(nullptr);
 assert(!directory.open);

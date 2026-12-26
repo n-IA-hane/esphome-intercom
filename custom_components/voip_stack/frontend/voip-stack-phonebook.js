@@ -58,13 +58,14 @@ export class AccountDirectory {
   static bookRows(rows, scope) {
     return rows.filter(row => row && isPhone(row)
       ? scope?.quick && row.enabled !== false && (row.metadata.endpoint_id || row.id) !== scope.endpoint
-      : inPhonebook(row));
+      : inPhonebook(row)).map(row => scope?.links?.has(row.id) && isPhone(row)
+        ? {...row, metadata:{...row.metadata, linked_contact_id:scope.links.get(row.id)}} : row);
   }
 
   // Resolve only published rows. A number is an explicit choice, even when
   // the contact also has a primary number, an extension or a SIP address.
   static ordered(rows, quick) {
-    if (!quick?.custom) return null;
+    if (!quick?.custom && !quick?.linked) return null;
     const allowed = new Map(rows.map(row => [row.id, row]));
     const ordered = [];
     for (const item of quick.items) {
@@ -118,6 +119,7 @@ export class AccountDirectory {
     if (request !== this.scope) return;
     const ready = response?.account_directory === request.version && Array.isArray(response?.contacts);
     const scope = {...request, ready, contacts:ready ? response.contacts.filter(row => row && row.enabled !== false) : []};
+    if (ready && response.links) scope.links = new Map(Object.entries(response.links));
     scope.revoke = () => {
       if (this.scope !== scope) return;
       this.release();
@@ -437,6 +439,14 @@ export function groupPhonebook(rows) {
   });
 }
 
+// Find alternatives only in the current account's visible phonebook.
+export function favoriteOptions(rows, id) {
+  const group = groupPhonebook(rows).find(row => row.id === id ||
+    row.metadata?.linked_accounts?.some(line => line.id === id));
+  if (!group) return null;
+  return destinations(group).length + (group.metadata?.linked_accounts?.length || 0) > 1 ? group : null;
+}
+
 export function accountLabel(row) {
   const name = publicDisplayAddress(publicDisplayName(row));
   return row.extension ? name + " (" + row.extension + ")" : name;
@@ -544,15 +554,16 @@ const pickerStyles = `
   .directory-status { padding:8px; }
 `;
 
-export function openPhonebook({root, hass, t, rows, current, choose, direct = false, transfer = false, release, account}) {
+export function openPhonebook({root, hass, t, rows, current, choose, direct = false, transfer = false, release, account, favorite}) {
   const dialog = element("dialog", "phonebook-picker");
-  dialog.setAttribute("aria-label", t("Phonebook"));
+  const title = favorite ? publicDisplayAddress(publicDisplayName(favorite)) : t("Phonebook");
+  dialog.setAttribute("aria-label", title);
   const style = element("style", "", phonebookStyles + pickerStyles);
   const header = element("div", "directory-heading");
   const close = element("button", "directory-close", "×");
   close.setAttribute("aria-label", t("Close"));
   close.onclick = () => dialog.close();
-  header.append(element("h2", "", t("Phonebook")), close);
+  header.append(element("h2", "", title), close);
   const list = element("div", "directory-list");
   let generation = 0;
   let published = rows();
@@ -593,6 +604,7 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
       label: publicDisplayAddress(address),
       ...(/^sips?:/i.test(address) ? {sip_uri:address} : {number:address})};
     if (!stillListed(rows(), target)) {
+      if (favorite) return dialog.close();
       change(controls.search.value, 0);
       return;
     }
@@ -651,11 +663,11 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
       entry.append(optionLine(button, options[0]));
       button.onclick = () => select(options[0].source, options[0].address, request);
     } else {
-      entry.append(button);
+      if (!favorite) entry.append(button);
       const numbers = element("div", "directory-numbers");
       numbers.setAttribute("role", "group");
       numbers.setAttribute("aria-label", t("Choose a number"));
-      numbers.hidden = true;
+      numbers.hidden = !favorite;
       for (const route of options) {
         const option = element("button", "directory-number", route.text);
         option.onclick = () => select(route.source, route.address, request);
@@ -736,13 +748,15 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
   }
   controls.search.autofocus = true;
   dialog.append(style, header);
-  if (choose) dialog.append(element("p", "directory-hint", t(direct ? "Select a contact to call." :
+  if (favorite) dialog.append(element("p", "directory-hint", t("Choose a number")));
+  else if (choose) dialog.append(element("p", "directory-hint", t(direct ? "Select a contact to call." :
     transfer ? "Select a transfer destination." : "Select a contact, then press Call.")));
   if (account?.quick) {
     if (!choose) dialog.append(element("p", "directory-hint", t("Use the stars to add or remove a number.")));
     dialog.append(context);
   }
-  dialog.append(controls.search, list, controls.pager);
+  if (favorite) dialog.append(list);
+  else dialog.append(controls.search, list, controls.pager);
   const picker = { close: () => dialog.close(), check: () => {
     if (!active()) { dialog.close(); return; }
     refreshStars();
@@ -753,11 +767,13 @@ export function openPhonebook({root, hass, t, rows, current, choose, direct = fa
       JSON.stringify(phonebookFields(item)) !== JSON.stringify(phonebookFields(published[i])));
     published = next;
     allowed = index(next);
-    if (changed) change(controls.search.value, pageOffset);
+    if (changed && favorite) dialog.close();
+    else if (changed) change(controls.search.value, pageOffset);
   }};
   dialog.onclose = () => { clearTimeout(timer); dialog.remove(); release(picker); };
   root.append(dialog);
   dialog.showModal();
-  change("", 0);
+  if (favorite) append(favorite, generation);
+  else change("", 0);
   return picker;
 }

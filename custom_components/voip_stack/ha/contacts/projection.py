@@ -129,23 +129,39 @@ def pinned_file_numbers(directory):
             yield number, contact.display_name()
 
 
+def _esp_number_choices(contact: Contact):
+    """The public numbers, labels and explicit preference offered on long press."""
+    labels = number_labels(contact)
+    preferred = {dialable(n.raw) for n in contact.numbers if n.preferred and not n.private}
+    return [(number, labels[number], preferred == {number})
+            for number in remote_numbers(contact) if number in labels]
+
+
 def shared_set_signature(book: ContactBook | None, esp_reserve: int, viewer: str = "", *,
                          selected=None, shared=None) -> str:
     """Hash only the fields delivered to an ESP. Order has its own account revision."""
     if selected is not None:
-        from .quick import card_key, recipients
+        from .quick import card_key, destination_key, recipients
 
-        cards = {key.rsplit(".", 1)[0] if key.count(".") == 2 else key for key in selected}
-        contacts = book.listed_contacts(viewer) if book and cards else ()
-        rows = [[item["key"], item["name"], item["number"], item["sip_uri"], item["extension"],
-                 contact.photo, sorted(contact.categories)]
-                for owner, contact in contacts if card_key(owner) in cards
-                for item in recipients(owner, contact) if item["key"] in selected]
+        cards = {key.rsplit(".", 1)[0] if key.count(".") == 2 else key for key in selected if key.startswith("c")}
+        rows = []
+        for owner, contact in book.listed_contacts(viewer) if book and selected else ():
+            # A SIP BLF can carry a card's alternatives without a starred TEL.
+            # Only the public, audience-checked projection supplies number data.
+            for link in owner.account_links:
+                key = destination_key(link.subentry_id)
+                if link.subentry_id != viewer and key in selected and contact.numbers:
+                    rows.append([key, _esp_number_choices(contact)])
+            if cards and card_key(owner) in cards:
+                choices = _esp_number_choices(contact)
+                rows.extend([item["key"], item["name"], item["number"], item["sip_uri"], item["extension"],
+                             contact.photo, sorted(contact.categories), choices]
+                            for item in recipients(owner, contact) if item["key"] in selected)
         rows.sort()
     else:
         # An automatic line can reuse the public digest and add just its private rows.
         contacts = chain(() if shared else book.shared(), book.personal(viewer)) if book else ()
-        rows = [[c.source_id, c.id, c.display_name(), *remote_dial_target(c), remote_numbers(c),
+        rows = [[c.source_id, c.id, c.display_name(), *remote_dial_target(c), _esp_number_choices(c),
                  c.photo, sorted(c.categories), c.quick_dial] for c in contacts]
     payload = json.dumps([int(esp_reserve), shared, rows], separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()

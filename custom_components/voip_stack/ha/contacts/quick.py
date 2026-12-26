@@ -246,6 +246,28 @@ class QuickLists:
                 changed |= self.set(viewer, filtered.order if viewer in self.legacy else filtered)
         return changed
 
+    def _move_inherited(self, previous, current):
+        """Keep the former shared slot or exclusion. Personal stars stay on their chosen number."""
+        if (not current.use_linked_quick_dial() or len(current.account_links) != 1
+                or not previous.quick_dial or previous.account_links != current.account_links):
+            return
+        old = next((n for n in previous.numbers if n.preferred and not n.private), None)
+        if old is None:
+            return
+        source = number_key(previous, old)
+        destination = destination_key(current.account_links[0].subentry_id)
+        for viewer in self.referencing(source):
+            if (viewer == current.account_links[0].subentry_id
+                    or any(card.visible_to and viewer not in card.visible_to for card in (previous, current))):
+                continue
+            row = self.layout(viewer)
+            if viewer in self.legacy or source in row.added or destination in row.references:
+                continue
+            if source in row.excluded:
+                self.set(viewer, replace(row, excluded=row.excluded | {destination}))
+            elif row.ordered:
+                self.set(viewer, replace(row, order=tuple(destination if k == source else k for k in row.order)))
+
     def manual_changed(self, previous, current):
         if not self._lists:
             return
@@ -254,6 +276,8 @@ class QuickLists:
             new = current.get(identity)
             if new is old:
                 continue
+            if new:
+                self._move_inherited(old, new)
             before = {number_key(old, n) for n in old.numbers}
             after = {number_key(new, n) for n in new.numbers} if new else set()
             removed.update(before - after)
