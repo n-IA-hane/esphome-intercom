@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from .directory import GroupKind
 from ..call.causes import TerminalReason
+from ..call.leg_driver import DriverCapability
 from .routing import ParkingMode, RouteAction, RouteDecision
 from ..call.origin import CallOrigin, CallPermissions
 from ..call.route_selection import DestinationSelection
@@ -33,6 +34,11 @@ if TYPE_CHECKING:
     from ..call.session import CallSession
     from ..call.operations import CallOperation
     from .roster import RosterEntry
+
+
+# Only paging can ring recipients and an automation can explicitly wait
+# unanswered. Immediate services accept the call through their media owner.
+RINGING_APPLICATIONS = frozenset({RouteAction.PAGING, RouteAction.AUTOMATION})
 
 
 class StepKind(StrEnum):
@@ -206,9 +212,9 @@ class ApplicationRegistry:
                 raise ValueError("Source binding cannot replace the admitted application request")
             request = bound
         if request.source_driver is not None:
-            # Report entry through the permanent source before an application
-            # publishes its own committed occurrences or schedules callbacks.
-            await request.source_driver.indicate("ringing")
+            # A document uses this progress update to project its pending call.
+            if name in RINGING_APPLICATIONS or DriverCapability.DOCUMENT_CONTROL in request.source_driver.capabilities:
+                await request.source_driver.indicate("ringing")
             session.ensure_live()
             request.source_driver.require_current()
             if request.operation is not None:

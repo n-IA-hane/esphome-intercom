@@ -33,6 +33,7 @@ class Peer(asyncio.DatagramProtocol):
     def __init__(self, username):
         self.username = username
         self.messages = asyncio.Queue()
+        self.invite_statuses = {}
         self.notifies = asyncio.Queue()
         self.byes = asyncio.Queue()
         self.transport = None
@@ -46,6 +47,8 @@ class Peer(asyncio.DatagramProtocol):
 
     def datagram_received(self, raw, address):
         message = sip.parse_message(raw)
+        if message.status_code and message.header("CSeq").endswith(" INVITE"):
+            self.invite_statuses.setdefault(message.header("Call-ID"), []).append(message.status_code)
         if message.method in {"BYE", "NOTIFY", "OPTIONS"}:
             headers = [(key, message.header(key)) for key in ("Via", "From", "To", "Call-ID", "CSeq")]
             self.transport.sendto(sip.build_response(200, "OK", headers), address)
@@ -194,10 +197,14 @@ async def test_numeric_aliases_and_names_control_the_same_queue_membership(agent
     manager.definitions["support"] = replace(manager.definitions["support"], extension="1002")
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "queue_login_code": "*45", "queue_pause_code": "*46"})
-    for step, (target, expected) in enumerate((("*451002", "available"), ("*461002", "paused"),
+    for step, (target, expected) in enumerate((("queuelogin+1002", "available"), ("*451002", "logged_out"),
+                                               ("*451002", "available"), ("*461002", "paused"),
                                                ("queuepause+1002", "available"), ("*451002", "logged_out"))):
         await _dial_key(lab, caller, listener, target, f"alias-{step}", retransmit=True)
         assert manager.agent_states["support"]["sip:queue_agent_a"] == expected
+        # A duplicate authenticated INVITE may replay the current response.
+        statuses = caller.invite_statuses[f"alias-{step}"]
+        assert list(dict.fromkeys(statuses)) == [401, 100, 200]
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)

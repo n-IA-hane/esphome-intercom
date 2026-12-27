@@ -1450,8 +1450,7 @@ async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_pat
             target = message_address(messages[0]["id"])
         result = await client.invite(target=target, remote_host="127.0.0.1",
                                      remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
-        if result == "ringing":
-            result = await client.wait_for_final(timeout=3)
+        # The mailbox answers immediately. No ringing phone precedes playback.
         assert result == "in_call"
         session = lab.calls.get_session(client.dialog_ids.call_id)
         assert session.callee == ("Voicemail" if other_mailbox == "login" else "Voicemail: Source")
