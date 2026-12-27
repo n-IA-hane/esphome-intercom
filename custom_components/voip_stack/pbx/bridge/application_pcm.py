@@ -11,6 +11,8 @@ import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping, MutableMapping
 import contextlib
+from fractions import Fraction
+from math import ceil
 from typing import Protocol, Self, TYPE_CHECKING
 
 from ...core.audio_format import AudioFormat, LOCAL_PCM_FORMAT
@@ -87,6 +89,7 @@ class ApplicationPcmAttachment(ABC):
         self._cleanup_done = asyncio.Event()
         self._completed = self._accepting_input = False
         self._last_output_deadline = 0.0
+        self._tx_remainder: tuple[bytes, AudioFormat] | None = None
         self._prepared: PreparedConnectionPort | None = None
         self._attachment: CurrentAttachment | None = None
         self.output_playback = AttachmentPlayback(self)
@@ -172,6 +175,7 @@ class ApplicationPcmAttachment(ABC):
                 self._input.close()
             # A stopped sender cannot finish queued PCM. Wake both drainers
             # and blocked producers without admitting audio after detachment.
+            self._release_remainder()
             self.tx_queue.shutdown(immediate=True)
             if self._attachment is not None:
                 self._attachment.detach()
@@ -204,34 +208,67 @@ class ApplicationPcmAttachment(ABC):
 
     async def _send_loop(self) -> None:
         loop = asyncio.get_running_loop()
-        deadline = loop.time()
+        deadline = last_tick = interval = 0.0
         wait = self.initial_output_wait()
-        wait_until = deadline + wait if wait else 0.0
+        wait_until = loop.time() + wait if wait else 0.0
         while not self.closed.is_set() and self._attachment is not None and self._attachment.current:
             await asyncio.sleep(max(0, deadline - loop.time()))
             if self.closed.is_set() or not self._attachment.current:
                 break
+            now = loop.time()
+            if now - last_tick < interval / 2:
+                # The last wake was almost a tick late. Do not follow it
+                # with a near-simultaneous packet on the old grid.
+                deadline = last_tick + interval
+                continue
             # Continue the normal silence clock. Release the queued audio
             # on the very next tick after the port accepts its return path.
-            if wait_until and (deadline >= wait_until or self.audio_leg.counters.get("rtp_rx") or not self.can_receive):
+            if wait_until and (now >= wait_until or self.audio_leg.counters.get("rtp_rx") or not self.can_receive):
                 wait_until = 0.0
-            queued = not wait_until and not self.tx_queue.empty()
+            fmt = self.audio_leg.output_format
+            interval = fmt.frame_ms / 1000
+            queued = not wait_until and (self._tx_remainder is not None or not self.tx_queue.empty())
             if queued:
-                pcm, fmt = self.tx_queue.get_nowait()
+                self._queue_output_tick(fmt)
             else:
-                fmt = self.audio_leg.output_format
-                pcm = bytes(fmt.nominal_frame_bytes)
+                self.audio_leg.queue_pcm(bytes(fmt.nominal_frame_bytes), fmt)
                 self.counters["tx_silence"] += 1
-            try:
-                sent = self.audio_leg.send_pcm(pcm, fmt)
-                if sent and queued:
-                    self._last_output_deadline = loop.time() + fmt.frame_ms / 1000
-            finally:
-                if queued:
-                    self.tx_queue.task_done()
-            deadline += fmt.frame_ms / 1000
-            if deadline <= loop.time():
-                deadline = loop.time() + fmt.frame_ms / 1000
+            if self.audio_leg.send_queued_pcm() and queued:
+                self._last_output_deadline = loop.time() + interval
+            # Keep the absolute grid through normal jitter. A missed tick must
+            # not drain the backlog in a burst or shorten the next packet.
+            last_tick = loop.time()
+            deadline = (deadline or last_tick) + interval
+            if deadline <= last_tick:
+                deadline = last_tick + interval
+
+    def _release_remainder(self) -> None:
+        if self._tx_remainder is not None:
+            self._tx_remainder = None
+            self.tx_queue.task_done()
+
+    def _queue_output_tick(self, target: AudioFormat) -> None:
+        """Keep unsent samples in the application across an encoder revision."""
+        remaining = Fraction(target.nominal_frame_samples, target.sample_rate)
+        source = target
+        while remaining > 0 and not self.audio_leg.queued_pcm_frames:
+            if self._tx_remainder is None:
+                if self.tx_queue.empty():
+                    # Complete the last packet on the same resampler clock.
+                    size = ceil(remaining * source.sample_rate) * source.container_bytes_per_sample * source.channels
+                    self.audio_leg.queue_pcm(bytes(size), source)
+                    break
+                self._tx_remainder = self.tx_queue.get_nowait()
+            pcm, source = self._tx_remainder
+            stride = source.container_bytes_per_sample * source.channels
+            size = ceil(remaining * source.sample_rate) * stride
+            self.audio_leg.queue_pcm(pcm[:size], source)
+            if len(pcm) <= size:
+                self._release_remainder()
+                remaining -= Fraction(len(pcm) // stride, source.sample_rate)
+            else:
+                self._tx_remainder = pcm[size:], source
+                break
 
     def _drain_rx(self) -> None:
         while not self.rx_queue.empty():
@@ -321,6 +358,7 @@ class ApplicationPcmAttachment(ABC):
 
     def discard_output(self) -> None:
         """Remove interrupted playback before another application takes over."""
+        self._release_remainder()
         while not self.tx_queue.empty():
             self.tx_queue.get_nowait()
             self.tx_queue.task_done()
