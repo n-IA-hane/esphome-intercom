@@ -3027,7 +3027,7 @@
     },
     "button": {
       "sip_unban": {
-        "name": "Débloquer {address} (jusqu’au {expires})"
+        "name": "Débloquer {address} (jusqu'au {expires})"
       },
       "physical_phone_provision": {
         "name": "Configure phone"
