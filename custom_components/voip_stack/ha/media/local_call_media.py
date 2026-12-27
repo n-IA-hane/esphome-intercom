@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from ipaddress import ip_address
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -36,6 +37,17 @@ class LocalCallMedia(ApplicationPcmAttachment):
         self.on_dtmf_fallback = None
         self.private_dtmf = False
         super().__init__(port, session_call_id)
+
+    def initial_output_wait(self) -> float:
+        """Give a translated SIP phone a chance to establish symmetric RTP."""
+        invite = self._source_invite
+        if (not getattr(invite, "authenticated_username", None) or invite.received_via_trunk
+                or not self.can_receive or self.audio_leg.counters.get("rtp_rx")
+                or not invite.source_host or invite.source_host == self.remote_rtp_host):
+            return 0.0
+        # A receive-only or silent endpoint may never supply a return packet.
+        # Bound the wait to one second, the existing outgoing PCM queue budget.
+        return 1.0 if self.remote_rtp_host and ip_address(self.remote_rtp_host).is_private else 0.0
 
     @property
     def decoder(self):

@@ -198,20 +198,29 @@ class ApplicationPcmAttachment(ABC):
             finally:
                 self._cleanup_done.set()
 
+    def initial_output_wait(self) -> float:
+        """Maximum time to keep the first prompt queued while the port starts."""
+        return 0.0
+
     async def _send_loop(self) -> None:
         loop = asyncio.get_running_loop()
         deadline = loop.time()
+        wait = self.initial_output_wait()
+        wait_until = deadline + wait if wait else 0.0
         while not self.closed.is_set() and self._attachment is not None and self._attachment.current:
             await asyncio.sleep(max(0, deadline - loop.time()))
             if self.closed.is_set() or not self._attachment.current:
                 break
-            queued = True
-            try:
+            # Continue the normal silence clock. Release the queued audio
+            # on the very next tick after the port accepts its return path.
+            if wait_until and (deadline >= wait_until or self.audio_leg.counters.get("rtp_rx") or not self.can_receive):
+                wait_until = 0.0
+            queued = not wait_until and not self.tx_queue.empty()
+            if queued:
                 pcm, fmt = self.tx_queue.get_nowait()
-            except asyncio.QueueEmpty:
+            else:
                 fmt = self.audio_leg.output_format
                 pcm = bytes(fmt.nominal_frame_bytes)
-                queued = False
                 self.counters["tx_silence"] += 1
             try:
                 sent = self.audio_leg.send_pcm(pcm, fmt)

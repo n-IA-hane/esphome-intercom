@@ -264,3 +264,75 @@ async def test_agent_hears_the_committed_state_once_per_authenticated_key(agents
                         break
     assert heard == [("login", "available"), ("pause", "paused"), ("resume", "available"), ("logout", "logged_out")]
     assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("route", ["translated", "silent", "direct", "receive_only"])
+async def test_late_return_media_preserves_the_start_of_a_queue_prompt(agents, monkeypatch, route):
+    """The phone advertises one address but sends audio through another socket."""
+    from dataclasses import replace
+    import socket
+    from homeassistant.components import tts
+    from custom_components.voip_stack.apps.queue.policy import QueuePrompt
+    from custom_components.voip_stack.core import rtp
+    from .sip_peer_sockets import bind_media_pair
+
+    lab, manager, peers, listener = agents
+    peer = peers[0]
+    request = peer.request
+
+    def offer(*args, **kwargs):
+        if kwargs.get("body") and route != "direct":
+            kwargs["body"] = kwargs["body"].replace(b"c=IN IP4 127.0.0.3", b"c=IN IP4 127.0.0.5")
+            if route == "receive_only":
+                kwargs["body"] = kwargs["body"].replace(b"a=sendrecv", b"a=recvonly")
+        return request(*args, **kwargs)
+
+    class Voice:
+        def async_set_message(self, _value):
+            pass
+
+        async def async_stream_result(self):
+            yield b"\x80\x01" * 1600
+
+    monkeypatch.setattr(peer, "request", offer)
+    monkeypatch.setattr(tts, "async_create_stream", lambda *_args, **_kwargs: Voice())
+    manager.policies["support"] = replace(manager.policy("support"), announcement_tts="tts.test",
+        announcements=(QueuePrompt("login", "login"),))
+    media, rtcp = bind_media_pair()
+    with media, rtcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as actual:
+        actual.bind((peer.address[0], 0))
+        actual.setblocking(False)
+        loop = asyncio.get_running_loop()
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(_dial_key(lab, peer, listener, "queuelogin+support", "late-media",
+                                        media_port=media.getsockname()[1]))
+            async with asyncio.timeout(2):
+                first, destination = await loop.sock_recvfrom(media, 4096)
+                if route == "translated":
+                    await asyncio.sleep(.18)
+                for seq in range(3 if route == "translated" else 0):
+                    packet = rtp.RtpPacket(payload_type=0, sequence=seq, timestamp=160*seq,
+                                           ssrc=12345, payload=b"\xff"*160, marker=False)
+                    actual.sendto(rtp.build_packet(packet), destination)
+                    await asyncio.sleep(.02)
+        def voiced(data):
+            return rtp.parse_packet(data).payload.count(b"\xdf") >= 140
+
+        def frames(sock):
+            result = []
+            with pytest.raises(BlockingIOError):
+                while True:
+                    result.append(voiced(sock.recv(4096)))
+            return result
+
+        initial = [voiced(first), *frames(media)]
+        if route == "translated":
+            assert not any(initial)
+            assert sum(frames(actual)) == 5
+        else:
+            assert sum(initial) == 5
+            if route == "silent":
+                assert 35 <= initial.index(True) <= 55
+            else:
+                assert initial.index(True) < 15
