@@ -230,6 +230,22 @@ function buildMediaDeviceControls(prefix, translate = (value) => value) {
     rows[kind] = { row, select };
   }
 
+  const codecRow = document.createElement("label");
+  codecRow.className = "media-device-row";
+  codecRow.htmlFor = `${prefix}-audio-codec`;
+  const codecLabel = document.createElement("span");
+  codecLabel.textContent = translate("Audio codec");
+  const codec = document.createElement("select");
+  codec.id = codecRow.htmlFor;
+  for (const [value, label] of [["pcm", "PCM 48 kHz"], ["opus", "Opus 48 kHz"]]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    codec.appendChild(option);
+  }
+  codecRow.append(codecLabel, codec);
+  root.appendChild(codecRow);
+
   const actions = document.createElement("div");
   actions.className = "media-device-actions";
   const accessBtn = document.createElement("button");
@@ -246,7 +262,7 @@ function buildMediaDeviceControls(prefix, translate = (value) => value) {
   status.className = "media-device-status";
   status.setAttribute("role", "status");
   root.appendChild(status);
-  return { root, rows, accessBtn, cycleCameraBtn, status, optionsKey: "" };
+  return { root, rows, codec, accessBtn, cycleCameraBtn, status, optionsKey: "" };
 }
 
 export function buildMainCardSkeleton(cardVersion) {

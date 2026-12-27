@@ -3,7 +3,7 @@
 // Your support helps me maintain this project and build new ones.
 // https://github.com/sponsors/n-IA-hane
 
-// Media transport only: one audio WebSocket and direct PCM ports.
+// One authenticated audio WebSocket, direct PCM ports and optional RTC data.
 // The controller sends user intentions to the PBX and owns call presentation.
 const VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 const { hasAudioSessionContract, mergeAudioSessionPayload, normaliseAudioDirection, normaliseAudioMode,
@@ -12,6 +12,11 @@ const { hasAudioSessionContract, mergeAudioSessionPayload, normaliseAudioDirecti
 const AUDIO = 1;
 const MAX_BUFFER_MS = 120;
 const MIN_BUFFER_FRAMES = 4;
+// voip-pcm-v1 is one big-endian uint32 sequence followed by exactly 480
+// little-endian, signed 16-bit mono samples at 48 kHz. Each side starts at 0.
+const RTC_SAMPLES_BYTES = 960;
+const RTC_PACKET_BYTES = 4 + RTC_SAMPLES_BYTES;
+const RTC_SILENCE = new Uint8Array(RTC_SAMPLES_BYTES);
 
 export class AudioTransportWorker {
   constructor(scope = globalThis) {
@@ -26,6 +31,7 @@ export class AudioTransportWorker {
     this.releases = [];
     this.closing = false;
     this.socketClosed = false;
+    this.rtcRetired = false;
     this.stats = { sent: 0, received: 0, tx_dropped: 0 };
     scope.onmessage = ({ data }) => this.command(data);
     this.emit({ type: "ready" });
@@ -58,7 +64,30 @@ export class AudioTransportWorker {
     } else if (message.type === "control") {
       let payload = null;
       try { payload = JSON.parse(message.data); } catch (_) {}
+      if (this.rtcRetired && typeof payload?.type === "string" && payload.type.startsWith("rtc_")) return;
+      if (payload?.type === "rtc_ready") {
+        if (!this.graph?.send || !this.graph.receive || this.graph.rtc) return;
+        this.graph.rtcPending = message.rtcMode === "opus" ? "opus" : "pcm";
+      }
+      if (payload?.type === "rtc_fallback") this.resumeWebSocket();
       if (payload?.type !== "audio_ready" && this.socket?.readyState === 1) this.socket.send(message.data);
+    } else if (message.type === "rtc_frame") {
+      if (this.graph?.rtc?.mode === "pcm" && this.graph.receive) this.receiveRtc(this.graph, message.buffer);
+    } else if (message.type === "opus_stats") {
+      const rtc = this.graph?.rtc;
+      if (rtc?.mode === "opus") {
+        this.stats.sent += Math.max(0, message.sent - rtc.tx);
+        this.stats.received += Math.max(0, message.received - rtc.rx);
+        rtc.tx = message.sent;
+        rtc.rx = message.received;
+        this.emitStats();
+      }
+    } else if (message.type === "rtc_sent") {
+      if (this.graph?.rtc?.inFlight) {
+        this.graph.rtc.inFlight--;
+        this.stats.sent++;
+        if ((this.stats.sent & 31) === 0) this.emitStats();
+      }
     } else if (message.type === "audio_ready") {
       const graph = this.graph;
       if (graph?.id === message.graph && graph.agreement === message.agreement &&
@@ -134,6 +163,7 @@ export class AudioTransportWorker {
   send(graph, buffer) {
     const socket = this.socket;
     if (!socket || socket.readyState !== 1 || !graph.send || !buffer?.byteLength) return;
+    if (graph.rtc && (graph.rtc.mode === "opus" || this.sendRtc(graph, buffer))) return;
     const format = graph.txFormat;
     const bytesPerSample = format.pcmFormat === "s16le" ? 2 : format.pcmFormat === "s24le" ? 3 : 4;
     const maximum = Math.max(buffer.byteLength * MIN_BUFFER_FRAMES,
@@ -164,6 +194,18 @@ export class AudioTransportWorker {
       let superseded = null;
       try {
         superseded = this.observeContract(payload);
+        if (["rtc_answer", "rtc_active", "rtc_fallback"].includes(payload?.type)) {
+          // Both media directions change together in WebSocket order.
+          if (payload.type === "rtc_active") {
+            if (!this.graph?.rtcPending) return;
+            const mode = this.graph.rtcPending;
+            this.graph.rtcPending = false;
+            this.graph.rtc = { mode, tx: 0, rx: 0, inFlight: 0, half: null };
+            if (mode === "opus") this.useOpus(true);
+          } else if (payload.type === "rtc_fallback") this.resumeWebSocket();
+          this.emit({ type: "rtc_signal", payload });
+          return;
+        }
         if (payload?.type === "remote_silence_resume") {
           this.graph?.rx?.postMessage({ type: "remote_silence_resume" });
         }
@@ -176,18 +218,97 @@ export class AudioTransportWorker {
       if (superseded) this.emit(superseded);
       return;
     }
-    if (!this.graph?.receive || !this.graph.rx) return;
+    if (!this.graph?.receive || this.graph.rtc || !this.graph.rx) return;
     const bytes = new Uint8Array(data);
     if (bytes[0] !== AUDIO || bytes.byteLength < 2) return;
+    this.play(data, 1);
+    this.stats.received++;
+    if ((this.stats.received & 31) === 0) this.emitStats();
+  }
+
+  play(data, byteOffset) {
     // The local playout clock can supply zero-filled PCM before remote audio.
     // Stop competing progress tones before the first signal reaches playback.
-    if (!this.remoteAudio && bytes.subarray(1).some(value => value !== 0)) {
+    if (!this.remoteAudio && new Uint8Array(data, byteOffset).some(value => value !== 0)) {
       this.remoteAudio = true;
       this.emit({ type: "remote_audio" });
     }
-    this.graph.rx.postMessage({ type: "audio", buffer: data, byteOffset: 1 }, [data]);
+    this.graph.rx.postMessage({ type: "audio", buffer: data, byteOffset }, [data]);
+  }
+
+  sendRtc(graph, buffer) {
+    const rtc = graph.rtc;
+    const count = graph.txFormat.frameMs / 10;
+    if (buffer.byteLength !== count * RTC_SAMPLES_BYTES) {
+      this.stats.tx_dropped++;
+      return true;
+    }
+    // The main thread owns the data channel in browsers and WebViews. It
+    // acknowledges actual sends. A stalled thread cannot grow a PCM queue.
+    if ((rtc.inFlight + count) * 10 > MAX_BUFFER_MS) {
+      this.resumeWebSocket(true);
+      return false;
+    }
+    const expires = Date.now() + MAX_BUFFER_MS;
+    for (let i = 0; i < count; i++) {
+      const packet = new ArrayBuffer(RTC_PACKET_BYTES);
+      new DataView(packet).setUint32(0, rtc.tx);
+      rtc.tx = (rtc.tx + 1) >>> 0;
+      if (!graph.muted) {
+        new Uint8Array(packet, 4).set(new Uint8Array(buffer, i * RTC_SAMPLES_BYTES, RTC_SAMPLES_BYTES));
+      }
+      rtc.inFlight++;
+      this.scope.postMessage({ type: "rtc_frame", buffer: packet, expires }, [packet]);
+    }
+    return true;
+  }
+
+  receiveRtc(graph, buffer) {
+    if (buffer.byteLength !== RTC_PACKET_BYTES) return this.resumeWebSocket(true);
+    const rtc = graph.rtc;
+    const sequence = new DataView(buffer).getUint32(0);
+    const gap = (sequence - rtc.rx) >>> 0;
+    // Late or duplicate packets stay behind the current playout position,
+    // including across sequence wrap. Never replay a long gap as silence.
+    if (gap >= 0x80000000) return;
+    rtc.rx = (sequence + 1) >>> 0;
+    for (let i = 0; i < Math.min(3, gap); i++) this.playRtc(graph, RTC_SILENCE.slice());
+    this.playRtc(graph, new Uint8Array(buffer, 4));
+    // Count accepted network packets, excluding concealed loss and replays.
     this.stats.received++;
     if ((this.stats.received & 31) === 0) this.emitStats();
+  }
+
+  playRtc(graph, samples) {
+    if (graph.rxFormat.frameMs === 10) return this.play(samples.buffer, samples.byteOffset);
+    if (!graph.rtc.half) {
+      graph.rtc.half = new Uint8Array(2 * RTC_SAMPLES_BYTES);
+      graph.rtc.half.set(samples);
+      return;
+    }
+    const pair = graph.rtc.half;
+    graph.rtc.half = null;
+    pair.set(samples, RTC_SAMPLES_BYTES);
+    this.play(pair.buffer, 0);
+  }
+
+  useOpus(enabled) {
+    this.graph.tx.postMessage({ type: "opus", enabled });
+    this.graph.rx.postMessage({ type: "opus", enabled });
+  }
+
+  resumeWebSocket(notify = false) {
+    this.rtcRetired = true;
+    if (!this.graph) return;
+    this.graph.rtcPending = false;
+    if (this.graph.rtc?.mode === "opus") this.useOpus(false);
+    this.stats.tx_dropped += this.graph.rtc?.inFlight || 0;
+    this.graph.rtc = null;
+    if (notify) {
+      const payload = { type: "rtc_fallback" };
+      if (this.socket?.readyState === 1) this.socket.send(JSON.stringify(payload));
+      this.emit({ type: "rtc_signal", payload });
+    }
   }
 
   emitStats() {

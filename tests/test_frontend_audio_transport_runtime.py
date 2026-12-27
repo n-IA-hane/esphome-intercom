@@ -11,6 +11,14 @@ FRONTEND = Path(__file__).resolve().parents[1] / "custom_components/voip_stack/f
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
+def test_audio_data_channel_keeps_the_negotiated_pcm_graph_and_falls_back():
+    subprocess.run(
+        ["node", str(Path(__file__).with_name("frontend_audio_rtc_runtime.mjs"))],
+        check=True, timeout=15,
+    )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
 def test_audio_worker_fences_changed_contract_before_main_can_rebuild():
     script = r'''
 import assert from "node:assert/strict";

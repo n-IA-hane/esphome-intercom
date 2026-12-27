@@ -118,6 +118,25 @@ def test_renamed_account_keeps_its_device_and_rebinds_the_embedded_phone(dashboa
     assert page.evaluate("mics") == 0
 
 
+def test_audio_codec_follows_the_browser_when_the_dashboard_changes_account(dashboard):
+    from playwright.sync_api import expect
+
+    page = dashboard
+    options = page.locator(".dashboard-header .options")
+    options.click()
+    codec = page.get_by_role("combobox", name="Audio codec", exact=True)
+    expect(codec).to_have_value("pcm")
+    codec.select_option("opus")
+    options.click()
+    page.evaluate("dashboard.setConfig({device_id:'Office-device'});dashboard.hass=hass")
+    page.wait_for_function("dashboard._phoneView._accountSnapshot?.endpoint_id==='Office'")
+    options.click()
+    expect(codec).to_have_value("opus")
+    assert page.evaluate("JSON.parse(localStorage.voip_stack_media_devices_v1).audio_codec") == "opus"
+    assert page.evaluate("!('audio_codec' in dashboard._config) && !('audio_codec' in dashboard._phoneView.config)")
+    assert page.evaluate("mics") == 0
+
+
 def test_press_on_an_extension_cannot_switch_the_calling_account_on_the_same_device(dashboard):
     page = dashboard
     page.evaluate("""async () => {

@@ -108,6 +108,23 @@ def card_page():
             browser.close()
 
 
+def test_browser_audio_codec_in_options_does_not_change_account_or_esp(card_page):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("()=>{window.calls=[];card._hass.callService=(...args)=>calls.push(args);}")
+    page.get_by_role("button", name="Opzioni", exact=True).click()
+    codec = page.get_by_role("combobox", name="Codec audio", exact=True)
+    expect(codec).to_have_value("pcm")
+    expect(codec.locator("option")).to_have_text(["PCM 48 kHz", "Opus 48 kHz"])
+    codec.select_option("opus")
+    assert page.evaluate("calls") == []
+    assert page.evaluate("JSON.parse(localStorage.voip_stack_media_devices_v1).audio_codec") == "opus"
+    assert page.evaluate("!('audio_codec' in card.config)")
+    page.evaluate("card.config={mode:'esp_mirror',device_id:'other'};card._render()")
+    expect(codec).not_to_be_visible()
+
+
 def test_italian_card_commands_match_dashboard_labels(card_page):
     from playwright.sync_api import expect
 

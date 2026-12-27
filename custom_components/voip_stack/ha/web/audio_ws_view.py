@@ -557,6 +557,11 @@ async def _run_application_audio_session(hass, ws, session, *, endpoint_id, play
                 await media.stop("browser_disconnected")
 
 
+def _rtc_factory():
+    from ..companion.rtc import BrowserUpgrade
+    return BrowserUpgrade
+
+
 async def _run_frame_audio_session(
     hass: HomeAssistant,
     ws: web.WebSocketResponse,
@@ -600,6 +605,8 @@ async def _run_frame_audio_session(
     workers = WorkerTasks()
     remove_call_listener = None
 
+    upgrade = None
+
     async def frames_to_browser():
         while True:
             try:
@@ -608,6 +615,9 @@ async def _run_frame_audio_session(
                 pcm = await lease.receive()
             except StaleMediaConnection:
                 return
+            if upgrade is not None and upgrade.active:
+                upgrade.peer.speaker(pcm)
+                continue
             await ws.send_bytes(encode_audio_frame(pcm))
             counters["ws_tx"] += 1
             if capture is not None:
@@ -624,12 +634,16 @@ async def _run_frame_audio_session(
                         if playback is not None:
                             playback.ready(ws)
                         continue
+                    if upgrade is not None and isinstance(control, dict) and await upgrade.handle(control):
+                        continue
                     parsed = _parse_browser_dtmf_control(str(message.data))
                     if parsed is not None:
                         lease.send_dtmf(parsed[0], duration_ms=parsed[1])
                 except (TypeError, ValueError):
                     counters["tx_error"] += 1
             elif message.type == WSMsgType.BINARY:
+                if upgrade is not None and upgrade.active:
+                    continue
                 try:
                     pcm = decode_audio_frame(bytes(message.data))
                     if lease.send(pcm):
@@ -646,7 +660,17 @@ async def _run_frame_audio_session(
                 return
 
     try:
+        engine = runtime.media_streams.engine
+        if (engine is not None and engine.process is not None and engine.process.running
+                and frame_audio.document_direction == "sendrecv"
+                and all(fmt.sample_rate == 48000 and fmt.channels == 1 and fmt.pcm_format == "s16le"
+                        and fmt.frame_ms in (10, 20) for fmt in (frame_audio.input_format, frame_audio.output_format))):
+            factory = await hass.async_add_executor_job(_rtc_factory)
+            if not lease.current:
+                return
+            upgrade = factory(hass, lease, ws)
         await ws.send_json({
+            **({"rtc": {"iceServers": upgrade.servers}} if upgrade else {}),
             "state": "in_call", "call_id": session.call_id,
             "tx_format": frame_audio.input_format.wire_token(),
             "rx_format": frame_audio.output_format.wire_token(),
@@ -678,6 +702,8 @@ async def _run_frame_audio_session(
                 task.result()
     finally:
         was_current = lease.current
+        if upgrade is not None:
+            await upgrade.close()
         if lease.release() and is_current() and isinstance(driver, WebLegDriver):
             driver.audio_detached(frame_audio)
         if remove_call_listener is not None:

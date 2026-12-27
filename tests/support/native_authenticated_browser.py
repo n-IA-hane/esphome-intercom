@@ -50,7 +50,8 @@ class NativeCard(Card):
     """Reuse the browser command transport with native HA token authentication."""
 
     async def start_native(self, client, directory, identity, access_token, *,
-                           device_id="browser-casa", microphone_hz=650, unprocessed_microphone=False):
+                           device_id="browser-casa", microphone_hz=650, unprocessed_microphone=False,
+                           microphone_seconds=2):
         browser_python = os.environ.get("VOIP_BROWSER_PYTHON")
         if not browser_python:
             raise RuntimeError("Set VOIP_BROWSER_PYTHON to the Playwright interpreter")
@@ -61,7 +62,7 @@ class NativeCard(Card):
             writer.setnchannels(1)
             writer.setsampwidth(2)
             writer.setframerate(48000)
-            writer.writeframes(tone_pcm(48000, microphone_hz))
+            writer.writeframes(tone_pcm(48000, microphone_hz, seconds=microphone_seconds))
         # The short-lived test token is passed out of band and never written in
         # a process argument, browser trace, screenshot or evidence report.
         environment = {**os.environ, "VOIP_TEST_NATIVE_HA_ACCESS_TOKEN": access_token,

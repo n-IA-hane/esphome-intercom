@@ -72,6 +72,10 @@ assert.equal(owner.preference("audioinput"), "mic-a");
 assert.equal(JSON.parse([...stored.values()][0]).selected.videoinput, "front");
 
 const second = new BrowserMediaDevices({{ mediaDevices, storage: {{ getItem: () => null, setItem() {{}} }} }});
+assert.equal(owner.state.audio_codec, "pcm", "Existing clients keep uncompressed audio");
+owner.setAudioCodec("opus");
+assert.equal(owner.audioCodec(), "opus");
+assert.equal(second.audioCodec(), "pcm", "The choice is local to this browser");
 assert.equal(owner.cameraSendEnabled(), false);
 owner.setCameraSendEnabled(true);
 assert.equal(owner.cameraSendEnabled(), true);
@@ -81,6 +85,9 @@ const restored = new BrowserMediaDevices({{ mediaDevices, storage }});
 assert.equal(restored.preference("videoinput"), "front");
 assert.equal(restored.cameraFacingMode(), "user");
 assert.equal(restored.cameraSendEnabled(), true, "The local client restores its camera choice");
+assert.equal(restored.audioCodec(), "opus", "Changing other media devices preserves the audio codec");
+restored.setAudioCodec("pcm");
+assert.equal(new BrowserMediaDevices({{ mediaDevices, storage }}).audioCodec(), "pcm");
 await restored.refresh({{ requestPermission: true }});
 assert.equal(
   JSON.stringify(constraints),

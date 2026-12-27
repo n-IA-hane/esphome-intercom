@@ -144,6 +144,7 @@ export class BrowserAudioSession {
       const previousStream = this.mediaStream;
       this.source = source;
       this.mediaStream = stream;
+      this._transport?.replaceMicrophone?.(track);
       try { previousSource?.disconnect(); } catch (_) {}
       previousStream?.getTracks?.().forEach((item) => item.stop());
     }

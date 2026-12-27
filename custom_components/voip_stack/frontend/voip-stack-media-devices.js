@@ -31,12 +31,14 @@ export class BrowserMediaDevices extends EventTarget {
     this._preferred = cloneMap();
     this._cameraFacingMode = "";
     this._cameraSendEnabled = false;
+    this._audioCodec = "pcm";
     this._refreshGeneration = 0;
     try {
       const saved = JSON.parse(this._storage?.getItem?.(STORAGE_KEY) || "{}");
       this._preferred = cloneMap(saved.selected);
       this._cameraFacingMode = String(saved.camera_facing_mode || "");
       this._cameraSendEnabled = saved.camera_send_enabled === true;
+      if (saved.audio_codec === "opus") this._audioCodec = "opus";
     } catch (_) {}
     this._onDeviceChange = () => { void this.refresh(); };
     this._mediaDevices?.addEventListener?.("devicechange", this._onDeviceChange);
@@ -65,6 +67,7 @@ export class BrowserMediaDevices extends EventTarget {
       active: cloneMap(this._active),
       camera_facing_mode: this._cameraFacingMode,
       camera_send_enabled: this._cameraSendEnabled,
+      audio_codec: this._audioCodec,
     };
   }
 
@@ -77,6 +80,15 @@ export class BrowserMediaDevices extends EventTarget {
   }
 
   cameraSendEnabled() { return this._cameraSendEnabled; }
+
+  audioCodec() { return this._audioCodec; }
+
+  setAudioCodec(codec) {
+    if (!["pcm", "opus"].includes(codec) || codec === this._audioCodec) return;
+    this._audioCodec = codec;
+    this._persist();
+    this._emit();
+  }
 
   setCameraSendEnabled(enabled) {
     this._cameraSendEnabled = enabled === true;
@@ -117,6 +129,7 @@ export class BrowserMediaDevices extends EventTarget {
         selected: this._preferred,
         camera_facing_mode: this._cameraFacingMode,
         camera_send_enabled: this._cameraSendEnabled,
+        audio_codec: this._audioCodec,
       }));
     } catch (_) {}
   }

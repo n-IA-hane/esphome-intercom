@@ -2859,6 +2859,7 @@ class VoipStackCard extends HTMLElement {
     for (const view of els.mediaDeviceViews || []) {
       view.accessBtn.onclick = () => this._refreshMediaDeviceOptions(true);
       view.cycleCameraBtn.onclick = () => this._cycleMediaCamera();
+      view.codec.onchange = () => voipStackEngine.setAudioCodec(view.codec.value);
       for (const [kind, row] of Object.entries(view.rows)) {
         row.select.onchange = (event) =>
           this._selectMediaDevice(kind, event.target.value);
@@ -3736,6 +3737,8 @@ class VoipStackCard extends HTMLElement {
           (kind === "audiooutput" && !state.supports_output_selection);
       }
       view.accessBtn.disabled = this._mediaDeviceBusy;
+      view.codec.value = state.audio_codec || "pcm";
+      view.codec.disabled = this._mediaDeviceBusy || this._starting || voipStackEngine.active;
       view.cycleCameraBtn.hidden = (devices.videoinput || []).length < 2;
       view.cycleCameraBtn.disabled = this._mediaDeviceBusy;
       view.status.textContent = this._t(this._mediaDeviceStatus ||

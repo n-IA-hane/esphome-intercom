@@ -1293,6 +1293,10 @@ class VoipStackEngine extends EventTarget {
     return this._audioSession.level;
   }
 
+  setAudioCodec(codec) {
+    this._mediaDevices.setAudioCodec(codec);
+  }
+
   async refreshMediaDevices(options = {}) {
     await this._mediaDevices.refresh(options);
     return this.mediaDeviceState;
@@ -1711,6 +1715,7 @@ class VoipStackEngine extends EventTarget {
     const receipt = this._snapshotStore.receipt(state.endpoint_id);
     const delivery = {...context, receipt};
     this._syncProgress(state);
+    if (state.endpoint_id === this._endpointId) this._syncRtcAudio();
     if (!this._mediaInspectionReceipts.has(receipt)) {
       void this._adoptAccountReplacement(state).catch((error) => {
         if (error instanceof AudioSetupSupersededError) return;
@@ -2272,6 +2277,10 @@ class VoipStackEngine extends EventTarget {
           if (payload?.error) {
             settleHello(helloReject, new Error(payload.error));
           } else if (payload?.tx_format || payload?.selected_tx_format) {
+            if (!helloSettled && payload.media_transport === "websocket" &&
+                payload.call_id === wantedCallId && Array.isArray(payload.rtc?.iceServers)) {
+              ws.rtcOptions = { iceServers: payload.rtc.iceServers, mode: this._mediaDevices.audioCodec() };
+            }
             settleHello(helloResolve, payload);
           }
         } catch (_) {}
@@ -2462,6 +2471,16 @@ class VoipStackEngine extends EventTarget {
     // synchronously until Chrome exhausted the JavaScript stack, most often
     // while Hangup was cleaning up an active media pipeline.
     if (changed) this._emit();
+  }
+
+  _syncRtcAudio() {
+    if (!this._ws || !this._audioSession.ready) return;
+    const snapshot = this._snapshotStore.endpoint(this._endpointId);
+    const enabled = this._state === "ACTIVE" && this._ws.readyState === WebSocket.OPEN &&
+      snapshot?.state === "in_call" && snapshot.generation === this._callGeneration &&
+      this.documentMediaAuthorized(this._callId, this._endpointId) &&
+      this._audioDirection === "sendrecv" && this._audioMode === "full_duplex";
+    void this._ws.syncRtc?.(enabled, this._audioSession);
   }
 
   async _setupAudioOrAbort(deviceId, deviceInfo, reply, attachKey = "", endpointId = "") {
@@ -2914,6 +2933,7 @@ class VoipStackEngine extends EventTarget {
     if (!this._isSessionAttachCurrent(attachKey)) return;
     const media = this._mediaIdentity();
     this._setState("ACTIVE");
+    this._syncRtcAudio();
     // An accepted video update can join this same in-flight audio attach.
     // Once READY, reconcile its current occurrence; the initial payload may
     // predate the video commitment. Optional video never delays audio.

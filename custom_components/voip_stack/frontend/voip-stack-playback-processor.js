@@ -101,13 +101,19 @@ class VoipPlaybackProcessor extends AudioWorkletProcessor {
           this._push(message.buffer, message.byteOffset || 0);
         } else if (message.type === "remote_silence_resume") {
           this._remoteSilenceResume = true;
-        } else if (message.type === "closed") {
-          this._transport = null;
-          this._transportClosed = true;
+        } else if (message.type === "closed" || message.type === "opus") {
           this._available = 0;
+          this._read = this._write;
           this._started = this._starvationPending = false;
           this._lastOutput.fill(0);
           this._concealmentGain = 0;
+          if (message.type === "opus") {
+            this._opus = message.enabled;
+            this._remoteSilenceResume = true;
+            return;
+          }
+          this._transport = null;
+          this._transportClosed = true;
           port.postMessage({ type: "closed" });
           port.close();
         }
@@ -270,11 +276,21 @@ class VoipPlaybackProcessor extends AudioWorkletProcessor {
     this._scaleCorrelation = Math.max(0, Math.min(1, bestCorrelation));
   }
 
-  process(_inputs, outputs) {
+  process(inputs, outputs) {
     const channels = outputs?.[0] || [];
     if (!channels.length) return true;
     if (this._transportClosed) {
       for (const output of channels) output.fill(0);
+      return true;
+    }
+    if (this._opus) {
+      // The WebRTC receiver already jitter-buffers and decodes this track.
+      // Feed the existing output path without adding a second playout queue.
+      const input = inputs?.[0]?.[0];
+      for (const output of channels) {
+        if (input?.length === output.length) output.set(input);
+        else output.fill(0);
+      }
       return true;
     }
     if (this._started) this._trackPlayoutDelay(channels[0].length);

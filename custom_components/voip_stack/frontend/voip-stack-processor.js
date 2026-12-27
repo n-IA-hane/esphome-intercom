@@ -83,6 +83,11 @@ class RecorderProcessor extends AudioWorkletProcessor {
       if (data.type !== "attach_transport") return;
       const port = this._transport = data.port;
       port.onmessage = ({ data: command }) => {
+        if (command.type === "opus" && this._transport === port) {
+          this._opus = command.enabled;
+          this._writeSample = this._position = this._lastSample = 0;
+          return;
+        }
         if (command.type !== "closed") return;
         if (this._transport === port) this._transport = null;
         port.postMessage({ type: "closed" });
@@ -152,6 +157,7 @@ class RecorderProcessor extends AudioWorkletProcessor {
   }
 
   process(inputList) {
+    if (this._opus) return true;
     const input = inputList?.[0]?.[0];
     if (!input?.length) return true;
 

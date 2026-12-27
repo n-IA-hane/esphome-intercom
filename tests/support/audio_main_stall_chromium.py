@@ -262,8 +262,36 @@ with sync_playwright() as runner:
                         timeout=8000
                     )
                     result = True
-                elif action == "tap-playback":
+                elif action == "audio-codec":
+                    options = page.get_by_role("button", name="Options", exact=True)
+                    options.click()
+                    codec = page.get_by_role("combobox", name="Audio codec", exact=True)
+                    codec.wait_for()
+                    previous = codec.input_value()
+                    if "value" in command:
+                        codec.select_option(command["value"])
+                    result = {"previous": previous, "value": codec.input_value(),
+                              "options": codec.locator("option").all_text_contents()}
+                    options.click()
+                elif action == "rtc-stats":
                     result = page.evaluate("""async () => {
+                      const peer=engine._ws?._rtc?.peer;
+                      if(!peer?.active)return {active:false};
+                      const stats=await peer.pc.getStats();
+                      const rows=[...stats.values()];
+                      const transport=rows.find(item=>item.type==='transport');
+                      const pair=stats.get(transport?.selectedCandidatePairId);
+                      const codec=type=>stats.get(rows.find(item=>item.type===type)?.codecId)?.mimeType;
+                      return {active:true,mode:peer.mode,channel:peer.channel?.label,
+                        txCodec:codec('outbound-rtp'),rxCodec:codec('inbound-rtp'),
+                        sent:pair?.bytesSent,received:pair?.bytesReceived,time:pair?.timestamp,
+                        sections:peer.pc.localDescription.sdp.split(/\\r?\\n/).filter(line=>line.startsWith('m='))
+                          .map(line=>line.split(' ')[0])};
+                    }""")
+                elif action == "tap-playback":
+                    frequency = command.get("frequency_hz", 450)
+                    assert isinstance(frequency, int) and 100 <= frequency <= 3000
+                    result = page.evaluate("""async frequency => {
                       const session=engine._audioSession, context=session.audioContext;
                       if(!context||!session.playbackNode)throw Error('Actual playback worklet is unavailable');
                       const code=`class ContinuityTap extends AudioWorkletProcessor {
@@ -272,7 +300,7 @@ with sync_playwright() as runner:
                         process(inputs){const values=inputs[0]?.[0];if(!values)return true;
                           for(let i=0;i<values.length;i++){
                             if(this.n===0)this.start=(currentFrame+i)/sampleRate;
-                            const value=values[i],phase=2*Math.PI*450*this.n/sampleRate;
+                            const value=values[i],phase=2*Math.PI*${frequency}*this.n/sampleRate;
                             this.sum+=value*value;this.real+=value*Math.cos(phase);this.imag+=value*Math.sin(phase);
                             if(++this.n===this.width){this.port.postMessage({start:this.start,
                               end:this.start+this.width/sampleRate,samples:this.width,
@@ -290,7 +318,7 @@ with sync_playwright() as runner:
                         else outputTap.overflow++;};
                       session.playbackNode.connect(tap);tap.connect(sink);sink.connect(context.destination);
                       return {sampleRate:context.sampleRate,actualPlaybackNode:true};
-                    }""")
+                    }""", frequency)
                 elif action == "block-main":
                     assert command["milliseconds"] in (160, 200)
                     passive_phase = 'during_stall'
