@@ -2685,6 +2685,9 @@
     }
   },
   "exceptions": {
+    "sip_block_expired": {
+      "message": "Diese IP-Sperre ist abgelaufen oder wurde geändert."
+    },
     "contact_route_conflict": {
       "message": "{field} '{value}' wird bereits von {kind} '{owner}' verwendet."
     },
@@ -2875,6 +2878,11 @@
       "message": "Wählen Sie eine Audioaufnahme aus Home Assistant."
     }
   },
+  "device": {
+    "banned_ips": {
+      "name": "Gesperrte IP-Adressen"
+    }
+  },
   "entity": {
     "event": {
       "voip_stack_call_event": {
@@ -3018,6 +3026,9 @@
       }
     },
     "button": {
+      "sip_unban": {
+        "name": "{address} entsperren (bis {expires})"
+      },
       "physical_phone_provision": {
         "name": "Telefon konfigurieren"
       },

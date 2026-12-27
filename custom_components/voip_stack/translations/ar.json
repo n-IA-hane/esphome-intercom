@@ -2685,6 +2685,9 @@
     }
   },
   "exceptions": {
+    "sip_block_expired": {
+      "message": "انتهت صلاحية حظر عنوان IP هذا أو تم تغييره."
+    },
     "contact_route_conflict": {
       "message": "{field} «{value}» مستخدم بالفعل من قبل {kind} «{owner}»."
     },
@@ -2875,6 +2878,11 @@
       "message": "اختر تسجيلاً صوتيًا من Home Assistant."
     }
   },
+  "device": {
+    "banned_ips": {
+      "name": "عناوين IP المحظورة"
+    }
+  },
   "entity": {
     "event": {
       "voip_stack_call_event": {
@@ -3018,6 +3026,9 @@
       }
     },
     "button": {
+      "sip_unban": {
+        "name": "إلغاء حظر {address} (حتى {expires})"
+      },
       "physical_phone_provision": {
         "name": "تكوين الهاتف"
       },

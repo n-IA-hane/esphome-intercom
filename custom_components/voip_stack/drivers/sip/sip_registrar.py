@@ -58,10 +58,22 @@ MAX_NONCE_USE_RECORDS = 2048
 MAX_AUTH_FAILURE_SOURCES = 256
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class SourceBlock:
+    """One ban lifetime. A later ban of the same address has its own identity."""
+
+    address: str
+    deadline: float
+
+
 @dataclass(slots=True)
 class _SourceAuthenticationFailures:
     failures: dict[bytes, float] = field(default_factory=dict)
-    blocked_until: float = 0.0
+    block: SourceBlock | None = None
+
+    @property
+    def blocked_until(self) -> float:
+        return self.block.deadline if self.block else 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -439,6 +451,7 @@ class SipRegistrar:
             raise ValueError("Registrar policy must be explicitly configured")
         self.policy = policy
         self.on_source_block = on_source_block
+        self._block_observers: set[Callable[[], None]] = set()
         self.authentication_failures: OrderedDict[str, _SourceAuthenticationFailures] = OrderedDict()
         self.enabled = bool(enabled)
         self.local_ip = local_ip
@@ -469,6 +482,34 @@ class SipRegistrar:
         if policy != self.policy:
             self.authentication_failures.clear()
             self.policy = policy
+            self._blocks_changed()
+
+    def subscribe_source_blocks(self, observer: Callable[[], None]) -> Callable[[], None]:
+        self._block_observers.add(observer)
+        return lambda: self._block_observers.discard(observer)
+
+    def _blocks_changed(self) -> None:
+        for observer in tuple(self._block_observers):
+            try:
+                observer()
+            except Exception:
+                _LOGGER.exception("SIP authentication block observer failed")
+
+    def active_source_blocks(self) -> tuple[SourceBlock, ...]:
+        """Expose active blocks only, never the authentication fingerprints."""
+        self._prune_authentication_failures()
+        now = time.monotonic()
+        return tuple(state.block for state in self.authentication_failures.values()
+                     if state.block is not None and state.block.deadline > now)
+
+    def revoke_source_block(self, block: SourceBlock) -> bool:
+        """A delayed admin action cannot release a replacement block."""
+        state = self.authentication_failures.get(block.address)
+        if state is None or state.block is not block or block.deadline <= time.monotonic():
+            return False
+        del self.authentication_failures[block.address]
+        self._blocks_changed()
+        return True
 
     def _prune_authentication_failures(self) -> None:
         now = time.monotonic()
@@ -502,7 +543,8 @@ class SipRegistrar:
                 # Retain active blocks before counters when the fixed budget is full.
                 oldest = next((key for key, value in self.authentication_failures.items()
                     if value.blocked_until <= time.monotonic()), next(iter(self.authentication_failures)))
-                self.authentication_failures.pop(oldest)
+                if self.authentication_failures.pop(oldest).block is not None:
+                    self._blocks_changed()
             state = _SourceAuthenticationFailures()
             self.authentication_failures[source] = state
         fingerprint = hashlib.sha256(repr((self._register_fingerprint(request, addr, transport),
@@ -513,7 +555,8 @@ class SipRegistrar:
         if len(state.failures) < self.policy.auth_failure_threshold:
             return 0
         state.failures.clear()
-        state.blocked_until = time.monotonic() + self.policy.auth_block_duration
+        state.block = SourceBlock(source, time.monotonic() + self.policy.auth_block_duration)
+        self._blocks_changed()
         _LOGGER.warning("SIP authentication temporarily blocked source=%s duration=%ss",
             source, self.policy.auth_block_duration)
         if self.on_source_block is not None:

@@ -2685,6 +2685,9 @@
     }
   },
   "exceptions": {
+    "sip_block_expired": {
+      "message": "Le blocage de cette adresse IP a expiré ou a changé."
+    },
     "contact_route_conflict": {
       "message": "{field} « {value} » est déjà utilisé par {kind} « {owner} »."
     },
@@ -2875,6 +2878,11 @@
       "message": "Choisissez un enregistrement audio dans Home Assistant."
     }
   },
+  "device": {
+    "banned_ips": {
+      "name": "Adresses IP bloquées"
+    }
+  },
   "entity": {
     "event": {
       "voip_stack_call_event": {
@@ -3018,6 +3026,9 @@
       }
     },
     "button": {
+      "sip_unban": {
+        "name": "Débloquer {address} (jusqu’au {expires})"
+      },
       "physical_phone_provision": {
         "name": "Configure phone"
       },

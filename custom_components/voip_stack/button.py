@@ -3,12 +3,13 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-"""Administrative physical-phone actions through existing authorized services."""
+"""Physical phone actions and temporary SIP authentication blocks."""
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.helpers.entity import EntityCategory
 
 from .ha.configuration.const import DOMAIN
+from .ha.entities.source_blocks import async_setup_source_blocks
 from .ha.entities.physical_phone_entity import PhysicalPhoneEntity, async_setup_physical_phone_entities
 
 
@@ -37,6 +38,7 @@ class PhysicalPhoneRotateButton(PhysicalPhoneProvisionButton):
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
+    async_setup_source_blocks(hass, entry, async_add_entities)
     await async_setup_physical_phone_entities(hass, entry, async_add_entities,
         lambda _hass, _entry, identity: [PhysicalPhoneProvisionButton(_hass, _entry, identity),
                                        PhysicalPhoneRotateButton(_hass, _entry, identity)])

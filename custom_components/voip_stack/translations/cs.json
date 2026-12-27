@@ -2685,6 +2685,9 @@
     }
   },
   "exceptions": {
+    "sip_block_expired": {
+      "message": "Blokování této IP adresy vypršelo nebo se změnilo."
+    },
     "contact_route_conflict": {
       "message": "{field} '{value}' již používá {kind} '{owner}'."
     },
@@ -2875,6 +2878,11 @@
       "message": "Vyberte zvukovou nahrávku z Home Assistant."
     }
   },
+  "device": {
+    "banned_ips": {
+      "name": "Blokované IP adresy"
+    }
+  },
   "entity": {
     "event": {
       "voip_stack_call_event": {
@@ -3018,6 +3026,9 @@
       }
     },
     "button": {
+      "sip_unban": {
+        "name": "Odblokovat {address} (do {expires})"
+      },
       "physical_phone_provision": {
         "name": "Nastavit telefon"
       },
