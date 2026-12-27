@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from ...pbx.call.causes import TerminalReason
-from ...pbx.plan.plan import ApplicationDisposition, ApplicationResult, RINGING_APPLICATIONS, RouteLaunch
+from ...pbx.plan.plan import ApplicationDisposition, ApplicationResult, RouteLaunch
 from ...pbx.plan.routing import RouteAction, RouteDecision, RouteReason
 from ...pbx.call.route_selection import RouteChoice
 from ...pbx.plan.targets import TargetRefusal, phone_refusal, route_rejection_cause
@@ -50,14 +50,13 @@ def pending_invite(*, ringing: bool, defer_final: bool = True) -> SipInviteResul
     return SipInviteResult(100, "Trying", defer_final=defer_final)
 
 
-def application_sip_result(result: ApplicationResult | RouteLaunch) -> SipInviteResult:
+def application_sip_result(result: ApplicationResult | RouteLaunch, *, ringing: bool = False) -> SipInviteResult:
     if isinstance(result, RouteLaunch):
         return pending_invite(ringing=False)
     if result.disposition is not ApplicationDisposition.REFUSED:
         # Do not synthesize a ringing phone while a local service prepares
         # its answer. The listener already owns the pending 100 Trying.
-        return pending_invite(ringing=result.application is not None
-                              and result.application.owner in RINGING_APPLICATIONS)
+        return pending_invite(ringing=ringing)
     detail = result.detail or result.cause.value
     if result.cause is TerminalReason.AMBIGUOUS_DESTINATION:
         # Application admission reports a locally unavailable destination.
