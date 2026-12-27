@@ -221,7 +221,7 @@ The available pages follow the selected board and firmware features.
 4. Select **VoIP Stack** and complete the config flow.
 
 To install or refresh a prerelease, follow the
-[Marketplace prerelease walkthrough](../README.md#install-a-prerelease).
+[Marketplace prerelease walkthrough](INSTALL_PRERELEASE.md).
 Restart HA after updating and reload the frontend. The stable release
 includes shared SIP accounts, the Dashboard, optional call popups, queues,
 paging, desk-phone provisioning and updated ESP services.

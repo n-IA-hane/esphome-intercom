@@ -19,6 +19,13 @@ enable **Voicemail**. Open **Voicemail greeting and access** to choose a greetin
 and optionally set a PIN. Repeat for `OfficeMail` on `3001`. Each has its own
 messages, greeting, unread count and delivery settings.
 
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="images/voicemail-greeting.png" width="380" alt="Voicemail greeting and access section with the greeting typed as text"/><br/><b>Type the greeting callers hear</b></td>
+    <td width="50%" align="center"><img src="images/phone-cards/softphone-voicemail.png" width="380" alt="Listen to and manage messages from the phone card"/><br/><b>Listen from the phone card</b></td>
+  </tr>
+</table>
+
 | What the caller needs | Destination |
 | --- | --- |
 | Leave a Sales message immediately | `voicemail.SalesMail` or `*603000` |

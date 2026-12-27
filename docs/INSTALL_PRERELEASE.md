@@ -1,0 +1,83 @@
+# Install a prerelease
+
+Home Assistant 2026.11 moved HACS into **Settings > Marketplace**. The
+Marketplace offers stable releases by default. To try a fix from the
+development branch, enable prereleases for **VoIP Stack**. The screenshots
+show a previous update. Check the version and requirements on the release you choose.
+
+1. Sign in as an administrator and open **Settings > Marketplace**. On your
+   first visit, read the notice, check **I understand the risks and agree** if
+   you accept it and select **Continue**.
+
+   ![Marketplace in Home Assistant Settings](images/marketplace/settings.png)
+
+   <details>
+   <summary>First visit to the Marketplace</summary>
+
+   ![First-visit community content notice with Continue](images/marketplace/first-visit.png)
+
+   </details>
+
+2. Choose **Browse**, search for **VoIP Stack** and open the result by **n-IA-hane**.
+
+   ![Marketplace search result for VoIP Stack by n-IA-hane](images/marketplace/browse.png)
+
+3. Open the three-dot menu in the upper-right corner of the **VoIP Stack**
+   page and select **Include pre-releases**.
+
+   ![VoIP Stack repository menu with Include pre-releases](images/marketplace/include-menu.png)
+
+4. Select **Include** to confirm. The repository page now shows
+   **Pre-releases included**.
+
+   ![Confirmation dialog with the Include button](images/marketplace/include-confirm.png)
+
+5. If you already have the stable release, select **Update**. Check that
+   **Latest version** is the preview you want, then select **Update** in
+   the dialog. For a first installation, choose **Install** instead.
+
+   ![VoIP Stack with v2026.11.0 installed and v2026.12.0-dev available](images/marketplace/update.png)
+
+   ![Update dialog showing the installed stable version and the development version](images/marketplace/update-confirm.png)
+
+6. After an update, select **Restart Home Assistant** on the repository page.
+   Choose **Restart Home Assistant** in the restart menu, then **Restart** to
+   confirm. When HA is back, check the installed version on the VoIP Stack page
+   and reload any open dashboard that uses its cards.
+
+   ![VoIP Stack page asking for a Home Assistant restart](images/marketplace/restart-required.png)
+
+   ![Restart menu with Restart Home Assistant selected](images/marketplace/restart-options.png)
+
+   ![Final restart confirmation](images/marketplace/restart-confirm.png)
+
+   ![Marketplace showing the installed VoIP Stack prerelease](images/marketplace/installed.png)
+
+<details>
+<summary>Choose a specific prerelease</summary>
+
+On the **VoIP Stack** page, open the three-dot menu and select **Install
+another version**. Open **Version**, choose the entry marked **Pre-release**,
+then select **Install**. Restart Home Assistant if prompted.
+
+![Repository menu with Install another version](images/marketplace/version-menu.png)
+
+![Version list showing the development release marked Pre-release](images/marketplace/version-list.png)
+
+![Install dialog with the chosen VoIP Stack prerelease](images/marketplace/install.png)
+
+</details>
+
+<details>
+<summary>Already on the dev version and testing a newer fix?</summary>
+
+The project publishes new builds under the same dev tag, so the installed
+version can stay the same after a fix is published. On the
+**VoIP Stack** page, open the three-dot menu, select **Reinstall** and confirm
+with **Reinstall**. Restart Home Assistant as in step 6.
+
+![Installed VoIP Stack repository menu with Reinstall](images/marketplace/reinstall-menu.png)
+
+![Reinstall confirmation for the currently installed development version](images/marketplace/reinstall.png)
+
+</details>

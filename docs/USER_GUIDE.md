@@ -52,7 +52,7 @@ Devices & services > VoIP Stack** in Home Assistant (HA). A phone card's
 ### Install Home Assistant VoIP Stack
 
 1. Install **VoIP Stack** under **Settings > Marketplace** (formerly HACS). If it is missing, follow the
-   [installation instructions](../README.md#installation) to add the repository.
+   [installation instructions](../README.md#install) to add the repository.
 2. Restart Home Assistant. Open **Settings > Devices & services > Add integration**
    and select **VoIP Stack**.
 3. Keep the default SIP port `5060` and RTP base port `40000` unless something
@@ -146,6 +146,8 @@ Selecting a number here starts the call. On the SIP account card, choose
 **Phonebook…** in the destination menu and press **Call** to confirm.
 
 <img src="images/phone-cards/dashboard-extensions.png" width="360" alt="Office (102) as the calling phone with Kitchen (101) available">
+
+<img src="images/voip-dashboard-companion-portrait.png" width="360" alt="VoIP Dashboard in the Companion app in portrait, with illustrative incoming, active, held and offline states"/>
 
 If you edit YAML, the compact card is `custom:voip-stack-card`. Its three
 `mode` values are `sip_account`, `esp_mirror` and `phonebook`. The dashboard
@@ -638,6 +640,12 @@ as its target. Call Office, answer and hang up. Watch the lamp follow those
 changes. A voicemail lamp indicates new messages. The two indicators have
 separate jobs. See [handset keys](PHONE_PROVISIONING.md#keys-and-directory).
 
+ESP phones with a display show the same states beside each shared contact.
+
+![P4 FULL interface with a shared contact list and BLF call states](images/p4-contacts-blf-demo.png)
+
+_P4 FULL interface demo: shared contacts, available, ringing, in call and on hold._
+
 ## Groups and queues
 
 | When someone calls | Choose |
@@ -896,6 +904,8 @@ keeps your previous camera choice. If the other phone rejects the request,
 the current call remains available.
 
 Use **Park** instead when you want to retrieve the call from another phone.
+
+<img src="images/softphone-hold.png" width="380" alt="Phone card with the front door on hold and a Resume button"/>
 
 ### Parking and picking up calls
 

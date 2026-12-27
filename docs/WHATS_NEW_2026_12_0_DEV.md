@@ -16,7 +16,7 @@ With SIP BLF and the VoIP Dashboard card, the operator console is already taking
 shape. This release adds call queues with operator login, logout and pause,
 alongside paging and more explicit incoming-number routing.
 
-The [VoIP Dashboard](../README.md#use-the-voip-dashboard) brings these jobs into
+The [VoIP Dashboard](USER_GUIDE.md#choose-a-card-view) brings these jobs into
 one view, with extension states, incoming callers, active and held conversations,
 pickup and the selected phone's controls.
 

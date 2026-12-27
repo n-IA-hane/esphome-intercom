@@ -865,6 +865,8 @@ destination if offline** or choose a specific fallback destination. Leave both
 empty to keep the current failure behavior. This is a pre-ring check. Use
 the account's busy and no-answer rules for calls that reach the phone.
 
+<img src="images/destination-offline-fallback.png" width="480" alt="Select inbound call destination with Tablet chosen and Use the original destination if offline turned on"/>
+
 This automation affects only calls entering from the provider/PBX trunk. During
 office hours it selects `Reception`; outside those hours it performs no action,
 so the trunk's configured fallback continues normally:

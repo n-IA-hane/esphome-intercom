@@ -1135,5 +1135,68 @@
         "sha256": "3782d256fe50545075b55b12c25036c94428ba2fd40565700cdd5962fa8f6626"
       }
     ]
+  },
+  "call_handling_2027_1": {
+    "captured_on": "2026-12-26",
+    "theme": "Home Assistant dark",
+    "source": "Chromium on a disposable Home Assistant OS test instance with VoIP Stack development commit 174f9c4d.",
+    "presentation": "Real calls between test accounts and a simulated SIP door station. Account names are examples. The form values shown in the greeting and offline fallback images were not saved.",
+    "processing": "Browser screenshots at 2x pixel density, cropped to the relevant panel.",
+    "files": [
+      {
+        "path": "docs/images/doorbell-schedule.png",
+        "dimensions": [
+          2032,
+          860
+        ],
+        "bytes": 63946,
+        "sha256": "dde5481fb1af020cf132535e1ef1d6ff04ff2e6944e46a723f86e9356f1246b1"
+      },
+      {
+        "path": "docs/images/voip-popup-keypad.png",
+        "dimensions": [
+          936,
+          1270
+        ],
+        "bytes": 45977,
+        "sha256": "6d788a3eb89eb0449e0dbe4e39957c938402cee052925204567368c8a16e8f2f"
+      },
+      {
+        "path": "docs/images/softphone-missed-call.png",
+        "dimensions": [
+          968,
+          880
+        ],
+        "bytes": 36098,
+        "sha256": "78cf82b3c6a9bf7883d83f4b3ac61b171368d4ca1efaaee96333b935f32f114f"
+      },
+      {
+        "path": "docs/images/softphone-hold.png",
+        "dimensions": [
+          968,
+          880
+        ],
+        "bytes": 25105,
+        "sha256": "7c63e18233ccbf0a68dd029a82e009ee150e8b0e07f27eda9984c38c2c94275a"
+      },
+      {
+        "path": "docs/images/voicemail-greeting.png",
+        "dimensions": [
+          837,
+          608
+        ],
+        "bytes": 47363,
+        "sha256": "aa5a6696699979178c3cebf6953db1136ac81cdc4d1ba9e075379d19616a726a"
+      },
+      {
+        "path": "docs/images/destination-offline-fallback.png",
+        "dimensions": [
+          1013,
+          930
+        ],
+        "bytes": 105777,
+        "sha256": "01fedbe4e530a716862fdaa5988ebaf86c2190aefa4db5ff0f64935981fcea11"
+      }
+    ]
   }
 }

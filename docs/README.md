@@ -22,7 +22,7 @@ lines. Use the detailed references below when you need more control.
 Use the documentation for the version you installed. The development branch
 may describe features that have yet to reach the stable release.
 
-Choose the [release and installation path](../README.md#installation) first.
+Choose the [release and installation path](../README.md#install) first.
 Keep the ESP firmware's package and component sources coordinated with the
 selected channel; updating HACS does not flash a device.
 
@@ -49,7 +49,9 @@ explains how to carry settings from an older YAML into the new device packages.
 | Review the current release changes | [2026.12 changes](WHATS_NEW_2026_12_0_DEV.md) and [release history](../CHANGELOG.md) |
 | Choose a board and maintained YAML | [Deployment guide](DEPLOYMENT_GUIDE.md) |
 | Start simple and add ESP voice, calls, music or presentation | [Package walkthrough](../packages/README.md#work-through-a-full-profile) |
-| Complete the shortest supported setup | [Quick start](../README.md#fastest-start) |
+| Complete the shortest supported setup | [Quick start](../README.md#make-your-first-call) |
+| Try a development build | [Install a prerelease](INSTALL_PRERELEASE.md) |
+| Tune microphones, speaker and echo cancellation | [Audio tuning](AUDIO_TUNING.md) |
 | Update an existing installation | [Breaking changes](BREAKING_CHANGES.md) |
 | Connect ESP firmware to a classic PBX | [Registered accounts](ESP_REGISTRATION.md) or [static SIP peers](CLASSIC_PBX.md) |
 | Configure ESP and HA options | [Configuration reference](reference.md) |
