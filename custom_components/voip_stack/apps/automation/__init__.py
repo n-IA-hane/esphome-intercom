@@ -17,6 +17,7 @@ from ...pbx.application import ApplicationCall, ApplicationRejected, Application
 from ...pbx.call.application import AudioStream
 from ...pbx.call.dtmf import DigitCollection, DigitPolicy
 from ...pbx.call.route_selection import DestinationSelection
+from ...pbx.call.route_receipt import TransferResult
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.termination import TerminationIntent, TerminationInitiator
 from ...pbx.call.operations import OperationRevoked
@@ -231,11 +232,26 @@ class Automation:
             raise ApplicationRejected("Wait for the current announcement before forwarding")
         self.cancel_deadline()
         try:
-            await self.call.forward(destination, on_failure=on_failure, trunk_id=trunk_id,
+            route = await self.call.forward(destination, on_failure=on_failure, trunk_id=trunk_id,
                 ringing_timeout=ringing_timeout, selection=selection)
         except BaseException:
             self.arm_deadline()
             raise
+
+        if on_failure == "resume":
+            route.add_done_callback(self._forward_finished)
+
+    def _forward_finished(self, route: asyncio.Task[TransferResult | None]) -> None:
+        """Restore idle expiry only if the failed route retained this exact contact."""
+        if not route.cancelled() and route.exception() is None:
+            result = route.result()
+            if result is not None and result.continuation is not None:
+                result.continuation.add_done_callback(self._forward_finished)
+                return
+        # The HA sequence may have finished while the phones were ringing.
+        # arm_deadline also checks attachment ownership and active executions.
+        if self.deadline is None and not self.lock.locked():
+            self.arm_deadline()
 
     async def resume(self) -> None:
         """Restore required media and idle expiry on the retained attachment."""

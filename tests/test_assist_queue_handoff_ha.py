@@ -47,12 +47,33 @@ async def test_queue_exit_can_ring_a_local_group_outside_the_assistant_list(conv
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("ingress", ["extension", "trunk"])
 async def test_receptionist_queue_exit_automation_deposits_caller_audio(conversations, mailbox_lab, ingress):
-    lab = conversations
+    await exercise_mailbox(conversations, mailbox_lab, ingress, group_first=False)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("ingress", ["extension", "trunk"])
+@pytest.mark.parametrize("authorized", [True, False])
+async def test_unanswered_group_restores_automation_deadline_and_checks_mailbox_permission(
+    conversations, mailbox_lab, ingress, authorized,
+):
+    await exercise_mailbox(conversations, mailbox_lab, ingress, group_first=True, authorized=authorized)
+
+
+async def exercise_mailbox(lab, mailbox_lab, ingress, *, group_first, authorized=False):
     assert mailbox_lab.hass is lab.hass
     row = phone_subentry_by_endpoint_id(lab.entry, "bedroom1")
     lab.hass.config_entries.async_update_subentry(lab.entry, row, data={
         **row.data, "extension": "3000", "voicemail": {"enabled": True, "max_seconds": 5}})
     lab.runtime.endpoints.update("bedroom1", extension="3000")
+    if group_first:
+        from custom_components.voip_stack.ha.configuration.contact_rules import contact_from_data
+
+        index = next(i for i, item in enumerate(lab.roster) if item.id == "Wakeup-Caller")
+        lab.roster[index] = contact_from_data({"type": "automation", "name": "Wakeup-Caller",
+            "timeout": 1, "fallback_destination": "voicemail+3000"})
+        lab.runtime.directory.replace(lab.roster)
+        for phone in lab.phones:
+            phone.auto_answer = False
     saved = asyncio.Queue()
     recording = asyncio.Event()
 
@@ -68,7 +89,8 @@ async def test_receptionist_queue_exit_automation_deposits_caller_audio(conversa
     async def leave_message(caller, audio):
         await asyncio.wait_for(recording.wait(), 4)
         assert not lab.manager.waiting and not lab.manager.reservations
-        assert not any(phone.invites for phone in lab.phones)
+        if not group_first:
+            assert not any(phone.invites for phone in lab.phones)
         dialog = caller.dialog
         fmt = dialog.send_format
         assert fmt.encoding == "L16"
@@ -81,7 +103,16 @@ async def test_receptionist_queue_exit_automation_deposits_caller_audio(conversa
     unsubscribe = lab.hass.bus.async_listen(CALL_EVENT, started)
     remove = lab.hass.bus.async_listen(EVENT_VOICEMAIL_RECEIVED, received)
     try:
-        await exercise_handoff(lab, ingress, "join_empty", "voicemail+3000", leave_message)
+        if group_first:
+            await exercise_handoff(lab, ingress, "timeout", "Sales", leave_message,
+                group_first=True, approved_mailbox=row.subentry_id if authorized else "")
+            assert all(phone.invites and any(r.method == "CANCEL" for r in phone.requests)
+                       for phone in lab.phones)
+            if not authorized:
+                assert not recording.is_set() and saved.empty()
+                return
+        else:
+            await exercise_handoff(lab, ingress, "join_empty", "voicemail+3000", leave_message)
         notice = await asyncio.wait_for(saved.get(), 4)
         assert notice["mailbox_id"] == "bedroom1"
         archive = await get_archive(lab.hass)
@@ -94,14 +125,18 @@ async def test_receptionist_queue_exit_automation_deposits_caller_audio(conversa
         remove()
 
 
-async def exercise_handoff(lab, ingress, outcome, destination, leave_message=None):
+async def exercise_handoff(lab, ingress, outcome, destination, leave_message=None, *,
+                           group_first=False, approved_mailbox=""):
     target = "Wakeup-Caller"
     available = outcome in {"control", "answered"}
-    # The second phone belongs only to the HA action, never to the queue
-    # or the assistant's approved transfer destinations.
     profile = lab.entry.subentries[lab.public.identity]
-    lab.hass.config_entries.async_update_subentry(lab.entry, profile, data={
-        **profile.data, "destinations": ["queue:" + lab.identity]})
+    permissions = {"queue:" + lab.identity}
+    settings = {**profile.data, "destinations": ["queue:" + lab.identity]}
+    if approved_mailbox:
+        settings["tools"] = ["transfer", "voicemail"]
+        settings["destinations"].append("phone:" + approved_mailbox)
+        permissions.update({"phone:" + approved_mailbox, "voicemail:" + approved_mailbox})
+    lab.hass.config_entries.async_update_subentry(lab.entry, profile, data=settings)
     lab.manager.definitions[lab.identity] = replace(
         lab.manager.definitions[lab.identity], members=("bedroom0",))
     lab.manager.agent_states[lab.identity] = {
@@ -125,8 +160,10 @@ async def exercise_handoff(lab, ingress, outcome, destination, leave_message=Non
 
     native = trigger.VoipCallTrigger(lab.hass, TriggerConfig(
         "voip_stack.call_received", options={"destination": target}))
-    script = Script(lab.hass, [{"action": "voip_stack.forward",
-        "data": {"destination": destination, "on_failure": "terminate"}}],
+    forward = {"destination": destination, "on_failure": "terminate"}
+    if group_first:
+        forward.update(on_failure="resume", ringing_timeout=1)
+    script = Script(lab.hass, [{"action": "voip_stack.forward", "data": forward}],
         "Queue fallback", "automation")
     snapshots, tasks = [], []
 
@@ -149,7 +186,7 @@ async def exercise_handoff(lab, ingress, outcome, destination, leave_message=Non
         assert origin.ingress == ingress
         assert origin.inbound_trunk_id == ("remote" if ingress == "trunk" else "")
         assert origin.original_caller_account_username == ("source" if ingress == "extension" else "")
-        assert session.routing_permissions.allowed_routes == frozenset({"queue:" + lab.identity})
+        assert session.routing_permissions.allowed_routes == frozenset(permissions)
         conversation = session.control.application.conversation
         context = call_context(conversation.context)
         api = await llm.async_get_api(lab.hass, receptionist.API_ID, context)
@@ -159,8 +196,12 @@ async def exercise_handoff(lab, ingress, outcome, destination, leave_message=Non
             return await transfer.async_call(lab.hass, llm.ToolInput(
                 transfer.name, {"destination": destination}), context)
 
-        assert target not in api.api_prompt and "bedroom1" not in api.api_prompt
-        for forbidden in dict.fromkeys((target, "bedroom1", destination)):
+        assert target not in api.api_prompt
+        denied = {target, destination}
+        if not approved_mailbox:
+            assert "bedroom1" not in api.api_prompt
+            denied.add("bedroom1")
+        for forbidden in sorted(denied):
             assert await send(forbidden) == {"error": "destination_not_allowed"}
         assert not snapshots and not any(phone.invites for phone in lab.phones)
         response = await send("401")
@@ -178,7 +219,14 @@ async def exercise_handoff(lab, ingress, outcome, destination, leave_message=Non
             assert event["ingress"] == ingress
             assert event.get("inbound_trunk_id", "") == origin.inbound_trunk_id
             assert event.get("original_caller_account_username", "") == origin.original_caller_account_username
-        if leave_message is not None:
+        if group_first and not approved_mailbox:
+            # The HA action can select Sales. Its idle fallback must still pass
+            # the receptionist's permissions after that action has finished.
+            from custom_components.voip_stack.pbx.call.causes import TerminalReason
+
+            await asyncio.wait_for(session.terminated.wait(), 5)
+            assert session.termination_intent.reason is TerminalReason.ROUTE_FAILED
+        elif leave_message is not None:
             await leave_message(caller, audio)
             assert lab.calls.get_session(call_id) is session
         else:
@@ -189,7 +237,8 @@ async def exercise_handoff(lab, ingress, outcome, destination, leave_message=Non
         assert session.routing_permissions.external_participant is (ingress == "trunk")
         assert len(snapshots) == int(not available)
         assert await send(target) == {"error": "call_context_expired"}
-        await caller.terminate()
+        if session.live:
+            await caller.terminate()
         await wait_until(lambda: not lab.calls.sessions)
         assert not lab.manager.waiting and not lab.manager.reservations
         assert_call_resources_released(lab)
