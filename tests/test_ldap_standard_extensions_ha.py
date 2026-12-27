@@ -211,3 +211,41 @@ async def test_paging_rejects_changed_alias_policy_and_unsolicited_root_cookie(s
         finally:
             connection.unbind()
     await asyncio.to_thread(client)
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+async def test_page_resume_visits_each_row_once_and_keeps_total_limit(server, monkeypatch, grouped):
+    from custom_components.voip_stack.ha.device import ldap_server as ldap
+
+    for i in range(36):
+        server.directory.upsert(ldap.RosterEntry(f"desk{i}", name=f"Desk {i}", extension=str(1100 + i)))
+    generated = []
+    original = server.ranked_records
+
+    def counted(*args, **kwargs):
+        for row in original(*args, **kwargs):
+            generated.append(row[0])
+            yield row
+
+    monkeypatch.setattr(server, "ranked_records", counted)
+
+    def read():
+        client = ldap3.Connection(ldap3.Server("127.0.0.1", port=server.port, get_info=ldap3.NONE),
+                                  user="kitchen", password="fixture-only-password", auto_bind=True)
+        try:
+            attributes = ["uid", "voipSipAccount", "voipNumberLabel"] if grouped else ["uid"]
+            cookie = b""
+            pages = []
+            for _ in range(3):
+                client.search(BASE, "(uid=*)", attributes=attributes, paged_size=10,
+                              paged_cookie=cookie, size_limit=25)
+                pages.append([entry.uid.value for entry in client.entries])
+                cookie = client.result["controls"]["1.2.840.113556.1.4.319"]["value"]["cookie"]
+            assert not cookie and client.result["result"] == 4
+            assert list(map(len, pages)) == [10, 10, 5]
+            assert len({name for page in pages for name in page}) == 25
+        finally:
+            client.unbind()
+
+    await asyncio.to_thread(read)
+    assert len(generated) == len(set(generated))

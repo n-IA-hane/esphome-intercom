@@ -11,6 +11,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
+from itertools import chain
 import logging
 import secrets
 import ssl
@@ -397,11 +398,23 @@ class LdapDirectoryServer:
 
     def browse_records(self, viewer, *, own="", labels=False):
         """Join only visible records, before filtering or paging. Never group favorites."""
-        rows = list(self.ranked_records(viewer))
-        merged, omitted = self._choice_rows(rows, viewer, own, labels)
-        for dn, attrs, rank in rows:
-            if dn not in omitted:
-                yield dn, merged.get(dn, attrs), rank
+        self.validate_records()
+        # A paged search should retain only actual joins, never a second
+        # directory of every customer and every number label.
+        merged, omitted = {}, set()
+        if self._links:
+            targets = {self._contact_dns.get(contact) for contact, _ in self._links.values()}
+            linked = [(dn, attrs, rank) for dn, attrs, rank, viewers, _, _key in self._directory_records
+                      if (dn in self._links or dn in targets) and (not viewers or viewer in viewers)]
+            merged, omitted = self._choice_rows(linked, viewer, own, labels)
+        for dn, attrs, rank in self.ranked_records(viewer):
+            if dn in omitted:
+                continue
+            if dn in merged:
+                attrs = merged[dn]
+            elif labels and dn in self._labels:
+                attrs, _ = self._choice_data(dn, attrs, (), own, labels, False)
+            yield dn, attrs, rank
 
     def _choice_rows(self, rows, viewer, own, labels, *, favorites=False):
         """Keep each favorite's dial target and BLF identity while sharing the browse choices."""
@@ -429,32 +442,10 @@ class LdapDirectoryServer:
             group = accounts.get(dn, ())
             if not group and not (labels and dn in self._labels):
                 continue
-            data = attrs.copy()
-            numbers = attrs.get("telephonenumber", ())
-            kinds, preferred = self._labels.get(dn, ({}, b""))
-            routes = [(account["uid"][0], account.get("telephonenumber", (b"",))[0])
-                      for _, account, endpoint in group if not own or own != endpoint]
-            labeled = [(number.encode(), kinds[number].encode()) for value in numbers
-                       if (number := dialable(value.decode())) in kinds] if labels else []
-            budget = routes
-            if dn in self._links and group and not favorites:
-                budget = [*routes, (attrs["uid"][0], attrs.get("telephonenumber", (b"",))[0])]
-            if not _esp_choices_fit(budget, labeled):
-                # Keep accounts individually reachable and retain the primary URI.
-                merged[dn] = {**attrs, "telephonenumber": numbers[:16]} if numbers else attrs
-                continue
-            if labeled:
-                data["voipnumberlabel"] = tuple(label + b" " + number for number, label in labeled)
-                if preferred and any(number == preferred for number, _ in labeled):
-                    data["voippreferrednumber"] = (preferred,)
-            if routes:
-                data["voipsipaccount"] = tuple(
-                    (quote(user, safe="").encode() + b" " + extension).rstrip() for user, extension in routes)
-            try:
-                self._check_bounds(dn, data)
-            except ValueError:
-                continue  # Keep both original records when a combined entry would exceed LDAP limits.
+            data, fits = self._choice_data(dn, attrs, group, own, labels, favorites)
             merged[dn] = data
+            if not fits:
+                continue
             if favorites:
                 extra = {key: data[key] for key in ("voipnumberlabel", "voipsipaccount", "voippreferrednumber")
                          if key in data}
@@ -470,6 +461,34 @@ class LdapDirectoryServer:
             else:
                 omitted.update(key for key, _, _ in group)
         return merged, omitted
+
+    def _choice_data(self, dn, attrs, group, own, labels, favorites):
+        """Return the published attributes and whether the linked lines fit."""
+        data = attrs.copy()
+        numbers = attrs.get("telephonenumber", ())
+        kinds, preferred = self._labels.get(dn, ({}, b""))
+        routes = [(account["uid"][0], account.get("telephonenumber", (b"",))[0])
+                  for _, account, endpoint in group if not own or own != endpoint]
+        labeled = [(number.encode(), kinds[number].encode()) for value in numbers
+                   if (number := dialable(value.decode())) in kinds] if labels else []
+        budget = routes
+        if dn in self._links and group and not favorites:
+            budget = [*routes, (attrs["uid"][0], attrs.get("telephonenumber", (b"",))[0])]
+        if not _esp_choices_fit(budget, labeled):
+            # Keep accounts individually reachable and retain the primary URI.
+            return ({**attrs, "telephonenumber": numbers[:16]} if numbers else attrs), False
+        if labeled:
+            data["voipnumberlabel"] = tuple(label + b" " + number for number, label in labeled)
+            if preferred and any(number == preferred for number, _ in labeled):
+                data["voippreferrednumber"] = (preferred,)
+        if routes:
+            data["voipsipaccount"] = tuple(
+                (quote(user, safe="").encode() + b" " + extension).rstrip() for user, extension in routes)
+        try:
+            self._check_bounds(dn, data)
+        except ValueError:
+            return attrs, False
+        return data, True
 
     def _remote_records(self, book):
         """Shared remote contacts, in share order. A bad one is skipped, never a fault."""
@@ -871,15 +890,15 @@ class _Connection:
 
         directory_generation = state()
         signature = (request.base_dn, request.scope, request.deref_aliases, request.size_limit, request.time_limit,
-                     request.types_only, request.filter, request.attributes)
+                     request.types_only, request.filter, request.attributes, viewer, reserve)
         self._cursors = {key: value for key, value in self._cursors.items() if value[3] > now}
-        offset = 0
+        offset, remaining = 0, None
         paged = request.page_size is not None
         if request.page_cookie:
             previous = self._cursors.pop(request.page_cookie, None)
             if previous is None or previous[:1] != (signature,) or previous[2] != directory_generation or previous[4] != generation:
                 return 53, b""
-            offset = previous[1]
+            offset, remaining = previous[1]
         if paged and request.page_size == 0:
             return 0, b""
         if paged and len(self._cursors) >= self.server.limits.cursors_per_connection:
@@ -888,7 +907,9 @@ class _Connection:
         ordered = (self.server.quick_for(viewer)
                    if viewer and reserve is not None and self.server.quick_for else None)
         requested = {_attribute(attr) for attr in request.attributes}
-        if reserve is not None:
+        if remaining is not None:
+            first, rows = remaining
+        elif reserve is not None:
             choices = {"voipsipaccount", "voipnumberlabel", "voipquickdialposition"} <= requested
             rows = self.server.ranked_records(viewer, quick_only=True, ordered=ordered,
                                               choices_for=self.endpoint_id if choices else None)
@@ -905,12 +926,18 @@ class _Connection:
             page_limit = min(request.page_size, page_limit)
         seconds = min(request.time_limit or self.server.limits.search_seconds, self.server.limits.search_seconds)
         deadline = now + seconds
-        matched = sent = 0
-        base_exists = more = False
+        # A continuation is issued only after finding the base and another
+        # matching row. ESP favorites are budgeted afresh, so replay their offset.
+        matched = offset if remaining is not None else 0
+        base_exists = remaining is not None
+        sent = 0
+        more = False
         code = 0
         if reserve is not None:
             rows = await self._budgeted(rows, request, base, reserve, deadline, custom=ordered is not None)
-        for index, (dn, attributes, _rank) in enumerate(rows):
+        rows = iter(rows)
+        page = chain((first,), rows) if remaining is not None else rows
+        for index, (dn, attributes, _rank) in enumerate(page):
             if asyncio.get_running_loop().time() >= deadline:
                 code = 3
                 break
@@ -931,6 +958,10 @@ class _Connection:
                     if sent >= page_limit:
                         if paged and sent:
                             more = True
+                            if reserve is None:
+                                # Keep the lookahead row and the existing iterator,
+                                # scoped to this bind, directory and filter only.
+                                remaining = ((dn, attributes, _rank), rows)
                         else:
                             code = 4
                         break
@@ -944,6 +975,6 @@ class _Connection:
         cookie = b"" if paged else None
         if more and not code:
             cookie = secrets.token_bytes(16)
-            self._cursors[cookie] = (signature, offset + sent, directory_generation,
+            self._cursors[cookie] = (signature, (offset + sent, remaining), directory_generation,
                                     now + self.server.limits.cursor_seconds, generation)
         return code, cookie
