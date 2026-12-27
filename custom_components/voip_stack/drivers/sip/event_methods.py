@@ -760,8 +760,7 @@ class SipApplicationMethods:
         if self.dialog_unsubscribe is None or not self.subscriptions:
             return
         dialogs = self.host.all_dialogs() if dialogs is None else dialogs
-        # Share only the handset preferences during this synchronous update.
-        presentations: DialogPresentations = {}
+        presentations = DialogPresentations()
         for subscription in tuple((self.subscriptions or {}).values()):
             if subscription.event != "dialog" or (endpoint_id and endpoint_id != subscription.dialog_endpoint_id):
                 continue

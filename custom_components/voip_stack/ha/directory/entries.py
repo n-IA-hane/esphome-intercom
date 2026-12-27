@@ -33,16 +33,21 @@ def registered_roster_entries(hass: HomeAssistant) -> list[RosterEntry]:
 def merge_registered_entries(entries, registered_entries, endpoint_registry):
     """Overlay current registrar Contacts without making a second phone."""
     entries = list(entries)
+    positions = {}
+    for index, row in enumerate(entries):
+        positions.setdefault(row.reference.endpoint_id, []).append(index)
     for registered in registered_entries:
         endpoint = endpoint_registry.by_username(registered.id)
         reference = registered.reference
         metadata = dict(registered.metadata or {})
         if endpoint is not None:
-            registered = replace(registered, name=endpoint.name, extension=endpoint.extension)
-            declared = next((entry for entry in entries
-                             if entry.reference.endpoint_id == endpoint.endpoint_id), None)
-            if declared is not None:
-                metadata.setdefault("sip_video_codec", peer_video_codec(None, declared))
+            # Keep the first declaration's codec, then move its replacement
+            # to the end in registration order, including repeated overlays.
+            previous = positions.pop(endpoint.endpoint_id, ())
+            if previous:
+                metadata.setdefault("sip_video_codec", peer_video_codec(None, entries[previous[0]]))
+                for index in previous:
+                    entries[index] = None
             reference = replace(reference, endpoint_id=endpoint.endpoint_id,
                                 endpoint_kind=endpoint.kind.value, device_id=endpoint.device_id or "")
             metadata.update(
@@ -52,13 +57,12 @@ def merge_registered_entries(entries, registered_entries, endpoint_registry):
                     "registered": True,
                 }
             )
-        if endpoint is not None:
-            # The Contact is the transport of the existing physical identity.
-            # It must not create a second phone alongside ESP discovery.
-            entries = [entry for entry in entries
-                       if entry.reference.endpoint_id != endpoint.endpoint_id]
-        entries.append(replace(registered, metadata=metadata, reference=reference, account_username=registered.id))
-    return entries
+        row = replace(registered, metadata=metadata, reference=reference, account_username=registered.id,
+                      name=endpoint.name if endpoint is not None else registered.name,
+                      extension=endpoint.extension if endpoint is not None else registered.extension)
+        positions.setdefault(row.reference.endpoint_id, []).append(len(entries))
+        entries.append(row)
+    return [row for row in entries if row is not None]
 
 
 def assemble_directory_entries(hass: HomeAssistant, peers: list[Peer], registered_entries) -> list:

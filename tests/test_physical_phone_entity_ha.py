@@ -439,3 +439,58 @@ async def test_full_sensor_setup_with_ha11_device_info_keeps_phonebook_loaded(ph
             await asyncio.gather(*tasks, return_exceptions=True)
         await platform.async_reset()
         await coordinator.async_close()
+
+
+async def test_phone_change_only_writes_its_sensor(physical_entities, monkeypatch):
+    from custom_components.voip_stack import button
+    from custom_components.voip_stack.ha.device import physical_phone_provisioning as provisioning
+    from custom_components.voip_stack.ha.entities import physical_phone_entity as entities
+
+    lab = physical_entities
+    for i in range(10):
+        add(lab, phone(name=f"Desk {i}", mac=f"00:11:22:33:44:{i:02x}"))
+    writes = []
+
+    def capture(rows, **kwargs):
+        for entity in rows:
+            def write(entity=entity):
+                assert entity.available
+                if isinstance(entity, entities.PhysicalPhoneProvisioningSensor):
+                    assert entity.native_value == "pending"
+                    assert entity.extra_state_attributes["phone_id"] == entity.phone_id
+                writes.append(entity.unique_id)
+            entity.entity_id = "sensor.test"
+            entity.async_write_ha_state = write
+
+    await entities.async_setup_physical_phone_sensors(lab.hass, lab.entry, capture)
+    await button.async_setup_entry(lab.hass, lab.entry, capture)
+    records = Mock(wraps=provisioning.physical_phone_records)
+    monkeypatch.setattr(provisioning, "physical_phone_records", records)
+    inventory = Mock(wraps=entities.physical_phone_subentries)
+    monkeypatch.setattr(entities, "physical_phone_subentries", inventory)
+    state = Mock(wraps=lab.manager.public_state)
+    monkeypatch.setattr(lab.manager, "public_state", state)
+    identity = lab.inventory["phone_id"]
+    lab.manager._changed(identity)
+    await lab.hass.async_block_till_done()
+    assert (len(writes), records.call_count, state.call_count) == (1, 0, 1)
+    inventory.assert_not_called()
+    assert writes == [f"physical_phone:{identity}:provisioning"]
+    lab.hass.config_entries.async_update_subentry(lab.entry, lab.subentry,
+        data={**lab.inventory, "name": "Renamed desk"})
+    writes.clear()
+    lab.manager._changed(identity)
+    await lab.hass.async_block_till_done()
+    assert len(writes) == 33 and inventory.call_count == 2
+
+
+async def test_idle_retry_skips_ready_inventory(physical_entities, monkeypatch):
+    from custom_components.voip_stack.ha.device import physical_phone_provisioning as provisioning
+
+    manager = physical_entities.manager
+    manager.states = {str(i): {"state": "ready"} for i in range(100)}
+    inventory = Mock(wraps=provisioning.physical_phone_records)
+    monkeypatch.setattr(provisioning, "physical_phone_records", inventory)
+    manager._retry_idle(None)
+    inventory.assert_not_called()
+    manager.schedule.assert_not_called()

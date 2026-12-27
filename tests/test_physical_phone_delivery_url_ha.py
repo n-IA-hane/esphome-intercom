@@ -230,6 +230,35 @@ async def test_local_provider_serves_only_its_pinned_phone_and_withdraws_on_unlo
         monkeypatch.setattr(lab.registrar, "registered_contacts", lambda username: contacts)
         address = ("192.0.2.90", 5060)
         assert manager.dialog_presentation("first", address, "UDP") == {"explicit_idle", "caller_image_png_96"}
+        from unittest.mock import patch
+        from custom_components.voip_stack.ha.device import physical_phone_provisioning as provisioning
+        from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
+
+        second = phone(profile_id=row["id"], catalog_origin=row["catalog_origin"],
+                       catalog_revision=row["catalog_revision"], host="192.0.2.91", mac="00:11:22:33:44:66",
+                       lines=[{"slot": "1", "endpoint_id": "sip:second"}])
+        add(lab, second)
+        lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="sip:second", name="Second",
+            kind=EndpointKind.SIP_ACCOUNT, username="second"))
+        from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+        lab.registrar.update_accounts([*lab.registrar.accounts.values(), SipAccount("second", "Second", "fixture")])
+        await manager.async_prepare(second)
+        lab.registrar.registrations["one"] = contacts[0]
+        lab.registrar.registrations["two"] = SipRegistration(
+            "second", "sip:second@192.0.2.91", "192.0.2.91", 5061, "UDP", float("inf"))
+        with patch.object(provisioning, "physical_phone_records", wraps=provisioning.physical_phone_records) as inventory, \
+                patch.object(lab.registrar, "expire", wraps=lab.registrar.expire) as expire:
+            resolve = manager.dialog_presentation_batch()
+            assert "explicit_idle" in resolve("first", address, "UDP")
+            assert "explicit_idle" in resolve("second", ("192.0.2.91", 5061), "UDP")
+            assert not resolve("second", ("192.0.2.91", 5062), "UDP")
+            assert not resolve("first", address, "TCP")
+            assert inventory.call_count == expire.call_count == 1
+        lab.registrar.registrations["two"].expires_at = 0
+        lab.registrar.registrations.pop("one")
+        resolve = manager.dialog_presentation_batch()
+        assert not resolve("first", address, "UDP")
+        assert not resolve("second", ("192.0.2.91", 5061), "UDP")
         from custom_components.voip_stack.core.sip_contacts import ContactLease
         from custom_components.voip_stack.ha.configuration.phone_enrollment import phone_enrollment_identity
 

@@ -259,7 +259,25 @@ class PhysicalPhoneProvisioner:
         if selected:
             self.schedule(selected)
 
-    def dialog_presentation(self, subscriber, address, transport):
+    def dialog_presentation_batch(self):
+        """Index handset lines and live bindings only for the current callback."""
+        registrar = self.runtime.services.get("registrar")
+        if not self.catalog.sources or not self.owned() or registrar is None:
+            return lambda *_: frozenset()
+        contacts = registrar.registered_contacts_by_username()
+        handsets = {}
+        for phone in physical_phone_records(self.entry).values():
+            if phone.get("enabled", True):
+                host = self.sync.host(phone)
+                for endpoint_id in {line["endpoint_id"] for line in phone["lines"]}:
+                    handsets.setdefault((host, endpoint_id), []).append(phone)
+
+        def resolve(subscriber, address, transport):
+            return self.dialog_presentation(subscriber, address, transport, handsets=handsets, contacts=contacts)
+
+        return resolve
+
+    def dialog_presentation(self, subscriber, address, transport, *, handsets=None, contacts=None):
         """Select opt-in display settings for a single registered handset."""
         if not self.catalog.sources or not self.owned():
             return frozenset()
@@ -267,9 +285,12 @@ class PhysicalPhoneProvisioner:
         registrar = self.runtime.services.get("registrar")
         if endpoint is None or registrar is None:
             return frozenset()
-        candidates = [phone for phone in physical_phone_records(self.entry).values()
-                      if phone.get("enabled", True) and self.sync.host(phone) == address[0]
-                      and any(line["endpoint_id"] == endpoint.endpoint_id for line in phone["lines"])]
+        if handsets is None:
+            candidates = [phone for phone in physical_phone_records(self.entry).values()
+                          if phone.get("enabled", True) and self.sync.host(phone) == address[0]
+                          and any(line["endpoint_id"] == endpoint.endpoint_id for line in phone["lines"])]
+        else:
+            candidates = handsets.get((address[0], endpoint.endpoint_id), ())
         if len(candidates) != 1:
             return frozenset()
         phone = candidates[0]
@@ -282,7 +303,8 @@ class PhysicalPhoneProvisioner:
         prepared = self.files.get(phone["phone_id"])
         if prepared is None or prepared.dependencies.phone != _freeze(_render_inventory(phone)):
             return frozenset()
-        matches = [item for item in registrar.registered_contacts(subscriber)
+        bindings = registrar.registered_contacts(subscriber) if contacts is None else contacts.get(subscriber.casefold(), ())
+        matches = [item for item in bindings
                    if item.source_host == address[0] and item.source_port == address[1]
                    and item.transport.upper() == transport]
         if sync_capability(phone, prepared.profile):
@@ -340,20 +362,23 @@ class PhysicalPhoneProvisioner:
     def _idle_retry_ids(self):
         if not self.owned():
             return set()
+        # Preparation can be pending behind an older requested revision.
+        # Waking its worker cannot replay that revision's attempted POST.
+        waiting = {identity: state for identity, state in self.states.items()
+                   if (state.get("state") == "waiting_idle"
+                       or (state.get("apply_status") == "waiting_idle"
+                           and state.get("apply_attempted_revision") != state.get("desired_revision")))
+                   and not state.get("error")
+                   and state.get("apply_status") not in {"requesting", "uncertain", "error", "manual", "not_qualified"}}
+        if not waiting:
+            return set()
         records = physical_phone_records(self.entry)
-        return {identity for identity, state in self.states.items()
+        return {identity for identity, state in waiting.items()
                 if (phone := records.get(identity)) is not None and phone.get("enabled", True)
                 and ((phone.get("admin_username") and phone.get("admin_password"))
                      or ((phone["profile_id"] == "snom/360" or phone.get("yealink_check_sync") is True)
                          and state.get("device_download_revision"))
-                     or self.sync.effective(phone))
-                and not state.get("error")
-                and state.get("apply_status") not in {"requesting", "uncertain", "error", "manual", "not_qualified"}
-                # Preparation can be pending behind an older requested revision.
-                # Waking its worker cannot replay that revision's attempted POST.
-                and (state.get("state") == "waiting_idle"
-                     or (state.get("apply_status") == "waiting_idle"
-                         and state.get("apply_attempted_revision") != state.get("desired_revision")))}
+                     or self.sync.effective(phone))}
 
     @callback
     def _sync_idle_retry(self):
@@ -368,8 +393,9 @@ class PhysicalPhoneProvisioner:
     @callback
     def _retry_idle(self, _now):
         self._idle_retry_cancel = None
-        self.schedule(self._idle_retry_ids())
-        self._sync_idle_retry()
+        if waiting := self._idle_retry_ids():
+            self.schedule(waiting)
+            self._sync_idle_retry()
 
     @callback
     def quick_contacts_changed(self, viewer=None):
@@ -1283,8 +1309,9 @@ class PhysicalPhoneProvisioner:
         matches = [contact for contact in contacts if contact.source_host == source]
         return matches if len(matches) == 1 else []
 
-    def public_state(self, identity):
-        phone = physical_phone_records(self.entry).get(identity)
+    def public_state(self, identity, *, phone=None):
+        if phone is None:
+            phone = physical_phone_records(self.entry).get(identity)
         value = dict(self.states.get(identity, {}))
         value.pop("sync_binding", None)
         value.pop("managed_slots", None)

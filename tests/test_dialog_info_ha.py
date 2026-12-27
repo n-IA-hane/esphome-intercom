@@ -565,7 +565,8 @@ async def test_dialog_update_reads_each_handsets_preferences_once_per_batch(lab,
     methods.registrar.registrations["other"] = SipRegistration(
         "watcher", "sip:watcher@127.0.0.3:5062", *second, "UDP", time.time() + 300)
     preferences = Mock(side_effect=lambda user, address, transport: {"explicit_idle"} if address == first else set())
-    lab.runtime.physical_phones = SimpleNamespace(dialog_presentation=preferences)
+    batch = Mock(return_value=preferences)
+    lab.runtime.physical_phones = SimpleNamespace(dialog_presentation=preferences, dialog_presentation_batch=batch)
     try:
         for i, address in enumerate([first] * 8 + [second] * 2):
             initial = await methods.handle(subscribe(call_id=f"watch-{i}"), address, "UDP", send)
@@ -575,7 +576,9 @@ async def test_dialog_update_reads_each_handsets_preferences_once_per_batch(lab,
             assert (doc.find("d:dialog", NS) is not None) == (address == first)
         for _ in range(2):
             preferences.reset_mock()
+            batch.reset_mock()
             methods._notify_dialog_changes(dialogs={})
+            batch.assert_called_once_with()
             assert preferences.call_count == 2
             assert {call.args for call in preferences.call_args_list} == {
                 ("watcher", first, "UDP"), ("watcher", second, "UDP")}
@@ -593,7 +596,7 @@ async def test_explicit_idle_display_retires_the_same_dialog_and_leaves_other_cl
     def preferences(username, address, transport):
         assert (username, address, transport) == ("watcher", ("127.0.0.3", 5060), "UDP")
         return {"explicit_idle"}
-    lab.runtime.physical_phones = SimpleNamespace(dialog_presentation=preferences)
+    lab.runtime.physical_phones = SimpleNamespace(dialog_presentation=preferences, dialog_presentation_batch=lambda: preferences)
 
     async def current():
         result = await asyncio.wait_for(notifications.get(), 1)

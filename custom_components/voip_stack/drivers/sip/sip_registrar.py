@@ -1408,21 +1408,26 @@ class SipRegistrar:
     def roster_entries(self) -> list[RosterEntry]:
         return self.registered_roster_entries()
 
-    def registered_roster_entries(self, *, instance_uri: sip.SipUri | None = None) -> list[RosterEntry]:
+    def registered_contacts_by_username(self) -> dict[str, tuple[SipRegistration, ...]]:
+        """Group live Contacts for a single synchronous projection."""
         self.expire()
         grouped: dict[str, list[SipRegistration]] = {}
         for binding in self.registrations.values():
             grouped.setdefault(binding.username.casefold(), []).append(binding)
+        return {key: self._ordered_contacts(rows) for key, rows in grouped.items()}
+
+    def registered_roster_entries(self, *, instance_uri: sip.SipUri | None = None) -> list[RosterEntry]:
+        grouped = self.registered_contacts_by_username()
         if instance_uri is not None:
             selected = self._resolve_gruu(instance_uri, lambda user: grouped.get(user.casefold(), ()))
             if selected:
-                grouped[selected[0].username.casefold()] = list(selected)
+                grouped[selected[0].username.casefold()] = selected
         entries: list[RosterEntry] = []
         for username in sorted(grouped):
             account = self.accounts.get(username)
             if account is None or not account.enabled:
                 continue
-            entries.append(self.entry_for_bindings(account, self._ordered_contacts(grouped[username])))
+            entries.append(self.entry_for_bindings(account, grouped[username]))
         return entries
 
     def entry_for_bindings(self, account: SipAccount,

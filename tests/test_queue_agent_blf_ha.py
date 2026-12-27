@@ -79,7 +79,8 @@ async def test_opt_in_login_indicator_tracks_availability_without_changing_pause
                                                  kind=EndpointKind.SIP_ACCOUNT))
     manager, _group = declared_queue(lab, ["sip:watcher"])
     methods, notifications, send = blf
-    lab.runtime.physical_phones = SimpleNamespace(dialog_presentation=lambda *_: {"login_available"})
+    lab.runtime.physical_phones = SimpleNamespace(dialog_presentation=lambda *_: {"login_available"},
+                                                 dialog_presentation_batch=lambda: lambda *_: {"login_available"})
 
     async def receive():
         notify = await asyncio.wait_for(notifications.get(), 1)

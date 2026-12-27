@@ -635,3 +635,22 @@ async def test_account_enabled_is_independent_of_native_auto_provisioning_and_ap
         ("Call-ID", "disabled-account"), ("CSeq", "1 REGISTER"),
         ("Contact", f"<sip:{user}@127.0.0.9:42000>"), ("Expires", "120"), ("Authorization", auth)]))
     assert (await lab.registrar.handle_register(request, ("127.0.0.9", 42000), "UDP")).status == 401
+
+
+async def test_registration_overlay_moves_repeated_accounts_to_last_position(phone_lab):
+    from custom_components.voip_stack.ha.directory.entries import merge_registered_entries
+    from custom_components.voip_stack.pbx.plan.directory import DirectoryReference
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+    from .test_physical_phone_runtime_ha import register_cached_account
+
+    register_cached_account(phone_lab)
+    reference = DirectoryReference(endpoint_id="sip:first")
+    base = [RosterEntry("before"), RosterEntry("duplicate", reference=reference),
+            RosterEntry("after"), RosterEntry("duplicate2", reference=reference)]
+    overlay = [RosterEntry("first", sip_uri="sip:first@192.0.2.1"), RosterEntry("unknown"),
+               RosterEntry("first", sip_uri="sip:first@192.0.2.2")]
+    rows = merge_registered_entries(base, overlay, phone_lab.runtime.endpoints)
+    assert [row.id for row in rows] == ["before", "after", "unknown", "first"]
+    assert rows[-1].sip_uri == "sip:first@192.0.2.2"
+    assert rows[-1].name == "First" and rows[-1].reference.endpoint_id == "sip:first"
+    assert rows[-1].metadata["registered"] is True

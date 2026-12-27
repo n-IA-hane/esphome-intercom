@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Protocol, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -22,8 +23,15 @@ if TYPE_CHECKING:
     from .sip_listener import SipUdpEndpoint
 
 type DialogIndex = Mapping[str, tuple[DialogState, ...]]
-type DialogPresentations = dict[tuple[str, tuple[str, int], str], frozenset[str]]
 type Unsubscribe = Callable[[], None]
+
+
+@dataclass(slots=True)
+class DialogPresentations:
+    """Handset lookups scoped to one synchronous dialog update."""
+
+    resolve: Callable[[str, tuple[str, int], str], frozenset[str]] | None = None
+    options: dict[tuple[str, tuple[str, int], str], frozenset[str]] = field(default_factory=dict)
 
 
 class MailboxCounts(Protocol):

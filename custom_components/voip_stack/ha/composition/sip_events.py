@@ -93,12 +93,15 @@ class HAEventServices:
         options = frozenset()
         if recipient is not None and runtime.physical_phones is not None and not target.startswith("parking:"):
             handset = recipient.username, recipient.address, recipient.transport
-            if presentations is not None and handset in presentations:
-                options = presentations[handset]
+            phones = runtime.physical_phones
+            if presentations is None:
+                options = phones.dialog_presentation(*handset)
             else:
-                options = runtime.physical_phones.dialog_presentation(*handset)
-                if presentations is not None:
-                    presentations[handset] = options
+                if presentations.resolve is None:
+                    presentations.resolve = phones.dialog_presentation_batch()
+                if handset not in presentations.options:
+                    presentations.options[handset] = presentations.resolve(*handset)
+                options = presentations.options[handset]
         if (address := parse_queue_agent_resource(target)) is not None:
             return queue_agent_snapshot(runtime.queues, address, login_available="login_available" in options)
         if target.startswith("parking:"):
