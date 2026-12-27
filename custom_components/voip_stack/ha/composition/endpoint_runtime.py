@@ -189,7 +189,7 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
                 registrar_expiry.reschedule()
                 # Admit the SIP transaction independently of directory and device I/O.
                 coordinator = runtime.phonebook
-                if coordinator is not None:
+                if coordinator is not None and result.directory_changed:
                     coordinator.request_refresh()
                 from ..sip.capabilities import schedule_capability_probe
 

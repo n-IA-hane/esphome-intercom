@@ -205,6 +205,38 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
             sip.build_request("REGISTER", request_uri, headers, b"")
         )
 
+    async def test_only_a_changed_contact_refreshes_the_phonebook(self):
+        registrar = sip_registrar.SipRegistrar(
+            policy=configured_registrar_policy(), enabled=True,
+            accounts=[sip_registrar.SipAccount("desk", "Desk", "fixture-only")],
+            local_ip="192.168.1.10", local_sip_port=5060)
+        changes = []
+        registrar.subscribe_contact_changes(changes.append)
+        address = ("192.0.2.50", 5062)
+        first = "<sip:desk@192.0.2.50:5062>"
+        other = "<sip:desk@192.0.2.50:5064>"
+
+        async def submit(cseq, contacts, *, expires=120, call_id="desk"):
+            request = self._authorized_register(registrar, username="desk", password="fixture-only",
+                call_id=call_id, cseq=cseq, contacts=contacts, expires=expires)
+            result = await registrar.handle_register(request, address, "UDP")
+            self.assertEqual(result.status, 200)
+            return result.directory_changed
+
+        self.assertTrue(await submit(1, [first]))
+        lease, = registrar.registered_contacts("desk")
+        self.assertFalse(await submit(2, [first], expires=300))
+        renewed, = registrar.registered_contacts("desk")
+        self.assertGreater(renewed.expires_at, lease.expires_at)
+        self.assertEqual(len(changes), 2)
+        self.assertFalse(await submit(3, []))
+        self.assertTrue(await submit(4, [first + ";q=0.5"]))
+        self.assertTrue(await submit(5, [other]))
+        self.assertFalse(await submit(6, [other]))
+        self.assertTrue(await submit(7, [other], expires=0))
+        self.assertTrue(await submit(1, [first], call_id="restarted"))
+        self.assertTrue(await submit(2, ["*"], call_id="restarted", expires=0))
+
     def _desk_registrar(self, **kwargs):
         registrar = sip_registrar.SipRegistrar(
             policy=configured_registrar_policy(), enabled=True, accounts=[],

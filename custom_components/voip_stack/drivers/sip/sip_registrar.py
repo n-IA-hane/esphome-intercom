@@ -226,6 +226,7 @@ class SipRegisterResult:
     status: int
     reason: str
     headers: tuple[tuple[str, str], ...] = ()
+    directory_changed: bool = field(default=False, compare=False)
 
 
 class _AuthorizationStatus(StrEnum):
@@ -1211,6 +1212,7 @@ class SipRegistrar:
             return self._registration_success(account.username, desk)
 
         was_registered = bool(current_bindings)
+        directory_changed = was_registered if wildcard else False
         next_registrations = ({binding.username: binding for binding in current_bindings}
                               if desk else dict(self.registrations))
         wanted = account.username.casefold()
@@ -1235,6 +1237,7 @@ class SipRegistrar:
                 if contact.expires <= 0:
                     if key is not None:
                         next_registrations.pop(key, None)
+                        directory_changed = True
                     continue
                 if key is None:
                     key = self._new_binding_key(
@@ -1295,6 +1298,14 @@ class SipRegistrar:
                             lease = max(0, updated_binding.expires_at - time.time())
                             updated_binding.capability_valid_until = min(updated_binding.capability_valid_until, now + lease)
                             updated_binding.schedule_capability_renewal(now, lease)
+                # A lease renewal still updates storage and proves provisioning.
+                # Only a new flow, priority or capability change affects routing.
+                if (previous_binding is None
+                        or previous_binding.capability_generation != updated_binding.capability_generation
+                        or previous_binding.q != updated_binding.q
+                        or previous_binding.user_agent != updated_binding.user_agent
+                        or previous_binding.capability_valid_until != updated_binding.capability_valid_until):
+                    directory_changed = True
                 next_registrations[key] = updated_binding
 
         if desk:
@@ -1325,9 +1336,9 @@ class SipRegistrar:
                 account.username,
                 transport.upper(),
             )
-        return self._registration_success(account.username, desk)
+        return self._registration_success(account.username, desk, directory_changed=directory_changed)
 
-    def _registration_success(self, username: str, desk: _Desk | None) -> SipRegisterResult:
+    def _registration_success(self, username: str, desk: _Desk | None, *, directory_changed=False) -> SipRegisterResult:
         now = time.time()
         registrations = self.desk_contacts(username) if desk else self.registered_contacts(username)
         headers = [
@@ -1354,7 +1365,8 @@ class SipRegistrar:
             headers.extend(
                 (("Require", "outbound"), ("Supported", "outbound"), ("Flow-Timer", "25"))
             )
-        return self._result(200, "OK", tuple(headers))
+        result = self._result(200, "OK", tuple(headers))
+        return replace(result, directory_changed=True) if directory_changed else result
 
     def _result(self, status: int, reason: str, headers: tuple[tuple[str, str], ...] = ()) -> SipRegisterResult:
         self.last_sip_status_code = int(status)
