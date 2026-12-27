@@ -37,6 +37,10 @@ from .sip_server_state import (SipInitialInvite, SipInvite, SipInviteResult, Uas
 
 _LOGGER = logging.getLogger(__name__)
 
+class AudioUnavailable(RuntimeError):
+    """The PBX could not admit a new call before its media deadline."""
+
+
 class SipIncomingInvites:
     """Use the endpoint-owned flows, locks, transactions and dialog records."""
 
@@ -633,6 +637,8 @@ class SipIncomingInvites:
                     sdp.parse_sdp(offer_sdp.encode())
                     pending.delayed_offer_plan = delayed_plan
                     result = SipInviteResult(200, "OK", answer_sdp=offer_sdp)
+        except AudioUnavailable:
+            result = SipInviteResult(503, "Service Unavailable")
         except BaseException:
             if self.pending_invites.get(call_id) is pending:
                 self.pending_invites.pop(call_id, None)

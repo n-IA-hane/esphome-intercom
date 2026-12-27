@@ -88,7 +88,14 @@ class EndpointCallRouting:
     calls: CallRegistry
     integration: VoipStackRuntime
 
+    async def _admit_audio(self) -> None:
+        from ...drivers.sip.sip_server_invite import AudioUnavailable
+        engine = self.integration.media_streams.engine
+        if engine is not None and not await engine.admit():
+            raise AudioUnavailable
+
     async def on_invite(self, invite: SipInvite) -> SipInviteResult:
+        await self._admit_audio()
         try:
             invite = self.ingress.classify(invite)
         except ValueError:
@@ -101,6 +108,7 @@ class EndpointCallRouting:
     ) -> UasDelayedOfferPlan | None:
         """Prepare one offer, then continue through the canonical router."""
 
+        await self._admit_audio()
         hass = self.invite_runtime.hass
         try:
             initial = self.ingress.classify(initial)

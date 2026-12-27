@@ -19,6 +19,7 @@ class PermanentMediaStreams:
     """Own exact stream identities and the allocator namespace they retain."""
 
     def __init__(self, *, dual_stack: bool = False) -> None:
+        self.engine = None
         self._streams: dict[int, MediaStream] = {}
         self._pool = RtpPortPool(MappingProxyType(self._streams), dual_stack=dual_stack)
 
@@ -84,6 +85,7 @@ class PermanentMediaStreams:
                 rtp_socket=rtp_socket,
                 rtcp_socket=rtcp_socket,
             )
+            stream.engine = self.engine
             if reservation is not None:
                 reservation.take_audio_sockets(captured_sockets)
         except BaseException:
