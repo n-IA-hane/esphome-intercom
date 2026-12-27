@@ -781,3 +781,71 @@ async def test_retired_phone_worker_cannot_recreate_state_after_await(desk, monk
     await lab.hass.async_block_till_done()
     await lab.manager.async_close()
     assert not lab.manager.states and not await _saved_phones(lab)
+
+
+@pytest.mark.parametrize("http_host", ["203.0.113.8", "10.70.0.2"])
+async def test_https_delivery_requires_fresh_registration_at_configured_private_host(desk, http_host):
+    lab = desk
+    host = "10.70.0.2"
+    lab.leases.clear()
+    lab.hass.config.external_url = "https://remote.example.org"
+    await edit(lab, lines=LINE, host=host)
+    user = ("first", "fixture-only-password")
+    await register(lab, user, host=host)
+    await fetch(lab, host, status=404)
+    path = (lab.identity, lab.data["provisioning_token"], MAC + ".cfg")
+    assert await lab.manager.async_file(*path, peer_host=http_host, internet_file=True) is None
+    assert await lab.manager.async_file(*path, peer_host=http_host, internet_file=True, secure=True)
+    await lab.hass.async_block_till_done()
+    address = (host, 5062)
+    assert not lab.manager.dialog_presentation("first", address, "UDP")
+    assert not lab.manager.paging_lease(lab.identity, "sip:first")
+    assert not lab.notify
+    await register(lab, user, host=host, seq=2)
+    assert lab.state["apply_status"] == "registered"
+    assert lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
+    assert not lab.state.get("device_download_host") and not lab.state.get("device_download_identity")
+    for lookup in (lab.manager.dialog_presentation, lab.manager.dialog_presentation_batch()):
+        assert lookup("first", address, "UDP") == {"explicit_idle"}
+        assert not lookup("first", address, "TCP")
+        assert not lookup("first", (host, 5063), "UDP")
+        assert not lookup("first", ("203.0.113.8", 5062), "UDP")
+    await fetch(lab, host, status=404)
+    await edit(lab, name="New keys")
+    assert len(lab.notify) == 1 and lab.notify[0][1] == address
+
+
+@pytest.mark.parametrize("reason", [
+    "no_host", "public_host", "other_ip", "wrong_vendor", "wrong_model", "other_mac", "wrong_transport",
+    "ambiguous", "expired", "changed_revision", "changed_host", "disabled",
+])
+async def test_https_download_alone_never_proves_the_configured_sip_handset(desk, reason):
+    lab = desk
+    lab.leases.clear()
+    lab.hass.config.external_url = "https://remote.example.org"
+    host = "8.8.8.8" if reason == "public_host" else "10.70.0.2"
+    await edit(lab, lines=LINE, host="" if reason == "no_host" else host)
+    user = ("first", "fixture-only-password")
+    if reason == "ambiguous":
+        await register(lab, user, host=host, ua="Other", port=5070)
+    assert await lab.manager.async_file(lab.identity, lab.data["provisioning_token"], MAC + ".cfg",
+        peer_host="203.0.113.8", internet_file=True, secure=True)
+    await lab.hass.async_block_till_done()
+    if reason == "expired":
+        lab.state["last_download"] -= 3601
+        lab.state["sync_binding"]["downloaded_at"] -= 3601
+    elif reason == "changed_revision":
+        await edit(lab, name="Other revision")
+    elif reason == "changed_host":
+        await edit(lab, host="172.31.254.2")
+    elif reason == "disabled":
+        await edit(lab, enabled=False)
+        await edit(lab, enabled=True)
+    ua = {"wrong_vendor": f"Other D1 {MAC}", "wrong_model": f"Demo D2 {MAC}",
+          "other_mac": "Demo D1 000000000022"}.get(reason, UA)
+    if reason == "wrong_transport":
+        await edit(lab, lines=[{**LINE[0], "transport": "tcp"}])
+    await register(lab, user, host=NEXT if reason == "other_ip" else host, ua=ua)
+    assert not lab.manager.dialog_presentation("first", (host, 5062), "UDP")
+    assert not lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
+    assert not lab.notify

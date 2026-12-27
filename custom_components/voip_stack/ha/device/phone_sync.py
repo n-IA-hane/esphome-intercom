@@ -261,6 +261,10 @@ class PhoneSync:
         self.owner.schedule({phone["phone_id"]})
         return True
 
+    @staticmethod
+    def confirmed_flow(saved, contact):
+        return saved.get("flow") == _flow_id(contact)
+
     def verify(self, phone, spec, state):
         """Confirm the last served revision, even if a newer one is queued."""
         saved = self.effective(phone)
@@ -276,6 +280,26 @@ class PhoneSync:
         contacts = self.contacts(phone, spec, user, candidate=True)
         if len(contacts) != 1 or contacts[0].registered_at <= saved.get("downloaded_at", float("inf")):
             return
+        if saved.get("recovered") and phone.get("host"):
+            # A routed download must be followed by one fresh REGISTER of
+            # the assigned line, not a sibling behind the same gateway.
+            contact = contacts[0]
+            host = phone["host"]
+            now = time.time()
+            prepared = self.owner.files.get(phone["phone_id"])
+            registrar = self.owner.runtime.services.get("registrar")
+            if (not phone["lines"] or not prepared or self.owner.catalog.current_source(phone) is None
+                    or self.owner.authentication_owner(phone) != prepared.dependencies.authentication
+                    or saved["pending_host"] != host or self.destination(phone) != user
+                    or phone["lines"][0]["endpoint_id"] != saved["pending_endpoint"]
+                    or saved["revision"] != state.get("desired_revision")
+                    or saved["revision"] != state.get("downloaded_revision")
+                    or saved["downloaded_at"] != state.get("last_download")
+                    or now - saved["downloaded_at"] > _RECOVERY_WINDOW or contact.registered_at > now
+                    or not 1 <= contact.source_port <= 65535
+                    or contact.transport.lower() != (phone["lines"][0].get("transport") or "udp").lower()
+                    or sum(c.source_host == host for c in registrar.registered_contacts(user)) != 1):
+                return
         previous = saved.get("current")
         moved = saved.get("host") != saved.get("pending_host")
         previous_flow = saved.get("flow")

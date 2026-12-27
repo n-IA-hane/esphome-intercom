@@ -1261,6 +1261,13 @@ class PhysicalPhoneProvisioner:
                          device_download_identity=phone_enrollment_identity(phone))
         state.update(state="error" if state.get("error") else "unassigned" if not phone["lines"] else "downloaded",
                      downloaded_revision=state.get("desired_revision"), last_download=time.time())
+        if (internet_file and managed and not device_download and not candidate
+                and phone.get("host") and len(phone["lines"]) == 1 and state.get("desired_revision")
+                and self.sync.effective(phone).get("registered_revision") != state["desired_revision"]):
+            # A tokenized HTTPS download may travel through another network.
+            # Only the admin-selected SIP host may confirm it. Do not create
+            # a LAN delivery receipt or trust the download's source address.
+            self.sync.downloaded(phone, state, phone["host"], downloaded_at=state["last_download"])
         self.store.async_delay_save(lambda: self.states, 1)
         self._changed(identity)
         return data
@@ -1336,7 +1343,7 @@ class PhysicalPhoneProvisioner:
                     or confirmed.get("registered_revision") != state.get("desired_revision")):
                 return []
             matches = [c for c in contacts if matches_handset(phone, spec, c, host)
-                       and c.username == confirmed.get("current")]
+                       and c.username == confirmed.get("current") and self.sync.confirmed_flow(confirmed, c)]
             return matches if len(matches) == 1 else []
         paired = state.get("apply_target_instance")
         if paired and not require_dhcp:
