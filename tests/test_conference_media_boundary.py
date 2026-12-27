@@ -15,14 +15,17 @@ def test_conference_has_no_parallel_browser_audio_pipeline():
         for replaced in ("push_ha_audio", "conference_queue", "add_browser_phone_leg"):
             assert replaced not in source, (path, replaced)
     assert "local_out" not in conference
-    tree = ast.parse(conference)
+    core = (ROOT / "core/media/conference.py").read_text()
+    tree = ast.parse(core)
     mixer = next(node for node in ast.walk(tree)
                  if isinstance(node, ast.AsyncFunctionDef) and node.name == "_mix_loop")
     calls = [node.func.attr for node in ast.walk(mixer)
              if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)]
     assert calls.count("send_pcm") == 1
     assert "put_nowait" not in calls
-    shared = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    assert "class ConferenceRoom(ConferenceMixer, ABC)" in conference
+    shared = [node for source in (core, conference) for node in ast.walk(ast.parse(source))
+              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
               and node.name in {"_mix_loop", "_input_frame", "_connect_member"}]
     for node in shared:
         assert "isinstance" not in ast.unparse(node)
