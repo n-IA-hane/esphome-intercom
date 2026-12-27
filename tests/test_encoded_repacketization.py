@@ -299,3 +299,24 @@ async def test_pcm_observer_gets_each_input_once_while_output_stays_encoded():
             assert [p.payload for p in _sent(relay)] == [b"\x7F" * 80 + b"\xCE" * 80]
         finally:
             remove()
+
+
+@pytest.mark.parametrize("target", [PCMU, PCMA], ids=["encoded", "converted"])
+@pytest.mark.parametrize("change", ["stop", "destination", "source", "hold"])
+async def test_second_half_of_split_packet_does_not_cross_a_route_change(target, change):
+    short = replace(target, frame_ms=10, max_frame_ms=10)
+    async with _bridge(target=short) as relay:
+        _receive(relay, 1, 0, bytes([0xC0]) * 160)
+        assert len(_sent(relay)) == 1
+        if change == "stop":
+            await relay.stop()
+        elif change == "destination":
+            relay.reconfigure_peer("right", replace(relay.right, port=SINK[1] + 100))
+        elif change == "source":
+            relay.reconfigure_peer("left", replace(relay.left, port=SOURCE[1] + 100))
+        else:
+            relay.reconfigure_peer("right", replace(relay.right, connection_held=True))
+        await asyncio.sleep(.035)
+        assert len(_sent(relay)) == 1
+        if change != "stop":
+            assert not relay.right_media.queued_pcm_frames

@@ -1,5 +1,6 @@
 """Preserve encoded RTP samples and respect the destination's frame restrictions."""
 
+import asyncio
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -54,7 +55,13 @@ async def test_fixed_width_audio_preserves_octets_and_clock(
                                        4000 + index * input_ms * clock // 1000, 77,
                                        audio[start:start + input_size])
                 relay.left_media.stream.receive(rtp.build_packet(packet), (relay.left.host, relay.left.port))
-                assert len(relay.right_transport.sent) == (start + input_size) // output_size
+                expected = (start + input_size) // output_size
+                if input_ms > output_ms:
+                    assert len(relay.right_transport.sent) == expected - 1
+                    async with asyncio.timeout(1):
+                        while len(relay.right_transport.sent) < expected:
+                            await asyncio.sleep(.001)
+                assert len(relay.right_transport.sent) == expected
 
         decode.assert_not_called()
         encode.assert_not_called()

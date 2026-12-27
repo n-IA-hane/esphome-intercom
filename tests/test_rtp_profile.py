@@ -651,10 +651,14 @@ class RtpPacketizationTest(PermanentRelayFixture, unittest.IsolatedAsyncioTestCa
         relay.left_media.stream.receive(self._packet(pcma, 0, payload),
             (left.host, left.port),
         )
+        self.assertEqual(len(output.sent), 1)
+        async with asyncio.timeout(1):
+            while len(output.sent) < 2:
+                await asyncio.sleep(.001)
         await relay.stop()
 
         self.assertEqual(len(output.sent), 2)
-        self.assertLess(output.sent[1][0] - output.sent[0][0], 0.007)
+        self.assertGreaterEqual(output.sent[1][0] - output.sent[0][0], 0.007)
         packets = [rtp.parse_packet(raw) for _at, raw in output.sent]
         self.assertEqual(
             [
@@ -715,6 +719,9 @@ class RtpPacketizationTest(PermanentRelayFixture, unittest.IsolatedAsyncioTestCa
             relay.left_media.stream.receive(self._packet(source, sequence, payload),
                 (left.host, left.port),
             )
+        async with asyncio.timeout(1):
+            while len(output.sent) < 40:
+                await asyncio.sleep(.001)
         await relay.stop()
 
         self.assertEqual(len(output.sent), 40)

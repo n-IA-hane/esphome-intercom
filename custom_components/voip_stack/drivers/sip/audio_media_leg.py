@@ -75,6 +75,7 @@ class AudioAttachment:
     converter: PcmFrameConverter | None = None
     native_pcm: bool = False
     variable_pcm: bool = False
+    paced_output: bool = False
     native_pending: bytearray = field(default_factory=bytearray)
     signaling: MediaStrategy | None = None
     awaiting_consumer: bool = False
@@ -735,6 +736,7 @@ class AudioMediaLeg:
         if not isinstance(strategy, MediaStrategy):
             raise TypeError("An application on a SIP audio leg requires a media strategy")
         prepared = self.prepare_consumer(owner, **kwargs)
+        prepared.attachment.paced_output = self.prompt_lock is not None
         prepared.attachment.signaling = strategy
         return prepared
 
@@ -942,7 +944,10 @@ class AudioMediaLeg:
             self._discontinuity()
         with self._tx_lock:
             if not self._dtmf_lock.locked() and self.encoder.follow_received(fmt, native_input=True):
-                self._use_audio_clock(self.encoder.fmt.rtp_clock_rate)
+                # Only a running application clock can emit from another thread.
+                # Complete any RTCP source change here on the transport loop.
+                if self.attachment is not None and self.attachment.paced_output:
+                    self._use_audio_clock(self.encoder.fmt.rtp_clock_rate)
                 self.tx_converter = None
                 self.tx_frames.clear()
         if (self.attachment is None or self.attachment.awaiting_consumer) and self._initial_receive:
