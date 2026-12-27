@@ -15,9 +15,6 @@ VoIP Stack is an independent, open-source SIP PBX. Give each room or person an e
 <a id="installation"></a>
 <a id="home-assistant-through-hacs"></a>
 
-<a id="installation"></a>
-<a id="install-a-prerelease"></a>
-
 ## Install
 
 You need **Home Assistant 2026.11.1** or newer. ESP phones also need **ESPHome 2026.12.0** or newer.
@@ -31,8 +28,6 @@ The cards register automatically. For containers and manual installation, see th
 
 > [!IMPORTANT]
 > **Browser calls need HTTPS.** On a plain `http://` address the dashboard opens, but the browser blocks the microphone. Use an HTTPS address with a certificate your devices trust. ESP phones and desk phones do not need it.
-
-<a id="fastest-start"></a>
 
 <a id="fastest-start"></a>
 
