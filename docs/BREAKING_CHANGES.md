@@ -1,5 +1,10 @@
 # Breaking changes
 
+Published actions, triggers, conditions, their fields and choices, events and
+call end reasons keep their names. `tests/public_names.txt` lists the names of
+the last stable release, and CI fails if one disappears. New names can be
+added. A removed or renamed one needs an entry on this page.
+
 ## Checks before updating to 2027.1.0
 
 - **Doorbell automations.** Two matching rules with the same rank and
