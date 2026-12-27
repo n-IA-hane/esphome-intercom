@@ -283,7 +283,7 @@ async def test_rename_membership_and_physical_binding_commit_and_rollback_share_
     message = await writer.finish()
     await archive.close()
     metadata = archive.root / (message["id"] + ".json")
-    waves = {p.name: p.read_bytes() for p in archive.root.glob("*.wav")}
+    waves = {p.name: p.read_bytes() for p in archive.root.rglob("*.wav")}
     queue = Store(hass, 1, "voip_stack.queues." + entry.entry_id)
     queue_before = {"agent_states": {"support": {"Desk": "paused"}}}
     await queue.async_save(queue_before)
@@ -330,7 +330,7 @@ async def test_rename_membership_and_physical_binding_commit_and_rollback_share_
         assert json.loads(metadata.read_text())["mailbox_id"] == "Renamed"
         assert (await queue.async_load())["agent_states"]["support"] == {"Renamed": "paused"}
         assert entities.async_get(entity.entity_id).id == entity.id
-    assert {p.name: p.read_bytes() for p in archive.root.glob("*.wav")} == waves
+    assert {p.name: p.read_bytes() for p in archive.root.rglob("*.wav")} == waves
 
 
 async def test_legacy_entity_prefix_uses_its_exact_native_owner_not_another_account_prefix(hass):
@@ -456,7 +456,7 @@ async def test_rename_rechecks_live_call_claim_after_storage_prepare_before_nati
     assert writer.offer(b"\x12\x34" * 320, AudioFormat(16000, "s16le", 1, 20), offset=0)
     await writer.finish()
     await archive.close()
-    files = {p.name: p.read_bytes() for p in archive.root.iterdir()}
+    files = {p.name: p.read_bytes() for p in archive.root.rglob("*") if p.is_file()}
     before = deepcopy(account.as_dict()), deepcopy(dict(lab.entry.data)), deepcopy(dict(lab.entry.options))
     entered, release = asyncio.Event(), asyncio.Event()
     original = sip_account_identity._async_prepare_account_queue_migration
@@ -483,7 +483,7 @@ async def test_rename_rechecks_live_call_claim_after_storage_prepare_before_nati
         assert (account.as_dict(), dict(lab.entry.data), dict(lab.entry.options)) == before
         assert dr.async_get(lab.hass).async_get(device.id).identifiers == {("voip_stack", "phone_endpoint:Desk")}
         assert er.async_get(lab.hass).async_get(entity.entity_id).unique_id == "phone_endpoint_Desk_call_state"
-        assert {p.name: p.read_bytes() for p in archive.root.iterdir()} == files
+        assert {p.name: p.read_bytes() for p in archive.root.rglob("*") if p.is_file()} == files
     finally:
         release.set()
         if not task.done():

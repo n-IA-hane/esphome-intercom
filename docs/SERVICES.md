@@ -1215,8 +1215,8 @@ picker (`device_id` in YAML). `enabled` defaults to false for a new mailbox;
 turning it on does not enable call forwarding. Omitted fields retain their
 current values, and renaming the phone preserves the mailbox identity.
 
-`audio_format` selects `wav` (default) or `opus` (Ogg Opus) for new messages.
-Existing audio and media references remain valid. See
+New messages are always saved as Ogg Opus. `audio_format` is still accepted for
+existing automations and no longer has an effect. See
 [Saved files and format](VOICEMAIL.md#saved-files-and-format).
 
 `transcription_enabled` enables automatic transcription for future deposits in
@@ -1291,7 +1291,9 @@ the recording. Do not add `hangup` after this transfer: that execution no longer
 owns the mailbox call.
 
 `voip_stack_voicemail_received` reports a saved message's stable `mailbox_id`,
-opaque `message_id`, caller, duration and whether it is partial. It contains no
+`message_id`, caller, duration and whether it is partial. The `message_id` is the
+mailbox folder and [file name](VOICEMAIL.md#saved-files-and-format), such as
+`Test/Alex-2026-12-08_16-27-04`. The event contains no
 public download URL. A recording or storage failure ends the mailbox deposit
 and uses the existing call cleanup; it does not leave a hidden media session.
 

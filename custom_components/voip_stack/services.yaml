@@ -2241,7 +2241,7 @@ set_voicemail_settings:
           unit_of_measurement: s
     audio_format:
       name: Recording format
-      description: Choose WAV (default) or compressed Ogg Opus for new messages.
+      description: No longer has an effect. New messages are always saved as Ogg Opus.
       selector:
         select:
           options:

@@ -81,16 +81,17 @@ async def get_archive(hass) -> MediaArchive:
             path = archive_path(hass)
             if path is None:
                 raise ServiceValidationError("Configure a Home Assistant media directory before recording audio")
+            from ..runtime.archive_quarantine import async_sync_archive_record_issues, quarantined_archive_records
+            from ..configuration.entry import config_entry
+
+            entry = config_entry(hass)
             archive = MediaArchive(path, hass.async_add_executor_job)
-            await archive.load()
+            await archive.load(keep=quarantined_archive_records(hass, entry))
             if runtime.sip is not owner or owner.phase.value != "active":
                 await archive.close()
                 raise ServiceValidationError("VoIP Stack stopped while opening the media archive")
             _integration_services(hass).adopt("media_archive", archive, closer=archive.close)
-            from ..runtime.archive_quarantine import async_sync_archive_record_issues
-            from ..configuration.entry import config_entry
-
-            await async_sync_archive_record_issues(hass, config_entry(hass), archive.recovery_faults)
+            await async_sync_archive_record_issues(hass, entry, archive.recovery_faults)
         return archive
 
 

@@ -91,7 +91,7 @@ async def test_menu_readiness_budget_and_call_cleanup(lab, monkeypatch, scenario
             assert terminal == [(TerminalReason.COMPLETED, "voicemail_menu_complete")]
         else:
             assert terminal == [(TerminalReason.REMOTE_HANGUP, "")]
-        assert menu.ivr.closed and menu.ready.is_set()
+        assert menu.ivr.closed
         assert not registry.sessions and driver.port.closes == 1
         assert host.close_calls == 1
         assert not lab.runtime.rtp_port_pool.snapshot().used_ports

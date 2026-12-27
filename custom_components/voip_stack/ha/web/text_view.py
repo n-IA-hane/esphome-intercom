@@ -77,10 +77,11 @@ def _preview(text):
 
 async def resolve_text(item, accounts, archive):
     account, sep, path = (item.identifier or "").partition("/")
-    section, _, identity = path.rpartition("/")
+    section = "transcripts" if path.startswith("transcripts/") else path.rpartition("/")[0]
+    identity = path.removeprefix(section + "/")
     endpoint = accounts.get(account)
     if (not sep or not endpoint or item.target_media_player is not None
-            or not re.fullmatch(r"[a-f0-9]{32}", identity) or not permitted(item.hass, endpoint)):
+            or not permitted(item.hass, endpoint)):
         raise Unresolvable("Message unavailable")
     text = ""
     if section == "transcripts" and archive is not None:

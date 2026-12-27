@@ -39,7 +39,7 @@ async def async_sync_archive_record_issues(hass, entry, faults):
                 return set()
             missing = set()
             for filename in filenames:
-                if Path(filename).name != filename:
+                if Path(filename).is_absolute() or '..' in Path(filename).parts:
                     continue
                 try:
                     (root / filename).lstat()

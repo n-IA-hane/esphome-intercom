@@ -2,7 +2,6 @@
 
 import asyncio
 import math
-import wave
 
 import pytest
 from homeassistant.components import tts
@@ -70,13 +69,13 @@ async def test_established_call_transfer_to_mailbox_saves_caller_voice_and_reuse
         assert message["mailbox_id"] == "transfer_c"
         archive = await get_archive(lab.hass)
         assert len(archive.list("transfer_c")) == 1
-        with wave.open(str(archive.segment_path(message["message_id"], "transfer_c")), "rb") as audio:
-            rate = audio.getframerate()
-            samples = struct.unpack("<" + str(audio.getnframes()) + "h", audio.readframes(audio.getnframes()))[-1600:]
+        rate = 48000
+        audio = b"".join([frame async for frame in archive.pcm_frames(message["message_id"], "transfer_c")])
+        samples = struct.unpack(f"<{len(audio) // 2}h", audio)[-4800:]
         power = {frequency: abs(sum(value * complex(math.cos(2 * math.pi * frequency * index / rate),
             math.sin(2 * math.pi * frequency * index / rate)) for index, value in enumerate(samples)))
             for frequency in (450, 550, 650)}
-        assert len(samples) >= 800 and power[450] > max(power[550], power[650]) * 5
+        assert len(samples) >= 2400 and power[450] > max(power[550], power[650]) * 5
         assert "Incoming call" not in unused.read()
         async with asyncio.timeout(3):
             while lab.calls.sessions:

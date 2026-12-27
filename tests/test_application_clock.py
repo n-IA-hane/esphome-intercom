@@ -152,8 +152,18 @@ async def test_replaced_keypad_wait_cancels_only_its_own_clock_timer():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("can_send", [False, True])
-async def test_voicemail_capture_duration_and_archive_offset_share_call_clock(tmp_path, can_send):
+async def test_voicemail_capture_duration_and_archive_offset_share_call_clock(tmp_path, monkeypatch, can_send):
+    from custom_components.voip_stack.core.opus_recorder import OpusRecorder
+
     clock = VirtualClock()
+    offsets = []
+    write = OpusRecorder.write
+
+    def tap(recorder, pcm, fmt, offset):
+        offsets.append(offset)
+        write(recorder, pcm, fmt, offset)
+
+    monkeypatch.setattr(OpusRecorder, 'write', tap)
     registry, session, driver, host = application_fixture(kind='voicemail', clock=clock,
         events=(CallActivityKind.VOICEMAIL_RECORDING,))
     archive = MediaArchive(tmp_path, asyncio.to_thread)
@@ -185,7 +195,7 @@ async def test_voicemail_capture_duration_and_archive_offset_share_call_clock(tm
         assert len(received) == 1 and received[0][0] == 'kitchen'
         entry = archive.message(received[0][1]['id'], 'kitchen')
         assert entry['status'] == 'complete' and len(entry['segments']) == 1
-        assert entry['segments'][0]['start'] == 11 and entry['segments'][0]['frames'] == 320
+        assert offsets == [11] and entry['segments'][0]['frames'] == 960
         assert not clock.pending and policy.detach_capture is None
     finally:
         await registry.shutdown()
@@ -205,10 +215,10 @@ async def test_voicemail_menu_stalled_answer_expires_on_the_captured_call_clock(
     try:
         await asyncio.wait_for(gate.entered.wait(), 1)
         clock.advance(22)
-        assert not task.done() and not menu.ready.is_set() and not session.answer_committed
+        assert not task.done() and not session.answer_committed
         clock.advance(1)
         await asyncio.wait_for(session.terminated.wait(), 2)
-        assert menu.ready.is_set() and session.termination_intent.reason is TerminalReason.TIMEOUT
+        assert session.termination_intent.reason is TerminalReason.TIMEOUT
         assert session.termination_intent.detail == 'voicemail_menu_timeout'
         gate.release.set()
         assert not session.answer_committed and not clock.pending

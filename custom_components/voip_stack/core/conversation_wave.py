@@ -22,12 +22,22 @@ import numpy as np
 
 from .audio_format import AudioFormat, PcmFormat
 from .audio_pcm import PcmFrameConverter, _decode_frame, _encode_frame
-from .mailbox_wave import wave_format
 
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
     from .media_archive import ArchiveEntry, ArchiveSegment
+
+
+def wave_format(message: ArchiveEntry) -> tuple[AudioFormat, int]:
+    segments = message["segments"]
+    rate = max(item["sample_rate"] for item in segments)
+    width = max(item["sample_width"] for item in segments)
+    channels = max(item["channels"] for item in segments)
+    destination = AudioFormat(rate, {2: PcmFormat.S16LE, 3: PcmFormat.S24LE, 4: PcmFormat.S32LE}[width], channels, 20)
+    total_frames = max(round(item["start"] * rate) + round(item["frames"] * rate / item["sample_rate"])
+                       for item in segments)
+    return destination, total_frames
 
 
 @dataclass(slots=True)
@@ -93,7 +103,7 @@ def write_wave(root: Path, message: ArchiveEntry, path: Path) -> ArchiveSegment:
                 file.flush()
                 os.fsync(file.fileno())
             os.replace(temporary, path)
-            return {"file": path.name, "channel": "caller", "sample_rate": rate,
+            return {"file": path.relative_to(root).as_posix(), "channel": "caller", "sample_rate": rate,
                 "sample_width": destination.container_bytes_per_sample, "channels": destination.channels,
                 "frames": total, "start": 0.0}
         finally:

@@ -8,7 +8,6 @@ import math
 import re
 import socket
 import struct
-import wave
 from types import SimpleNamespace
 
 import pytest
@@ -40,7 +39,7 @@ pytestmark = pytest.mark.ha
     ("parking", "refer"), ("parking", "service"),
 ])
 async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application(
-    trunks, monkeypatch, tmp_path, transferor, destination, control,
+    trunks, monkeypatch, tmp_path, transferor, destination, control, received_voice,
 ):
     lab, registry = trunks, trunks.calls
     registrar = _integration_services(lab.hass).get("registrar")
@@ -267,9 +266,7 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
             assert deposited["mailbox_id"] == mailbox_id
             messages = archive.list(mailbox_id)
             assert len(messages) == 1 and messages[0]["id"] == deposited["message_id"]
-            with wave.open(str(archive.segment_path(deposited["message_id"], mailbox_id)), "rb") as audio:
-                assert (audio.getframerate(), audio.getsampwidth(), audio.getnchannels()) == (16000, 2, 1)
-                assert local_pcm * 8 in audio.readframes(audio.getnframes())
+            assert local_pcm * 8 in received_voice(archive, deposited["message_id"], mailbox_id)
         await until(lambda: not registry.sessions)
         assert resources(lab)["call_scoped_quiescent"]
         assert not registry.endpoint_claims_snapshot() and not lab.runtime.rtp_port_pool.snapshot().used_ports

@@ -3,7 +3,6 @@
 import asyncio
 import socket
 import struct
-import wave
 from dataclasses import replace
 
 import pytest
@@ -46,20 +45,20 @@ async def test_queue_exit_can_ring_a_local_group_outside_the_assistant_list(conv
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("ingress", ["extension", "trunk"])
-async def test_receptionist_queue_exit_automation_deposits_caller_audio(conversations, mailbox_lab, ingress):
-    await exercise_mailbox(conversations, mailbox_lab, ingress, group_first=False)
+async def test_receptionist_queue_exit_automation_deposits_caller_audio(conversations, mailbox_lab, ingress, received_voice):
+    await exercise_mailbox(conversations, mailbox_lab, ingress, received_voice, group_first=False)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("ingress", ["extension", "trunk"])
 @pytest.mark.parametrize("authorized", [True, False])
 async def test_unanswered_group_restores_automation_deadline_and_checks_mailbox_permission(
-    conversations, mailbox_lab, ingress, authorized,
+    conversations, mailbox_lab, ingress, authorized, received_voice,
 ):
-    await exercise_mailbox(conversations, mailbox_lab, ingress, group_first=True, authorized=authorized)
+    await exercise_mailbox(conversations, mailbox_lab, ingress, received_voice, group_first=True, authorized=authorized)
 
 
-async def exercise_mailbox(lab, mailbox_lab, ingress, *, group_first, authorized=False):
+async def exercise_mailbox(lab, mailbox_lab, ingress, received_voice, *, group_first, authorized=False):
     assert mailbox_lab.hass is lab.hass
     row = phone_subentry_by_endpoint_id(lab.entry, "bedroom1")
     lab.hass.config_entries.async_update_subentry(lab.entry, row, data={
@@ -117,8 +116,7 @@ async def exercise_mailbox(lab, mailbox_lab, ingress, *, group_first, authorized
         assert notice["mailbox_id"] == "bedroom1"
         archive = await get_archive(lab.hass)
         assert archive.counts("bedroom1") == (1, 0)
-        with wave.open(str(archive.segment_path(notice["message_id"], "bedroom1")), "rb") as wav:
-            assert struct.pack("<h", 1540) * 160 in wav.readframes(wav.getnframes())
+        assert struct.pack("<h", 1540) * 160 in received_voice(archive, notice["message_id"], "bedroom1")
         assert saved.empty()
     finally:
         unsubscribe()

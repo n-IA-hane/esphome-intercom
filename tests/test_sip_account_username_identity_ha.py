@@ -363,7 +363,8 @@ async def test_upgrade_rebinds_queue_ownership_and_archive_access_without_changi
         writer = await archive.begin(mailbox, kind=kind, caller='Kept caller')
         assert writer.offer(b'\x12\x34' * 320, fmt, offset=0)
         messages.append(await writer.finish())
-    before = {path.name: path.read_bytes() for path in archive.root.glob('*.wav')}
+    before = {message['id']: archive.segment_path(message['id'], owner).read_bytes()
+              for message, owner in zip(messages, (old, old, 'other'))}
     other_metadata = (archive.root / (messages[2]['id'] + '.json')).read_bytes()
     assert await async_migrate_entry(hass, entry)
     current = await queue.async_load()
@@ -377,12 +378,12 @@ async def test_upgrade_rebinds_queue_ownership_and_archive_access_without_changi
     assert archive.counts(username) == (1, 0) and archive.counts(old) == (0, 0)
     assert len(archive.list(username)) == len(archive.list(username, kind='recording')) == 1
     for message in messages[:2]:
-        assert archive.segment_path(message['id'], username).read_bytes() == before[message['segments'][0]['file']]
+        assert archive.segment_path(message['id'], username).read_bytes() == before[message['id']]
         with pytest.raises(ArchiveError):
             archive.segment_path(message['id'], old)
         with pytest.raises(ArchiveError):
             archive.segment_path(message['id'], 'other')
-    assert before == {path.name: path.read_bytes() for path in archive.root.glob('*.wav')}
+    assert archive.segment_path(messages[2]['id'], 'other').read_bytes() == before[messages[2]['id']]
     assert other_metadata == (archive.root / (messages[2]['id'] + '.json')).read_bytes()
     await archive.close()
 
@@ -523,7 +524,7 @@ async def test_generated_ha_login_uses_exact_origin_reference_and_preserves_nati
     assert dict(row.data) == before
 
 
-async def test_generated_login_rebinds_both_old_username_and_endpoint_without_touching_wav(hass, tmp_path):
+async def test_generated_login_rebinds_both_old_username_and_endpoint_without_touching_audio(hass, tmp_path):
     from homeassistant.helpers.storage import Store
     from custom_components.voip_stack import async_migrate_entry
     from custom_components.voip_stack.core.audio_format import AudioFormat
@@ -546,7 +547,7 @@ async def test_generated_login_rebinds_both_old_username_and_endpoint_without_to
     writer = await archive.begin(login, caller='Kept caller')
     assert writer.offer(b'\x12\x34' * 320, AudioFormat(16000, 's16le', 1, 20), offset=0)
     message = await writer.finish()
-    wave_before = {path.name: path.read_bytes() for path in archive.root.glob('*.wav')}
+    audio_before = archive.segment_path(message['id'], login).read_bytes()
     assert await async_migrate_entry(hass, entry)
     assert entry.data['parking']['return_destination'] == 'Casa'
     assert entry.data['external_call_blocked_endpoints'] == ['Casa']
@@ -555,8 +556,7 @@ async def test_generated_login_rebinds_both_old_username_and_endpoint_without_to
     assert saved['round_robin']['support'] == 'Casa'
     await archive.load()
     assert archive.counts('Casa') == (1, 0)
-    assert archive.segment_path(message['id'], 'Casa').read_bytes() == wave_before[message['segments'][0]['file']]
-    assert wave_before == {path.name: path.read_bytes() for path in archive.root.glob('*.wav')}
+    assert archive.segment_path(message['id'], 'Casa').read_bytes() == audio_before
     assert entry.data['legacy_phone_references'][old] == entry.data['legacy_phone_references'][login] == 'Casa'
     await archive.close()
 

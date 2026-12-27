@@ -5104,7 +5104,7 @@
         },
         "audio_format": {
           "name": "صيغة التسجيل",
-          "description": "اختر WAV (الافتراضي) أو Ogg Opus المضغوط للرسائل الجديدة."
+          "description": "لم يعد له تأثير. تُحفظ الرسائل الجديدة دائمًا بتنسيق Ogg Opus."
         },
         "transcription_enabled": {
           "name": "نسخ الرسائل الجديدة نصيًا",

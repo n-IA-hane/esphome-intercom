@@ -30,6 +30,8 @@ SIP_FAILURE_STATUS_OR_DEFAULT = vol.All(
 )
 SHORT_TEXT = vol.All(cv.string, vol.Length(max=256))
 IDENTIFIER_TEXT = vol.All(cv.string, vol.Length(max=128))
+# A message name: account folder, caller and date.
+MESSAGE_ID = vol.All(cv.string, vol.Length(max=255))
 ACCOUNT_PERSON = vol.Any(None, "", vol.All(cv.entity_id, vol.Match(r"^person\.[a-z0-9_]+$")))
 DOCUMENT_REQUEST_ID = vol.All(cv.string, vol.Length(max=128),
     vol.Match(r"^[1-9][0-9]{0,15}:[A-Za-z0-9._-]{1,96}$"))
@@ -221,7 +223,7 @@ def _register_phone_policy_and_mailbox_services(hass: HomeAssistant, handler_for
             vol.Required("device_id"): IDENTIFIER_TEXT,
             vol.Optional("message"): vol.All(str, vol.Length(min=1, max=4096)),
             vol.Optional("mailbox"): IDENTIFIER_TEXT,
-            vol.Optional("message_id"): IDENTIFIER_TEXT,
+            vol.Optional("message_id"): MESSAGE_ID,
         }, extra=vol.PREVENT_EXTRA), supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "set_phone_settings", handler_for("set_phone_settings"), schema=set_phone_settings_schema)
     hass.services.async_register(DOMAIN, "set_voicemail_settings", handler_for("set_voicemail_settings"), schema=voicemail_settings_schema)
@@ -230,7 +232,7 @@ def _register_phone_policy_and_mailbox_services(hass: HomeAssistant, handler_for
         DOMAIN, "transcribe_voicemail", handler_for("transcribe_voicemail"),
         schema=vol.Schema({
             vol.Optional("mailbox"): IDENTIFIER_TEXT,
-            vol.Optional("message_id"): IDENTIFIER_TEXT,
+            vol.Optional("message_id"): MESSAGE_ID,
             vol.Required("stt_entity_id"): cv.entity_id,
             vol.Required("language"): SHORT_TEXT,
             vol.Optional("timeout"): _duration("transcription_timeout"),
@@ -241,7 +243,7 @@ def _register_phone_policy_and_mailbox_services(hass: HomeAssistant, handler_for
         DOMAIN, "get_voicemail", handler_for("get_voicemail"),
         schema=vol.Schema({
             vol.Optional("mailbox"): IDENTIFIER_TEXT,
-            vol.Optional("message_id"): IDENTIFIER_TEXT,
+            vol.Optional("message_id"): MESSAGE_ID,
             vol.Optional("include_transcription"): cv.boolean,
             vol.Optional("include_details"): cv.boolean,
         }, extra=vol.PREVENT_EXTRA),
@@ -513,7 +515,7 @@ def _register_call_control_services(hass: HomeAssistant, handler_for: ActionHand
     for action in ("get_recording", "delete_recording"):
         hass.services.async_register(DOMAIN, action, handler_for(action),
             schema=vol.Schema({vol.Required("device_id"): IDENTIFIER_TEXT,
-                               vol.Required("recording_id"): IDENTIFIER_TEXT}, extra=vol.PREVENT_EXTRA),
+                               vol.Required("recording_id"): MESSAGE_ID}, extra=vol.PREVENT_EXTRA),
             supports_response=SupportsResponse.ONLY if action == "get_recording" else SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "route", handler_for("route"), schema=sip_route_schema)
     hass.services.async_register(

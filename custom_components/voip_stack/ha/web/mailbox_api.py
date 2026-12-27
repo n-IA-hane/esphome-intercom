@@ -5,8 +5,6 @@
 
 """Mailbox metadata controls; audio belongs to the normal phone call."""
 
-import asyncio
-
 import voluptuous as vol
 
 from homeassistant.components import websocket_api
@@ -20,6 +18,7 @@ from ...core.media_archive import ArchiveError
 from ..media.mailbox import get_archive, message_duration
 from ..runtime.entry import require_runtime_data
 from ...pbx.account.endpoint_registry import EndpointLookup
+from ...pbx.plan.mailbox_address import message_address
 from ..configuration.account_references import resolve_service_phone
 
 
@@ -45,7 +44,8 @@ def _metadata(entry, *, preview=False):
     if transcription:
         transcription = {"status": transcription["status"],
                          "text": transcription.get("text", "")[:120]}
-    return {"id": entry["id"], "caller": entry["caller"], "created_at": entry["created_at"],
+    return {"id": entry["id"], "address": message_address(entry["id"]),
+            "caller": entry["caller"], "created_at": entry["created_at"],
             **({key: entry[key] for key in ("caller_name", "caller_number", "caller_origin") if entry.get(key)}
                if preview else {}),
             "read": entry["read"], "partial": entry["status"] == "partial",
@@ -53,29 +53,11 @@ def _metadata(entry, *, preview=False):
             "duration": message_duration(entry)}
 
 
-async def _call_selections(hass, call_id, endpoint_id):
-    """Read the numbering of this phone's already established mailbox call."""
-    from ..runtime.entry import call_runtime_artifacts as call_registry
-    from ...apps.voicemail.menu import VoicemailMenu
-
-    application = call_registry(hass).resource_for(call_id, "voicemail")
-    policy = application.policy if application is not None else None
-    if (not isinstance(policy, VoicemailMenu)
-            or policy.caller_endpoint_id != endpoint_id
-            or policy.mailbox_id != endpoint_id):
-        raise ValueError("This call is not accessing the selected phone's own mailbox")
-    async with asyncio.timeout(10):
-        await policy.ready.wait()
-    policy.call.require_current()
-    return {identity: f"0{number}#" for number, identity in enumerate(policy.message_ids, 1)}
-
-
 @websocket_api.websocket_command({
     vol.Required("type"): "voip_stack/voicemail/list",
     vol.Required("endpoint_id"): str,
     vol.Optional("offset", default=0): vol.All(int, vol.Range(min=0)),
     vol.Optional("limit", default=50): vol.All(int, vol.Range(min=1, max=100)),
-    vol.Optional("call_id"): str,
     vol.Optional("message_id"): str,
 })
 @websocket_api.async_response
@@ -84,9 +66,6 @@ async def websocket_list(hass, connection, msg):
         endpoint = _endpoint(hass, msg["endpoint_id"])
         require_websocket_endpoint_read(hass, connection, endpoint)
         archive = await get_archive(hass)
-        selections = {}
-        if call_id := msg.get("call_id"):
-            selections = await _call_selections(hass, call_id, endpoint.endpoint_id)
         endpoint = _endpoint(hass, msg["endpoint_id"])
         require_websocket_endpoint_read(hass, connection, endpoint)
         preview = websocket_can_control_endpoint(hass, connection, endpoint)
@@ -95,7 +74,6 @@ async def websocket_list(hass, connection, msg):
                     else archive.list(endpoint.endpoint_id, offset=msg["offset"], limit=msg["limit"]))
         connection.send_result(msg["id"], {
             "unread": unread, "total": unread + read,
-            "selections": selections,
             "messages": [_metadata(item, preview=preview) for item in messages],
         })
     except (ValueError, ArchiveError, TimeoutError, ServiceValidationError) as err:

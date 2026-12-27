@@ -101,9 +101,7 @@ let state = {...owner, state: "in_call", call_id: "mailbox-call", generation: 7,
   sequence: 1, revision: 1, can_control: true, can_attach_media: true,
   media_owner: "self", enabled: true, capabilities: ["audio"]};
 const subscriptions = [];
-let operationListener = null, operationUnsubscribed = 0, listRequests = 0;
-const listGate = deferred();
-const selected = {messages: [{id: "message"}], selections: {message: "01#"}};
+const hangupGate = deferred();
 class Connection extends EventTarget {
   async subscribeMessage(callback, request) {
     const subscription = {callback, request, active: true};
@@ -113,11 +111,7 @@ class Connection extends EventTarget {
     }
     return () => { subscription.active = false; };
   }
-  async subscribeEvents(callback, event) {
-    assert.equal(event, "voip_stack_voicemail_operation");
-    operationListener = callback;
-    return () => { operationUnsubscribed++; operationListener = null; };
-  }
+  async subscribeEvents() { return () => {}; }
 }
 const connection = new Connection();
 const push = patch => {
@@ -132,15 +126,12 @@ const hass = {connection, async callWS(request) {
   if (request.type === "auth/sign_path") return {path: request.path};
   if (request.type === "voip_stack/account_state") return {...state};
   assert.equal(request.type, "voip_stack/voicemail/list");
-  if (!request.call_id) return {messages: [], total: 0};
-  assert.equal(request.call_id, "mailbox-call");
-  assert.equal(request.endpoint_id, owner.endpoint_id);
-  listRequests++;
-  return listGate.promise;
+  return {messages: [], total: 0};
 }, async callService(domain, service, data) {
   services.push({domain, service, data});
   assert.equal(service, "hangup");
-  push({state: "idle", can_attach_media: false, media_owner: "other"});
+  await hangupGate.promise;
+  if (scenario === "current") push({state: "idle", can_attach_media: false, media_owner: "other"});
 }};
 engine.configure(hass);
 const card = new (customElements.get("voip-stack-card"))();
@@ -154,68 +145,39 @@ await until(() => engine._audioSession.ready && engine._callGeneration === 7);
 await flushAudioWorker();
 const first = {socket: sockets.at(-1), track: tracks.at(-1), context: contexts.at(-1)};
 assert.equal(first.socket.messages.filter(message => message.type === "audio_ready").length, 1);
-card._mailboxCallId = "mailbox-call";
 card._mailboxPlaybackScope = {endpoint_id: owner.endpoint_id, call_id: "mailbox-call", generation: 7};
-const remove = scenario.includes("confirmation");
-const pending = card._mailboxMessage("message", remove);
-await until(() => listRequests === 1);
-if (remove) {
-  listGate.resolve(selected);
-  await until(() => first.socket.messages.filter(message => message.type === "dtmf").length === 4);
-}
-const obsolete = scenario.startsWith("late_");
-let successor = null;
-if (obsolete) {
+const started = [];
+card._startCall = async destination => {
+  started.push(destination);
+  return {call_id: "next-call", generation: 1};
+};
+const play = () => card._playMailboxMessage({id: "Test/Casa-2026-12-27_12-05-38",
+  address: "mailbox*2026-12-27_12-05-38"});
+if (scenario === "replaced_before") {
+  // A new occurrence that reuses the Call-ID is not the playback this card started.
   push({generation: 8});
-  await until(() => engine._audioSession.ready && engine._callGeneration === 8 && sockets.length === 2);
-  successor = {socket: sockets.at(-1), track: tracks.at(-1), context: contexts.at(-1)};
-  assert.equal(first.socket.closed, 1);
-  assert.equal(first.track.stops, 1);
-  assert.equal(first.context.state, "closed");
-}
-if (scenario.includes("confirmation")) {
-  if (["stale_confirmation_generation", "missing_confirmation_generation"].includes(scenario)) {
-    operationListener({data: {call_id: "mailbox-call", mailbox_id: owner.endpoint_id,
-      message_id: "message", operation: "deleted",
-      ...(scenario === "stale_confirmation_generation" ? {generation: 6} : {})}});
-    await turn();
-    assert.equal(services.length, 0, "An uncorrelated operation event cannot confirm this generation");
-    assert.equal(card._mailboxBusy, true);
-    assert.equal(operationUnsubscribed, 0);
-  }
-  operationListener({data: {call_id: "mailbox-call", mailbox_id: owner.endpoint_id,
-    generation: 7, message_id: "message", operation: "deleted"}});
-} else if (scenario.includes("failure")) {
-  listGate.reject(new Error("Archive list failed"));
+  await until(() => engine._callGeneration === 8);
+  await play();
+  assert.equal(services.length, 0);
+  assert.match(card._errorMsg, /current call/);
 } else {
-  listGate.resolve(selected);
-}
-await pending;
-await flushAudioWorker();
-if (obsolete) {
-  assert.equal(services.length, 0, "An old mailbox callback cannot terminate the replacement occurrence");
-  assert.equal(successor.socket.messages.filter(message => message.type === "dtmf").length, 0,
-    "Digits selected for the old mailbox cannot enter the replacement media socket");
-  assert.equal(successor.socket.closed, 0);
-  assert.equal(successor.track.stops, 0);
-  assert.equal(successor.context.state, "running");
-  assert.equal(engine._callGeneration, 8);
-  assert.equal(card._accountSnapshot.generation, 8);
-  assert.equal(card._accountSnapshot.state, "in_call");
-  assert.equal(card._errorMsg, "", "An obsolete failure must not overwrite the current view");
-} else if (remove || scenario.includes("failure")) {
-  assert.equal(services.length, 1);
+  const pending = play();
+  await until(() => services.length === 1);
   assert.equal(services[0].data.call_id, "mailbox-call");
   assert.equal(services[0].data.expected_generation, 7);
-  await until(() => first.socket.closed === 1 && first.track.stops === 1);
-  assert.equal(first.context.state, "closed");
-  if (scenario.includes("failure")) assert.match(card._errorMsg, /Archive list failed/);
-} else {
-  assert.deepEqual(first.socket.messages.filter(message => message.type === "dtmf").map(message => message.digit),
-    ["0", "1", "#"]);
-  assert.equal(services.length, 0);
+  if (scenario === "denied") hangupGate.reject(new Error("hangup denied"));
+  if (scenario === "replaced_during") push({generation: 8});
+  hangupGate.resolve();
+  await pending;
+  assert.equal(services.length, 1, "The replacement occurrence must not be terminated");
 }
-if (remove) assert.equal(operationUnsubscribed, 1);
+await flushAudioWorker();
+assert.deepEqual(started, scenario === "current" ? ["mailbox*2026-12-27_12-05-38"] : []);
+if (scenario === "current") {
+  assert.equal(first.socket.closed, 1);
+  assert.equal(first.track.stops, 1);
+}
+assert.ok(sockets.every(socket => socket.messages.every(message => message.type !== "dtmf")));
 assert.equal(card._mailboxBusy, false);
 push({state: "idle", can_attach_media: false, media_owner: "other"});
 await engine.close("test_complete");

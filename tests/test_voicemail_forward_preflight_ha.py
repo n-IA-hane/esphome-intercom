@@ -6,7 +6,6 @@ from custom_components.voip_stack.ha.runtime.entry import integration_services a
 import asyncio
 import signal
 from types import SimpleNamespace
-import wave
 
 import numpy as np
 import pytest
@@ -62,10 +61,10 @@ async def mailbox_route(trunks, registered_phones, tmp_path, monkeypatch):
     saved = asyncio.Queue()
     original_load = MediaArchive.load
 
-    async def cold_load(archive):
+    async def cold_load(archive, **options):
         archive_entered.set()
         await release_archive.wait()
-        return await original_load(archive)
+        return await original_load(archive, **options)
 
     monkeypatch.setattr(MediaArchive, "load", cold_load)
 
@@ -210,9 +209,9 @@ async def test_noanswer_prepares_cold_archive_before_retiring_destination(
         archive = await get_archive(runtime.hass)
         messages = archive.list("transfer_b")
         assert len(messages) == 1 and messages[0]["caller"] == "transfer_a"
-        with wave.open(str(archive.segment_path(message["message_id"], "transfer_b")), "rb") as wav:
-            rate = wav.getframerate()
-            samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(float)
+        rate = 48000
+        samples = np.frombuffer(b"".join([frame async for frame in archive.pcm_frames(
+            message["message_id"], "transfer_b")]), dtype="<i2").astype(float)
         spectrum = np.abs(np.fft.rfft(samples * np.hanning(len(samples))))
         peak = float(np.argmax(spectrum[1:]) + 1) * rate / len(samples)
         assert abs(peak - 450) < 5

@@ -54,7 +54,6 @@ class DepositSettings:
     greeting_timeout: float
     greeting_media: str = ""
     account_name: str = ""
-    audio_format: str = "wav"
     greeting_text: str = ""
 
 
@@ -86,7 +85,7 @@ class VoicemailDeposit:
         self.writer = await self.services.archive.begin(self.mailbox_id,
             caller=self.recorded_caller or self.call.facts.caller,
             caller_number=self.caller_number, caller_name=self.caller_name, caller_origin=self.caller_origin,
-            account_name=self.settings.account_name, audio_format=self.settings.audio_format)
+            account_name=self.settings.account_name)
         self.call.require_current()
         return self.writer
 

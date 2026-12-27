@@ -1,7 +1,6 @@
 """Automation calls use the same phone contacts and typed mailbox destinations."""
 
 import asyncio
-import wave
 
 import pytest
 from homeassistant.core import Context
@@ -117,7 +116,7 @@ async def test_automation_calls_group_first_answer_receives_pcm(lab, monkeypatch
         await drain_tasks([command])
 
 
-async def test_automation_calls_offline_mailbox_with_tts(mailbox_lab, monkeypatch):
+async def test_automation_calls_offline_mailbox_with_tts(mailbox_lab, monkeypatch, received_voice):
     lab = mailbox_lab
     lab.runtime.endpoints.update("kitchen", extension="3000", availability="offline")
     stream = tts_fixture(monkeypatch, lab)
@@ -133,13 +132,12 @@ async def test_automation_calls_offline_mailbox_with_tts(mailbox_lab, monkeypatc
         message, = archive.list("kitchen")
         assert message["caller"] == "Wakeup-Caller"
         assert not any(p.invites for p in lab.phones)
-        with wave.open(str(archive.segment_path(message["id"], "kitchen"))) as audio:
-            assert stream.pcm in audio.readframes(audio.getnframes())
+        assert stream.pcm in received_voice(archive, message["id"], "kitchen")
     finally:
         unsubscribe()
 
 
-async def test_automation_implicit_media_file_to_mailbox(mailbox_lab, media_file):
+async def test_automation_implicit_media_file_to_mailbox(mailbox_lab, media_file, received_voice):
     lab = mailbox_lab
     reference, expected = media_file
     context = Context()
@@ -151,8 +149,7 @@ async def test_automation_implicit_media_file_to_mailbox(mailbox_lab, media_file
     await lab.hass.async_block_till_done()
     archive = await get_archive(lab.hass)
     message, = archive.list("kitchen")
-    with wave.open(str(archive.segment_path(message["id"], "kitchen"))) as audio:
-        assert audio.readframes(audio.getnframes()) == expected
+    assert received_voice(archive, message["id"], "kitchen") == expected
     assert_call_resources_released(lab)
 
 

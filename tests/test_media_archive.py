@@ -1,4 +1,4 @@
-"""Real WAV persistence, quota ownership and interrupted-recording recovery."""
+"""Real audio persistence, message names, quota ownership and interrupted-recording recovery."""
 
 import asyncio
 import importlib
@@ -30,26 +30,25 @@ async def archive(tmp_path, module):
     await store.close()
 
 
-async def test_recording_keeps_native_quality_and_requires_matching_mailbox(archive, module):
-    fmt = module.AudioFormat(48000, "s16le", 2, 20)
-    pcm = struct.pack("<1920h", *range(1920))
-    writer = await archive.begin("kitchen", caller="Delivery")
-    assert writer.offer(pcm, fmt, offset=0)
+async def test_message_is_one_opus_file_from_the_first_audio(archive, module):
+    writer = await archive.begin("kitchen", caller="Delivery", account_name="Kitchen")
+    path = archive.root.parent / "VoIP_Stack" / (writer.identity + ".opus")
+    assert path.is_file() and path.parent.name == "Kitchen"
+    assert writer.offer(struct.pack("<1920h", *([4000] * 1920)), module.AudioFormat(48000, "s16le", 2, 20), offset=0)
     entry = await writer.finish()
-    path = archive.segment_path(entry["id"], "kitchen")
+    assert entry["id"] == writer.identity and entry["id"].startswith("Kitchen/Delivery-")
+    assert archive.segment_path(entry["id"], "kitchen") == path
     assert path.stat().st_mode & 0o777 == 0o600
-    with wave.open(str(path), "rb") as wav:
-        assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (48000, 2, 2)
-        assert wav.readframes(wav.getnframes()) == pcm
+    assert not list(archive.root.parent.rglob("*.wav"))
     assert archive.counts("kitchen") == (1, 0)
     assert archive.list("bedroom") == []
     with pytest.raises(module.ArchiveError, match="belong"):
         archive.segment_path(entry["id"], "bedroom")
     await archive.mark_read(entry["id"], "kitchen")
     await archive.load()
-    assert archive.counts("kitchen") == (0, 1)
+    assert archive.message(entry["id"], "kitchen") == {**entry, "read": True}
     await archive.delete(entry["id"], "kitchen")
-    assert not list(archive.root.iterdir())
+    assert not [path for path in archive.root.parent.rglob("*") if path.is_file()]
     assert archive._reserved == archive._used == 0
 
 
@@ -80,7 +79,7 @@ async def test_conversation_directions_mix_without_downsampling_or_voicemail_cou
         assert max(spectrum[35:]) < min(spectrum[10], spectrum[20]) / 10
     assert not np.any(frames[960:48000])
     assert frames[48000:].tobytes() == caller
-    assert list(archive.root.glob("*.wav")) == [path]
+    assert list(archive.root.rglob("*.wav")) == [path]
     assert archive._reserved == 0
 
 
@@ -88,12 +87,12 @@ async def test_empty_calls_leave_no_message_or_reserved_quota(archive):
     writer = await archive.begin("kitchen")
     assert await writer.finish() is None
     assert not archive.list("kitchen")
-    assert not list(archive.root.iterdir())
+    assert not [path for path in archive.root.rglob("*") if path.is_file()]
     assert not archive._active and archive._reserved == 0
 
 
-async def test_message_is_one_wav_after_native_format_changes(archive, module):
-    writer = await archive.begin("kitchen")
+async def test_conversation_is_one_wav_after_native_format_changes(archive, module):
+    writer = await archive.begin("kitchen", kind="recording")
     assert writer.offer(struct.pack("<320h", *([1000] * 320)), module.AudioFormat(16000, frame_ms=20), offset=0)
     native = struct.pack("<1920i", *([500000, -500000] * 960))
     assert writer.offer(native, module.AudioFormat(48000, "s24le_in_s32", 2, 20), offset=0.04)
@@ -106,28 +105,27 @@ async def test_message_is_one_wav_after_native_format_changes(archive, module):
     assert data[960 * 6:1920 * 6] == bytes(960 * 6)
     assert data[1920 * 6:] == b"".join(native[index:index + 3] for index in range(0, len(native), 4))
     assert archive.message(entry["id"], "kitchen") == entry
-    assert archive.counts("kitchen") == (1, 0)
     assert len(entry["segments"]) == 1
-    assert list(archive.root.glob("*.wav")) == [path]
+    assert list(archive.root.rglob("*.wav")) == [path]
     assert archive._reserved == 0
 
 
-async def test_short_message_uses_its_original_file_without_another_copy(archive, module):
-    writer = await archive.begin("kitchen")
+async def test_short_conversation_uses_its_original_file_without_another_copy(archive, module):
+    writer = await archive.begin("kitchen", kind="recording")
     pcm = b"\x01\x00" * 17
     assert writer.offer(pcm, module.AudioFormat(16000, frame_ms=20), offset=0)
     entry = await writer.finish()
     path = archive.segment_path(entry["id"], "kitchen")
     with wave.open(str(path), "rb") as wav:
         assert wav.readframes(100) == pcm
-    assert list(archive.root.glob("*.wav")) == [path]
+    assert list(archive.root.rglob("*.wav")) == [path]
     assert path.name.endswith("-000.wav")
-    assert archive.list("kitchen") == [entry]
+    assert archive.list("kitchen", kind="recording") == [entry]
 
 
 @pytest.mark.parametrize("failure", ["quota", "commit"])
-async def test_interrupted_finalization_recovers_one_message_without_duplicate_audio(archive, module, monkeypatch, failure):
-    writer = await archive.begin("kitchen")
+async def test_interrupted_finalization_recovers_one_conversation_without_duplicate_audio(archive, module, monkeypatch, failure):
+    writer = await archive.begin("kitchen", kind="recording")
     assert writer.offer(bytes(320), module.AudioFormat(8000, frame_ms=20), offset=0)
     assert writer.offer(bytes(640), module.AudioFormat(16000, frame_ms=20), offset=1)
     original_commit = module._atomic_json
@@ -142,13 +140,13 @@ async def test_interrupted_finalization_recovers_one_message_without_duplicate_a
     with pytest.raises(module.ArchiveError, match="finalized"):
         await writer.finish()
     assert not archive._active and archive._reserved == 0
-    assert not archive.list("kitchen")
+    assert not archive.list("kitchen", kind="recording")
     monkeypatch.setattr(module, "_atomic_json", original_commit)
     archive.quota_bytes = 1024 ** 2
     await archive.load()
     assert archive.recovery_errors == 0
-    entries = archive.list("kitchen")
-    assert len(entries) == len(list(archive.root.glob("*.wav"))) == 1
+    entries = archive.list("kitchen", kind="recording")
+    assert len(entries) == len(list(archive.root.rglob("*.wav"))) == 1
     assert len(entries[0]["segments"]) == 1
     with wave.open(str(archive.segment_path(entries[0]["id"], "kitchen")), "rb") as audio:
         assert audio.getframerate() == 16000 and audio.getnframes() == 16320
@@ -191,7 +189,7 @@ async def test_cancelled_mailbox_write_finishes_disk_and_memory_together(archive
 
 
 async def test_finishing_one_writer_does_not_double_count_another_active_file(archive, module):
-    archive.quota_bytes = 250000
+    archive.quota_bytes = 350000
     written = asyncio.Event()
     async def io(function, *args):
         result = await asyncio.to_thread(function, *args)
@@ -199,13 +197,13 @@ async def test_finishing_one_writer_does_not_double_count_another_active_file(ar
             written.set()
         return result
     archive.run_io = io
-    first, second = await archive.begin("first"), await archive.begin("second")
+    first, second = await archive.begin("first", kind="recording"), await archive.begin("second", kind="recording")
     for _ in range(4):
         assert second.offer(b"\x01\x00" * 12500, module.AudioFormat(16000, "s16le", 1, 20))
     await asyncio.wait_for(written.wait(), 2)
     await asyncio.to_thread(lambda: [stream.flush() for _wav, stream in second.disk.open_files.values()])
     assert first.identity != second.identity
-    assert sum(path.stat().st_size for path in archive.root.glob("*.wav")) >= 100000
+    assert sum(path.stat().st_size for path in archive.root.rglob("*.wav")) >= 100000
     assert first.offer(b"\x02\x00" * 320, module.AudioFormat(16000, "s16le", 1, 20))
     assert await first.finish() is not None
     assert not second.task.done() and not second.error
@@ -213,7 +211,7 @@ async def test_finishing_one_writer_does_not_double_count_another_active_file(ar
     assert second.offer(b"\x03\x00" * 320, module.AudioFormat(16000, "s16le", 1, 20))
     await second.finish()
     assert archive._reserved == 0
-    assert len(archive.list("first")) == len(archive.list("second")) == 1
+    assert len(archive.list("first", kind="recording")) == len(archive.list("second", kind="recording")) == 1
 
 
 async def test_cancelling_begin_removes_its_created_journal(archive, module):
@@ -232,7 +230,7 @@ async def test_cancelling_begin_removes_its_created_journal(archive, module):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert not archive._active and archive._reserved == 0
-    assert not list(archive.root.iterdir())
+    assert not [path for path in archive.root.rglob("*") if path.is_file()]
 
 
 async def test_quota_refusal_and_invalid_chunks_leave_the_archive_reusable(archive, module):
@@ -265,8 +263,9 @@ async def test_executor_future_interface_is_supported(archive):
     assert not archive._active and archive._reserved == 0
 
 
-async def test_process_crash_recovers_actual_wav_frames_from_the_journal(archive, module):
-    identity = "a" * 32
+@pytest.mark.parametrize("kind", ["voicemail", "recording"])
+async def test_process_crash_recovers_recorded_audio_from_the_journal(archive, module, kind):
+    identity = "Kitchen/Caller-2026-12-27_12-05-38"
     component = Path(__file__).parents[1] / "custom_components/voip_stack"
     script = r'''
 import importlib, os, sys, types
@@ -276,27 +275,32 @@ package.__path__ = [sys.argv[1]]
 sys.modules["archive_crash"] = package
 module = importlib.import_module("archive_crash.core.media_archive")
 disk = module._DiskRecording(Path(sys.argv[2]), {
-    "id": "a" * 32, "mailbox_id": "kitchen", "kind": "voicemail", "caller": "Caller",
+    "id": sys.argv[3], "mailbox_id": "kitchen", "kind": sys.argv[4], "caller": "Caller",
     "created_at": 1.0, "read": False, "recovered": False, "status": "recording", "segments": [],
 })
 fmt = module.AudioFormat(48000, "s16le", 1, 20)
-disk.write([("caller", b"\x01\x00" * 960, fmt, 0)])
-disk.write([("caller", b"\x02\x00" * 960, fmt, .02)])
+for index in range(100):
+    disk.write([("caller", bytes([index + 1, 0]) * 960, fmt, index * .02)])
 for wav, stream in disk.open_files.values():
     stream.flush()
 os._exit(0)
 '''
-    result = await asyncio.to_thread(subprocess.run, [sys.executable, "-c", script, str(component), str(archive.root)],
+    result = await asyncio.to_thread(subprocess.run, [sys.executable, "-c", script, str(component), str(archive.root),
+                                                      identity, kind],
                                      capture_output=True, timeout=10)
     assert result.returncode == 0, result.stderr.decode()
     await archive.load()
-    entry = archive.list("kitchen")[0]
+    entry = archive.list("kitchen", kind=kind)[0]
+    assert entry["id"] == identity
     assert entry["recovered"] and entry["status"] == "partial"
-    with wave.open(str(archive.segment_path(identity, "kitchen")), "rb") as wav:
-        assert wav.getnframes() == 1920
-        assert wav.readframes(1920) == b"\x01\x00" * 960 + b"\x02\x00" * 960
-    assert not list(archive.root.glob("*.pending.json"))
-    assert archive.counts("kitchen") == (1, 0)
+    if kind == "recording":
+        with wave.open(str(archive.segment_path(identity, "kitchen")), "rb") as wav:
+            assert wav.readframes(9600) == b"".join(bytes([index + 1, 0]) * 960 for index in range(100))[:19200]
+    # Opus reaches the disk in pages, so only the last instants can be missing.
+    assert entry["segments"][0]["frames"] >= 70000
+    heard = b"".join([frame async for frame in archive.pcm_frames(identity, "kitchen")])
+    assert len(heard) == entry["segments"][0]["frames"] * 2
+    assert not list(archive.root.rglob("*.pending.json"))
 
 
 async def test_stale_journal_cannot_overwrite_a_committed_read_message(archive, module):
@@ -384,7 +388,7 @@ async def test_symbolic_segment_cannot_expose_another_file(archive, module, tmp_
     outside.write_text("unrelated private data")
     path.unlink()
     path.symlink_to(outside)
-    with pytest.raises(module.ArchiveError, match="symbolic"):
+    with pytest.raises(module.ArchiveError, match="Invalid"):
         archive.segment_path(entry["id"], "kitchen")
     await archive.load()
     assert not archive.list("kitchen") and archive.recovery_errors == 1
@@ -428,7 +432,7 @@ async def test_conversation_quota_keeps_room_for_partial_final_file(archive, mod
     path = archive.segment_path(entry['id'], 'kitchen')
     with wave.open(str(path), 'rb') as wav:
         assert wav.getnframes() >= 320
-    assert list(archive.root.glob('*.wav')) == [path]
+    assert list(archive.root.rglob('*.wav')) == [path]
     assert archive._used <= archive.quota_bytes and archive._reserved == 0
 
 
@@ -451,8 +455,7 @@ async def test_final_size_scan_failure_keeps_committed_audio_and_allows_retry(ar
     assert archive._reserved == 0
     assert not writer.disk.open_files
     assert archive.message(entry["id"], "kitchen") == entry
-    with wave.open(str(archive.segment_path(entry["id"], "kitchen")), "rb") as audio:
-        assert audio.readframes(320) == pcm
+    assert archive.segment_path(entry["id"], "kitchen").is_file()
     with pytest.raises(module.ArchiveError, match="storage"):
         await archive.begin("kitchen")
     assert not archive._active and archive._reserved == 0
@@ -481,7 +484,7 @@ async def test_delete_scan_failure_keeps_deletion_committed_and_recovers_quota(a
     try:
         await archive.delete(message["id"], "kitchen")
         assert archive.counts("kitchen") == (0, 0)
-        assert not list(archive.root.iterdir())
+        assert not [path for path in archive.root.rglob("*") if path.is_file()]
         with pytest.raises(module.ArchiveError, match="storage"):
             await archive.begin("kitchen")
     finally:
@@ -518,7 +521,7 @@ async def test_transcription_is_persisted_without_replacing_read_state(archive, 
     assert archive.counts("kitchen") == (0, 1)
     assert path.read_bytes() == original
     await archive.delete(identity, "kitchen")
-    assert not list(archive.root.iterdir())
+    assert not [path for path in archive.root.rglob("*") if path.is_file()]
 
 
 async def test_deleted_message_cancels_stt_and_cannot_be_recreated(archive, module):
@@ -541,7 +544,7 @@ async def test_deleted_message_cancels_stt_and_cannot_be_recreated(archive, modu
     await archive.remove_mailbox("kitchen")
     await asyncio.gather(job, return_exceptions=True)
     assert archive.list("kitchen") == []
-    assert not list(archive.root.iterdir())
+    assert not [path for path in archive.root.rglob("*") if path.is_file()]
 
 
 async def test_failed_transcription_keeps_original_audio(archive, module):
@@ -596,27 +599,22 @@ async def test_transcription_capacity_records_the_rejection_and_preserves_audio(
         "status": "failed", "error": "queue_full", "language": "en"}
 
 
-@pytest.mark.parametrize("audio_format", ["wav", "opus"])
-async def test_readable_media_preserves_identity_pcm_and_transcript(archive, module, audio_format):
+async def test_readable_media_preserves_identity_audio_and_transcript(archive, module):
     import math
     pcm = struct.pack("<3200h", *(int(8000 * math.sin(i * 0.1728)) for i in range(3200)))
     writer = await archive.begin("stable-id", caller="sip:+3912345@example.org",
-                                 account_name="My Kitchen", audio_format=audio_format)
+                                 account_name="My Kitchen")
     assert writer.offer(pcm, module.AudioFormat(16000, frame_ms=20), offset=0)
     entry = await writer.finish()
     identity = entry["id"]
     path = archive.segment_path(identity, "stable-id")
     assert path.parent == archive.root.parent / "VoIP_Stack" / "My Kitchen"
-    assert path.name.startswith("+3912345-My Kitchen-")
-    assert path.suffix == "." + audio_format
-    assert path.read_bytes().startswith(b"OggS" if audio_format == "opus" else b"RIFF")
-    if audio_format == "opus":
-        assert b"OpusHead" in path.read_bytes()[:256]
+    assert path.name.startswith("+3912345-2") and path.suffix == ".opus"
+    assert path.read_bytes().startswith(b"OggS")
+    assert b"OpusHead" in path.read_bytes()[:256]
     decoded = b"".join([frame async for frame in archive.pcm_frames(identity, "stable-id")])
-    assert len(decoded) == (19200 if audio_format == "opus" else len(pcm))
+    assert len(decoded) == 19200
     assert any(decoded)
-    if audio_format == "wav":
-        assert decoded == pcm
     await archive.store_transcription(identity, "stable-id", {"status": "complete", "text": "Dov'è il pacco?"})
     text = path.parent / "txt" / (path.stem + ".txt")
     assert text.read_text() == "Dov'è il pacco?"
@@ -639,7 +637,7 @@ async def test_publication_handles_collisions_rename_and_unsafe_names(archive, m
         entry = await writer.finish()
         paths.append(archive.segment_path(entry["id"], "stable-id"))
     assert paths[0].parent == archive.root.parent / "VoIP_Stack" / "My _ Kitchen"
-    assert paths[0].name.startswith("+39123-My _ Kitchen-")
+    assert paths[0].name.startswith("+39123-2")
     assert paths[1].stem == paths[0].stem + "-2"
     assert all(path.exists() for path in paths)
     rebind = await archive.prepare_account_rebind({"stable-id": "new-identity"})
@@ -650,18 +648,17 @@ async def test_publication_handles_collisions_rename_and_unsafe_names(archive, m
     assert not any(path.exists() for path in paths)
 
 
-async def test_publication_refuses_symlinks_and_foreign_paths(archive, module, tmp_path):
+async def test_account_folder_may_be_a_link_and_foreign_paths_are_refused(archive, module, tmp_path):
     base = archive.root.parent / "VoIP_Stack"
-    outside = tmp_path / "outside"
-    outside.mkdir()
+    storage = tmp_path / "network-share"
+    storage.mkdir()
     base.mkdir()
-    (base / "Kitchen").symlink_to(outside, target_is_directory=True)
+    (base / "Kitchen").symlink_to(storage, target_is_directory=True)
     writer = await archive.begin("stable-id", caller="", account_name="Kitchen")
     assert writer.offer(bytes(640), module.AudioFormat(16000, frame_ms=20))
     entry = await writer.finish()
-    assert archive.segment_path(entry["id"], "stable-id").parent == archive.root
-    assert not list(outside.iterdir())
-    for name in ("../outside.wav", "/tmp/file.wav", "Kitchen/Caller-Kitchen-2026-01-01_00-00-00.wav"):
+    assert [path.stem for path in storage.iterdir()] == [entry["id"].partition("/")[2]]
+    for name in ("../outside.wav", "/tmp/file.wav", "Kitchen/Caller-2026-01-01_00-00-00.wav"):
         with pytest.raises(module.ArchiveError):
             module._segment_path(archive.root, entry["id"], name)
 
@@ -672,7 +669,7 @@ async def test_unavailable_transcript_keeps_playable_audio_and_unread_count(arch
     assert writer.offer(bytes(640), module.AudioFormat(16000, frame_ms=20))
     entry = await writer.finish()
     path = archive.segment_path(entry["id"], "id")
-    assert path.name.startswith("Unknown-Kitchen-")
+    assert path.name.startswith("Unknown-2")
     original = path.read_bytes()
     started = asyncio.Event()
     release = asyncio.Event()
@@ -719,3 +716,92 @@ async def test_removing_mailbox_preserves_shared_media_folder_and_user_files(arc
     assert not audio["deleted"].exists() and audio["other"].is_file()
     await archive.remove_mailbox("other")
     assert unrelated.read_text(encoding="utf-8") == "Personal note"
+
+
+async def test_messages_of_one_second_keep_their_names_when_the_first_is_deleted(archive, module, monkeypatch):
+    from custom_components.voip_stack.pbx.plan.mailbox_address import message_address, parse_mailbox_address
+
+    monkeypatch.setattr(module.time, "time", lambda: 1700000000.2)
+    fmt = module.AudioFormat(16000, frame_ms=20)
+    names = []
+    for caller in ("Anna", "Marco"):
+        writer = await archive.begin("test", caller=caller, account_name="Test")
+        assert writer.offer(bytes(640), fmt)
+        names.append((await writer.finish())["id"])
+    date = names[0].removeprefix("Test/Anna-")
+    assert names == [f"Test/Anna-{date}", f"Test/Marco-{date}-2"]
+    assert [message_address(name) for name in names] == [f"mailbox*{date}", f"mailbox*{date}-2"]
+    assert parse_mailbox_address(message_address(names[1])) == ("own", f"{date}-2")
+    await archive.delete(names[0], "test")
+    await archive.load()
+    assert [entry["id"] for entry in archive.list("test")] == [names[1]]
+    assert archive.segment_path(names[1], "test").stem == f"Marco-{date}-2"
+
+
+@pytest.mark.parametrize("published", [True, False])
+async def test_earlier_messages_take_their_file_name_once(archive, module, published):
+    """Records of 2026.12 had a random identifier and repeated the account in the file name."""
+    created = 1700000000.2
+    archive.root.mkdir()
+    folder = archive.root.parent / "VoIP_Stack" / "Test"
+    (folder / "txt").mkdir(parents=True)
+    names = []
+    for index, caller in enumerate(("Casa", "Marco")):
+        identity = f"{index:032x}"
+        date = module.mailbox_media.message_date(next(module.mailbox_media.message_names("Test", caller, created)))
+        file = f"Test/{caller}-Test-{date}.wav" if published else f"{identity}-000.wav"
+        path = folder.parent / file if published else archive.root / file
+        with wave.open(str(path), "wb") as wav:
+            wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            wav.writeframes(b"\x01\x00" * 320)
+        if published:
+            (folder / "txt" / f"{caller}-Test-{date}.txt").write_text(caller)
+        module._atomic_json(archive.root / f"{identity}.json", {
+            "id": identity, "mailbox_id": "test", "kind": "voicemail", "caller": caller, "account_name": "Test",
+            "created_at": created, "read": bool(index), "recovered": False, "status": "complete", "error": "",
+            "segments": [{"file": file, "channel": "caller", "sample_rate": 16000, "sample_width": 2,
+                          "channels": 1, "frames": 320, "start": 0.0}],
+            **({"transcription": {"status": "complete", "text": caller}} if published else {})})
+        names.append(f"Test/{caller}-{date}" + ("-2" if index else ""))
+    for _ in range(2):
+        await archive.load()
+        assert sorted(entry["id"] for entry in archive.list("test")) == sorted(names)
+        assert archive.recovery_errors == 0 and archive.counts("test") == (1, 1)
+    for name in names:
+        assert [frame async for frame in archive.pcm_frames(name, "test")] == [b"\x01\x00" * 320]
+        text = folder / "txt" / (name.partition("/")[2] + ".txt")
+        assert text.exists() is published
+        await archive.delete(name, "test")
+    assert not [path for path in archive.root.parent.rglob("*") if path.is_file()]
+
+
+async def test_earlier_message_stays_playable_when_its_new_record_cannot_be_saved(archive, module, monkeypatch):
+    identity = "a" * 32
+    archive.root.mkdir()
+    folder = archive.root.parent / "VoIP_Stack" / "Test"
+    (folder / "txt").mkdir(parents=True)
+    old = folder / "Casa-Test-2026-12-27_12-05-38.wav"
+    with wave.open(str(old), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        wav.writeframes(b"\x01\x00" * 320)
+    text = folder / "txt" / "Casa-Test-2026-12-27_12-05-38.txt"
+    text.write_text("Hello")
+    module._atomic_json(archive.root / f"{identity}.json", {
+        "id": identity, "mailbox_id": "test", "kind": "voicemail", "caller": "Casa", "account_name": "Test",
+        "created_at": 1700000000.2, "read": False, "recovered": False, "status": "complete", "error": "",
+        "segments": [{"file": "Test/" + old.name, "channel": "caller", "sample_rate": 16000, "sample_width": 2,
+                      "channels": 1, "frames": 320, "start": 0.0}]})
+    save = module._atomic_json
+
+    def full(*_args):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(module, "_atomic_json", full)
+    await archive.load()
+    assert old.exists() and text.exists()
+    assert archive.message(identity, "test")["segments"][0]["file"] == "Test/" + old.name
+    monkeypatch.setattr(module, "_atomic_json", save)
+    await archive.load()
+    message, = archive.list("test")
+    assert message["id"].startswith("Test/Casa-20") and not old.exists() and not text.exists()
+    assert archive.segment_path(message["id"], "test").is_file()

@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 
 import pytest
+import wave
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 from pytest_homeassistant.common import MockConfigEntry
@@ -144,18 +145,23 @@ async def test_corrupt_archive_metadata_does_not_block_healthy_rebind_and_repair
     await archive.close()
     damaged_id = 'a' * 32
     restored = {**deepcopy(message), 'id': damaged_id}
-    for segment in restored['segments']:
-        previous = root / segment['file']
-        segment['file'] = segment['file'].replace(message['id'], damaged_id)
-        (root / segment['file']).write_bytes(previous.read_bytes())
+    restored['segments'] = [{'file': damaged_id + '-000.wav', 'channel': 'caller', 'sample_rate': 16000,
+                             'sample_width': 2, 'channels': 1, 'frames': 320, 'start': 0.0}]
+    with wave.open(str(root / (damaged_id + '-000.wav')), 'wb') as audio:
+        audio.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+        audio.writeframes(b'\x12\x34' * 320)
     damaged = root / (damaged_id + '.json')
     damaged.write_bytes(b'{invalid-metadata')
     original_bad = damaged.read_bytes()
-    waves = {path.name: path.read_bytes() for path in root.glob('*.wav')}
+    def saved_audio():
+        return {path: path.read_bytes() for path in root.parent.rglob('*') if path.suffix in {'.wav', '.opus'}}
+
+    before = saved_audio()
+    assert len(before) == 2
     await async_migrate_account_identities(hass, entry)
     assert json.loads((root / (message['id'] + '.json')).read_text())['mailbox_id'] == 'Archive account'
     assert damaged.read_bytes() == original_bad
-    assert {path.name: path.read_bytes() for path in root.glob('*.wav')} == waves
+    assert saved_audio() == before
     issue_id = 'archive_record_' + entry.entry_id + '_' + damaged.name
     assert ir.async_get(hass).async_get_issue('voip_stack', issue_id).is_fixable
     device = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id,
@@ -172,7 +178,7 @@ async def test_corrupt_archive_metadata_does_not_block_healthy_rebind_and_repair
     result = await manager.async_configure(result['flow_id'], {'account': device.id})
     assert result['type'] == 'create_entry', result
     assert json.loads(damaged.read_text())['mailbox_id'] == 'Archive account'
-    assert {path.name: path.read_bytes() for path in root.glob('*.wav')} == waves
+    assert saved_audio() == before
     assert ir.async_get(hass).async_get_issue('voip_stack', issue_id) is None
 
 

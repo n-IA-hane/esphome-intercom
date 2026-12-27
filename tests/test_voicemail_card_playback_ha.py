@@ -1,12 +1,10 @@
-"""Card playback uses the current account's call and explicit DTMF selection."""
+"""Card playback calls the selected message's address with the current account."""
 
 import asyncio
-import json
+import math
 import struct
-from types import SimpleNamespace
 
 import pytest
-from aiohttp import WSMsgType
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.exceptions import ServiceValidationError
 
@@ -16,10 +14,10 @@ from custom_components.voip_stack.ha.configuration.store import config_entry
 from custom_components.voip_stack.ha.configuration.voicemail_config import require_voicemail_config
 from custom_components.voip_stack.ha.media.mailbox import get_archive
 from custom_components.voip_stack.ha.sip.trunk_runtime import async_stop_sip_trunk
-from custom_components.voip_stack.ha.web.mailbox_api import _call_selections
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.pbx.call.causes import TerminalReason
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
+from custom_components.voip_stack.pbx.plan.mailbox_address import message_address
 from .native_document_test_inputs import begin_call, register_documents, until
 from .test_automation_originate_ha import lab as lab
 from .test_trunk_calls_ha import trunks as trunks
@@ -29,8 +27,7 @@ pytestmark = pytest.mark.ha
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("voice", [{}, {"tts_entity_id": "tts.missing", "language": "it"}])
-@pytest.mark.parametrize("remove", [False, True])
-async def test_card_selects_only_requested_recording_without_voice(trunks, tmp_path, hass_admin_user, voice, remove):
+async def test_card_plays_only_the_requested_recording_without_voice(trunks, tmp_path, hass_admin_user, voice):
     lab = trunks
     await async_stop_sip_trunk(lab.hass)
     lab.runtime.trunk_configs = {}
@@ -52,30 +49,20 @@ async def test_card_selects_only_requested_recording_without_voice(trunks, tmp_p
     context = await register_documents(lab, (source,), hass_admin_user, ("kitchen-document",))
     archive = await get_archive(lab.hass)
     messages = []
-    for level in (1100, 2200):
+    for level in (6000, 1000):
         writer = await archive.begin("kitchen", caller="Caller")
-        assert writer.offer(struct.pack("<h", level) * 3200, AudioFormat(16000, frame_ms=20))
+        tone = [round(level * math.sin(2 * math.pi * 800 * index / 16000)) for index in range(6400)]
+        assert writer.offer(struct.pack("<6400h", *tone), AudioFormat(16000, frame_ms=20))
         messages.append((await writer.finish())["id"])
     tasks = []
     try:
-        session, document, command = await begin_call(lab, source, "*97", "kitchen-document", context, tasks)
+        session, document, command = await begin_call(lab, source, message_address(messages[0]), "kitchen-document", context, tasks)
         await command
-        selections = await _call_selections(lab.hass, session.call_id, "kitchen")
-        assert selections[messages[0]] == "02#"
-        with pytest.raises(ValueError, match="own mailbox"):
-            await _call_selections(lab.hass, session.call_id, "another")
-        for digit in selections[messages[0]] + ("2" if remove else ""):
-            document.socket.messages.put_nowait(SimpleNamespace(type=WSMsgType.TEXT,
-                data=json.dumps({"type": "dtmf", "digit": digit, "duration_ms": 80})))
-        if remove:
-            await until(lambda: [entry["id"] for entry in archive.list("kitchen")] == [messages[1]])
-            assert not archive.message(messages[1], "kitchen")["read"]
-            return
         async with asyncio.timeout(3):
             while True:
                 frame = decode_audio_frame(await document.socket.frames.get())
-                if any(frame):
-                    assert 1090 <= struct.unpack_from("<h", frame, len(frame) // 2)[0] <= 1110
+                # Only the requested message is loud enough.
+                if max(map(abs, struct.unpack(f"<{len(frame) // 2}h", frame)), default=0) > 4000:
                     break
         await until(lambda: archive.message(messages[0], "kitchen")["read"])
         assert not archive.message(messages[1], "kitchen")["read"]

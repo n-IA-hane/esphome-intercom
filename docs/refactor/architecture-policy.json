@@ -739,16 +739,16 @@
     "core/mailbox_media.py": {
       "component": "core.protocol",
       "layer": "core",
-      "responsibility": "Publish readable voicemail paths and convert Ogg Opus through PyAV.",
+      "responsibility": "Name voicemail files and read their audio and transcripts.",
       "review": "existing core boundary; violations remain errors",
       "target": "core/mailbox_media.py"
     },
-    "core/mailbox_wave.py": {
+    "core/opus_recorder.py": {
       "component": "core.protocol",
       "layer": "core",
-      "responsibility": "Finalize a format-changing recording as one canonical mailbox WAV.",
+      "responsibility": "Write incoming PCM straight to the final Ogg Opus voicemail.",
       "review": "existing core boundary; violations remain errors",
-      "target": "core/mailbox_wave.py"
+      "target": "core/opus_recorder.py"
     },
     "core/media/__init__.py": {
       "component": "core.media",

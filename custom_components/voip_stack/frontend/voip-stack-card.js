@@ -3320,9 +3320,8 @@ class VoipStackCard extends HTMLElement {
           this._renderMailbox(message.id);
           this._render();
         },
-        () => message.transcription?.text
-          ? this._transcriptAction(message, "delete") : this._mailboxMessage(message.id, true),
-        () => this._mailboxMessage(message.id, false));
+        () => this._mailboxAction(message, "delete"),
+        () => this._playMailboxMessage(message));
       reader.back.disabled = reader.remove.disabled = reader.play.disabled = this._mailboxBusy;
       this._els.reader = reader;
       panel.appendChild(reader.article);
@@ -3331,9 +3330,9 @@ class VoipStackCard extends HTMLElement {
     const mailbox = buildMailboxList(this._mailboxMessages, language, translate, {
       busy: this._mailboxBusy,
       onBack: () => this._closeMailbox(),
-      onPlay: message => this._mailboxMessage(message.id, false),
+      onPlay: message => this._playMailboxMessage(message),
       onOpen: (message, transcript) => {
-        if (transcript) return this._transcriptAction(message, "read");
+        if (transcript) return this._mailboxAction(message, "read");
         this._mailboxDetail = message;
         this._renderMailbox();
         this._render();
@@ -3360,7 +3359,7 @@ class VoipStackCard extends HTMLElement {
     } else if (backFocused) mailbox.back.focus({preventScroll: true});
   }
 
-  async _transcriptAction(message, action) {
+  async _mailboxAction(message, action) {
     if (this._mailboxBusy || !this._isSipAccountMode() || this._accountSnapshot?.can_control === false) return;
     const endpoint = this._getAccountEndpointId();
     const generation = this._lifecycleGeneration;
@@ -3375,7 +3374,8 @@ class VoipStackCard extends HTMLElement {
         endpoint_id: endpoint, message_id: message.id, action, include_text: action === "read"});
       if (!current()) return;
       if (action === "read" && result.text && this._mailboxOpen) {
-        this._mailboxDetail = {id: message.id, caller: message.caller, created_at: message.created_at,
+        this._mailboxDetail = {id: message.id, address: message.address,
+          caller: message.caller, created_at: message.created_at,
           caller_name: message.caller_name, caller_number: message.caller_number,
           transcription: {text: result.text}};
       } else if (action === "delete") {
@@ -3407,110 +3407,60 @@ class VoipStackCard extends HTMLElement {
     }
   }
 
-  async _mailboxMessage(messageId, remove) {
+  async _playMailboxMessage(message) {
     if (this._mailboxBusy || !this._isSipAccountMode()) return;
     const endpointId = this._getAccountEndpointId();
     const deviceId = this._getConfigDeviceId();
     const lifecycle = this._lifecycleGeneration;
-    const sameView = () => this._isSipAccountMode() && this._lifecycleGeneration === lifecycle &&
-      this._getAccountEndpointId() === endpointId && this._getConfigDeviceId() === deviceId;
-    const sameOccurrence = scope => !!scope && sameView() &&
-      this._sessionCallId() === scope.call_id && this._sessionCallGeneration() === scope.generation;
+    const operation = {};
+    const current = () => this._mailboxOperation === operation && this._isSipAccountMode() &&
+      this._lifecycleGeneration === lifecycle && this._getAccountEndpointId() === endpointId &&
+      this._getConfigDeviceId() === deviceId;
     const activeCall = () => ["calling", "remote_ringing", "ringing", "answering", "in_call", "held", "connecting", "terminating"]
       .includes(this._accountSnapshot?.state);
-    const mayControl = scope => sameOccurrence(scope) && this._accountSnapshot?.can_control === true && activeCall();
-    const active = activeCall();
-    let callId = active ? this._sessionCallId() : "";
-    let scope = callId ? {endpoint_id: endpointId, call_id: callId,
-      generation: this._sessionCallGeneration()} : null;
     const playback = this._mailboxPlaybackScope;
-    if (scope && (!Number.isSafeInteger(scope.generation) || scope.generation <= 0 ||
-        playback?.endpoint_id !== endpointId || playback?.call_id !== callId ||
-        playback?.generation !== scope.generation)) {
+    const listening = activeCall() && playback?.endpoint_id === endpointId &&
+      playback.call_id === this._sessionCallId() && playback.generation === this._sessionCallGeneration();
+    if (activeCall() && !listening) {
       this._showError("End the current call before opening voicemail.");
       return;
     }
-    // Playback owns a real voicemail call. Return to the phone before its
-    // first snapshot so that hangup stays reachable throughout the call.
+    // Playback owns a real voicemail call. Return to the phone first so that
+    // hangup stays reachable throughout the call.
     this._mailboxOpen = false;
     this._mailboxDetail = null;
     this._mailboxRequest++;
-    const operation = {};
     this._mailboxOperation = operation;
     this._mailboxBusy = true;
     this._renderMailbox();
     this._render();
-    let unsubscribe = null;
-    let timer = null;
     try {
-      if (!callId) {
-        // Mailbox playback and DTMF are an audio application. Override this
-        // call's intent before camera permission/preparation, never the phone preference.
-        const reply = await this._startCall("mailbox", { sendVideo: false });
-        if (!sameView() || this._mailboxOperation !== operation) return;
-        callId = reply?.call_id || "";
-        if (!callId || reply?.superseded || !Number.isSafeInteger(reply.generation) || reply.generation <= 0) {
-          throw new Error("The voicemail call could not start.");
-        }
-        scope = Object.freeze({endpoint_id: endpointId, call_id: callId, generation: reply.generation});
-        if (!mayControl(scope)) return;
-        // This records the intention's occurrence, not ownership of a Call.
-        // Every later action still requires the current server projection.
-        this._mailboxPlaybackScope = scope;
-      }
-      if (!mayControl(scope)) return;
-      const snapshot = await this._hass.callWS({
-        type: "voip_stack/voicemail/list", endpoint_id: endpointId, call_id: callId, message_id: messageId,
-      });
-      if (!mayControl(scope)) return;
-      const digits = snapshot.selections?.[messageId];
-      if (!digits || !snapshot.messages.some((item) => item.id === messageId)) {
-        throw new Error("That message is no longer available in this call.");
-      }
-      let confirmation = null;
-      if (remove) {
-        let confirm;
-        confirmation = new Promise((resolve) => { confirm = resolve; });
-        unsubscribe = await this._hass.connection.subscribeEvents((event) => {
-          const data = event.data || {};
-          if (data.call_id === callId && data.generation === scope.generation && data.mailbox_id === endpointId &&
-              data.message_id === messageId && data.operation === "deleted") confirm(true);
-        }, "voip_stack_voicemail_operation");
-        if (!mayControl(scope)) return;
-        timer = setTimeout(() => confirm(false), 10000);
-      }
-      for (const digit of digits + (remove ? "2" : "")) {
-        if (!mayControl(scope) || !voipStackEngine.sendDtmf(digit, scope)) {
-          throw new Error("The voicemail call has ended.");
-        }
-      }
-      if (confirmation) {
-        const confirmed = await confirmation;
-        if (!mayControl(scope)) return;
-        if (!confirmed) throw new Error("Voicemail deletion was not confirmed.");
+      if (!message.address) throw new Error("The voicemail call could not start.");
+      if (listening) {
         await this._hangup();
+        if (!current()) return;
+        if (activeCall()) throw new Error("End the current call before opening voicemail.");
       }
+      // Playback is audio only. Override this call's camera before permission
+      // and preparation, never the phone preference.
+      const reply = await this._startCall(message.address, { sendVideo: false });
+      if (!current()) return;
+      if (!reply?.call_id || reply.superseded || !Number.isSafeInteger(reply.generation) || reply.generation <= 0) {
+        throw new Error("The voicemail call could not start.");
+      }
+      // This records the intention's occurrence, not ownership of a Call.
+      this._mailboxPlaybackScope = Object.freeze({endpoint_id: endpointId, call_id: reply.call_id,
+        generation: reply.generation});
     } catch (err) {
-      if (sameView() && (!scope || sameOccurrence(scope))) {
-        const failure = err.message || String(err);
-        let cleanupFailure = "";
-        if (mayControl(scope)) {
-          await this._hangup();
-          cleanupFailure = this._errorMsg;
-        }
-        if (sameView() && (!scope || sameOccurrence(scope))) {
-          this._showError(cleanupFailure && cleanupFailure !== failure ? `${failure} ${cleanupFailure}` : failure);
-        }
-      }
+      if (current()) this._showError(err.message || String(err));
     } finally {
-      if (timer) clearTimeout(timer);
-      if (unsubscribe) unsubscribe();
       if (this._mailboxOperation === operation) {
+        const refresh = current();
         this._mailboxOperation = null;
         this._mailboxBusy = false;
-        if (sameView()) {
+        if (refresh) {
           await this._loadMailbox();
-          if (sameView()) this._render();
+          this._render();
         }
       }
     }

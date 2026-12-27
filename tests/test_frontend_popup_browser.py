@@ -2880,7 +2880,7 @@ def test_transcript_read_after_remount_cannot_hold_controls_or_reveal_stale_text
       const original=hass.callWS;
       hass.callWS=request=>request.type==="voip_stack/voicemail/message"
         ? new Promise(resolve=>window.releaseRead=resolve) : original(request);
-      window.pending=mailboxCard._transcriptAction({...first,
+      window.pending=mailboxCard._mailboxAction({...first,
         transcription:{status:"complete",text:"old preview"}},"read");
       mailboxCard.remove();
       root.shadowRoot.append(mailboxCard);

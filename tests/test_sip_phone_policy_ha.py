@@ -136,7 +136,6 @@ async def test_native_sip_noanswer_reaches_own_mailbox(
     from custom_components.voip_stack.ha.media.mailbox import get_archive
     from custom_components.voip_stack.ha.configuration.const import EVENT_VOICEMAIL_RECEIVED
     from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
-    import wave
     import numpy as np
 
     from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
@@ -265,13 +264,9 @@ async def test_native_sip_noanswer_reaches_own_mailbox(
         archive = await get_archive(runtime.hass)
         messages = archive.list(destination_id)
         assert len(messages) == 1 and messages[0]["caller"] == "transfer_a"
-        with wave.open(
-            str(archive.segment_path(messages[0]["id"], destination_id)), "rb"
-        ) as wav:
-            rate = wav.getframerate()
-            samples = np.frombuffer(
-                wav.readframes(wav.getnframes()), dtype="<i2"
-            ).astype(float)
+        rate = 48000
+        samples = np.frombuffer(b"".join([frame async for frame in archive.pcm_frames(
+            messages[0]["id"], destination_id)]), dtype="<i2").astype(float)
         spectrum = np.abs(np.fft.rfft(samples * np.hanning(len(samples))))
         peak = float(np.argmax(spectrum[1:]) + 1) * rate / len(samples)
         assert abs(peak - 450) < 5

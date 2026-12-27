@@ -15,6 +15,11 @@ added. A removed or renamed one needs an entry on this page.
   `queuepause+1002`. Existing keys with a hyphen continue to work.
 - **Voicemail.** Keep the mailbox enabled if you need its messages. As in
   previous versions, switching it off removes the recordings, PIN and settings.
+- **Voicemail files.** New messages are always Ogg Opus, and the `audio_format`
+  setting no longer has an effect. A `message_id` is now the mailbox folder and
+  file name, such as `Test/Casa-2026-12-27_12-05-38`. Automations that take it
+  from the trigger or event need no changes. Replace any `message_id` or file
+  path you wrote by hand or saved in a helper.
 - **ESP phones.** Install the updated firmware for touchscreen control and
   the new keypad shortcut on Spotpear FULL. Check your saved microphone gain
   and test incoming and outgoing calls after updating.

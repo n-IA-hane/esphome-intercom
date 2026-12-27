@@ -5104,7 +5104,7 @@
         },
         "audio_format": {
           "name": "Format d'enregistrement",
-          "description": "Choisissez WAV (par défaut) ou Ogg Opus compressé pour les nouveaux messages."
+          "description": "N'a plus d'effet. Les nouveaux messages sont toujours enregistrés en Ogg Opus."
         },
         "transcription_enabled": {
           "name": "Transcrire les nouveaux messages",

@@ -6,7 +6,6 @@ from custom_components.voip_stack.ha.runtime.entry import integration_services a
 import asyncio
 import re
 import socket
-import wave
 from contextlib import closing
 
 import numpy as np
@@ -45,7 +44,7 @@ PROVIDER_HOST = "127.0.0.42"
     ("unavailable_response", True, False), ("unavailable_response", False, False),
 ])
 async def test_trunk_account_policy_deposits_caller_audio_twice(
-    trunks, registered_phones, tmp_path, monkeypatch, caplog, policy, rtp_digits, select_digits,
+    trunks, registered_phones, tmp_path, monkeypatch, caplog, policy, rtp_digits, select_digits, received_voice,
 ):
     runtime, hass = trunks, trunks.hass
     listener = ("127.0.0.1", runtime.runtime.transport_config["sip_port"])
@@ -166,9 +165,7 @@ async def test_trunk_account_policy_deposits_caller_audio_twice(
             messages = archive.list(mailbox_id)
             assert len(messages) == attempt + 1
             message = next(m for m in messages if m["id"] == deposited["message_id"])
-            with wave.open(str(archive.segment_path(message["id"], mailbox_id)), "rb") as audio:
-                assert audio.getframerate() == 16000 and audio.getsampwidth() == 2
-                assert tone.astype("<i2").tobytes() * 8 in audio.readframes(audio.getnframes())
+            assert tone.astype("<i2").tobytes() * 8 in received_voice(archive, message["id"], mailbox_id)
             async with asyncio.timeout(3):
                 while runtime.calls.sessions:
                     await asyncio.sleep(.01)

@@ -52,3 +52,27 @@ def runtime_native_core_headers(request, tmp_path_factory):
             os.environ.pop("CPLUS_INCLUDE_PATH", None)
         else:
             os.environ["CPLUS_INCLUDE_PATH"] = previous
+
+
+@pytest.fixture
+def received_voice(monkeypatch):
+    """Return the exact PCM given to a saved message, checking the Opus file holds all of it."""
+    from custom_components.voip_stack.core.opus_recorder import OpusRecorder
+
+    given = {}
+    write = OpusRecorder.write
+
+    def tap(recorder, pcm, fmt, offset):
+        given.setdefault(recorder.path, bytearray()).extend(pcm)
+        write(recorder, pcm, fmt, offset)
+
+    monkeypatch.setattr(OpusRecorder, "write", tap)
+
+    def voice(archive, message_id, mailbox_id):
+        path = archive.segment_path(message_id, mailbox_id)
+        assert path.suffix == ".opus" and path.read_bytes().startswith(b"OggS")
+        segment, = archive.message(message_id, mailbox_id)["segments"]
+        assert segment["frames"] > 0
+        return bytes(given[path])
+
+    return voice

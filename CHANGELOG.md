@@ -28,11 +28,19 @@ Every PBX function now has [one readable name](docs/FEATURE_ADDRESSES.md) that
 future releases will keep. Provisioned phones call `mailbox` for voicemail and
 its message light. A supported Fanvil BLF key answers a ringing colleague with
 `pickup+101`.
-The phone card listens to messages through `mailbox` too. Dial `mailbox*1` or
-`*97*1` to open your newest message directly. The `*97` and `*8101`
+The phone card and phone menus open a message by its date and time, such as
+`mailbox*2026-12-08_16-27-04`. This is also the ending of its file name. The `*97` and `*8101`
 codes remain as aliases, so existing keys and automations need no changes.
 In **Reconfigure > Function codes** you can also choose a numeric prefix to sign
 in to a queue or pause. The phones receive the new settings at their next provisioning update.
+
+### Voicemail is one clear file
+
+A new message is saved directly as Ogg Opus while the caller speaks, for example
+`Test/Casa-2026-12-27_12-05-38.opus`. The folder is the mailbox and the file name
+is the caller, date and time. The same name identifies the message in events,
+actions, the card and phone menus. Earlier messages take their new name at the
+first start and keep their audio.
 
 ### Stay in control during a call
 

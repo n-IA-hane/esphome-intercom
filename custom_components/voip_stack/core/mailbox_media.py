@@ -7,14 +7,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 from datetime import datetime
-import errno
 import os
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 import unicodedata
+
+# <account folder>/<caller>-<date>_<time>, numbered when two share a second.
+MESSAGE_DATE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}(?:-(?:[2-9]|[1-9][0-9]))?"
+MESSAGE_NAME = re.compile(rf"(?![ .])[\w +().-]+/(?![ .])[\w +().-]+-({MESSAGE_DATE})")
 
 
 def _label(value: str, fallback: str) -> str:
@@ -28,23 +31,36 @@ def _label(value: str, fallback: str) -> str:
     return value or fallback
 
 
+def message_names(account: str, caller: str, created: float) -> Iterator[str]:
+    """Name a message by its folder, caller and local time, then number a clash."""
+    stamp = datetime.fromtimestamp(created).strftime("%Y-%m-%d_%H-%M-%S")
+    name = f"{_label(account, 'Mailbox')}/{_label(caller, 'Unknown')}-{stamp}"
+    yield name
+    yield from (f"{name}-{index}" for index in range(2, 100))
+
+
+def message_date(name: str) -> str:
+    """The date and time that end a message name, or nothing for another name."""
+    match = MESSAGE_NAME.fullmatch(name)
+    return match[1] if match else ""
+
+
 def media_root(root: Path) -> Path:
     return root.parent / "VoIP_Stack"
 
 
 def media_path(root: Path, name: str, *, text: bool = False) -> Path:
-    """Accept only the relative account/file pair written by publish_audio."""
+    """Accept only the relative account/file pair of a message."""
     account, sep, filename = name.partition("/")
     if (not sep or not account or not filename or _label(account, "") != account
             or not re.fullmatch(r"[\w +().-]+-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(?:-\d+)?\.(?:wav|opus)", filename)
             or filename.startswith((".", " "))):
         raise ValueError("Invalid voicemail media reference")
-    base = media_root(root)
-    directory = base / account
+    directory = media_root(root) / account
     path = directory / filename
     if text:
         path = directory / "txt" / (path.stem + ".txt")
-    if any(item.is_symlink() for item in (base, directory, path.parent, path)):
+    if path.is_symlink():
         raise ValueError("Voicemail media cannot use symbolic links")
     return path
 
@@ -58,7 +74,7 @@ def remove_empty_folders(root: Path, names: set[str]) -> None:
         except ValueError:
             continue
     for directory in directories:
-        for folder in (directory / "txt", directory):
+        for folder in (directory / "txt", directory, root / directory.name):
             try:
                 folder.rmdir()
             except OSError:
@@ -82,28 +98,6 @@ def published_size(root: Path) -> int:
     return size
 
 
-def publish_audio(root: Path, source: Path, account: str, caller: str, created: float) -> tuple[str, Path]:
-    """Link the completed file exclusively, retaining its original until metadata commits."""
-    directory = _label(account, "Mailbox")
-    stamp = datetime.fromtimestamp(created).strftime("%Y-%m-%d_%H-%M-%S")
-    base = f"{_label(caller, 'Unknown')}-{directory}-{stamp}"
-    for index in range(1, 1001):
-        stem = base if index == 1 else f"{base}-{index}"
-        name = f"{directory}/{stem}{source.suffix}"
-        path = media_path(root, name)
-        media_root(root).mkdir(mode=0o700, exist_ok=True)
-        path.parent.mkdir(mode=0o700, exist_ok=True)
-        if media_path(root, name, text=True).exists() or path.with_suffix(
-                ".wav" if source.suffix == ".opus" else ".opus").exists():
-            continue
-        try:
-            os.link(source, path, follow_symlinks=False)
-        except FileExistsError:
-            continue
-        return name, path
-    raise FileExistsError("Voicemail filename collision limit reached")
-
-
 def publish_text(path: Path, content: bytes) -> None:
     path.parent.mkdir(mode=0o700, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, mode="wb", prefix=".voicemail-") as stream:
@@ -113,36 +107,13 @@ def publish_text(path: Path, content: bytes) -> None:
         os.link(stream.name, path)
 
 
-def encode_opus(source: Path, target: Path, capacity: int) -> int:
-    """Stream native PCM into an Ogg Opus file, bounding disk usage during conversion."""
-    import av
-
-    class Output:
-        def write(self, data: bytes) -> int:
-            if stream.tell() + len(data) > capacity:
-                raise OSError(errno.ENOSPC, "Opus conversion exceeds archive quota")
-            return stream.write(data)
-
-    samples = 0
-    with os.fdopen(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
-        with av.open(str(source), format="wav") as wav, av.open(Output(), "w", format="ogg") as output:
-            encoder = output.add_stream("libopus", rate=48000)
-            encoder.layout = "mono"
-            encoder.bit_rate = 32000
-            converter = av.AudioResampler(format="s16", layout="mono", rate=48000)
-            for audio in wav.decode(audio=0):
-                for frame in converter.resample(audio):
-                    samples += frame.samples
-                    output.mux(encoder.encode(frame))
-            for frame in converter.resample(None):
-                samples += frame.samples
-                output.mux(encoder.encode(frame))
-            output.mux(encoder.encode(None))
-        if not samples:
-            raise ValueError("Empty Opus recording")
-        stream.flush()
-        os.fsync(stream.fileno())
-    return samples
+def opus_samples(path: Path) -> int:
+    """Count what an interrupted recording holds."""
+    reader = OpusReader(path)
+    try:
+        return sum(len(frame) // 2 for frame in reader.frames)
+    finally:
+        reader.close()
 
 
 class OpusReader:

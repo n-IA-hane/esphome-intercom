@@ -2355,60 +2355,37 @@ assert.equal(engine.hasLocalMedia("hangup-rejected", "default"), true);
 assert.match(rejectedHangup._errorMsg, /hangup denied/i);
 engine.terminateAccountCall = previousTerminate;
 
-// Mailbox shortcuts use the existing phone call and DTMF. A retained Call-ID
-// in idle history must not be mistaken for a live call owned by someone else.
+// Listening calls the message's own address. A retained Call-ID in idle
+// history must not be mistaken for a live call owned by someone else.
 const mailbox = makeCard();
 mailbox._render = () => {{}};
 mailbox._renderMailbox = () => {{}};
 mailbox._loadMailbox = async () => {{}};
 mailbox._accountSnapshot = {{endpoint_id: "default", state: "in_call", call_id: "ordinary-call", generation: 7, can_control: true}};
-let mailboxStarts = 0;
-mailbox._startCall = async (destination) => {{
-  mailboxStarts++;
-  assert.equal(destination, "mailbox");
+const mailboxSteps = [];
+mailbox._startCall = async (destination, options) => {{
+  mailboxSteps.push(destination);
+  assert.equal(options.sendVideo, false);
   mailbox._accountSnapshot = {{endpoint_id: "default", state: "in_call", call_id: "mailbox-call", generation: 8, can_control: true}};
-  engine.callId = "mailbox-call";
   return {{state: "in_call", call_id: "mailbox-call", generation: 8}};
 }};
-await mailbox._mailboxMessage("message-id", false);
-assert.equal(mailboxStarts, 0);
+const saved = {{id: "Test/Casa-2026-12-27_12-05-38", address: "mailbox*2026-12-27_12-05-38"}};
+await mailbox._playMailboxMessage(saved);
+assert.equal(mailboxSteps.length, 0);
 assert.match(mailbox._errorMsg, /current call/);
 mailbox._accountSnapshot = {{endpoint_id: "default", state: "idle", call_id: "old-finished-call"}};
 mailbox._accountManualTarget = "Desk";
-mailbox._hass.callWS = async (request) => {{
-  assert.equal(request.type, "voip_stack/voicemail/list");
-  assert.equal(request.call_id, "mailbox-call");
-  return {{messages: [{{id: "message-id"}}], selections: {{"message-id": "02#"}}}};
-}};
-const mailboxDigits = [];
-let mailboxNotification;
-let mailboxUnsubscribed = false;
-let mailboxHungUp = false;
-engine.sendDtmf = (digit, scope) => {{
-  assert.equal(scope.endpoint_id, "default");
-  assert.equal(scope.call_id, "mailbox-call");
-  assert.equal(scope.generation, 8);
-  mailboxDigits.push(digit);
-  if (mailboxDigits.join("").endsWith("02#2") && mailboxNotification) mailboxNotification({{data: {{
-    call_id: "mailbox-call", generation: 8, mailbox_id: "default", message_id: "message-id", operation: "deleted",
-  }}}});
-  return true;
-}};
-await mailbox._mailboxMessage("message-id", false);
-assert.equal(mailboxStarts, 1);
-assert.equal(mailboxDigits.join(""), "02#");
+await mailbox._playMailboxMessage({{id: "unnamed", address: ""}});
+assert.equal(mailboxSteps.length, 0, "A message without an address must not call the selected contact");
+await mailbox._playMailboxMessage(saved);
 assert.equal(mailbox._accountManualTarget, "Desk");
-mailbox._hass.connection = {{subscribeEvents: async (cb, type) => {{
-  assert.equal(type, "voip_stack_voicemail_operation");
-  mailboxNotification = cb;
-  return () => {{mailboxUnsubscribed = true;}};
-}}}};
-mailbox._hangup = async () => {{mailboxHungUp = true;}};
-await mailbox._mailboxMessage("message-id", true);
-assert.equal(mailboxStarts, 1);
-assert.equal(mailboxDigits.join(""), "02#02#2");
-assert.equal(mailboxHungUp, true);
-assert.equal(mailboxUnsubscribed, true);
+// Another message replaces the one being played.
+mailbox._hangup = async () => {{
+  mailboxSteps.push("hangup");
+  mailbox._accountSnapshot = {{endpoint_id: "default", state: "idle", call_id: "mailbox-call"}};
+}};
+await mailbox._playMailboxMessage({{id: "Test/Casa-2026-12-27_12-05-38-2", address: "mailbox*2026-12-27_12-05-38-2"}});
+assert.equal(mailboxSteps.join(" "), "mailbox*2026-12-27_12-05-38 hangup mailbox*2026-12-27_12-05-38-2");
 assert.equal(mailbox._mailboxBusy, false);
 
 const pagedMailbox = makeCard();

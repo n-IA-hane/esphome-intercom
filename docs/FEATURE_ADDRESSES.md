@@ -20,8 +20,8 @@ Suppose Kitchen has extension **101**, Alex **401** and the Support queue **1002
 After the plus sign you can use an extension, a name or a saved identifier.
 Upper and lower case are the same in the function name.
 
-To open one of your messages, add its number: `mailbox*1` plays the newest and
-`mailbox*2` the one before it. The keypad forms are `*97*1` and `*97*2`.
+To open one of your messages, add its date and time, as at the end of its media
+file name: `mailbox*2026-12-08_16-27-04`.
 
 ## Keypad aliases
 

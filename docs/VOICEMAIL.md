@@ -2,16 +2,13 @@
 
 A mailbox belongs to a phone, not to a dashboard card. SIP phones and browser clients
 call the same voicemail application. The card displays message
-metadata; listening and deleting use the ordinary call and keypad commands.
+metadata. Listening uses an ordinary call.
 
-Dial `mailbox` to start with the latest message, or add its number to open one
-message: `mailbox*1` is the newest, `mailbox*2` the one before it. On a numeric
-keypad use `*97*1` and `*97*2`. These are the numbers announced in the menu.
-
-The PBX reads the number when the call starts. If a message arrives while a
-phone shows its list, the older messages move down by one until the list is
-opened again. Voicemail announces the number and caller before playing. A
-number without a message plays nothing.
+Dial `mailbox` to start with the latest message. To open one message, add its
+date and time: `mailbox*2026-12-08_16-27-04`. This is the ending of its
+[media file name](#saved-files-and-format) and always means the same message,
+even when others arrive or are deleted. The phone card and phone menus call it
+for you. An address without a message plays nothing.
 
 ## Give each department its own inbox
 
@@ -246,13 +243,12 @@ The SIP account card, popup and Dashboard show **Voicemail** whenever the
 account has saved messages, including messages already read. Open **Voicemail**
 to replace the phone controls with the list. Each row shows the time, the
 caller and a preview when a transcript is available. The **Listen** triangle
-on the right plays the recording through `mailbox` and restores the call controls.
+on the right calls that message and restores the call controls.
 
 Tap a preview to read the full transcript. Opening it marks the message read.
 For a voice-only message, tap the caller to open the message details.
 **Delete** removes the selected message, its recording and any transcript.
-Voice-only deletion waits for confirmation from the voicemail call.
-Reading or deleting a transcript also works during another call.
+Reading and deleting also work during another call.
 **Return** takes you from the message to the list and from the list to
 the phone. Deleting the last message closes the mailbox.
 
@@ -402,32 +398,32 @@ metadata stay out of the phone library.
 
 ## Saved files and format
 
-Choose **Recording format** in **Set voicemail settings**. New messages use
-WAV by default. Choose **Ogg Opus** for smaller, compressed recordings. In
-YAML the field is `audio_format` and its values are `wav` and `opus`.
-This setting affects future deposits in that mailbox. Listening through
-`mailbox`, transcription and `get_voicemail` all use the same saved recording.
+Each message is one Ogg Opus file, written while the caller speaks. Listening
+through `mailbox`, transcription and `get_voicemail` all use that file.
 
 In HA's `local` media directory, or the first configured directory if `local`
 is absent, a new voicemail for Test with a saved transcript looks like this.
 
 ```text
-VoIP_Stack/Test/+391234567890-Test-2026-12-08_16-27-04.opus
-VoIP_Stack/Test/txt/+391234567890-Test-2026-12-08_16-27-04.txt
+VoIP_Stack/Test/+391234567890-2026-12-08_16-27-04.opus
+VoIP_Stack/Test/txt/+391234567890-2026-12-08_16-27-04.txt
 ```
 
-The filename uses the caller, mailbox name and server time. Missing caller
-names use `Unknown`. Unsafe characters are replaced and a numeric suffix
-distinguishes messages saved in the same second. The text file uses UTF-8.
-Account renames preserve existing paths. Earlier WAV files and message
-metadata remain under `voip_stack/` so existing media references keep working.
-Use the message ID for automations and leave managed filenames unchanged.
-Access to files through HA Media follows Home Assistant's media permissions.
+The folder is the mailbox and the file name is the caller and server time.
+Missing caller names use `Unknown`. Unsafe characters are replaced and a
+numeric suffix distinguishes messages saved in the same second. The text file
+uses UTF-8.
 
-When the incoming format changes during a call, VoIP Stack first combines
-the recorded fragments into one WAV, preserving gaps. If Opus conversion or
-publication fails, the original WAV remains playable. Deleting a message
-removes its audio and saved text together.
+This name identifies the message everywhere. Without the extension it is the
+`message_id` in events, triggers and actions, for example
+`Test/+391234567890-2026-12-08_16-27-04`. Its ending is the address to dial.
+Renaming an account keeps the names of its saved messages. Leave the files in
+place and delete messages from the card, a phone or the voicemail menu.
+
+Messages saved by earlier versions take their new name at the first start.
+Their audio is unchanged, so WAV recordings remain WAV and still play.
+Access to files through HA Media follows Home Assistant's media permissions.
+Deleting a message removes its audio and saved text together.
 
 ## Storage and deletion
 

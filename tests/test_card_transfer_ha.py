@@ -236,13 +236,10 @@ async def test_card_transfers_retained_sip_peer_to_mailbox_when_peer_rejects_ref
         await caller.terminate()
         deposited_message = await asyncio.wait_for(saved.get(), 4)
         assert deposited_message["mailbox_id"] == "bedroom1"
-        path = archive.segment_path(deposited_message["message_id"], "bedroom1")
-        with wave.open(str(path), "rb") as recording_file:
-            rate = recording_file.getframerate()
-            assert (rate, recording_file.getsampwidth(), recording_file.getnchannels()) == (16000, 2, 1)
-            samples = struct.unpack(f"<{recording_file.getnframes()}h",
-                recording_file.readframes(recording_file.getnframes()))
-        assert len(samples) >= 3200
+        rate = 48000
+        recorded = b"".join([frame async for frame in archive.pcm_frames(deposited_message["message_id"], "bedroom1")])
+        samples = struct.unpack(f"<{len(recorded) // 2}h", recorded)
+        assert len(samples) >= 9600
         def power(frequency):
             return abs(sum(value * complex(math.cos(2 * math.pi * frequency * index / rate),
                 math.sin(2 * math.pi * frequency * index / rate)) for index, value in enumerate(samples)))

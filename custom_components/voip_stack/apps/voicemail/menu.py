@@ -12,10 +12,11 @@ import logging
 from contextlib import aclosing
 from functools import partial
 from collections.abc import AsyncGenerator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from . import MailboxServices
 from ...core.audio_format import AudioFormat, PcmFormat
+from ...core.mailbox_media import message_date
 from ...core.media_archive import ArchiveError, MediaArchive
 from ...pbx.input.call_ivr import CallIVR
 from ...pbx.application import ApplicationCall
@@ -45,8 +46,6 @@ class VoicemailMenu:
     caller_endpoint_id: str
     settings: MenuSettings
     ivr: CallIVR | None = None
-    message_ids: tuple[str, ...] = ()
-    ready: asyncio.Event = field(default_factory=asyncio.Event)
     selection: str = ""
 
     def _menu(self) -> CallIVR:
@@ -148,21 +147,21 @@ class VoicemailMenu:
             archive = self.services.archive
             # Numbering is a snapshot. Another call's delete/new message never
             # turns this session's selected number into a different message.
-            messages = self.message_ids = tuple(entry["id"] for entry in archive.list(self.mailbox_id))
-            self.ready.set()
+            messages = tuple(entry["id"] for entry in archive.list(self.mailbox_id))
             self.call.record(CallActivityKind.VOICEMAIL_MENU_READY, activity_account=self.mailbox_id)
             selected, play = 0, True
             if self.selection:
-                selected = int(self.selection) - 1
-                if selected >= len(messages):
+                dates = [message_date(message) for message in messages]
+                if self.selection not in dates:
                     await self.say("missing")
                     return
+                selected = dates.index(self.selection)
             elif not messages:
                 await self.say("empty")
                 return
             elif self.settings.language is None:
-                # The card obtains this call's snapshot before sending 0<number>#.
-                # Never start or delete the newest recording by default.
+                # Without a menu voice, wait for 0<number># and never start or
+                # delete the newest recording by default.
                 play = False
             else:
                 await self.say("count", count=len(messages))
@@ -224,17 +223,14 @@ class VoicemailMenu:
             intent = TerminationIntent(TerminalReason.APPLICATION_FAILED, detail="voicemail_menu_failed", observation=CallState.IDLE)
             _LOGGER.exception("Voicemail menu failed call_id=%s", self.call.facts.call_id)
         finally:
-            self.ready.set()
             if self.ivr is not None:
                 await self.ivr.close()
             self.call.finish(intent)
 
     def stopping(self, _reason: str) -> None:
-        """Release any waiter still blocked on menu admission."""
-        self.ready.set()
+        """Leave participation retirement to the common host."""
 
     async def close(self) -> None:
-        """Release readiness waiters and close this menu's keypad and playback acquisition."""
-        self.ready.set()
+        """Close this menu's keypad and playback acquisition."""
         if self.ivr is not None:
             await self.ivr.close()

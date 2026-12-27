@@ -8,7 +8,14 @@
 
 import re
 
+from ...core.mailbox_media import MESSAGE_DATE, message_date
 from .feature_address import Feature, FeatureCodes, parse_feature_address
+
+
+def message_address(message_id: str) -> str:
+    """The address that plays one message of the caller's own mailbox."""
+    date = message_date(message_id)
+    return f"{Feature.MAILBOX.value}*{date}" if date else ""
 
 
 def parse_mailbox_address(target: object, codes: FeatureCodes = FeatureCodes()) -> tuple[str, str] | None:
@@ -24,12 +31,12 @@ def parse_mailbox_address(target: object, codes: FeatureCodes = FeatureCodes()) 
             return ("own", "") if selector is None else ("access", selector)
         if feature is Feature.VOICEMAIL and selector is not None:
             return "deposit", selector
-    # One message of the caller's own mailbox, numbered as in the spoken menu.
+    # One message of the caller's own mailbox, by the date and time that end its file name.
     for own in (codes.own, Feature.MAILBOX):
         if own and lower.startswith(own + "*"):
             selection = raw[len(own) + 1:]
-            if re.fullmatch(r"0*[1-9][0-9]{0,3}", selection):
-                return "own", str(int(selection))
+            if re.fullmatch(MESSAGE_DATE, selection):
+                return "own", selection
     if lower == codes.login:
         return "login", ""
     if codes.deposit and raw.startswith(codes.deposit):

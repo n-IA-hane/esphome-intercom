@@ -5104,7 +5104,7 @@
         },
         "audio_format": {
           "name": "Formát nahrávky",
-          "description": "Pro nové zprávy vyberte WAV (výchozí) nebo komprimovaný Ogg Opus."
+          "description": "Již nemá žádný účinek. Nové zprávy se vždy ukládají ve formátu Ogg Opus."
         },
         "transcription_enabled": {
           "name": "Přepisovat nové zprávy",

@@ -5104,7 +5104,7 @@
         },
         "audio_format": {
           "name": "Aufnahmeformat",
-          "description": "WAV (Standard) oder komprimiertes Ogg Opus für neue Nachrichten wählen."
+          "description": "Hat keine Wirkung mehr. Neue Nachrichten werden immer als Ogg Opus gespeichert."
         },
         "transcription_enabled": {
           "name": "Neue Nachrichten transkribieren",

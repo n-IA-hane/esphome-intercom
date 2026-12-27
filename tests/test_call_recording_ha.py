@@ -443,7 +443,7 @@ async def test_hangup_while_recording_storage_opens_leaves_no_capture(registered
         with pytest.raises(ServiceValidationError, match='changed'):
             await starting
         assert not archive._active and archive._reserved == 0
-        assert not list(archive.root.iterdir())
+        assert not [path for path in archive.root.rglob("*") if path.is_file()]
         assert not runtime.runtime.rtp_port_pool.snapshot().used_ports
     finally:
         release.set()

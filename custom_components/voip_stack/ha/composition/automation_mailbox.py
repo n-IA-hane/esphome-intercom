@@ -52,7 +52,7 @@ class MailboxAnnouncement(AutomationCall):
         services = MailboxServices(hass, archive, {}, generation=session.generation, party=session.caller)
         self.deposit = VoicemailDeposit(call, services, target.endpoint_id,
             DepositSettings(settings["max_seconds"], resolve_service_timeout(hass, "voicemail_greeting_timeout"),
-                account_name=endpoint.name, audio_format=settings.get("audio_format", "wav")),
+                account_name=endpoint.name),
             recorded_caller=session.caller, caller_number=self.contact.extension,
             caller_name=session.caller, caller_origin=session.routing_origin.ingress)
         output = MailboxOutput(self.deposit)

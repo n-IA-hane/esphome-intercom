@@ -4,7 +4,6 @@ import asyncio
 from dataclasses import replace
 import socket
 import struct
-import wave
 
 import pytest
 from homeassistant.core import callback
@@ -63,7 +62,7 @@ async def send_caller_audio(caller, audio):
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("ingress", ["extension", "trunk"])
 @pytest.mark.parametrize("target", ["3000", "General mailbox", "Taylor", "disabled", "voicemail_only"])
-async def test_receptionist_can_only_deposit_in_selected_mailboxes(conversations, mailbox_lab, ingress, target):
+async def test_receptionist_can_only_deposit_in_selected_mailboxes(conversations, mailbox_lab, ingress, target, received_voice):
     lab = conversations
     assert mailbox_lab.hass is lab.hass
     controls = ["voicemail"] if target == "voicemail_only" else ["status", "transfer", "voicemail"]
@@ -163,8 +162,7 @@ async def test_receptionist_can_only_deposit_in_selected_mailboxes(conversations
         if target != "disabled":
             notice = await asyncio.wait_for(saved.get(), 4)
             assert notice["mailbox_id"] == "bedroom1"
-            with wave.open(str(archive.segment_path(notice["message_id"], "bedroom1")), "rb") as wav:
-                assert struct.pack("<h", 1670) * 160 in wav.readframes(wav.getnframes())
+            assert struct.pack("<h", 1670) * 160 in received_voice(archive, notice["message_id"], "bedroom1")
         assert archive.counts("bedroom1") == (int(target != "disabled"), 0)
         assert archive.counts("kitchen") == (0, 0)
         assert saved.empty()
