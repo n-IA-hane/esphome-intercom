@@ -347,3 +347,30 @@ def test_every_bridged_pair_carries_audio_in_both_directions():
                     violations.append((case, f"packet of {max(map(len, produced))} bytes"))
     assert len(pairs) > 60
     assert not violations, report(violations)
+
+
+# All nonempty ordered subsets. Split by first mapping to keep each case bounded.
+COMMON_MAPPINGS = ("PCMA", "PCMU", "G722", "OPUS", "L16/16000", "L16/48000")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("profile", sorted(PROFILES))
+@pytest.mark.parametrize("first", COMMON_MAPPINGS)
+def test_anonymous_ordered_audio_offers(profile, first):
+    """No client fingerprint, 1,956 offer orders per profile at five packet budgets."""
+    from itertools import permutations
+    from custom_components.voip_stack.core.codec_capabilities import codec_directions
+
+    supported = {name for name in COMMON_MAPPINGS if all(codec_directions(name.split("/")[0]).values())}
+    others = [name for name in COMMON_MAPPINGS if name != first]
+    for size in range(len(others) + 1):
+        for suffix in permutations(others, size):
+            names = (first, *suffix)
+            for packet_ms, maximum in ((None, None), (10, 10), (20, 20), (10, 20), (20, 60)):
+                case = (profile, names, packet_ms, maximum)
+                invite = parse_offer(offer_sdp(names, packet_ms, maximum), profile)
+                if invite is None:
+                    assert not supported.intersection(names), case
+                    continue
+                failures = leg_violations(invite, names, maximum)
+                assert not failures, (case, failures)
