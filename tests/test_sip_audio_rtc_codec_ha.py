@@ -120,13 +120,13 @@ async def test_real_opus_uses_packet_packing_and_skips_decoder_until_pcm_is_need
             for index in range(1, 12):
                 feed.frames.put_nowait(opus_packet(payloads[index], index * 960))
                 await asyncio.sleep(.01)
-            await _until(lambda: len(copied) == 8)
+            await _until(lambda: len(copied) == 12)
             assert pack.call_count == 11 and encode.call_count == 0
             assert decode.call_count == output.call_count == 0
-            assert [payload for payload, _, _ in copied] == payloads[:8]
+            assert [payload for payload, _, _ in copied] == payloads[:12]
             assert all(fmt.payload_type == adapter.target.payload_type and fmt.frame_ms == 20
                        and fmt.max_frame_ms == 20 for _, fmt, _ in copied)
-            assert [(stamp - copied[0][2]) & 0xFFFFFFFF for _, _, stamp in copied] == [960 * i for i in range(8)]
+            assert [(stamp - copied[0][2]) & 0xFFFFFFFF for _, _, stamp in copied] == [960 * i for i in range(12)]
             stats = (await receiver.getStats()).values()
             assert any(row.type == "inbound-rtp" and row.packetsReceived == 12 for row in stats)
             accept = False
@@ -136,7 +136,7 @@ async def test_real_opus_uses_packet_packing_and_skips_decoder_until_pcm_is_need
             frame = await asyncio.wait_for(receiver.track.recv(), 2)
             assert isinstance(frame, AudioFrame) and frame.samples == 960
             await _until(lambda: output.call_count == 4)
-            assert decode.call_count == 4 and len(copied) == 8 and encode.call_count == 0
+            assert decode.call_count == 4 and len(copied) == 12 and encode.call_count == 0
 
 
 @pytest.mark.parametrize("codec,drift,rate", [("pcmu", False, 8000), ("opus", True, 48000)])
@@ -189,7 +189,7 @@ async def test_packet_time_limits_and_reorder_keep_each_payloads_original_type(s
             pli, frames = adapter.add(packet)
             assert not pli
             fallback.extend(frame.timestamp for frame in frames)
-        assert [stamp for _, _, stamp in accepted] == [stamps[i] for i in (0, 2, 4, 5, 7)]
+        assert [stamp for _, _, stamp in accepted] == [stamps[i] for i in (0, 2, 4, 5, 7, 8, 9, 10, 11)]
         assert fallback == [stamps[i] for i in (1, 3, 6)]
         assert all(fmt.frame_ms == fmt.max_frame_ms == 10 and fmt.fmtp == "maxaveragebitrate=28000"
                    for _, fmt, _ in accepted)
@@ -211,3 +211,46 @@ def test_packet_clock_uses_actual_duration(toc, duration):
     assert packet.duration == duration
     with pytest.raises(rtp.RtpError):
         opus_packet(b"\xff", 0)
+
+
+async def test_missing_opus_packet_does_not_hold_good_audio_or_discard_its_predecessor(socket_enabled):
+    peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    transceiver = peer.addTransceiver("audio")
+    delivered = []
+
+    def accept(payload, fmt, timestamp):
+        delivered.append((payload, timestamp))
+        return True
+
+    adapter = RtcAudioCodec(transceiver, accept)
+    description = _sdp(fmtp="minptime=10", preferred=20, maximum=60)
+    now = 0.0
+
+    def send(index, *, ssrc=17):
+        payload = bytes((0xF8, index))
+        packet = RtpPacket(111, sequence_number=(65532 + index) & 65535,
+            timestamp=index * 960, ssrc=ssrc, payload=payload)
+        packet._data = payload
+        with patch("custom_components.voip_stack.drivers.sip.audio_rtc_codec.monotonic", return_value=now):
+            assert adapter.add(packet) == (False, [])
+
+    try:
+        adapter.negotiated(description, description)
+        for index in (0, 1, 2, 3, 5, 6):
+            now = index * .02
+            send(index)
+        assert [ts // 960 for _, ts in delivered] == [0, 1, 2, 3, 5, 6]
+        # Neither the expired packet nor a duplicate can shift later speech.
+        send(4)
+        send(6)
+        send(8)
+        now += .003
+        send(7)
+        assert [ts // 960 for _, ts in delivered] == [0, 1, 2, 3, 5, 6, 7, 8]
+        send(10)
+        send(0, ssrc=21)
+        send(1, ssrc=21)
+        assert [ts // 960 for _, ts in delivered[-2:]] == [0, 1]
+    finally:
+        adapter.close()
+        await peer.close()

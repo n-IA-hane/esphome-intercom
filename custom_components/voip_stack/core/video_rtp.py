@@ -10,9 +10,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 import secrets
 import struct
-from typing import Generic, TypeVar
 
 from . import rtp
+from .rtp import RtpReorderBuffer as RtpReorderBuffer
 
 
 ANNEX_B_START_CODE = b"\x00\x00\x00\x01"
@@ -22,8 +22,6 @@ MAX_ACCESS_UNIT_BYTES = 4 * 1024 * 1024
 MAX_NAL_UNIT_BYTES = 2 * 1024 * 1024
 MAX_ACCESS_UNIT_NALS = 512
 MAX_ACCESS_UNIT_FRAGMENTS = 4096
-DEFAULT_REORDER_DELAY = 0.020
-DEFAULT_REORDER_PACKETS = 128
 _DYNAMIC_RTP_PAYLOAD_TYPES = tuple(range(127, 95, -1))
 _JPEG_SOF_MARKERS = frozenset(
     {
@@ -42,8 +40,6 @@ _JPEG_SOF_MARKERS = frozenset(
         0xCF,
     }
 )
-
-_T = TypeVar("_T")
 
 
 class H264RtpError(ValueError):
@@ -233,90 +229,6 @@ class RtpExtendedSequenceTracker:
         """Start a fresh RTP source generation."""
 
         self._highest = None
-
-
-class RtpReorderBuffer(Generic[_T]):
-    """Small RFC 3550 sequence reorder window with a bounded gap wait.
-
-    The caller supplies monotonic time.  A missing packet delays later packets
-    for at most ``max_delay``; after that the gap is counted and media moves on.
-    No periodic polling task is required because ``next_deadline`` can be used
-    as the timeout of the next queue read.
-    """
-
-    def __init__(
-        self,
-        *,
-        max_delay: float = DEFAULT_REORDER_DELAY,
-        max_packets: int = DEFAULT_REORDER_PACKETS,
-    ) -> None:
-        self.max_delay = max(0.0, float(max_delay))
-        self.max_packets = max(2, int(max_packets))
-        self.expected: int | None = None
-        self._pending: dict[int, tuple[_T, float]] = {}
-        self.duplicates = 0
-        self.late = 0
-        self.lost = 0
-        self.reordered = 0
-        self.max_depth = 0
-
-    @staticmethod
-    def _ahead(sequence: int, expected: int) -> int:
-        return (int(sequence) - int(expected)) & 0xFFFF
-
-    @property
-    def next_deadline(self) -> float | None:
-        if self.expected is None or not self._pending or self.expected in self._pending:
-            return None
-        return min(arrival for _item, arrival in self._pending.values()) + self.max_delay
-
-    def push(self, sequence: int, item: _T, now: float) -> list[_T]:
-        sequence &= 0xFFFF
-        now = float(now)
-        if self.expected is None:
-            self.expected = sequence
-        delta = self._ahead(sequence, self.expected)
-        if delta >= 0x8000:
-            self.late += 1
-            return []
-        if sequence in self._pending:
-            self.duplicates += 1
-            return []
-        if delta:
-            self.reordered += 1
-        self._pending[sequence] = (item, now)
-        self.max_depth = max(self.max_depth, len(self._pending))
-        return self._drain(now, force=len(self._pending) > self.max_packets)
-
-    def flush(self, now: float, *, force: bool = False) -> list[_T]:
-        return self._drain(float(now), force=force)
-
-    def _drain(self, now: float, *, force: bool) -> list[_T]:
-        out: list[_T] = []
-        while self.expected is not None and self._pending:
-            current = self._pending.pop(self.expected, None)
-            if current is not None:
-                out.append(current[0])
-                self.expected = rtp.next_sequence(self.expected)
-                continue
-            oldest = min(arrival for _item, arrival in self._pending.values())
-            if not force and now - oldest < self.max_delay:
-                break
-            nearest = min(
-                self._pending,
-                key=lambda candidate: self._ahead(candidate, self.expected or 0),
-            )
-            skipped = self._ahead(nearest, self.expected)
-            if skipped >= 0x8000:
-                break
-            self.lost += skipped
-            self.expected = nearest
-            force = len(self._pending) > self.max_packets
-        return out
-
-    def reset(self) -> None:
-        self.expected = None
-        self._pending.clear()
 
 
 def split_annex_b(data: bytes) -> list[bytes]:

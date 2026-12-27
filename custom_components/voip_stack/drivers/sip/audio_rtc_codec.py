@@ -7,19 +7,19 @@
 
 MediaStreamTrack.recv() accepts a PyAV packet on send. On receive, aiortc
 1.17.2 exposes decoded frames only. Its single private dependency here is the
-receiver's jitter buffer slot. Delegate every add to the original instance,
-then consume only complete Opus frames accepted by the current destination.
-All other frames follow the original timestamp mapper and PCM decoder.
+receiver's jitter buffer slot. Use the shared RTP sequence window for Opus,
+where each packet is a complete access unit. Other negotiations retain
+aiortc's own jitter buffer. PCM conversion still uses its decoder.
 """
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import replace
 from fractions import Fraction
 import inspect
 import logging
+from time import monotonic
 
 import aiortc
 from av import Packet
@@ -82,14 +82,14 @@ def _supported_buffer(receiver):
     if getattr(aiortc, "__version__", None) != "1.17.2" or type(receiver) is not aiortc.RTCRtpReceiver:
         return None
     try:
-        from aiortc.jitterbuffer import JitterBuffer, JitterFrame
+        from aiortc.jitterbuffer import JitterBuffer, JitterFrame, MAX_MISORDER
 
         buffer = getattr(receiver, _JITTER_SLOT, None)
         if (type(buffer) is not JitterBuffer or buffer.capacity != 16
                 or tuple(inspect.signature(buffer.add).parameters) != ("packet", "retransmitted")
                 or tuple(inspect.signature(JitterFrame).parameters) != ("data", "timestamp")):
             return None
-        return buffer
+        return buffer, JitterFrame, MAX_MISORDER
     except (ImportError, AttributeError, TypeError, ValueError):
         return None
 
@@ -103,11 +103,14 @@ class RtcAudioCodec:
         self.target: RtpPcmFormat | None = None
         self._consume = consume
         self._receiver = transceiver.receiver
-        self._original = _supported_buffer(self._receiver) if transceiver.kind == "audio" else None
-        # JitterFrame omits the original PT. Keep only metadata for one jitter
-        # window, since the latest packet may release several earlier frames.
-        self._payloads: OrderedDict[int, tuple[int, int] | None] = OrderedDict()
-        if self._original is not None:
+        binding = _supported_buffer(self._receiver) if transceiver.kind == "audio" else None
+        self._original = None
+        self._ssrc = None
+        # The playout clock already absorbs jitter. Ordered packets need no
+        # second prefill. Wait less than one 20 ms packet for a missing sequence.
+        self._voice = rtp.RtpReorderBuffer(max_delay=.015, max_packets=2)
+        if binding:
+            self._original, self._frame, self._max_misorder = binding
             codecs = aiortc.RTCRtpSender.getCapabilities("audio").codecs
             transceiver.setCodecPreferences(sorted(codecs, key=lambda c: c.mimeType.lower() != "audio/opus"))
             setattr(self._receiver, _JITTER_SLOT, self)
@@ -115,7 +118,7 @@ class RtcAudioCodec:
     def negotiated(self, local_sdp: str, remote_sdp: str) -> None:
         """Use the answer's chosen PT and each side's own receive limits."""
         self.source = self.target = None
-        self._payloads.clear()
+        self._voice.reset()
         if getattr(self._receiver, _JITTER_SLOT, None) is not self:
             return
         try:
@@ -127,23 +130,26 @@ class RtcAudioCodec:
             self.source, self.target = source, target
 
     def add(self, packet, retransmitted=False):
-        """Delegate SRTP-admitted RTP to aiortc, including gaps and reordering."""
-        pli, frames = self._original.add(packet, retransmitted=retransmitted)
+        """RFC 7587 section 4.2 carries exactly one Opus packet per RTP payload."""
         source = self.source
         if source is None:
-            return pli, frames
-        stamp = packet.timestamp
-        self._payloads[stamp] = (None if stamp in self._payloads
-                                 else (packet.payload_type, len(packet.payload)))
+            return self._original.add(packet, retransmitted=retransmitted)
+        expected = self._voice.expected
+        if self._ssrc != packet.ssrc:
+            self._voice.reset()
+            self._ssrc = packet.ssrc
+        elif expected is not None and not retransmitted:
+            # Follow aiortc's restart rule, preserving 16-bit sequence wrap.
+            behind = (expected - packet.sequence_number) & 0xFFFF
+            if self._max_misorder <= behind < 0x8000:
+                self._voice.reset()
         remaining = []
-        for frame in frames:
-            metadata = self._payloads.pop(frame.timestamp, None)
-            if metadata == (source.payload_type, len(frame.data)) and self._accepted(source, frame):
+        for ready in self._voice.push(packet.sequence_number, packet, monotonic()):
+            frame = self._frame(data=ready.payload, timestamp=ready.timestamp)
+            if ready.payload_type == source.payload_type and self._accepted(source, frame):
                 continue
             remaining.append(frame)
-        while len(self._payloads) > self._original.capacity:
-            self._payloads.popitem(last=False)
-        return pli, remaining
+        return False, remaining
 
     def _accepted(self, source, frame):
         try:
@@ -161,8 +167,8 @@ class RtcAudioCodec:
             return False
 
     def close(self) -> None:
-        """Restore the exact live buffer, including its prefetched packets."""
+        """Detach only this adapter and release pending frames."""
         self.source = self.target = None
-        self._payloads.clear()
+        self._voice.reset()
         if getattr(self._receiver, _JITTER_SLOT, None) is self:
             setattr(self._receiver, _JITTER_SLOT, self._original)
