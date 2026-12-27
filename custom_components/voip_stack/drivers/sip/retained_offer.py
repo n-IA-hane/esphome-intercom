@@ -8,11 +8,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
 from ...core import sdp
+from ...core.trace import call_progress
 from ...core.media.local_offer import LocalOfferStatus
 from ...core.task_cleanup import async_wait_for_cleanup
 from ...pbx.call.phases import LegPhase
@@ -29,6 +31,9 @@ if TYPE_CHECKING:
     from ...pbx.runtime.registry import CallRegistry
     from .sip_client_types import SipDialog
     from .sip_server_state import SipInvite
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _destination_invite(dialog, session_call_id):
@@ -158,6 +163,11 @@ class PreparedLegNegotiation:
                 raise RuntimeError("The retained audio does not match the unchanged SIP contract")
             self.refused_audio = (previous_audio, previous_contract)
             self.validate()
+            call_progress(_LOGGER, self.session.generation,
+                "Video re-INVITE refused by %s (SIP %s) | %s %s | Previous audio unchanged",
+                "source" if self.source is not None else "destination", outcome.sip_status,
+                kwargs.get("video_direction", "sendrecv"),
+                ", ".join(dict.fromkeys(fmt.encoding for fmt in kwargs.get("video_formats", ()))) or "video off")
             return
         if outcome.status is not LocalOfferStatus.ACCEPTED or outcome.candidate is None:
             detail = outcome.blocked_by or outcome.status

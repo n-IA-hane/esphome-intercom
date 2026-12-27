@@ -3,6 +3,7 @@
 from tests.terminal_test_inputs import legacy_intent_from
 
 import asyncio
+import logging
 
 import pytest
 
@@ -68,8 +69,9 @@ def reject_offer(phone, status):
 @pytest.mark.parametrize("source_call", [("UAC", "JPEG"), ("UAS", "JPEG")], indirect=True)
 @pytest.mark.parametrize("status", [488, 491])
 async def test_refused_video_resume_commits_duplex_audio_and_can_retry_video(
-    source_call, monkeypatch, status,
+    source_call, monkeypatch, status, caplog,
 ):
+    caplog.set_level(logging.INFO, logger="custom_components.voip_stack")
     state = source_call
     owner, application = await held_video_source(state, monkeypatch)
     retired_media = application.media
@@ -96,6 +98,9 @@ async def test_refused_video_resume_commits_duplex_audio_and_can_retry_video(
                 "device_id": "device-bedroom1", "slot": "701", "answer_timeout": 3,
             }, blocking=True)
         assert len(offers) == 1 and retained_dialog(state) is previous
+        rows = [row for row in caplog.messages if "Video re-INVITE refused" in row]
+        assert len(rows) == 1 and f"SIP {status}" in rows[0]
+        assert "JPEG" in rows[0] and "Previous audio unchanged" in rows[0]
         assert not any(request.method == "BYE" for request in state.peer.phone.requests)
         assert not get_parking_lot(state.lab.hass).calls
         assert state.lab.calls.resource_for(state.call_id, "parking") is None

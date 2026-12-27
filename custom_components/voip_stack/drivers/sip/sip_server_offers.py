@@ -28,6 +28,7 @@ from .reinvite_request import local_hold_answer
 from .inbound_identity import identity_fields
 from .media_address import async_normalize_media_contract, MediaAddressError
 from ...core.task_cleanup import run_cleanup
+from ...core.trace import trace_call
 import logging
 
 from .sip_server_state import (SipInvite, SipInviteResult, _ActiveDialog, _PendingDelayedOffer)
@@ -215,13 +216,9 @@ class SipServerOffers:
             )
             if (response is None or int(response.status_code or 0) in {408, 481}
                     or (not 200 <= int(response.status_code or 0) < 300 and early_candidate is None)):
-                _LOGGER.warning(
-                    "SIP local video re-INVITE missing final answer call_id=%s "
-                    "status=%s body=%s",
-                    call_id,
-                    response.status_code if response is not None else None,
-                    bool(response is not None and response.body),
-                )
+                if response is None or int(response.status_code or 0) in {408, 481}:
+                    trace_call(_LOGGER, call_id, "SIP re-INVITE could not complete (SIP %s)",
+                               dialog.local_video_reinvite_status, level=logging.WARNING)
                 return await settle()
             candidate = early_candidate
             if candidate is None:

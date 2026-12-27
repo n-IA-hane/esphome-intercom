@@ -37,7 +37,7 @@ from .video_receive import VideoReceiveHooks, VideoReceiveWorkers
 from .video_receive_generation import VideoGenerationHooks, VideoGenerationUpdates
 from .video_receive_state import (
     VideoReceiveRoute, VideoReceiveState, video_receive_counters,
-    sync_video_reorder_counters, video_loss_requires_key_frame,
+    sync_video_reorder_counters, video_loss_requires_key_frame, log_missing_video_rtp,
 )
 from .video_rtcp_worker import VideoRtcpHooks, VideoRtcpWorkers
 from .video_rtp_keepalive import run_symmetric_video_keepalive
@@ -393,6 +393,8 @@ class FrameSipVideoConnection:
                 finally:
                     if normalizer is not None:
                         await normalizer.async_close()
+                    if self._committed and hasattr(self, "counters"):
+                        log_missing_video_rtp(_LOGGER, self.call.generation, self.codec, self.counters)
 
     def rollback_activation(self):
         if self._connection is None or not self._connection.rollback():

@@ -16,6 +16,7 @@ import logging
 
 from ...drivers.ws.browser_media_descriptor import browser_media_descriptor
 from ...core import sdp
+from ...core.trace import call_progress
 from ...core.transactions import on_rollback, preserve
 from ...pbx.call.session import SessionHandoff
 from functools import partial
@@ -235,6 +236,9 @@ class DocumentSipVideoRelation:
                 return False
             stream = self.remote_owner.video
             if stream is None or self.destination.video_format is None:
+                if self.send_camera:
+                    call_progress(_LOGGER, self.session.generation,
+                        "Camera unavailable | No negotiated video stream | Audio connected")
                 self._publish()
                 return False
             peer = video_leg(stream).peer or negotiated_video_rtp_peer(self.destination)
@@ -261,6 +265,13 @@ class DocumentSipVideoRelation:
                 previous = self.audio.publish_video_connection(video_attachment=component)
                 self.component = component
                 self._publish(component)
+            if component.direction == "inactive" and (self.send_camera or self.accept_video) and not peer.connection_held:
+                compatible = (self.send_camera and sdp.remote_can_receive(peer.send_format)
+                    or self.accept_video and sdp.remote_can_send(peer.recv_format))
+                call_progress(_LOGGER, self.session.generation,
+                    "Browser video inactive | %s | Peer %s, send %s, receive %s | Audio connected",
+                    "Unsupported codec" if compatible else "No compatible direction",
+                    peer.video_format.direction, peer.send_format.encoding, peer.recv_format.encoding)
             for old in previous:
                 if old is not component:
                     self.session.create_cleanup_task(old.stop(), name=f"document-sip-video-retire:{id(old):x}")

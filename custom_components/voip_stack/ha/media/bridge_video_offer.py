@@ -8,10 +8,12 @@
 from __future__ import annotations
 
 from functools import partial
+import logging
 
 from homeassistant.core import HomeAssistant
 
 from ...core.media.update import MediaUpdateRefusal, MediaUpdateResult
+from ...core.trace import call_progress
 from ...drivers.sip import calls as sip_calls
 from ...drivers.sip.bridge_video_binding import VideoBridgeBinding
 from ...drivers.sip.bridge_video_update import BridgeVideoUpdate
@@ -19,6 +21,9 @@ from ...drivers.sip.sip_client import SipDialog
 from ...drivers.sip.sip_listener import SipInvite
 from ...drivers.sip.sip_rtp_bridge import SipRtpRelay
 from ..runtime.entry import call_runtime_artifacts as _call_registry
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def relay_side(registry, call_id, wire_id, relay):
@@ -113,5 +118,16 @@ async def prepare_bridge_video_change[Contract: (SipInvite, SipDialog)](
         codecs=RelayCodecs(hass) if transcoding else None,
         offer_peer=partial(prepare_source_video_update, hass, dest_call_id, source_client=client),
         video_enabled=bool(cfg.get(CONF_SIP_VIDEO, False)), transcoding_enabled=transcoding)
-    return await BridgeVideoUpdate(binding, previous, updated).prepare(local_ip,
+    result = await BridgeVideoUpdate(binding, previous, updated).prepare(local_ip,
         opposite_send=opposite_video_send_format, opposite_receive=opposite_video_receive_format)
+    if (result is MediaUpdateRefusal.PEER_REFUSED or result is MediaUpdateRefusal.UNSUPPORTED_FORMAT) and owns_connection():
+        video = updated.video_format
+        if result is MediaUpdateRefusal.PEER_REFUSED:
+            status = (client.last_sip_status_code if client is not None
+                      else manager.video_reinvite_result(dest_call_id)[0] if manager is not None else 0)
+            reason = f"Peer refused re-INVITE (SIP {status})" if status and status >= 300 else "Peer update unavailable"
+        else:
+            reason = "Incompatible video format" if binding.video_enabled else "Video disabled"
+        call_progress(_LOGGER, call_generation, "Video relay update failed | %s | Requested %s %s",
+                      reason, video.encoding if video else "video off", video.direction if video else "inactive")
+    return result

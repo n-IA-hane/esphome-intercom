@@ -8,12 +8,14 @@
 from __future__ import annotations
 
 from functools import partial
+import logging
 
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .video_port import VideoCodecPort
 from ...core import rtp, sdp
+from ...core.trace import call_progress
 from ...core.video_rtp import (
     H264Depacketizer, JpegDepacketizer, Vp8Depacketizer,
     RtpExtendedSequenceTracker, RtpReorderBuffer,
@@ -66,6 +68,18 @@ class VideoReceiveState:
     restart_notified_generation: int = -1
     admission_duplicates: int = 0
     receive_switch_pending: bool = False
+
+
+def log_missing_video_rtp(logger: logging.Logger, generation: int, session: VideoCodecSession,
+                          counters: dict[str, int]) -> None:
+    """Summarize only a negotiated receive path when its worker finishes."""
+    if (session.removed or not session.remote_rtp_port or session.remote_connection_held or not session.can_receive
+            or counters["video_rtp_rx_packets"]):
+        return
+    call_progress(logger, generation,
+        "Video ended | No incoming RTP accepted from SIP peer | %s %s | Sent %s packets, rejected by address %s, payload %s",
+        session.recv_video_format.encoding, session.local_direction, counters["video_rtp_tx_packets"],
+        counters["video_drop_addr"], counters["video_drop_payload_type"])
 
 
 def video_receive_counters(keepalives: int) -> dict[str, int]:

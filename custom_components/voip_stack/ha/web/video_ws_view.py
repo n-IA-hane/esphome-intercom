@@ -51,7 +51,7 @@ from ...drivers.ws.video_ws_io import (
     async_open_video_receiver, async_open_receive_transcoder, detach_video_consumer,
 )
 from ...drivers.ws.video_rtp_keepalive import run_symmetric_video_keepalive
-from ...drivers.ws.video_receive_state import VideoReceiveRoute, VideoReceiveState, video_receive_counters
+from ...drivers.ws.video_receive_state import VideoReceiveRoute, VideoReceiveState, video_receive_counters, log_missing_video_rtp
 from ...drivers.ws.video_receive import VideoReceiveHooks, VideoReceiveWorkers
 from ...drivers.ws.video_receive_generation import VideoGenerationHooks, VideoGenerationUpdates
 from ..diagnostics.video_receive_diagnostics import VideoDiagnosticHooks, VideoReceiveDiagnostics
@@ -1039,6 +1039,8 @@ async def _run_video_session(
                 admission_duplicates=state.admission_duplicates,
             )
             store_counters(force=True)
+            if session.call_token is not None:
+                log_missing_video_rtp(_LOGGER, session.call_token.generation, session, counters)
             _LOGGER.debug(
                 "Browser phone video websocket detached call_id=%s counters=%s",
                 session.call_id,

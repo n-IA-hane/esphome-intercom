@@ -4,6 +4,7 @@ from custom_components.voip_stack.ha.media import relay_codecs
 from custom_components.voip_stack.ha.media.relay_codecs import RelayCodecs
 
 import asyncio
+import logging
 from dataclasses import replace
 import socket
 import types
@@ -1524,3 +1525,25 @@ def test_direct_mapping_rechecks_primary_and_alternatives_on_same_peer():
         assert relay._direct_format("left", left.recv_format, right).payload_type == 110
         with pytest.raises(ValueError):
             relay._direct_format("left", replace(left.recv_format, packetization_mode=0), right)
+
+@pytest.mark.parametrize("direction,held,received,expected", [
+    ("sendonly", False, 0, True), ("sendonly", True, 0, False),
+    ("recvonly", False, 0, False), ("inactive", False, 0, False),
+    ("sendonly", False, 1, False),
+])
+async def test_video_relay_reports_only_expected_missing_rtp(direction, held, received, expected, caplog):
+    relay = SipVideoRelayLifecycleTests._relay()
+    relay.left.video_format = _format(102, direction=direction)
+    relay.left.connection_held = held
+    relay.right.video_format = _format(110, direction="recvonly")
+    relay.left_rx_packets = received
+    relay.call_generation = 42
+    relay.started = True
+    with caplog.at_level(logging.INFO, logger=sip_video_relay.__name__):
+        await relay.stop()
+        await relay.stop()
+    await _close_legs(relay)
+    missing = [row for row in caplog.messages if "No incoming RTP accepted" in row]
+    assert len(missing) == int(expected)
+    if expected:
+        assert missing[0].startswith("[042] Video relay ended | No incoming RTP accepted from left (H264)")

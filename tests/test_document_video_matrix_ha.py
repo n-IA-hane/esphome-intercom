@@ -1,6 +1,7 @@
 """Remote cameras on UDP phones share the browser's original duplex audio connection."""
 
 import asyncio
+import logging
 import struct
 from types import SimpleNamespace
 
@@ -97,8 +98,9 @@ async def test_phone_video_does_not_replace_audio(
 
 @pytest.mark.parametrize("outgoing", [False, True], ids=["phone-calls", "browser-calls"])
 async def test_remote_one_way_video_survives_refused_camera_and_switches(
-    hass, socket_enabled, monkeypatch, outgoing
+    hass, socket_enabled, monkeypatch, outgoing, caplog
 ):
+    caplog.set_level(logging.INFO, logger="custom_components.voip_stack")
     async with camera_context(hass, monkeypatch, outgoing=outgoing, initial_video=False) as lab:
         offer = await lab.peer.offer(lab, codec="JPEG", direction="sendonly")
         assert offer.status_code == 200 and sdp.parse_video_sdp(offer.body)["direction"] == "recvonly"
@@ -107,6 +109,8 @@ async def test_remote_one_way_video_survives_refused_camera_and_switches(
         await lab.jpeg_video(camera_enabled=False)
         lab.peer.answers.append({"status": 488})
         assert not await lab.choose(True)
+        assert [row for row in caplog.messages if "Video re-INVITE refused" in row] == [
+            f"[{lab.session.generation:03d}] Enable camera | Video re-INVITE refused (SIP 488)"]
         assert not lab.video_contracts[-1]["can_send"] and lab.video_contracts[-1]["can_receive"]
         assert lab.video_port is port and lab.sip_audio is audio
         await lab.jpeg_video(camera_enabled=False)
@@ -119,3 +123,19 @@ async def test_remote_one_way_video_survives_refused_camera_and_switches(
             assert lab.video_port is port and lab.sip_audio is audio
             await lab.jpeg_video(camera_enabled=enabled)
             await lab.duplex_audio()
+
+    assert not any("No incoming RTP accepted" in row for row in caplog.messages)
+
+
+async def test_silent_video_reports_missing_packets_once_after_duplex_audio(
+    hass, socket_enabled, monkeypatch, caplog
+):
+    caplog.set_level(logging.INFO, logger="custom_components.voip_stack")
+    async with camera_context(hass, monkeypatch, initial_camera_enabled=False) as lab:
+        assert lab.video.can_receive and not lab.video.can_send
+        await lab.duplex_audio()
+        assert not any("No incoming RTP accepted" in row for row in caplog.messages)
+    rows = [row for row in caplog.messages if "No incoming RTP accepted" in row]
+    assert len(rows) == 1
+    assert rows[0].startswith(f"[{lab.session.generation:03d}] Video ended")
+    assert "JPEG recvonly" in rows[0]

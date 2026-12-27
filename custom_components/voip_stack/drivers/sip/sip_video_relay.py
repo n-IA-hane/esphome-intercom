@@ -19,6 +19,7 @@ from typing import Any, Awaitable, Callable
 from ...core import rtp
 from ...core.task_runtime import create_deferred_task
 from ...core.media.rtp_peer import VideoRtpPeer
+from ...core.trace import call_progress
 from ...core.video_rtp import JpegDepacketizer, parse_jpeg_rtp_header
 from ...core.sip_stun import is_stun_message
 from ...core.sdp import (
@@ -175,6 +176,7 @@ class SipVideoRtpRelay:
         self._transcode = _TranscodeGeneration(set(), {}, {}, {})
         self._codecs: RelayVideoCodecs | None = None
         self._transcode_call_id = ""
+        self.call_generation = 0
         self._transcode_registered = False
         self._preparation_tasks: set[asyncio.Task[Any]] = set()
         self._provisional_transcodes: dict[int, _TranscodeGeneration] = {}
@@ -1051,6 +1053,19 @@ class SipVideoRtpRelay:
         was_started = self.started
         self.started = False
         if was_started:
+            missing = []
+            for side, source, target, received in (
+                ("left", self.left, self.right, self.left_rx_packets),
+                ("right", self.right, self.left, self.right_rx_packets),
+            ):
+                if (not received and source.port and target.port and not source.connection_held
+                        and remote_can_send(source.video_format)
+                        and remote_can_receive(target.video_format, connection_held=target.connection_held)):
+                    missing.append(f"{side} ({source.recv_format.encoding})")
+            if missing:
+                call_progress(_LOGGER, self.call_generation,
+                    "Video relay ended | No incoming RTP accepted from %s | Received left %s, right %s, dropped %s",
+                    ", ".join(missing), self.left_rx_packets, self.right_rx_packets, self.dropped)
             _LOGGER.debug(
                 "SIP video relay stopped forwarded=%d rtcp=%d dropped=%d "
                 "transcoded_in=%d transcoded_out=%d",

@@ -7,6 +7,7 @@ from custom_components.voip_stack.drivers.ws.participants import find_document_p
 
 
 import asyncio
+import logging
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -254,7 +255,8 @@ async def test_rejected_video_addition_releases_staged_media_and_keeps_audio(has
     assert retained.closed and retained.lease.released
 
 
-async def test_successful_sdp_answer_rejecting_only_video_keeps_audio_dialog(hass, socket_enabled, monkeypatch):
+async def test_successful_sdp_answer_rejecting_only_video_keeps_audio_dialog(hass, socket_enabled, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="custom_components.voip_stack")
     async with camera_context(hass, monkeypatch, initial_video=False) as lab:
         previous, audio = lab.current, lab.sip_audio
         lab.peer.answers.append({"video": False, "new_audio": True, "frame_ms": 15})
@@ -265,6 +267,8 @@ async def test_successful_sdp_answer_rejecting_only_video_keeps_audio_dialog(has
         assert audio.contract.remote_rtp_port == lab.peer.audio.getsockname()[1]
         assert lab.store["video_status"] == "rejected"
         assert lab.store["video_failure_reason"] == "video_rejected"
+        assert [row for row in caplog.messages if "Enable camera" in row] == [
+            f"[{lab.session.generation:03d}] Enable camera | Peer accepted audio but declined video"]
         retained = lab.registry.get_leg_media(lab.call_id, lab.call_id).video
         assert retained is not None and not retained.closed and not retained.lease.released
         await lab.duplex_audio()

@@ -35,6 +35,7 @@ from ...pbx.call.session import CallLeg
 from ..configuration.config import transport_config
 from ..configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
 from ...core import sdp
+from ...core.trace import call_progress
 from ...core.sdp import DEFAULT_VIDEO_FORMATS, browser_video_send_supported
 from ..runtime.entry import call_runtime_artifacts as call_registry
 from ..media.sip_bridge import acquire_leg_video
@@ -156,10 +157,25 @@ def _record_intent_result(
     enabled: bool,
     accepted: bool,
     reason: str = "",
+    sip_status: int | None = None,
 ) -> None:
-    record_browser_media_observation(call_registry(hass), session, endpoint_id,
+    recorded = record_browser_media_observation(call_registry(hass), session, endpoint_id,
         method="LOCAL_VIDEO_INTENT", video_requested=enabled,
         failure_detail=reason, accepted=accepted)
+    if not recorded or not reason:
+        return
+    action = "Enable camera" if enabled else "Disable camera"
+    # The legacy UI maps a missing status to 488. Only log an observed code.
+    if sip_status is None and reason.startswith("sip_") and len(reason) == 7 and reason[4:].isdecimal():
+        sip_status = int(reason[4:])
+    if sip_status and 300 <= sip_status < 700:
+        call_progress(_LOGGER, session.generation, "%s | Video re-INVITE refused (SIP %s)", action, sip_status)
+        return
+    detail = {
+        "video_rejected": "Peer accepted audio but declined video",
+        "video_disabled": "Video sending disabled by configuration",
+    }.get(reason, "Video could not be activated")
+    call_progress(_LOGGER, session.generation, "%s | %s", action, detail)
 
 
 async def async_apply_send_video_intent(
@@ -255,7 +271,9 @@ async def _async_apply_retained_source_video_intent(hass, target, enabled, clien
         if not owns():
             return False
         if prepared is None:
-            _record_intent_result(hass, session, endpoint_id, enabled=enabled, accepted=False, reason=f"sip_{int(getattr(client, 'last_sip_status_code', 0)) or 488}")
+            status = int(getattr(client, "last_sip_status_code", 0))
+            _record_intent_result(hass, session, endpoint_id, enabled=enabled, accepted=False,
+                reason=f"sip_{status or 488}", sip_status=status)
             return False
         candidate = prepared.candidate
         audio_update = PreparedSipHold(driver, audio, candidate)
@@ -431,7 +449,8 @@ async def _async_apply_send_video_intent(
             return False
         if prepared is None:
             status, _reason = manager.video_reinvite_result(wire_id)
-            _record_intent_result(hass, session, endpoint_id, enabled=enabled, accepted=False, reason=f'sip_{status or 488}')
+            _record_intent_result(hass, session, endpoint_id, enabled=enabled, accepted=False,
+                reason=f'sip_{status or 488}', sip_status=status)
             return False
         audio_update = PreparedSipHold(driver, audio, prepared.candidate)
         browser_media = require_runtime_data(hass).media

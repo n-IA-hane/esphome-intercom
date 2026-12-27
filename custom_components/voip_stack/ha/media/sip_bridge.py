@@ -14,6 +14,9 @@ from ...drivers.sip import calls as sip_calls
 
 
 from dataclasses import replace
+import logging
+
+from ...core.trace import call_progress
 
 from ...core import sdp
 from ...core.media.bridge_video import VideoBridgeAnswer, video_pair_passthrough_compatible
@@ -23,6 +26,17 @@ from ...drivers.sip.sip_listener import SipInvite
 from ...core.media.rtp_peer import VideoRtpPeer
 from ...drivers.sip.bridge_contract import invite_video_rtp_peer, negotiated_video_rtp_peer
 from ...drivers.sip.sip_video_relay import SipVideoRtpRelay
+
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _call_generation(hass, call_id):
+    from ..runtime.entry import call_projection
+
+    registry = call_projection(hass)
+    session = registry.get_session(call_id) if registry is not None else None
+    return session.generation if session is not None else 0
 
 
 def acquire_leg_video(hass, call_id, leg_id):
@@ -117,7 +131,12 @@ async def async_prepare_invite_pair_video(hass, left_invite, right_invite, *, en
                                           call_id=None, left_leg_id=None, right_leg_id=None,
                                           source_unanswered=False):
     """Negotiate relay media for two offers using the common video contracts."""
+    call_id = call_id or left_invite.call_id
+    generation = _call_generation(hass, call_id)
     if left_invite.video_format is None or right_invite.video_format is None:
+        if video := left_invite.video_format or right_invite.video_format:
+            call_progress(_LOGGER, generation, "Video relay unavailable | %s has no video stream | Other peer uses %s",
+                          "Destination" if left_invite.video_format else "Source", video.encoding)
         return None, None, None
     direct = ()
     if (source_unanswered and left_peer is None and isinstance(left_invite, SipInvite)
@@ -137,8 +156,10 @@ async def async_prepare_invite_pair_video(hass, left_invite, right_invite, *, en
         right_invite.recv_video_format, left_invite.send_video_format,
     )
     if not compatible and not enable_transcoding:
+        call_progress(_LOGGER, generation,
+            "Video relay unavailable | Incompatible codecs or profiles, transcoding disabled | Source %s, destination %s",
+            left_invite.video_format.encoding, right_invite.video_format.encoding)
         return None, None, None
-    call_id = call_id or left_invite.call_id
     left_stream = acquire_leg_video(hass, call_id, left_leg_id or _source_video_leg_id(hass, call_id, left_invite))
     right_stream = acquire_leg_video(hass, call_id, right_leg_id or right_invite.call_id)
     relay = None
@@ -146,6 +167,7 @@ async def async_prepare_invite_pair_video(hass, left_invite, right_invite, *, en
         relay = SipVideoRtpRelay(left=left_peer if left_peer is not None else invite_video_rtp_peer(left_invite),
             right=right_peer if right_peer is not None else invite_video_rtp_peer(right_invite),
             left_stream=left_stream, right_stream=right_stream)
+        relay.call_generation = generation
         if enable_transcoding:
             relay.configure_transcoding(RelayCodecs(hass), left_invite.call_id)
         answers = []
@@ -182,6 +204,11 @@ async def async_prepare_invite_pair_video(hass, left_invite, right_invite, *, en
                 # A new consumer cannot narrow the already accepted SDP of
                 # its signaling leg. Forwarding intersects the two peers.
                 setattr(relay, side, video_leg(stream).retained_peer(video_leg(stream).peer))
+        if all(answer.direction == "inactive" for answer in answers):
+            call_progress(_LOGGER, generation,
+                "Video relay inactive | No compatible direction | Source %s %s, destination %s %s",
+                left_invite.video_format.encoding, left_invite.video_format.direction,
+                right_invite.video_format.encoding, right_invite.video_format.direction)
         return relay, answers[0], answers[1]
     except BaseException:
         if relay is not None:
@@ -209,10 +236,12 @@ def prepare_pending_video_connection(
         raise ValueError("Invalid source video side")
     source_stream = acquire_leg_video(hass, call_id, source_leg_id or _source_video_leg_id(hass, call_id, invite))
     destination_stream = acquire_leg_video(hass, call_id, destination_leg_id)
-    return SipVideoRtpRelay.for_pending_peer(
+    relay = SipVideoRtpRelay.for_pending_peer(
         negotiated_video_rtp_peer(invite), remote_host, source_stream=source_stream,
         destination_stream=destination_stream, source_side=source_side,
     )
+    relay.call_generation = _call_generation(hass, call_id)
+    return relay
 
 
 def acquire_leg_audio(hass, contract, local_port, *, call_id=None, leg_id=None,

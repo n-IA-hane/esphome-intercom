@@ -6,6 +6,7 @@ from __future__ import annotations
 from custom_components.voip_stack.pbx.call.phases import LegKind
 from tests.support.module_loader import load_voip_stack_module as _load_sip_adapter
 import asyncio
+import logging
 import types
 import pytest
 from .voip_phase1_support import _load_intercom_module
@@ -599,7 +600,8 @@ async def test_accepted_unattached_video_uses_same_stream_and_stale_prepare_is_i
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
-async def test_connected_remote_offer_keeps_audio_when_other_leg_refuses_optional_video(monkeypatch, side):
+async def test_connected_remote_offer_keeps_audio_when_other_leg_refuses_optional_video(monkeypatch, side, caplog):
+    caplog.set_level(logging.INFO, logger=bridge_video_offer.__name__)
     from custom_components.voip_stack.ha.media import bridge_media_updates
     previous = _invite(video_format=_video("inactive"))
     destination = _dialog(_video("inactive"))
@@ -613,12 +615,14 @@ async def test_connected_remote_offer_keeps_audio_when_other_leg_refuses_optiona
         candidate = replace(original, **values)
         if side == "left":
             other_client = _bind_client(monkeypatch, scope, destination, None)
+            other_client.last_sip_status_code = 488
             result = await module.async_prepare_media_update(scope.hass, "192.0.2.10", original, candidate, "INVITE")
             assert result.status == 200 and "m=video 0" in result.answer_sdp
         else:
             client = _bind_client(monkeypatch, scope, original, candidate)
             client.on_connected_identity = None
             other_client = AcceptedDialogPeer(_dialog(_video("inactive"), call_id=previous.call_id), None)
+            other_client.last_sip_status_code = 488
             sip_calls.attach_sip_client(scope.registry, scope.session.call_id, previous.call_id,
                 other_client, role="caller", state="in_call")
             strategy = bridge_media_updates.bridge_media_binder(scope.hass).prepare_pair(
@@ -629,6 +633,8 @@ async def test_connected_remote_offer_keeps_audio_when_other_leg_refuses_optiona
             result = await client.on_media_update(original, candidate, "INVITE")
             assert result is not None and result.answer_video_rtp_port == 0
         assert other_client.prepared is not None, "The remote video refusal must be exercised"
+        assert [row for row in caplog.messages if "Video relay update failed" in row] == [
+            f"[{scope.session.generation:03d}] Video relay update failed | Peer refused re-INVITE (SIP 488) | Requested JPEG sendrecv"]
         assert not other_client.committed and not other_client.restored
         accepted = result.media_contract
         assert accepted.video_format is None and accepted.send_format == accepted.recv_format == fmt
@@ -646,3 +652,23 @@ async def test_connected_remote_offer_keeps_audio_when_other_leg_refuses_optiona
         assert video_leg(scope.streams[0 if side == "left" else 1]).peer is None
         assert (leg.stream.rtp_socket.fileno(), leg.stream.rtcp_socket.fileno()) == fd
         assert all(stream.rtp_socket.fileno() >= 0 for stream in scope.streams)
+
+
+@pytest.mark.parametrize("target,detail", [
+    (_video("sendrecv", "H264"), "Incompatible codecs or profiles"),
+    (_video("recvonly"), "No compatible direction"),
+])
+async def test_bridge_diagnostics_explain_absent_video_without_exposing_sdp(monkeypatch, caplog, target, detail):
+    previous = _invite(video_format=_video("recvonly"))
+    destination = _dialog(target)
+    async with _bridge(monkeypatch, previous, destination) as scope:
+        caplog.set_level(logging.INFO, logger=sip_bridge.__name__)
+        relay, _, _ = await sip_bridge.async_prepare_invite_pair_video(
+            scope.hass, previous, destination, call_id=scope.session.call_id,
+            left_leg_id=previous.call_id, right_leg_id=destination.call_id, right_peer=scope.video.right)
+        if relay is not None:
+            await relay.stop()
+        rows = [row for row in caplog.messages if detail in row]
+        assert len(rows) == 1 and rows[0].startswith(f"[{scope.session.generation:03d}]")
+        assert "JPEG" in rows[0] and target.encoding in rows[0]
+        assert "198.51.100.20" not in rows[0] and "m=video" not in rows[0]
