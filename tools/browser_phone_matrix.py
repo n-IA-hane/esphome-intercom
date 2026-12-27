@@ -318,17 +318,22 @@ class BareSip:
                         accounts,
                     )
                 accounts_path.write_text(accounts, encoding="utf-8")
+        # An interrupted test runner cannot execute close(). Ask Linux to reap
+        # this peer even when its private process group survives the runner.
+        command = ["baresip", "-f", str(runtime_config)]
+        if sys.platform == "linux" and (setpriv := shutil.which("setpriv")):
+            command = [setpriv, "--pdeathsig", "KILL", *command]
         self.master, slave = pty.openpty()
-        self.proc = subprocess.Popen(
-            ["baresip", "-f", str(runtime_config)],
-            stdin=slave,
-            stdout=slave,
-            stderr=slave,
-            close_fds=True,
-            cwd=TEST_CAPTURE_DIR,
-            start_new_session=True,
-        )
-        os.close(slave)
+        try:
+            self.proc = subprocess.Popen(
+                command, stdin=slave, stdout=slave, stderr=slave, close_fds=True,
+                cwd=TEST_CAPTURE_DIR, start_new_session=True,
+            )
+        except BaseException:
+            os.close(self.master)
+            raise
+        finally:
+            os.close(slave)
         os.set_blocking(self.master, False)
         self.output = ""
         self.call_established = False
@@ -1199,13 +1204,13 @@ def main() -> int:
             context.close()
             browser.close()
     finally:
+        while active:
+            active.pop().close()
         for entity_id, was_on in automation_states.items():
             restore_data: dict[str, Any] = {"entity_id": entity_id}
             if not was_on:
                 restore_data["stop_actions"] = True
             service("automation", "turn_on" if was_on else "turn_off", restore_data)
-        for caller in active:
-            caller.close()
         for path in TEST_CAPTURE_DIR.glob("dump-sip:*.wav"):
             path.unlink(missing_ok=True)
 

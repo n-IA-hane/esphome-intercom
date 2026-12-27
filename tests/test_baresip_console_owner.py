@@ -41,7 +41,7 @@ def until(predicate,timeout):
 def test_hangup_progresses_under_real_pty_output_pressure(monkeypatch,tmp_path):
     real_popen=subprocess.Popen
     def console_child(argv,**kwargs):
-        assert argv[:2]==['baresip','-f']
+        assert argv[-3:-1] == ['baresip', '-f']
         return real_popen([sys.executable,'-u','-c',CHILD,str(tmp_path)],**kwargs)
     monkeypatch.setattr(matrix.subprocess,'Popen',console_child)
     monkeypatch.setattr(matrix,'TEST_CAPTURE_DIR',tmp_path)
@@ -79,3 +79,39 @@ def test_hangup_progresses_under_real_pty_output_pressure(monkeypatch,tmp_path):
             os.fstat(master)
         if reader is not None:
             owner.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not matrix.shutil.which("setpriv"), reason="Linux parent death signal")
+def test_peer_exits_if_runner_dies(tmp_path):
+    peer = tmp_path / "baresip"
+    peer.write_text("#!/bin/sh\necho 'baresip is ready.'\nexec sleep 30\n")
+    peer.chmod(0o755)
+    runner = subprocess.Popen(
+        [sys.executable, "-c", """
+from pathlib import Path
+import tools.browser_phone_matrix as matrix
+import time
+matrix.TEST_CAPTURE_DIR = Path.cwd()
+phone = matrix.BareSip(Path.cwd(), wait_for_registration=False)
+print(phone.proc.pid, flush=True)
+time.sleep(30)
+"""], cwd=tmp_path, stdout=subprocess.PIPE, text=True,
+        env={**os.environ, "PYTHONPATH": str(ROOT), "PATH": f"{tmp_path}:{os.environ['PATH']}",
+             "VOIP_TEST_BARESIP_MODULE_PATH": ""})
+    try:
+        pid = int(runner.stdout.readline())
+        with open(f"/proc/{pid}/stat") as status:
+            runner.kill()
+            runner.wait(timeout=5)
+
+            def exited():
+                try:
+                    status.seek(0)
+                    return status.read().split()[2] == "Z"
+                except ProcessLookupError:
+                    return True
+
+            assert until(exited, 3)
+    finally:
+        runner.kill()
+        runner.wait(timeout=5)
