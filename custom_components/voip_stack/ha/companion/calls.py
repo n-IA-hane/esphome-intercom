@@ -114,13 +114,13 @@ class Invitation:
                 # The handset may finish its ICE transition one event before the server.
                 await self.peer.connected.wait()
                 self.authorize(user)
-                if self.peer.pc.connectionState != "connected":
+                if self.peer.connection_state != "connected":
                     raise web.HTTPConflict
                 await self.handler.async_ready()
                 self.authorize(user)
                 self.state = "active"
                 self.timer.cancel()
-                self.peer.ready.set()
+                await self.peer.activate()
             else:
                 raise web.HTTPConflict
             self.authorize(user)

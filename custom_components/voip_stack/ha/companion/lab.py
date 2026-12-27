@@ -52,7 +52,7 @@ class CallParticipant:
 
     async def async_ready(self):
         await self.peer.connected.wait()
-        if self.peer.pc.connectionState != "connected":
+        if self.peer.connection_state != "connected":
             raise ConnectionError("Audio connection unavailable")
         try:
             await self.receiver.async_ready()
@@ -60,7 +60,7 @@ class CallParticipant:
             if self.receiver.answered_elsewhere():
                 return False
             raise
-        self.peer.ready.set()
+        await self.peer.activate()
         return True
 
     async def async_close(self, reason, *, withdraw):

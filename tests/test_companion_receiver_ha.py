@@ -280,6 +280,21 @@ async def test_revoking_the_only_receiver_ends_its_invitation(canonical_browser,
                 "device_id": "browser-casa", "call_id": session.call_id}, blocking=True)
 
 
+@pytest.fixture
+async def companion_engine(canonical_browser):
+    from custom_components.voip_stack.drivers.sip.audio_engine import AudioEngine
+    from custom_components.voip_stack.ha.composition.integration import _audio_failed
+    runtime = canonical_browser.runtime
+    engine = runtime.media_streams.engine = AudioEngine(lambda legs: _audio_failed(runtime, legs))
+    try:
+        await engine.start()
+        yield engine
+    finally:
+        await engine.close()
+        runtime.media_streams.engine = None
+
+
+@pytest.mark.usefixtures("companion_engine")
 @pytest.mark.parametrize("route", ["callback", "incoming", "callback_early_ready"])
 async def test_webrtc_companion_duplex_sip(
     canonical_browser, hass_admin_user, hass_client, hass_ws_client, hass_read_only_access_token,
@@ -390,7 +405,7 @@ async def test_webrtc_companion_duplex_sip(
             assert not peer.invites and not session.answer_committed
             await connection.setRemoteDescription(rtc.RTCSessionDescription(**answer))
             await until(lambda: connection.connectionState == "connected" and
-                        invitation.peer.pc.connectionState == "connected", timeout=5)
+                        invitation.peer.connection_state == "connected", timeout=5)
             if ready is None:
                 assert not peer.invites and not session.answer_committed
                 ready = group.create_task(update("ready"))

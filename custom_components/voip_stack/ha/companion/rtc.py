@@ -3,51 +3,23 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-"""One audio-only WebRTC connection per answered invitation."""
+"""Authorize a WebRTC audio connection on an existing HA document lease."""
 
 from __future__ import annotations
 
 import asyncio
-from fractions import Fraction
 import logging
+import time
 
-from aiortc import AudioStreamTrack, RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
-from aiortc.mediastreams import MediaStreamError
+from aiortc import RTCConfiguration, RTCIceServer
 from aiortc.rtcicetransport import parse_stun_turn_uri
-from aiortc.sdp import candidate_from_sdp
-from av import AudioFrame, AudioResampler
 from homeassistant.components import web_rtc
 
 from ...core.task_runtime import create_deferred_task
+from ...drivers.sip.audio_wire import pcm_fields
+from ..runtime.entry import require_runtime_data
 
 _LOGGER = logging.getLogger(__name__)
-RATE = 48000
-
-
-class Playback(AudioStreamTrack):
-    """The PBX is the playback clock. No microphone audio before adoption."""
-
-    def __init__(self, receiver, ready):
-        super().__init__()
-        self.receiver = receiver
-        self.ready = ready
-        self.timestamp = 0
-
-    async def recv(self):
-        await self.ready.wait()
-        if self.readyState != "live":
-            raise MediaStreamError
-        try:
-            data = await self.receiver.send_pcm()
-        except ConnectionError as error:
-            raise MediaStreamError from error
-        frame = AudioFrame(format="s16", layout="mono", samples=len(data) // 2)
-        frame.planes[0].update(data)
-        frame.sample_rate = RATE
-        frame.time_base = Fraction(1, RATE)
-        frame.pts = self.timestamp
-        self.timestamp += frame.samples
-        return frame
 
 
 def ice_configuration(hass) -> RTCConfiguration:
@@ -78,79 +50,222 @@ def ice_configuration(hass) -> RTCConfiguration:
     return RTCConfiguration(iceServers=result)
 
 
+def servers_for(hass):
+    result = []
+    for server in ice_configuration(hass).iceServers:
+        item = {"urls": server.urls}
+        if server.username:
+            item["username"] = server.username
+        if server.credential:
+            item["credential"] = server.credential
+        result.append(item)
+    return result
+
+
 class AudioPeer:
-    def __init__(self, hass, receiver, disconnected):
+    """One signaling lifetime for an authenticated native or web client."""
+
+    def __init__(self, hass, receiver, disconnected, *, servers=None):
+        self.engine = require_runtime_data(hass).media_streams.engine
         self.receiver = receiver
+        self.lease = receiver.audio_lease
         self.disconnected = disconnected
-        self.pc = RTCPeerConnection(ice_configuration(hass))
+        self.servers = servers if servers is not None else servers_for(hass)
+        if self.lease is None or not self.lease.current:
+            raise ConnectionError("WebRTC requires a current audio lease")
+        self.process = self.engine.process
+        self.key = self.engine.document_key(self.lease.port)
+        self.ticket = next(self.engine.keys)
+        self.answer = asyncio.get_running_loop().create_future()
         self.connected = asyncio.Event()
-        self.ready = asyncio.Event()
-        self.closing = False
+        self.connection_state = "connecting"
+        self.active = self.closing = False
         self.reader = None
         self.candidates = 0
-        self.playback = Playback(receiver, self.ready)
-        self.pc.addTrack(self.playback)
-        self.pc.on("connectionstatechange", self._changed)
-        self.pc.on("track", self._track)
 
-    def _changed(self):
-        if self.pc.connectionState == "connected":
+    def current(self):
+        return (not self.closing and self.lease.current and self.process.running
+                and self.engine.documents.get(self.ticket) is self)
+
+    def event(self, op, *args, data):
+        if not self.current():
+            return
+        if op == "answer" and not self.answer.done():
+            self.answer.set_result(args[0])
+        elif op == "connected":
+            self.connection_state = "connected"
             self.connected.set()
-        if self.pc.connectionState in ("failed", "closed") and not self.closing:
-            self.disconnected()
+        elif op == "input" and self.active and time.monotonic() - args[0] < .12:
+            self.lease.send(data)
+        elif op == "failed":
+            self.failed()
 
-    def _track(self, track):
-        if track.kind == "audio" and self.reader is None:
-            self.reader = create_deferred_task(self._capture(track), name="companion-rtc-input")
+    def failed(self):
+        if self.closing or self.connection_state == "failed":
+            return
+        self.connection_state = "failed"
+        self.connected.set()
+        if not self.answer.done():
+            self.answer.set_result(None)
+        self.disconnected()
 
-    async def _capture(self, track):
-        converter = AudioResampler(format="s16", layout="mono", rate=RATE)
-        try:
-            while not self.closing:
-                frame = await track.recv()
-                if self.ready.is_set():
-                    for mono in converter.resample(frame):
-                        self.receiver.receive_pcm(bytes(mono.planes[0])[:mono.samples * 2])
-        except (MediaStreamError, ConnectionError):
-            pass
-        except Exception as error:
-            _LOGGER.warning("Companion capture stopped (%s)", type(error).__name__)
-        finally:
-            if not self.closing:
-                self.disconnected()
+    def begin(self, sdp):
+        """Post before yielding so a candidate can never overtake the offer."""
+        if not isinstance(sdp, str) or not 1 <= len(sdp) <= 65536 or not self.lease.current:
+            raise ValueError("Invalid WebRTC offer")
+        port = self.lease.port
+        self.engine.documents[self.ticket] = self
+        self.process.post("rtc", "open", self.key, self.ticket, self.servers,
+                          pcm_fields(port.input_format), pcm_fields(port.output_format), sdp)
 
     async def negotiate(self, sdp):
-        media = [row for row in sdp.splitlines() if row.startswith("m=")]
-        if len(media) != 1 or not media[0].startswith("m=audio ") or "a=sendrecv" not in sdp.splitlines():
-            raise ValueError("Expected one bidirectional audio track")
-        await self.pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type="offer"))
-        answer = await self.pc.createAnswer()
-        await self.pc.setLocalDescription(answer)
-        if self.reader is None or self.closing or self.pc.getTransceivers()[0].currentDirection != "sendrecv":
-            raise ValueError("Missing audio direction")
-        return {"type": "answer", "sdp": self.pc.localDescription.sdp}
+        self.begin(sdp)
+        return await self.wait_answer()
+
+    async def wait_answer(self):
+        async with asyncio.timeout(9):
+            answer = await self.answer
+        if not answer or not self.current():
+            raise ConnectionError("WebRTC offer ended")
+        return {"type": "answer", "sdp": answer}
 
     async def candidate(self, data):
         value = data.get("candidate")
-        if not isinstance(value, str) or len(value) > 1024 or self.candidates >= 48:
-            raise ValueError("Invalid candidate")
+        if not self.current() or not isinstance(value, str) or len(value) > 1024 or self.candidates >= 48:
+            raise ValueError("Invalid ICE candidate")
         self.candidates += 1
-        if not value:
-            await self.pc.addIceCandidate(None)
+        self.process.post("rtc", "candidate", self.key, self.ticket,
+            {"candidate": value, "sdpMid": data.get("sdpMid"), "sdpMLineIndex": data.get("sdpMLineIndex", 0)})
+
+    async def activate(self):
+        if not self.current() or self.connection_state != "connected":
+            raise ConnectionError("Audio connection unavailable")
+        if not await self.process.request("rtc", "activate", self.key, self.ticket) or not self.current():
+            raise ConnectionError("WebRTC participant has changed")
+        self.active = True
+        self.lease.direct = self
+        self.sync()
+        if hasattr(self.receiver, "send_pcm"):
+            self.reader = create_deferred_task(self._speaker(), name="voip-rtc-speaker")
+
+    def sync(self):
+        """Only mutual, current participants may exchange voice directly."""
+        if not self.current() or not self.active:
             return
-        candidate = candidate_from_sdp(value.removeprefix("candidate:"))
-        candidate.sdpMid = data.get("sdpMid")
-        candidate.sdpMLineIndex = data.get("sdpMLineIndex", 0)
-        if candidate.sdpMLineIndex not in (0, None) or candidate.sdpMid not in (None, self.pc.getTransceivers()[0].mid):
-            raise ValueError("Unknown media section")
-        await self.pc.addIceCandidate(candidate)
+        from ...pbx.bridge.pcm_connection import PcmDuplexConnection
+        port = self.lease.port
+        token = port.attachment
+        key = None
+        if token and token.current and isinstance(token.owner, PcmDuplexConnection):
+            route = token.owner
+            other = route.opposite(port)
+            if (hasattr(other, "audio_key") and other.attachment is not None
+                    and other.attachment.owner is route and route.connected):
+                key = self.engine.document_key(other)
+        self.process.post("rtc", "route", self.key, self.ticket, key, port.direction)
+
+    def revoke(self):
+        # Do not let an old browser connection transmit after a handoff.
+        if self.lease.direct is self:
+            self.lease.direct = None
+        if self.active and self.process.running:
+            self.process.post("rtc", "revoke", self.key, self.ticket)
+        self.active = False
+
+    async def _speaker(self):
+        try:
+            while self.current():
+                self.speaker(await self.receiver.send_pcm())
+        except ConnectionError:
+            self.failed()
+
+    def speaker(self, data):
+        if self.active and self.current():
+            self.process.post("rtc", "speaker", self.key, self.ticket, time.monotonic(), data=data)
 
     async def close(self):
+        if self.closing:
+            return
         self.closing = True
-        self.playback.stop()
-        self.ready.set()
-        self.connected.set()
-        if self.reader:
+        self.revoke()
+        if self.reader is not None:
             self.reader.cancel()
             await asyncio.gather(self.reader, return_exceptions=True)
-        await self.pc.close()
+        self.connected.set()
+        if not self.answer.done():
+            self.answer.set_result(None)
+        if self.engine.documents.pop(self.ticket, None) is self and self.process.running:
+            try:
+                await self.process.request("rtc", "close", self.key, self.ticket)
+            except ConnectionError:
+                pass
+
+
+class BrowserUpgrade:
+    """Keep the original authenticated socket for signaling and automatic fallback."""
+
+    def __init__(self, hass, lease, ws):
+        self.hass = hass
+        self.audio_lease = lease
+        self.ws = ws
+        self.servers = servers_for(hass)
+        self.peer = self.setup = self.recovery = None
+        self.attempted = False
+        self.closed = False
+
+    @property
+    def active(self):
+        return self.peer is not None and self.peer.active
+
+    def disconnected(self):
+        if not self.closed and self.recovery is None:
+            self.recovery = create_deferred_task(self.fallback(), name="voip-rtc-fallback")
+
+    async def fallback(self):
+        peer, self.peer = self.peer, None
+        if peer is not None:
+            await peer.close()
+            if not self.closed and self.audio_lease.current and not self.ws.closed:
+                await self.ws.send_json({"type": "rtc_fallback"})
+
+    async def _offer(self, peer):
+        try:
+            answer = await peer.wait_answer()
+            if peer is self.peer and peer.current():
+                await self.ws.send_json({"type": "rtc_answer", "sdp": answer["sdp"]})
+        except (ValueError, OSError, RuntimeError, BufferError):
+            self.disconnected()
+
+    async def handle(self, control):
+        kind = control.get("type")
+        try:
+            if kind == "rtc_offer" and not self.attempted:
+                self.attempted = True
+                self.peer = AudioPeer(self.hass, self, self.disconnected, servers=self.servers)
+                self.peer.begin(control.get("sdp"))
+                self.setup = create_deferred_task(self._offer(self.peer),
+                    name="voip-rtc-offer")
+            elif kind == "rtc_candidate" and self.peer:
+                await self.peer.candidate(control)
+            elif kind == "rtc_ready" and self.peer and not self.active:
+                peer = self.peer
+                async with asyncio.timeout(2):
+                    await peer.connected.wait()
+                    await peer.activate()
+                if peer is self.peer and peer.current():
+                    await self.ws.send_json({"type": "rtc_active"})
+            elif kind == "rtc_fallback":
+                await self.fallback()
+            else:
+                return False
+        except (ValueError, OSError, RuntimeError, BufferError):
+            self.disconnected()
+        return True
+
+    async def close(self):
+        self.closed = True
+        if self.setup is not None and not self.setup.done():
+            self.setup.cancel()
+        if self.peer:
+            await self.peer.close()
+        await asyncio.gather(*(task for task in (self.setup, self.recovery) if task), return_exceptions=True)
