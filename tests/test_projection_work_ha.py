@@ -231,9 +231,9 @@ async def test_call_commit_only_projects_affected_phones_and_clears_departed_dia
         original = phone_state._phone_projection
         visits = []
 
-        def counted(hass, runtime, endpoint, dialogs, paging):
+        def counted(hass, runtime, endpoint, *args, **kwargs):
             visits.append(endpoint.endpoint_id)
-            return original(hass, runtime, endpoint, dialogs, paging)
+            return original(hass, runtime, endpoint, *args, **kwargs)
 
         with monkeypatch.context() as ctx:
             ctx.setattr(phone_state, "_phone_projection", counted)
