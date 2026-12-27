@@ -700,3 +700,84 @@ async def test_reselecting_layout_after_undo_before_download_sends_a_new_check_s
     assert len(lab.notify) == 2 and lab.notify[0] == lab.notify[1]
     await lab.manager._async_apply_if_needed(lab.data)
     assert lab.state["apply_status"] == "requested" and len(lab.notify) == 2
+
+
+async def _saved_phones(lab):
+    from homeassistant.helpers.storage import Store
+
+    return await Store(lab.hass, 1, lab.manager.store.key).async_load()
+
+
+@pytest.mark.parametrize("restart", [False, True])
+async def test_last_phone_removal_durably_forgets_download_and_standby(desk, restart):
+    from copy import deepcopy
+
+    lab = desk
+    credentials = await fetch(lab)
+    await register(lab, credentials)
+    await lab.manager.store.async_save(deepcopy(lab.manager.states))
+    assert (await _saved_phones(lab))[lab.identity]["sync_binding"]
+    if restart:
+        await lab.manager.async_close()
+    lab.hass.config_entries.async_remove_subentry(lab.entry, lab.record.subentry_id)
+    if restart:
+        lab.manager = lab.runtime.physical_phones = PhysicalPhoneProvisioner(lab.hass, lab.entry)
+        await lab.manager.async_start()
+    else:
+        await lab.manager.async_reconcile()
+    try:
+        assert not lab.manager.states and not lab.manager.files
+        assert not lab.manager.sync.desks and not lab.registrar.desk_contacts(credentials[0])
+        assert not await _saved_phones(lab)
+        await lab.hass.async_block_till_done()
+        assert not lab.manager.states and not await _saved_phones(lab)
+    finally:
+        await lab.manager.async_close()
+
+
+async def test_deleted_account_loses_download_and_binding_but_preserves_owned_slot(desk):
+    from copy import deepcopy
+    from custom_components.voip_stack.ha.configuration.account_removal import retire_account_references
+
+    lab = desk
+    await edit(lab, lines=LINE)
+    await register(lab, await fetch(lab))
+    await lab.manager.store.async_save(deepcopy(lab.manager.states))
+    assert (await _saved_phones(lab))[lab.identity]["sync_binding"]["endpoint"] == "sip:first"
+    retire_account_references(lab.hass, lab.entry, {"sip:first": {"username": "first"}})
+    lab.runtime.endpoints.remove("sip:first")
+    lab.registrar.update_accounts([])
+    await lab.manager.async_reconcile()
+    await lab.hass.async_block_till_done()
+    for state in (lab.manager.states[lab.identity], (await _saved_phones(lab))[lab.identity]):
+        assert "sync_binding" not in state and "downloaded_revision" not in state
+        assert state["managed_slots"]["lines"] == {"1": []}
+    assert lab.record.subentry_id in lab.entry.subentries and not lab.record.data["lines"]
+    assert lab.manager.states[lab.identity]["state"] == "unassigned"
+    assert b"fixture-only-password" not in lab.manager.files[lab.identity].files[MAC + ".cfg"]
+
+
+@pytest.mark.parametrize("fail", [False, True])
+async def test_retired_phone_worker_cannot_recreate_state_after_await(desk, monkeypatch, fail):
+    import asyncio
+
+    lab = desk
+    entered, resume = asyncio.Event(), asyncio.Event()
+
+    async def delayed(_phone):
+        entered.set()
+        await resume.wait()
+        if fail:
+            raise ValueError("phone_profile_not_ready")
+
+    monkeypatch.setattr(lab.manager, "async_prepare", delayed)
+    lab.manager.schedule({lab.identity})
+    await entered.wait()
+    try:
+        lab.hass.config_entries.async_remove_subentry(lab.entry, lab.record.subentry_id)
+        await lab.manager.async_reconcile()
+    finally:
+        resume.set()
+    await lab.hass.async_block_till_done()
+    await lab.manager.async_close()
+    assert not lab.manager.states and not await _saved_phones(lab)

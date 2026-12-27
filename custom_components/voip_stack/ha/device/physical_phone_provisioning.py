@@ -429,6 +429,9 @@ class PhysicalPhoneProvisioner:
             except asyncio.CancelledError:
                 raise
             except Exception as error:
+                # Never recreate a removed phone after an await in a stale worker.
+                if physical_phone_records(self.entry).get(identity) != phone:
+                    continue
                 # A template/transport error must not disclose rendered credentials.
                 state = self.states.setdefault(identity, {})
                 state.update(state="error", error=safe_phone_error(error))
@@ -494,13 +497,15 @@ class PhysicalPhoneProvisioner:
         from .physical_phone_apply import PhoneApplyDeferred, PhoneApplyError, async_apply_fanvil
 
         identity = phone["phone_id"]
+        if not self.owned() or physical_phone_records(self.entry).get(identity) != phone:
+            return
         state = self.states.setdefault(identity, {})
         prepared = self.files.get(identity)
         def status(value):
             if state.get("apply_status") != value:
                 state["apply_status"] = value
                 self._changed(identity)
-        if not self.owned() or not phone.get("enabled", True) or prepared is None or state.get("error"):
+        if not phone.get("enabled", True) or prepared is None or state.get("error"):
             return
         active = self._active_apply
         if (state.get("apply_status") == "requesting"
@@ -728,14 +733,49 @@ class PhysicalPhoneProvisioner:
             self.store.async_delay_save(lambda: self.states, 1)
             self._changed(identity)
 
-    async def async_reconcile(self):
-        records = physical_phone_records(self.entry)
-        sync_physical_phone_devices(self.hass, self.entry)
-        for identity in self.states.keys() - records.keys():
+    def _retire_removed(self, records):
+        """Keep ownership of line numbers to clear, never a deleted account's credentials."""
+        removed = self.states.keys() - records.keys()
+        for identity in removed:
             self.sync.forget(identity)
-            self.states.pop(identity, None)
+            self.states.pop(identity)
             self.files.pop(identity, None)
             self._quick_keys.pop(identity, None)
+            self._pending.discard(identity)
+        dirty = bool(removed)
+        for identity, phone in records.items():
+            state = self.states.get(identity)
+            if not state:
+                continue
+            footprint = self._footprint(phone)
+            binding = state.get("sync_binding") or {}
+            previous = {ref for refs in footprint["lines"].values() for ref in refs}
+            previous.update(ref for ref in (binding.get("endpoint"), binding.get("pending_endpoint"))
+                            if isinstance(ref, str) and ref)
+            # A normal line reassignment still needs the old registered handset
+            # to receive check-sync. Only retire owners missing from the PBX.
+            retired = {ref for ref in previous if self.runtime.endpoints.get(ref) is None}
+            if not retired:
+                continue
+            for refs in footprint["lines"].values():
+                refs[:] = [ref for ref in refs if ref not in retired]
+            self.sync.forget(identity)
+            self.files.pop(identity, None)
+            self._quick_keys.pop(identity, None)
+            self.states[identity] = {"managed_slots": footprint}
+            dirty = True
+        return dirty
+
+    async def async_reconcile(self):
+        # Serialize with slot reservations and their rollback. There may be no
+        # remaining phone to schedule a later write, including during startup.
+        async with self._prepare_lock:
+            records = physical_phone_records(self.entry)
+            if self._retire_removed(records):
+                await self.store.async_save(deepcopy(self.states))
+                if not self.owned() or records != physical_phone_records(self.entry):
+                    return
+        sync_physical_phone_devices(self.hass, self.entry)
         changed = {identity for identity, phone in records.items() if self._records.get(identity) != phone}
         changed.update(identity for identity in records if self.states.get(identity, {}).get("error"))
         for identity, phone in records.items():
