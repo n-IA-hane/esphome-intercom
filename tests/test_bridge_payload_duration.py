@@ -1,5 +1,6 @@
 """Verify packet timing on the encoded datagrams leaving a permanent RTP relay."""
 
+import asyncio
 from dataclasses import replace
 
 import pytest
@@ -24,7 +25,16 @@ async def _forward(source, target, packets, output_ticks):
             packet = rtp.RtpPacket(source.payload_type, sequence, 4000 + elapsed, 55, payload)
             relay.left_media.stream.receive(rtp.build_packet(packet), (left.host, left.port))
             elapsed += ticks
-            assert len(relay.right_transport.sent) == elapsed // output_ticks
+            expected = elapsed // output_ticks
+            if ticks > output_ticks and ticks % output_ticks:
+                # A 90 ms source feeding 60 ms packets needs a 30 ms phase
+                # offset. Sending at time zero would force a 90 ms gap.
+                assert not relay.right_transport.sent
+            if packets[0][1] > output_ticks:
+                async with asyncio.timeout(1):
+                    while len(relay.right_transport.sent) < expected:
+                        await asyncio.sleep(.001)
+            assert len(relay.right_transport.sent) == expected
             if ticks != output_ticks:
                 assert relay.audio_operations[0] == "repacketized"
             elif elapsed % output_ticks == 0:
@@ -60,6 +70,7 @@ async def test_g723_speech_frames_are_paired_for_a_60_ms_destination(durations):
         assert len(payload) == 24 * (ms // 30)
         packets.append((payload, ms * 8))
     sent = await _forward(G723_RX, G723_TX, packets, 480)
+    assert b"".join(sent) == b"".join(payload for payload, _ in packets)
     for payload in sent:
         assert [len(frame) for frame in g723_frames(payload)] == [24, 24]
 

@@ -9,15 +9,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 import logging
+from math import gcd
 from pathlib import Path
 import socket as socket
 from typing import Any, Awaitable as Awaitable, Callable
 import wave
 
 from ...core import rtp
+from ...core.audio_format import MAX_FRAME_MS
+from ...core.g711 import LAW_TRANSLATIONS
 from ...core.task_runtime import create_deferred_task
 from ...core.media.connection import ConnectionMediaPlan, PortMedia
 from ...core.sip_stun import is_stun_message as is_stun_message
@@ -126,43 +130,19 @@ class _PayloadRelayClock:
     packetizer: EncodedPacketizer | None = None
     binding: tuple | None = None
     encoded_operation: str | None = None
-    split_timer: asyncio.TimerHandle | None = None
-    split_send: Callable[[], bool] | None = None
-    split_remaining: int = 0
+    ready: deque[tuple[bytes, int, bool]] = field(default_factory=deque)
+    timer: asyncio.TimerHandle | None = None
+    deadline: float | None = None
 
-    def pace_split(self, period: float, remaining: int, send: Callable[[], bool]):
-        """Pace only the tail of one input packet, never delay its first sample."""
-        self.split_send = send
-        self.split_remaining = remaining
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + period
-        self.split_timer = loop.call_at(deadline, self._tick, loop, deadline, period)
-
-    def _tick(self, loop, deadline, period):
-        if self.split_send() and self.split_remaining > 1:
-            self.split_remaining -= 1
-            due = max(deadline + period, loop.time() + period / 2)
-            self.split_timer = loop.call_at(due, self._tick, loop, due, period)
-        else:
-            self._cancel_split()
-
-    def _cancel_split(self):
-        if self.split_timer is not None:
-            self.split_timer.cancel()
-            self.split_timer = self.split_send = None
-            self.split_remaining = 0
-
-    def finish_split(self):
-        # A newer input cannot overtake the tail, even after a scheduler pause.
-        if self.split_timer is not None:
-            send, count = self.split_send, self.split_remaining
-            self._cancel_split()
-            for _ in range(count):
-                if not send():
-                    break
+    def cancel_timer(self):
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+        self.deadline = None
 
     def reset(self):
-        self._cancel_split()
+        self.cancel_timer()
+        self.ready.clear()
         self.packetizer = self.binding = self.encoded_operation = None
         self.source_base = self.source_sequence = None
         self.highest_sequence = None
@@ -575,7 +555,6 @@ class SipRtpRelay:
         clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
         setattr(self, side + "_rx_packets", getattr(self, side + "_rx_packets") + 1)
         setattr(self, side + "_rx_bytes", getattr(self, side + "_rx_bytes") + len(packet.payload) + 12)
-        clock.finish_split()
         binding = (source.media_generation, target.media_generation, outgoing)
         if changed or (clock.binding is not None and binding != clock.binding):
             clock.reset()
@@ -589,34 +568,85 @@ class SipRtpRelay:
             compatible = all(len(frame) in allowed for frame in frames)
         direct = compatible and payload_relay_compatible(fmt, outgoing,
             payload_size=len(packet.payload), packet_ms=packet.duration_ms if frames else None)
+        # A law change is still a codec conversion. Only complete, equally
+        # sized G.711 packets can use a byte map instead of the PCM adapter.
+        table = LAW_TRANSLATIONS.get((fmt.encoding, outgoing.encoding)) if compatible and not direct else None
+        if table and (fmt.sample_rate != 8000 or outgoing.sample_rate != 8000
+                or fmt.channels != outgoing.channels or fmt.frame_ms != outgoing.frame_ms
+                or fmt.fmtp or outgoing.fmtp or len(packet.payload) != outgoing.rtp_timestamp_step * outgoing.channels):
+            table = None
         ordered = clock.packetizer is not None or source.receiver.has_pending_media
-        if ordered or not direct and compatible and packet_shape(fmt, outgoing):
+        shape = packet_shape(outgoing if table else fmt, outgoing) if compatible and (ordered or not direct) else None
+        if ordered or shape:
             # A packet that joins or splits other packets must first pass the
             # leg's existing bounded reorder window. Never queue a second copy.
             def consume():
                 if (self._stop_requested or not self.connected or binding !=
                         (source.media_generation, target.media_generation, target.encoder.fmt)):
                     return None
-                shape = packet_shape(fmt, outgoing) if compatible and not self._pcm_pending(source, target) else None
+                pending = self._pcm_pending(source, target) or (table and clock.packetizer and clock.packetizer.tail)
                 return self._forward_packet(side, source, target, clock, packet, fmt, False,
-                    shape=shape, binding=binding, frames=frames, direct_match=direct)
+                    shape=None if pending else shape, binding=binding, frames=frames, direct_match=direct, table=table)
             return consume
         return self._forward_packet(side, source, target, clock, packet, fmt, direct)
 
-    def _pace_split(self, side, target, clock, remaining, emit):
-        """One input packet owns at most one timer. Never queue another batch."""
+    def _emit_ready(self, side, target, clock):
+        if clock.ready:
+            self._emit_encoded(side, target, clock.ready.popleft())
+            return len(clock.ready)
+        self._sent("right" if side == "left" else "left", target.send_queued_pcm())
+        return target.queued_pcm_frames
+
+    def _pace(self, side, target, clock, samples, rate):
+        """Share one destination cadence across ordered encoded or PCM inputs."""
+        if clock.timer is not None:
+            return
+        outgoing = target.encoder.fmt
+        # Compare actual packet durations in integral units of a common clock.
+        incoming = samples * outgoing.rtp_clock_rate
+        quantum = outgoing.rtp_timestamp_step * rate
+        if (clock.deadline is None and quantum % incoming == 0
+                and (len(clock.ready) or target.queued_pcm_frames) == 1):
+            # One-to-one conversions and exact joins are already paced by the source.
+            self._emit_ready(side, target, clock)
+            return
         source = self.left_media if side == "left" else self.right_media
-        generation = source.media_generation, target.media_generation
-        encoding = target.encoder.fmt
+        clock.binding = (source.media_generation, target.media_generation, outgoing)
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        period = outgoing.frame_ms / 1000
+        if clock.deadline is None or now - clock.deadline >= period:
+            # The earliest uniform start after the first input is B - gcd(A, B).
+            # Subtract the whole A intervals already spent filling the first B.
+            delay = (quantum % incoming or incoming) - gcd(quantum, incoming)
+            clock.deadline = now + delay / (rate * outgoing.rtp_clock_rate)
+        capacity = (incoming + quantum - 1) // quantum
+        recovering = False
 
-        def send():
-            if (self._stop_requested or not self.connected or target.encoder.fmt != encoding
-                    or generation != (source.media_generation, target.media_generation)):
-                return False
-            emit()
-            return True
+        def tick():
+            nonlocal recovering
+            clock.timer = None
+            if (self._stop_requested or not self.connected or clock.binding !=
+                    (source.media_generation, target.media_generation, target.encoder.fmt)):
+                clock.reset()
+                return
+            remaining = self._emit_ready(side, target, clock)
+            # One source packet can supply at most capacity outputs. Once
+            # there is a backlog, catch up until it clears, otherwise the
+            # excess latency of the last buffered packet persists indefinitely.
+            recovering = recovering or remaining > capacity
+            earliest = loop.time() + period / 2
+            clock.deadline = (earliest if recovering else
+                              max(clock.deadline + period, earliest))
+            if remaining:
+                clock.timer = loop.call_at(clock.deadline, tick)
+            elif incoming % quantum == 0 and not recovering:
+                clock.deadline = None
 
-        clock.pace_split(encoding.frame_ms / 1000, remaining, send)
+        if clock.deadline <= now:
+            tick()
+        else:
+            clock.timer = loop.call_at(clock.deadline, tick)
 
     def _emit_encoded(self, side, target, output):
         payload, stamp, marker = output
@@ -624,18 +654,28 @@ class SipRtpRelay:
         self._sent("right" if side == "left" else "left", sent, len(payload))
 
     def _flush_encoded(self, side, target, clock):
+        # A codec transition or shared telephone event ends the audio segment.
+        clock.cancel_timer()
+        for _ in range(len(clock.ready) or target.queued_pcm_frames):
+            self._emit_ready(side, target, clock)
         if clock.packetizer and (last := clock.packetizer.flush()):
             self._emit_encoded(side, target, last)
 
     def _forward_packet(self, side, source, target, clock, packet, fmt, direct, *,
-                        shape=None, binding=None, frames=(), direct_match=False):
+                        shape=None, binding=None, frames=(), direct_match=False, table=None):
         outgoing = target.encoder.fmt
         previous_route, previous_formats = self.media_route, self._audio_diagnostic_formats()
         previous = self.left_to_right_passthrough if side == "left" else self.right_to_left_passthrough
         if rtp.use_audio_clock(target.sender, outgoing.rtp_clock_rate):
             clock.reset()
+        # A non-real-time sender cannot grow the queue without limit. Admit
+        # up to one maximum input duration of backlog before rejecting more.
+        if (clock.timer is not None and
+                (len(clock.ready) or target.queued_pcm_frames) * outgoing.frame_ms >= MAX_FRAME_MS):
+            self.dropped += 1
+            return True
         if direct or shape:
-            if not previous:
+            if not previous and clock.encoded_operation is None:
                 target.sender.timestamp = rtp.next_timestamp(target.sender.timestamp,
                     round(source.receiver.unrendered_gap_ms(packet) * outgoing.rtp_clock_rate / 1000))
                 clock.reset()
@@ -657,20 +697,16 @@ class SipRtpRelay:
                 packer = clock.packetizer
                 stamp = clock.map(packet.timestamp, target.sender.timestamp)
                 ticks = round(packet.audio_duration_ms(fmt) * fmt.rtp_clock_rate / 1000)
-                if direct_match and not packer.tail:
-                    self._emit_encoded(side, target, (packet.payload, stamp, packet.marker))
-                    clock.encoded_operation = "forwarded"
+                if (direct_match or table) and not packer.tail:
+                    payload = packet.payload.translate(table) if table else packet.payload
+                    clock.ready.append((payload, stamp, packet.marker))
+                    clock.encoded_operation = "codec_converted" if table else "forwarded"
                 else:
                     clock.encoded_operation = ("forwarded" if not packer.tail and ticks == shape.ticks
                                                else "repacketized")
-                    outputs = packer.push(packet.payload, stamp, ticks, packet.marker, frames)
-                    if first := next(outputs, None):
-                        self._emit_encoded(side, target, first)
-                        tail = tuple(outputs)
-                        if tail:
-                            pending = iter(tail)
-                            self._pace_split(side, target, clock, len(tail),
-                                lambda: self._emit_encoded(side, target, next(pending)))
+                    clock.ready.extend(packer.push(packet.payload, stamp, ticks, packet.marker, frames))
+                if clock.ready:
+                    self._pace(side, target, clock, ticks, fmt.rtp_clock_rate)
         else:
             if clock.packetizer is not None:
                 self._flush_encoded(side, target, clock)
@@ -680,7 +716,8 @@ class SipRtpRelay:
             if previous:
                 source.receiver.resume_pcm()
         encoded = direct or shape is not None
-        setattr(self, "left_to_right_passthrough" if side == "left" else "right_to_left_passthrough", encoded)
+        setattr(self, "left_to_right_passthrough" if side == "left" else "right_to_left_passthrough",
+                encoded and table is None)
         if self.on_media_route_changed is not None and previous_route != self.media_route:
             self.on_media_route_changed(self.media_route)
         if self.on_media_processing_changed is not None and previous_formats != self._audio_diagnostic_formats():
@@ -701,14 +738,9 @@ class SipRtpRelay:
         self._capture_pcm(side, pcm)
         target = self.right_media if side == "left" else self.left_media
         clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
-        clock.finish_split()
-        target.queue_pcm(pcm, fmt)
-        if target.queued_pcm_frames:
-            destination = "right" if side == "left" else "left"
-            self._sent(destination, target.send_queued_pcm())
-            if remaining := target.queued_pcm_frames:
-                self._pace_split(side, target, clock, remaining,
-                    lambda: self._sent(destination, target.send_queued_pcm()))
+        if target.queue_pcm(pcm, fmt):
+            samples = len(pcm) // (fmt.channels * fmt.container_bytes_per_sample)
+            self._pace(side, target, clock, samples, fmt.sample_rate)
         self._arm_comfort_noise(side)
 
     def _arm_comfort_noise(self, side):
@@ -751,7 +783,6 @@ class SipRtpRelay:
             clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
             target = self.right_media if side == "left" else self.left_media
             source = self.left_media if side == "left" else self.right_media
-            clock.finish_split()
             if clock.binding == (source.media_generation, target.media_generation, target.encoder.fmt):
                 self._flush_encoded(side, target, clock)
         if report.first and self.on_dtmf is not None:

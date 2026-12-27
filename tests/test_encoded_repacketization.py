@@ -3,13 +3,15 @@
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from math import gcd
 import struct
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
 from .voip_phase1_support import rtp, sdp, sip_rtp_bridge
 from .permanent_media_support import close_relay, make_memory_relay
+from custom_components.voip_stack.core import g711
 
 
 PCMU = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20, max_frame_ms=20)
@@ -90,6 +92,137 @@ async def test_reordered_halves_join_once_in_source_order():
         sent = _sent(relay)
         assert [p.payload for p in sent] == [chunks[0] + chunks[1], chunks[2] + chunks[3]]
         assert [p.timestamp for p in sent] == [10000, 10160]
+
+
+@pytest.mark.parametrize("target", [PCMU, PCMA], ids=["encoded", "converted"])
+async def test_reordered_split_keeps_all_halves_in_order(target):
+    async with _bridge(target=replace(target, frame_ms=10, max_frame_ms=10)) as relay:
+        audio = [bytes([v]) * 80 for v in range(0xC1, 0xC9)]
+        for i in (0, 2, 1, 3):
+            _receive(relay, i + 1, 160 * i, audio[2*i] + audio[2*i+1])
+        # Releasing two packets together must neither overwrite the first
+        # timer's data nor drain the entire queue in the receive callback.
+        assert len(_sent(relay)) == 1
+        async with asyncio.timeout(1):
+            while len(_sent(relay)) < 8:
+                await asyncio.sleep(.001)
+        sent = _sent(relay)
+        assert [p.sequence for p in sent] == list(range(100, 108))
+        assert [p.timestamp for p in sent] == [10000 + 80*i for i in range(8)]
+        if target == PCMU:
+            assert [p.payload for p in sent] == audio
+        else:
+            assert [p.payload for p in sent] == [
+                g711.s16le_to_alaw(g711.ulaw_to_s16le(x)) for x in audio]
+
+
+@pytest.mark.parametrize("source,target,decode,encode", [
+    (PCMA, PCMU, g711.alaw_to_s16le, g711.s16le_to_ulaw),
+    (PCMU, PCMA, g711.ulaw_to_s16le, g711.s16le_to_alaw),
+])
+@pytest.mark.parametrize("channels", [1, 2])
+async def test_g711_law_conversion_preserves_all_codes_and_native_recording(
+    source, target, decode, encode, channels,
+):
+    source = replace(source, channels=channels, payload_type=105)
+    target = replace(target, channels=channels, payload_type=110)
+    audio = bytes(range(256)) * (5 * channels)
+    size = 160 * channels
+    async with _bridge(source, target, sequence=65534, timestamp=2**32-160) as relay:
+        with (patch.object(relay.left_decoder, "decode_packet", wraps=relay.left_decoder.decode_packet) as dec,
+              patch.object(relay.right_encoder, "encode", wraps=relay.right_encoder.encode) as enc):
+            for i in (0, 2, 1, 3, 4, 5, 6, 7):
+                _receive(relay, i, 160*i, audio[i*size:(i+1)*size], marker=i == 0)
+            dec.assert_not_called()
+            enc.assert_not_called()
+            observed = []
+            remove = relay.observe_audio(lambda side, pcm, fmt: observed.append((side, pcm, fmt)))
+            try:
+                _receive(relay, 8, 1280, audio[:size])
+            finally:
+                remove()
+            dec.assert_called_once()
+            enc.assert_not_called()
+            assert observed == [("left", decode(audio[:size]), source.audio_format)]
+        sent = _sent(relay)
+        assert b"".join(p.payload for p in sent) == encode(decode(audio + audio[:size]))
+        assert [p.sequence for p in sent] == [(65534+i) & 65535 for i in range(9)]
+        assert [p.timestamp for p in sent] == [(160*i-160) & 0xFFFFFFFF for i in range(9)]
+        assert [p.marker for p in sent] == [True] + [False] * 8
+        assert all(p.payload_type == 110 and p.ssrc == 900 for p in sent)
+        assert not relay.left_to_right_passthrough
+        assert relay.audio_operations[0] == "codec_converted"
+
+
+async def test_law_conversion_keeps_short_packets_in_pcm_and_respects_hold():
+    async with _bridge(PCMA, PCMU) as relay:
+        with (patch.object(relay.left_decoder, "decode_packet", wraps=relay.left_decoder.decode_packet) as dec,
+              patch.object(relay.right_encoder, "encode", wraps=relay.right_encoder.encode) as enc):
+            _receive(relay, 1, 0, bytes(range(160)))
+            _receive(relay, 2, 160, bytes(range(80)))
+            _receive(relay, 3, 240, bytes(range(80, 160)))
+            _receive(relay, 4, 320, bytes(range(160)))
+            assert dec.call_count == 2 and enc.call_count == 1
+            expected = g711.s16le_to_ulaw(g711.alaw_to_s16le(bytes(range(160))))
+            assert [p.payload for p in _sent(relay)] == [expected] * 3
+            assert [p.timestamp for p in _sent(relay)] == [10000, 10160, 10320]
+            relay.reconfigure_peer("right", replace(relay.right, connection_held=True))
+            _receive(relay, 5, 480, b"\x55" * 160)
+            assert len(_sent(relay)) == 3
+            relay.reconfigure_peer("right", replace(relay.right, connection_held=False))
+            _receive(relay, 6, 640, bytes(range(160)))
+            assert [p.payload for p in _sent(relay)] == [expected] * 4
+            assert _sent(relay)[-1].timestamp == 10640
+
+
+@pytest.mark.parametrize("source_ms,target_ms", [(30, 20), (20, 30), (16, 20), (20, 16), (32, 10), (2.5, 6)])
+@pytest.mark.parametrize("target", [PCMU, PCMA], ids=["encoded", "converted"])
+async def test_continuous_packet_time_across_input_boundaries(source_ms, target_ms, target):
+    # Control timer deadlines independently of CI scheduling and exercise
+    # actual wire sizes that differ from the preferred 10 ms in the SDP.
+    async with _bridge(replace(PCMU, frame_ms=10, max_frame_ms=40),
+                       replace(target, frame_ms=target_ms, max_frame_ms=target_ms)) as relay:
+        loop = asyncio.get_running_loop()
+        now = 0
+        events = []
+        times = []
+        transport = relay.right_transport
+        send = transport.sendto
+
+        def schedule(deadline, callback, *args):
+            handle = Mock()
+            events.append((deadline, callback, args, handle))
+            return handle
+
+        def advance(until):
+            nonlocal now
+            while events and events[0][0] <= until:
+                now, callback, args, handle = events.pop(0)
+                if not handle.cancel.called:
+                    callback(*args)
+            now = until
+
+        def record(*args):
+            times.append(now * 1000)
+            send(*args)
+
+        size = int(source_ms * 8)
+        count = 2 * target_ms * 8 // gcd(size, target_ms * 8)
+        with (patch.object(loop, "time", lambda: now),
+              patch.object(loop, "call_at", schedule),
+              patch.object(transport, "sendto", record)):
+            for i in range(count):
+                advance(i * source_ms / 1000)
+                _receive(relay, i, i * size, bytes([0xC0 + i % 16]) * size)
+            advance((count * source_ms + target_ms) / 1000)
+        # Each output must wait for all its samples. The earliest uniform
+        # start is the maximum of these per-packet availability constraints.
+        packets = count * size // (target_ms * 8)
+        start = max(((k + 1) * target_ms * 8 - 1) // size * source_ms - k * target_ms
+                    for k in range(packets))
+        assert times == pytest.approx([start + k * target_ms for k in range(packets)])
+        assert [p.timestamp for p in _sent(relay)] == [
+            10000 + k * target_ms * 8 for k in range(packets)]
 
 
 def _shared_digit(relay, timestamp):
@@ -185,8 +318,17 @@ async def test_g723_preserves_speech_rates_and_sid_across_a_split_and_join():
     async with _bridge(source, target) as relay:
         with patch.object(g723_codec, "g723_frames", wraps=g723_codec.g723_frames) as parse:
             _receive(relay, 1, 5000, speech + slow_speech, marker=True)
+            # A 90 ms source supplies the second 60 ms packet at t=90.
+            # The first is therefore due at t=30, preserving a 60 ms gap.
+            assert not _sent(relay)
+            async with asyncio.timeout(1):
+                while not _sent(relay):
+                    await asyncio.sleep(.001)
             assert [p.payload for p in _sent(relay)] == [speech]
             _receive(relay, 2, 5720, sid)
+            async with asyncio.timeout(1):
+                while len(_sent(relay)) < 2:
+                    await asyncio.sleep(.001)
         sent = _sent(relay)
         assert [p.payload for p in sent] == [speech, slow_speech + sid]
         assert [p.timestamp for p in sent] == [10000, 10480]

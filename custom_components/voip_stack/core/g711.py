@@ -121,3 +121,10 @@ def s16le_to_alaw(pcm: bytes) -> bytes:
 def s16le_to_ulaw(pcm: bytes) -> bytes:
     encoded: NDArray[np.uint8] = _ULAW_ENCODE_LUT[_s16le_lut_indices(pcm)]
     return encoded.tobytes()
+
+
+# Compose the existing codec rules once for each possible input octet.
+LAW_TRANSLATIONS = {
+    ("PCMA", "PCMU"): s16le_to_ulaw(alaw_to_s16le(bytes(range(256)))),
+    ("PCMU", "PCMA"): s16le_to_alaw(ulaw_to_s16le(bytes(range(256)))),
+}

@@ -3,6 +3,7 @@
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry as ContactEntry
 from custom_components.voip_stack.drivers.sip.media_stream import MediaStream
 
+import asyncio
 from dataclasses import replace
 import math
 import struct
@@ -87,6 +88,11 @@ async def test_actual_native_48k_alias_copies_and_repacketizes_without_a_16k_rou
     relay.left_media.stream.receive(first, (left.host, left.port))
     assert len(sent) == 1 and sent[0].payload == struct.pack("!480h", *samples[:480])
     relay.left_media.stream.receive(second, (left.host, left.port))
+    # A 20 ms packet supplies two 10 ms outputs. Only the first is due now.
+    assert len(sent) == 2
+    async with asyncio.timeout(1):
+        while len(sent) < 3:
+            await asyncio.sleep(.001)
     assert len(sent) == 3 and b"".join(value.payload for value in sent) == struct.pack("!1440h", *samples)
     assert [(value.timestamp - sent[0].timestamp) & 0xFFFFFFFF for value in sent] == [0, 480, 960]
     relay.left_media.stream.receive(second, (left.host, left.port))
