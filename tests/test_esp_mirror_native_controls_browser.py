@@ -84,3 +84,18 @@ def test_shared_sip_account_mirror_calls_answers_and_hangs_up_on_its_esp(card_pa
         assert page.evaluate("nativeCalls.length") == before
     assert page.evaluate("browserCommands") == 0
     assert page.evaluate("browserCaptures") == 0
+
+
+def test_mirror_resolves_one_phone_per_draw_and_drops_revoked_call(card_page):
+    assert card_page.evaluate("""() => {
+      card.config = {mode: 'esp_mirror', device_id: 'mirror'};
+      card._getEspState = () => 'in_call';
+      let reads = 0;
+      let phone = {device_id:'mirror', calls:[{id:'one',generation:4,state:'confirmed'}]};
+      card._mirroredPhoneState = () => { reads++; return phone; };
+      card._render();
+      const during = [reads, card._mirroredCallId, card._mirroredCallGeneration];
+      phone = null;
+      const after = card._sessionCallId();
+      return [...during, after, reads];
+    }""") == [1, "one", 4, "", 2]

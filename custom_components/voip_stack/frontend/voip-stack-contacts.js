@@ -167,11 +167,19 @@ function inlinePhoto(line) {
   return value.replace(/\s+/g, "");
 }
 
+function photoBytes(data) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(data);
+  // Older WebViews can fill a single typed array without materializing a list of characters.
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 async function shrinkPhoto(data, side) {
   let image;
   try {
-    const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
-    image = await readImage(new Blob([bytes]));
+    image = await readImage(new Blob([photoBytes(data)]));
     return jpegBase64(cropSquare(image, { size: side }));
   } catch {
     return "";
@@ -184,22 +192,20 @@ async function shrinkPhoto(data, side) {
 // 75 octets. A photo by URL, one the browser cannot decode, and all logos,
 // sounds and keys are dropped. Every other line is kept as it was.
 export async function shrinkVcardPhotos(text, { maxSide = IMPORT_PHOTO_SIDE } = {}) {
-  const properties = [];
-  for (const line of String(text).split(/\r\n|\n|\r/)) {
-    if (/^[ \t]/.test(line) && properties.length) properties.at(-1).push(line);
-    else properties.push([line]);
-  }
+  const lines = String(text).split(/\r\n|\n|\r/);
   const kept = [];
   let hasPhoto = false;
-  for (const lines of properties) {
-    const first = lines[0];
+  for (let i = 0; i < lines.length;) {
+    const first = lines[i++];
     if (/^BEGIN:VCARD\s*$/i.test(first)) hasPhoto = false;
     if (!MEDIA_PROPERTY.test(first)) {
-      kept.push(...lines);
+      kept.push(first);
       continue;
     }
+    const start = i;
+    while (i < lines.length && /^[ \t]/.test(lines[i])) i++;
     if (!PHOTO_PROPERTY.test(first) || hasPhoto) continue;
-    const data = inlinePhoto(lines[0] + lines.slice(1).map((line) => line.slice(1)).join(""));
+    const data = inlinePhoto(first + lines.slice(start, i).map(line => line.slice(1)).join(""));
     const jpeg = data ? await shrinkPhoto(data, maxSide) : "";
     if (!jpeg) continue;
     hasPhoto = true;
@@ -307,7 +313,6 @@ class ContactsPanel extends HTMLElement {
     this.syncing = new Set();
     this.busyOrder = false;
     this.settingsDirty = false;
-    this.settingsMessage = "";
     this.resetImport();
     this.draft = null;
     this.build();
@@ -495,7 +500,6 @@ class ContactsPanel extends HTMLElement {
       this.kinds = result.kinds;
       this.addressBookCount = result.address_book_count;
       this.quickRevision = result.quick_revision;
-      this.contactsRevision = result.revision;
       this.quickAccounts = result.quick_accounts || [];
       this.items = append ? this.items.concat(result.items) : result.items;
       this.total = result.total;

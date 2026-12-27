@@ -65,10 +65,9 @@ def _e164(raw: str, region: str) -> str:
 
 def in_region(contact: Contact, region: str) -> Contact:
     """Re-derive every e164 so a region change needs no re-sync."""
-    return replace(
-        contact,
-        numbers=tuple(replace(n, e164=_e164(n.raw, region)) for n in contact.numbers),
-    )
+    if all(n.e164 == _e164(n.raw, region) for n in contact.numbers):
+        return contact
+    return replace(contact, numbers=tuple(replace(n, e164=_e164(n.raw, region)) for n in contact.numbers))
 
 
 def build_book(entry, store) -> ContactBook:

@@ -952,19 +952,18 @@ async def websocket_save(hass, connection, msg, entry, runtime):
         raw.get("source_id", MANUAL_SOURCE) != MANUAL_SOURCE
         or raw.get("kind", "address_book") != "address_book"
         or "subentry_id" in raw
-        or (_roster_record(raw) and not is_address_book_record(_roster_record(raw)))
+        or ((record := _roster_record(raw)) and not is_address_book_record(record))
     ):
         connection.send_error(msg["id"], "not_address_book", "Only manual address-book contacts can be saved")
         return
     wanted = str(raw.get("id") or "").strip()
-    manual_by_id = {c.id: c for c in store.contacts(MANUAL_SOURCE)}
-    previous = manual_by_id.get(wanted)
+    previous = store.manual_contact(wanted)
     creating = "create_account" in msg
     if "previous_revision" in msg and (not previous or msg["previous_revision"] != store.revision):
         connection.send_error(msg["id"], "contact_changed", "This contact has changed. Reopen it.")
         return
-    if wanted and wanted not in manual_by_id and wanted.casefold() in _taken_ids(hass, entry, runtime) - {
-        i.casefold() for i in manual_by_id
+    if wanted and previous is None and wanted.casefold() in _taken_ids(hass, entry, runtime) - {
+        c.id.casefold() for c in store.contacts(MANUAL_SOURCE)
     }:
         connection.send_error(msg["id"], "not_address_book", "That id belongs to a read-only contact")
         return
@@ -1554,7 +1553,7 @@ async def websocket_import_commit(hass, connection, msg, entry, runtime):
                 contact = replace(contact, directory_only=not contact.extension,
                                   quick_dial=msg.get("quick_dial", False),
                                   share_override=contact.share_override if msg.get("publish", True) else "hide")
-            incoming.append(_checked(replace(contact, numbers=with_e164(contact.numbers, region))))
+            incoming.append(_checked(in_region(contact, region)))
     except _Invalid as err:
         connection.send_error(msg["id"], "invalid_contact", str(err))
         return
