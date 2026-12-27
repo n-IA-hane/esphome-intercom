@@ -2365,7 +2365,7 @@ mailbox._accountSnapshot = {{endpoint_id: "default", state: "in_call", call_id: 
 let mailboxStarts = 0;
 mailbox._startCall = async (destination) => {{
   mailboxStarts++;
-  assert.equal(destination, "*97");
+  assert.equal(destination, "mailbox");
   mailbox._accountSnapshot = {{endpoint_id: "default", state: "in_call", call_id: "mailbox-call", generation: 8, can_control: true}};
   engine.callId = "mailbox-call";
   return {{state: "in_call", call_id: "mailbox-call", generation: 8}};

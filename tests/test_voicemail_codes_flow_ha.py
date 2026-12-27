@@ -22,6 +22,11 @@ def flows(hass, custom_integrations):
     return hass.config_entries.flow
 
 
+async def open_settings(flows, entry):
+    menu = await flows.async_init("voip_stack", context={"source": "reconfigure", "entry_id": entry.entry_id})
+    return await flows.async_configure(menu["flow_id"], {"next_step_id": "user"})
+
+
 async def open_codes(flows, entry):
     menu = await flows.async_init("voip_stack", context={"source": "reconfigure", "entry_id": entry.entry_id})
     assert menu["menu_options"].index("feature_codes") == 1
