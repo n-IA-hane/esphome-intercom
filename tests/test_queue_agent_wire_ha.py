@@ -186,6 +186,21 @@ async def test_login_pause_keys_retransmit_once_and_notify_only_the_registered_o
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_numeric_aliases_and_names_control_the_same_queue_membership(agents):
+    from dataclasses import replace
+
+    lab, manager, peers, listener = agents
+    caller = peers[0]
+    manager.definitions["support"] = replace(manager.definitions["support"], extension="1002")
+    entry = config_entry(lab.hass)
+    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "queue_login_code": "*45", "queue_pause_code": "*46"})
+    for step, (target, expected) in enumerate((("*451002", "available"), ("*461002", "paused"),
+                                               ("queuepause+1002", "available"), ("*451002", "logged_out"))):
+        await _dial_key(lab, caller, listener, target, f"alias-{step}", retransmit=True)
+        assert manager.agent_states["support"]["sip:queue_agent_a"] == expected
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("prefix", ["queue-", "queue"])
 async def test_queue_control_rejects_spoofed_registered_identity_wrong_source_and_trunk(agents, prefix):
     lab, manager, peers, listener = agents

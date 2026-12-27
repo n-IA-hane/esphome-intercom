@@ -3446,8 +3446,7 @@ class VoipStackCard extends HTMLElement {
       if (!callId) {
         // Mailbox playback and DTMF are an audio application. Override this
         // call's intent before camera permission/preparation, never the phone preference.
-        const access = this._accountSnapshot?.voicemail?.access_code || "*97";
-        const reply = await this._startCall(access, { sendVideo: false });
+        const reply = await this._startCall("mailbox", { sendVideo: false });
         if (!sameView() || this._mailboxOperation !== operation) return;
         callId = reply?.call_id || "";
         if (!callId || reply?.superseded || !Number.isSafeInteger(reply.generation) || reply.generation <= 0) {

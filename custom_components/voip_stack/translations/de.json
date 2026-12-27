@@ -73,9 +73,6 @@
               "ivr_prompt_timeout": "Gesprochene Mailbox-Ansage",
               "voicemail_menu_setup_timeout": "Vorbereitung des Mailbox-Menüs",
               "voicemail_greeting_timeout": "Mailbox-Vorbereitung und Begrüßung",
-              "voicemail_own_code": "Code für die eigene Mailbox",
-              "voicemail_login_code": "Code zum Abhören mit PIN",
-              "voicemail_deposit_prefix": "Vorwahl zum Hinterlassen einer Nachricht",
               "conference_sip_ringing_timeout": "Klingeldauer der SIP-Konferenzteilnehmer",
               "registrar_auth_failure_threshold": "Failed authentication attempts before blocking",
               "registrar_auth_failure_window": "Authentication observation window (seconds)",
@@ -91,9 +88,6 @@
               "local_redirect_max_hops": "Maximum local redirect hops"
             },
             "data_description": {
-              "voicemail_own_code": "Wähle an deiner Nebenstelle diesen Code (Standard `*97`) oder `mailbox`, um deine Nachrichten ohne PIN abzuhören.",
-              "voicemail_login_code": "Wähle diesen Code (Standard `*98`) und gib dann die Nebenstelle und die zugehörige PIN ein. Mit `mailbox+401` gelangst du direkt zur PIN-Abfrage für Nebenstelle 401.",
-              "voicemail_deposit_prefix": "Wähle nach der Vorwahl die Nebenstelle. Mit der Standardvorwahl `*60` kannst du über `*60401` oder `voicemail+401` eine Nachricht hinterlassen, ohne dass Nebenstelle 401 klingelt.",
               "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
               "sip_invite_timeout": "Wartezeit in Sekunden, bis ein Telefon Klingeln oder einen anderen Anruffortschritt meldet (1 bis 32, Standard 8). Gilt für Konten und Gruppen. Ein kürzeres Zeitlimit hat Vorrang. Sobald es klingelt, gelten die Zeiten für den Anruf und den aktuellen Schritt.",
               "contact_step_timeout": "Zeit für jede SIP-Registrierungspriorität, bevor die nächste versucht wird. Die gesamte Klingeldauer gilt weiterhin.",
@@ -298,6 +292,24 @@
           "voice": "Stimme"
         }
       },
+      "feature_codes": {
+        "title": "Funktionscodes",
+        "description": "Telefone und Tasten verwenden Namen wie `mailbox` und `queuelogin+1002`. Wähle Ziffern-Aliasse für Telefone ohne Buchstaben. Um ein klingelndes Telefon zu beantworten, wähle `*8` und dessen Nebenstelle. Das Parken von Anrufen hat eine eigene Seite.",
+        "data": {
+          "voicemail_own_code": "Code für die eigene Mailbox",
+          "voicemail_login_code": "Code zum Abhören mit PIN",
+          "voicemail_deposit_prefix": "Vorwahl zum Hinterlassen einer Nachricht",
+          "queue_login_code": "Vorwahl zum An- und Abmelden an einer Warteschlange",
+          "queue_pause_code": "Vorwahl für die Pause in einer Warteschlange"
+        },
+        "data_description": {
+          "voicemail_own_code": "Wähle an deiner Nebenstelle diesen Code (Standard `*97`) oder `mailbox`, um deine Nachrichten ohne PIN abzuhören.",
+          "voicemail_login_code": "Wähle diesen Code (Standard `*98`) und gib dann die Nebenstelle und die zugehörige PIN ein. Mit `mailbox+401` gelangst du direkt zur PIN-Abfrage für Nebenstelle 401.",
+          "voicemail_deposit_prefix": "Wähle nach der Vorwahl die Nebenstelle. Mit der Standardvorwahl `*60` kannst du über `*60401` oder `voicemail+401` eine Nachricht hinterlassen, ohne dass Nebenstelle 401 klingelt.",
+          "queue_login_code": "Optional. Telefone und Tasten verwenden `queuelogin+1002`. Gib für eine Zifferntastatur eine Vorwahl wie `*45` ein und wähle dann `*451002` für die Warteschlange mit Nebenstelle 1002.",
+          "queue_pause_code": "Optional. Telefone und Tasten verwenden `queuepause+1002`. Gib für eine Zifferntastatur eine Vorwahl wie `*46` ein und wähle dann `*461002` für die Warteschlange mit Nebenstelle 1002."
+        }
+      },
       "parking": {
         "title": "Anrufparken",
         "data": {
@@ -321,6 +333,7 @@
         "description": "Wähle die Einstellungen. Alle PBX-Funktionen sind verfügbar; richte ihre Ressourcen bei Bedarf ein.",
         "menu_options": {
           "user": "Allgemeine Einstellungen",
+          "feature_codes": "Funktionscodes",
           "parking": "Anruf parken",
           "voicemail": "Mailbox-Stimme",
           "voicemail_transcription": "Transkription von Sprachnachrichten",
@@ -586,8 +599,8 @@
       "trunk_allowed_ips_invalid": "Mindestens eine gültige IP oder ein CIDR-Netz eingeben. Uneingeschränkte /0-Netze sind nicht erlaubt.",
       "voicemail_tts_unavailable": "Verfügbare TTS-Entität auswählen.",
       "voicemail_language_unsupported": "Diese Sprache wird nicht von den Ansagen und dem gewählten TTS unterstützt.",
-      "invalid_mailbox_codes": "Gib einen Stern und danach 1 bis 8 Ziffern (0-9) ohne Leerzeichen ein. Wähle drei unterschiedliche Werte. Keiner darf mit einem der anderen oder mit der für die Anrufübernahme reservierten Vorwahl *8 beginnen.",
-      "voicemail_code_in_use": "Ein anderes Ziel verwendet bereits {route}. Wähle einen anderen Mailbox-Code oder prüfe die Einstellungen für Telefone, Kontakte, Gruppen, Assist und das Parken von Anrufen.",
+      "invalid_mailbox_codes": "Gib einen Stern und danach 1 bis 8 Ziffern (0-9) ohne Leerzeichen ein. Wähle für jeden Code einen anderen Wert. Keiner darf mit einem der anderen oder mit der für die Anrufübernahme reservierten Vorwahl *8 beginnen.",
+      "voicemail_code_in_use": "Ein anderes Ziel verwendet bereits {route}. Wähle einen anderen Code oder prüfe die Einstellungen für Telefone, Kontakte, Gruppen, Assist und das Parken von Anrufen.",
       "voicemail_route_conflict": "Ein anderes Ziel verwendet bereits eine Mailbox-Adresse. Ändere seinen Namen oder seine Nebenstelle oder wähle unter Allgemeine Einstellungen > Erweiterte Einstellungen einen anderen Code.",
       "voicemail_voice_unavailable": "Eine Stimme auswählen, die von der gewählten TTS-Engine und Sprache unterstützt wird.",
       "parking_configuration_invalid": "Wähle unterschiedliche Parkcodes und Zeiten zwischen 0 und 3600 Sekunden; 0 bedeutet unbegrenzt.",

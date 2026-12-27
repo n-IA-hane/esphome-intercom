@@ -10,7 +10,9 @@ from typing import Any
 
 from .const import CONF_PHONEBOOK_CONTACTS
 from ...pbx.account.identity import normalize_roster_key
-from ...pbx.plan.mailbox_address import MailboxCodes, parse_mailbox_address
+from ...pbx.plan.directory import QueueAgentDestination
+from ...pbx.plan.feature_address import FeatureCodes
+from ...pbx.plan.mailbox_address import parse_mailbox_address
 from ...pbx.plan.parking_address import parse_parking_address
 
 
@@ -27,7 +29,7 @@ def normalized_aliases(values: Iterable[object]) -> set[str]:
     }
 
 
-def mailbox_route_aliases(item: Mapping[str, Any], codes: MailboxCodes = MailboxCodes()) -> tuple[str, ...]:
+def mailbox_route_aliases(item: Mapping[str, Any], codes: FeatureCodes = FeatureCodes()) -> tuple[str, ...]:
     """Named mailbox routes share the phone/contact namespace when enabled."""
     settings = item.get("voicemail")
     if not isinstance(settings, Mapping) or not settings.get("enabled", False):
@@ -39,15 +41,15 @@ def mailbox_route_aliases(item: Mapping[str, Any], codes: MailboxCodes = Mailbox
     return (*aliases, f"{codes.deposit}{extension}") if extension.isascii() and extension.isdigit() else aliases
 
 
-def mailbox_codes_for_routes(mappings: Iterable[Mapping[str, Any]]) -> MailboxCodes:
+def mailbox_codes_for_routes(mappings: Iterable[Mapping[str, Any]]) -> FeatureCodes:
     """Resolve the selected codes, including the original boolean feature marker."""
     for item in mappings:
-        if isinstance(item, Mapping) and isinstance(codes := item.get("mailbox_feature_routes"), MailboxCodes):
+        if isinstance(item, Mapping) and isinstance(codes := item.get("mailbox_feature_routes"), FeatureCodes):
             return codes
-    return MailboxCodes()
+    return FeatureCodes()
 
 
-def mailbox_conflicting_route(mappings, codes: MailboxCodes | None = None) -> str | None:
+def mailbox_conflicting_route(mappings, codes: FeatureCodes | None = None) -> str | None:
     """Identify the exact address a new mailbox configuration would shadow."""
     mappings = tuple(mappings)
     codes = codes or mailbox_codes_for_routes(mappings)
@@ -57,12 +59,13 @@ def mailbox_conflicting_route(mappings, codes: MailboxCodes | None = None) -> st
         else:
             values = (*(item.get(field) for field in ROUTE_ALIAS_FIELDS), *mapping_group_values(item))
         for value in values:
-            if parse_mailbox_address(value, codes) is not None:
+            if (parse_mailbox_address(value, codes) is not None
+                    or QueueAgentDestination.parse(str(value or "").strip(), codes) is not None):
                 return str(value).strip()
     return None
 
 
-def mailbox_namespace_conflicts(mappings, codes: MailboxCodes | None = None) -> bool:
+def mailbox_namespace_conflicts(mappings, codes: FeatureCodes | None = None) -> bool:
     """Reject existing user routes that enabling mailbox codes would shadow."""
     return mailbox_conflicting_route(mappings, codes) is not None
 
@@ -117,9 +120,10 @@ class RouteOccupancy:
         if parking := item.get("parking_feature_routes"):
             self._features.append(("parking", parking, "parking"))
         if mailbox := item.get("mailbox_feature_routes"):
-            if isinstance(mailbox, MailboxCodes):
+            if isinstance(mailbox, FeatureCodes):
                 self._mailbox_codes = mailbox
             self._features.append(("mailbox", self._mailbox_codes, "voicemail"))
+            self._features.append(("queue", self._mailbox_codes, "queue"))
         route_keys = mapping_route_aliases(item)
         if item.get("group_id") and item.get("kind") in {"ring", "conference"}:
             # A materialised group is the same route declared by its
@@ -149,6 +153,8 @@ class RouteOccupancy:
             if kind == "parking" and parse_parking_address(settings, value) is not None:
                 return label
             if kind == "mailbox" and parse_mailbox_address(value, settings) is not None:
+                return label
+            if kind == "queue" and QueueAgentDestination.parse(value.strip(), settings) is not None:
                 return label
         return None
 
@@ -265,7 +271,7 @@ def entry_route_mappings(
     if exclude_contact_id is not None:
         mappings = [item for item in mappings if item.get("id") != exclude_contact_id]
     if include_features:
-        mappings.append({"mailbox_feature_routes": MailboxCodes.from_data(data)})
+        mappings.append({"mailbox_feature_routes": FeatureCodes.from_data(data)})
         mappings.append({"parking_feature_routes": parking_addresses(data.get("parking", {}))})
     mappings.extend(
         item

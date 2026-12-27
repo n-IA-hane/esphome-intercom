@@ -310,6 +310,9 @@ sign. For example, for a queue on extension 1002, configure these two keys.
 - `queuelogin+1002` signs the agent in or out.
 - `queuepause+1002` starts or ends a pause. A signed-out agent joins paused.
 
+For a phone without letters, [choose a numeric prefix](FEATURE_ADDRESSES.md#keypad-aliases)
+for either function. With `*45` as the login prefix, dial `*451002`.
+
 VoIP Stack provisions the same value for the button and its lamp. Existing
 `queue-login+1002` and `queue-pause+1002` keys still work, even if the
 phone drops the hyphen only when dialing. Keep any hyphens in the queue

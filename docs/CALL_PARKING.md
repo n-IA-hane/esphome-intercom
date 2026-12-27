@@ -127,9 +127,11 @@ fields; a phone selected with the GUI does not require a hand-written device ID.
 
 ## Answer another ringing phone
 
-Dial `pickup.kitchen` to answer the individual phone named
+Dial `pickup+kitchen` to answer the individual phone named
 `kitchen`, or `*8101` if its extension is `101`. An occupied parking slot still
-uses its normal slot number or `pickup.701`. Slot names take precedence.
+uses its normal slot number or `pickup+701`. Slot names take precedence.
+Provisioned Fanvil BLF keys dial `pickup+101`, or `*8101` when the longer
+form does not fit the key. See [all function addresses](FEATURE_ADDRESSES.md).
 The `*8` prefix is reserved by the pickup feature; it is a local dial-plan
 convention, not a standardized SIP feature code. Asterisk also exposes directed
 pickup through its dial plan, although its configured access code may differ.

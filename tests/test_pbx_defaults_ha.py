@@ -76,7 +76,7 @@ async def test_reconfigure_has_separate_resource_panels(lab, custom_integrations
     menu = await lab.hass.config_entries.flow.async_init("voip_stack", context={"source": "reconfigure", "entry_id": entry.entry_id})
     assert menu["type"] == "menu"
     assert set(menu["menu_options"]) == {
-        "user", "parking", "voicemail", "voicemail_transcription",
+        "user", "feature_codes", "parking", "voicemail", "voicemail_transcription",
         "phone_services", "phone_provisioning", "esphome_enrollment",
     }
     form = await lab.hass.config_entries.flow.async_configure(menu["flow_id"], {"next_step_id": "parking"})

@@ -1248,8 +1248,8 @@ enable switch. Current prompt translations cover
 English, Italian, German, Portuguese and Arabic, filtered against the selected engine's
 supported languages.
 
-Dial `*97` or `mailbox` to access the calling phone's own mailbox without a PIN.
-`*98` asks for a mailbox extension; `mailbox.<phone>` selects one explicitly.
+Dial `mailbox` or `*97` to access the calling phone's own mailbox without a PIN.
+`mailbox.<phone>` selects another mailbox; `*98` asks for its extension.
 Another mailbox requires its configured PIN. Dial `voicemail.<phone>` or
 `*60<extension>` to leave a message. During access, 1 selects the next message,
 2 deletes the selected message, 3 repeats it, and # ends the call. To select
@@ -1263,7 +1263,7 @@ reflects the same mailbox counts. Removing a phone permanently removes its
 mailbox; temporary disconnection or registration expiry does not.
 
 The SIP account card shows **Voicemail** when the phone has messages. Open it
-to see the caller and reception date. Selecting a row calls `*97` from that
+to see the caller and reception date. Selecting a row calls `mailbox` from that
 phone and sends the message-selection digits over the ordinary call. **Delete**
 uses the same call and the menu's delete command, waits for confirmation, then
 hangs up. The list remains open. An unrelated active call is never replaced.

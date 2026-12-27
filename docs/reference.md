@@ -630,7 +630,7 @@ See [mailbox configuration](SERVICES.md#voip_stackset_voicemail_settings) and
 [call handoff](SERVICES.md#voip_stacksend_to_voicemail) for limits and the current
 implementation boundary. SIP mailbox access and MWI use the common PBX call
 and subscription owners. The SIP account card lists received messages and offers
-playback and deletion. Its dialpad can also dial *97 and send the same DTMF
+playback and deletion. Its dialpad can also dial `*97` and send the same DTMF
 menu commands as a conventional SIP phone.
 
 

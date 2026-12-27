@@ -51,6 +51,7 @@ explains how to carry settings from an older YAML into the new device packages.
 | Start simple and add ESP voice, calls, music or presentation | [Package walkthrough](../packages/README.md#work-through-a-full-profile) |
 | Complete the shortest supported setup | [Quick start](../README.md#make-your-first-call) |
 | Try a development build | [Install a prerelease](INSTALL_PRERELEASE.md) |
+| Look up the name or keypad code of a function | [Function addresses](FEATURE_ADDRESSES.md) |
 | Tune microphones, speaker and echo cancellation | [Audio tuning](AUDIO_TUNING.md) |
 | Update an existing installation | [Breaking changes](BREAKING_CHANGES.md) |
 | Connect ESP firmware to a classic PBX | [Registered accounts](ESP_REGISTRATION.md) or [static SIP peers](CLASSIC_PBX.md) |

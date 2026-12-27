@@ -22,6 +22,17 @@ choose conflicting routes, Repairs lists the identified automations.
 [Check the priority rules](docs/AUTOMATION_DIALPLAN.md) before relying on
 an unattended door station.
 
+### Read what your phone is dialing
+
+Every PBX function now has [one readable name](docs/FEATURE_ADDRESSES.md) that
+future releases will keep. Provisioned phones call `mailbox` for voicemail and
+its message light. A supported Fanvil BLF key answers a ringing colleague with
+`pickup+101`.
+The phone card listens to messages through `mailbox` too. The `*97` and `*8101`
+codes remain as aliases, so existing keys and automations need no changes.
+In **Reconfigure > Function codes** you can also choose a numeric prefix to sign
+in to a queue or pause. The phones receive the new settings at their next provisioning update.
+
 ### Stay in control during a call
 
 Hold and resume calls from either phone card. A minimized call stays above

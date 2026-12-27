@@ -378,7 +378,7 @@ flowchart TD
     deposit --> archive[One saved WAV in HA Media]
     archive --> event[Voicemail received trigger]
     archive --> counts[Mailbox counts and SIP MWI]
-    phone[SIP phone or browser client] --> access[Call *97 and send DTMF]
+    phone[SIP phone or browser client] --> access[Call mailbox and send DTMF]
     access --> menu[Shared voicemail menu]
     archive --> menu
     menu --> playback[Playback over the call's negotiated RTP]

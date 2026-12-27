@@ -10,6 +10,8 @@ from functools import lru_cache
 import re
 from typing import TypedDict
 
+from .feature_address import Feature, parse_feature_address
+
 
 class ParkingAddresses(TypedDict):
     access: str
@@ -44,21 +46,22 @@ def _slot_index(configured: tuple[str, ...]) -> dict[str, str]:
 def parse_parking_address(settings: Mapping[str, object], target: object) -> tuple[str, str] | None:
     if settings.get("enabled") is False:
         return None
-    raw = str(target or "").strip().casefold()
+    address = str(target or "").strip()
+    raw = address.casefold()
     if "@" in raw or raw.startswith(("sip:", "sips:")):
         return None
     configured = settings.get("slots", DEFAULT_SLOTS)
     if not isinstance(configured, Iterable):
         raise TypeError("Parking slots must be iterable")
     slots = _slot_index(tuple(map(str, configured)))
-    if raw in {str(settings.get("access") or "700").casefold(), "park"}:
+    feature, selected = parse_feature_address(address) or (None, None)
+    if raw == str(settings.get("access") or "700").casefold() or (feature is Feature.PARK and selected is None):
         return "deposit", ""
-    for prefix, mode in (("park.", "deposit"), ("pickup.", "pickup")):
-        if raw.startswith(prefix):
-            slot = slots.get(raw[len(prefix):])
-            if slot:
-                return mode, slot
-            return ("directed_pickup", str(target).strip()[len(prefix):]) if mode == "pickup" else None
+    if feature in {Feature.PARK, Feature.PICKUP} and selected is not None:
+        slot = slots.get(selected.casefold())
+        if feature is Feature.PARK:
+            return ("deposit", slot) if slot else None
+        return ("pickup", slot) if slot else ("directed_pickup", selected)
     if raw.startswith("*8"):
-        return "directed_pickup", str(target).strip()[2:]
+        return "directed_pickup", address[2:]
     return ("pickup", slots[raw]) if raw in slots else None

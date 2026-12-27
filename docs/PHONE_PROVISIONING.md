@@ -173,7 +173,7 @@ Choose the function and target independently in the physical phone's key editor:
 | Function | Example target with default PBX settings | Purpose |
 | --- | --- | --- |
 | **Monitor/retrieve parking** (`park`) | `701` | Monitor an existing parking slot and call that slot to retrieve its conversation. |
-| **Park current call** (`park_call`) | `700` | Ask the phone to park its established conversation through the configured parking access number. |
+| **Park current call** (`park_call`) | `park` | Ask the phone to park its established conversation. The configured parking number, `700` by default, also works. |
 
 If parking numbers were changed, use those configured values. A key target is
 never automatically rewritten between an access number and a slot. A monitor
@@ -182,7 +182,7 @@ key is not an instruction to transfer the current conversation. Existing saved
 
 For Fanvil source profiles, both are Memory Key Type1 on the selected line, but
 their configuration values differ: `701@1/bc` is BLF New Call for the slot on
-line1; `700@1/c` is the explicit Call Park action. These are generated profile
+line1; `park@1/c` is the explicit Call Park action. These are generated profile
 values, not new SIP URIs to type into an automation. Other models expose the
 action only when their profile declares it. Model/firmware keypress behavior
 requires separate physical qualification.
@@ -245,8 +245,9 @@ when its reset command is unavailable.
 
 ### Voicemail on a provisioned line
 
-Profiles with per-line message waiting support receive the PBX's own-mailbox
-code for enabled mailboxes. Select the line on the phone and use its message
+Profiles with per-line message waiting support receive `mailbox`, the PBX's
+own-mailbox address, for enabled mailboxes. The handset shows this name when
+it calls and keeps working if you change the keypad codes. Select the line on the phone and use its message
 key to listen. A waiting-message count does not provide transcripts or a list
 of recordings. No mailbox PIN is sent to the phone.
 

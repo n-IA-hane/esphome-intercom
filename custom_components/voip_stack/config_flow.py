@@ -42,7 +42,7 @@ from homeassistant.helpers.selector import (
 from .ha.configuration.config_validation import entry_route_mappings as _entry_route_mappings
 from .ha.configuration.codec_settings import without_codec_preferences
 from homeassistant.data_entry_flow import Optional as visible_optional, Required as visible_required, section
-from .pbx.plan.mailbox_address import MailboxCodes
+from .pbx.plan.feature_address import CODE_SETTINGS, FeatureCodes
 from .pbx.plan.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
 from .ha.configuration.config_validation import (
     extension_conflicts,
@@ -97,8 +97,6 @@ def _pbx_advanced_fields(existing):
     field = LOCAL_REDIRECT_HOPS_FIELD
     fields[vol.Required(LOCAL_REDIRECT_MAX_HOPS, default=existing.get(LOCAL_REDIRECT_MAX_HOPS, field.default))] = NumberSelector(
         NumberSelectorConfig(min=field.minimum, max=field.maximum, step=1, mode="box"))
-    fields.update({vol.Optional(key, default=value): TextSelector()
-                   for key, value in MailboxCodes.from_data(existing).as_data().items()})
     for key in ("sip_public_host", "sip_public_dns", "sip_ipv6_address"):
         fields[vol.Optional(key, default=existing.get(key, ""))] = TextSelector()
     fields[vol.Optional("sip_local_networks", default=existing.get("sip_local_networks", []))] = TextSelector(
@@ -120,9 +118,7 @@ def _apply_pbx_advanced(user_input, existing):
     user_input["service_timeouts"] = initial_service_timeouts(settings)
     policy = {**registrar_policy_defaults(), **existing, **advanced}
     user_input.update(remote_phone_config({**policy, **user_input}))
-    codes = MailboxCodes.from_data(policy)
-    codes.validate()
-    user_input.update(codes.as_data())
+    user_input.update(FeatureCodes.from_data(existing).as_data())
     user_input[SIP_INVITE_TIMEOUT] = SIP_INVITE_TIMEOUT_FIELD.validate(
         policy.get(SIP_INVITE_TIMEOUT, SIP_INVITE_TIMEOUT_FIELD.default))
     validated = validate_registrar_policy(policy)
@@ -217,7 +213,7 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_menu(
             step_id="reconfigure",
             menu_options=[
-                "user", "parking", "voicemail", "voicemail_transcription",
+                "user", "feature_codes", "parking", "voicemail", "voicemail_transcription",
                 "phone_services", "phone_provisioning", "esphome_enrollment",
             ],
         )
@@ -480,14 +476,9 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                 _apply_pbx_advanced(user_input, existing)
                 if user_input["sip_remote_phones"] and not public_host(self.hass, user_input):
                     errors["advanced"] = "invalid_sip_public_address"
-                if MailboxCodes.from_data(user_input) != MailboxCodes.from_data(existing):
-                    mappings = _entry_route_mappings(_current_entry, {**existing, **user_input})
-                    if route := mailbox_conflicting_route(mappings):
-                        errors["advanced"] = "voicemail_code_in_use"
-                        placeholders["route"] = route
             except (ValueError, TypeError, OverflowError) as error:
                 errors["advanced"] = str(error) if str(error) in {
-                    "invalid_mailbox_codes", "invalid_sip_public_address", "invalid_sip_ipv6_address", "invalid_sip_local_networks",
+                    "invalid_sip_public_address", "invalid_sip_ipv6_address", "invalid_sip_local_networks",
                 } else "advanced_policy_invalid"
             from .pbx.plan.ringing_policy import validate_ringing_timeout
             try:
@@ -855,6 +846,32 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
             visible_optional("certificate", default=current["certificate"], visible={"field": "tls", "value": True}): str,
             visible_optional("private_key", default=current["private_key"], visible={"field": "tls", "value": True}): str,
         }))
+
+    async def async_step_feature_codes(self, user_input=None):
+        """Choose numeric aliases. The function names never change."""
+        entry, existing = self._current_entry_data()
+        saved = FeatureCodes.from_data(existing).as_data()
+        errors, placeholders = {}, {}
+        if user_input is not None:
+            # The frontend omits an optional field after the user empties it.
+            submitted = {key: str(user_input.get(key, "")).strip() for key in saved}
+            codes = FeatureCodes.from_data(submitted)
+            try:
+                codes.validate()
+            except ValueError as error:
+                errors["base"] = str(error)
+            else:
+                route = mailbox_conflicting_route(_entry_route_mappings(entry, {**existing, **submitted}))
+                if route is None:
+                    return self._store_entry({**(self._base_input or {}), **submitted})
+                errors["base"] = "voicemail_code_in_use"
+                placeholders["route"] = route
+            saved = submitted
+        return self.async_show_form(step_id="feature_codes", errors=errors, description_placeholders=placeholders,
+            data_schema=vol.Schema({
+                (vol.Required if getattr(FeatureCodes(), field) else vol.Optional)(
+                    key, description={"suggested_value": saved[key]}): TextSelector()
+                for field, key in CODE_SETTINGS.items()}))
 
     async def async_step_parking(self, user_input=None):
         from .pbx.plan.parking_address import DEFAULT_SLOTS

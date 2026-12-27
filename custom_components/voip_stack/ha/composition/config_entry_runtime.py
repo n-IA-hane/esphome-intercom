@@ -58,6 +58,7 @@ def entry_runtime_signature(entry: ConfigEntry) -> dict:
             "default_trunk_id", "default_ringing_timeout", "max_dialog_subscription_expires", "service_timeouts",
             "esphome_mailboxes", "voicemail", "parking",
             "voicemail_own_code", "voicemail_login_code", "voicemail_deposit_prefix",
+            "queue_login_code", "queue_pause_code",
             "managed_esphome_phones", "esphome_sip_enrollments",
             "esphome_phone_memberships",
             "phone_services",

@@ -5,7 +5,8 @@ from dataclasses import replace
 
 from ...core.sip import SipError, parse_sip_uri
 from ...pbx.account.identity import normalize_roster_key
-from ...pbx.plan.mailbox_address import MailboxCodes, parse_mailbox_address
+from ...pbx.plan.feature_address import FeatureCodes
+from ...pbx.plan.mailbox_address import parse_mailbox_address
 
 
 def _reference_keys(rows, book, viewer):
@@ -36,7 +37,7 @@ def _reference_keys(rows, book, viewer):
     return hidden
 
 
-def visible_references(published, rows, book, viewer="", *, codes=MailboxCodes()):
+def visible_references(published, rows, book, viewer="", *, codes=FeatureCodes()):
     """Detach group members and routing metadata only at the publication boundary."""
     # Resolve links only against rows actually being delivered to this audience.
     from ...pbx.contacts.model import MANUAL_SOURCE

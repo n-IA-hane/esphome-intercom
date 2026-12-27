@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 from ...core.sip import format_host_port
 from ...pbx.plan.directory import QueueAgentControl, QueueAgentDestination
+from ...pbx.plan.feature_address import Feature
 
 
 DIALOG_KEY_FUNCTIONS = frozenset({"blf", "queue_login", "queue_pause", "park"})
@@ -129,6 +130,10 @@ def resolve_phone_keys(runtime, phone, profile, *, sip_lines=()):
                        if len(item.encode()) + (2 if directed_pickup else 0) <= limit), None)
         if target is None:
             raise ValueError("phone_key_target_too_long")
+        # Phones show what they dial, so prefer the named address. Keep the
+        # shorter code for a target that would not fit the key otherwise.
+        pickup = next((address for address in (Feature.PICKUP.address(target), "*8" + target)
+                       if len(address.encode()) <= limit), "") if directed_pickup else ""
         label = key.get("label") or name or key["function"]
         label_limit = int(cap.get("max_label_bytes", 31))
         encoded_label = label.encode("utf-8")
@@ -140,5 +145,5 @@ def resolve_phone_keys(runtime, phone, profile, *, sip_lines=()):
         event = key_event_package(key["function"])
         result.append({**key, "line": int(key["line"]), "label": label, "dial_target": target,
                        "subscription_target": target if event else "", "event_package": event,
-                       "pickup_target": "*8" + target if directed_pickup else ""})
+                       "pickup_target": pickup})
     return result

@@ -922,8 +922,8 @@ phone and press **Call**. The slot becomes free when you resume.
 
 <img src="images/phone-cards/softphone-retrieve.png" width="360" alt="Dial the assigned slot to resume the conversation">
 
-**Still ringing in the other room?** From Office, dial **`*8101`** to
-answer Kitchen (101). In **Pick up call**, choose Office as **Recovering
+**Still ringing in the other room?** From Office, dial **`pickup+101`**
+or **`*8101`** to answer Kitchen (101). In **Pick up call**, choose Office as **Recovering
 phone**, Kitchen as **Ringing phone** and leave **Parking slot** empty.
 
 ![Choosing the phone that rings and the phone that will answer](images/pickup-ringing-action-dark.png)
@@ -982,8 +982,8 @@ and mailbox settings.** To stop accepting messages and keep old ones,
 remove the voicemail routes instead.
 
 For spoken menus, choose a **Voicemail voice** under **Reconfigure**.
-Dial `*97` for your own messages. Dial `*98` and enter the extension and PIN
-for another mailbox. Set its PIN before trying this from another phone.
+Dial `mailbox`, or `*97` on a numeric keypad, for your own messages. Dial `*98`
+and enter the extension and PIN for another mailbox. Set its PIN before trying this from another phone.
 
 ### Transcribe new messages
 

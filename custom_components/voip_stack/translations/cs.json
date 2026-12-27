@@ -73,9 +73,6 @@
               "ivr_prompt_timeout": "Hlasová výzva schránky",
               "voicemail_menu_setup_timeout": "Příprava nabídky schránky",
               "voicemail_greeting_timeout": "Příprava a uvítání schránky",
-              "voicemail_own_code": "Kód pro poslech vlastní hlasové schránky",
-              "voicemail_login_code": "Kód pro poslech zpráv s PINem",
-              "voicemail_deposit_prefix": "Předvolba pro zanechání zprávy",
               "conference_sip_ringing_timeout": "Vyzvánění SIP účastníků konference",
               "registrar_auth_failure_threshold": "Failed authentication attempts before blocking",
               "registrar_auth_failure_window": "Authentication observation window (seconds)",
@@ -91,9 +88,6 @@
               "local_redirect_max_hops": "Maximum local redirect hops"
             },
             "data_description": {
-              "voicemail_own_code": "Na své lince vytočte tento kód (výchozí `*97`) nebo `mailbox`. Zprávy si můžete poslechnout bez PINu.",
-              "voicemail_login_code": "Vytočte tento kód (výchozí `*98`) a zadejte číslo linky a její PIN. Po vytočení `mailbox+401` rovnou zadáte PIN linky 401.",
-              "voicemail_deposit_prefix": "Za předvolbu přidejte číslo linky. S výchozí předvolbou `*60` vytočte `*60401` nebo `voicemail+401` a zanechte zprávu, aniž by linka 401 zazvonila.",
               "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
               "sip_invite_timeout": "Kolik sekund čekat, než telefon oznámí vyzvánění nebo průběh hovoru (1 až 32, výchozí hodnota 8). Platí pro účty a skupiny. Kratší limit má přednost. Po zahájení vyzvánění platí limity hovoru a aktuálního kroku.",
               "contact_step_timeout": "Doba pro každou prioritu registrace SIP před vyzkoušením další. Celkový limit vyzvánění stále platí.",
@@ -298,6 +292,24 @@
           "voice": "Hlas"
         }
       },
+      "feature_codes": {
+        "title": "Kódy funkcí",
+        "description": "Telefony a tlačítka používají názvy jako `mailbox` a `queuelogin+1002`. Pro telefony bez písmen zvolte číselné aliasy. Chcete-li přijmout hovor na zvonícím telefonu, vytočte `*8` a jeho linku. Parkování hovorů má vlastní stránku.",
+        "data": {
+          "voicemail_own_code": "Kód pro poslech vlastní hlasové schránky",
+          "voicemail_login_code": "Kód pro poslech zpráv s PINem",
+          "voicemail_deposit_prefix": "Předvolba pro zanechání zprávy",
+          "queue_login_code": "Předvolba pro přihlášení do fronty a odhlášení",
+          "queue_pause_code": "Předvolba pro pauzu ve frontě"
+        },
+        "data_description": {
+          "voicemail_own_code": "Na své lince vytočte tento kód (výchozí `*97`) nebo `mailbox`. Zprávy si můžete poslechnout bez PINu.",
+          "voicemail_login_code": "Vytočte tento kód (výchozí `*98`) a zadejte číslo linky a její PIN. Po vytočení `mailbox+401` rovnou zadáte PIN linky 401.",
+          "voicemail_deposit_prefix": "Za předvolbu přidejte číslo linky. S výchozí předvolbou `*60` vytočte `*60401` nebo `voicemail+401` a zanechte zprávu, aniž by linka 401 zazvonila.",
+          "queue_login_code": "Volitelné. Telefony a tlačítka používají `queuelogin+1002`. Pro číselnou klávesnici zadejte předvolbu, například `*45`, a pro frontu s linkou 1002 pak vytočte `*451002`.",
+          "queue_pause_code": "Volitelné. Telefony a tlačítka používají `queuepause+1002`. Pro číselnou klávesnici zadejte předvolbu, například `*46`, a pro frontu s linkou 1002 pak vytočte `*461002`."
+        }
+      },
       "parking": {
         "title": "Parkování hovorů",
         "data": {
@@ -321,6 +333,7 @@
         "description": "Vyberte nastavení. Funkce ústředny jsou dostupné; potřebné prostředky nastavte podle potřeby.",
         "menu_options": {
           "user": "Obecná nastavení",
+          "feature_codes": "Kódy funkcí",
           "parking": "Parkování hovorů",
           "voicemail": "Hlas hlasové schránky",
           "voicemail_transcription": "Přepis hlasových zpráv",
@@ -586,8 +599,8 @@
       "trunk_allowed_ips_invalid": "Zadejte alespoň jednu platnou IP adresu nebo CIDR síť. Neomezená síť /0 není povolena.",
       "voicemail_tts_unavailable": "Vyberte dostupnou entitu TTS.",
       "voicemail_language_unsupported": "Tento jazyk není podporován současně pokyny hlasové schránky a vybraným systémem TTS.",
-      "invalid_mailbox_codes": "Zadejte hvězdičku a za ní 1 až 8 číslic (0-9) bez mezer. Zvolte tři různé hodnoty. Žádná nesmí začínat jinou z nich ani předvolbou *8, která slouží k převzetí hovoru.",
-      "voicemail_code_in_use": "Adresu {route} už používá jiný cíl. Zvolte jiný kód hlasové schránky nebo zkontrolujte nastavení telefonů, kontaktů, skupin, služby Assist a parkování hovorů.",
+      "invalid_mailbox_codes": "Zadejte hvězdičku a za ní 1 až 8 číslic (0-9) bez mezer. Pro každý kód zvolte jinou hodnotu. Žádná nesmí začínat jinou z nich ani předvolbou *8, která slouží k převzetí hovoru.",
+      "voicemail_code_in_use": "Adresu {route} už používá jiný cíl. Zvolte jiný kód nebo zkontrolujte nastavení telefonů, kontaktů, skupin, služby Assist a parkování hovorů.",
       "voicemail_route_conflict": "Adresu hlasové schránky už používá jiný cíl. Změňte jeho název nebo číslo linky, případně zvolte jiný kód v části Obecná nastavení > Pokročilé nastavení.",
       "voicemail_voice_unavailable": "Vyberte hlas podporovaný zvoleným systémem TTS a jazykem.",
       "parking_configuration_invalid": "Zvolte odlišné parkovací kódy a časy od 0 do 3600 sekund; 0 znamená bez omezení.",

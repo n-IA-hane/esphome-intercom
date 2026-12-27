@@ -12,7 +12,7 @@ from custom_components.voip_stack.ha.configuration.contact_rules import (
     bulk_namespace_conflicts, validate_contact_namespace,
 )
 from custom_components.voip_stack.ha.configuration.parking_config import parking_namespace_conflicts, parking_settings
-from custom_components.voip_stack.pbx.plan.mailbox_address import MailboxCodes
+from custom_components.voip_stack.pbx.plan.feature_address import FeatureCodes
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
 pytestmark = pytest.mark.ha
@@ -49,9 +49,9 @@ def test_phone_group_and_contact_writers_share_the_selected_codes(route):
 
 def test_mailbox_aliases_and_freed_numbers_are_exact_even_when_the_marker_follows_the_phone():
     phone = {"username": "desk", "extension": "009", "voicemail": {"enabled": True}}
-    aliases = mailbox_route_aliases(phone, MailboxCodes.from_data(CUSTOM))
+    aliases = mailbox_route_aliases(phone, FeatureCodes.from_data(CUSTOM))
     assert "*73009" in aliases and "*60009" not in aliases
-    assert not mailbox_route_aliases({**phone, "voicemail": {"enabled": False}}, MailboxCodes.from_data(CUSTOM))
+    assert not mailbox_route_aliases({**phone, "voicemail": {"enabled": False}}, FeatureCodes.from_data(CUSTOM))
     mappings = [phone, *entry_route_mappings(None, CUSTOM)]
     for route in ("*97", "*98", "*60009", "71", "73009", "*73"):
         assert conflicting_route(candidate_routes=[route], existing=iter(mappings)) is None

@@ -15,6 +15,7 @@ from enum import StrEnum
 import re
 
 from ...core.sip_contacts import DirectorySipMode
+from .feature_address import Feature, FeatureCodes, parse_feature_address
 
 
 class MailboxMode(StrEnum):
@@ -219,6 +220,9 @@ class QueueAgentControl(StrEnum):
     PAUSE = "pause"
 
 
+_QUEUE_CONTROLS = {Feature.QUEUE_LOGIN: QueueAgentControl.LOGIN, Feature.QUEUE_PAUSE: QueueAgentControl.PAUSE}
+
+
 @dataclass(frozen=True, slots=True)
 class QueueAgentDestination:
     """A membership operation whose operator is supplied by authenticated ingress."""
@@ -228,19 +232,15 @@ class QueueAgentDestination:
 
     def dial_target(self) -> str:
         """Provision the same user part for dialing and lamp subscriptions."""
-        return f"queue{self.control.value}+{self.queue}"
+        feature = Feature.QUEUE_LOGIN if self.control is QueueAgentControl.LOGIN else Feature.QUEUE_PAUSE
+        return feature.address(self.queue)
 
     @classmethod
-    def parse(cls, address: str) -> QueueAgentDestination | None:
+    def parse(cls, address: str, codes: FeatureCodes = FeatureCodes()) -> QueueAgentDestination | None:
         """Keep installed keys working, including handsets that strip the first hyphen."""
-        command, separator, queue = address.partition("+")
-        if not separator:
-            return None
-        if command in {"queuelogin", "queue-login"}:
-            return cls(queue, QueueAgentControl.LOGIN)
-        if command in {"queuepause", "queue-pause"}:
-            return cls(queue, QueueAgentControl.PAUSE)
-        return None
+        feature, queue = parse_feature_address(codes.named(address)) or (None, None)
+        control = _QUEUE_CONTROLS.get(feature) if feature is not None else None
+        return cls(queue, control) if control is not None and queue is not None else None
 
 
 def _directory_members(value: object) -> tuple[str, ...]:

@@ -262,27 +262,28 @@ async def test_personal_mwi_code_on_shared_flow_updates_only_its_mailbox(registe
     assert session.methods.mailbox_unsubscribe is None and session.peer.messages.empty()
 
 
-async def test_custom_personal_mwi_code_refresh_and_owned_unsubscribe(registered_mwi):
+@pytest.mark.parametrize("own", ["*71", "mailbox"])
+async def test_custom_personal_mwi_code_refresh_and_owned_unsubscribe(registered_mwi, own):
     session = registered_mwi
     hass = session.lab.hass
     entry = config_entry(hass)
     hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail_own_code": "*71"})
-    for target in ("*97", "*98", "*60101", "bedroom0", "mailbox.bedroom0", "voicemail+kitchen", "mailbox"):
+    for target in ("*97", "*98", "*60101", "bedroom0", "mailbox.bedroom0", "voicemail+kitchen"):
         denied = await session.peer.exchange(session.request("SUBSCRIBE", target=target), session.target)
         assert denied.status_code == 403
     assert session.methods.mailbox_unsubscribe is None and not session.methods.subscriptions
     tag = ""
     for _ in range(2):
-        response = await session.peer.exchange(session.request("SUBSCRIBE", target="*71", tag=tag), session.target)
+        response = await session.peer.exchange(session.request("SUBSCRIBE", target=own, tag=tag), session.target)
         assert response.status_code == 200
         tag = sip.extract_tag(response.header("To"))
         active = await receive_notify(session)
         assert active.header("Subscription-State").startswith("active")
         assert b"Message-Account: sip:mailbox.kitchen@" in active.body
     await session.register(expires=0)
-    for target in ("bedroom0", "kitchen", "*71"):
+    for target in ("bedroom0", "kitchen", own):
         response = await session.peer.exchange(session.request("SUBSCRIBE", expires=0, target=target, tag=tag), session.target)
-        assert response.status_code == (200 if target == "*71" else 403)
+        assert response.status_code == (200 if target == own else 403)
     assert (await receive_notify(session)).header("Subscription-State").startswith("terminated")
     assert not session.methods.subscriptions and not session.methods.subscription_timers
     assert session.methods.mailbox_unsubscribe is None

@@ -76,7 +76,7 @@ async def async_set_voicemail_settings(call: ServiceCall) -> None:
         except ValueError as error:
             raise ServiceValidationError(str(error)) from error
     if settings.get("enabled"):
-        from ...pbx.plan.mailbox_address import MailboxCodes
+        from ...pbx.plan.feature_address import FeatureCodes
         from ..configuration.config_validation import mailbox_route_aliases, route_namespace_conflicts
         from ..configuration.store import manual_contact_dicts
         from .phonebook_services import _runtime_route_mappings
@@ -88,7 +88,7 @@ async def async_set_voicemail_settings(call: ServiceCall) -> None:
         candidate = {"endpoint_id": endpoint.endpoint_id, "name": endpoint.name,
                      "extension": endpoint.extension, "username": endpoint.username,
                      "voicemail": settings}
-        aliases = mailbox_route_aliases(candidate, MailboxCodes.from_data(entry.data))
+        aliases = mailbox_route_aliases(candidate, FeatureCodes.from_data(entry.data))
         if route_namespace_conflicts(candidate_mailbox_routes=aliases,
                                      existing=(*existing, *manual_contact_dicts(entry))):
             raise ServiceValidationError("A mailbox address conflicts with an existing phone, contact or group")

@@ -29,7 +29,7 @@ from .mailbox_form import MAILBOX_FIELDS, add_mailbox_fields, async_apply_mailbo
 from .codec_settings import without_codec_preferences
 from .managed_phones import CONF_ESPHOME_ENROLLMENTS, EXTRA_LINE, MANAGED_ACCOUNT_ID, bound_handset
 from homeassistant.data_entry_flow import Required as visible_required
-from ...pbx.plan.mailbox_address import MailboxCodes
+from ...pbx.plan.feature_address import FeatureCodes
 from .config_validation import conflicting_route, mailbox_route_aliases, RouteOccupancy
 from .phone_config import (
     CONF_PHONE_AUTO_ANSWER,
@@ -481,7 +481,7 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             candidate_mailbox_routes=mailbox_route_aliases({
                 **self._current_data(), "name": name, "extension": extension, "username": username,
                 "voicemail": voicemail,
-            }, MailboxCodes.from_data(entry.data)),
+            }, FeatureCodes.from_data(entry.data)),
             candidate_groups=_group_route_values(
                 ring_group,
                 conference_group,

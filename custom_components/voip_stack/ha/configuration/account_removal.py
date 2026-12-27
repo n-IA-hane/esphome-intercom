@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ...pbx.plan.inbound_numbers import EXACT, UNASSIGNED
-from ...pbx.plan.mailbox_address import MailboxCodes, parse_mailbox_address
+from ...pbx.plan.feature_address import FeatureCodes
+from ...pbx.plan.mailbox_address import parse_mailbox_address
 from ...pbx.plan.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
 from .account_records import phone_endpoint_id, phone_subentries
 
@@ -100,7 +101,7 @@ def retire_account_references(hass, entry, removed):
             aliases.difference_update(_aliases(row.data), {_key(row.data.get("number")), _key(row.data.get("id"))})
     aliases.update(identifiers)
 
-    codes = MailboxCodes.from_data(entry.data)
+    codes = FeatureCodes.from_data(entry.data)
 
     def matches(value):
         if not isinstance(value, str) or not value:

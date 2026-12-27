@@ -73,9 +73,6 @@
               "ivr_prompt_timeout": "Voicemail spoken prompt",
               "voicemail_menu_setup_timeout": "Voicemail menu preparation",
               "voicemail_greeting_timeout": "Voicemail preparation and greeting",
-              "voicemail_own_code": "Code to listen to your voicemail",
-              "voicemail_login_code": "Code to check voicemail with a PIN",
-              "voicemail_deposit_prefix": "Prefix to leave a message",
               "conference_sip_ringing_timeout": "Conference SIP member ringing",
               "registrar_auth_failure_threshold": "Failed authentication attempts before blocking",
               "registrar_auth_failure_window": "Authentication observation window (seconds)",
@@ -105,9 +102,6 @@
               "ivr_prompt_timeout": "Maximum time for each spoken menu prompt, including speech generation and transmission.",
               "voicemail_menu_setup_timeout": "Maximum time to answer and prepare media before the mailbox menu starts.",
               "voicemail_greeting_timeout": "Maximum time to answer, prepare media and play the greeting before recording a voicemail message.",
-              "voicemail_own_code": "Dial this code (default `*97`) or `mailbox` from your own extension to listen without a PIN.",
-              "voicemail_login_code": "Dial this code (default `*98`), then enter the extension and its PIN. For extension 401, dial `mailbox+401` to go straight to the PIN prompt.",
-              "voicemail_deposit_prefix": "Add the extension after the prefix. With the default `*60`, dial `*60401` or `voicemail+401` to leave a message without ringing extension 401.",
               "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
               "sip_public_host": "Optional override for external SIP phones only. Enter a public IPv4/IPv6 address or a DDNS hostname for signaling, audio and video. Leave blank to use the hostname from Home Assistant's external URL.",
               "sip_public_dns": "If your local DNS returns a LAN address for the DDNS hostname, enter the IPv4/IPv6 address of a DNS server that returns the public address. Leave blank to use the system DNS.",
@@ -298,6 +292,24 @@
           "voice": "Voice"
         }
       },
+      "feature_codes": {
+        "title": "Function codes",
+        "description": "Phones and keys use names such as `mailbox` and `queuelogin+1002`. Choose numeric aliases for a phone without letters. To answer a ringing phone, dial `*8` and its extension. Call parking has its own page.",
+        "data": {
+          "voicemail_own_code": "Code to listen to your voicemail",
+          "voicemail_login_code": "Code to check voicemail with a PIN",
+          "voicemail_deposit_prefix": "Prefix to leave a message",
+          "queue_login_code": "Prefix to sign in or out of a queue",
+          "queue_pause_code": "Prefix to pause or resume in a queue"
+        },
+        "data_description": {
+          "voicemail_own_code": "Dial this code (default `*97`) or `mailbox` from your own extension to listen without a PIN.",
+          "voicemail_login_code": "Dial this code (default `*98`), then enter the extension and its PIN. For extension 401, dial `mailbox+401` to go straight to the PIN prompt.",
+          "voicemail_deposit_prefix": "Add the extension after the prefix. With the default `*60`, dial `*60401` or `voicemail+401` to leave a message without ringing extension 401.",
+          "queue_login_code": "Optional. Phones and keys use `queuelogin+1002`. For a numeric keypad enter a prefix such as `*45`, then dial `*451002` for the queue on extension 1002.",
+          "queue_pause_code": "Optional. Phones and keys use `queuepause+1002`. For a numeric keypad enter a prefix such as `*46`, then dial `*461002` for the queue on extension 1002."
+        }
+      },
       "parking": {
         "title": "Call parking",
         "data": {
@@ -321,6 +333,7 @@
         "description": "Choose which settings to configure. All PBX applications are available; configure their resources when needed.",
         "menu_options": {
           "user": "General settings",
+          "feature_codes": "Function codes",
           "parking": "Call parking",
           "voicemail": "Voicemail voice",
           "voicemail_transcription": "Voicemail transcription",
@@ -586,8 +599,8 @@
       "trunk_allowed_ips_invalid": "Enter at least one valid IP or CIDR network. An unrestricted /0 network is not allowed.",
       "voicemail_tts_unavailable": "Select an available TTS entity.",
       "voicemail_language_unsupported": "This language is not supported by both the voicemail prompts and the selected TTS engine.",
-      "invalid_mailbox_codes": "Enter an asterisk followed by 1 to 8 digits (0-9) without spaces. Use three different values. None may start with another value or with *8, which is reserved for call pickup.",
-      "voicemail_code_in_use": "Another destination already uses {route}. Choose another voicemail code or check the settings for phones, contacts, groups, Assist and call parking.",
+      "invalid_mailbox_codes": "Enter an asterisk followed by 1 to 8 digits (0-9) without spaces. Use a different value for each code. None may start with another value or with *8, which is reserved for call pickup.",
+      "voicemail_code_in_use": "Another destination already uses {route}. Choose another code or check the settings for phones, contacts, groups, Assist and call parking.",
       "voicemail_route_conflict": "Another destination already uses a voicemail address. Change its name or extension, or choose another code in General settings > Advanced settings.",
       "voicemail_voice_unavailable": "Select a voice supported by the chosen TTS engine and language.",
       "parking_configuration_invalid": "Choose distinct parking codes and timeouts between 0 and 3600 seconds; 0 is unlimited.",

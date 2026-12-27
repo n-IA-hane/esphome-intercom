@@ -73,9 +73,6 @@
               "ivr_prompt_timeout": "Messaggio vocale del menu",
               "voicemail_menu_setup_timeout": "Preparazione menu segreteria",
               "voicemail_greeting_timeout": "Preparazione e saluto segreteria",
-              "voicemail_own_code": "Codice per ascoltare la propria segreteria",
-              "voicemail_login_code": "Codice per ascoltare i messaggi con PIN",
-              "voicemail_deposit_prefix": "Prefisso per lasciare un messaggio",
               "conference_sip_ringing_timeout": "Squillo dei membri SIP della conferenza",
               "registrar_auth_failure_threshold": "Autenticazioni fallite prima del blocco",
               "registrar_auth_failure_window": "Finestra delle autenticazioni fallite (secondi)",
@@ -105,9 +102,6 @@
               "ivr_prompt_timeout": "Tempo massimo per ogni messaggio del menu, inclusi sintesi vocale e trasmissione.",
               "voicemail_menu_setup_timeout": "Tempo massimo per rispondere e preparare l'audio prima di avviare il menu.",
               "voicemail_greeting_timeout": "Tempo massimo per rispondere, preparare l'audio e riprodurre il saluto prima di registrare un messaggio.",
-              "voicemail_own_code": "Dal tuo interno componi questo codice (predefinito `*97`) oppure `mailbox` per ascoltare i messaggi senza PIN.",
-              "voicemail_login_code": "Componi questo codice (predefinito `*98`), poi digita l'interno e il relativo PIN. Con `mailbox+401` passi direttamente alla richiesta del PIN dell'interno 401.",
-              "voicemail_deposit_prefix": "Aggiungi il numero dell'interno dopo il prefisso. Con il prefisso predefinito `*60`, componi `*60401` oppure `voicemail+401` per lasciare un messaggio senza far squillare l'interno 401.",
               "conference_sip_ringing_timeout": "0 elimina il limite di risposta dei membri SIP; i timer del protocollo restano attivi.",
               "sip_public_host": "Solo per i telefoni SIP esterni. Se vuoi usare un altro indirizzo per la segnalazione, l'audio e il video, inserisci un indirizzo IPv4/IPv6 pubblico o un nome host DDNS. Lascia vuoto per usare il nome host dell'URL esterno di Home Assistant.",
               "sip_public_dns": "Se il DNS locale restituisce un indirizzo della rete interna per il nome host DDNS, inserisci l'indirizzo IPv4/IPv6 di un server DNS che restituisce l'indirizzo pubblico. Lascia vuoto per usare il DNS di sistema.",
@@ -298,6 +292,24 @@
           "voice": "Voce"
         }
       },
+      "feature_codes": {
+        "title": "Codici funzione",
+        "description": "Telefoni e tasti usano nomi come `mailbox` e `queuelogin+1002`. Scegli gli alias numerici per i telefoni senza lettere. Per rispondere a un telefono che squilla componi `*8` e il suo interno. Il parcheggio chiamate ha una pagina propria.",
+        "data": {
+          "voicemail_own_code": "Codice per ascoltare la propria segreteria",
+          "voicemail_login_code": "Codice per ascoltare i messaggi con PIN",
+          "voicemail_deposit_prefix": "Prefisso per lasciare un messaggio",
+          "queue_login_code": "Prefisso per entrare o uscire da una coda",
+          "queue_pause_code": "Prefisso per la pausa in una coda"
+        },
+        "data_description": {
+          "voicemail_own_code": "Dal tuo interno componi questo codice (predefinito `*97`) oppure `mailbox` per ascoltare i messaggi senza PIN.",
+          "voicemail_login_code": "Componi questo codice (predefinito `*98`), poi digita l'interno e il relativo PIN. Con `mailbox+401` passi direttamente alla richiesta del PIN dell'interno 401.",
+          "voicemail_deposit_prefix": "Aggiungi il numero dell'interno dopo il prefisso. Con il prefisso predefinito `*60`, componi `*60401` oppure `voicemail+401` per lasciare un messaggio senza far squillare l'interno 401.",
+          "queue_login_code": "Facoltativo. Telefoni e tasti usano `queuelogin+1002`. Per una tastiera numerica inserisci un prefisso, ad esempio `*45`, poi componi `*451002` per la coda con interno 1002.",
+          "queue_pause_code": "Facoltativo. Telefoni e tasti usano `queuepause+1002`. Per una tastiera numerica inserisci un prefisso, ad esempio `*46`, poi componi `*461002` per la coda con interno 1002."
+        }
+      },
       "parking": {
         "title": "Parcheggio chiamate",
         "data": {
@@ -321,6 +333,7 @@
         "description": "Scegli le impostazioni da configurare. Le funzioni PBX sono disponibili; configura le risorse quando servono.",
         "menu_options": {
           "user": "Impostazioni generali",
+          "feature_codes": "Codici funzione",
           "parking": "Parcheggio chiamate",
           "voicemail": "Voce della segreteria",
           "voicemail_transcription": "Trascrizione della segreteria",
@@ -586,8 +599,8 @@
       "trunk_allowed_ips_invalid": "Inserisci almeno un IP o una rete CIDR validi. Non sono ammesse reti /0 senza restrizioni.",
       "voicemail_tts_unavailable": "Seleziona un'entità TTS disponibile.",
       "voicemail_language_unsupported": "Questa lingua non è supportata sia dai messaggi della segreteria sia dal motore TTS scelto.",
-      "invalid_mailbox_codes": "Inserisci un asterisco seguito da 1 a 8 cifre (0-9), senza spazi. Scegli tre valori diversi. Nessuno può iniziare con un altro valore o con *8, riservato alla risposta per conto di un altro interno.",
-      "voicemail_code_in_use": "Un'altra destinazione usa già {route}. Scegli un altro codice per la segreteria o controlla le impostazioni di telefoni, contatti, gruppi, Assist e parcheggio chiamate.",
+      "invalid_mailbox_codes": "Inserisci un asterisco seguito da 1 a 8 cifre (0-9), senza spazi. Scegli un valore diverso per ogni codice. Nessuno può iniziare con un altro valore o con *8, riservato alla risposta per conto di un altro interno.",
+      "voicemail_code_in_use": "Un'altra destinazione usa già {route}. Scegli un altro codice o controlla le impostazioni di telefoni, contatti, gruppi, Assist e parcheggio chiamate.",
       "voicemail_route_conflict": "Un'altra destinazione usa già un indirizzo della segreteria. Cambia il nome o l'interno di quella destinazione oppure scegli un altro codice in Impostazioni generali > Impostazioni avanzate.",
       "voicemail_voice_unavailable": "Seleziona una voce supportata dal motore TTS e dalla lingua scelti.",
       "parking_configuration_invalid": "Scegli codici di parcheggio distinti e durate tra 0 e 3600 secondi; 0 indica durata illimitata.",

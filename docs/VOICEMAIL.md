@@ -4,8 +4,9 @@ A mailbox belongs to a phone, not to a dashboard card. SIP phones and browser cl
 call the same voicemail application. The card displays message
 metadata; listening and deleting use the ordinary call and keypad commands.
 
-A visual voicemail client can dial the own-mailbox code followed by `*`
-and the 15-digit selector supplied for a message. The PBX looks up the
+A visual voicemail client can dial `mailbox*` followed by the 15-digit
+selector supplied for a message. The own-mailbox code followed by `*` and
+the same selector also works from a numeric keypad. The PBX looks up the
 selection in the calling account's mailbox after authorization. A new
 arrival cannot change the selected message. Missing or ambiguous selections
 stop playback. Dial the own-mailbox code alone to start with the latest message.
@@ -178,11 +179,15 @@ automation takes precedence over the phone's configured fallback.
 
 What do you want the phone to do? Suppose Alex has extension **401**.
 
-| Action | Keypad defaults | Named destination |
+| Action | Destination | From a numeric keypad |
 | --- | --- | --- |
-| Listen to your own messages | `*97` | `mailbox` |
-| Listen to Alex's messages from another extension | `*98`, enter `401#`, then Alex's PIN and `#` | `mailbox+401`, then Alex's PIN and `#` |
-| Leave Alex a message without ringing the phone | `*60401` | `voicemail+401` |
+| Listen to your own messages | `mailbox` | `*97` |
+| Listen to Alex's messages from another extension | `mailbox+401`, then Alex's PIN and `#` | `*98`, enter `401#`, then Alex's PIN and `#` |
+| Leave Alex a message without ringing the phone | `voicemail+401` | `*60401` |
+
+VoIP Stack uses the names on its cards and provisioned phones. The keypad
+codes are aliases for the same functions, so a key or automation that already
+uses `*97` keeps working. See [all function addresses](FEATURE_ADDRESSES.md).
 
 An authenticated phone can open its own mailbox without entering a PIN.
 To listen from a different phone the mailbox must have a PIN. Without a PIN,
@@ -192,28 +197,31 @@ continue to work.
 
 ### Change the keypad codes
 
-In **Settings > Devices & services > VoIP Stack**, open **Reconfigure** and
-expand **Advanced**. Change one or more of these values, then submit.
+In **Settings > Devices & services > VoIP Stack**, open **Reconfigure >
+Function codes**. Change one or more of these values, then submit.
 
 - **Code to listen to your voicemail** opens your own messages.
 - **Code to check voicemail with a PIN** asks for the mailbox extension.
 - **Prefix to leave a message** goes before the extension. For example, with
   `*73` as the prefix, dial `*73401` to leave Alex a message.
 
+The two queue prefixes on the same page are optional. See
+[function addresses](FEATURE_ADDRESSES.md).
+
 Start each code with `*` followed by one to eight digits. Keep the codes
 distinct and avoid using one as the start of another. The `*8` range is
 reserved for call pickup. If Home Assistant reports an existing destination,
 choose another code or move the conflicting destination first.
 
-The phone cards use the configured access code. Update any manually
-programmed handset keys or automations that use the old digits. The named
-addresses stay the same when you change the codes.
+Update any manually programmed handset keys or automations that use the old
+digits. Phone cards and provisioned phones use `mailbox`, which stays the
+same when you change the codes.
 
 For the message light, use the line's SIP username. Phones that subscribe
-to the personal access code instead can use `*97` or the current configured
-code. The light reports only messages in the authenticated line's enabled
-mailbox. If the phone uses one field for the key and the light, update that
-field whenever you change the personal code.
+to a voicemail number instead can use `mailbox` or the current personal code,
+`*97` by default. The light reports only messages in the authenticated line's enabled
+mailbox. If the phone uses one field for the key and the light, `mailbox`
+keeps both working when you change the personal code.
 
 ### Listen and manage messages
 
@@ -236,7 +244,7 @@ The SIP account card, popup and Dashboard show **Voicemail** whenever the
 account has saved messages, including messages already read. Open **Voicemail**
 to replace the phone controls with the list. Each row shows the time, the
 caller and a preview when a transcript is available. The **Listen** triangle
-on the right plays the recording through `*97` and restores the call controls.
+on the right plays the recording through `mailbox` and restores the call controls.
 
 Tap a preview to read the full transcript. Opening it marks the message read.
 For a voice-only message, tap the caller to open the message details.
@@ -396,7 +404,7 @@ Choose **Recording format** in **Set voicemail settings**. New messages use
 WAV by default. Choose **Ogg Opus** for smaller, compressed recordings. In
 YAML the field is `audio_format` and its values are `wav` and `opus`.
 This setting affects future deposits in that mailbox. Listening through
-`*97`, transcription and `get_voicemail` all use the same saved recording.
+`mailbox`, transcription and `get_voicemail` all use the same saved recording.
 
 In HA's `local` media directory, or the first configured directory if `local`
 is absent, a new voicemail for Test with a saved transcript looks like this.

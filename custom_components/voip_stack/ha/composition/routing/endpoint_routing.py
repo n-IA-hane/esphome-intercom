@@ -38,7 +38,9 @@ def ha_router_decision(hass: HomeAssistant, target: str, entries: list, *, sourc
                        trunk_id: str = "", incoming_trunk: bool = False):
     """Resolve one target against the canonical HA dial plan."""
 
-    if (agent_key := QueueAgentDestination.parse(str(target or "").strip())) is not None:
+    from ...configuration.voicemail_config import mailbox_codes
+
+    if (agent_key := QueueAgentDestination.parse(str(target or "").strip(), mailbox_codes(hass))) is not None:
         return RouteDecision(RouteAction.QUEUE_AGENT, target=str(target).strip(), queue_agent=agent_key,
             entry=RosterEntry("queue_agent", name="Queue membership"),
             reason=RouteReason.EXPLICIT_ROUTE)

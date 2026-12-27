@@ -393,7 +393,7 @@ async def test_profile_mailbox_code_is_scoped_to_the_enabled_line(quick_desk):
     await lab.hass.async_block_till_done()
     phone = physical_phone_data(state.record)
     context = await manager.async_context(phone, profile)
-    assert [row["mailbox_code"] for row in context["lines"]] == ["", "*72"]
+    assert [row["mailbox_code"] for row in context["lines"]] == ["", "mailbox"]
     profile["capabilities"].pop("line_mailbox")
     context = await manager.async_context(phone, profile)
     assert not any("mailbox_code" in row for row in context["lines"])

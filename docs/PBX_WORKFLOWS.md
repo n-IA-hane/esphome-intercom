@@ -12,7 +12,7 @@ rules or mailbox. ESP hardware is optional.
 | Choose which line a phone uses | Phone card > Options > Call routing |
 | Send unanswered calls elsewhere | Choose a no-answer outcome; inherit or override the PBX duration |
 | Take messages when nobody answers | Create the phone's mailbox and no-answer rule; configure a voice for spoken menus |
-| Listen to your messages | Voicemail in the SIP account card, or dial `*97` |
+| Listen to your messages | Voicemail in the SIP account card, or dial `mailbox` or `*97` |
 | Continue a conversation on another phone | Park it, then dial its assigned slot |
 | Hand an answered call to another person | Transfer from the card, or consult first from a compatible SIP handset |
 | Answer a different phone that is still ringing | Dial `pickup.<phone>` or `*8` followed by its extension |
@@ -133,11 +133,11 @@ caller and date, select a message to listen, or use Delete for that message.
 The card uses the phone's ordinary call and DTMF controls. It does not replace
 an unrelated active call to perform a mailbox operation.
 
-A SIP handset can use `*97` as its voicemail button's destination. An identified
-ESP can also dial `*97` through the HA PBX to hear its own messages. The same
+A SIP handset can use `mailbox` as its voicemail button's destination. An identified
+ESP can also dial `mailbox` or `*97` through the HA PBX to hear its own messages. The same
 spoken menu is used. Press `1` for the next message, `2` to delete, `3` to repeat,
 or `#` to hang up. A digit interrupts the spoken prompt immediately.
-To access another phone's mailbox, use `*98` or `mailbox.<phone>` and its PIN.
+To access another phone's mailbox, use `mailbox+<phone>` or `*98` and its PIN.
 
 Do not confuse listening with leaving a message: `voicemail.<phone>` or
 `*60<extension>` goes directly to recording a new message for that phone.
@@ -174,7 +174,7 @@ You do **not** park in 701 and then transfer to 700. `700` asks the PBX to park;
 that parked it, or another configured destination.
 
 Directed pickup is different: if Kitchen (extension 101) is still ringing,
-dial **`*8101`** or **`pickup.Kitchen`** from Office to answer it there. No parking
+dial **`pickup+Kitchen`** or **`*8101`** from Office to answer it there. No parking
 step is needed. The ordinary card workflow supports audio calls; browser Park
 is disabled while video is active. Directed pickup targets a ringing phone,
 including a member of a ring group. See the [media limits](CALL_PARKING.md#current-verification-boundary)

@@ -176,7 +176,7 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
         assert line.findtext("RegisterPort") == str(lab.runtime.transport_config["sip_port"])
         keys = body.findall("dsskey/dssSide/Fkey")
         assert [(key.get("index"), key.findtext("Title"), key.findtext("Value")) for key in keys] == [
-            ("1", "Reception", "SIP1"), ("2", "Office", "482@1/bc*8482")]
+            ("1", "Reception", "SIP1"), ("2", "Office", "482@1/bcpickup+482")]
         assert manager.states[candidate.phone_id]["state"] == "downloaded"
         # Move the BLF above the line using the same rows the native editor rendered.
         form = await reconfigure(state, "bindings")
@@ -200,7 +200,7 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
                 body = ElementTree.fromstring(await response.read())
         assert body.findtext("sip/line/RegisterUser") == "481"
         assert [(key.get("index"), key.findtext("Value")) for key in body.findall("dsskey/dssSide/Fkey")] == [
-            ("1", "482@1/bc*8482"), ("2", "SIP1")]
+            ("1", "482@1/bcpickup+482"), ("2", "SIP1")]
         assert not registrar.registrations and not lab.calls.sessions
     finally:
         transport.close()

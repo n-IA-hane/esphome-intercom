@@ -101,7 +101,7 @@ async def test_rendered_casa_blf_pickup_retains_p4_caller_duplex_voice_and_clean
         'keys': resolve_phone_keys(lab.runtime, physical, profile)}
     files, _ = render_phone_bundle(profile, templates, context)
     value = ElementTree.fromstring(next(iter(files.values()))).findtext('./dsskey/dssSide/Fkey/Value')
-    assert value == 'Casa@1/bc*8Casa'
+    assert value == 'Casa@1/bcpickup+Casa'
     pickup_uri = value.split('/bc', 1)[1]
 
     account = sip_test_account(lab, p4.endpoint_id)
@@ -174,7 +174,7 @@ async def test_rendered_casa_blf_pickup_retains_p4_caller_duplex_voice_and_clean
         assert lab.runtime.endpoints.require('transfer_c').active_call_id == original_call_id
         assert (caller.dialog.send_format.sample_rate, caller.dialog.send_format.frame_ms) == (16000, 20)
         assert (caller.dialog.recv_format.sample_rate, caller.dialog.recv_format.frame_ms) == (48000, 10)
-        assert any('SIP RX INVITE sip:*8Casa@' in record.getMessage() for record in caplog.records)
+        assert any('SIP RX INVITE sip:pickup+Casa@' in record.getMessage() for record in caplog.records)
         async def send_p4_voice():
             sequence = timestamp = 0
             while True:

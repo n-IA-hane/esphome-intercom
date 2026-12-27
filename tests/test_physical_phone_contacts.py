@@ -127,6 +127,8 @@ def test_unknown_directory_alias_never_falls_through_to_a_trunk():
     ("", "Casa", "Casa display", "Casa"),
     ("", "ha_browser_f0fa47b74fb6441eb1ec5a97b88be460", "Casa", "Casa"),
     ("", "a" * 30, "Casa", "Casa"),
+    ("", "a" * 24, "Casa", "a" * 24),
+    ("", "a" * 25, "Casa", "a" * 25),
 ])
 def test_qualified_fanvil_blf_pickup_uses_the_same_callable_public_route(extension, username, name, expected):
     from copy import deepcopy
@@ -144,7 +146,7 @@ def test_qualified_fanvil_blf_pickup_uses_the_same_callable_public_route(extensi
     key, = profile_module.resolve_phone_keys(current, physical, profile)
 
     assert key["dial_target"] == key["subscription_target"] == expected
-    assert key["pickup_target"] == "*8" + expected
+    assert key["pickup_target"] == ("pickup+" if len(expected) <= 24 else "*8") + expected
     assert "opaque-stable-id" not in key["pickup_target"]
     assert key["event_package"] == "dialog"
 

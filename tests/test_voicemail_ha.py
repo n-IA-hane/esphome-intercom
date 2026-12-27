@@ -1372,7 +1372,7 @@ async def test_feature_code_does_not_shadow_plain_numeric_extension(mailbox_lab)
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize(("digits_transport", "message_format"), [("info", "wav"), ("rtp", "wav"), ("info", "opus")])
-@pytest.mark.parametrize(("other_mailbox", "selected"), [(False, True), (False, False), (True, False),
+@pytest.mark.parametrize(("other_mailbox", "selected"), [(False, True), (False, "named"), (False, False), (True, False),
                                                        ("extension", False), ("login", False)])
 @pytest.mark.parametrize("mailbox_id", ["source", "esphome:fixture-device"])
 async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_path, monkeypatch, caplog, digits_transport, other_mailbox, mailbox_id, message_format, selected):
@@ -1459,6 +1459,8 @@ async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_pat
                     await lab.hass.loop.sock_sendto(audio, raw, (client.dialog.remote_rtp_host, client.dialog.remote_rtp_port))
     try:
         target = {False: "*97", True: f"mailbox.{mailbox_id}", "extension": "mailbox+101", "login": "*72"}[other_mailbox]
+        if selected == "named":
+            target = "mailbox"
         if selected:
             from custom_components.voip_stack.pbx.plan.mailbox_address import message_selector
             target += "*" + message_selector(messages[0]["id"])
@@ -2137,23 +2139,20 @@ async def test_media_transcripts_and_messages_follow_the_account_and_permission(
         websocket_api.current_connection.reset(token)
 
 
-async def test_custom_keypad_codes_follow_the_live_card_and_preserve_named_routes(mailbox_lab):
+async def test_custom_keypad_codes_replace_the_old_digits_and_preserve_named_routes(mailbox_lab):
     from custom_components.voip_stack.ha.composition.config_entry_runtime import entry_runtime_signature
-    from custom_components.voip_stack.ha.directory.mailbox_snapshot import mailbox_snapshot
     from custom_components.voip_stack.ha.media.mailbox import resolve_mailbox_route
     from custom_components.voip_stack.pbx.plan.directory import MailboxMode
-    from custom_components.voip_stack.pbx.plan.mailbox_address import MailboxCodes
+    from custom_components.voip_stack.pbx.plan.feature_address import FeatureCodes
 
     lab = mailbox_lab
     hass = lab.hass
     entry = config_entry(hass)
     lab.runtime.endpoints.update("kitchen", extension="0401")
     baseline = entry_runtime_signature(entry)
-    assert mailbox_snapshot(hass, "kitchen").get("access_code", "*97") == "*97"
-    custom = MailboxCodes("*71", "*72", "*73")
+    custom = FeatureCodes("*71", "*72", "*73")
     hass.config_entries.async_update_entry(entry, data={**entry.data, **custom.as_data()})
     assert entry_runtime_signature(entry) == baseline
-    assert mailbox_snapshot(hass, "kitchen")["access_code"] == "*71"
     for address, mode in (("*71", MailboxMode.OWN), ("mailbox", MailboxMode.OWN),
                           ("*72", MailboxMode.LOGIN), ("mailbox+0401", MailboxMode.ACCESS),
                           ("mailbox.0401", MailboxMode.ACCESS), ("*730401", MailboxMode.DEPOSIT),
@@ -2162,6 +2161,13 @@ async def test_custom_keypad_codes_follow_the_live_card_and_preserve_named_route
         assert result.entry.mailbox.mode is mode
         if mode is not MailboxMode.LOGIN:
             assert result.entry.mailbox.endpoint_id == "kitchen"
+    selection = "012345678901234"
+    for address in ("*71*" + selection, "mailbox*" + selection, "Mailbox*" + selection):
+        chosen = resolve_mailbox_route(hass, address, [], source_endpoint_id="kitchen").entry.mailbox
+        assert (chosen.mode, chosen.endpoint_id, chosen.selection) == (MailboxMode.OWN, "kitchen", selection)
+    for invalid in ("mailbox*", "mailbox*1", "mailbox*" + selection + "0", "mailbox*" + selection[:-1] + "a",
+                    "*97*" + selection):
+        assert resolve_mailbox_route(hass, invalid, [], source_endpoint_id="kitchen") is None
     for old in ("*97", "*98", "*600401", "*73", "sip:mailbox+0401@example.org", "voicemail+0401@example.org"):
         assert resolve_mailbox_route(hass, old, []) is None
 

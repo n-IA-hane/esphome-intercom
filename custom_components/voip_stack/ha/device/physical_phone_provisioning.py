@@ -901,9 +901,10 @@ class PhysicalPhoneProvisioner:
                 "expires": 300, "outbound_proxy": ""})
         if lines and caps.get("line_mailbox") is True:
             from ..configuration.mailbox_config import mailbox_settings
-            from ..configuration.voicemail_config import mailbox_codes, mailbox_routes_available
+            from ..configuration.voicemail_config import mailbox_routes_available
+            from ...pbx.plan.feature_address import Feature
 
-            own = mailbox_codes(self.hass).own if mailbox_routes_available(self.hass) else ""
+            own = Feature.MAILBOX.address() if mailbox_routes_available(self.hass) else ""
             for line, binding in zip(lines, phone["lines"], strict=True):
                 settings = mailbox_settings(self.hass, binding["endpoint_id"])
                 line["mailbox_code"] = own if settings.get("enabled") else ""
@@ -972,8 +973,8 @@ class PhysicalPhoneProvisioner:
                         if "provision" in caps.get("functions", ()) else ""}
         if provisioning["url"] and phone.get("catalog_origin"):
             # Extension services retain the original per-device URL.
-            from ...pbx.plan.mailbox_address import MailboxCodes
-            provisioning["mailbox_code"] = MailboxCodes.from_data(self.entry.data).own
+            from ...pbx.plan.feature_address import Feature
+            provisioning["mailbox_code"] = Feature.MAILBOX.address()
             # LAN-only XML services authenticate the direct peer even after HTTPS provisioning.
             try:
                 local = _phone_root(self.hass, self.entry, _local_phone(self.entry, phone))

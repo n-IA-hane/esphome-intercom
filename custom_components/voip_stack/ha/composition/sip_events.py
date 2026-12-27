@@ -71,7 +71,9 @@ class HAEventServices:
         parking = parking_address(self.hass, target)
         if parking is not None and parking[1]:
             return "parking:" + parking[1]
-        if (key := QueueAgentDestination.parse(target)) is not None:
+        from ..configuration.voicemail_config import mailbox_codes
+
+        if (key := QueueAgentDestination.parse(target, mailbox_codes(self.hass))) is not None:
             owner = directory.by_username(username)
             address = queue_agent_address(get_queue_manager(self.hass), key, owner.endpoint_id) if owner else None
             return queue_agent_resource(address) if address is not None else ""
@@ -131,11 +133,12 @@ class HAEventServices:
         return phone_state_observer(self.hass).subscribe(observed)
 
     def own_mailbox_alias(self, target: str) -> bool:
-        """Only the current personal dial code can stand for the subscriber."""
+        """The personal address or its current keypad code can stand for the subscriber."""
+        from ...pbx.plan.feature_address import Feature
         from ..configuration.voicemail_config import mailbox_codes, mailbox_routes_available
 
         codes = mailbox_codes(self.hass)
-        if target != codes.own:
+        if target != codes.own and target.casefold() != Feature.MAILBOX:
             return False
         directory = self.endpoints
         try:

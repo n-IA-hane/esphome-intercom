@@ -940,7 +940,7 @@ def test_play_last_message_clears_the_badge_only_after_mwi_on_all_surfaces(popup
     button.click()
     dashboard.get_by_role("button", name="Listen: Fixture,").click()
     page.wait_for_function("digits.join('')==='01#'")
-    assert page.evaluate("originations.map(data=>data.destination)") == ["*97"]
+    assert page.evaluate("originations.map(data=>data.destination)") == ["mailbox"]
     # Sending a selection is not confirmation that the message has played.
     expect(badge).to_have_text("1")
     expect(compact.locator(".voicemail-count")).to_have_text("1")
@@ -2931,18 +2931,17 @@ def test_transcript_retires_on_new_call_or_lost_control(popup_page, event, pendi
     assert page.evaluate("services.some(s=>s.service==='hangup')") is False
 
 
-@pytest.mark.parametrize("access", ["*97", "*71"])
-def test_transcript_audio_option_uses_existing_audio_only_mailbox_call(popup_page, access):
+def test_transcript_audio_option_uses_existing_audio_only_mailbox_call(popup_page):
     page = popup_page
     setup_mailbox(page)
-    page.evaluate("""access => {
+    page.evaluate("""() => {
       savedMessages[0].transcription={status:"complete",text:"A message"};
-      push({voicemail:{...current.voicemail,revision:"ready",...(access==="*97"?{}:{access_code:access})}});
-    }""", access)
+      push({voicemail:{...current.voicemail,revision:"ready"}});
+    }""")
     assert page.locator(".mailbox-list summary").count() == 0
     page.get_by_role("button", name="Listen: Fixture,").click()
     page.wait_for_function("!mailboxCard._mailboxBusy&&digits.join('')==='01#'")
-    assert page.evaluate("originations.map(data=>data.destination)") == [access]
+    assert page.evaluate("originations.map(data=>data.destination)") == ["mailbox"]
     assert page.evaluate("cameraRequests") == 0
     assert page.evaluate("services.some(s=>s.service==='hangup')") is False
 

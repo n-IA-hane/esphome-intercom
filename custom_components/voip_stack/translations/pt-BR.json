@@ -73,9 +73,6 @@
               "ivr_prompt_timeout": "Mensagem falada do menu",
               "voicemail_menu_setup_timeout": "Preparação do menu da caixa postal",
               "voicemail_greeting_timeout": "Preparação e saudação da caixa postal",
-              "voicemail_own_code": "Código para ouvir seu correio de voz",
-              "voicemail_login_code": "Código para ouvir mensagens com PIN",
-              "voicemail_deposit_prefix": "Prefixo para deixar uma mensagem",
               "conference_sip_ringing_timeout": "Toque dos participantes SIP da conferência",
               "registrar_auth_failure_threshold": "Failed authentication attempts before blocking",
               "registrar_auth_failure_window": "Authentication observation window (seconds)",
@@ -91,9 +88,6 @@
               "local_redirect_max_hops": "Maximum local redirect hops"
             },
             "data_description": {
-              "voicemail_own_code": "No seu ramal, disque este código (por padrão `*97`) ou `mailbox` para ouvir suas mensagens sem PIN.",
-              "voicemail_login_code": "Disque este código (por padrão `*98`) e digite o ramal e o PIN correspondente. Com `mailbox+401`, você vai direto para a solicitação do PIN do ramal 401.",
-              "voicemail_deposit_prefix": "Acrescente o ramal após o prefixo. Com o prefixo padrão `*60`, disque `*60401` ou `voicemail+401` para deixar uma mensagem sem fazer o ramal 401 tocar.",
               "conference_sip_ringing_timeout": "0 removes the member answer deadline; SIP protocol timers remain active.",
               "sip_invite_timeout": "Tempo em segundos até que o telefone sinalize o toque ou o andamento da chamada (1 a 32, padrão 8). Vale para contas e grupos. O limite mais curto tem prioridade. Quando o telefone começa a tocar, valem os limites da chamada e da etapa atual.",
               "contact_step_timeout": "Tempo para cada prioridade de registro SIP antes de tentar a próxima. O limite total de toque continua valendo.",
@@ -298,6 +292,24 @@
           "voice": "Voz"
         }
       },
+      "feature_codes": {
+        "title": "Códigos de função",
+        "description": "Telefones e teclas usam nomes como `mailbox` e `queuelogin+1002`. Escolha aliases numéricos para telefones sem letras. Para atender um telefone que está tocando, disque `*8` e o ramal dele. O estacionamento de chamadas tem uma página própria.",
+        "data": {
+          "voicemail_own_code": "Código para ouvir seu correio de voz",
+          "voicemail_login_code": "Código para ouvir mensagens com PIN",
+          "voicemail_deposit_prefix": "Prefixo para deixar uma mensagem",
+          "queue_login_code": "Prefixo para entrar ou sair de uma fila",
+          "queue_pause_code": "Prefixo para a pausa em uma fila"
+        },
+        "data_description": {
+          "voicemail_own_code": "No seu ramal, disque este código (por padrão `*97`) ou `mailbox` para ouvir suas mensagens sem PIN.",
+          "voicemail_login_code": "Disque este código (por padrão `*98`) e digite o ramal e o PIN correspondente. Com `mailbox+401`, você vai direto para a solicitação do PIN do ramal 401.",
+          "voicemail_deposit_prefix": "Acrescente o ramal após o prefixo. Com o prefixo padrão `*60`, disque `*60401` ou `voicemail+401` para deixar uma mensagem sem fazer o ramal 401 tocar.",
+          "queue_login_code": "Opcional. Telefones e teclas usam `queuelogin+1002`. Para um teclado numérico, digite um prefixo como `*45` e depois disque `*451002` para a fila do ramal 1002.",
+          "queue_pause_code": "Opcional. Telefones e teclas usam `queuepause+1002`. Para um teclado numérico, digite um prefixo como `*46` e depois disque `*461002` para a fila do ramal 1002."
+        }
+      },
       "parking": {
         "title": "Estacionamento de chamadas",
         "data": {
@@ -321,6 +333,7 @@
         "description": "Escolha as configurações. Os recursos PBX estão disponíveis; configure-os quando necessário.",
         "menu_options": {
           "user": "Configurações gerais",
+          "feature_codes": "Códigos de função",
           "parking": "Estacionamento de chamadas",
           "voicemail": "Voz do correio de voz",
           "voicemail_transcription": "Transcrição do correio de voz",
@@ -586,8 +599,8 @@
       "trunk_allowed_ips_invalid": "Insira pelo menos um IP ou uma rede CIDR válida. Redes /0 sem restrições não são permitidas.",
       "voicemail_tts_unavailable": "Selecione uma entidade TTS disponível.",
       "voicemail_language_unsupported": "Este idioma não é compatível com os avisos e o mecanismo TTS selecionado.",
-      "invalid_mailbox_codes": "Digite um asterisco seguido de 1 a 8 dígitos (0-9), sem espaços. Escolha três valores diferentes. Nenhum deles pode começar com outro ou com *8, reservado para a captura de chamadas.",
-      "voicemail_code_in_use": "Outro destino já usa {route}. Escolha outro código de correio de voz ou altere o telefone, o contato, o grupo, o ramal do Assist ou o estacionamento de chamadas que usa esse endereço.",
+      "invalid_mailbox_codes": "Digite um asterisco seguido de 1 a 8 dígitos (0-9), sem espaços. Escolha um valor diferente para cada código. Nenhum deles pode começar com outro ou com *8, reservado para a captura de chamadas.",
+      "voicemail_code_in_use": "Outro destino já usa {route}. Escolha outro código ou altere o telefone, o contato, o grupo, o ramal do Assist ou o estacionamento de chamadas que usa esse endereço.",
       "voicemail_route_conflict": "Outro destino já usa um endereço do correio de voz. Altere o nome ou o ramal desse destino ou escolha outro código em Configurações gerais > Configurações avançadas.",
       "voicemail_voice_unavailable": "Selecione uma voz compatível com o mecanismo TTS e o idioma escolhidos.",
       "parking_configuration_invalid": "Escolha códigos de estacionamento distintos e tempos entre 0 e 3600 segundos; 0 significa sem limite.",
