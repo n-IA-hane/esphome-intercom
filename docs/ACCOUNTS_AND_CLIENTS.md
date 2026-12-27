@@ -162,7 +162,11 @@ The document lease is **60 seconds**, renewed once per document every
 expires 60 seconds after the last valid renewal. An observed connection close
 withdraws its contacts immediately; it does not wait for that deadline. There
 is no timer per card or popup. Presence expiry is separate from the audio
-preparation deadline and an active call's media resume grace.
+preparation deadline. When the server detects that an active browser's audio
+WebSocket has closed, the browser has **five seconds** to reconnect. Reloading
+in time keeps the call. Otherwise that participant leaves, so an abandoned
+voicemail recording can finish. A silent network failure can take longer to
+detect. Use **Hang up** to end the call immediately.
 
 A suspended, frozen or discarded browser is not guaranteed to renew or respond.
 When it cannot renew in time, its contact expires even if the underlying

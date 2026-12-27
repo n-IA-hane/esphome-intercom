@@ -7,29 +7,35 @@
 
 from __future__ import annotations
 
-from .frame_ports import document_audio_port
-
-
 import asyncio
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Literal
 
+from ...core.clock import sleep_until
 from ...core.transactions import preserve
-from ...pbx.call.answer import AnswerCommitResult, claim_runtime_answer
-from ...pbx.call.leg_driver import DriverCapability
 from ...pbx.bridge.participation import ParticipantDriver
+from ...pbx.call.answer import AnswerCommitResult, claim_runtime_answer
+from ...pbx.call.causes import TerminalReason
+from ...pbx.call.leg_driver import DriverCapability
+from ...pbx.call.termination import TerminationInitiator, TerminationIntent
+from .frame_ports import document_audio_port
 
 if TYPE_CHECKING:
+    from ...pbx.call.media import MediaStreamOwner
+    from ...pbx.call.media_capabilities import SourceMediaCapabilities
+    from ...pbx.call.session import CallLeg, CallSession, SessionHandoff
+    from ...pbx.runtime.registry import CallRegistry
+    from .document_reparent import PreparedDocumentReparent
+    from .frame_audio_port import FrameAudioPort
     from .hold import DocumentHold
     from .services import DocumentServices
-    from .document_reparent import PreparedDocumentReparent
-    from ...pbx.call.media_capabilities import SourceMediaCapabilities
-    from ...pbx.call.media import MediaStreamOwner
-    from ...pbx.call.session import CallLeg, CallSession, SessionHandoff
-    from ...pbx.call.termination import TerminationIntent
-    from ...pbx.runtime.registry import CallRegistry
     from .web_leg_retirement import WebLegRetirement
     from .browser_application_source import BrowserApplicationSource, PreparedBrowserApplication
+
+
+# Allow a page reload or short transport interruption independently of the
+# account's presence lease and the initial media preparation timeout.
+AUDIO_RESUME_SECONDS = 5.0
 
 
 class WebLegDriver(ParticipantDriver):
@@ -41,6 +47,36 @@ class WebLegDriver(ParticipantDriver):
         self.services = services
         self._source: BrowserApplicationSource | None = None
         self.local_hold: DocumentHold | None = None
+
+    def audio_attached(self) -> None:
+        """Only an admitted replacement audio lease cancels this driver's deadline."""
+        name = f"document-resume:{id(self)}"
+        pending = self.registry.task_for(self.session.call_id, name)
+        if pending is not None and self.session.release_task_name(name, pending):
+            pending.cancel()
+
+    def audio_detached(self, port: FrameAudioPort) -> None:
+        """Retain the participant across a reload, including changes of application."""
+        session, document = self.session, self.leg.media_client_id
+        if not self.current() or port.document is not None or port.closed or port.quiesced:
+            return
+        clock = self.registry.clock
+        deadline = clock.time() + AUDIO_RESUME_SECONDS
+
+        async def expire():
+            await sleep_until(deadline, clock=clock)
+            if (self.session is not session or not self.current() or self.leg.media_client_id != document
+                    or document_audio_port(self.leg) is not port or port.document is not None
+                    or port.closed or port.quiesced):
+                return
+            # An unanswered candidate is still owned by Dial. The caller
+            # and adopted participants use the same exit policy as SIP.
+            if self.answered or session.participants.source_endpoint_id == self.endpoint_id:
+                await self.report_termination(TerminationIntent(TerminalReason.MEDIA_ERROR,
+                    initiator=TerminationInitiator.MEDIA, actor_endpoint_id=self.endpoint_id,
+                    detail="browser_audio_disconnected"))
+
+        session.create_task(expire(), name=f"document-resume:{id(self)}")
 
     @property
     def bound_source(self) -> BrowserApplicationSource | None:

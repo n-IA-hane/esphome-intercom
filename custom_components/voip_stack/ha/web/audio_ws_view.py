@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from ...drivers.ws.frame_ports import document_audio_port
+from ...drivers.ws.web_participation_driver import WebLegDriver
 
 
 from ...drivers.ws.participants import find_document_participant
@@ -586,6 +587,9 @@ async def _run_frame_audio_session(
         await ws.close(code=1011, message=b"Browser audio participation unavailable")
         return
     lease = frame_audio.acquire_document(document_owner, is_current=is_current)
+    driver = participant.driver
+    if isinstance(driver, WebLegDriver):
+        driver.audio_attached()
     owner_key = browser_media_owner_key(registry, session.call_id, endpoint_id, session.document_id)
     counters = {"ws_rx": 0, "ws_tx": 0, "tx_error": 0, "drop_direction": 0}
     directory = debug_capture_path(hass) if media_capture_enabled(hass) else None
@@ -674,7 +678,8 @@ async def _run_frame_audio_session(
                 task.result()
     finally:
         was_current = lease.current
-        lease.release()
+        if lease.release() and is_current() and isinstance(driver, WebLegDriver):
+            driver.audio_detached(frame_audio)
         if remove_call_listener is not None:
             remove_call_listener()
         caller_cancelled = False
@@ -685,8 +690,7 @@ async def _run_frame_audio_session(
         _LOGGER.debug("Document audio detached call_id=%s participant=%s ws_rx=%d ws_tx=%d "
             "drop_direction=%d tx_error=%d", session.call_id, session.participant_id,
             counters["ws_rx"], counters["ws_tx"], counters["drop_direction"], counters["tx_error"])
-        # A document release only detaches its token. The participant, mixer
-        # attachment and membership remain until explicit call termination.
+        # Keep the participant, mixer and membership available during reload.
         store = phone_views(hass).diagnostics(endpoint_id)
         still_selected = (was_current and is_current() and frame_audio.document is None
             and store.get("call_id") == session.call_id)

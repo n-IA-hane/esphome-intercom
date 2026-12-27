@@ -483,3 +483,56 @@ async def test_document_retirement_completions_follow_the_exact_websocket_releas
     finally:
         lease.released.set()
         await registry.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event", ["reattach", "reparent", "replacement", "application", "unanswered", "hangup"])
+async def test_web_audio_resume_deadline_belongs_to_the_detached_participation(event):
+    import asyncio
+    from tests.support.virtual_clock import VirtualClock
+
+    registry = runtime.CallRegistry(allow_dark_sessions=True)
+    clock = registry.clock = VirtualClock()
+    session = registry.upsert("resume-call", state="ringing")
+    item = participant(registry, session, "web")
+    try:
+        if event != "unanswered":
+            registry.observe_leg(session.call_id, item.leg.leg_id,
+                kind=LegKind.SIP, role="caller", state="in_call")
+        tasks = set(session.tasks)
+        item.driver.audio_detached(item.port)
+        expiry, = session.tasks - tasks
+        await asyncio.sleep(0)
+        clock.advance(web.AUDIO_RESUME_SECONDS - .1)
+        await asyncio.sleep(0)
+        assert session.live
+        if event == "reattach":
+            item.driver.audio_attached()
+            # A second disconnect immediately gets its full own interval.
+            item.driver.audio_detached(item.port)
+        elif event == "reparent":
+            target = registry.upsert("moved", state="ringing")
+            registry.move_participation(session, target, item.leg)
+        elif event == "replacement":
+            item.leg.media_client_id = "another-document"
+        elif event == "application":
+            session.install_conversation_control()
+        elif event == "hangup":
+            await registry.terminate_call_wait(session.call_id, reason=causes.TerminalReason.LOCAL_HANGUP)
+        clock.advance(.2)
+        await asyncio.wait_for(asyncio.gather(expiry, return_exceptions=True), 1)
+        assert not session.task_failure_count
+        if event == "application":
+            await asyncio.wait_for(session.terminated.wait(), 1)
+            assert session.terminal_reason == causes.TerminalReason.MEDIA_ERROR
+        elif event == "hangup":
+            assert session.terminal_reason == causes.TerminalReason.LOCAL_HANGUP
+        else:
+            assert session.live and item.driver.current()
+            if event == "reattach":
+                clock.advance(web.AUDIO_RESUME_SECONDS)
+                await asyncio.wait_for(session.terminated.wait(), 1)
+                assert session.terminal_reason == causes.TerminalReason.MEDIA_ERROR
+    finally:
+        await registry.shutdown()
+    assert not clock.pending

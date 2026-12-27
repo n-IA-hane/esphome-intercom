@@ -384,3 +384,85 @@ async def test_real_Chromium_audio_round_trip_through_independent_SIPp_RTP_echo(
         await card.close()
         await observer.close()
         (tmp_path / "SIPP_CHROMIUM_RTP_ECHO.json").write_text(json.dumps(evidence, indent=2) + "\n")
+
+
+@pytest.mark.parametrize("destination", ["voicemail", "browser", "callee-leaves"])
+async def test_closing_chromium_releases_the_audio_call_after_reload_grace(
+    native_local_accounts, hass_client_no_auth, hass_admin_user, hass_access_token, tmp_path, caplog,
+    record_property, destination,
+):
+    """Closing either document releases the call even without a hangup command."""
+    from homeassistant.core import callback
+    from custom_components.voip_stack.drivers.ws.web_participation_driver import AUDIO_RESUME_SECONDS
+    from custom_components.voip_stack.pbx.call.causes import TerminalReason
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    from custom_components.voip_stack.ha.media.mailbox import get_archive, message_duration
+    from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
+
+    caplog.set_level("WARNING", logger="aiohttp.access")
+    caplog.set_level("WARNING", logger="homeassistant.components.websocket_api.http.connection")
+    runtime = native_local_accounts
+    hass = runtime.hass
+    hass.config.media_dirs = {"local": str(tmp_path / "media")}
+    client = await native_browser_server(runtime, hass_client_no_auth)
+    source = runtime.runtime.endpoints.require("Reception")
+    target = runtime.runtime.endpoints.require("Office")
+    recording = asyncio.Event()
+
+    @callback
+    def observe(event):
+        if event.data.get("event_type") == "voicemail_recording":
+            recording.set()
+
+    remove = hass.bus.async_listen(CALL_EVENT, observe)
+    caller, callee = NativeCard(), NativeCard()
+    try:
+        if destination == "voicemail":
+            update_phone_subentry(hass, config_entry(hass), "Office", {
+                "voicemail": {"enabled": True, "max_seconds": 60},
+                "call_policy": {"always": {"kind": "voicemail", "target": "Office"}},
+            })
+        else:
+            await callee.start_native(client, tmp_path / "callee", hass_admin_user, hass_access_token,
+                device_id=target.ha_device_id)
+        await caller.start_native(client, tmp_path / "caller", hass_admin_user, hass_access_token,
+            device_id=source.ha_device_id)
+        await caller.command("dial", destination="Office")
+        if destination == "voicemail":
+            await asyncio.wait_for(recording.wait(), 6)
+        else:
+            await callee.command("wait-answer")
+            await callee.command("answer")
+        leaving, endpoint = (callee, "Office") if destination == "callee-leaves" else (caller, "Reception")
+        before = (await leaving.command("stats"))["card"]["stats"].get("sent", 0)
+        stats = await media_stats(leaving, lambda state: state["card"]["audioReady"]
+            and state["card"]["stats"].get("sent", 0) >= before + 70)
+        session = runtime.calls.get_session(stats["card"]["callId"])
+        leg = find_document_participant(session, endpoint)
+        lease = document_audio_port(leg).document
+        assert lease.current
+        start = hass.loop.time()
+        await leaving.close()
+        await asyncio.wait_for(lease.released.wait(), 2)
+        record_property("released_after_s", hass.loop.time() - start)
+        await asyncio.wait_for(session.terminated.wait(), AUDIO_RESUME_SECONDS + 3)
+        elapsed = hass.loop.time() - start
+        record_property("closed_after_s", elapsed)
+        assert AUDIO_RESUME_SECONDS - .1 <= elapsed < AUDIO_RESUME_SECONDS + 3
+        assert session.terminal_reason == TerminalReason.MEDIA_ERROR
+        assert session.termination_intent.actor_endpoint_id == endpoint
+        assert not runtime.calls.sessions
+        if destination == "voicemail":
+            archive = await get_archive(hass)
+            message, = archive.list("Office")
+            record_property("stored_duration_s", message_duration(message))
+            assert 0 < message_duration(message) < 10
+        await until(lambda: resources(runtime)["call_scoped_quiescent"])
+    finally:
+        remove()
+        for active in tuple(runtime.calls.sessions.values()):
+            await runtime.calls.terminate_call_wait(active.call_id,
+                intent=legacy_intent_for(runtime.calls.terminate_call_wait, "test_done"))
+        await caller.close()
+        await callee.close()
