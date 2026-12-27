@@ -2,6 +2,7 @@
 
 from tests.terminal_test_inputs import legacy_intent_from
 import asyncio
+import errno
 import re
 import socket
 import struct
@@ -13,6 +14,8 @@ from custom_components.voip_stack.core.sip_transaction import SIP_TIMER_F
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
+from tests.test_queue_call_ha import queue_lab as queue_lab
+from tests.test_automation_originate_ha import assert_call_resources_released
 from tests.test_trunk_calls_ha import sip_test_account, lab as lab, trunks as trunks
 
 pytestmark = pytest.mark.ha
@@ -290,7 +293,11 @@ async def test_inbound_bridge_failure_releases_prebound_audio(trunks, monkeypatc
     task = asyncio.create_task(dial())
     try:
         await asyncio.wait_for(target.invited.wait(), 3)
-        assert len(owners) == 1
+        # The incoming pair is already promoted to its permanent stream.
+        # The outgoing reservation stays with the client through Timer F.
+        (incoming, incoming_sockets), (outgoing, outgoing_sockets) = owners
+        assert incoming.released and incoming._audio_sockets is None
+        assert len(incoming_sockets) == len(outgoing_sockets) == 2
         if failure == "cancel":
             assert caller.cancel()
         assert await asyncio.wait_for(task, 12 if failure == "timeout" else 3) != "in_call"
@@ -309,13 +316,12 @@ async def test_inbound_bridge_failure_releases_prebound_audio(trunks, monkeypatc
                 for leg in session.legs.values()
             )
             if media_pending:
-                for owner, sockets in owners:
-                    assert owner._audio_sockets is sockets
-                    assert all(sock.fileno() >= 0 for sock in sockets)
-                    for port in owner.ports:
-                        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-                            with pytest.raises(OSError, match="Address already in use"):
-                                probe.bind(("0.0.0.0", port))
+                assert outgoing._audio_sockets is outgoing_sockets
+                assert all(sock.fileno() >= 0 for sock in outgoing_sockets)
+                for port in outgoing.ports:
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                        with pytest.raises(OSError, match="Address already in use"):
+                            probe.bind(("0.0.0.0", port))
         async with asyncio.timeout(35 if failure == "timeout" else 3):
             while (lab.calls.sessions or lab.runtime.rtp_port_pool.snapshot().used_ports
                    or any(sock.fileno() >= 0 for _owner, sockets in owners for sock in sockets)):
@@ -334,3 +340,87 @@ async def test_inbound_bridge_failure_releases_prebound_audio(trunks, monkeypatc
         for session in tuple(lab.calls.sessions.values()):
             await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
         audio.close()
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("finish", ["answer", "cancel"])
+async def test_incoming_audio_pair_is_exclusive_while_destination_rings(queue_lab, finish):
+    lab = queue_lab
+    target = lab.phones[0]
+    target.auto_answer = False
+    caller, _audio = await lab.caller()
+    assert await caller.invite(target="bedroom0", remote_host="127.0.0.1",
+        remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3) == "ringing"
+    await asyncio.wait_for(target.invited.wait(), 3)
+    identity = caller.dialog_ids.call_id
+    session = lab.calls.get_session(identity)
+    stream = session.legs[identity].media.audio.stream
+    ports = (stream.local_port, stream.local_port + 1)
+    captured = (stream.rtp_socket, stream.rtcp_socket)
+    occupied = []
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as rtp_probe, \
+            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as rtcp_probe:
+        # Keep any successful competing bind alive through the answer.
+        for sock, port in zip((rtp_probe, rtcp_probe), ports, strict=True):
+            try:
+                sock.bind(("0.0.0.0", port))
+            except OSError as error:
+                assert error.errno == errno.EADDRINUSE
+            else:
+                occupied.append(port)
+        if finish == "answer":
+            target.answer()
+            result = await caller.wait_for_final(timeout=3)
+            assert result == "in_call", (caller.last_sip_status_code, occupied)
+            assert caller.dialog.remote_rtp_port == stream.local_port
+            assert (stream.rtp_socket, stream.rtcp_socket) == captured
+            await caller.terminate()
+        else:
+            assert caller.cancel()
+            assert await caller.wait_for_final(timeout=3) != "in_call"
+        assert not occupied
+    await asyncio.wait_for(session.terminated.wait(), 3)
+    assert all(sock.fileno() < 0 for sock in captured)
+    assert not lab.runtime.media_streams.snapshot()
+    assert_call_resources_released(lab)
+    for port in ports:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(("0.0.0.0", port))
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("failure", ["rtcp", "attach"])
+async def test_failed_incoming_pair_admission_releases_sockets(queue_lab, monkeypatch, failure):
+    from custom_components.voip_stack.ha.media import media_connections
+
+    lab = queue_lab
+    caller, _audio = await lab.caller()
+    pool = lab.runtime.rtp_port_pool
+    bind = pool.bind_audio_socket
+    bound = []
+
+    def observe(port):
+        if failure == "rtcp" and bound:
+            raise OSError(errno.EADDRINUSE, "controlled RTCP conflict")
+        sock = bind(port)
+        bound.append(sock)
+        return sock
+
+    def reject(*args):
+        raise RuntimeError("controlled admission failure")
+
+    monkeypatch.setattr(pool, "bind_audio_socket", observe)
+    if failure == "attach":
+        monkeypatch.setattr(media_connections, "attach_leg_media", reject)
+    result = await caller.invite(target="bedroom0", remote_host="127.0.0.1",
+        remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
+    if result == "ringing":
+        result = await caller.wait_for_final(timeout=3)
+    assert result != "in_call"
+    async with asyncio.timeout(3):
+        while lab.calls.sessions:
+            await asyncio.sleep(.01)
+    assert len(bound) == (1 if failure == "rtcp" else 2)
+    assert all(sock.fileno() < 0 for sock in bound)
+    assert not lab.runtime.media_streams.snapshot()
+    assert_call_resources_released(lab)

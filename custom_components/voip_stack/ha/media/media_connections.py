@@ -779,10 +779,20 @@ async def acquire_incoming_endpoint(hass: HomeAssistant, session_call_id: str, i
     allocated = None
     try:
         if not accepted_port:
-            allocated = staged = reserve_rtp_ports(hass)
+            # Keep the caller's pair exclusive while the destination rings.
+            # The permanent stream adopts both sockets before we release the reservation.
+            allocated = staged = reserve_rtp_ports(hass, count=1)
             accepted_port = staged.ports[0]
+            staged.bind_audio_sockets()
         audio = acquire_audio_leg(hass, invite, int(accepted_port), reservation=staged)
-        attach_leg_media(hass, session_call_id, source_id, "audio", audio)
+        try:
+            attach_leg_media(hass, session_call_id, source_id, "audio", audio)
+        except BaseException:
+            # Until attachment succeeds we own the newly promoted pair.
+            # A staged source may instead belong to a previous transaction.
+            if allocated is not None:
+                await audio.close()
+            raise
         return LocalMediaEndpoint(hass, session_call_id, source_id, audio, invite,
             initial_offer=not already_answered)
     finally:
