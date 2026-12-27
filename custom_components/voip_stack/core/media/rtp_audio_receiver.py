@@ -521,6 +521,11 @@ class RtpAudioReceiver:
         stride = source.container_bytes_per_sample * source.channels
         if not pcm or len(pcm) % stride:
             raise ValueError("decoded RTP audio is empty or not sample-aligned")
+        self.deliver_observers(pcm, source)
+        self.observe_payload(fmt.payload_type, preserve_pcm=True)
+
+    def deliver_observers(self, pcm, source):
+        """Notify recording taps without decoding a forwarded packet again."""
         if self._pcm_observers:
             for observer in tuple(self._pcm_observers):
                 try:
@@ -528,7 +533,6 @@ class RtpAudioReceiver:
                 except Exception:
                     self._pcm_observers.pop(observer, None)
                     _LOGGER.debug("Decoded audio observer failed; call audio continues", exc_info=True)
-        self.observe_payload(fmt.payload_type, preserve_pcm=True)
 
     def _accept_decoded(self, fmt, pcm, *, normalize_frames):
         self._observe_decoded(fmt, pcm)

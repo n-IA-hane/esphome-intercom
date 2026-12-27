@@ -58,6 +58,12 @@ class _FrameCounters(Mapping):
 
 @dataclass(eq=False, slots=True)
 class FrameAudioAttachment(MediaAttachment[None, bytes]):
+    def detach(self):
+        if not MediaAttachment.detach(self):
+            return False
+        self.stream.flush_pending()
+        return True
+
     pcm_format: AudioFormat | None = None
     converter: PcmFrameConverter | None = None
     on_discontinuity: Callable | None = None
@@ -85,6 +91,7 @@ class FrameAudioLease:
         default_factory=lambda: asyncio.Queue(maxsize=8))
     released: asyncio.Event = field(default_factory=asyncio.Event)
     owner_token: object = field(init=False)
+    direct: object | None = None
 
     def __post_init__(self):
         self.owner_token = self.owner.token
@@ -132,6 +139,7 @@ class FrameAudioPort(MediaPort[None, bytes]):
             raise ValueError("Invalid PCM audio direction")
         self.input_format, self.output_format = input_format, output_format
         self.direction = direction
+        self.audio_key = None
         self.document: FrameAudioLease | None = None
         self._output_converter: PcmFrameConverter | None = None
         self._tx_frames = deque()
@@ -225,6 +233,7 @@ class FrameAudioPort(MediaPort[None, bytes]):
         self._discontinuity()
 
     def _discontinuity(self) -> None:
+        self.sync_direct()
         self.reset_pcm_input()
         attachment = self.attachment
         if attachment is not None and attachment.current:
@@ -233,9 +242,19 @@ class FrameAudioPort(MediaPort[None, bytes]):
             if attachment.on_discontinuity is not None:
                 attachment.on_discontinuity()
 
+    def flush_pending(self):
+        from ...core.transactions import after_commit
+        after_commit(self.sync_direct)
+
+    def sync_direct(self):
+        if self.document is not None and self.document.direct is not None:
+            self.document.direct.sync()
+
     def release_document(self, lease: FrameAudioLease) -> bool:
         if self.document is not lease:
             return False
+        if lease.direct is not None:
+            lease.direct.revoke()
         self.document = None
         lease.released.set()
         while not lease.frames.empty():

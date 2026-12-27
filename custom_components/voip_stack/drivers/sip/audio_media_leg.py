@@ -15,12 +15,10 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from collections.abc import Awaitable, Callable
-from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import partial
 import logging
-import threading
 from typing import TYPE_CHECKING, Protocol
 
 from ...core import rtp
@@ -75,7 +73,6 @@ class AudioAttachment:
     converter: PcmFrameConverter | None = None
     native_pcm: bool = False
     variable_pcm: bool = False
-    paced_output: bool = False
     native_pending: bytearray = field(default_factory=bytearray)
     signaling: MediaStrategy | None = None
     awaiting_consumer: bool = False
@@ -93,24 +90,24 @@ class AudioAttachment:
             handler(report)
 
     def detach(self) -> bool:
-        with self.leg._tx_lock:
-            if not self.current:
-                return False
-            self.leg.attachment = None
-            self.leg.connection_generation += 1
-            return True
+        if not self.current:
+            return False
+        self.leg.attachment = None
+        self.leg.connection_generation += 1
+        if self.leg.control is not None:
+            self.leg.control.changed()
+        return True
 
     def restore_previous(self, previous: AudioAttachment | None) -> bool:
         if not self.current:
             return False
-        with self.leg._tx_lock:
-            if previous is not None and previous.leg is not self.leg:
-                raise ValueError("A rollback cannot attach a different audio leg")
-            self.leg.attachment = previous
-            self.leg.connection_generation += 1
-            if previous is not None and previous.restored is not None:
-                previous.restored.set()
-            return True
+        if previous is not None and previous.leg is not self.leg:
+            raise ValueError("A rollback cannot attach a different audio leg")
+        self.leg.attachment = previous
+        self.leg.connection_generation += 1
+        if previous is not None and previous.restored is not None:
+            previous.restored.set()
+        return True
 
 
 @dataclass(slots=True)
@@ -146,18 +143,19 @@ class PreparedAudioAttachment:
         from ...core.transactions import on_rollback
 
         self.validate()
-        with self.leg._publish_output():
-            self.previous_tx_converter = self.leg.tx_converter
-            self.previous_tx_frames = self.leg.tx_frames
-            self.previous_tx_inputs = self.leg.tx_inputs
-            self.previous_tx_duration = self.leg.tx_native_duration
-            if self.media_update is not None:
-                self.media_update.publish_attachment(self.attachment, self.attachment.converter)
-            self.leg.attachment = self.attachment
-            self.leg.connection_generation += 1
-            self.leg.reset_pcm_input()
-            self.committed = True
+        self.previous_tx_converter = self.leg.tx_converter
+        self.previous_tx_frames = self.leg.tx_frames
+        self.previous_tx_inputs = self.leg.tx_inputs
+        self.previous_tx_duration = self.leg.tx_native_duration
+        if self.media_update is not None:
+            self.media_update.publish_attachment(self.attachment, self.attachment.converter)
+        self.leg.attachment = self.attachment
+        self.leg.connection_generation += 1
+        self.leg.reset_pcm_input()
+        self.committed = True
         on_rollback(self.restore_previous)
+        if self.leg.control is not None:
+            self.leg.control.changed()
         if flush:
             self.finish()
             self.leg.flush_pending()
@@ -172,24 +170,23 @@ class PreparedAudioAttachment:
             self.media_update.finish()
 
     def restore_previous(self) -> bool:
-        with self.leg._tx_lock:
-            if not self.attachment.restore_previous(self.previous):
-                return False
-            self.committed = False
-            if self.media_update is None or self.media_update.reversible:
-                self.leg.tx_converter = self.previous_tx_converter
-                self.leg.tx_frames = self.previous_tx_frames
-                self.leg.tx_inputs = self.previous_tx_inputs
-                self.leg.tx_native_duration = self.previous_tx_duration
-            elif self.previous is not None:
-                # A SIP-accepted contract survives a route rollback. Its previous
-                # consumer therefore resumes with the already staged new format.
-                self.previous.converter = self.rollback_converter
-                self.previous.native_pending.clear()
-                if self.previous.native_pcm:
-                    self.previous.pcm_format = self.leg.receiver.output_pcm
-                self.leg.reset_pcm_input()
-            return True
+        if not self.attachment.restore_previous(self.previous):
+            return False
+        self.committed = False
+        if self.media_update is None or self.media_update.reversible:
+            self.leg.tx_converter = self.previous_tx_converter
+            self.leg.tx_frames = self.previous_tx_frames
+            self.leg.tx_inputs = self.previous_tx_inputs
+            self.leg.tx_native_duration = self.previous_tx_duration
+        elif self.previous is not None:
+            # A SIP-accepted contract survives a route rollback. Its previous
+            # consumer therefore resumes with the already staged new format.
+            self.previous.converter = self.rollback_converter
+            self.previous.native_pending.clear()
+            if self.previous.native_pcm:
+                self.previous.pcm_format = self.leg.receiver.output_pcm
+            self.leg.reset_pcm_input()
+        return True
 
 
 class PreparedAudioRevision(Protocol):
@@ -230,9 +227,17 @@ def _allows_send(contract: LocalAudioContract) -> bool:
         and not contract.remote_audio_connection_held)
 
 
-def _new_encoder(contract: LocalAudioContract) -> RtpPayloadEncoder:
+def _new_encoder(contract: LocalAudioContract, stream: MediaStream) -> RtpPayloadEncoder:
     return RtpPayloadEncoder(contract.send_format, send_formats=contract.send_formats,
-        match_received_codec=contract.match_received_codec, enabled=_allows_send(contract))
+        match_received_codec=contract.match_received_codec, enabled=_allows_send(contract),
+        owns_codec=stream.engine is None)
+
+
+def _attachment_converter(receiver: RtpAudioReceiver, attachment: AudioAttachment | None) -> PcmFrameConverter | None:
+    if (attachment is None or attachment.on_pcm is None or attachment.native_pcm
+            or attachment.leg.stream.engine is not None):
+        return None
+    return _consumer_converter(receiver.output_pcm, attachment.pcm_format)
 
 
 class PreparedAudioUpdate:
@@ -265,7 +270,7 @@ class PreparedAudioUpdate:
                 and contract.send_format == leg.contract.send_format
                 and contract.send_formats == leg.contract.send_formats
                 and contract.match_received_codec == leg.contract.match_received_codec)
-            encoder = leg.encoder if send_same else _new_encoder(contract)
+            encoder = leg.encoder if send_same else _new_encoder(contract, leg.stream)
             self.encoder = encoder
             self.dtmf = (leg.dtmf_decoder if receive_same
                 and contract.receive_events() == leg.contract.receive_events()
@@ -273,10 +278,7 @@ class PreparedAudioUpdate:
             self.rtcp = leg._prepare_rtcp(contract)
             attachment = leg.attachment
             self.connection = attachment
-            self.converter = (_consumer_converter(self.receiver.output_pcm,
-                attachment.pcm_format) if attachment is not None and attachment.on_pcm is not None
-                and not attachment.native_pcm
-                else None)
+            self.converter = _attachment_converter(self.receiver, attachment)
         except BaseException:
             if self.receiver is not leg.receiver:
                 self.receiver.close()
@@ -295,9 +297,7 @@ class PreparedAudioUpdate:
             # A SIP revision belongs to its leg, even when PBX policy selected
             # another consumer during preparation. Stage that consumer's
             # conversion before any signaling or media publication begins.
-            converter = (_consumer_converter(self.receiver.output_pcm, attachment.pcm_format)
-                if attachment is not None and attachment.on_pcm is not None
-                and not attachment.native_pcm else None)
+            converter = _attachment_converter(self.receiver, attachment)
             self.connection, self.converter = attachment, converter
 
     def __call__(self) -> None:
@@ -333,60 +333,61 @@ class PreparedAudioUpdate:
     ) -> None:
         """Publish a fully staged contract without calling a consumer."""
         leg = self.leg
-        with leg._publish_output():
-            previous_receiver, previous_encoder = leg.receiver, leg.encoder
-            previous_dtmf = leg.dtmf_decoder
-            if self.reversible:
-                from ...core.transactions import current_journal, on_rollback, preserve
-                if current_journal() is None:
-                    raise RuntimeError("An untransmitted audio proposal requires a publication journal")
-                preserve(self, "applied", "notified")
-                preserve(leg, "contract", "receiver", "encoder", "dtmf_decoder", "media_generation",
-                    "remote_host", "remote_port", "_learning", "tx_converter", "tx_frames", "tx_inputs", "tx_native_duration",
-                    "_initial_receive", "_initial_packets", "_initial_packet_bytes", "_initial_packet_ms")
-                preserve(leg.stream, "media_generation")
-                preserve(leg.sender, "sequence", "timestamp", "ssrc", "clock_rate")
-                leg._initial_packets = deque(leg._initial_packets)
+        previous_receiver, previous_encoder = leg.receiver, leg.encoder
+        previous_dtmf = leg.dtmf_decoder
+        if self.reversible:
+            from ...core.transactions import current_journal, on_rollback, preserve
+            if current_journal() is None:
+                raise RuntimeError("An untransmitted audio proposal requires a publication journal")
+            preserve(self, "applied", "notified")
+            preserve(leg, "contract", "receiver", "encoder", "dtmf_decoder", "media_generation",
+                "remote_host", "remote_port", "_learning", "tx_converter", "tx_frames", "tx_inputs", "tx_native_duration",
+                "_initial_receive", "_initial_packets", "_initial_packet_bytes", "_initial_packet_ms")
+            preserve(leg.stream, "media_generation")
+            preserve(leg.sender, "sequence", "timestamp", "ssrc", "clock_rate")
+            leg._initial_packets = deque(leg._initial_packets)
 
-                def discard_proposal() -> None:
-                    if self.receiver is not previous_receiver:
-                        self.receiver.close()
-                    if self.encoder is not previous_encoder:
-                        self.encoder.close()
-                    self.discarded = True
+            def discard_proposal() -> None:
+                if self.receiver is not previous_receiver:
+                    self.receiver.close()
+                if self.encoder is not previous_encoder:
+                    self.encoder.close()
+                self.discarded = True
 
-                on_rollback(discard_proposal)
-            reset_peer = (leg.contract.remote_rtp_host != self.contract.remote_rtp_host
-                or leg.contract.remote_rtp_port != self.contract.remote_rtp_port
-                or leg.contract.audio_source_hint != self.contract.audio_source_hint)
-            leg.contract = self.contract
-            leg.receiver, leg.encoder, leg.dtmf_decoder = self.receiver, self.encoder, self.dtmf
-            if (reset_peer or previous_receiver is not self.receiver or previous_dtmf is not self.dtmf
-                    or not leg.can_receive):
-                leg._clear_initial_receive()
-            leg.media_generation += 1
-            leg.stream.media_generation = leg.media_generation
-            if reset_peer:
-                leg._learning = _SymmetricAudioSource() if self.contract.audio_source_hint else None
-                leg.remote_host, leg.remote_port = self.contract.remote_rtp_host, int(self.contract.remote_rtp_port)
-            if attachment is not None:
-                attachment.converter = converter
-                attachment.native_pending.clear()
-                if attachment.native_pcm:
-                    attachment.pcm_format = self.receiver.output_pcm
-            leg.reset_pcm_input()
-            leg._bind_receiver()
-            leg.sender.use_clock_rate(leg.encoder.fmt.rtp_clock_rate)
-            self._retiring_receiver = previous_receiver if previous_receiver is not self.receiver else None
-            self._retiring_encoder = previous_encoder if previous_encoder is not self.encoder else None
-            if self._retiring_receiver is not None and not self.reversible:
-                # The accepted receiver owns every subsequent delivery, including
-                # shared recording taps. Drain predecessor codecs after the PBX
-                # commit, but revoke its queued reorder callback synchronously.
-                self._retiring_receiver.quiesce()
+            on_rollback(discard_proposal)
+        reset_peer = (leg.contract.remote_rtp_host != self.contract.remote_rtp_host
+            or leg.contract.remote_rtp_port != self.contract.remote_rtp_port
+            or leg.contract.audio_source_hint != self.contract.audio_source_hint)
+        leg.contract = self.contract
+        leg.receiver, leg.encoder, leg.dtmf_decoder = self.receiver, self.encoder, self.dtmf
+        if (reset_peer or previous_receiver is not self.receiver or previous_dtmf is not self.dtmf
+                or not leg.can_receive):
+            leg._clear_initial_receive()
+        leg.media_generation += 1
+        leg.stream.media_generation = leg.media_generation
+        if reset_peer:
+            leg._learning = _SymmetricAudioSource() if self.contract.audio_source_hint else None
+            leg.remote_host, leg.remote_port = self.contract.remote_rtp_host, int(self.contract.remote_rtp_port)
+        if attachment is not None:
+            attachment.converter = converter
+            attachment.native_pending.clear()
+            if attachment.native_pcm:
+                attachment.pcm_format = self.receiver.output_pcm
+        leg.reset_pcm_input()
+        leg._bind_receiver()
+        leg.sender.use_clock_rate(leg.encoder.fmt.rtp_clock_rate)
+        self._retiring_receiver = previous_receiver if previous_receiver is not self.receiver else None
+        self._retiring_encoder = previous_encoder if previous_encoder is not self.encoder else None
+        if self._retiring_receiver is not None and not self.reversible:
+            # The accepted receiver owns every subsequent delivery, including
+            # shared recording taps. Drain predecessor codecs after the PBX
+            # commit, but revoke its queued reorder callback synchronously.
+            self._retiring_receiver.quiesce()
 
         def finish_contract() -> None:
             leg._update_rtcp(self.rtcp)
+            if leg.control is not None:
+                leg.control.changed()
             if not self.defer_retirement:
                 self.retire()
 
@@ -483,8 +484,7 @@ class AudioMediaLeg:
         contract = audio_contract_from_negotiated(negotiated)
         if "audio_leg" in stream.state:
             raise RuntimeError("The stream already owns an audio leg")
-        self._tx_lock = threading.RLock()
-        self.prompt_pending = False
+        self.control = None
         self.contract, self.stream = contract, stream
         # Local adapters have a known permanent counterpart. External SIP legs
         # intentionally retain symmetric RTP, even when their address is local.
@@ -496,7 +496,7 @@ class AudioMediaLeg:
             contract.recv_formats)
         encoder: RtpPayloadEncoder | None = None
         try:
-            encoder = _new_encoder(contract)
+            encoder = _new_encoder(contract, stream)
             self.encoder = encoder
             self.dtmf_decoder = self._new_dtmf(contract, self.receiver)
         except BaseException:
@@ -533,32 +533,6 @@ class AudioMediaLeg:
         self._bind_receiver()
         stream.state["audio_leg"] = self
         stream.add_resource("audio-codecs", self, self._close_codecs)
-
-    @property
-    def prompt_lock(self):
-        """Serialize one datagram with handoffs, codec changes and DTMF."""
-        # Before start() the socket may still be awaiting its port lease.
-        if self.stream.rtp_transport is not None and self.stream.rtp_socket is None:
-            return None
-        return self._tx_lock
-
-    @contextmanager
-    def _publish_output(self):
-        """Keep provisional routes invisible to an already running prompt."""
-        from ...core.transactions import on_commit, on_rollback
-
-        def resume():
-            self.prompt_pending = False
-
-        with self._tx_lock:
-            if not self.prompt_pending and on_rollback(resume):
-                self.prompt_pending = True
-                on_commit(resume)
-            yield
-
-    @property
-    def last_prompt_send(self) -> float:
-        return self.stream.last_prompt_send
 
     def validate_internal_contract(self, contract: LocalAudioContract) -> None:
         if self.internal_peer is None:
@@ -628,18 +602,43 @@ class AudioMediaLeg:
         on_error: Callable[[str], None] | None = None,
     ) -> Callable[[], None]:
         """Tap the permanent native decoder, including delayed decode errors."""
-        remove_pcm = self.receiver.add_pcm_observer(callback)
+        enable = not self.receiver.has_pcm_observers
+
+        def deliver(pcm, fmt):
+            try:
+                callback(pcm, fmt)
+            except Exception:
+                # The receiver removes failed taps locally. The remote decoder
+                # must also stop producing PCM when the last recorder fails.
+                remove()
+                raise
+
+        remove_pcm = self.receiver.add_pcm_observer(deliver if self.stream.engine is not None else callback)
+        if enable and self.control is not None:
+            self.control.post("observe", True)
         if on_error is not None:
             self._decode_error_listeners.add(on_error)
+
         def remove() -> None:
+            nonlocal remove_pcm
+            if remove_pcm is None:
+                return
             remove_pcm()
+            remove_pcm = None
+            if self.control is not None and not self.receiver.has_pcm_observers:
+                self.control.post("observe", False)
             if on_error is not None:
                 self._decode_error_listeners.discard(on_error)
         return remove
 
     async def start(self, *, reporting: bool = True) -> None:
+        enable = reporting and not self._reports_started
         self._reports_started = self._reports_started or reporting
         await self.stream.start()
+        if self.control is not None:
+            if enable:
+                self.control.post("reports")
+            return
         if self._wire_attachment is None:
             self._wire_attachment = self.stream.prepare_consumer(
                 self, self.receive_rtp, self.receive_rtcp).commit()
@@ -647,9 +646,14 @@ class AudioMediaLeg:
 
     def enable_reports(self) -> None:
         self._reports_started = True
+        if self.control is not None:
+            self.control.post("reports")
+            return
         self._update_rtcp()
 
     def _prepare_rtcp(self, contract: LocalAudioContract) -> AudioRtcpSession | None:
+        if self.stream.engine is not None:
+            return None
         interval = contract.audio_rtcp_min_interval
         if self.rtcp is None and interval > 0:
             from .audio_rtcp import AudioRtcpSession
@@ -700,18 +704,15 @@ class AudioMediaLeg:
             media_update.validate()
             receiver = media_update.receiver
         selected = pcm_format or receiver.output_pcm
-        converter = (_consumer_converter(receiver.output_pcm, selected)
-            if on_pcm is not None and not native_pcm else None)
         attachment = AudioAttachment(self, owner, self.connection_generation + 1,
             selected, on_pcm=on_pcm, on_packet=on_packet, on_dtmf=on_dtmf,
-            on_discontinuity=on_discontinuity, converter=converter,
+            on_discontinuity=on_discontinuity,
             native_pcm=native_pcm, variable_pcm=variable_pcm, restored=restored)
+        attachment.converter = _attachment_converter(receiver, attachment)
         if self.signaling is not None:
             attachment.signaling = self.signaling.initial
         previous = self.attachment
-        rollback_converter = (_consumer_converter(receiver.output_pcm, previous.pcm_format)
-            if media_update is not None and previous is not None and previous.on_pcm is not None
-            and not previous.native_pcm else None)
+        rollback_converter = _attachment_converter(receiver, previous) if media_update is not None else None
         return PreparedAudioAttachment(self, previous,
             self.connection_generation, self.media_generation, attachment,
             media_update=media_update, rollback_converter=rollback_converter)
@@ -736,7 +737,6 @@ class AudioMediaLeg:
         if not isinstance(strategy, MediaStrategy):
             raise TypeError("An application on a SIP audio leg requires a media strategy")
         prepared = self.prepare_consumer(owner, **kwargs)
-        prepared.attachment.paced_output = self.prompt_lock is not None
         prepared.attachment.signaling = strategy
         return prepared
 
@@ -794,8 +794,8 @@ class AudioMediaLeg:
         if attachment is None:
             return
         attachment.native_pending.clear()
-        if reset_converter and attachment.on_pcm is not None and not attachment.native_pcm:
-            attachment.converter = _consumer_converter(self.receiver.output_pcm, attachment.pcm_format)
+        if reset_converter:
+            attachment.converter = _attachment_converter(self.receiver, attachment)
         if attachment.on_discontinuity is not None:
             try:
                 attachment.on_discontinuity()
@@ -894,8 +894,7 @@ class AudioMediaLeg:
                         self._clear_initial_receive()
                         self.receiver.reset_source()
                         self._discontinuity()
-                    with self._tx_lock:
-                        self.remote_host, self.remote_port = str(addr[0]), int(addr[1])
+                    self.remote_host, self.remote_port = str(addr[0]), int(addr[1])
                 if report.first:
                     self.counters["dtmf_rx"] += 1
                 attachment = self.attachment
@@ -930,26 +929,20 @@ class AudioMediaLeg:
         if not accepted:
             self.counters["drop_sequence"] += 1
             return
-        with self._tx_lock:
-            self.remote_host, self.remote_port = str(addr[0]), int(addr[1])
-            if learning is not None and learning.locked is None:
-                learning.locked = (self.remote_host, self.remote_port)
-                if self.rtcp is not None:
-                    self._update_rtcp()
-            self.counters["rtp_rx"] += 1
-            self.counters["rtp_rx_bytes"] += len(data)
+        if learning is not None and learning.locked is None:
+            learning.locked = (str(addr[0]), int(addr[1]))
+            if self.rtcp is not None:
+                self._update_rtcp()
+        self.counters["rtp_rx"] += 1
+        self.counters["rtp_rx_bytes"] += len(data)
+        self.remote_host, self.remote_port = str(addr[0]), int(addr[1])
         if state.changed:
             self._clear_initial_receive()
             self.receiver.reset_source()
             self._discontinuity()
-        with self._tx_lock:
-            if not self._dtmf_lock.locked() and self.encoder.follow_received(fmt, native_input=True):
-                # Only a running application clock can emit from another thread.
-                # Complete any RTCP source change here on the transport loop.
-                if self.attachment is not None and self.attachment.paced_output:
-                    self._use_audio_clock(self.encoder.fmt.rtp_clock_rate)
-                self.tx_converter = None
-                self.tx_frames.clear()
+        if not self._dtmf_lock.locked() and self.encoder.follow_received(fmt, native_input=True):
+            self.tx_converter = None
+            self.tx_frames.clear()
         if (self.attachment is None or self.attachment.awaiting_consumer) and self._initial_receive:
             self._queue_initial_receive("audio", packet, fmt, state.changed,
                 size=len(data), duration=packet.audio_duration_ms(fmt))
@@ -1123,6 +1116,12 @@ class AudioMediaLeg:
         if not self.tx_frames:
             return 0
         frame = self.tx_frames.popleft()
+        if self.control is not None:
+            from .audio_wire import pcm_fields
+            if not self.control.live or not self.can_send:
+                return 0
+            self.control.post("pcm", pcm_fields(target), data=frame)
+            return 1
         self._use_audio_clock(self.encoder.fmt.rtp_clock_rate)
         try:
             if not self.can_send or self.stream.quiesced:
@@ -1217,6 +1216,13 @@ class AudioMediaLeg:
                       fallback=None, maximum_duration_ms=5000):
         """Generate events on the leg sender, fenced to its accepted contract."""
         from ...core.dtmf import build_telephone_event_payload, send_rtp_dtmf_event, telephone_event_code
+        if self.control is not None:
+            if self.closed or not self.can_send or telephone_event_code(digit) is None:
+                return None
+            task = self.control.schedule_digit(digit, duration_ms, connection, fallback, maximum_duration_ms)
+            self._dtmf_tasks.add(task)
+            task.add_done_callback(self._dtmf_tasks.discard)
+            return task
         if (self.closed or (connection is not None and not connection.current) or not self.can_send or self.transport is None
                 or (self._learning and not self._learning.locked)
                 or self.transport.is_closing() or telephone_event_code(digit) is None):
@@ -1243,18 +1249,17 @@ class AudioMediaLeg:
                 # An event with the audio clock shares sequence/SSRC with that
                 # sender. A different clock needs its own RTP source state,
                 # still owned and transmitted by this same socket/transport.
-                with self._tx_lock:
-                    audio_rate = self.encoder.fmt.rtp_clock_rate
-                    self._use_audio_clock(audio_rate)
-                    shared = selected.sample_rate == audio_rate
-                    if not shared and self._dtmf_source is None:
-                        self._dtmf_source = rtp.AudioRtpSenderState.create()
-                        if self._dtmf_source.ssrc == self.sender.ssrc:
-                            self._dtmf_source.ssrc = (self.sender.ssrc ^ 0x80000000) or 1
-                    source = self.sender if shared else self._dtmf_source
-                    assert source is not None
-                    source.use_clock_rate(selected.sample_rate)
-                    timestamp, ssrc = source.timestamp, source.ssrc
+                audio_rate = self.encoder.fmt.rtp_clock_rate
+                self._use_audio_clock(audio_rate)
+                shared = selected.sample_rate == audio_rate
+                if not shared and self._dtmf_source is None:
+                    self._dtmf_source = rtp.AudioRtpSenderState.create()
+                    if self._dtmf_source.ssrc == self.sender.ssrc:
+                        self._dtmf_source.ssrc = (self.sender.ssrc ^ 0x80000000) or 1
+                source = self.sender if shared else self._dtmf_source
+                assert source is not None
+                source.use_clock_rate(selected.sample_rate)
+                timestamp, ssrc = source.timestamp, source.ssrc
 
                 async def emit(duration, marker, end, offset):
                     if (self.closed or (connection is not None and not connection.current) or self.contract is not contract or not self.can_send
@@ -1262,22 +1267,21 @@ class AudioMediaLeg:
                             or source.ssrc != ssrc
                             or (shared and self.encoder.fmt.rtp_clock_rate != audio_rate)):
                         return False
-                    with self._tx_lock:
-                        packet = rtp.build_packet(rtp.RtpPacket(
-                            payload_type=selected.payload_type, sequence=source.sequence,
-                            timestamp=rtp.next_timestamp(timestamp, offset), ssrc=ssrc,
-                            payload=build_telephone_event_payload(digit, duration=duration, end=end),
-                            marker=marker))
-                        transport.sendto(packet, (self.remote_host, self.remote_port))
-                        if self.rtcp is not None:
-                            if shared:
-                                self.rtcp.observe_send(packet, clock_rate=audio_rate)
-                            else:
-                                self.rtcp.observe_auxiliary_send(packet, clock_rate=selected.sample_rate)
-                        source.sequence = rtp.next_sequence(source.sequence)
-                        self.counters["rtp_tx"] += 1
-                        self.counters["rtp_tx_bytes"] += len(packet)
-                        return True
+                    packet = rtp.build_packet(rtp.RtpPacket(
+                        payload_type=selected.payload_type, sequence=source.sequence,
+                        timestamp=rtp.next_timestamp(timestamp, offset), ssrc=ssrc,
+                        payload=build_telephone_event_payload(digit, duration=duration, end=end),
+                        marker=marker))
+                    transport.sendto(packet, (self.remote_host, self.remote_port))
+                    if self.rtcp is not None:
+                        if shared:
+                            self.rtcp.observe_send(packet, clock_rate=audio_rate)
+                        else:
+                            self.rtcp.observe_auxiliary_send(packet, clock_rate=selected.sample_rate)
+                    source.sequence = rtp.next_sequence(source.sequence)
+                    self.counters["rtp_tx"] += 1
+                    self.counters["rtp_tx_bytes"] += len(packet)
+                    return True
 
                 try:
                     return await send_rtp_dtmf_event(digit, clock_rate=selected.sample_rate,
@@ -1301,11 +1305,10 @@ class AudioMediaLeg:
             "rtp_tx=%d drop_size=%d drop_error=%d", self.contract.call_id, self.local_port,
             counters["rtp_rx"], counters["rtp_rx_bytes"], counters["rtp_tx"],
             counters["drop_payload_size"], counters["decode_error"] - counters["drop_payload_size"])
-        with self._tx_lock:
-            self.attachment = None
-            self._initial_receive = False
-            self._clear_initial_receive()
-            self.reset_pcm_input()
+        self.attachment = None
+        self._initial_receive = False
+        self._clear_initial_receive()
+        self.reset_pcm_input()
         digits = tuple(self._dtmf_tasks)
         for task in digits:
             task.cancel()
@@ -1320,6 +1323,8 @@ class AudioMediaLeg:
         await self.stream.close()
 
     def quiesce(self) -> None:
+        if self.control is not None:
+            self.control.post("quiesce")
         self._initial_receive = False
         self._clear_initial_receive()
         if self.attachment is not None:

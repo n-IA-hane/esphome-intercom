@@ -184,8 +184,18 @@ class PcmDuplexConnection:
     def video_components(self) -> tuple[ConnectionVideo, ...]:
         return tuple(item for item in (self.video_relay, self.video_attachment) if item is not None)
 
+    def opposite(self, port: DuplexPcmPort) -> DuplexPcmPort:
+        if port is self.left_media:
+            return self.right_media
+        if port is self.right_media:
+            return self.left_media
+        raise ValueError("Port is not a participant of this PCM connection")
+
     def _receive(self, target: DuplexPcmPort, pcm: bytes, format: AudioFormat) -> None:
         if not self.connected:
+            return
+        if (control := getattr(target, "control", None)) is not None:
+            control.microphone(pcm)
             return
         if (playout := self._playout.get(target)) is not None:
             playout.append(pcm)
@@ -196,6 +206,9 @@ class PcmDuplexConnection:
             target.queue_pcm(pcm, format)
 
     def _discontinuity(self, target: DuplexPcmPort) -> None:
+        if self.connected and (control := getattr(target, "control", None)) is not None:
+            control.discontinuity(self.opposite(target))
+            return
         if self.connected and (playout := self._playout.get(target)) is not None:
             playout.reconfigure(playout.audio_format)
             playout.restart_prefill()
@@ -265,15 +278,16 @@ class PcmDuplexConnection:
 
     async def _clock(self) -> None:
         loop = asyncio.get_running_loop()
-        ports = (self.left_media, self.right_media)
-        deadlines = [loop.time(), loop.time()]
+        ports = tuple(port for port in (self.left_media, self.right_media)
+                      if getattr(port, "control", None) is None)
+        deadlines = [loop.time()] * len(ports)
         while self._committed and not self._stopped:
             if not self.connected:
                 # A tentative handoff may return these exact attachments. Wait
                 # for their restoration without clocking another owner's media.
                 self.attachment_restored.clear()
                 await self.attachment_restored.wait()
-                deadlines = [loop.time(), loop.time()]
+                deadlines = [loop.time()] * len(ports)
                 continue
             await asyncio.sleep(max(0, min(deadlines) - loop.time()))
             now = loop.time()

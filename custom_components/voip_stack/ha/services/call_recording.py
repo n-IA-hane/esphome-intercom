@@ -11,6 +11,8 @@ from homeassistant.exceptions import ServiceValidationError
 
 from ...pbx.bridge.recording import recording_connection
 from ...apps.recording import CallRecording
+from ...core.task_cleanup import run_cleanup
+from ...drivers.sip.audio_recording import observe_recording
 from ...pbx.call.observations import CallState
 from ...pbx.call.call_scope import call_belongs_to_endpoint
 from ..configuration.duration_policy import resolve_service_timeout
@@ -90,14 +92,19 @@ async def _start_recording(call, runtime, session, endpoint):
     writer = await archive.begin(endpoint.endpoint_id, kind="recording", caller=session.caller)
     recording = CallRecording(endpoint, archive, writer, maximum or None,
         lambda completed: _recording_finished(call.hass, session, completed))
-    try:
+
+    def validate():
         if (not runtime.sip.is_generation_current(session.call_id, session.generation)
                 or session.state != CallState.IN_CALL or session.control is not control
                 or runtime.sip.resource_for(session.call_id, "relay") is not connection
                 or runtime.endpoints.get(endpoint.endpoint_id) is None
                 or not call_belongs_to_endpoint(runtime.sip, session.call_id, endpoint.endpoint_id)):
             raise ServiceValidationError("The call changed while recording was being prepared")
-        recording.detach = connection.observe_audio(recording.capture, recording.end)
+
+    try:
+        validate()
+        recording.detach = await observe_recording(connection, recording.capture, recording.end, recording.max_seconds)
+        validate()
         runtime.sip.own_resource(session.call_id, f"recording:{session.call_id}", recording, recording.close,
             stage=CleanupStage.MEDIA, generation=session.generation)
         recording.start()
@@ -106,12 +113,13 @@ async def _start_recording(call, runtime, session, endpoint):
         if recording.task is not None:
             await recording.close()
         else:
-            if recording.detach is not None:
-                recording.detach()
-            if session.live:
-                runtime.sip.release_resource(session.call_id, f"recording:{session.call_id}",
-                    value=recording, generation=session.generation)
-            await writer.finish()
+            async def discard():
+                await recording.detach_capture()
+                if session.live:
+                    runtime.sip.release_resource(session.call_id, f"recording:{session.call_id}",
+                        value=recording, generation=session.generation)
+                await writer.finish()
+            await run_cleanup(discard, name="voip-recording-discard")
         raise
     return {"call_id": session.call_id, "recording_id": writer.identity, "generation": session.generation}
 

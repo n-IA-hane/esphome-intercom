@@ -338,6 +338,22 @@ async def test_late_return_media_preserves_the_start_of_a_queue_prompt(agents, m
                 assert initial.index(True) < 15
 
 
+@pytest.fixture
+async def isolated_audio(agents):
+    # This fixture constructs its runtime without HA's normal setup entry.
+    from custom_components.voip_stack.drivers.sip.audio_engine import AudioEngine
+    from custom_components.voip_stack.ha.composition.integration import _audio_failed
+    runtime = agents[0].runtime
+    engine = runtime.media_streams.engine = AudioEngine(lambda legs: _audio_failed(runtime, legs))
+    try:
+        await engine.start()
+        yield engine
+    finally:
+        await engine.close()
+        runtime.media_streams.engine = None
+
+
+@pytest.mark.usefixtures("isolated_audio")
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_buffered_queue_voice_reaches_phone_while_ha_loop_is_busy(agents, monkeypatch):
     """The phone must hear queued speech even before HA gets its next tick."""

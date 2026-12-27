@@ -37,7 +37,9 @@ MEDIA_BOUNDARIES = {
             "drivers/ws/frame_audio_port.py", "core/media/rtp_audio_receiver.py", "drivers/sip/audio_rtcp.py", "drivers/ws/video_transcoder.py",
             "drivers/sip/sip_rtp_bridge.py", "drivers/sip/sip_video_relay.py", "drivers/ws/video_rtp_keepalive.py", "drivers/ws/video_rtcp_worker.py",
             "drivers/ws/frame_sip_video.py", "drivers/ws/video_codec_session.py",
-            "drivers/sip/audio_acquisition.py",
+            "drivers/sip/audio_acquisition.py", "drivers/sip/audio_process.py",
+            "drivers/sip/audio_worker.py", "drivers/sip/audio_engine.py", "drivers/sip/audio_wire.py",
+            "drivers/sip/audio_rtc_codec.py", "drivers/sip/audio_documents.py", "drivers/sip/audio_recording.py", "drivers/sip/audio_paging.py",
         ),
         "Accepted media contracts, connection preparation and owned attachment changes": (
             "ha/media/media_connections.py", "ha/media/connection_negotiation.py", "drivers/sip/media_leg_updates.py",

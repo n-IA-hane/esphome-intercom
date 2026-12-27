@@ -72,7 +72,7 @@ class BridgeMediaUpdateBinder:
                 return True
 
             validate_source()
-            local_ip = getattr(client, "local_ip", audio.stream.rtp_socket.getsockname()[0])
+            local_ip = getattr(client, "local_ip", None) or audio.stream.local_address
             result = await self.prepare_offer(local_ip, previous, updated,
                 method, validate_owner=validate_source,
                 opposite_video_send_format=opposite_video_send_format,

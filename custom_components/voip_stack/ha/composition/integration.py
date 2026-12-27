@@ -22,6 +22,7 @@ from ..presentation.esphome_state_bridge import register_state_event_bridge as _
 from ..configuration.config import async_advertise_host as _ha_advertise_host
 from ..services.phone_control import PhoneAdapterRegistry
 from ...drivers.sip.streams import PermanentMediaStreams
+from ...drivers.sip.audio_engine import AudioEngine
 from ..configuration.phone_config import async_bootstrap_initial_account, async_setup_endpoint_registry
 from ..configuration.account_records import phone_subentries
 from ..entities.endpoint_device import async_ensure_endpoint_device
@@ -257,6 +258,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     # HA invokes these callbacks when setup fails too. Capture this instance
     # before any listener, task or socket can be acquired by later setup.
     _register_runtime_shutdown(hass, entry)
+    runtime = entry.runtime_data
+    runtime.media_streams.engine = AudioEngine(lambda legs: _audio_failed(runtime, legs))
+    try:
+        await runtime.media_streams.engine.start()
+    except (RuntimeError, OSError) as exc:
+        _LOGGER.error("VoIP Stack audio engine startup failed: %s", exc)
+        raise ConfigEntryError(f"Audio engine startup failed: {exc}") from exc
     register_telephone_api(hass, entry)
     from .runtime_composition import compose_call_runtime
     compose_call_runtime(hass, entry.runtime_data)
@@ -395,6 +403,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
     return True
 
 
+def _audio_failed(runtime, legs):
+    """Retire only sessions using the failed process, via normal PBX teardown."""
+    from ...pbx.call.causes import TerminalReason
+    from ...pbx.call.termination import TerminationIntent
+
+    registry = runtime.sip
+    if registry is None:
+        return
+    failed = {id(port) for port in legs}
+    for session in tuple(registry.sessions.values()):
+        if any(leg.media is not None and id(leg.media.audio) in failed
+               for leg in session.legs.values()):
+            registry.request_termination(session.call_id,
+                TerminationIntent(TerminalReason.MEDIA_ERROR, detail="audio_engine_stopped"),
+                generation=session.generation)
+
+
 def _register_runtime_shutdown(hass: HomeAssistant, entry: VoipStackConfigEntry) -> None:
     """Close the entry's sessions and transports when Home Assistant stops."""
     from .browser_document_runtime import bind_entry_documents
@@ -403,6 +428,8 @@ def _register_runtime_shutdown(hass: HomeAssistant, entry: VoipStackConfigEntry)
     bind_entry_documents(hass, runtime)
 
     def schedule_cleanup() -> None:
+        if runtime.media_streams.engine is not None:
+            runtime.media_streams.engine.closed = True
         if runtime.cleanup_task is None:
             runtime.cleanup_task = hass.async_create_task(
                 _async_close_runtime(hass, runtime), "voip-entry-cleanup"
@@ -440,6 +467,9 @@ async def _async_close_runtime(hass: HomeAssistant, runtime) -> None:
         except Exception:
             _LOGGER.exception("VoIP entry resource cleanup failed: %s", type(owner).__name__)
 
+    engine = runtime.media_streams.engine
+    if engine is not None:
+        engine.closed = True
     if release_api := runtime.assist_api_unsub:
         release_api()
     # Leases live with this entry, including while its SIP endpoint is stopped.
@@ -491,6 +521,8 @@ async def _async_close_runtime(hass: HomeAssistant, runtime) -> None:
             await runtime.sip.shutdown()
         except Exception:
             _LOGGER.exception("Previous VoIP SIP runtime cleanup failed")
+    if engine is not None:
+        await engine.close()
     if queues is not None:
         try:
             await queues.close()

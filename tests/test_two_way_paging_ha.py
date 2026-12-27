@@ -185,6 +185,66 @@ async def _caller_hears(lab, audio, level, *, allowed):
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_live_sip_page_fans_out_and_mixes_while_the_host_is_busy(queue_lab):
+    """All three phones exchange fresh audio before the host loop can run."""
+    import select
+    import time
+    from custom_components.voip_stack.drivers.sip.audio_engine import AudioEngine
+    from custom_components.voip_stack.ha.composition.integration import _audio_failed
+    from .test_automation_originate_ha import assert_call_resources_released
+    from .test_paging_authorization_ha import prepare_paging
+
+    lab = queue_lab
+    owner = await prepare_paging(lab)
+    next(iter(owner.entry.subentries.values())).data["two_way"] = True
+    engine = lab.runtime.media_streams.engine = AudioEngine(lambda legs: _audio_failed(lab.runtime, legs))
+    for phone in lab.phones:
+        phone.direction = "sendrecv"
+        phone.auto_answer = False
+    client, caller = await lab.caller()
+    try:
+        await engine.start()
+        assert await client.invite(target="402", remote_host="127.0.0.1",
+            remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3,
+            audio_direction="sendrecv") == "ringing"
+        for phone in lab.phones:
+            await asyncio.wait_for(phone.invited.wait(), 2)
+            phone.answer()
+        assert await client.wait_for_final(timeout=3) == "in_call"
+        job = next(iter(owner.jobs.values()))
+        await wait_until(lambda: len(job.delivery.output_tasks) == 2 and len(engine.ports) == 3)
+        first, second = lab.phones
+        ports = [int(re.search(rb"m=audio (\d+)", phone.invites[0].body)[1]) for phone in lab.phones]
+        peers = [(caller, client.dialog.send_format.payload_type, client.dialog.remote_rtp_port, 2300),
+                 (first.rtp_socket, first.payload_type, ports[0], 12500),
+                 (second.rtp_socket, second.payload_type, ports[1], 8400)]
+        received = {sock: [] for sock, *_ in peers}
+        # No await while sending or observing the live phone traffic.
+        start = time.monotonic()
+        for seq in range(10):
+            for ssrc, (sock, pt, port, level) in enumerate(peers, 101):
+                packet = rtp.RtpPacket(pt, seq, seq * 320, ssrc, _wire_frame(level))
+                sock.sendto(rtp.build_packet(packet), ("127.0.0.1", port))
+            deadline = start + (seq + 1) * .02
+            while (remaining := deadline - time.monotonic()) > 0:
+                for sock in select.select(list(received), [], [], remaining)[0]:
+                    received[sock].append(rtp.parse_packet(sock.recv(4096)).payload)
+        for sock, *_ in peers:
+            expected = _wire_frame(20900 if sock is caller else 2300)
+            assert received[sock].count(expected) >= 3
+            assert all(p in (_wire_frame(0), expected) for p in received[sock])
+    finally:
+        await client.terminate()
+        try:
+            await wait_until(lambda: not owner.jobs and not lab.calls.sessions)
+            assert not engine.ports
+            assert_call_resources_released(lab)
+        finally:
+            await engine.close()
+            lab.runtime.media_streams.engine = None
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("second_direction", ["sendrecv", "recvonly"])
 async def test_only_caller_hears_the_mix_and_one_departure_keeps_the_other_room(queue_lab, second_direction):
     from .test_automation_originate_ha import assert_call_resources_released

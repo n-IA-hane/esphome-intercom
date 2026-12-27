@@ -269,6 +269,7 @@ class PagingRuntime:
             job.commit_receipt = ApplicationCommitReceipt.capture(session, job)
         call_capability = ApplicationCall(application or job)
         job.delivery = PagingDelivery(self.hass, call_capability, job.status, data,
+            live_media=(lambda: application.media) if application is not None else None,
             live_input=(lambda: application.media.input_pcm_stream()) if application is not None else None,
             live_output=(lambda chunks: application.media.play_pcm_stream(chunks)) if two_way else None)
         job.policy = Paging(call_capability, job,

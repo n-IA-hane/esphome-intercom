@@ -13,8 +13,6 @@ from collections.abc import Callable
 import inspect
 import logging
 import socket
-import threading
-import time
 from typing import TYPE_CHECKING, Any
 
 from ...core.media import sockets as media_sockets
@@ -47,8 +45,6 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
         if not 0 < int(local_port) < 65535:
             raise ValueError("Invalid RTP/RTCP port pair")
         super().__init__()
-        self._owner_thread = threading.get_ident()
-        self.last_prompt_send = 0.0
         self.local_port = int(local_port)
         self.lease = lease
         self._bind_audio_socket = bind_audio_socket
@@ -58,6 +54,8 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
             if sock is not None:
                 self._socket_bindings[name] = (sock, sock.fileno(), sock.getsockname())
         self.rtp_transport = self.rtcp_transport = None
+        self.local_address = ""
+        self.engine = None
         self.state: dict[str, Any] = {}
         self.resources: dict[str, tuple[Any, Callable]] = {}
         self.dropped_unconnected = 0
@@ -74,6 +72,11 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
         """Reject a stale descriptor or lease without repairing its binding."""
         if self.closed or self.quiesced or self.lease is not None and self.lease.released:
             raise StaleMediaConnection("The media leg binding has ended")
+        audio = self.state.get("audio_leg")
+        if audio is not None and audio.control is not None:
+            if not audio.control.live:
+                raise StaleMediaConnection("The audio worker released this stream")
+            return
         for name in ("rtp", "rtcp"):
             sock = getattr(self, name + "_socket")
             transport = getattr(self, name + "_transport")
@@ -100,6 +103,7 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
 
     async def _start(self) -> None:
         loop = asyncio.get_running_loop()
+        audio = self.state.get("audio_leg") if self.engine is not None else None
         try:
             for control, port, name in ((False, self.local_port, "rtp"),
                                         (True, self.local_port + 1, "rtcp")):
@@ -110,6 +114,10 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
                     sock = (self._bind_audio_socket or media_sockets.bind_sip_audio_socket)(port)
                     setattr(self, name + "_socket", sock)
                     self._socket_bindings[name] = (sock, sock.fileno(), sock.getsockname())
+                if not control:
+                    self.local_address = sock.getsockname()[0]
+                if audio is not None:
+                    continue
                 transport, _ = await loop.create_datagram_endpoint(
                     lambda control=control: _MediaProtocol(self, control=control), sock=sock)
                 if sock.family == socket.AF_INET6:
@@ -118,6 +126,14 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
                 if self.closed:
                     transport.close()
                     raise RuntimeError("The media leg ended while binding")
+            if audio is not None:
+                await self.engine.open(audio)
+                # The worker now owns both descriptors. Keep only the address
+                # and the logical port lease through teardown.
+                self.rtp_socket.close()
+                self.rtcp_socket.close()
+                self.rtp_socket = self.rtcp_socket = None
+                self._socket_bindings.clear()
         except BaseException:
             self._close_transports()
             raise
@@ -147,19 +163,7 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
             self.receive(data, addr, control=control)
 
     def send_rtp(self, data: bytes, addr) -> bool:
-        if self.closed or self.quiesced or self.rtp_transport is None:
-            return False
-        if threading.get_ident() != self._owner_thread:
-            # The asyncio transport must only be called from its owning loop.
-            # The leg holds the output lock for this single nonblocking write.
-            sock = self.rtp_socket
-            if sock is None:
-                return False
-            if sock.family == socket.AF_INET6:
-                addr = media_sockets.dual_stack_destination(addr)
-            self.last_prompt_send = time.monotonic()
-            return sock.sendto(data, addr) == len(data)
-        if self.rtp_transport.is_closing():
+        if self.closed or self.quiesced or self.rtp_transport is None or self.rtp_transport.is_closing():
             return False
         self.rtp_transport.sendto(data, addr)
         return True

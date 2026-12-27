@@ -177,7 +177,7 @@ class RtpPayloadDecoder:
 
 class RtpPayloadEncoder:
     def __init__(self, fmt: RtpPcmFormat, *, send_formats: Iterable[RtpPcmFormat] = (), match_received_codec: bool = False,
-                 input_format: AudioFormat | None = None, enabled: bool = True) -> None:
+                 input_format: AudioFormat | None = None, enabled: bool = True, owns_codec: bool = True) -> None:
         self.input_format = input_format or fmt.audio_format
         if self.input_format.frame_ms != fmt.audio_format.frame_ms:
             raise ValueError("Encoder input must preserve the RTP packet duration")
@@ -187,10 +187,13 @@ class RtpPayloadEncoder:
         self._converter = None
         # A receive-only RTP port still needs clock and PCM geometry for routing.
         self.enabled = enabled
+        # A signaling process follows the same negotiated TX choices, without
+        # allocating a second native predictor or resampler for the media owner.
+        self._owns_codec = owns_codec
         self.fmt = fmt
-        if enabled:
+        if enabled and owns_codec:
             self._set_format(fmt)
-        if self.input_format != fmt.audio_format:
+        if owns_codec and self.input_format != fmt.audio_format:
             from .audio_pcm import PcmFrameConverter
 
             self._converter = PcmFrameConverter(self.input_format, fmt.audio_format)
@@ -228,6 +231,8 @@ class RtpPayloadEncoder:
 
         if input_format == self.input_format:
             return lambda: None
+        if not self._owns_codec:
+            return lambda: setattr(self, "input_format", input_format)
         converter = PcmFrameConverter(input_format, self.fmt.audio_format)
         previous = deepcopy(self._converter)
         pending = previous.drain_pending_pcm() if previous is not None else b""
@@ -262,15 +267,22 @@ class RtpPayloadEncoder:
         from .audio_pcm import PcmFrameConverter
 
         input_format = selected.audio_format if native_input else self.input_format
-        converter = PcmFrameConverter(input_format, selected.audio_format)
-        self._set_format(selected)
+        converter = None
+        if self._owns_codec:
+            if input_format != selected.audio_format:
+                converter = PcmFrameConverter(input_format, selected.audio_format)
+            self._set_format(selected)
+        else:
+            self.fmt = selected
         self.input_format = input_format
-        self._converter = converter if self.input_format != selected.audio_format else None
+        self._converter = converter
         return True
 
     def encode(self, pcm: bytes) -> bytes:
         if not self.enabled:
             raise RuntimeError("The RTP port cannot transmit audio")
+        if not self._owns_codec:
+            raise RuntimeError("The media worker owns this RTP encoder")
         if self._converter is not None:
             frames = self._converter.convert(pcm)
             if len(frames) != 1:

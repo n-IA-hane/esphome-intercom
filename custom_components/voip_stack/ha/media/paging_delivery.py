@@ -24,6 +24,7 @@ from ...core.trace import call_progress
 from ..runtime.entry import require_runtime_data
 from ...core.audio_pcm import mix_pcm_frames
 from ...core.media.pcm_input import PcmInput
+from ...drivers.sip.audio_paging import LIVE_FRAMES, paging_port
 from ...pbx.application import ApplicationCall
 from ...pbx.call.application import AudioStream
 from . import announcement_media
@@ -31,7 +32,6 @@ from . import announcement_media
 _LOGGER = logging.getLogger(__name__)
 PAGING_OUTPUT_ENDED = "The paging output ended"
 _CHUNK_BYTES = 4096
-_FANOUT_CHUNKS = 4
 type OutputKey = tuple[str, str]
 
 
@@ -66,6 +66,7 @@ class _Output:
     queue: asyncio.Queue[bytes | None] | None
     task: asyncio.Task[None] | None = None
     reply: PcmInput | None = None
+    in_worker: bool = False
 
 
 class PagingDelivery:
@@ -78,6 +79,7 @@ class PagingDelivery:
         status: PagingStatus,
         data: PagingSourceData,
         *,
+        live_media: Callable[[], object] | None = None,
         live_input: Callable[[], AudioStream] | None = None,
         live_output: Callable[[AudioStream], Awaitable[None]] | None = None,
     ) -> None:
@@ -85,9 +87,11 @@ class PagingDelivery:
         self._call = call
         self._status = status
         self._data = data
+        self._live_media = live_media
         self._live_input = live_input
         self._live_output = live_output
-        self._source_ready = asyncio.Event()
+        self._page = None
+        self._host_reply_ready = asyncio.Event()
         self._reply_task: asyncio.Task[None] | None = None
         self._outputs: dict[OutputKey, _Output] = {}
         self._live_task: asyncio.Task[None] | None = None
@@ -189,7 +193,7 @@ class PagingDelivery:
         previous_client = client.copy()
         preserve(self._status, "state")
         output = _Output(
-            media, close, asyncio.Queue(maxsize=_FANOUT_CHUNKS) if self._live_input is not None else None
+            media, close, asyncio.Queue(maxsize=LIVE_FRAMES) if self._live_input is not None else None
         )
         self._outputs[key] = output
 
@@ -205,6 +209,7 @@ class PagingDelivery:
             output.task = self._call.spawn(
                 self._play_output(key, output), name=f"voip-page-output-{endpoint_id}-{candidate_id}"
             )
+            self._update_page()
             if self._live_input is not None and self._live_task is None:
                 self._live_task = self._call.spawn(self._broadcast_live(self._live_input), name="paging-live-source")
                 if self._live_output is not None:
@@ -215,6 +220,27 @@ class PagingDelivery:
         self._status.state = PagingState.PLAYING
         after_commit(start)
         return True
+
+    def _update_page(self):
+        """Publish current SIP listeners and only the document slots needing HA."""
+        if self._page is None:
+            return
+        source, epoch = self._page
+        if not source.live or source.epoch != epoch:
+            return
+        members, documents = [], []
+        for index, output in enumerate(self._outputs.values()):
+            if output.task is None or output.task.done() or output.media.closed.is_set():
+                continue
+            port = paging_port(output.media)
+            output.in_worker = port is not None and port.process is source.process
+            if output.in_worker:
+                members.append((port.key, port.epoch))
+            else:
+                documents.append(index)
+        source.post("page", members, documents, self.two_way)
+        if documents:
+            self._host_reply_ready.set()
 
     async def _owned_media_pcm(self, identity: str) -> AsyncGenerator[bytes, None]:
         self._input_started = True
@@ -342,10 +368,11 @@ class PagingDelivery:
                 await output.close()
             except Exception as error:
                 client.update(status="failed", reason=str(error))
+            self._update_page()
 
     async def _return_audio(self, send: Callable[[AudioStream], Awaitable[None]]) -> None:
         """Only the live caller owns the return stream. Never feed replies into fanout."""
-        await self._source_ready.wait()
+        await self._host_reply_ready.wait()
         async with aclosing(self._mixed_replies()) as frames:
             await send(frames)
 
@@ -355,12 +382,18 @@ class PagingDelivery:
         deadline = self._call.time()
         while self.accepting:
             frames = []
-            for output in self._outputs.values():
-                if output.reply is None or output.media.closed.is_set() or not output.media.can_receive:
+            for index, output in enumerate(self._outputs.values()):
+                if (output.in_worker or output.reply is None
+                        or output.media.closed.is_set() or not output.media.can_receive):
                     continue
-                frame = output.reply.read_live_frame(max_backlog=_FANOUT_CHUNKS)
+                frame = output.reply.read_live_frame(max_backlog=LIVE_FRAMES)
                 if frame is not None and len(frame) == LOCAL_PCM_FORMAT.nominal_frame_bytes:
-                    frames.append(frame)
+                    if self._page is None:
+                        frames.append(frame)
+                    else:
+                        source, epoch = self._page
+                        if source.live and source.epoch == epoch:
+                            source.post("page_reply", index, data=frame)
             if frames:
                 yield mix_pcm_frames(frames)
             # The caller's media port sends silence on empty ticks. Skip late ticks
@@ -375,7 +408,8 @@ class PagingDelivery:
         for (endpoint_id, candidate_id), output in tuple(self._outputs.items()):
             consumer = output.task
             queue = output.queue
-            if queue is None or consumer is None or consumer.done() or not self._call.current:
+            if (queue is None or consumer is None or consumer.done() or not self._call.current
+                    or output.in_worker and chunk is not None):
                 continue
             pending = self._call.spawn(
                 queue.put(chunk), name=f"paging-live-enqueue:{endpoint_id}:{candidate_id}"
@@ -390,7 +424,12 @@ class PagingDelivery:
         try:
             await self._call.answer()
             self._call.require_current()
-            self._source_ready.set()
+            port = paging_port(self._live_media()) if self._live_media is not None else None
+            if port is not None:
+                self._page = (port, port.epoch)
+                self._update_page()
+            else:
+                self._host_reply_ready.set()
             async with aclosing(source()) as chunks:
                 async for chunk in chunks:
                     view = memoryview(chunk)
@@ -400,6 +439,11 @@ class PagingDelivery:
             self.source_error = str(error)
         finally:
             self._live_ended = True
+            if self._page is not None:
+                source_port, epoch = self._page
+                self._page = None
+                if source_port.live and source_port.epoch == epoch:
+                    source_port.post("page")
             if self._call.current and not self._stopped:
                 await self._broadcast_chunk(None)
 

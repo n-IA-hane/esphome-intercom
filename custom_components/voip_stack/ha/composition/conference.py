@@ -21,6 +21,7 @@ from ...core.audio_format import AudioFormat
 from ...core.trace import call_progress
 from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.task_runtime import create_deferred_task
+from ...drivers.sip.audio_conference import ConferenceControl
 from ..runtime.entry import (
     call_runtime_artifacts as call_registry, conference_component, integration_services, sip_endpoint_runtime,
 )
@@ -45,6 +46,28 @@ class ConferenceRoom(PcmConferenceRoom):
         super().__init__(name=name)
         self.hass = hass
         self.local_ip = local_ip
+        self._audio = ConferenceControl()
+
+    def start_mixer(self) -> None:
+        if self._audio.sync(self.legs):
+            if self._task is not None:
+                self._task.cancel()
+                self._task = None
+        elif self.legs and not self._closed:
+            super().start_mixer()
+
+    def _receive_pcm(self, leg, pcm):
+        if not self._audio.input(leg, pcm):
+            super()._receive_pcm(leg, pcm)
+
+    def _clear_input(self, leg):
+        super()._clear_input(leg)
+        self._audio.reset(leg)
+
+    async def _dispose_leg(self, leg, *, reason):
+        if self._audio.process is not None:
+            self.start_mixer()
+        await super()._dispose_leg(leg, reason=reason)
 
     def prepare_member(self, leg: ConferenceLeg, on_pcm: Callable[[bytes, AudioFormat], None],
                        on_discontinuity: Callable[[], None]) -> tuple[MixerAttachment, MediaConnection]:
@@ -54,6 +77,7 @@ class ConferenceRoom(PcmConferenceRoom):
             raise RuntimeError("The conference participant no longer owns its call")
         from ..media.media_signaling import prepare_application_strategy
 
+        leg.conference = self._audio
         prepared = leg.media.prepare_application_consumer(leg,
             make_signaling=lambda: prepare_application_strategy(self.hass, session.call_id, leg.media),
             on_pcm=on_pcm, pcm_format=CONFERENCE_FORMAT, on_discontinuity=on_discontinuity)

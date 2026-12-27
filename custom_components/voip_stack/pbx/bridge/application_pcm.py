@@ -8,9 +8,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections import deque
-import threading
-import time
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping, MutableMapping
 import contextlib
@@ -72,91 +69,6 @@ class ApplicationCounters(MutableMapping[str, int]):
         return len(self.port.keys() | self.local.keys())
 
 
-class _PromptBuffer:
-    """Bounded PCM FIFO with a loop producer and a single synchronous reader.
-
-    The reader owns the leg lock. Only wake the loop for a waiting producer
-    or a completed drain, never once per packet during normal playback.
-    """
-
-    def __init__(self, limit, lock):
-        self._frames = deque()
-        self.maxsize = limit
-        self._lock = lock
-        self._closed = False
-        self._available = asyncio.Event()
-        self._space = asyncio.Event()
-        self._drained = asyncio.Event()
-        self._pending = 0
-        self._waiting = False
-        self._loop = None
-
-    def full(self):
-        return len(self._frames) >= self.maxsize
-
-    def empty(self):
-        return not self._frames
-
-    def qsize(self):
-        return len(self._frames)
-
-    async def put(self, item):
-        while self.full() and not self._closed:
-            self._space.clear()
-            with self._lock:
-                if not self.full():
-                    break
-                self._waiting = True
-            await self._space.wait()
-        self.put_nowait(item)
-
-    def put_nowait(self, item):
-        if self._closed:
-            raise asyncio.QueueShutDown
-        if self.full():
-            raise asyncio.QueueFull
-        self._loop = asyncio.get_running_loop()
-        with self._lock:
-            self._pending += 1
-            self._frames.append(item)
-        self._available.set()
-
-    async def get(self):
-        while self.empty():
-            if self._closed:
-                raise asyncio.QueueShutDown
-            self._available.clear()
-            await self._available.wait()
-        return self.get_nowait()
-
-    def get_nowait(self):
-        item = self._frames.popleft()
-        if self._waiting:
-            self._waiting = False
-            self._loop.call_soon_threadsafe(self._space.set)
-        return item
-
-    def task_done(self):
-        self._pending -= 1
-        if not self._pending:
-            self._loop.call_soon_threadsafe(self._drained.set)
-
-    async def join(self):
-        while self._pending:
-            self._drained.clear()
-            await self._drained.wait()
-
-    def shutdown(self, *, immediate):
-        self._closed = True
-        self._available.set()
-        self._space.set()
-        if immediate:
-            self._pending -= len(self._frames)
-            self._frames.clear()
-            if not self._pending:
-                self._drained.set()
-
-
 class ApplicationPcmAttachment(ABC):
     """Stream decoded PCM through the already acquired participant port."""
 
@@ -169,9 +81,7 @@ class ApplicationPcmAttachment(ABC):
         self.video_hold: RetirableMedia | None = None
         self.closed = asyncio.Event()
         self.rx_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=_RX_QUEUE_FRAMES)
-        self._output_lock = getattr(audio_leg, "prompt_lock", None)
-        self.tx_queue = (_PromptBuffer(_TX_QUEUE_FRAMES, self._output_lock) if self._output_lock is not None
-                         else asyncio.Queue(maxsize=_TX_QUEUE_FRAMES))
+        self.tx_queue: asyncio.Queue[tuple[bytes, AudioFormat]] = asyncio.Queue(maxsize=_TX_QUEUE_FRAMES)
         self._consumer_task: asyncio.Task[None] | None = None
         self._tx_task: asyncio.Task[None] | None = None
         self._input: PcmInput | None = None
@@ -184,6 +94,8 @@ class ApplicationPcmAttachment(ABC):
         self._attachment: CurrentAttachment | None = None
         self.output_playback = AttachmentPlayback(self)
         self.counters = ApplicationCounters(self.audio_leg.counters)
+
+    receive_format = LOCAL_PCM_FORMAT
 
     @abstractmethod
     def make_signaling(self) -> object:
@@ -220,7 +132,7 @@ class ApplicationPcmAttachment(ABC):
         await self.audio_leg.start()
         self._prepared = self.audio_leg.prepare_application_consumer(self,
             make_signaling=self.make_signaling,
-            on_pcm=self._receive_pcm, pcm_format=LOCAL_PCM_FORMAT,
+            on_pcm=self._receive_pcm, pcm_format=self.receive_format,
             on_dtmf=self._receive_dtmf, on_discontinuity=self._drain_rx)
         return self
 
@@ -265,9 +177,8 @@ class ApplicationPcmAttachment(ABC):
                 self._input.close()
             # A stopped sender cannot finish queued PCM. Wake both drainers
             # and blocked producers without admitting audio after detachment.
-            with self._output_lock or contextlib.nullcontext():
-                self._release_remainder()
-                self.tx_queue.shutdown(immediate=True)
+            self._release_remainder()
+            self.tx_queue.shutdown(immediate=True)
             if self._attachment is not None:
                 self._attachment.detach()
             current = asyncio.current_task()
@@ -298,77 +209,46 @@ class ApplicationPcmAttachment(ABC):
         return 0.0
 
     async def _send_loop(self) -> None:
-        wait = self.initial_output_wait()
-        if self._output_lock is not None:
-            await self._run_clock(wait)
+        if (control := getattr(self.audio_leg, "control", None)) is not None:
+            await control.play(self)
             return
         loop = asyncio.get_running_loop()
-        for delay in self._ticks(loop.time, wait):
-            await asyncio.sleep(delay)
-
-    async def _run_clock(self, wait: float) -> None:
-        """Pace a UDP participant independently of the HA event loop."""
-        loop = asyncio.get_running_loop()
-        done = loop.create_future()
-        stop = threading.Event()
-
-        def run():
-            try:
-                for delay in self._ticks(time.monotonic, wait):
-                    if stop.is_set() or (delay > 0 and stop.wait(delay)):
-                        break
-            except Exception as exc:
-                loop.call_soon_threadsafe(done.set_exception, exc)
-            else:
-                loop.call_soon_threadsafe(done.set_result, None)
-
-        thread = threading.Thread(target=run, name="voip-prompt", daemon=True)
-        thread.start()
-        try:
-            await asyncio.shield(done)
-        finally:
-            stop.set()
-            await async_wait_for_cleanup(done)
-
-    def _ticks(self, clock, wait):
         deadline = last_tick = interval = 0.0
-        wait_until = clock() + wait if wait else 0.0
-        while not self.closed.is_set():
-            yield max(0, deadline - clock())
-            now = clock()
-            if now < last_tick + interval / 2:
+        wait = self.initial_output_wait()
+        wait_until = loop.time() + wait if wait else 0.0
+        while not self.closed.is_set() and self._attachment is not None and self._attachment.current:
+            await asyncio.sleep(max(0, deadline - loop.time()))
+            if self.closed.is_set() or not self._attachment.current:
+                break
+            now = loop.time()
+            if now - last_tick < interval / 2:
+                # The last wake was almost a tick late. Do not follow it
+                # with a near-simultaneous packet on the old grid.
                 deadline = last_tick + interval
                 continue
-            with self._output_lock or contextlib.nullcontext():
-                if self._output_lock is not None and self.audio_leg.prompt_pending:
-                    deadline = now + (interval or self.audio_leg.output_format.frame_ms / 1000)
-                    continue
-                if self.closed.is_set() or self._attachment is None or not self._attachment.current:
-                    return
-                # Continue the normal silence clock. Release the queued audio
-                # on the very next tick after the port accepts its return path.
-                if wait_until and (now >= wait_until or self.audio_leg.counters.get("rtp_rx") or not self.can_receive):
-                    wait_until = 0.0
-                fmt = self.audio_leg.output_format
-                interval = fmt.frame_ms / 1000
-                queued = not wait_until and (self._tx_remainder is not None or not self.tx_queue.empty())
-                if queued:
-                    self._queue_output_tick(fmt)
-                else:
-                    self.audio_leg.queue_pcm(bytes(fmt.nominal_frame_bytes), fmt)
-                    self.counters["tx_silence"] += 1
-                sent = self.audio_leg.send_queued_pcm()
-                # The socket releases the GIL. Anchor pacing to dispatch,
-                # not to when Python resumes after the system call.
-                last_tick = (self.audio_leg.last_prompt_send if sent and self._output_lock is not None
-                             else clock())
-                if sent and queued:
-                    self._last_output_deadline = last_tick + interval
+            # Continue the normal silence clock. Release the queued audio
+            # on the very next tick after the port accepts its return path.
+            if wait_until and (now >= wait_until or self.audio_leg.counters.get("rtp_rx") or not self.can_receive):
+                wait_until = 0.0
+            fmt = self.audio_leg.output_format
+            interval = fmt.frame_ms / 1000
+            if self._emit_tick(fmt, not wait_until):
+                self._last_output_deadline = loop.time() + interval
+            # Keep the absolute grid through normal jitter. A missed tick must
+            # not drain the backlog in a burst or shorten the next packet.
+            last_tick = loop.time()
             deadline = (deadline or last_tick) + interval
-            if self._output_lock is not None:
-                deadline = max(deadline, last_tick + interval / 2)
-            elif deadline <= last_tick:
+            if deadline <= last_tick:
                 deadline = last_tick + interval
+
+    def _emit_tick(self, fmt: AudioFormat, ready: bool) -> bool:
+        queued = ready and (self._tx_remainder is not None or not self.tx_queue.empty())
+        if queued:
+            self._queue_output_tick(fmt)
+        else:
+            self.audio_leg.queue_pcm(bytes(fmt.nominal_frame_bytes), fmt)
+            self.counters["tx_silence"] += 1
+        return bool(self.audio_leg.send_queued_pcm()) and queued
 
     def _release_remainder(self) -> None:
         if self._tx_remainder is not None:
@@ -412,12 +292,16 @@ class ApplicationPcmAttachment(ABC):
         def release() -> None:
             if self._input is reader:
                 self._accepting_input = False
+                if (control := getattr(self.audio_leg, "control", None)) is not None:
+                    control.input(self, False)
                 self._input = None
                 self.rx_queue = asyncio.Queue(maxsize=_RX_QUEUE_FRAMES)
 
         reader = PcmInput(self.rx_queue, release)
         self._input = reader
         self._accepting_input = True
+        if (control := getattr(self.audio_leg, "control", None)) is not None:
+            control.input(self, True)
         return reader
 
     async def input_pcm_stream(self) -> AsyncIterator[bytes]:
@@ -478,9 +362,7 @@ class ApplicationPcmAttachment(ABC):
     async def drain_output(self) -> None:
         """Drain the last frame and a bounded silent RTP tail for remote playout."""
         await self.tx_queue.join()
-        with self._output_lock or contextlib.nullcontext():
-            now = time.monotonic() if self._output_lock is not None else asyncio.get_running_loop().time()
-            remaining = self._last_output_deadline + _OUTGOING_PLAYOUT_TAIL_SECONDS - now
+        remaining = self._last_output_deadline + _OUTGOING_PLAYOUT_TAIL_SECONDS - asyncio.get_running_loop().time()
         if remaining > 0:
             await asyncio.sleep(remaining)
         if self.closed.is_set() or not self.can_send:
@@ -488,8 +370,9 @@ class ApplicationPcmAttachment(ABC):
 
     def discard_output(self) -> None:
         """Remove interrupted playback before another application takes over."""
-        with self._output_lock or contextlib.nullcontext():
-            self._release_remainder()
-            while not self.tx_queue.empty():
-                self.tx_queue.get_nowait()
-                self.tx_queue.task_done()
+        if (control := getattr(self.audio_leg, "control", None)) is not None:
+            control.discard(self)
+        self._release_remainder()
+        while not self.tx_queue.empty():
+            self.tx_queue.get_nowait()
+            self.tx_queue.task_done()
