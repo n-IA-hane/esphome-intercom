@@ -31,7 +31,7 @@ look up the courier, and one has a favorite. An account never needs a
 shortcut to itself. For a contact with several numbers, each account
 counts once. Select the star to check each number.
 
-<img src="images/contacts-overview.png" width="760" alt="The courier is in everyone's phonebook and one account's favorites. Announcements is limited to Alex and Sam.">
+<img src="images/contacts-overview.png" width="760" alt="Everyone can find Courier. One of two accounts has it in Favorites.">
 
 For example, enter `613` to find the kitchen speaker. Select **Edit in VoIP
 Stack** to open the integration page filtered to that destination. Use the
@@ -84,6 +84,8 @@ any of them from a desk phone, and keep only the courier on speed dial.
    now has the courier in **Favorites**. Open **Phonebook** for any other customer.
 
 <img src="images/contact-import-visibility.png" width="390" alt="New contacts are searchable without adding individual shortcuts">
+
+<img src="images/quick-contacts-assign.png" width="390" alt="Sam has Courier in Favorites. Alex can find Courier in Phonebook.">
 
 ## Give two extensions a shortcut
 
@@ -573,7 +575,7 @@ picture wins.
    configuration directory. Leave the field empty to disable it. Create the
    folder yourself and add JPEG, PNG or WebP files directly inside it.
 
-<img src="images/contact-photo-editor.png" width="390" alt="Raven's manual contact with a custom photo and a linked Home Assistant person">
+<img src="images/contact-photo-editor.png" width="390" alt="A custom photo for Raven with no Home Assistant person linked">
 
 For example, `292.jpg` matches extension `292` and `+3906123456.png` matches
 that number. Keep leading zeros. Numbers take precedence over a name such as

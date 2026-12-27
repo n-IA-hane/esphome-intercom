@@ -1198,5 +1198,141 @@
         "sha256": "01fedbe4e530a716862fdaa5988ebaf86c2190aefa4db5ff0f64935981fcea11"
       }
     ]
+  },
+  "phone_system_2027_1_refresh": {
+    "captured_on": "2026-12-27",
+    "source_commit": "11dbddfec882a4d92a6354e8206a52171bd89d6a",
+    "theme": "Frosted Glass Dark",
+    "source": "Home Assistant 2026.12.3, Chromium, native forms and VoIP Stack frontend. The theme and its original wallpaper were loaded in the browser context.",
+    "presentation": "Fictional contacts, account settings, call states and directory data supplied in the browser. No changes were saved to the PBX.",
+    "processing": "Browser screenshots of the rendered controls, panels and dialogs.",
+    "files": [
+      {
+        "path": "docs/images/quick-contacts-dashboard.png",
+        "dimensions": [
+          1688,
+          1144
+        ],
+        "bytes": 625670,
+        "sha256": "805348ce42e07e7a9463ca4ab91a7444e93a77acd52be9d9ddb120c030b5fbed"
+      },
+      {
+        "path": "docs/images/phonebook-numbers.png",
+        "dimensions": [
+          1020,
+          1320
+        ],
+        "bytes": 105476,
+        "sha256": "1de3ba1f0b92c8d0973e925b71a2f1cf1a98bb78e8e1d7b6a7b44fe445de483e"
+      },
+      {
+        "path": "docs/images/contacts-overview.png",
+        "dimensions": [
+          1004,
+          1146
+        ],
+        "bytes": 113362,
+        "sha256": "61c55c7181f9e03eac384d3636ba62afa20139f384c7ab03241748a8b734f3b8"
+      },
+      {
+        "path": "docs/images/contacts-linked-accounts.png",
+        "dimensions": [
+          476,
+          1180
+        ],
+        "bytes": 75067,
+        "sha256": "75e67443ee3440cd1cc52e59313f4919f5d7a250fbfedb12f3d5bd906f074828"
+      },
+      {
+        "path": "docs/images/contacts-new-account.png",
+        "dimensions": [
+          476,
+          1190
+        ],
+        "bytes": 79062,
+        "sha256": "7037f13a5e553b015c6b4b92ea89349838e72a851adf63450ec5641af1b7e6c2"
+      },
+      {
+        "path": "docs/images/contact-photo-editor.png",
+        "dimensions": [
+          476,
+          1105
+        ],
+        "bytes": 87051,
+        "sha256": "eb4df5ae088399713ecb2f652dd7824d7e12198b3ccb737d3fde89021cd3014a"
+      },
+      {
+        "path": "docs/images/contacts-voicemail-email.png",
+        "dimensions": [
+          476,
+          770
+        ],
+        "bytes": 40917,
+        "sha256": "191f1c39d0e288921862057d16e1a0405fb20371b3597e41ec1e329f70f6a47b"
+      },
+      {
+        "path": "docs/images/quick-contacts-assign.png",
+        "dimensions": [
+          476,
+          503
+        ],
+        "bytes": 31756,
+        "sha256": "9f033cca2e736c15c01aa83a911d5ea18e6c5a48f1059ef860ac9d73e03462ec"
+      },
+      {
+        "path": "docs/images/queue-fallback.png",
+        "dimensions": [
+          530,
+          108
+        ],
+        "bytes": 16559,
+        "sha256": "c8c4def86add87a5995429af894365d57c228afa69727413ba6a423d8386d6f4"
+      },
+      {
+        "path": "docs/images/voicemail-email.png",
+        "dimensions": [
+          530,
+          310
+        ],
+        "bytes": 49319,
+        "sha256": "e4e23ea3bf53c420d4bbc40ae1246fd353ed527eb7eafa0b549c2d79e1132433"
+      },
+      {
+        "path": "docs/images/telephone-assistant.png",
+        "dimensions": [
+          580,
+          1604
+        ],
+        "bytes": 197033,
+        "sha256": "ee3fbb079a249bb9745f5dede88985eee2ca4fd8acc637ad420adaf5eb667f21"
+      },
+      {
+        "path": "docs/images/trunk-local-sip-port.png",
+        "dimensions": [
+          532,
+          565
+        ],
+        "bytes": 50680,
+        "sha256": "83900cbe90549f3be90c8242e323e271d2657f7a77ed01389af385c46fd501c4"
+      },
+      {
+        "path": "docs/images/incoming-number-block.png",
+        "dimensions": [
+          580,
+          440
+        ],
+        "bytes": 32641,
+        "sha256": "8201c9dd9c04f1de2c365bf4a22fd5bf0c1e401dfcbf3348e4768f16f6ceddb9"
+      },
+      {
+        "path": "docs/images/phone-mobile-routing.png",
+        "dimensions": [
+          532,
+          776
+        ],
+        "bytes": 92423,
+        "sha256": "4a57db2364749f0df7483196aa9b8052468d96c25733379808e5322831dbbf90"
+      }
+    ]
   }
 }

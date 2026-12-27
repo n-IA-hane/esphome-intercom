@@ -158,7 +158,6 @@ The update keeps your existing choices and order. Each new shared
 favorite appears on eligible accounts, including those you edited.
 
 <img src="images/contacts-visibility.png" width="300" alt="Earlier preview of contact visibility">
-<img src="images/quick-contacts-assign.png" width="300" alt="Earlier account selection for a favorite">
 <img src="images/quick-contacts-card.png" width="300" alt="Earlier card ordering controls">
 <img src="images/quick-contacts-phonebook.png" width="300" alt="Earlier phonebook star controls">
 
