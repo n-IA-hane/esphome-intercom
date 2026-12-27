@@ -31,9 +31,10 @@ def message_counts(hass, endpoint_id, *, counts=None, archive=None):
     return archive.counts(endpoint_id) if archive is not None else (0, 0)
 
 
-def mailbox_snapshot(hass, endpoint_id, *, counts=None):
+def mailbox_snapshot(hass, endpoint_id, *, counts=None, available=None):
     """One mailbox state projected to HA phones and standard SIP MWI."""
     new, old = message_counts(hass, endpoint_id, counts=counts)
-    available = mailbox_routes_available(hass)
+    if available is None:
+        available = mailbox_routes_available(hass)
     return {"available": available, "enabled": bool(available and mailbox_settings(hass, endpoint_id).get("enabled")),
             "new": new, "old": old, "total": new + old}

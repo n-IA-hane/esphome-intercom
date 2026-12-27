@@ -254,7 +254,7 @@ def _sip_runtime_snapshot(
         call_artifacts=runtime.sip if runtime is not None else None,
         browser_media=runtime.media if runtime is not None else None,
         runtime_tasks=runtime.tasks if runtime is not None else (),
-    ) if call_ids is None else {"resource_counts": registry_snapshot.snapshot(registry, call_ids=call_ids)["resource_counts"]}
+    ) if call_ids is None else {}
     return data
 
 
@@ -291,16 +291,19 @@ def _account_shared_projection(hass, endpoint):
         return None
 
 
-def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
+def _account_state(hass: HomeAssistant, endpoint_id: str, *, parking=None) -> dict[str, Any]:
     from ..configuration.paging_config import paging_group_memberships
     from ..configuration.entry import config_entry
 
-    entry = config_entry(hass)
     endpoint_id = _endpoint_store_id(endpoint_id)
-    paging_groups = paging_group_memberships(entry).get(endpoint_id, []) if entry is not None else None
     store = dict(_browser_phone_store(hass, endpoint_id))
     endpoint = _endpoint_registry(hass).get(endpoint_id)
     projection = _account_shared_projection(hass, endpoint)
+    if projection is not None:
+        paging_groups = projection.get("paging_groups")
+    else:
+        entry = config_entry(hass)
+        paging_groups = paging_group_memberships(entry).get(endpoint_id, []) if entry is not None else None
     if projection is not None and projection["calls"]:
         selected = next((call for call in projection["calls"] if call["call_id"] == store.get("call_id")), projection["calls"][0])
         identity = selected["call_id"]
@@ -337,7 +340,8 @@ def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
             store.update(state=projection["state"], sip_state=projection["state"])
     entry_runtime = runtime_data(hass)
     from ..configuration.parking_config import parking_settings
-    parking = parking_settings(hass)
+    if parking is None:
+        parking = parking_settings(hass)
     connected_documents = entry_runtime.browser_documents.count(endpoint_id) if entry_runtime is not None else 0
     debug_mode = current_debug_mode(hass)
     from ...pbx.call.call_scope import call_belongs_to_endpoint
@@ -391,10 +395,11 @@ def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
         active_transcoders = (
             entry_runtime.media.transcoders.values() if entry_runtime is not None else ()
         )
+        scoped_registry = registry_snapshot.snapshot(registry, call_ids=visible_call_ids)
         media_debug.update(
             {
-                "call_registry": registry_snapshot.snapshot(registry, call_ids=visible_call_ids),
-                "runtime_resources": runtime["runtime_resources"],
+                "call_registry": scoped_registry,
+                "runtime_resources": {"resource_counts": dict(scoped_registry["resource_counts"])},
                 "audio_ws_owner_call_ids": sorted(
                     (identity for identity in entry_runtime.media.owners_for("audio")
                      if registry.resolve_session_id(identity) in visible_call_ids)
@@ -533,7 +538,8 @@ def _account_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]:
         "extension": _account_extension(hass, endpoint_id),
         "queues": list(endpoint.queues) if endpoint is not None else [],
         **({"paging_groups": list(paging_groups)} if paging_groups is not None else {}),
-        "queue_states": (entry_runtime.queues.phone_summary(endpoint_id)
+        "queue_states": (projection["queue_states"] if projection is not None else
+                         entry_runtime.queues.phone_summary(endpoint_id)
                          if entry_runtime is not None and getattr(entry_runtime, "queues", None) is not None else []),
         "groups": _account_groups(hass, endpoint_id),
         "busy": bool(store.get("session_device_id") and active_softphone),

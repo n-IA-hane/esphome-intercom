@@ -275,3 +275,45 @@ async def test_terminal_commit_replay_preserves_native_idle_scope_and_successor(
         assert connection.events[-1]["connected_at"] == successor.event_context.connected_at_epoch
     finally:
         connection.subscriptions[2]()
+
+
+async def test_mailbox_refresh_validates_routes_once_and_rereads_next_batch(hass, phones, monkeypatch):
+    from unittest.mock import Mock
+    from homeassistant.core import callback
+    from custom_components.voip_stack.ha.composition.mailbox import async_refresh_mailbox_state
+    from custom_components.voip_stack.ha.configuration import parking_config, config_validation
+    from custom_components.voip_stack.ha.configuration.entry import config_entry
+    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import ACCOUNT_STATE_EVENT
+
+    entry = config_entry(hass)
+    parking = {"access": "700", "slots": ["*71"], "timeout": 180}
+    hass.config_entries.async_update_entry(entry, data={"parking": parking})
+    phones.runtime.entry_configuration_signature = None  # Reconciliation has no reusable revision.
+    validate_parking = Mock(wraps=parking_config._validated_settings)
+    gather_routes = Mock(wraps=config_validation.entry_route_mappings)
+    monkeypatch.setattr(parking_config, "_validated_settings", validate_parking)
+    monkeypatch.setattr(config_validation, "entry_route_mappings", gather_routes)
+    rows = []
+
+    @callback
+    def changed(event):
+        rows.append(event.data)
+
+    stop = hass.bus.async_listen(ACCOUNT_STATE_EVENT, changed)
+    try:
+        for index, expected in enumerate((True, False)):
+            if index:
+                # A mailbox alias now overlaps the parking slot.
+                hass.config_entries.async_update_entry(entry, data={"parking": parking, "voicemail_own_code": "*71"})
+            await async_refresh_mailbox_state(hass)
+            await hass.async_block_till_done()
+            assert {row["endpoint_id"] for row in rows} == {"kitchen", "office"}
+            assert all(row["parking"]["enabled"] is expected for row in rows)
+            assert all(row["voicemail"]["available"] is expected for row in rows)
+            assert rows[0]["parking"] is not rows[1]["parking"]
+            assert rows[0]["voicemail"] is not rows[1]["voicemail"]
+            assert validate_parking.call_count == index + 1
+            assert gather_routes.call_count == 2 * (index + 1)
+            rows.clear()
+    finally:
+        stop()

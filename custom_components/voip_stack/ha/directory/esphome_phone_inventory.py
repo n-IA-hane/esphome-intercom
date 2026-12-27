@@ -35,6 +35,7 @@ async def _get_voip_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
     from .device_resolver import get_resolver
     from .mailbox_snapshot import mailbox_counts, mailbox_snapshot
     from ..configuration.parking_config import parking_settings
+    from ..configuration.voicemail_config import mailbox_routes_available
     from ..configuration.account_records import phone_endpoint_id, phone_subentries
     from ..runtime.entry import sip_registrar
     from ..configuration.entry import config_entry
@@ -48,6 +49,7 @@ async def _get_voip_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
     registered = {row.id.casefold(): row for row in registrar.registered_roster_entries()} if registrar is not None and registrar.enabled else {}
     parking = parking_settings(hass)
     counts = mailbox_counts(hass)
+    routes_available = None
     result = []
     for row in phone_subentries(entry):
         endpoint = registry.get(phone_endpoint_id(row))
@@ -55,6 +57,8 @@ async def _get_voip_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
         if (endpoint is None or endpoint.kind is not EndpointKind.SIP_ACCOUNT or device is None
                 or endpoint.device_id != device["device_id"]):
             continue
+        if routes_available is None:
+            routes_available = mailbox_routes_available(hass)
         contact = registered.get(endpoint.username.casefold())
         uri = sip.parse_sip_uri(contact.sip_uri) if contact is not None else None
         wire = dict(contact.metadata) if contact is not None else {}
@@ -70,7 +74,8 @@ async def _get_voip_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
             "sip_transport": wire.get("sip_transport", ""),
             "extension": endpoint.extension, "ring_group": endpoint.ring_group, "queues": list(endpoint.queues),
             "conference_group": endpoint.conference_group, "conference_ring": endpoint.conference_ring,
-            "capabilities": sorted(endpoint.capabilities), "voicemail": mailbox_snapshot(hass, endpoint.endpoint_id, counts=counts),
+            "capabilities": sorted(endpoint.capabilities), "voicemail": mailbox_snapshot(
+                hass, endpoint.endpoint_id, counts=counts, available=routes_available),
             "parking": {"enabled": bool(parking.get("enabled")), "unavailable_reason": parking.get("unavailable_reason", "")},
         })
     return result

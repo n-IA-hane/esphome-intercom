@@ -480,9 +480,9 @@ def websocket_subscribe_account_state(
         return False
 
     @callback
-    def emit():
+    def emit(*, refresh=True):
         nonlocal last_state
-        if not readable():
+        if not readable() or not refresh:
             return
         payload = _client_phone_state(hass, connection, requested_endpoint,
             media_client_id=str(msg.get("media_client_id") or ""))
@@ -505,16 +505,18 @@ def websocket_subscribe_account_state(
         terminal = access.terminal_reason(update)
         if terminal:
             close(terminal)
-        elif readable() and (update.access_event is not None or (
-            requested_endpoint in update.call_endpoints
-            and requested_endpoint not in update.phones
-            and requested_endpoint not in update.removed
-        )):
-            emit()
+        else:
+            # Even an unrelated projection must recheck access. Read the
+            # account once only when the change affects this subscription.
+            emit(refresh=update.access_event is not None or (
+                requested_endpoint in update.call_endpoints
+                and requested_endpoint not in update.phones
+                and requested_endpoint not in update.removed
+            ))
 
     @callback
     def forward_projection(change, _context=None):
-        if change.get("endpoint_id") == requested_endpoint and readable():
+        if change.get("endpoint_id") == requested_endpoint:
             emit()
 
     try:

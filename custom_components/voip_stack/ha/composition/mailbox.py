@@ -10,6 +10,8 @@ from __future__ import annotations
 from ..configuration.account_records import phone_subentries
 from ..configuration.const import EVENT_VOICEMAIL_CHANGED
 from ..configuration.entry import config_entry
+from ..configuration.parking_config import parking_settings
+from ..configuration.voicemail_config import mailbox_routes_available
 from ..directory.mailbox_snapshot import mailbox_counts
 from ..media.mailbox import get_archive
 from ..presentation.browser_phone_runtime import publish_browser_mailbox
@@ -40,7 +42,13 @@ async def async_refresh_mailbox_state(hass):
     entry = config_entry(hass)
     if entry is not None and any(child.data.get("voicemail", {}).get("enabled") for child in phone_subentries(entry)):
         await get_archive(hass)
+    # Reconciliation can invalidate the parking cache. Validate both route
+    # namespaces once after the last await, only for this synchronous batch.
+    identities = [ep.endpoint_id for ep in runtime.endpoints.endpoints if ep.supports_ha_client]
+    if not identities:
+        return
     counts = mailbox_counts(hass)
-    for endpoint in runtime.endpoints.endpoints:
-        if endpoint.supports_ha_client:
-            publish_browser_mailbox(hass, endpoint.endpoint_id, counts=counts)
+    available = mailbox_routes_available(hass)
+    parking = parking_settings(hass)
+    for identity in identities:
+        publish_browser_mailbox(hass, identity, counts=counts, available=available, parking=parking)
