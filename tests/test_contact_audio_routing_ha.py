@@ -25,6 +25,7 @@ from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
+from .sip_peer_sockets import bind_media_pair
 from .test_sip_capabilities_ha import RegisteredPeer, register_peer, wait_until
 from .test_trunk_calls_ha import lab as lab, trunks as trunks, sip_test_account
 
@@ -82,16 +83,18 @@ async def test_group_and_forward_keep_audio_provenance_per_authenticated_contact
     registrar.update_accounts([SipAccount("caps", "Caps", "fixture-only")])
     transports = []
     peers = []
-    audio_sockets = []
+    caller_audio = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    caller_audio.bind(("127.0.0.2", 0))
+    caller_audio.setblocking(False)
+    audio_sockets = [caller_audio]
 
-    def audio_socket(host):
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.bind((host, 0))
-        sock.setblocking(False)
-        audio_sockets.append(sock)
-        return sock
+    def peer_audio_socket():
+        # A plain RTP bind could send the implicit RTCP report to a trunk
+        # fixture's SIP listener on the next port when the call closes.
+        media, control = bind_media_pair()
+        audio_sockets.extend((media, control))
+        return media
 
-    caller_audio = audio_socket("127.0.0.2")
     account = sip_test_account(runtime, "bedroom1")
     caller = SipCallClient(local_ip="127.0.0.2", local_name="Independent caller", local_sip_port=0,
         username=account.username, password=account.password,
@@ -102,7 +105,7 @@ async def test_group_and_forward_keep_audio_provenance_per_authenticated_contact
     forwarding = None
     try:
         for name, outcome in (("a", "known"), ("z", unknown_outcome)):
-            peer_audio = audio_socket("127.0.0.1")
+            peer_audio = peer_audio_socket()
             transport, peer = await runtime.hass.loop.create_datagram_endpoint(
                 lambda outcome=outcome, audio=peer_audio: ContactPeer(outcome, audio), local_addr=("127.0.0.1", 0))
             transports.append(transport)
@@ -125,7 +128,7 @@ async def test_group_and_forward_keep_audio_provenance_per_authenticated_contact
             # changing the fixture's availability is not a SIP registration.
             registrar.update_accounts([*registrar.accounts.values(),
                 SipAccount("bedroom0", "bedroom0", "fixture-only")])
-            initial_audio = audio_socket("127.0.0.1")
+            initial_audio = peer_audio_socket()
             initial_transport, initial_phone = await runtime.hass.loop.create_datagram_endpoint(
                 lambda: ContactPeer("known", initial_audio), local_addr=("127.0.0.1", 0))
             transports.append(initial_transport)
