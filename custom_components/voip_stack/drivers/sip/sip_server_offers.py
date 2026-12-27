@@ -40,6 +40,8 @@ _LOGGER = logging.getLogger(__name__)
 class SipServerOffers:
     """Use the endpoint-owned flows, locks, transactions and dialog records."""
 
+    enable_video_transcoding: bool = False
+
     async def async_prepare_video_reinvite(
         self,
         call_id: str,
