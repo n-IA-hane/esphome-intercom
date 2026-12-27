@@ -193,6 +193,59 @@ configuration index. After changing a dashboard YAML file, use **VoIP Stack:
 Reload card associations** to reread it. A failed dashboard read retains the
 last configuration; it does not manufacture a live web contact.
 
+## Call audio
+
+VoIP Stack starts one local audio process when the integration loads.
+All SIP phones and ESP clients share it. No separate app, extra management
+port or router rule is required for the process. SIP signaling, account
+permissions, call controls and the choice of destination stay in Home
+Assistant. The phones still use their negotiated RTP ports.
+
+Each phone keeps its own negotiated audio quality. The engine can forward
+compatible sound unchanged, split or combine packets without decoding,
+or convert the samples when the receiving phone needs a different format.
+A recording can tap the audio without changing what the other phone hears.
+
+### Choose the card audio codec
+
+Before starting a call, open the gear in the card, then choose **Media
+devices > Audio codec**. The browser remembers the choice alongside its
+microphone and speaker settings. Cards in the same browser profile share it.
+The setting does not change any SIP phone or ESP account.
+
+* **PCM 48 kHz** is the default. It keeps uncompressed mono samples on
+  a WebRTC data channel. Each message contains 10 ms of audio. A missing
+  message does not hold up the next one.
+* **Opus 48 kHz** uses a WebRTC audio track. It saves bandwidth on mobile
+  connections. Compatible Opus packets can cross between SIP and WebRTC
+  without re-encoding. A different codec, packet size or receiver limit
+  can require conversion.
+
+The card starts with its authenticated audio WebSocket and switches only
+after the new connection is ready. If WebRTC cannot connect or drops, the
+same call uses WebSocket PCM. The setting also applies to the dashboard
+in the Companion app. A call answered through the native Android call
+screen negotiates its own WebRTC audio track.
+
+WebRTC uses the ICE servers configured in Home Assistant. A direct connection
+needs network reachability or a usable relay. Video and controls do not
+switch transports.
+
+When Home Assistant is busy, existing SIP calls and buffered announcements
+can continue. New actions, newly generated speech and audio sent over the
+fallback WebSocket can still be delayed. Packet loss on Wi-Fi can still
+cause short gaps.
+
+### Checking startup and recovery
+
+Set the log level of `custom_components.voip_stack` to `info` to see
+`VoIP Stack audio engine ready (PID ...)`. If the process stops unexpectedly,
+affected calls end and VoIP Stack attempts a restart. New incoming calls
+wait up to two seconds during recovery, then receive SIP 503 if the engine
+is still unavailable. If the log reports a version mismatch after an update,
+restart Home Assistant to load matching code. Reloading the integration
+ends existing calls.
+
 ## Routing and notifications
 
 Without a SIP registration, live browser client, enabled popup or Companion

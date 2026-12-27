@@ -2,6 +2,17 @@
 
 ## 2027.1.0-dev
 
+### Keep calls moving while Home Assistant is busy
+
+One audio process handles SIP calls, paging, conference mixing and the
+playback of queued voice prompts. It starts with the integration. A browser
+can keep its 48 kHz PCM audio on a direct WebRTC data channel while Home
+Assistant handles call controls. Choose **Opus 48 kHz** under the card gear in **Media devices > Audio codec**
+to save bandwidth. PCM remains the default. The existing WebSocket takes
+over if WebRTC cannot connect.
+
+[Audio transport and troubleshooting](docs/ACCOUNTS_AND_CLIENTS.md#call-audio)
+
 ### Answer a door call even when video negotiation fails
 
 If an initial SIP answer accepts audio but returns an unsupported video codec,
