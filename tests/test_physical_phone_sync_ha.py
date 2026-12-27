@@ -849,3 +849,28 @@ async def test_https_download_alone_never_proves_the_configured_sip_handset(desk
     assert not lab.manager.dialog_presentation("first", (host, 5062), "UDP")
     assert not lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
     assert not lab.notify
+
+
+async def test_display_survives_a_key_refresh_only_on_the_same_verified_flow(desk):
+    lab = desk
+    await edit(lab, lines=LINE)
+    user = await fetch(lab)
+    address = (HOST, 5062)
+    assert not lab.manager.dialog_presentation("first", address, "UDP")
+    await register(lab, user)
+    await edit(lab, name="New layout")
+    await fetch(lab)
+    assert lab.state["apply_status"] == "waiting_registration"
+    assert lab.manager.paging_lease(lab.identity, "sip:first") is None
+    for lookup in (lab.manager.dialog_presentation, lab.manager.dialog_presentation_batch()):
+        assert lookup("first", address, "UDP") == {"explicit_idle"}
+        assert not lookup("first", address, "TCP")
+        assert not lookup("first", (HOST, 5063), "UDP")
+    saved = lab.state["sync_binding"]
+    for field in ("host", "flow", "pending_endpoint", "pending", "pending_host"):
+        original = saved[field]
+        saved[field] = "changed"
+        assert not lab.manager.dialog_presentation("first", address, "UDP")
+        saved[field] = original
+    await register(lab, user, seq=2)
+    assert lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]

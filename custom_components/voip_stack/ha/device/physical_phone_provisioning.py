@@ -307,7 +307,18 @@ class PhysicalPhoneProvisioner:
         matches = [item for item in bindings
                    if item.source_host == address[0] and item.source_port == address[1]
                    and item.transport.upper() == transport]
-        if sync_capability(phone, prepared.profile):
+        if spec := sync_capability(phone, prepared.profile):
+            # Key-only provisioning does not force a new REGISTER. Preserve
+            # indicators on the verified flow without granting paging or photos.
+            saved = self.sync.effective(phone)
+            if (saved.get("pending") and saved.get("registered_revision")
+                    and saved.get("current") == saved["pending"] == endpoint.username
+                    and saved.get("endpoint") == saved.get("pending_endpoint") == endpoint.endpoint_id
+                    and saved.get("host") == saved.get("pending_host") == address[0]
+                    and len(matches) == 1 and self.sync.authorized_host(phone, address[0])
+                    and self.sync.confirmed_flow(saved, matches[0])
+                    and matches_handset(phone, spec, matches[0], address[0])):
+                return options & {"explicit_idle", "login_available"}
             matches = self._device_contacts(phone, matches)
         return options if len(matches) == 1 else frozenset()
 
