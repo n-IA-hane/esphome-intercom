@@ -10,6 +10,7 @@ from __future__ import annotations
 from ..configuration.account_records import phone_subentries
 from ..configuration.const import EVENT_VOICEMAIL_CHANGED
 from ..configuration.entry import config_entry
+from ..directory.mailbox_snapshot import mailbox_counts
 from ..media.mailbox import get_archive
 from ..presentation.browser_phone_runtime import publish_browser_mailbox
 from ..runtime.entry import require_runtime_data
@@ -39,6 +40,7 @@ async def async_refresh_mailbox_state(hass):
     entry = config_entry(hass)
     if entry is not None and any(child.data.get("voicemail", {}).get("enabled") for child in phone_subentries(entry)):
         await get_archive(hass)
+    counts = mailbox_counts(hass)
     for endpoint in runtime.endpoints.endpoints:
         if endpoint.supports_ha_client:
-            publish_browser_mailbox(hass, endpoint.endpoint_id)
+            publish_browser_mailbox(hass, endpoint.endpoint_id, counts=counts)

@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
+from itertools import chain
 from typing import BinaryIO, NotRequired, Protocol, TypeGuard, TypedDict, TypeVar
 import json
 import logging
@@ -141,11 +142,22 @@ def _segment_path(root: Path, identity: str, name: str) -> Path:
     return path
 
 
+def transcript(message):
+    result = message.get("transcription") or {}
+    return result.get("text", "").strip() if result.get("status") == "complete" else ""
+
+
 def published_audio_path(root: Path, entry: ArchiveEntry) -> Path:
     """Resolve a single completed recording without exposing drafts or metadata."""
-    if len(entry["segments"]) != 1 or root.is_symlink():
+    if len(entry["segments"]) != 1:
         raise ArchiveError("Recording is not available")
-    path = _segment_path(root, entry["id"], entry["segments"][0]["file"])
+    return checked_audio_path(root, entry["id"], entry["segments"][0]["file"])
+
+
+def checked_audio_path(root: Path, identity: str, filename: str) -> Path:
+    if root.is_symlink():
+        raise ArchiveError("Recording is not available")
+    path = _segment_path(root, identity, filename)
     if not path.is_file():
         raise ArchiveError("Recording is not available")
     return path
@@ -207,15 +219,20 @@ def _read_entry(path: Path, identity: str) -> ArchiveEntry:
 
 def _audio_bytes(root: Path, active: tuple[str, ...] = ()) -> int:
     private = 0
-    for path in (*root.glob("*"), *root.glob("*/*")):
-        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
-            continue
-        if path.parent != root:
-            # Diagnostics and other folders are not part of the archive.
-            owner = _PRIVATE_FILE.fullmatch(path.relative_to(root).as_posix())
-            if owner is None or not is_record(owner[1]) or owner[1] in active:
-                continue
-        private += path.stat().st_size
+    if root.is_symlink() or not root.is_dir():
+        return mailbox_media.published_size(root)
+    with os.scandir(root) as children:
+        for child in children:
+            if child.is_file(follow_symlinks=False):
+                private += child.stat(follow_symlinks=False).st_size
+            elif child.is_dir(follow_symlinks=False):
+                with os.scandir(child) as files:
+                    for item in files:
+                        # Diagnostics and other folders are not part of the archive.
+                        owner = _PRIVATE_FILE.fullmatch(f"{child.name}/{item.name}")
+                        if (owner and owner[1] not in active and is_record(owner[1])
+                                and item.is_file(follow_symlinks=False)):
+                            private += item.stat(follow_symlinks=False).st_size
     return private + mailbox_media.published_size(root)
 
 
@@ -237,8 +254,8 @@ def _slot(name: str) -> tuple[str, str]:
     return name.partition("/")[0], mailbox_media.message_date(name)
 
 
-def _free_name(root: Path, taken: Collection[tuple[str, str]], folder: str, caller: str, created: float) -> str:
-    for name in mailbox_media.message_names(folder, caller, created):
+def _free_name(root: Path, taken: Collection[tuple[str, str]], names: Iterable[str]) -> str:
+    for name in names:
         if _slot(name) not in taken and not any(
                 mailbox_media.media_path(root, name + suffix).exists() for suffix in (".wav", ".opus")):
             return name
@@ -250,7 +267,7 @@ def _rename_record(root: Path, entry: ArchiveEntry, taken: Collection[tuple[str,
     old, first = entry["id"], entry["segments"][0]["file"]
     folder = (first.partition("/")[0] if _is_published(old, first)
               else entry.get("account_name") or entry["mailbox_id"])
-    name = _free_name(root, taken, folder, entry.get("caller", ""), entry["created_at"])
+    name = _free_name(root, taken, mailbox_media.message_names(folder, entry.get("caller", ""), entry["created_at"]))
     (root / name).parent.mkdir(mode=0o700, exist_ok=True)
     result = deepcopy(entry)
     result["id"] = name
@@ -772,8 +789,13 @@ class MediaArchive:
                 raise ArchiveError("Media archive quota exceeded")
             created = time.time()
             try:
-                identity = await self.run_io(_free_name, self.root, {_slot(name) for name in (*self._entries, *self._active)},
-                                             account_name or mailbox_id, caller, created)
+                folder = account_name or mailbox_id
+                names = mailbox_media.message_names(folder, caller, created)
+                first = next(names)
+                prefix, stamp = _slot(first)
+                taken = {_slot(name) for name in chain(self._entries, self._active)
+                         if stamp in name and name.startswith(prefix + "/")}
+                identity = await self.run_io(_free_name, self.root, taken, chain((first,), names))
             except BaseException:
                 self._reserved -= _METADATA_RESERVE
                 raise
@@ -834,19 +856,56 @@ class MediaArchive:
                 if writer.result is not None:
                     self._entries[writer.identity] = deepcopy(writer.result)
 
+    def _ordered(self, mailbox_id: str, kind: str) -> list[ArchiveEntry]:
+        return sorted((entry for entry in self._entries.values()
+                       if entry["mailbox_id"] == mailbox_id and entry["kind"] == kind),
+                      key=lambda entry: entry["created_at"], reverse=True)
+
+    def media_folders(self, owners: Collection[str]) -> tuple[dict[tuple[str, str], list[tuple[str, str]]], set[str]]:
+        """Detach only file references and transcript availability for the Media browser."""
+        audio: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        texts: set[str] = set()
+        for entry in self._entries.values():
+            owner, kind = entry["mailbox_id"], entry["kind"]
+            if owner not in owners:
+                continue
+            if len(entry["segments"]) == 1:
+                audio.setdefault((owner, kind), []).append((entry["id"], entry["segments"][0]["file"]))
+            if kind == "voicemail" and owner not in texts and transcript(entry):
+                texts.add(owner)
+        return audio, texts
+
+    def message_ids(self, mailbox_id: str) -> tuple[str, ...]:
+        """Freeze only the menu order. Playback reads the current message."""
+        return tuple(entry["id"] for entry in self._ordered(mailbox_id, "voicemail"))
+
     def list(self, mailbox_id: str, *, kind: str = "voicemail", offset: int = 0,
              limit: int | None = None) -> list[ArchiveEntry]:
-        entries = sorted((entry for entry in self._entries.values()
-                          if entry["mailbox_id"] == mailbox_id and entry["kind"] == kind),
-                         key=lambda entry: entry["created_at"], reverse=True)
+        entries = self._ordered(mailbox_id, kind)
         return deepcopy(entries[offset:None if limit is None else offset + limit])
 
     def message(self, identity: str, mailbox_id: str) -> ArchiveEntry:
         return deepcopy(self._require(identity, mailbox_id))
 
     def counts(self, mailbox_id: str) -> tuple[int, int]:
-        entries = [entry for entry in self._entries.values() if entry["mailbox_id"] == mailbox_id and entry["kind"] == "voicemail"]
-        return sum(not entry["read"] for entry in entries), sum(bool(entry["read"]) for entry in entries)
+        new = old = 0
+        for entry in self._entries.values():
+            if entry["mailbox_id"] == mailbox_id and entry["kind"] == "voicemail":
+                if entry["read"]:
+                    old += 1
+                else:
+                    new += 1
+        return new, old
+
+    def mailbox_counts(self) -> dict[str, tuple[int, int]]:
+        """Count all voicemail once for a roster refresh."""
+        counts: dict[str, tuple[int, int]] = {}
+        for entry in self._entries.values():
+            if entry["kind"] == "voicemail":
+                owner = entry["mailbox_id"]
+                new, old = counts.get(owner, (0, 0))
+                counts[owner] = (new, old + 1) if entry["read"] else (new + 1, old)
+        return counts
 
     async def store_transcription(self, identity: str, mailbox_id: str, result: Mapping[str, str]) -> None:
         """Atomically update the current message, never a stale copy or deleted ID."""

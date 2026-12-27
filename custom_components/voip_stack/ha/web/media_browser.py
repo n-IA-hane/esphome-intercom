@@ -12,13 +12,13 @@ from homeassistant.components.media_source import BrowseMediaSource, MediaSource
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.translation import async_get_translations
 
-from ...core.media_archive import ArchiveError
+from ...core.media_archive import ArchiveError, transcript
 from .. import DOMAIN
 from ..media.library import audio_items, available_audio, media_folder
 from ..media.mailbox import get_archive
 from ..runtime.entry import runtime_data
 from ..runtime.storage_paths import archive_path, media_directory
-from .text_view import messages_for, permitted, resolve_text, text_item, transcript
+from .text_view import messages_for, permitted, resolve_text, text_item
 
 
 class PhoneLibrary(MediaSource):
@@ -76,21 +76,21 @@ class PhoneLibrary(MediaSource):
                                        ("transcripts", "Transcripts"), ("messages", "Messages"),
                                        ("received", "Received"), ("sent", "Sent"))}
         if not section:
-            owners = set(archive.mailbox_owners) if archive else set()
+            selected = {account: accounts[account]} if account else accounts
             available = set()
-            groups = {}
-            for key, endpoint in accounts.items():
-                if account and key != account:
-                    continue
-                if archive and endpoint.endpoint_id in owners:
-                    for kind in audio:
-                        groups[key, kind] = archive.list(endpoint.endpoint_id, kind=kind)
-                    if permitted(hass, endpoint) and any(transcript(m) for m in groups[key, "voicemail"]):
+            if archive:
+                owners = {endpoint.endpoint_id: key for key, endpoint in selected.items()}
+                groups, texts = archive.media_folders(owners)
+                for owner in texts:
+                    key = owners[owner]
+                    if permitted(hass, selected[key]):
                         available.add((key, "transcripts"))
+                if groups:
+                    playable = await hass.async_add_executor_job(available_audio, archive.root, groups)
+                    available.update((owners[owner], kind) for owner, kind in playable)
+            for key, endpoint in selected.items():
                 if any((await messages_for(hass, endpoint)).values()):
                     available.add((key, "messages"))
-            if groups:
-                available.update(await hass.async_add_executor_job(available_audio, archive.root, groups))
             if not account:
                 root = media_folder(self.name, "")
                 root.children = [

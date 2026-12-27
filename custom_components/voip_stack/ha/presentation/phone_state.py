@@ -6,6 +6,7 @@
 """Read-only phone projections shared by HA actions and state observers."""
 
 from ..runtime.event_types import PHONE_STATE_CHANGED
+from ..directory.mailbox_snapshot import mailbox_counts
 from .mailbox_state import mailbox_state
 from ..runtime.entry import integration_services as _integration_services
 
@@ -100,8 +101,9 @@ def phone_states(hass, *, dialogs=None, endpoint_ids=None):
     endpoints = runtime.endpoints.endpoints if endpoint_ids is None else (
         runtime.endpoints.get(identity) for identity in endpoint_ids
     )
+    counts = mailbox_counts(hass)
     return {
-        endpoint.endpoint_id: _phone_projection(hass, runtime, endpoint, dialogs, paging)
+        endpoint.endpoint_id: _phone_projection(hass, runtime, endpoint, dialogs, paging, counts)
         for endpoint in endpoints if endpoint is not None
     }
 
@@ -122,7 +124,7 @@ def phone_state(hass, endpoint_id, *, dialogs=None):
     return _phone_projection(hass, runtime, endpoint, dialogs, paging)
 
 
-def _phone_projection(hass, runtime, endpoint, dialogs, paging):
+def _phone_projection(hass, runtime, endpoint, dialogs, paging, counts=None):
     """Use the same detached DTO for single-phone and full-roster readers."""
     states = tuple(
         item
@@ -182,7 +184,7 @@ def _phone_projection(hass, runtime, endpoint, dialogs, paging):
                          if getattr(runtime, "queues", None) is not None else []),
         "state": state,
         "calls": calls,
-        "mailbox": mailbox_state(hass, endpoint.endpoint_id),
+        "mailbox": mailbox_state(hass, endpoint.endpoint_id, counts=counts),
     }
 
 

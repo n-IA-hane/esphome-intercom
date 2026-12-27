@@ -147,7 +147,7 @@ class VoicemailMenu:
             archive = self.services.archive
             # Numbering is a snapshot. Another call's delete/new message never
             # turns this session's selected number into a different message.
-            messages = tuple(entry["id"] for entry in archive.list(self.mailbox_id))
+            messages = archive.message_ids(self.mailbox_id)
             self.call.record(CallActivityKind.VOICEMAIL_MENU_READY, activity_account=self.mailbox_id)
             selected, play = 0, True
             if self.selection:
@@ -209,7 +209,7 @@ class VoicemailMenu:
                 elif digit == "3":
                     play = True
                 elif digit == "*":
-                    await self.say("count", count=len(archive.list(self.mailbox_id)))
+                    await self.say("count", count=sum(archive.counts(self.mailbox_id)))
                     await self.say("choices")
                 else:
                     await self.say("invalid")

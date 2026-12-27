@@ -17,6 +17,7 @@ from homeassistant.components.media_player import MediaClass
 from homeassistant.components.media_source import BrowseMediaSource, PlayMedia, Unresolvable
 from homeassistant.util import dt as dt_util
 
+from ...core.media_archive import transcript
 from .. import DOMAIN
 from ..configuration.entry import config_entry
 from ..runtime.entry import runtime_data
@@ -41,11 +42,6 @@ async def messages_for(hass, endpoint):
             or owner_id(entry, endpoint) != key or not permitted(hass, endpoint)):
         return {}
     return rows
-
-
-def transcript(message):
-    result = message.get("transcription") or {}
-    return result.get("text", "").strip() if result.get("status") == "complete" else ""
 
 
 def text_item(parent, identity, when, peer):

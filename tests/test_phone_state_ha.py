@@ -485,7 +485,7 @@ async def test_mailbox_change_does_not_bind_an_unrelated_active_call(
     monkeypatch.setattr(
         phone_state,
         "mailbox_state",
-        lambda _hass, _endpoint: {
+        lambda _hass, _endpoint, *, counts=None: {
             "enabled": True,
             "waiting": bool(count),
             "new": count,

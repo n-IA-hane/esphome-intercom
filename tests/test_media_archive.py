@@ -805,3 +805,64 @@ async def test_earlier_message_stays_playable_when_its_new_record_cannot_be_save
     message, = archive.list("test")
     assert message["id"].startswith("Test/Casa-20") and not old.exists() and not text.exists()
     assert archive.segment_path(message["id"], "test").is_file()
+
+
+def test_quota_skips_links_unrelated_files_and_active_private_segments(tmp_path, module):
+    private = tmp_path / "private"
+    public = module.mailbox_media.media_root(private)
+    folder = private / "Desk"
+    folder.mkdir(parents=True)
+    (private / "legacy").write_bytes(b"12")
+    name = "Caller-2026-12-27_09-30-45"
+    (folder / f"{name}.json").write_bytes(b"123")
+    (folder / f"{name}-000.wav").write_bytes(b"1234")
+    (folder / "diagnostics.json").write_bytes(b"ignored")
+    (folder / f"{name}-001.wav").symlink_to(private / "legacy")
+    (private / "Alias").symlink_to(folder)
+    audio = public / "Desk"
+    (audio / "txt").mkdir(parents=True)
+    (audio / "message.opus").write_bytes(b"12345")
+    (audio / "txt" / "note").write_bytes(b"123456")
+    (audio / "alias").symlink_to(private / "legacy")
+    (public / "Alias").symlink_to(audio)
+    (public / "Other").mkdir()
+    (public / "Other" / "txt").symlink_to(audio / "txt")
+    assert module._audio_bytes(private) == 20
+    assert module._audio_bytes(private, (f"Desk/{name}",)) == 13
+
+
+async def test_archive_views_follow_ownership_order_and_read_changes(archive, module, monkeypatch):
+    now = 1700000000
+    monkeypatch.setattr(module.time, "time", lambda: now)
+    fmt = module.AudioFormat(16000, frame_ms=20)
+    for owner, kind in (("desk", "voicemail"), ("desk", "recording"), ("other", "voicemail"), ("desk", "voicemail")):
+        writer = await archive.begin(owner, kind=kind)
+        assert writer.offer(bytes(640), fmt)
+        await writer.finish()
+        now += 1
+    ids = archive.message_ids("desk")
+    assert ids == tuple(entry["id"] for entry in archive.list("desk"))
+    assert len(ids) == 2 and ids[0] == writer.identity
+    before = archive.mailbox_counts()
+    await archive.mark_read(ids[0], "desk")
+    assert before == {"desk": (2, 0), "other": (1, 0)}
+    assert archive.mailbox_counts() == {"desk": (1, 1), "other": (1, 0)}
+    groups, texts = archive.media_folders({"desk"})
+    assert not texts and set(groups) == {("desk", "voicemail"), ("desk", "recording")}
+    assert {identity for identity, _ in groups["desk", "voicemail"]} == set(ids)
+    await archive.delete(ids[1], "desk")
+    assert archive.message_ids("desk") == ids[:1]
+    assert archive.mailbox_counts()["desk"] == archive.counts("desk") == (0, 1)
+
+
+async def test_active_call_uses_same_second_slot_only_in_its_folder(archive, module, monkeypatch):
+    monkeypatch.setattr(module.time, "time", lambda: 1700000000.2)
+    first = await archive.begin("one", caller="First", account_name="Desk")
+    other = await archive.begin("two", caller="Second", account_name="Other")
+    third = await archive.begin("three", caller="Third", account_name="Desk")
+    try:
+        date = module.mailbox_media.message_date(first.identity)
+        assert other.identity == f"Other/Second-{date}"
+        assert third.identity == f"Desk/Third-{date}-2"
+    finally:
+        await asyncio.gather(first.finish(), other.finish(), third.finish())

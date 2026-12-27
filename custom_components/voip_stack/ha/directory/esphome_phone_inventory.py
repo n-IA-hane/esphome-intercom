@@ -33,7 +33,7 @@ async def _get_voip_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
     """Read the canonical account without creating or changing an endpoint."""
     from ...core import sip
     from .device_resolver import get_resolver
-    from .mailbox_snapshot import mailbox_snapshot
+    from .mailbox_snapshot import mailbox_counts, mailbox_snapshot
     from ..configuration.parking_config import parking_settings
     from ..configuration.account_records import phone_endpoint_id, phone_subentries
     from ..runtime.entry import sip_registrar
@@ -47,6 +47,7 @@ async def _get_voip_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
     registrar = sip_registrar(hass)
     registered = {row.id.casefold(): row for row in registrar.registered_roster_entries()} if registrar is not None and registrar.enabled else {}
     parking = parking_settings(hass)
+    counts = mailbox_counts(hass)
     result = []
     for row in phone_subentries(entry):
         endpoint = registry.get(phone_endpoint_id(row))
@@ -69,7 +70,7 @@ async def _get_voip_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
             "sip_transport": wire.get("sip_transport", ""),
             "extension": endpoint.extension, "ring_group": endpoint.ring_group, "queues": list(endpoint.queues),
             "conference_group": endpoint.conference_group, "conference_ring": endpoint.conference_ring,
-            "capabilities": sorted(endpoint.capabilities), "voicemail": mailbox_snapshot(hass, endpoint.endpoint_id),
+            "capabilities": sorted(endpoint.capabilities), "voicemail": mailbox_snapshot(hass, endpoint.endpoint_id, counts=counts),
             "parking": {"enabled": bool(parking.get("enabled")), "unavailable_reason": parking.get("unavailable_reason", "")},
         })
     return result

@@ -88,13 +88,18 @@ def published_size(root: Path) -> int:
     if base.is_symlink() or not base.is_dir():
         return 0
     size = 0
-    for folder in base.iterdir():
-        if folder.is_symlink() or not folder.is_dir():
-            continue
-        for directory in (folder, folder / "txt"):
-            if not directory.is_symlink() and directory.is_dir():
-                size += sum(path.stat().st_size for path in directory.iterdir()
-                            if not path.is_symlink() and path.is_file())
+    with os.scandir(base) as folders:
+        for folder in folders:
+            if not folder.is_dir(follow_symlinks=False):
+                continue
+            with os.scandir(folder) as files:
+                for item in files:
+                    if item.is_file(follow_symlinks=False):
+                        size += item.stat(follow_symlinks=False).st_size
+                    elif item.name == "txt" and item.is_dir(follow_symlinks=False):
+                        with os.scandir(item) as texts:
+                            size += sum(text.stat(follow_symlinks=False).st_size for text in texts
+                                        if text.is_file(follow_symlinks=False))
     return size
 
 

@@ -17,7 +17,7 @@ from homeassistant.components.media_source import (
 )
 from homeassistant.util import dt as dt_util
 
-from ...core.media_archive import ArchiveError, ArchiveEntry, published_audio_path
+from ...core.media_archive import ArchiveError, ArchiveEntry, checked_audio_path, published_audio_path
 from .. import DOMAIN
 
 
@@ -47,13 +47,13 @@ def audio_items(root: Path, key: str, entries: list[ArchiveEntry]) -> list[Brows
     return result
 
 
-def available_audio(root: Path, groups: dict[tuple[str, str], list[ArchiveEntry]]) -> set[tuple[str, str]]:
+def available_audio(root: Path, groups: dict[tuple[str, str], list[tuple[str, str]]]) -> set[tuple[str, str]]:
     """Stop at the first playable file for each account and category."""
     result = set()
     for key, entries in groups.items():
-        for entry in entries:
+        for identity, filename in entries:
             try:
-                published_audio_path(root, entry)
+                checked_audio_path(root, identity, filename)
             except (ArchiveError, OSError):
                 continue
             result.add(key)
