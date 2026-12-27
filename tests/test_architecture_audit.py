@@ -160,3 +160,20 @@ def test_declared_mixed_file_is_still_checked_not_exempted(source):
     policy["modules"]["mixed.py"] = {"layer": "pbx", "component": "pbx.call", "target": "pbx/call/mixed.py", "review": "split required"}
     write("mixed.py", "import homeassistant.core\n")
     assert findings(audit.scan(root, policy), "dependency")
+
+
+def test_longest_module_owner_respects_dotted_names_and_exports():
+    from types import SimpleNamespace
+
+    modules = {
+        "pbx": SimpleNamespace(exports={"relay": "drivers.media"}),
+        "pbx.calls": SimpleNamespace(exports={"start": "apps.dial.start"}),
+        "pbx.calls.live": SimpleNamespace(exports={}),
+        "apps.dial": SimpleNamespace(exports={}),
+    }
+    walker = audit.Walker(modules["pbx"], modules, {})
+    assert walker.canonical("pbx.calls.start.now") == "apps.dial.start.now"
+    assert walker.target_module("pbx.calls.live") == "pbx.calls.live"
+    assert walker.target_module("pbx.calls.live.run") == "pbx.calls.live"
+    assert walker.target_module("pbx.calls.liveview") == "pbx.calls"
+    assert walker.target_module("other.module") == "other.module"

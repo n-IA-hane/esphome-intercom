@@ -196,24 +196,27 @@ class Walker(ast.NodeVisitor):
             visited.add(value)
             replacement = None
             # Re-exported/aliased symbols retain the implementation owner.
-            for name in sorted(self.modules, key=len, reverse=True):
-                if value.startswith(name + "."):
-                    suffix = value[len(name) + 1:]
-                    head, dot, rest = suffix.partition(".")
-                    exported = self.modules[name].exports.get(head)
-                    if exported and exported != f"{name}.{head}":
-                        replacement = exported + (dot + rest if dot else "")
-                    break
+            name = self._module_prefix(value.rpartition(".")[0])
+            if name:
+                head, dot, rest = value[len(name) + 1:].partition(".")
+                exported = self.modules[name].exports.get(head)
+                if exported and exported != f"{name}.{head}":
+                    replacement = exported + (dot + rest if dot else "")
             if replacement is None:
                 break
             value = replacement
         return value
 
+    def _module_prefix(self, value):
+        """Look up the longest dotted prefix without sorting the whole project."""
+        while value:
+            if value in self.modules:
+                return value
+            value = value.rpartition(".")[0]
+        return None
+
     def target_module(self, value):
-        for name in sorted(self.modules, key=len, reverse=True):
-            if value == name or value.startswith(name + "."):
-                return name
-        return value
+        return self._module_prefix(value) or value
 
     def relative(self, name, level=0):
         if not level:
@@ -441,8 +444,8 @@ def dependency_findings(modules, imports, policy):
     for edge in imports:
         source = modules[edge.source]
         if edge.member:
-            canonical = Walker(source, modules, policy).canonical(edge.target)
-            target_name = Walker(source, modules, policy).target_module(canonical)
+            walker = Walker(source, modules, policy)
+            target_name = walker.target_module(walker.canonical(edge.target))
         else:
             target_name = edge.target
         target = modules.get(target_name)
