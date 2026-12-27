@@ -119,3 +119,58 @@ def call_photo_id(hass, runtime, session, direction, viewer, offer, fallback):
             cache.popitem(last=False)
         cache[pid] = image
     return pid
+
+
+def account_photo_id(hass, entry, identity, *, viewer=""):
+    """Use the account's own picture or an explicitly linked, visible contact."""
+    from ..configuration.destination_visibility import viewer_id
+    from .photo_http import offered_photo
+
+    runtime = entry.runtime_data
+    store = runtime.contacts
+    if store is None or runtime.contact_photos is None:
+        return ""
+    key = viewer_id(entry, identity)
+    if not key:
+        return ""
+    if viewer:
+        reader = viewer_id(entry, viewer)
+        allowed = store.destination_viewers(key)
+        if not reader or store.destination_visibility(key) == "hidden" or (allowed and reader not in allowed):
+            return ""
+    pid = store.fallback_photo("sip_account", identity)
+    if not pid and (contact := store.contact_for_account(entry.entry_id, key)) and contact.enabled:
+        if viewer:
+            ref = ((contact.source_id, contact.id) if contact.has_directory_target() else ("sip_account", key))
+            pid = offered_photo(hass, viewer, ref)
+        else:
+            pid = contact.photo
+    return pid
+
+
+def connected_phone_photo(hass, lease, call_id, viewer, user):
+    """Offer the current callee only to the same registered phone that called."""
+    from ..configuration.entry import config_entry
+    from .photo_http import phone_photo_url
+
+    entry = config_entry(hass)
+    runtime = entry.runtime_data if entry else None
+    if not runtime or not runtime.physical_phones or not runtime.physical_phones.caller_image_png(lease):
+        return ""
+    session = runtime.sip.get_session(call_id)
+    if (not session or not session.live or session.participants.source_endpoint_id != viewer
+            or session.metadata.get("conference_room") or session.route_kind == "paging"):
+        return ""
+    parties = session.participants
+    if not parties.dest_endpoint_id and len(parties.ring_endpoint_ids) > 1:
+        return ""
+    peer = runtime.endpoints.get(parties.dest_endpoint_id or parties.target_endpoint_id)
+    if not peer or peer.endpoint_id == viewer or (user and user not in (peer.username, peer.sip_uri_user, peer.extension)):
+        return ""
+    pid = account_photo_id(hass, entry, peer.endpoint_id, viewer=viewer)
+    if not pid:
+        return ""
+    try:
+        return phone_photo_url(hass, runtime, pid, png=True)
+    except (TypeError, ValueError):
+        return ""

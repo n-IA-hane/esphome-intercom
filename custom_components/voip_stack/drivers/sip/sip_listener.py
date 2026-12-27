@@ -76,7 +76,7 @@ from ...core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from ...core import sdp, sip, sip_transfer
 from ...core.sip_stun import binding_keepalive_response
 from ...core.codec_policy import CodecPolicy
-from ...core.sip_transport import SipResponseMailbox, bind_flow_usage
+from ...core.sip_transport import SIP_UDP_SAFE_REQUEST_BYTES, SipResponseMailbox, bind_flow_usage
 from ...core.sip_dialog import (
     SubscriptionDialog,
     DialogKey,
@@ -833,17 +833,35 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         body: bytes = b"", to_tag: str = "", decline_reason: str = "",
         extra_headers: tuple[tuple[str, str], ...] = (),
     ) -> bytes:
-        return sip.build_uas_response(
-            request,
-            status,
-            reason,
-            contact_uri=self._contact_for_request(request, transport=self.signaling_transport, addr=addr),
-            to_tag=to_tag,
-            top_via=_response_via_header(request, addr),
-            body=body,
-            extra_headers=extra_headers,
-            decline_reason=_identity_header(decline_reason),
-        )
+        picture = ()
+        if request.method == "INVITE" and status in (180, 183, 200) and not sip.extract_tag(request.header("To")):
+            key = request.header("Call-ID")
+            pending = self.pending_invites.get(key)
+            dialog = self.active_dialogs.get(key) if pending is None else None
+            initial = pending.identity if pending else dialog.invite if dialog else None
+            if dialog and not initial and dialog.delayed_offer:
+                initial = dialog.delayed_offer.initial_invite
+            owner = pending or dialog
+            if (owner and initial and initial.icon_updates and owner.to_tag == to_tag
+                    and _same_request_transaction(request, owner.request, addr, owner.addr)):
+                picture = initial.icon_updates.picture(owner.connected_identity_user, status=status)
+        def render(headers):
+            return sip.build_uas_response(
+                request,
+                status,
+                reason,
+                contact_uri=self._contact_for_request(request, transport=self.signaling_transport, addr=addr),
+                to_tag=to_tag,
+                top_via=_response_via_header(request, addr),
+                body=body,
+                extra_headers=headers,
+                decline_reason=_identity_header(decline_reason),
+            )
+
+        response = render(extra_headers + picture)
+        if picture and self.signaling_transport == "UDP" and len(response) > SIP_UDP_SAFE_REQUEST_BYTES:
+            return render(extra_headers)
+        return response
 
     def _send_response_bytes(self, raw: bytes, addr, status: int, reason: str) -> bool:
         if not self._send(raw, addr):

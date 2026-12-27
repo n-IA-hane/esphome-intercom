@@ -185,3 +185,25 @@ def test_local_icon_requires_an_authenticated_registered_owner(auth, lease, sour
     assert current_icon_uri(session, "recipient") == (ICON if visible else "")
     session.update_participants(source_endpoint_id="replacement")
     assert not current_icon_uri(session, "recipient")
+
+
+def test_connected_image_retransmissions_and_changed_identity():
+    from custom_components.voip_stack.drivers.sip.sip_server_state import IconUpdates
+
+    first, second = "http://pbx.example/one.png", "http://pbx.example/two.png"
+    images = {"101": first, "102": second}
+    icons = IconUpdates(connected=lambda user: images.get(user, ""))
+    assert icons.picture("101", status=180) == (("Caller-Image", first),)
+    assert icons.picture("102", status=200) == (("Caller-Image", second),)
+    images.clear()
+    assert icons.picture("102", status=200) == (("Caller-Image", second),)
+    assert not icons.picture("102")
+    images["101"] = first
+    assert icons.picture("101") == (("Caller-Image", first),)
+
+
+@pytest.mark.parametrize("value", ["", "file:///a", "http://p/\r\nOther: x", "http://p/" + "x" * 119])
+def test_unusable_managed_image_is_omitted(value):
+    from custom_components.voip_stack.drivers.sip.sip_server_state import IconUpdates
+
+    assert not IconUpdates(connected=lambda _: value).picture("101", status=180)

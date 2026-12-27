@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Self
 
 from ...core import sdp, sip
 from ...core.sip_alert import alert_key
+from .caller_icons import image_header
 from ...core.sip_invite_size import compact_invite
 from ...core.sip_transport import SIP_UDP_SAFE_REQUEST_BYTES, udp_fallback_allowed_before_send
 
@@ -94,12 +95,7 @@ class InviteExchange:
         hints = []
         if not answer_mode and alert_info:
             hints.append(("Alert-Info", f"<http://127.0.0.1>;info={alert_key(alert_info)}"))
-        if (caller_icon and len(caller_icon) <= 512 and caller_icon.startswith(("http://", "https://"))
-                and caller_icon.isascii() and all(32 < ord(c) < 127 and c not in '<>"' for c in caller_icon)):
-            if caller_image_header:
-                hints.append(("Caller-Image", caller_icon))
-            else:
-                hints.append(("Call-Info", f"<{caller_icon}>;purpose=icon"))
+        hints.extend(image_header(caller_icon, handset=caller_image_header))
         while hints:
             decorated = sip.build_request("INVITE", routing.request_uri, [*headers, *hints], body)
             if transport.upper() != "UDP" or len(decorated) <= SIP_UDP_SAFE_REQUEST_BYTES:

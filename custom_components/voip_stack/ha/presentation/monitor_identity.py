@@ -4,8 +4,7 @@ from homeassistant.helpers import device_registry as dr
 
 from ...core import sip
 from ..configuration.account_records import phone_subentry_by_endpoint_id
-from ..configuration.destination_visibility import viewer_id
-from ..contacts.call_photo import call_photo_id
+from ..contacts.call_photo import account_photo_id, call_photo_id
 from ..contacts.photo_http import offered_photo, photo_path
 from ..runtime.esphome_inventory import device_info, runtime_for_entry
 
@@ -18,30 +17,6 @@ def _photo(runtime, pid):
 
 def account_photo(hass, entry, identity, *, viewer=""):
     return _photo(entry.runtime_data, account_photo_id(hass, entry, identity, viewer=viewer))
-
-
-def account_photo_id(hass, entry, identity, *, viewer=""):
-    """Use the account's own picture or an explicitly linked, visible contact."""
-    runtime = entry.runtime_data
-    store = runtime.contacts
-    if store is None or runtime.contact_photos is None:
-        return ""
-    key = viewer_id(entry, identity)
-    if not key:
-        return ""
-    if viewer:
-        reader = viewer_id(entry, viewer)
-        allowed = store.destination_viewers(key)
-        if not reader or store.destination_visibility(key) == "hidden" or (allowed and reader not in allowed):
-            return ""
-    pid = store.fallback_photo("sip_account", identity)
-    if not pid and (contact := store.contact_for_account(entry.entry_id, key)) and contact.enabled:
-        if viewer:
-            ref = ((contact.source_id, contact.id) if contact.has_directory_target() else ("sip_account", key))
-            pid = offered_photo(hass, viewer, ref)
-        else:
-            pid = contact.photo
-    return pid
 
 
 def _handset(hass, entry, peer, user, display):

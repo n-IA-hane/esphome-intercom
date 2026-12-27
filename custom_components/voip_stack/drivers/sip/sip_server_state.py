@@ -21,6 +21,7 @@ from typing import Any, Awaitable, Callable, Protocol
 from collections.abc import Mapping
 from ...core.media_address import MediaEndpoint
 from .sip_listener_request import SipRequestResult
+from .caller_icons import image_header
 from ...core.audio_format import AudioFormat
 from ...core.audio_capabilities import AudioCapabilities
 from ...core.media.capability import MediaCompatibility
@@ -57,6 +58,21 @@ class IconUpdates:
     """A private observer shared only by copies of one admitted ingress."""
 
     publish: Callable[[str], None] | None = field(default=None, repr=False)
+    connected: Callable[[str], str] | None = field(default=None, repr=False)
+    response_status: int = 0
+    response_image: str = field(default="", repr=False)
+
+    def picture(self, user: str, *, status: int = 0) -> tuple[tuple[str, str], ...]:
+        """Freeze each INVITE response for replay. UPDATE uses the current participant."""
+        if self.connected is None:
+            return ()
+        if status and status == self.response_status:
+            url = self.response_image
+        else:
+            url = self.connected(user)
+            if status:
+                self.response_status, self.response_image = status, url
+        return image_header(url, handset=True)
 
 
 @dataclass(frozen=True, slots=True)

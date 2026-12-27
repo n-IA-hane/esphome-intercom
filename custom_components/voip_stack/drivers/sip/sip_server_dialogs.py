@@ -162,7 +162,8 @@ class SipServerDialogs:
         key = DialogKey.for_uas_dialog(dialog.request, local_tag=dialog.to_tag)
         if expected_key is not None and key != expected_key:
             return False
-        identity_uri = str(sip.parse_sip_uri(uri))
+        identity = sip.parse_sip_uri(uri)
+        identity_uri = str(identity)
         identity_name = str(name or "")
         sip.format_name_addr(identity_uri, identity_name)
 
@@ -194,7 +195,7 @@ class SipServerDialogs:
             # Sender identity persists after sending, independent of the response.
             dialog.local_uri = identity_uri
             dialog.local_display_name = identity_name
-            dialog.connected_identity_user = sip.parse_sip_uri(identity_uri).user
+            dialog.connected_identity_user = identity.user
             dialog.connected_identity_name = identity_name
             dialog.connected_identity_sent = True
 
@@ -204,6 +205,7 @@ class SipServerDialogs:
             "UPDATE",
             local_uri=identity_uri,
             local_display_name=identity_name,
+            connected_user=identity.user,
             is_current=owned,
             on_sent=sent,
         )
@@ -220,6 +222,7 @@ class SipServerDialogs:
         *,
         local_uri: str = "",
         local_display_name: str | None = None,
+        connected_user: str = "",
         extra_headers: tuple[tuple[str, str], ...] = (),
         body: bytes = b"",
         content_type: str = "",
@@ -249,29 +252,39 @@ class SipServerDialogs:
             remote_tag = sip.extract_tag(dialog.request.header("From"))
             local_uri = local_uri or dialog.local_uri or _uri_text_from_header(dialog.request.header("To"))
             try:
-                request = build_dialog_request(
-                    method,
-                    call_id=call_id,
-                    local_tag=dialog.to_tag,
-                    remote_tag=remote_tag,
-                    cseq=dialog.local_cseq,
-                    local_uri=local_uri,
-                    remote_uri=remote_uri,
-                    remote_target_uri=remote_target_uri,
-                    route_set=dialog.route_set,
-                    contact_uri=self._contact_for_request(dialog.request, transport=dialog.transport),
-                    transport=dialog.transport,
-                    local_display_name=(dialog.local_display_name
-                                        if local_display_name is None else local_display_name),
-                    remote_display_name=dialog.remote_display_name,
-                    extra_headers=extra_headers,
-                    content_type=content_type,
-                    body=body,
-                )
+                def render(headers):
+                    return build_dialog_request(
+                        method,
+                        call_id=call_id,
+                        local_tag=dialog.to_tag,
+                        remote_tag=remote_tag,
+                        cseq=dialog.local_cseq,
+                        local_uri=local_uri,
+                        remote_uri=remote_uri,
+                        remote_target_uri=remote_target_uri,
+                        route_set=dialog.route_set,
+                        contact_uri=self._contact_for_request(dialog.request, transport=dialog.transport),
+                        transport=dialog.transport,
+                        local_display_name=(dialog.local_display_name
+                                            if local_display_name is None else local_display_name),
+                        remote_display_name=dialog.remote_display_name,
+                        extra_headers=headers,
+                        content_type=content_type,
+                        body=body,
+                    )
+
+                request = render(extra_headers)
                 target_addr = dialog.addr
                 if dialog.transport == "UDP":
                     target = self._next_hop_target(request.routing.next_hop_uri)
                     target_addr = (target.host, int(target.port or 5060))
+                # A refreshed target must not redirect an image capability to a different flow.
+                if (connected_user and target_addr == dialog.addr and dialog.invite
+                        and (icons := dialog.invite.icon_updates) and (picture := icons.picture(connected_user))):
+                    from ...core.sip_transport import SIP_UDP_SAFE_REQUEST_BYTES
+                    decorated = render(extra_headers + picture)
+                    if dialog.transport != "UDP" or len(decorated.raw) <= SIP_UDP_SAFE_REQUEST_BYTES:
+                        request = decorated
             except (TypeError, ValueError, sip.SipError) as err:
                 _LOGGER.warning(
                     "SIP %s routing rejected call_id=%s: %s", method, call_id, err

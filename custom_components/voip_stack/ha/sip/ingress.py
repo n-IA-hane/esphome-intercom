@@ -117,8 +117,19 @@ class SipIngressPolicy:
                 return runtime.directory.caller_display_name(user)
             return ""
 
-        return ingress.apply_caller_identity(request, classified, display_name=display_name,
+        result = ingress.apply_caller_identity(request, classified, display_name=display_name,
             trunk_config=lambda identity: trunk_config(self.hass, trunk_id=identity) if identity else trunk_config(self.hass))
+
+        if (result.icon_updates and not result.received_via_trunk and result.offer_contact
+                and len(result.offer_contact.contact_leases) == 1):
+            from functools import partial
+            from ..contacts.call_photo import connected_phone_photo
+            lease = result.offer_contact.contact_leases[0]
+            runtime = runtime_data(self.hass)
+            if runtime and runtime.physical_phones and runtime.physical_phones.caller_image_png(lease):
+                result.icon_updates.connected = partial(connected_phone_photo, self.hass, lease,
+                    result.call_id, result.identified_source_endpoint_id)
+        return result
 
     def codec_policy_for_invite(self, initial: SipInitialInvite) -> CodecPolicy:
         from ..configuration.codec_settings import trunk_codec_policy

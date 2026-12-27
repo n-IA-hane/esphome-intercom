@@ -201,6 +201,13 @@ instead. This requires a verified local registration for that device.
 The phone must be able to reach the Home Assistant HTTP server. If the
 link would make a UDP request too large, the call continues without it.
 
+When a managed phone with that capability places a call, VoIP Stack can
+also return the visible account photo during ringing, early media and answer.
+A connected identity UPDATE can carry the new party's photo if the caller
+supports it. A group has no single photo while several members ring. The phone
+decides whether to display the image at each stage. The PBX omits the image
+if the registration or the viewer's access cannot be verified.
+
 Home Assistant produces the 96 by 96 PNG only when the phone requests
 it. Up to 16 recent conversions stay in memory. The original JPEG remains
 the only file. Replacing the photo changes the link. If the original
