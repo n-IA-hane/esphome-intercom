@@ -2205,10 +2205,9 @@ Only administrators and automations can change the setting.
 
 ## Place a scheduled announcement call
 
-An ordinary Home Assistant automation can call a SIP phone and speak after it
-answers, without a dashboard, browser microphone or ESPHome device placing the
-call. For example, call the bedroom on weekday mornings or deliver a spoken
-parcel notification. Home Assistant supplies the schedule or event trigger.
+An ordinary Home Assistant automation can call a phone, ring a group or leave
+a voicemail. Home Assistant supplies the schedule or event trigger and plays
+the audio. No dashboard or microphone is needed on the calling side.
 
 Choose **Add call destination > Automation**, name it `Wakeup-Caller`, and optionally
 assign an unused extension such as `660`. Then create the SIP account `bedroom`
@@ -2216,11 +2215,9 @@ and register its phone with VoIP Stack. The Automation contact is the caller's
 identity; the registered phone is the destination. The outgoing sequence below
 runs directly, without triggering that contact's incoming-call automation.
 
-In **VoIP Stack: Call**, set **Calling Automation contact** rather than
-**Calling phone** and enter the destination. This action waits for the final
-SIP answer and local media readiness. Subsequent call actions automatically use
-the outgoing call belonging to this automation execution.
-There is no separate event wait that could miss an immediate answer.
+In **VoIP Stack: Call**, set **Calling Automation contact** and enter the
+destination. The action waits until the recipient answers and the audio path
+is ready. Subsequent actions use the outgoing call owned by this execution.
 
 ```yaml
 alias: Weekday bedroom wake-up call
@@ -2290,13 +2287,42 @@ HA Delay is detected through this inactivity timeout, since the completed
 service action no longer owns the HA script. Keep explicit Hang up as the last
 action; the contact's incoming-call fallback does not route outgoing calls.
 
-Outgoing Automation calls support registered SIP accounts, reachable ESPHome
-phones, direct SIP addresses and external numbers through the selected available
-trunk. See [line selection and an external announcement](SIP_TRUNK.md#choose-an-outgoing-line).
-Browser destinations, groups and video origination are not supported on this
-path. Existing phone-originated calls keep their normal routing. Start the sequence from a
-normal time/event automation, not from a native VoIP call trigger that already
-owns another call. Administrators and automations may originate these calls.
+An outgoing Automation call supports these audio destinations.
+
+- A phone account with a registered SIP client, a connected Home Assistant
+  card, or both. The first client to answer receives the announcement.
+- A ring group. Its ringing order and timeout apply until one member answers.
+- A reachable ESPHome phone, a direct SIP address or an external number through
+  an available trunk. See [line selection and an external announcement](SIP_TRUNK.md#choose-an-outgoing-line).
+- An enabled voicemail box. Use `voicemail+3000` for extension `3000` or
+  `voicemail.kitchen` for account `kitchen`. Deposit works when the phone is
+  offline. Call waits for the recorder, then speech or recorded audio goes
+  straight to the mailbox. Hang up saves the message. The mailbox recording
+  limit still applies.
+
+For example, leave a reminder in the mailbox of extension `3000` without
+ringing the phone. Replace the extension and the TTS entity with your own.
+
+```yaml
+alias: Leave a morning reminder
+triggers:
+  - trigger: time
+    at: "08:00:00"
+actions:
+  - action: voip_stack.call
+    data:
+      source_automation: Wakeup-Caller
+      destination: "voicemail+3000"
+  - action: voip_stack.tts_say
+    data:
+      tts_entity_id: tts.piper
+      message: "The parcel is ready for collection."
+  - action: voip_stack.hangup
+mode: single
+```
+
+Administrators and automations can start the sequence from an ordinary time
+or event trigger. A native VoIP trigger already controls its incoming call.
 
 Two executions may call different available phones concurrently. An already
 claimed phone remains busy under the usual endpoint policy. Each execution

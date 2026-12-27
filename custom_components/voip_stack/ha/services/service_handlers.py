@@ -41,8 +41,11 @@ async def _handle_sip_hangup_service(call: ServiceCall) -> None:
 
     call_id = str(call.data.get("call_id") or "")
     application = automation_call(call.hass, call_id) if call_id else None
+    # An answering phone uses its own endpoint permissions and participation.
+    # It cannot claim the originating automation's controller or its actions.
     if application is not None and (
-        application.outgoing or current_execution.get() is not None or not call.data.get("device_id")
+        current_execution.get() is not None or not call.data.get("device_id")
+        or (application.outgoing and application.source_driver is None)
     ):
         application.claim(call)
         barrier = call_registry(call.hass).request_termination(

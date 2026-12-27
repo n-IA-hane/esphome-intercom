@@ -249,7 +249,10 @@ Explicit-call fields remain available for legacy YAML automations.
 Originate a call from Home Assistant.
 
 For a backend announcement, set `source_automation` to an enabled Automation
-contact's name or extension instead of selecting `device_id`. Set
+contact's name or extension instead of selecting `device_id`. A SIP account
+can answer from an open Dashboard, a registered phone or either one when
+both are available. You can also call a ring group or send the announcement
+straight to a mailbox with `voicemail+3000` for extension 3000. Set
 `answer_timeout` only for an explicit initial-attempt override (0-3600 seconds;
 omitted inherits account/PBX policy, zero is unlimited). After the destination answers and media
 is ready, the next `tts_say`, `play_media` or `hangup` automatically selects this

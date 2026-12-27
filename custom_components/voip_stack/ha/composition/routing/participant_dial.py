@@ -3,7 +3,7 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-"""Dial one account into an injected participation consumer.
+"""Dial accounts into an injected participation consumer.
 
 The account's SIP contacts and HA documents share admission, launch policy,
 media preparation and the first valid commit. The consumer receives a permanent
@@ -42,7 +42,7 @@ class ParticipantDialRuntime:
 
 async def dial_participation(runtime, session, member, peers, entries, *,
                              caller, ring_policy: RingPolicy, accept, selection=None):
-    """Return the common first-adoption outcome for one admitted account.
+    """Return the common first-adoption outcome for the admitted accounts.
 
     ``accept(driver, on_commit, on_connected)`` installs a membership and
     invokes the synchronous callback with its exact commit receipt. Captured
@@ -83,7 +83,7 @@ async def dial_participation(runtime, session, member, peers, entries, *,
             browser_legs_for_member=runtime.browser_legs_for_member,
             prepare_outbound_leg=runtime.prepare_outbound_leg,
             logical_endpoint_for_member=runtime.logical_endpoint_for_member),
-            call_id=session.call_id, members=[member], peers=peers, roster_entries=entries,
+            call_id=session.call_id, members=[member] if isinstance(member, str) else list(member), peers=peers, roster_entries=entries,
             local_name=caller, ring_policy=ring_policy,
             source=GroupOfferSource(call_id=session.call_id, rtp_port_index=0),
             selection=selection)
@@ -151,6 +151,9 @@ async def dial_participation(runtime, session, member, peers, entries, *,
 
                 on_rollback(undo)
                 dial.adopt(payload, participant, complete=False)
+                for endpoint_id in prepared.claims:
+                    if endpoint_id != participant.endpoint_id:
+                        dial.release_offered_claim(endpoint_id)
                 if binding.release_after_application is not None:
                     # The permanent SIP streams now own their individual leases,
                     # even if the waiter disappears during signaling completion.

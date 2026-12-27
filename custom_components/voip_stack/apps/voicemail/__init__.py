@@ -80,16 +80,20 @@ class VoicemailDeposit:
     detach_capture: Callable[[], None] | None = None
     removed: bool = False
 
+    async def open_writer(self) -> ArchiveWriter:
+        """Open this deposit on the current call before admitting any audio."""
+        self.call.require_current()
+        self.writer = await self.services.archive.begin(self.mailbox_id,
+            caller=self.recorded_caller or self.call.facts.caller,
+            caller_number=self.caller_number, caller_name=self.caller_name, caller_origin=self.caller_origin,
+            account_name=self.settings.account_name, audio_format=self.settings.audio_format)
+        self.call.require_current()
+        return self.writer
+
     async def run(self) -> None:
         """Play the greeting and record accepted caller audio into this mailbox."""
         try:
-            self.call.require_current()
-            writer = await self.services.archive.begin(self.mailbox_id,
-                caller=self.recorded_caller or self.call.facts.caller,
-                caller_number=self.caller_number, caller_name=self.caller_name, caller_origin=self.caller_origin,
-                account_name=self.settings.account_name, audio_format=self.settings.audio_format)
-            self.writer = writer
-            self.call.require_current()
+            writer = await self.open_writer()
             deadline = self.call.time() + self.settings.greeting_timeout
 
             async def spoken_greeting() -> None:

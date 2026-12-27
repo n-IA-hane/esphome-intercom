@@ -3,13 +3,14 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-"""Originate an application-owned SIP call for a normal HA automation."""
+"""Originate an audio call for a normal Home Assistant automation."""
 
 from __future__ import annotations
 
 from ...pbx.call.pending_route import PendingRoute
 
 from ...pbx.plan.directory import DirectoryService
+from ...pbx.plan.plan import PlanStep, StepKind
 from ..sip.trunk_access import admit_selection
 from ..automation.routing_automation import (
     admit_outgoing_route_choice, prepare_outgoing_route_request, request_route_window,
@@ -147,6 +148,24 @@ async def _dial_attempt(hass, registry, session, attempt, destination, timeout, 
             route_window.withdraw()
 
 
+def _attach_origin(hass, session, source, local_ip, controller, idle_timeout, factory=AutomationCall):
+    registry, call_id = session.state_runtime, session.call_id
+    application = factory(
+        hass, session, None, source, local_ip,
+        controller=controller, outgoing=True,
+    )
+    registry.own_resource(
+        call_id, f'automation:{call_id}', application, application.close,
+        stage=CleanupStage.MEDIA, generation=session.generation,
+    )
+    session.control.bind_application(application)
+    from ...pbx.call.application_receipt import ApplicationCommitReceipt
+    application.commit_receipt = ApplicationCommitReceipt.capture(session, application)
+    from ..automation.automation_call import bind_automation_policy
+    bind_automation_policy(application, idle_timeout)
+    return application
+
+
 async def _async_originate_application_call(
     call: ServiceCall, *, source=None, answer_mode="", audio_direction="sendrecv", on_preliminary, routes, preparation=None,
 ) -> dict:
@@ -221,6 +240,36 @@ async def _async_originate_application_call(
     resolver = replace(routes.resolver, local_ip=local_ip, sip_port=int(runtime.transport_config["sip_port"]),
         source_endpoint_id="", trunk_id="", incoming_trunk=False)
     dialer = replace(routes.dialer, local_ip=local_ip, config=runtime.transport_config, route_resolver=resolver)
+    decision = resolved.decision
+    step = PlanStep.from_decision(decision)
+    if not answer_mode and step.kind is StepKind.APPLICATION and decision.action is not RouteAction.VOICEMAIL:
+        raise ServiceValidationError("Choose a phone, ring group or voicemail deposit for an announcement")
+    if not answer_mode and (decision.action in {RouteAction.GROUP, RouteAction.VOICEMAIL}
+            or (step.kind is StepKind.DIAL and decision.action is not RouteAction.TRUNK
+                and dialer.browser_legs_for_member(destination, peers, entries))):
+        from ...core.sip import make_call_id
+        from .automation_contacts import dial_contacts
+
+        session = registry.upsert(routing_call_id or make_call_id("ha"), state=CallState.RINGING,
+            owner="automation", caller=source.display_name, callee=destination, route_kind="automation",
+            origin="automation", source_automation=source.id, direction="outgoing", ingress="extension",
+            caller_name=source.display_name, caller_number=source.extension,
+            policy_endpoint_ids=resolved.forwarded_endpoint_ids, application_ringing_owned=True)
+        on_preliminary(session)
+        if decision.action is RouteAction.VOICEMAIL:
+            from .automation_mailbox import MailboxAnnouncement
+            application = _attach_origin(hass, session, source, local_ip, call.context.id, idle_timeout,
+                factory=MailboxAnnouncement)
+            await application.open_mailbox(decision)
+        else:
+            application = _attach_origin(hass, session, source, local_ip, call.context.id, idle_timeout)
+            await dial_contacts(application, dialer, resolved, destination, peers, entries,
+                timeout=initial_route.ringing_timeout if initial_route.ringing_timeout is not None
+                else call.data.get("answer_timeout"))
+        application.require_current()
+        application.arm_deadline()
+        return {"call_id": session.call_id, "generation": session.generation}
+
     def prepare(target, resolution, *, initial=False, contact=None):
         from ...pbx.dial.preflight import endpoint_preflight_disposition
 
@@ -308,19 +357,7 @@ async def _async_originate_application_call(
                                    trunk_id=attempt.trunk_id, selection=attempt.selection)
         if attempt.endpoint_id:
             registry.claim_endpoint(call_id, attempt.endpoint_id, role='destination')
-        application = AutomationCall(
-            hass, session, None, source, local_ip,
-            controller=call.context.id, outgoing=True,
-        )
-        registry.own_resource(
-            call_id, f'automation:{call_id}', application, application.close,
-            stage=CleanupStage.MEDIA, generation=session.generation,
-        )
-        session.control.bind_application(application)
-        from ...pbx.call.application_receipt import ApplicationCommitReceipt
-        application.commit_receipt = ApplicationCommitReceipt.capture(session, application)
-        from ..automation.automation_call import bind_automation_policy
-        bind_automation_policy(application, idle_timeout)
+        application = _attach_origin(hass, session, source, local_ip, call.context.id, idle_timeout)
         async def install_attempt(target, selection, destination_selection=None):
             nonlocal attempt, client, destination, trunk_selection, peers, entries
             application.require_current()

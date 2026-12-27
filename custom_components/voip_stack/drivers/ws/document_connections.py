@@ -160,8 +160,13 @@ class PreparedDocumentEndpoint:
         """Accept the exact application receipt after it superseded Dial control."""
         receipt.require_current()
         self.validate(check_admission=False)
-        if (receipt.session is not self.session or receipt.media is not self.audio
-                or getattr(receipt.application, "driver", None) is not self.leg.driver
+        # A PCM application owns the consumer, while a room owns the port directly.
+        direct = receipt.media is self.audio and getattr(receipt.application, "driver", None) is self.leg.driver
+        consumer = (getattr(receipt.application, "source_driver", None) is self.leg.driver
+            and getattr(receipt.media, "audio_leg", None) is self.audio
+            and self.audio.attachment is not None and self.audio.attachment.current
+            and self.audio.attachment.owner is receipt.media)
+        if (receipt.session is not self.session or self.leg.driver is None or not (direct or consumer)
                 or self.leg.driver.session is not self.session
                 or self.leg.driver.leg is not self.leg):
             raise RuntimeError("The application did not adopt this prepared document")

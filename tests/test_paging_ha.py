@@ -76,10 +76,12 @@ async def test_registered_account_with_saved_ha_card_receives_paging(lab, monkey
             assert result["targets"] == [{"endpoint_id": "bedroom0", "status": "skipped", "reason": "browser path witness"}]
             browser.assert_called_once()
             assert not lab.phones[0].invites
-            with pytest.raises(ServiceValidationError, match="require a SIP or ESPHome destination"):
+            # Ordinary calls ring the remaining document and require a manual answer.
+            with pytest.raises(ServiceValidationError, match="did not answer: timeout"):
                 await lab.hass.services.async_call("voip_stack", "call", {
-                    "source_automation": "Wakeup-Caller", "destination": "bedroom0",
+                    "source_automation": "Wakeup-Caller", "destination": "bedroom0", "answer_timeout": 1,
                 }, blocking=True, return_response=True)
+            assert not lab.phones[0].invites
             assert_call_resources_released(lab)
             return
         browser.assert_not_called()
