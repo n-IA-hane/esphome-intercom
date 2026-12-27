@@ -509,10 +509,10 @@ class FfmpegVideoTranscoder:
                 "-fflags", "+discardcorrupt",
                 "-flags", "low_delay",
                 "-analyzeduration", "0",
-                # SDP already declares codec and payload type. A small probe
-                # prevents low-bitrate door cameras from adding seconds of
-                # startup latency while FFmpeg waits for 32 KiB of RTP.
-                "-probesize", "2048",
+                # A stationary H.264 camera may send one small IDR and only
+                # a few bytes per update. Start probing at FFmpeg's minimum
+                # so the first frame does not wait for kilobytes of motion.
+                "-probesize", "32" if self.input_format.encoding == "H264" else "2048",
                 "-f", "sdp",
                 "-i", "pipe:0",
                 "-map", "0:v:0",

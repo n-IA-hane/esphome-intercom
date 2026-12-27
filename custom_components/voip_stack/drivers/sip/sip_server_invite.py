@@ -1176,6 +1176,7 @@ class SipIncomingInvites:
                     sdp.negotiate_video_answer_directional(
                         request.body,
                         tuple(sdp.offered_video_formats(local_offer_sdp)),
+                        decode_baseline_family=self.enable_video_transcoding,
                     )
                     if local_offer_sdp
                     else sdp.negotiate_video_offer_directional(

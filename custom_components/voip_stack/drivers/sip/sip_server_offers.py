@@ -302,7 +302,7 @@ class SipServerOffers:
         parsed = sdp.parse_sdp(response.body)
         video_pair = (
             sdp.negotiate_video_answer_directional(
-                response.body, video_formats
+                response.body, video_formats, decode_baseline_family=self.enable_video_transcoding,
             )
             if int(local_video_rtp_port) > 0
             else None
