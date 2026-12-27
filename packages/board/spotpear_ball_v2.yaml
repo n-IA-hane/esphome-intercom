@@ -20,6 +20,8 @@ esp32:
     advanced:
       compiler_optimization: PERF
     sdkconfig_options:
+      # Return Wi-Fi receive buffers before concurrent music and speech downloads can starve RTP.
+      CONFIG_LWIP_L2_TO_L3_COPY: y
       CONFIG_SPIRAM_FETCH_INSTRUCTIONS: y
       CONFIG_SPIRAM_RODATA: n
       CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: y

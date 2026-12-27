@@ -596,6 +596,13 @@ def test_ws3_public_profile_omits_jpeg_receiver_without_both_features(tmp_path, 
     assert 'esp_video_renderer' not in providers
 
 
+@pytest.mark.parametrize("board", ["spotpear-ball-v2", "waveshare-s3-touch-lcd-1.85c-box-v2"])
+def test_full_audio_keeps_wifi_rx_buffers_available_during_http_playback(board):
+    config = profile(f"full-experience/single-bus/{board}-full-afe.yaml")
+    sdk = config["esp32"]["framework"]["sdkconfig_options"]
+    assert sdk["CONFIG_LWIP_L2_TO_L3_COPY"] == "y"
+
+
 def test_p4_sip_only_uses_espressif_hosted_video_receive_depths() -> None:
     config = profile('voip-only/single-bus/waveshare-p4-touch-videophone-jpeg.yaml')
     sdk = config['esp32']['framework']['sdkconfig_options']
