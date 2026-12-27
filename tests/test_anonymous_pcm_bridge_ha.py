@@ -5,15 +5,18 @@ import audioop
 from dataclasses import dataclass, replace
 from itertools import product
 import struct
+import time
 
 import pytest
 
 from custom_components.voip_stack.core import rtp, sdp, sip
+from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 from custom_components.voip_stack.ha.runtime.entry import sip_registrar
-from custom_components.voip_stack.ha.sip.capabilities import async_probe
+from custom_components.voip_stack.ha.directory.directory_runtime import roster_from_peers
+from custom_components.voip_stack.ha.sip import invite_router
 from .support.sip_invite_auth import send_authenticated_invite
 from .test_automation_originate_ha import (
-    PHONE_PASSWORD, assert_call_resources_released, lab as lab, refresh_shared_phone,
+    PHONE_PASSWORD, assert_call_resources_released, lab as lab, refresh_shared_phone, register_shared_phone,
 )
 
 pytestmark = pytest.mark.ha
@@ -116,36 +119,16 @@ async def exchange(source, microphone, source_sdp, sink, speaker, sink_sdp, leve
     assert received == speaker.rx_rate * 80 // 1000
 
 
-async def busy_refresh(lab, target, monkeypatch):
-    """A temporary busy reply during a call must not change accepted media."""
-    binding, = sip_registrar(lab.hass).registered_contacts("bedroom1")
-    deadline = binding.capability_valid_until
-    original = target.datagram_received
-    requests = []
-
-    def busy(raw, address):
-        msg = sip.parse_message(raw)
-        if msg.method == "OPTIONS":
-            requests.append(msg)
-            target.respond(msg, address, 486)
-        else:
-            original(raw, address)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(target, "datagram_received", busy)
-        binding.capability_probe_due = True
-        await async_probe(lab.hass, "bedroom1", binding.capability_generation)
-    assert requests
-    assert binding.capabilities_fresh and binding.capability_valid_until == deadline
-
-
-@pytest.mark.parametrize("left,right", CASES, ids=peer_id)
-async def test_anonymous_audio_bridge(lab, monkeypatch, left, right):
-    caller, target = lab.phones
+async def register_pair(lab, left, right):
     for index, profile in enumerate((left, right)):
         row = await refresh_shared_phone(lab, index, capabilities=profile.description(0, PAYLOADS))
         assert not row.sip_contacts.media.user_agent
 
+
+async def call(lab, monkeypatch, left, right, *, reverse=False, during_call=None):
+    source, destination = (1, 0) if reverse else (0, 1)
+    caller, target = lab.phones[source], lab.phones[destination]
+    username = f"bedroom{source}"
     responses = asyncio.Queue()
     receive = caller.datagram_received
 
@@ -159,14 +142,14 @@ async def test_anonymous_audio_bridge(lab, monkeypatch, left, right):
     monkeypatch.setattr(caller, "datagram_received", capture)
     target.auto_answer = False
     listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
-    local = str(sip.SipUri("bedroom0", *caller.transport.get_extra_info("sockname")))
-    remote = str(sip.SipUri("bedroom1", *listener))
+    local = str(sip.SipUri(username, *caller.transport.get_extra_info("sockname")))
+    remote = str(sip.SipUri(f"bedroom{destination}", *listener))
     ids = sip.SipDialogIds(call_id=sip.make_call_id("audio"), local_tag=sip.make_tag())
     headers = sip.dialog_headers(request_uri=remote, local_uri=local, remote_uri=remote,
         contact_uri=local, dialog=ids, method="INVITE", content_type="application/sdp")
     offer = left.description(caller.rtp_socket.getsockname()[1], PAYLOADS)
     signed = await send_authenticated_invite(caller.transport, listener,
-        sip.build_request("INVITE", remote, headers, offer), responses.get, "bedroom0", PHONE_PASSWORD)
+        sip.build_request("INVITE", remote, headers, offer), responses.get, username, PHONE_PASSWORD)
     assert not signed.header("User-Agent")
     await asyncio.wait_for(target.invited.wait(), 3)
     outgoing = target.last_request
@@ -190,10 +173,82 @@ async def test_anonymous_audio_bridge(lab, monkeypatch, left, right):
     session = lab.calls.get_session(ids.call_id)
     try:
         await exchange(caller, left, final.body, target, right, outgoing.body, 2000)
-        if left == right == NATIVE:
-            await busy_refresh(lab, target, monkeypatch)
+        if during_call is not None:
+            await during_call()
         await exchange(target, right, outgoing.body, caller, left, final.body, -3000)
     finally:
         target.remote_hangup()
         await asyncio.wait_for(session.terminated.wait(), 3)
     assert_call_resources_released(lab)
+
+
+@pytest.mark.parametrize("left,right", CASES, ids=peer_id)
+async def test_anonymous_audio_bridge(lab, monkeypatch, left, right):
+    await register_pair(lab, left, right)
+    await call(lab, monkeypatch, left, right)
+
+
+@pytest.mark.parametrize("second_line", [False, True], ids=["single-line", "shared-udp-socket"])
+async def test_busy_options_expire_and_recover_before_reverse_call(lab, monkeypatch, second_line):
+    """The first caller is the next destination, without a new REGISTER."""
+    await register_pair(lab, NATIVE, NATIVE)
+    # Use the current registered Contacts on both calls, not the lab's static roster.
+    monkeypatch.setattr(invite_router, "_roster_from_peers", roster_from_peers)
+    registrar = sip_registrar(lab.hass)
+    caller = lab.phones[0]
+    if second_line:
+        registrar.update_accounts([*registrar.accounts.values(), SipAccount("bedroom2", "Second", PHONE_PASSWORD)])
+        await register_shared_phone(lab, 2, network=True, peer=caller)
+        sibling, = registrar.registered_contacts("bedroom2")
+        sibling_observation = sibling.capability_observation_id
+        assert sibling.capabilities_fresh
+    binding, = registrar.registered_contacts("bedroom0")
+    previous = binding.capability_observation_id
+    original = caller.datagram_received
+    replies = []
+    requests = []
+
+    def respond(raw, address):
+        msg = sip.parse_message(raw)
+        if msg.method == "OPTIONS":
+            requests.append((sip.parse_sip_uri(msg.uri).user, caller.bye.is_set()))
+            if len(replies) < 2:
+                replies.append(486)
+                caller.respond(msg, address, 486)
+                return
+            replies.append(200)
+        original(raw, address)
+
+    monkeypatch.setattr(caller, "datagram_received", respond)
+
+    async def expire_while_busy():
+        # Shorten just the observation lifetime. Let the production registrar
+        # timer issue both requests and process the two real 486 replies.
+        now = time.monotonic()
+        deadline = binding.capability_valid_until = now + 1
+        binding.capability_refresh_at = now + .05
+        lab.runtime.services.get("registrar_expiry").reschedule()
+        async with asyncio.timeout(3):
+            while not replies or lab.runtime.capability_probes:
+                await asyncio.sleep(.01)
+            assert replies == [486]
+            assert binding.capabilities_fresh and binding.capability_valid_until == deadline
+            while len(replies) < 2 or lab.runtime.capability_probes:
+                await asyncio.sleep(.01)
+        assert replies == [486, 486]
+        assert not binding.capabilities_fresh and binding.capabilities is None
+        assert lab.calls.sessions
+
+    with monkeypatch.context() as patch:
+        await call(lab, patch, NATIVE, NATIVE, during_call=expire_while_busy)
+    async with asyncio.timeout(3):
+        while not binding.capabilities_fresh:
+            await asyncio.sleep(.01)
+    assert replies == [486, 486, 200]
+    assert requests == [("bedroom0", False), ("bedroom0", False), ("bedroom0", True)]
+    assert binding.capability_observation_id != previous
+    assert registrar.registered_contacts("bedroom0")[0] is binding
+    await call(lab, monkeypatch, NATIVE, NATIVE, reverse=True)
+    if second_line:
+        assert registrar.registered_contacts("bedroom2")[0] is sibling
+        assert sibling.capabilities_fresh and sibling.capability_observation_id == sibling_observation
