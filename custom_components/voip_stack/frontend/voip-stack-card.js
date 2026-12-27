@@ -1449,7 +1449,7 @@ class VoipStackCard extends HTMLElement {
     if (this._isSipAccountMode()) {
       const snap = this._accountSnapshot || {};
       if (snap.state && snap.state !== "idle") {
-        return terminalPeerLabel(snap) || "Unknown";
+        return terminalPeerLabel(snap) || this._t("Unknown");
       }
       return this._getAccountTargetDevice()?.name || this._t("No endpoint");
     }
@@ -2211,12 +2211,12 @@ class VoipStackCard extends HTMLElement {
         break;
       case "ringing":
       case "incoming":
-        statusText = `Incoming: ${caller || "Unknown"}`;
+        statusText = `Incoming: ${caller || this._t("Unknown")}`;
         statusClass = "ringing";
         showAnswer = true;
         break;
       case "answering":
-        statusText = `Answering ${caller || destination || "call"}...`;
+        statusText = `Answering ${caller || destination || this._t("call")}...`;
         statusClass = "transitioning";
         showHangup = true;
         break;
@@ -2228,7 +2228,7 @@ class VoipStackCard extends HTMLElement {
       case "held":
         statusText = `${onHold ? this._t("On hold") : this._t("In Call")}: ${
           (!this._isSipAccountMode() && this._mirroredConnectedPeer) ||
-          caller || destination || "Active"
+          caller || destination || this._t("Active")
         }`;
         statusClass = "in_call";
         showHangup = true;

@@ -190,6 +190,26 @@ def test_italian_call_messages_preserve_literal_counterparty_names(card_page, ph
         expect(page.locator(".audio-call-summary")).to_be_hidden()
 
 
+@pytest.mark.parametrize("identity,expected", [("", "Sconosciuto"), ("Unknown", "Unknown")])
+def test_italian_card_localizes_only_the_missing_caller(card_page, identity, expected):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""identity => {
+      card._accountStateLoaded=true;
+      card._accountSnapshot={...card._accountSnapshot,state:'ringing',call_id:'incoming',
+        direction:'incoming',caller:identity,peer_name:identity};
+      card._render();
+    }""", identity)
+    expect(page.get_by_role("status")).to_have_text(f"In arrivo: {expected}")
+    page.evaluate("""() => {
+      card._accountSnapshot={...card._accountSnapshot,state:'in_call'};
+      card._syncNativeCameraCard=()=>true;
+      card._render();
+    }""")
+    assert page.evaluate("card._els.hangupPeer.textContent") == expected
+
+
 @pytest.mark.parametrize("mode", ["sip_account", "esp_mirror", "ha_transfer"])
 def test_keypad_activation_retains_button_focus_and_tab_order(card_page, mode):
     from playwright.sync_api import expect
