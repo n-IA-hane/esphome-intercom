@@ -54,6 +54,36 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("stale=true", retry)
         self.assertFalse(registrar.registrations)
 
+    def test_successive_invites_with_a_fixed_cnonce_each_need_one_challenge(self):
+        from dataclasses import replace
+
+        account = sip_registrar.SipAccount("desk", "Desk", "fixture-only")
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(), enabled=True,
+            accounts=[account], local_ip="127.0.0.1", local_sip_port=5060)
+        address = ("127.0.0.2", 5060)
+        requests = []
+        for number in (1, 2):
+            request = sip.SipMessage(method="INVITE", uri="sip:office@127.0.0.1",
+                headers=(("From", "<sip:desk@127.0.0.1>;tag=desk"), ("To", "<sip:office@127.0.0.1>"),
+                         ("Call-ID", f"call-{number}"), ("CSeq", "1 INVITE"),
+                         ("Via", f"SIP/2.0/UDP 127.0.0.2;branch=z9hG4bK-{number}")))
+            principal, challenge, tag = registrar.authorize_invite(request, address, "UDP")
+            self.assertIsNone(principal)
+            self.assertEqual(registrar.authorize_invite(request, address, "UDP"), (None, challenge, tag))
+            auth = sip_auth.build_digest_authorization(challenge_header=challenge,
+                username=account.username, password=account.password, method="INVITE", uri=request.uri,
+                nonce_count=1, cnonce="fixed-client")
+            signed = replace(request, headers=(*request.headers[:-2], ("CSeq", "2 INVITE"),
+                ("Via", f"SIP/2.0/UDP 127.0.0.2;branch=z9hG4bK-signed-{number}"), ("Authorization", auth)))
+            self.assertEqual(registrar.authorize_invite(signed, address, "UDP"), (account, "", ""))
+            requests.append((request, tag, signed))
+        self.assertNotEqual(requests[0][1], requests[1][1])
+        for request, tag, signed in requests:
+            self.assertEqual(registrar.authorize_invite(request, address, "UDP")[2], tag)
+            principal, challenge, _ = registrar.authorize_invite(signed, address, "UDP")
+            self.assertIsNone(principal)
+            self.assertIn("stale=true", challenge)
+
     def test_shared_flow_identity_requires_one_enabled_registered_account(self) -> None:
         from dataclasses import replace
 

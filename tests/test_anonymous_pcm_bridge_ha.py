@@ -252,3 +252,29 @@ async def test_busy_options_expire_and_recover_before_reverse_call(lab, monkeypa
     if second_line:
         assert registrar.registered_contacts("bedroom2")[0] is sibling
         assert sibling.capabilities_fresh and sibling.capability_observation_id == sibling_observation
+
+
+async def test_two_calls_from_one_udp_phone_get_one_challenge_each(lab, monkeypatch):
+    """A client may restart its count at one on each fresh challenge."""
+    from functools import partial
+    from .support import sip_invite_auth
+
+    await register_pair(lab, NATIVE, NATIVE)
+    monkeypatch.setattr(sip_invite_auth, "build_digest_authorization",
+                        partial(sip_invite_auth.build_digest_authorization, cnonce="fixed", nonce_count=1))
+    original = sip_invite_auth.authenticated_invite_retry
+    challenges = []
+
+    def observe(request, response, *args):
+        challenges.append((request.header("Call-ID"), response.header("WWW-Authenticate")))
+        return original(request, response, *args)
+
+    monkeypatch.setattr(sip_invite_auth, "authenticated_invite_retry", observe)
+    for _ in range(2):
+        lab.phones[1].invited.clear()
+        with monkeypatch.context() as patch:
+            await call(lab, patch, NATIVE, NATIVE)
+    assert len(challenges) == 2
+    assert challenges[0][0] != challenges[1][0]
+    assert challenges[0][1] != challenges[1][1]
+    assert all("stale=true" not in challenge for _, challenge in challenges)

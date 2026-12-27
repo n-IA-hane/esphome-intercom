@@ -14,7 +14,7 @@ import hmac
 from ipaddress import ip_address
 import logging
 import math
-from secrets import token_hex, token_urlsafe
+from secrets import token_bytes, token_hex, token_urlsafe
 import time
 import uuid
 from collections import OrderedDict
@@ -457,6 +457,7 @@ class SipRegistrar:
             tuple[int, tuple[Any, ...]],
         ] = {}
         self.source_nonces: dict[str, str] = {}
+        self._challenge_tag_key = token_bytes(32)
         self.last_sip_event = ""
         self.last_sip_status_code = 0
         self.last_sip_reason = ""
@@ -925,6 +926,11 @@ class SipRegistrar:
             if nonce == oldest_nonce:
                 return _AuthorizationStatus.STALE
         self.nonce_uses[use_key] = (nonce_count, fingerprint)
+        # Reuse only unanswered challenges. Keep the nonce and replay history
+        # valid for concurrent requests and clients that advance their count.
+        source = f"{transport.upper()}:{addr[0]}"
+        if self.source_nonces.get(source) == nonce:
+            del self.source_nonces[source]
         return _AuthorizationStatus.VALID
 
     def authorize_invite(self, request: sip.SipMessage, addr: tuple[str, int],
@@ -944,14 +950,14 @@ class SipRegistrar:
         self._failed_authentication(request, addr, transport, status)
         source = f"{transport.upper()}:{addr[0]}"
         stale = status is _AuthorizationStatus.STALE
-        nonce, challenge = self._challenge(
+        _, challenge = self._challenge(
             source, stale=stale, force_new=stale and self.source_nonces.get(source) == params.get("nonce"),
         )
         # A stateless rejection has a repeatable To tag and retains no INVITE,
         # dialog, SDP, media ports or retransmission task (RFC 3261, 8.2.7).
         transaction = (request.header("Call-ID"), request.header("CSeq"), request.header("Via"),
                        request.header("From"), request.header("To"))
-        tag = hmac.new(nonce.encode(), repr(transaction).encode(), hashlib.sha256).hexdigest()[:24]
+        tag = hmac.new(self._challenge_tag_key, repr(transaction).encode(), hashlib.sha256).hexdigest()[:24]
         return None, challenge, tag
 
     def account_for_source(
