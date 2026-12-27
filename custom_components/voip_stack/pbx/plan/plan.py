@@ -36,9 +36,9 @@ if TYPE_CHECKING:
     from .roster import RosterEntry
 
 
-# Only paging can ring recipients and an automation can explicitly wait
-# unanswered. Immediate services accept the call through their media owner.
-RINGING_APPLICATIONS = frozenset({RouteAction.PAGING, RouteAction.AUTOMATION})
+# Direct mailbox access and queue controls answer locally. Other applications
+# may still be waiting for a participant, device or automation.
+IMMEDIATE_APPLICATIONS = frozenset({RouteAction.VOICEMAIL, RouteAction.QUEUE_AGENT, RouteAction.PARKING})
 
 
 class StepKind(StrEnum):
@@ -213,7 +213,7 @@ class ApplicationRegistry:
             request = bound
         if request.source_driver is not None:
             # A document uses this progress update to project its pending call.
-            if name in RINGING_APPLICATIONS or DriverCapability.DOCUMENT_CONTROL in request.source_driver.capabilities:
+            if name not in IMMEDIATE_APPLICATIONS or DriverCapability.DOCUMENT_CONTROL in request.source_driver.capabilities:
                 await request.source_driver.indicate("ringing")
             session.ensure_live()
             request.source_driver.require_current()

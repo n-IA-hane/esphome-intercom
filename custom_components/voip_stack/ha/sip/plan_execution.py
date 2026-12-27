@@ -28,7 +28,7 @@ from ..runtime.entry import active_plan
 from ...pbx.call.phases import LegKind
 from ...pbx.call.termination import TerminationIntent, TerminationPreparation
 from ...pbx.call.causes import TerminalReason
-from ...pbx.plan.plan import ApplicationRequest, ApplicationResult, RINGING_APPLICATIONS, StepKind
+from ...pbx.plan.plan import ApplicationRequest, ApplicationResult, IMMEDIATE_APPLICATIONS, StepKind
 from ...pbx.plan.errors import PlanAdmissionError
 from ...pbx.call.origin import CallOrigin, CallPermissions
 from ...pbx.plan.routing import ParkingMode
@@ -139,7 +139,7 @@ async def execute_sip_route(
     result = await plan.execute(execution, ApplicationRequest(session, invite,
         execution.step.decision, source_driver=driver, source_endpoint_id=source_id,
         already_answered=answered, selection=selection))
-    return application_sip_result(result, ringing=execution.step.application in RINGING_APPLICATIONS)
+    return application_sip_result(result, ringing=execution.step.application not in IMMEDIATE_APPLICATIONS)
 
 
 def _offerless_picker_driver(
