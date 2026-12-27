@@ -313,3 +313,13 @@ async def test_media_control_info_and_unknown_compound_feedback_preserve_the_exi
     relay.handle_rtcp("left", report + unknown + fir, (left.host, left.rtcp_port))
     assert sent == [(report + fir, (right.host, right.rtcp_port))]
     await relay.stop()
+
+
+def test_duplicate_window_tracks_wrap_gaps_and_late_packets():
+    state = rtp.RtpReceiveState(window=4)
+    for number, expected in [(65534, True), (65535, True), (65536, True), (65538, True),
+                             (65537, True), (65534, False), (65537, False), (65539, True),
+                             (65550, True), (65546, False), (65547, True)]:
+        assert state.admit(packet(number)) is expected
+        assert len(state._seen) <= state.window
+        assert min(state._seen) > state.highest - state.window

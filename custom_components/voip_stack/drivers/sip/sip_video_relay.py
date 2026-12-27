@@ -190,6 +190,8 @@ class SipVideoRtpRelay:
         self._staged_peers: dict[str, _StagedVideoPeer] = {}
         self.on_media_processing_changed = on_media_processing_changed
         self._processing_snapshot = None
+        # One successful choice per direction. Peers are mutable, formats are frozen.
+        self._direct_formats = {}
         self._jpeg_geometry_task: asyncio.Task | None = None
         self._jpeg_pending_directions: set[str] = set()
         self._jpeg_failed_key = None
@@ -300,6 +302,15 @@ class SipVideoRtpRelay:
             raise ValueError(f"unknown video relay side: {side}")
         return side in self._transcode.directions
 
+    def _direct_format(self, side, incoming, destination):
+        last = self._direct_formats.get(side)
+        if (last is not None and last[0] is incoming and last[1] is destination.send_format
+                and last[2] is destination.send_formats):
+            return last[3]
+        outgoing = _passthrough_mapping(incoming, destination)
+        self._direct_formats[side] = incoming, destination.send_format, destination.send_formats, outgoing
+        return outgoing
+
     def _bounded_jpeg(self, side):
         source, destination = self._peers(side)
         attributes = destination.send_format.image_attributes
@@ -316,12 +327,13 @@ class SipVideoRtpRelay:
         if (side in self._jpeg_failed_directions
                 and self._jpeg_failed_key == self._jpeg_processing_key()):
             return False
-        if self._bounded_jpeg(side) and self._peers(side)[0].jpeg_frame_blocked:
+        bounded = self._bounded_jpeg(side)
+        if bounded and self._peers(side)[0].jpeg_frame_blocked:
             return False
         if side in self._transcode.directions:
             worker = self._transcode.transcoders.get(side)
             return worker is not None and bool(getattr(worker, "ready", False))
-        if self._bounded_jpeg(side):
+        if bounded:
             source, destination = self._peers(side)
             if source.jpeg_geometry is None or source.jpeg_frame_blocked:
                 return False
@@ -1513,7 +1525,7 @@ class SipVideoRtpRelay:
                     raise ValueError("unexpected transcoder input payload type")
                 outgoing = destination.send_format
             else:
-                outgoing = _passthrough_mapping(incoming, destination)
+                outgoing = self._direct_format(side, incoming, destination)
             primary = incoming is source.recv_format and outgoing is destination.send_format
             if not primary and incoming.encoding == "JPEG" and outgoing.image_attributes is not None:
                 # Secondary mappings never start a new converter. Check the

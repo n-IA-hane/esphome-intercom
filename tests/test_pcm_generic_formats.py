@@ -198,3 +198,17 @@ for (const path of PATHS) {
     subprocess.run(
         ["node", "-"], input=_worklet_script(script), text=True, check=True, capture_output=True
     )
+
+
+def test_complete_conference_quanta_do_not_roundtrip_through_float(monkeypatch):
+    src = audio_format.AudioFormat(16000, frame_ms=20)
+    dst = audio_format.AudioFormat(16000, frame_ms=10)
+    converter = audio_pcm.PcmFrameConverter(src, dst)
+    block = np.arange(-160, 160, dtype="<i2").tobytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(audio_pcm, "_decode_frame", lambda *_: pytest.fail("unexpected PCM conversion"))
+        assert converter.convert(block) == [block[:320], block[320:]]
+        assert converter.convert(block[:320], variable_input=True) == [block[:320]]
+    assert converter.convert(block[:160]) == []
+    assert converter.convert(block[160:480]) == [block[:320]]
+    assert converter.drain_pending_pcm() == block[320:480]

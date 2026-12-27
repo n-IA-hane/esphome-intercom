@@ -386,12 +386,15 @@ class RtpReceiveState:
         self.last_packet_valid = True
         if extended in self._seen or (self.highest is not None and extended <= self.highest - self.window):
             return False
-        if self.highest is None or extended >= self.highest:
+        if self.highest is None or extended > self.highest:
             self._timestamp = packet.timestamp
             self._timestamp_rate = clock_rate
-        self.highest = max(extended, self.highest if self.highest is not None else extended)
+            if self.highest is not None and extended == self.highest + 1:
+                self._seen.discard(extended - self.window)
+            elif self._seen:
+                self._seen = {value for value in self._seen if value > extended - self.window}
+            self.highest = extended
         self._seen.add(extended)
-        self._seen = {value for value in self._seen if value > self.highest - self.window}
         return True
 
     @property

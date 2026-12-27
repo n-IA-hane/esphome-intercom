@@ -1506,3 +1506,21 @@ async def test_direct_multi_payload_relay_tracks_both_sdp_legs_on_real_udp():
             for sock in pair:
                 sock.close()
     assert all(sock.fileno() < 0 for pair in local for sock in pair)
+
+
+def test_direct_mapping_rechecks_primary_and_alternatives_on_same_peer():
+    left = VideoRtpPeer("127.0.0.1", 41000, 41001, _format(102, profile="428028"))
+    right = VideoRtpPeer("127.0.0.1", 42000, 42001, _format(110, profile="42801f"))
+    relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
+    right.send_formats = (replace(left.recv_format, payload_type=120),)
+    with mock.patch.object(sip_video_relay, "_passthrough_mapping", wraps=sip_video_relay._passthrough_mapping) as choose:
+        for _ in range(10):
+            assert relay._direct_format("left", left.recv_format, right).payload_type == 120
+        assert choose.call_count == 1
+        right.send_formats = ()
+        with pytest.raises(ValueError):
+            relay._direct_format("left", left.recv_format, right)
+        right.video_format = _format(110, profile="428028")
+        assert relay._direct_format("left", left.recv_format, right).payload_type == 110
+        with pytest.raises(ValueError):
+            relay._direct_format("left", replace(left.recv_format, packetization_mode=0), right)

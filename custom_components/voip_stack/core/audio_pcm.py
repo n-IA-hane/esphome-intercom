@@ -213,6 +213,13 @@ class PcmFrameConverter:
         if self.src == self.dst and len(data) == self.dst.nominal_frame_bytes and not self.has_pending_pcm:
             return [data]
 
+        if self.src.pcm_format is PcmFormat.S16LE and self._same_pcm_contract() and not self.has_pending_pcm:
+            # A mixer block may already have been cut to the encoder's quantum.
+            size = self.dst.nominal_frame_bytes
+            if len(data) == size:
+                return [data]
+            if len(data) % size == 0:
+                return [data[i:i + size] for i in range(0, len(data), size)]
         channels = _map_channels(_decode_frame(data, self.src), self.dst.channels)
         converted = self._resampler.process(channels)
         frame_samples = self.dst.nominal_frame_samples
