@@ -40,7 +40,22 @@ def schedule_target_capability_probes(hass, target):
         schedule_capability_probe(hass, username)
 
 
-def schedule_capability_probe(hass, username):
+def resume_busy_probes(hass, runtime, session):
+    """Retry OPTIONS on release only for participants that actually reported busy."""
+    registrar = runtime.services.get("registrar")
+    if registrar is None:
+        return
+    pending = [(binding.username, binding.capability_generation) for binding in registrar.registrations.values()
+               if binding.capability_retry_on_idle]
+    if not pending:
+        return
+    for username, generation in pending:
+        endpoint = runtime.endpoints.by_username(username)
+        if endpoint is not None and endpoint.endpoint_id in session.termination_participants:
+            schedule_capability_probe(hass, username, generation=generation)
+
+
+def schedule_capability_probe(hass, username, *, generation=None):
     """Schedule each uncached Contact once, without delaying REGISTER or INVITE."""
     runtime = require_runtime_data(hass)
     registrar = sip_registrar(hass)
@@ -52,6 +67,8 @@ def schedule_capability_probe(hass, username):
             task.cancel()
             runtime.capability_probes.pop(key, None)
     for binding in bindings:
+        if generation is not None and binding.capability_generation != generation:
+            continue
         key = (user, binding.capability_generation)
         if key in runtime.capability_probes or (binding.capabilities_fresh and not binding.capability_probe_due):
             continue
@@ -78,11 +95,14 @@ async def async_probe(hass, username, generation=None, *, refresh: Callable[[], 
     def current_owners() -> bool:
         return sip_registrar(hass) is registrar and sip_endpoint_manager(hass) is manager
 
-    if not await probe_contact(registrar, manager, username, generation, current_owners=current_owners):
+    updated = await probe_contact(registrar, manager, username, generation, current_owners=current_owners)
+    if not current_owners():
         return
     expiry = require_runtime_data(hass).services.get("registrar_expiry")
     if expiry is not None:
         expiry.reschedule()
+    if not updated:
+        return
     if refresh is not None:
         await refresh()
     else:

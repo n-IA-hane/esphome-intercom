@@ -117,6 +117,7 @@ class SipRegistration:
     capability_valid_until: float = 0
     capability_refresh_at: float = 0
     capability_probe_due: bool = True
+    capability_retry_on_idle: bool = False
     capability_source_generation: str = ""
     capability_source_flow: tuple = ()
     capability_source_user_agent: str = ""
@@ -1393,7 +1394,7 @@ class SipRegistrar:
             return None
         return self.entry_for_bindings(account, (binding,))
 
-    def discard_options(self, evidence: ContactOptionsEvidence) -> None:
+    def discard_options(self, evidence: ContactOptionsEvidence) -> bool:
         for binding in self.registered_contacts(evidence.username):
             if (binding.contact_uri == evidence.uri and binding.capability_generation == evidence.generation
                     and binding.flow_key == evidence.flow_key and binding.user_agent == evidence.user_agent
@@ -1401,9 +1402,10 @@ class SipRegistrar:
                 binding.capabilities = None
                 binding.capability_observed_at = binding.capability_valid_until = 0
                 binding.capability_refresh_at = 0
-                binding.capability_probe_due = False
+                binding.capability_probe_due = True
                 self._contacts_changed({binding.username})
-                return
+                return True
+        return False
 
     def roster_entries(self) -> list[RosterEntry]:
         return self.registered_roster_entries()

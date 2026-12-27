@@ -743,10 +743,10 @@ class SipInviteTransactions:
     def _warn_large_udp_invite(self, request: bytes, cseq: int) -> None:
         if self.signaling_transport != "UDP":
             return
-        policy = self._effective_invite_size_policy()
-        if policy is not None and len(request) >= policy.compact_at:
+        policy = self._effective_invite_size_policy() or InviteSizePolicy()
+        if len(request) >= policy.compact_at:
             _LOGGER.warning(
-                "Large SIP INVITE sent on UDP trunk; IP fragmentation may be needed "
+                "Large SIP INVITE sent on UDP; IP fragmentation may be needed "
                 "(bytes=%d, threshold=%d, cseq=%d, call_id=%s)",
                 len(request), policy.compact_at, cseq, self.dialog_ids.call_id,
             )
@@ -1028,6 +1028,16 @@ class SipInviteTransactions:
                 self._invite_transaction_active = False
                 if self._cancel_requested or self._closing or self._closed:
                     return "cancelled"
+                if msg.status_code == 488:
+                    plan = self.audio_offer_plan
+                    audio = ", ".join(f"{fmt.encoding}/{fmt.sample_rate}" for fmt in plan.formats) if plan else ""
+                    _LOGGER.warning(
+                        "Peer rejected initial INVITE (SIP 488). Audio offered: %s. Video offered: %s. "
+                        "Contact OPTIONS profile applied: %s. Transport: %s, %d bytes, call_id=%s",
+                        audio or "no initial audio offer", b"m=video " in self._pending_invite_body,
+                        self._options_restriction_active, self.signaling_transport,
+                        len(exchange.request), self.dialog_ids.call_id,
+                    )
                 return _sip_decline_reason(msg) or sip.sip_failure_reason(msg.status_code)
 
 

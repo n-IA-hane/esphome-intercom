@@ -46,7 +46,7 @@ class CapabilityFallbackPeer(RegisteredPeer):
 
 @pytest.mark.parametrize('trunks', [True], indirect=True)
 @pytest.mark.parametrize('phase', ['fresh_contact_restricts', 'one_488_fallback'])
-async def test_registered_options_profile_and_488_fallback_keep_one_driver(trunks, monkeypatch, phase):
+async def test_registered_options_profile_and_488_fallback_keep_one_driver(trunks, monkeypatch, phase, caplog):
     lab = trunks
     registrar = integration_services(lab.hass).get('registrar')
     registrar.enabled = True
@@ -75,6 +75,7 @@ async def test_registered_options_profile_and_488_fallback_keep_one_driver(trunk
         assert probe.header('Accept') == 'application/sdp'
         await wait_until(lambda: registrar.registered_contacts('caps')[0].capabilities is not None)
         binding = registrar.registered_contacts('caps')[0]
+        first_observation = binding.capability_observation_id
         assert binding.capability_generation and binding.source_port == transport.get_extra_info('sockname')[1]
         assert not lab.calls.sessions
         automation = [row for row in lab.roster if row.metadata.get('virtual_endpoint') == 'automation']
@@ -113,6 +114,12 @@ async def test_registered_options_profile_and_488_fallback_keep_one_driver(trunk
             expected = {'OPUS', 'G722', 'PCMA', 'PCMU'} & set(available_audio_codecs())
             assert {fmt.encoding for fmt in sdp.offered_pcm_formats(second.body)} == expected
             assert peer.owners[0] and peer.owners[0] == peer.owners[1]
+            await wait_until(lambda: binding.capabilities_fresh and binding.capability_observation_id != first_observation)
+            failures = [r.getMessage() for r in caplog.records if "Peer rejected initial INVITE" in r.getMessage()
+                        and first.header("Call-ID") in r.getMessage()]
+            assert len(failures) == 1
+            assert "SIP 488" in failures[0] and "PCMA/8000" in failures[0]
+            assert "Authorization" not in failures[0] and "sip:" not in failures[0]
         assert len(created) == 1, 'Capability fallback must retain its original SipCallClient'
         await wait_until(lambda: not lab.calls.sessions)
     finally:

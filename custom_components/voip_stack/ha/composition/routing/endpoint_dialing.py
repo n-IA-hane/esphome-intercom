@@ -547,7 +547,14 @@ class EndpointDialer:
                         sip_registrar(self.hass) is registrar and registrar.options_source_current(proof))
                     client.options_binding_current = lambda: (
                         sip_registrar(self.hass) is registrar and registrar.options_binding_current(proof))
-                    client.invalidate_contact_options = lambda: registrar.discard_options(proof)
+
+                    def invalidate_options():
+                        from ...sip.capabilities import schedule_capability_probe
+
+                        if sip_registrar(self.hass) is registrar and registrar.discard_options(proof):
+                            schedule_capability_probe(self.hass, proof.username, generation=proof.generation)
+
+                    client.invalidate_contact_options = invalidate_options
             if policy.use_trunk_flow:
                 from ....drivers.sip.trunk_media import borrow_pending_media
                 borrow_pending_media(client, ports, video_relay, video_stream=native_video_stream)

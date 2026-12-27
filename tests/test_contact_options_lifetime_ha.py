@@ -166,3 +166,59 @@ def test_incoming_contact_projects_only_its_account_and_binding(registration, mo
     assert selected is not None and selected.sip_uri == binding.contact_uri
     assert [str(contact.uri) for contact in selected.sip_contacts.contacts()] == [binding.contact_uri]
     assert registrar.incoming_contact('desk', '127.0.0.11', 5061, 'UDP') is None
+
+
+@pytest.mark.parametrize("outcome", [486, 503, "lost", "timeout"])
+async def test_temporary_failure_during_renewal_does_not_strand_a_registered_phone(registration, outcome):
+    from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
+
+    registrar, binding, manager, clock = registration
+    generation = binding.capability_generation
+
+    async def probe():
+        return await sip_capabilities.probe_contact(registrar, manager, "desk", generation, current_owners=lambda: True)
+
+    def advance(seconds):
+        clock.wall += seconds
+        clock.mono += seconds
+        registrar.expire()
+
+    assert await probe()
+    good = manager.async_options.return_value
+    deadline = binding.capability_valid_until
+    advance(270)
+    if outcome == "timeout":
+        manager.async_options.side_effect = TimeoutError
+    elif outcome == "lost":
+        manager.async_options.return_value = None
+    else:
+        manager.async_options.return_value = sip.parse_message(sip.build_response(outcome, "Unavailable", []))
+    assert not await probe()
+    assert binding.capabilities_fresh and binding.capability_valid_until == deadline
+    advance(30)
+    assert not await probe()
+    assert not binding.capabilities_fresh and not binding.capability_probe_due
+    next_at = registrar.next_expiration_at()
+    assert clock.wall < next_at <= clock.wall + 30
+    advance(next_at - clock.wall)
+    assert binding.capability_probe_due
+    manager.async_options.side_effect = None
+    manager.async_options.return_value = good
+    assert await probe()
+    profile = sip_target_rtp_audio_profile(registrar.registered_roster_entries()[0])
+    assert profile.options is not None
+    assert any(fmt.encoding == "L16" for fmt in profile.send_rtp_formats)
+    assert not binding.capability_probe_due
+
+
+@pytest.mark.parametrize("code", [486, 503])
+async def test_cold_busy_obeys_retry_after_and_never_uses_an_old_binding(registration, code):
+    registrar, binding, manager, clock = registration
+    reply = sip.parse_message(sip.build_response(code, "Unavailable", [("Retry-After", "45")]))
+    manager.async_options.return_value = reply
+    assert not await sip_capabilities.probe_contact(registrar, manager, "desk", None, current_owners=lambda: True)
+    assert registrar.next_expiration_at() == clock.wall + 45
+    assert not binding.capability_retry_on_idle
+    assert not binding.capabilities_fresh
+    registrar.remove_registration("desk")
+    assert registrar.next_expiration_at() is None

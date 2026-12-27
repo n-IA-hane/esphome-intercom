@@ -71,7 +71,10 @@ def compose_call_runtime(hass, runtime):
     if not calls.has_termination_observer:
         def terminal(session, intent):
             if runtime_data(hass) is runtime and runtime.sip is calls:
+                from ..sip.capabilities import resume_busy_probes
+
                 project_session_termination(hass, session, intent)
+                resume_busy_probes(hass, runtime, session)
         calls.bind_termination_observer(terminal)
     calls.bind_endpoint_registry(runtime.endpoints)
     if calls.capture_source_identity is None:
