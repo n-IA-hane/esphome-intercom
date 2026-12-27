@@ -852,11 +852,12 @@ def test_explicit_answer_camera_uses_real_acquisition_when_permission_query_unsu
 
 
 def setup_mailbox(page, outcome='success'):
-    """Real card/engine and DTMF path; only HA/archive/media I/O are fixtures."""
+    """Real card and engine with controlled HA mailbox and media I/O."""
     page.evaluate("""async outcome=>{
       await import('/voip-stack-card.js');
-      window.savedMessages=[{id:'saved-1',caller:'Fixture',created_at:1,read:false}];
-      window.digits=[];window.originations=[];window.cameraRequests=0;window.operationListener=null;
+      window.savedMessages=[{id:'Desk/Fixture-2026-12-27_12-05-38',address:'mailbox*2026-12-27_12-05-38',
+        caller:'Fixture',created_at:1798373138,read:false}];
+      window.digits=[];window.originations=[];window.cameraRequests=0;window.deletions=[];
       const engine=__voipStackEngine;
       engine.prepareAudioCall=async()=>true;
       navigator.mediaDevices.getUserMedia=async options=>{
@@ -875,27 +876,27 @@ def setup_mailbox(page, outcome='success'):
           return {...current};
         }
         if(request.type==='voip_stack/voicemail/list')return {
-          unread:savedMessages.length,total:savedMessages.length,messages:[...savedMessages],selections:{'saved-1':'01#'}};
+          unread:savedMessages.filter(m=>!m.read).length,total:savedMessages.length,messages:[...savedMessages]};
+        if(request.type==='voip_stack/voicemail/message'&&request.action==='delete'){
+          deletions.push(request);
+          if(outcome==='failed')throw Error('Message unavailable');
+          savedMessages=[];
+          push({voicemail:{enabled:true,available:true,new:0,old:0,total:0}});
+          return {unread:0,total:0};
+        }
         return originalQuery(request);
       };
-      hass.connection.subscribeEvents=async callback=>{operationListener=callback;return()=>{operationListener=null;};};
       hass.callService=async(domain,service,data)=>{
         services.push({domain,service,data});
         if(service==='hangup')push({state:'idle',call_id:'mailbox-A'});
       };
-      // Preserve the actual engine's sendDtmf/control/termination methods.
+      // Observe unexpected selection tones on the actual engine control path.
       engine.resumeSession=async(_info,device,payload)=>{
         engine._deviceId=device;engine._endpointId=phone.endpoint_id;engine._callId=payload.call_id;
         engine._callGeneration=payload.generation;
         engine._state='IN_CALL';engine._ws={readyState:WebSocket.OPEN,close(){this.readyState=WebSocket.CLOSED;},send(text){
           const data=JSON.parse(text);if(data.type!=='dtmf')throw Error('Unexpected media control');
           digits.push(data.digit);
-          if(digits.join('')==='01#2'&&outcome==='success'){
-            savedMessages=[];
-            // Actual backend order: archive committed, MWI snapshot, operation ACK.
-            push({voicemail:{enabled:true,available:true,new:0,old:0,total:0}});
-            operationListener?.({data:{call_id:'mailbox-A',generation:7,mailbox_id:phone.endpoint_id,message_id:'saved-1',operation:'deleted'}});
-          }
         }};
         return true;
       };
@@ -905,6 +906,14 @@ def setup_mailbox(page, outcome='success'):
     page.wait_for_function("mailboxCard._accountSnapshot?.voicemail?.total===1")
     page.get_by_role('button', name='Voicemail', exact=True).click()
     page.get_by_role('button', name='Listen: Fixture,').wait_for(state='visible')
+
+
+def expect_mailbox_playback(page):
+    page.wait_for_function("originations.length===1&&!mailboxCard._mailboxBusy")
+    assert page.evaluate("originations.map(data=>data.destination)") == ["mailbox*2026-12-27_12-05-38"]
+    assert page.evaluate("originations[0].send_video") is False
+    assert page.evaluate("digits") == []
+    assert page.evaluate("cameraRequests") == 0
 
 
 def mount_mailbox_dashboard(page):
@@ -939,9 +948,8 @@ def test_play_last_message_clears_the_badge_only_after_mwi_on_all_surfaces(popup
     expect(badge).to_have_text("1")
     button.click()
     dashboard.get_by_role("button", name="Listen: Fixture,").click()
-    page.wait_for_function("digits.join('')==='01#'")
-    assert page.evaluate("originations.map(data=>data.destination)") == ["mailbox"]
-    # Sending a selection is not confirmation that the message has played.
+    expect_mailbox_playback(page)
+    # Starting the call does not confirm that the message has played.
     expect(badge).to_have_text("1")
     expect(compact.locator(".voicemail-count")).to_have_text("1")
     page.evaluate("""()=>{
@@ -998,20 +1006,23 @@ def test_mailbox_last_delete_hides_message_indicator_from_authoritative_zero(pop
     page.get_by_role('button', name='Voicemail: Fixture,').click()
     page.get_by_role('article').get_by_role('button', name='Delete', exact=True).click()
     page.wait_for_function("!mailboxCard._mailboxBusy&&mailboxCard._accountSnapshot.state==='idle'")
-    assert page.evaluate('digits.join("")') == '01#2'
+    assert page.evaluate('deletions') == [{
+        "type": "voip_stack/voicemail/message", "endpoint_id": "browser:desk",
+        "message_id": "Desk/Fixture-2026-12-27_12-05-38", "action": "delete", "include_text": False,
+    }]
+    assert page.evaluate('originations') == []
+    assert page.evaluate('cameraRequests') == 0
     assert page.evaluate('mailboxCard._accountSnapshot.voicemail.total') == 0
     assert page.evaluate('mailboxCard._els.voicemailBtn.hidden') is True
     assert page.evaluate('mailboxCard._els.voicemailPanel.hidden') is True
 
 
-def test_mailbox_dtmf_call_never_requests_camera_with_global_send_camera_enabled(popup_page):
+def test_mailbox_playback_never_requests_camera_with_global_send_camera_enabled(popup_page):
     page = popup_page
     setup_mailbox(page)
-    page.get_by_role('button', name='Voicemail: Fixture,').click()
-    page.get_by_role('article').get_by_role('button', name='Delete', exact=True).click()
-    page.wait_for_function("!mailboxCard._mailboxBusy&&mailboxCard._accountSnapshot.state==='idle'")
-    assert page.evaluate('cameraRequests') == 0
-    assert page.evaluate('originations[0].send_video') is False
+    page.get_by_role('button', name='Listen: Fixture,').click()
+    expect_mailbox_playback(page)
+    page.get_by_role('button', name='Hang up call', exact=True).wait_for(state='visible')
     assert page.evaluate('mailboxCard._accountSnapshot.send_video') is True
 
 
@@ -1020,11 +1031,10 @@ def test_mailbox_audio_only_intent_leaves_regular_call_camera_preference(popup_p
     peer = setup_camera_sender(page, request)
     page.evaluate("__voipStackEngine.setCameraSendPreference(true)")
     setup_mailbox(page)
-    page.get_by_role('button', name='Voicemail: Fixture,').click()
-    page.get_by_role('article').get_by_role('button', name='Delete', exact=True).click()
-    page.wait_for_function("!mailboxCard._mailboxBusy&&mailboxCard._accountSnapshot.state==='idle'")
-    assert page.evaluate('originations[0].send_video') is False
-    assert page.evaluate('cameraRequests') == 0
+    page.get_by_role('button', name='Listen: Fixture,').click()
+    expect_mailbox_playback(page)
+    page.get_by_role('button', name='Hang up call', exact=True).click()
+    page.wait_for_function("mailboxCard._accountSnapshot.state==='idle'&&!mailboxCard._stopping")
     page.evaluate("""()=>{
       const engine=__voipStackEngine;
       engine.resumeSession=cameraHarness.original.resumeSession;
@@ -1062,16 +1072,14 @@ def test_mailbox_audio_only_intent_leaves_regular_call_camera_preference(popup_p
 
 def test_mailbox_failed_delete_keeps_authoritative_message_count(popup_page):
     page = popup_page
-    page.clock.install()
     setup_mailbox(page, 'failed')
     page.get_by_role('button', name='Voicemail: Fixture,').click()
     page.get_by_role('article').get_by_role('button', name='Delete', exact=True).click()
-    page.wait_for_function("digits.join('')==='01#2'")
-    page.clock.fast_forward(10001)
-    page.wait_for_function('!mailboxCard._mailboxBusy')
+    page.wait_for_function('deletions.length===1&&!mailboxCard._mailboxBusy')
+    assert page.evaluate('originations') == []
     assert page.evaluate('mailboxCard._accountSnapshot.voicemail.total') == 1
     assert page.evaluate('mailboxCard._els.voicemailBtn.hidden') is False
-    assert 'not confirmed' in page.evaluate('mailboxCard._errorMsg')
+    assert 'Message unavailable' in page.evaluate('mailboxCard._errorMsg')
 
 
 def test_mailbox_late_list_cannot_revive_deleted_messages(popup_page):
@@ -2940,9 +2948,7 @@ def test_transcript_audio_option_uses_existing_audio_only_mailbox_call(popup_pag
     }""")
     assert page.locator(".mailbox-list summary").count() == 0
     page.get_by_role("button", name="Listen: Fixture,").click()
-    page.wait_for_function("!mailboxCard._mailboxBusy&&digits.join('')==='01#'")
-    assert page.evaluate("originations.map(data=>data.destination)") == ["mailbox"]
-    assert page.evaluate("cameraRequests") == 0
+    expect_mailbox_playback(page)
     assert page.evaluate("services.some(s=>s.service==='hangup')") is False
 
 
