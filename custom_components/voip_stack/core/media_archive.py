@@ -792,7 +792,7 @@ class MediaArchive:
                 folder = account_name or mailbox_id
                 names = mailbox_media.message_names(folder, caller, created)
                 first = next(names)
-                prefix, stamp = _slot(first)
+                prefix, stamp = first.partition("/")[0], first[-len("2026-12-27_12-05-38"):]
                 taken = {_slot(name) for name in chain(self._entries, self._active)
                          if stamp in name and name.startswith(prefix + "/")}
                 identity = await self.run_io(_free_name, self.root, taken, chain((first,), names))

@@ -855,7 +855,7 @@ def setup_mailbox(page, outcome='success'):
     """Real card and engine with controlled HA mailbox and media I/O."""
     page.evaluate("""async outcome=>{
       await import('/voip-stack-card.js');
-      window.savedMessages=[{id:'Desk/Fixture-2026-12-27_12-05-38',address:'mailbox*2026-12-27_12-05-38',
+      window.savedMessages=[{id:'Desk/Fixture-2026-12-27_12-05-38',address:'mailbox*20261227120538',
         caller:'Fixture',created_at:1798373138,read:false}];
       window.digits=[];window.originations=[];window.cameraRequests=0;window.deletions=[];
       const engine=__voipStackEngine;
@@ -910,7 +910,7 @@ def setup_mailbox(page, outcome='success'):
 
 def expect_mailbox_playback(page):
     page.wait_for_function("originations.length===1&&!mailboxCard._mailboxBusy")
-    assert page.evaluate("originations.map(data=>data.destination)") == ["mailbox*2026-12-27_12-05-38"]
+    assert page.evaluate("originations.map(data=>data.destination)") == ["mailbox*20261227120538"]
     assert page.evaluate("originations[0].send_video") is False
     assert page.evaluate("digits") == []
     assert page.evaluate("cameraRequests") == 0

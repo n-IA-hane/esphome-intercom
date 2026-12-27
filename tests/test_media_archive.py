@@ -730,8 +730,10 @@ async def test_messages_of_one_second_keep_their_names_when_the_first_is_deleted
         names.append((await writer.finish())["id"])
     date = names[0].removeprefix("Test/Anna-")
     assert names == [f"Test/Anna-{date}", f"Test/Marco-{date}-2"]
-    assert [message_address(name) for name in names] == [f"mailbox*{date}", f"mailbox*{date}-2"]
-    assert parse_mailbox_address(message_address(names[1])) == ("own", f"{date}-2")
+    digits = date.replace("-", "").replace("_", "")
+    assert len(digits) == 14 and digits.isdigit()
+    assert [message_address(name) for name in names] == [f"mailbox*{digits}", f"mailbox*{digits}2"]
+    assert parse_mailbox_address(message_address(names[1])) == ("own", f"{digits}2")
     await archive.delete(names[0], "test")
     await archive.load()
     assert [entry["id"] for entry in archive.list("test")] == [names[1]]
@@ -748,7 +750,7 @@ async def test_earlier_messages_take_their_file_name_once(archive, module, publi
     names = []
     for index, caller in enumerate(("Casa", "Marco")):
         identity = f"{index:032x}"
-        date = module.mailbox_media.message_date(next(module.mailbox_media.message_names("Test", caller, created)))
+        date = next(module.mailbox_media.message_names("Test", caller, created)).removeprefix(f"Test/{caller}-")
         file = f"Test/{caller}-Test-{date}.wav" if published else f"{identity}-000.wav"
         path = folder.parent / file if published else archive.root / file
         with wave.open(str(path), "wb") as wav:
@@ -861,7 +863,7 @@ async def test_active_call_uses_same_second_slot_only_in_its_folder(archive, mod
     other = await archive.begin("two", caller="Second", account_name="Other")
     third = await archive.begin("three", caller="Third", account_name="Desk")
     try:
-        date = module.mailbox_media.message_date(first.identity)
+        date = first.identity.removeprefix("Desk/First-")
         assert other.identity == f"Other/Second-{date}"
         assert third.identity == f"Desk/Third-{date}-2"
     finally:

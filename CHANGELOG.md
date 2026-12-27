@@ -29,7 +29,7 @@ future releases will keep. Provisioned phones call `mailbox` for voicemail and
 its message light. A supported Fanvil BLF key answers a ringing colleague with
 `pickup+101`.
 The phone card and phone menus open a message by its date and time, such as
-`mailbox*2026-12-08_16-27-04`. This is also the ending of its file name. The `*97` and `*8101`
+`mailbox*20261208162704`. The same digits end its file name. The `*97` and `*8101`
 codes remain as aliases, so existing keys and automations need no changes.
 In **Reconfigure > Function codes** you can also choose a numeric prefix to sign
 in to a queue or pause. The phones receive the new settings at their next provisioning update.

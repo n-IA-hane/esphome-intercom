@@ -2369,7 +2369,7 @@ mailbox._startCall = async (destination, options) => {{
   mailbox._accountSnapshot = {{endpoint_id: "default", state: "in_call", call_id: "mailbox-call", generation: 8, can_control: true}};
   return {{state: "in_call", call_id: "mailbox-call", generation: 8}};
 }};
-const saved = {{id: "Test/Casa-2026-12-27_12-05-38", address: "mailbox*2026-12-27_12-05-38"}};
+const saved = {{id: "Test/Casa-2026-12-27_12-05-38", address: "mailbox*20261227120538"}};
 await mailbox._playMailboxMessage(saved);
 assert.equal(mailboxSteps.length, 0);
 assert.match(mailbox._errorMsg, /current call/);
@@ -2384,8 +2384,8 @@ mailbox._hangup = async () => {{
   mailboxSteps.push("hangup");
   mailbox._accountSnapshot = {{endpoint_id: "default", state: "idle", call_id: "mailbox-call"}};
 }};
-await mailbox._playMailboxMessage({{id: "Test/Casa-2026-12-27_12-05-38-2", address: "mailbox*2026-12-27_12-05-38-2"}});
-assert.equal(mailboxSteps.join(" "), "mailbox*2026-12-27_12-05-38 hangup mailbox*2026-12-27_12-05-38-2");
+await mailbox._playMailboxMessage({{id: "Test/Casa-2026-12-27_12-05-38-2", address: "mailbox*202612271205382"}});
+assert.equal(mailboxSteps.join(" "), "mailbox*20261227120538 hangup mailbox*202612271205382");
 assert.equal(mailbox._mailboxBusy, false);
 
 const pagedMailbox = makeCard();

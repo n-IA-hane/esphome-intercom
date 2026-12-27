@@ -2132,12 +2132,13 @@ async def test_custom_keypad_codes_replace_the_old_digits_and_preserve_named_rou
         assert result.entry.mailbox.mode is mode
         if mode is not MailboxMode.LOGIN:
             assert result.entry.mailbox.endpoint_id == "kitchen"
-    for dated in ("2026-12-08_16-27-04", "2026-12-08_16-27-04-2"):
+    for dated in ("20261208162704", "202612081627042", "2026120816270412"):
         for own in ("mailbox", "Mailbox", "*71"):
             chosen = resolve_mailbox_route(hass, f"{own}*{dated}", [], source_endpoint_id="kitchen").entry.mailbox
             assert (chosen.mode, chosen.endpoint_id, chosen.selection) == (MailboxMode.OWN, "kitchen", dated)
-    for invalid in ("mailbox*", "mailbox*1", "*71*1", "mailbox*12", "*97*2026-12-08_16-27-04",
-                    "mailbox*2026-12-08", "mailbox*2026-12-08_16-27", "mailbox*2026-12-08_16-27-04-"):
+    for invalid in ("mailbox*", "mailbox*1", "*71*1", "mailbox*12", "*97*20261208162704",
+                    "mailbox*20261208", "mailbox*202612081627", "mailbox*202612081627041",
+                    "mailbox*20261208162704123", "mailbox*2026-12-08_16-27-04"):
         assert resolve_mailbox_route(hass, invalid, [], source_endpoint_id="kitchen") is None
     for old in ("*97", "*98", "*600401", "*73", "sip:mailbox+0401@example.org", "voicemail+0401@example.org"):
         assert resolve_mailbox_route(hass, old, []) is None

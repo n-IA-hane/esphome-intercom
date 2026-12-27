@@ -5,8 +5,8 @@ call the same voicemail application. The card displays message
 metadata. Listening uses an ordinary call.
 
 Dial `mailbox` to start with the latest message. To open one message, add its
-date and time: `mailbox*2026-12-08_16-27-04`. This is the ending of its
-[media file name](#saved-files-and-format) and always means the same message,
+date and time as digits only: `mailbox*20261208162704`. These are the digits that
+end its [media file name](#saved-files-and-format). They always mean the same message,
 even when others arrive or are deleted. The phone card and phone menus call it
 for you. An address without a message plays nothing.
 
@@ -416,7 +416,8 @@ uses UTF-8.
 
 This name identifies the message everywhere. Without the extension it is the
 `message_id` in events, triggers and actions, for example
-`Test/+391234567890-2026-12-08_16-27-04`. Its ending is the address to dial.
+`Test/+391234567890-2026-12-08_16-27-04`. The digits of
+its ending are the address to dial, here `mailbox*20261208162704`.
 Renaming an account keeps the names of its saved messages. Leave the files in
 place and delete messages from the card, a phone or the voicemail menu.
 

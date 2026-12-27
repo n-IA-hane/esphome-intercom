@@ -20,8 +20,8 @@ Suppose Kitchen has extension **101**, Alex **401** and the Support queue **1002
 After the plus sign you can use an extension, a name or a saved identifier.
 Upper and lower case are the same in the function name.
 
-To open one of your messages, add its date and time, as at the end of its media
-file name: `mailbox*2026-12-08_16-27-04`.
+To open one of your messages, add its date and time as digits only. The message
+of 8 December 2026 at 16:27:04 is `mailbox*20261208162704`.
 
 ## Keypad aliases
 

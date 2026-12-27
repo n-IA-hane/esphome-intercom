@@ -16,8 +16,11 @@ from tempfile import NamedTemporaryFile
 import unicodedata
 
 # <account folder>/<caller>-<date>_<time>, numbered when two share a second.
-MESSAGE_DATE = r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}(?:-(?:[2-9]|[1-9][0-9]))?"
-MESSAGE_NAME = re.compile(rf"(?![ .])[\w +().-]+/(?![ .])[\w +().-]+-({MESSAGE_DATE})")
+MESSAGE_NAME = re.compile(
+    r"(?![ .])[\w +().-]+/(?![ .])[\w +().-]+"
+    r"-([0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}(?:-(?:[2-9]|[1-9][0-9]))?)")
+# The same date, time and number as digits only, short enough for a keypad.
+MESSAGE_DATE = r"[0-9]{14}(?:[2-9]|[1-9][0-9])?"
 
 
 def _label(value: str, fallback: str) -> str:
@@ -40,9 +43,9 @@ def message_names(account: str, caller: str, created: float) -> Iterator[str]:
 
 
 def message_date(name: str) -> str:
-    """The date and time that end a message name, or nothing for another name."""
+    """The digits that end a message name, or nothing for another name."""
     match = MESSAGE_NAME.fullmatch(name)
-    return match[1] if match else ""
+    return re.sub("[-_]", "", match[1]) if match else ""
 
 
 def media_root(root: Path) -> Path:
