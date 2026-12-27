@@ -10,12 +10,6 @@ import re
 
 from .feature_address import Feature, FeatureCodes, parse_feature_address
 
-def message_selector(identity: str) -> str:
-    """Stable keypad reference scoped to the caller's own mailbox."""
-    from hashlib import blake2s
-
-    return str(int.from_bytes(blake2s(identity.encode(), digest_size=6).digest())).zfill(15)
-
 
 def parse_mailbox_address(target: object, codes: FeatureCodes = FeatureCodes()) -> tuple[str, str] | None:
     raw = str(target or "").strip()
@@ -30,12 +24,12 @@ def parse_mailbox_address(target: object, codes: FeatureCodes = FeatureCodes()) 
             return ("own", "") if selector is None else ("access", selector)
         if feature is Feature.VOICEMAIL and selector is not None:
             return "deposit", selector
-    # One message of the caller's own mailbox, by name or keypad code.
+    # One message of the caller's own mailbox, numbered as in the spoken menu.
     for own in (codes.own, Feature.MAILBOX):
         if own and lower.startswith(own + "*"):
             selection = raw[len(own) + 1:]
-            if re.fullmatch(r"[0-9]{15}", selection):
-                return "own", selection
+            if re.fullmatch(r"0*[1-9][0-9]{0,3}", selection):
+                return "own", str(int(selection))
     if lower == codes.login:
         return "login", ""
     if codes.deposit and raw.startswith(codes.deposit):

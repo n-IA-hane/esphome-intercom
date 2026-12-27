@@ -1462,8 +1462,7 @@ async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_pat
         if selected == "named":
             target = "mailbox"
         if selected:
-            from custom_components.voip_stack.pbx.plan.mailbox_address import message_selector
-            target += "*" + message_selector(messages[0]["id"])
+            target += "*2"
         result = await client.invite(target=target, remote_host="127.0.0.1",
                                      remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
         if result == "ringing":
@@ -2161,12 +2160,11 @@ async def test_custom_keypad_codes_replace_the_old_digits_and_preserve_named_rou
         assert result.entry.mailbox.mode is mode
         if mode is not MailboxMode.LOGIN:
             assert result.entry.mailbox.endpoint_id == "kitchen"
-    selection = "012345678901234"
-    for address in ("*71*" + selection, "mailbox*" + selection, "Mailbox*" + selection):
+    selection = "12"
+    for address in ("*71*12", "*71*012", "mailbox*12", "Mailbox*12"):
         chosen = resolve_mailbox_route(hass, address, [], source_endpoint_id="kitchen").entry.mailbox
         assert (chosen.mode, chosen.endpoint_id, chosen.selection) == (MailboxMode.OWN, "kitchen", selection)
-    for invalid in ("mailbox*", "mailbox*1", "mailbox*" + selection + "0", "mailbox*" + selection[:-1] + "a",
-                    "*97*" + selection):
+    for invalid in ("mailbox*", "mailbox*0", "mailbox*12345", "mailbox*1a", "mailbox*-1", "*97*12"):
         assert resolve_mailbox_route(hass, invalid, [], source_endpoint_id="kitchen") is None
     for old in ("*97", "*98", "*600401", "*73", "sip:mailbox+0401@example.org", "voicemail+0401@example.org"):
         assert resolve_mailbox_route(hass, old, []) is None

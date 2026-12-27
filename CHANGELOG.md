@@ -28,7 +28,8 @@ Every PBX function now has [one readable name](docs/FEATURE_ADDRESSES.md) that
 future releases will keep. Provisioned phones call `mailbox` for voicemail and
 its message light. A supported Fanvil BLF key answers a ringing colleague with
 `pickup+101`.
-The phone card listens to messages through `mailbox` too. The `*97` and `*8101`
+The phone card listens to messages through `mailbox` too. Dial `mailbox*1` or
+`*97*1` to open your newest message directly. The `*97` and `*8101`
 codes remain as aliases, so existing keys and automations need no changes.
 In **Reconfigure > Function codes** you can also choose a numeric prefix to sign
 in to a queue or pause. The phones receive the new settings at their next provisioning update.

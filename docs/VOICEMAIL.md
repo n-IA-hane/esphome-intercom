@@ -4,12 +4,14 @@ A mailbox belongs to a phone, not to a dashboard card. SIP phones and browser cl
 call the same voicemail application. The card displays message
 metadata; listening and deleting use the ordinary call and keypad commands.
 
-A visual voicemail client can dial `mailbox*` followed by the 15-digit
-selector supplied for a message. The own-mailbox code followed by `*` and
-the same selector also works from a numeric keypad. The PBX looks up the
-selection in the calling account's mailbox after authorization. A new
-arrival cannot change the selected message. Missing or ambiguous selections
-stop playback. Dial the own-mailbox code alone to start with the latest message.
+Dial `mailbox` to start with the latest message, or add its number to open one
+message: `mailbox*1` is the newest, `mailbox*2` the one before it. On a numeric
+keypad use `*97*1` and `*97*2`. These are the numbers announced in the menu.
+
+The PBX reads the number when the call starts. If a message arrives while a
+phone shows its list, the older messages move down by one until the list is
+opened again. Voicemail announces the number and caller before playing. A
+number without a message plays nothing.
 
 ## Give each department its own inbox
 

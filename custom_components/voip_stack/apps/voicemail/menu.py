@@ -18,7 +18,6 @@ from . import MailboxServices
 from ...core.audio_format import AudioFormat, PcmFormat
 from ...core.media_archive import ArchiveError, MediaArchive
 from ...pbx.input.call_ivr import CallIVR
-from ...pbx.plan.mailbox_address import message_selector
 from ...pbx.application import ApplicationCall
 from ...pbx.call.activity import CallActivityKind
 from ...pbx.call.causes import TerminalReason
@@ -154,11 +153,10 @@ class VoicemailMenu:
             self.call.record(CallActivityKind.VOICEMAIL_MENU_READY, activity_account=self.mailbox_id)
             selected, play = 0, True
             if self.selection:
-                matches = [i for i, key in enumerate(messages) if message_selector(key) == self.selection]
-                if len(matches) != 1:
+                selected = int(self.selection) - 1
+                if selected >= len(messages):
                     await self.say("missing")
                     return
-                selected = matches[0]
             elif not messages:
                 await self.say("empty")
                 return
