@@ -336,3 +336,54 @@ async def test_late_return_media_preserves_the_start_of_a_queue_prompt(agents, m
                 assert 35 <= initial.index(True) <= 55
             else:
                 assert initial.index(True) < 15
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_buffered_queue_voice_reaches_phone_while_ha_loop_is_busy(agents, monkeypatch):
+    """The phone must hear queued speech even before HA gets its next tick."""
+    from dataclasses import replace
+    import select
+    import threading
+    from homeassistant.components import tts
+    from custom_components.voip_stack.apps.queue.policy import QueuePrompt
+    from custom_components.voip_stack.core import rtp
+    from .sip_peer_sockets import bind_media_pair
+
+    lab, manager, peers, listener = agents
+
+    class Voice:
+        def async_set_message(self, value):
+            self.message = value
+
+        async def async_stream_result(self):
+            yield b"\x80\x01" * 8000
+
+    monkeypatch.setattr(tts, "async_create_stream", lambda *_args, **_kwargs: Voice())
+    manager.policies["support"] = replace(manager.policy("support"), announcement_tts="tts.test",
+        announcements=(QueuePrompt("login", "login"),))
+    before = set(threading.enumerate())
+    media, rtcp = bind_media_pair()
+    with media, rtcp:
+        dial = asyncio.create_task(_dial_key(lab, peers[0], listener, "queue-login+support",
+            "busy-loop", media_port=media.getsockname()[1]))
+        try:
+            async with asyncio.timeout(3):
+                while True:
+                    first = rtp.parse_packet(await lab.hass.loop.sock_recv(media, 4096))
+                    if first.payload.count(b"\xdf") >= 140:
+                        break
+            # Deliberately keep this coroutine on the stack. Awaiting a sleep
+            # here would let an event-loop sender pass the regression test.
+            previous = first
+            for _ in range(4):
+                assert select.select([media], [], [], .25)[0], "RTP stopped with the HA event loop"
+                packet = rtp.parse_packet(media.recv(4096))
+                assert packet.ssrc == first.ssrc
+                assert packet.sequence == (previous.sequence + 1) % 65536
+                assert packet.timestamp == (previous.timestamp + 160) % 2**32
+                assert packet.payload.count(b"\xdf") >= 140
+                previous = packet
+        finally:
+            await dial
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
+    assert not [t for t in set(threading.enumerate()) - before if t.name == "voip-prompt"]

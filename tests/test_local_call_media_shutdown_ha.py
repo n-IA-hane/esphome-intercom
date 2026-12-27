@@ -87,3 +87,41 @@ async def test_stop_releases_blocked_pcm_producer_and_drain_without_closing_sip_
         await lab.calls.terminate_call_wait(contract.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_finished"))
         peer.close()
         assert not lab.runtime.rtp_port_pool.snapshot().used_ports
+
+
+async def test_prompt_never_sends_to_a_rolled_back_peer(lab):
+    from dataclasses import replace
+    import select
+    from custom_components.voip_stack.core.transactions import MutationJournal
+    from custom_components.voip_stack.core import rtp
+    from .sip_peer_sockets import bind_media_pair
+
+    original, control = bind_media_pair()
+    provisional, other_control = bind_media_pair()
+    with original, control, provisional, other_control:
+        lease = reserve_rtp_ports(lab.hass)
+        fmt = RtpPcmFormat(96, "L16", 48000, 1, 10)
+        contract = LocalAudioContract("prompt-rollback", "127.0.0.1", original.getsockname()[1], fmt, fmt)
+        lab.calls.upsert(contract.call_id, state="in_call", owner="media_test", caller="app", callee="peer")
+        leg = acquire_leg_audio(lab.hass, contract, lease.ports[0], reservation=lease)
+        media = bind_local_call_media(lab.hass, invite=contract, port=leg, reservation=lease,
+            session_id=contract.call_id, leg_id=contract.call_id, on_complete=AsyncMock())
+        try:
+            await media.start()
+            async with asyncio.timeout(2):
+                first = rtp.parse_packet(await lab.hass.loop.sock_recv(original, 4096))
+                proposed = replace(contract, remote_rtp_port=provisional.getsockname()[1])
+                with MutationJournal() as journal:
+                    leg.prepare_media_update(proposed, reversible=True).commit()
+                    assert not select.select([provisional], [], [], .08)[0]
+                    journal.rollback()
+                second = rtp.parse_packet(await lab.hass.loop.sock_recv(original, 4096))
+                assert second.sequence == (first.sequence + 1) % 65536
+                assert second.timestamp == (first.timestamp + 480) % 2**32
+                with MutationJournal():
+                    leg.prepare_media_update(proposed, reversible=True).commit()
+                assert await lab.hass.loop.sock_recv(provisional, 4096)
+        finally:
+            await media.stop()
+            await lab.calls.terminate_call_wait(contract.call_id,
+                intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_finished"))

@@ -13,6 +13,8 @@ from collections.abc import Callable
 import inspect
 import logging
 import socket
+import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 from ...core.media import sockets as media_sockets
@@ -45,6 +47,8 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
         if not 0 < int(local_port) < 65535:
             raise ValueError("Invalid RTP/RTCP port pair")
         super().__init__()
+        self._owner_thread = threading.get_ident()
+        self.last_prompt_send = 0.0
         self.local_port = int(local_port)
         self.lease = lease
         self._bind_audio_socket = bind_audio_socket
@@ -143,7 +147,19 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
             self.receive(data, addr, control=control)
 
     def send_rtp(self, data: bytes, addr) -> bool:
-        if self.closed or self.quiesced or self.rtp_transport is None or self.rtp_transport.is_closing():
+        if self.closed or self.quiesced or self.rtp_transport is None:
+            return False
+        if threading.get_ident() != self._owner_thread:
+            # The asyncio transport must only be called from its owning loop.
+            # The leg holds the output lock for this single nonblocking write.
+            sock = self.rtp_socket
+            if sock is None:
+                return False
+            if sock.family == socket.AF_INET6:
+                addr = media_sockets.dual_stack_destination(addr)
+            self.last_prompt_send = time.monotonic()
+            return sock.sendto(data, addr) == len(data)
+        if self.rtp_transport.is_closing():
             return False
         self.rtp_transport.sendto(data, addr)
         return True
