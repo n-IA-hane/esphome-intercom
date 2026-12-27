@@ -837,3 +837,76 @@ async def test_two_sip_phones_negotiate_only_shared_direct_video(lab, monkeypatc
         for pair in (audio_pair, sender_pair, receiver_pair):
             for sock in pair:
                 sock.close()
+
+
+async def test_camera_baseline_answer_reaches_receive_only_jpeg_phone(lab, monkeypatch):
+    """A JPEG-only caller must see a real frame from a send-only H.264 camera."""
+    from .test_automation_originate_ha import PHONE_CAPABILITIES, refresh_shared_phone
+    from .test_browser_video_lifecycle import encoded_picture
+    from .sip_peer_sockets import bind_media_pair
+
+    lab.runtime.transport_config[CONF_VIDEO_TRANSCODING] = True
+    listener_port = await _start_video_bridge(lab, monkeypatch)
+    await refresh_shared_phone(lab, 0, capabilities=PHONE_CAPABILITIES)
+    camera = lab.phones[0]
+    media, rtcp = bind_media_pair()
+    output, output_rtcp = bind_media_pair()
+    offered = []
+
+    def answer():
+        request = camera.last_request
+        audio = next(f for f in sdp.offered_pcm_formats(request.body) if f.encoding == "L16" and f.sample_rate == 16000)
+        offered[:] = sdp.offered_video_formats(request.body)
+        pt = next(f.payload_type for f in offered if f.encoding == "H264")
+        body = ("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Camera\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
+                f"m=audio {camera.rtp_socket.getsockname()[1]} RTP/AVP {audio.payload_type}\r\n"
+                f"a=rtpmap:{audio.payload_type} L16/16000/1\r\na=ptime:10\r\na=sendrecv\r\n"
+                f"m=video {media.getsockname()[1]} RTP/AVP {pt}\r\na=sendonly\r\na=rtpmap:{pt} H264/90000\r\n"
+                f"a=fmtp:{pt} profile-level-id=42800d;packetization-mode=1;level-asymmetry-allowed=1\r\n")
+        camera.respond(request, camera.remote, 200, body.encode())
+        camera.answered.set()
+
+    monkeypatch.setattr(camera, "answer", answer)
+    account = sip_test_account(lab, "bedroom1")
+    jpeg = sdp.RtpVideoFormat(payload_type=26, encoding="JPEG", max_framerate=10,
+        image_attributes=sdp.parse_imageattr("26 recv [x=[8:8:240],y=[8:8:240],sar=1.0,q=1.0]")[1])
+    caller = SipCallClient(local_ip="127.0.0.2", local_name="Receiver", username=account.username,
+        password=account.password, local_sip_port=0, local_rtp_port=35000,
+        supported_formats=[AudioFormat(16000, frame_ms=10)], local_video_rtp_port=output.getsockname()[1],
+        video_formats=(jpeg,), video_direction="recvonly")
+    try:
+        result = await caller.invite(target="bedroom0", remote_host="127.0.0.1", remote_sip_port=listener_port, timeout=3)
+        if result == "ringing":
+            result = await caller.wait_for_final(timeout=3)
+        assert result == "in_call"
+        relay = lab.calls.resource_for(caller.dialog_ids.call_id, "relay").video_relay
+        assert relay is not None and relay.transcoding
+        h264, = [f for f in offered if f.encoding == "H264"]
+        picture = await asyncio.to_thread(encoded_picture, "H264", "red")
+        decoder = video_rtp.JpegDepacketizer()
+        seq = 1
+        frame = None
+        async with asyncio.timeout(6):
+            while frame is None:
+                for packet in video_rtp.packetize_annex_b(picture, payload_type=h264.payload_type,
+                        sequence=seq, timestamp=seq*9000, ssrc=42, max_payload=1100):
+                    media.sendto(rtp.build_packet(packet), ("127.0.0.1", relay.right_port))
+                    seq += 1
+                try:
+                    async with asyncio.timeout(.1):
+                        while frame is None:
+                            data = await lab.hass.loop.sock_recv(output, 65535)
+                            if len(data) != 20:
+                                frame = decoder.push(rtp.parse_packet(data))
+                except TimeoutError:
+                    pass
+        assert all(0 < n <= 240 for n in video_rtp.jpeg_dimensions(frame.data))
+    finally:
+        caller.bye()
+        await caller.close()
+        for session in tuple(lab.calls.sessions.values()):
+            await lab.calls.request_termination(session.call_id, legacy_intent_from(TerminationIntent, "test_done"))
+        await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
+        for sock in (media, rtcp, output, output_rtcp):
+            sock.close()
+    assert not lab.runtime.media.transcoders

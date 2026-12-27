@@ -138,3 +138,23 @@ def test_remote_video_mappings_preserve_independent_limits_and_payload_order():
     incoming = sdp.negotiate_video_offer_directional(answer, local_formats=offered)
     assert incoming is not None
     assert not incoming.recv_accept and not incoming.send_accept
+
+
+def test_receiving_bridge_can_decode_baseline_on_the_constrained_payload():
+    from dataclasses import replace
+
+    offer = (sdp.RtpVideoFormat(payload_type=26, encoding="JPEG", direction="recvonly"),
+             replace(sdp.CONSTRAINED_BASELINE_H264_FORMAT, payload_type=105,
+                     direction="recvonly", max_framerate=10))
+    answer = ("v=0\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\nm=video 10012 RTP/AVP 105\r\n"
+              "a=sendonly\r\na=rtpmap:105 H264/90000\r\n"
+              "a=fmtp:105 profile-level-id=42800d;packetization-mode=1;level-asymmetry-allowed=1\r\n")
+    assert sdp.negotiate_video_answer_directional(answer, offer) is None
+    pair = sdp.negotiate_video_answer_directional(answer, offer, decode_baseline_family=True)
+    assert pair is not None
+    assert pair.recv.profile_level_id == "42800d"
+    assert pair.recv.max_framerate == 10
+    assert not sdp.video_formats_passthrough_compatible(pair.recv, offer[1])
+    for changed in (answer.replace("105", "108"), answer.replace("42800d", "64000d"),
+                    answer.replace("packetization-mode=1", "packetization-mode=0")):
+        assert sdp.negotiate_video_answer_directional(changed, offer, decode_baseline_family=True) is None

@@ -1184,6 +1184,7 @@ def _baseline_answer(
     selected: RtpVideoFormat,
     formats: tuple[RtpVideoFormat, ...],
     allow_level: bool,
+    decode_baseline_family: bool,
 ) -> RtpVideoDirection | None:
     """Bound a peer's advertised encoder capability to the offered envelope."""
     if selected.encoding != "H264":
@@ -1220,12 +1221,12 @@ def _baseline_answer(
         # the answered PT. Never infer this for a single-profile relay.
         dual = bool(exact and offer.direction in {"recvonly", "sendrecv"}
                     and remote[0] in _BASELINE_FAMILY and local[0] in _BASELINE_FAMILY
-                    and _BASELINE_FAMILY <= {
+                    and ((decode_baseline_family and remote_can_send(selected)) or _BASELINE_FAMILY <= {
                         h264_subprofile(f.profile_level_id) for f in formats
                         if f.encoding == "H264" and f.packetization_mode == offer.packetization_mode
                         and f.transport_profile == offer.transport_profile
                         and f.direction in {"recvonly", "sendrecv"}
-                    })
+                    }))
         if not dual and not (allow_level and local[0] == remote[0]):
             continue
         level = offer if local[1] <= remote[1] else selected
@@ -1236,6 +1237,11 @@ def _baseline_answer(
         tx = replace(selected, profile_level_id=profile, level_asymmetry_allowed=False,
                      fmtp=fmtp_without_parameters(selected.fmtp, {"profile-level-id", "level-asymmetry-allowed"}))
         rx = replace(offer, direction=selected.direction, level_asymmetry_allowed=False)
+        if dual and local[0] != remote[0] and decode_baseline_family:
+            # Describe the actual incoming stream to the relay. A decoder
+            # accepting Baseline does not make it safe to forward unchanged.
+            rx = replace(rx, profile_level_id=selected.profile_level_id,
+                         fmtp=fmtp_without_parameters(rx.fmtp, {"profile-level-id", "level-asymmetry-allowed"}))
         return RtpVideoDirection(send=_h264_stream_contract(tx, offer),
                                  recv=_h264_stream_contract(rx, selected))
     return None
@@ -1246,6 +1252,7 @@ def negotiate_video_answer_directional(
     offered: RtpVideoFormat | tuple[RtpVideoFormat, ...],
     *,
     allow_h264_level_capability: bool = False,
+    decode_baseline_family: bool = False,
 ) -> RtpVideoDirection | None:
     """Validate an answer and retain the offer/answer receive limits.
 
@@ -1263,7 +1270,7 @@ def negotiate_video_answer_directional(
     for selected in offered_video_formats(remote_sdp):
         candidate = _matching_offered_video_answer(selected, offered_formats)
         pair = (_video_answer_pair(candidate, selected) if candidate is not None
-                else _baseline_answer(selected, offered_formats, allow_h264_level_capability))
+                else _baseline_answer(selected, offered_formats, allow_h264_level_capability, decode_baseline_family))
         if pair is None:
             continue
         if primary is None:

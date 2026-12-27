@@ -1361,10 +1361,10 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             notify_media_commit(on_committed, updated)
         return publication
 
-    @staticmethod
-    def _video_answer_or_fallback(answer, offered, **kwargs):
+    def _video_answer_or_fallback(self, answer, offered, **kwargs):
         """Preserve usable media while requesting the RFC 6236 fallback."""
 
+        kwargs["decode_baseline_family"] = self.allow_video_transcoding
         try:
             return sdp.negotiate_video_answer_directional(answer, offered, **kwargs), False
         except sdp.ImageAttributeFallbackRequired:
