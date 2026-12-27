@@ -53,7 +53,7 @@ from ..sip.trunk_selection import trunk_destination_uri
 from ...pbx.dial.route_abort import RouteAbortContext, RouteAbortIntent, async_abort_route
 
 
-async def _bind_outgoing_application_media(hass, registry, session, application, client, media, *, started=False):
+async def _bind_outgoing_application_media(registry, session, application, client, media):
     """Install one admitted SIP output under the existing application owner."""
     call_id = session.call_id
     registry.attach_relay(call_id, media)
@@ -68,8 +68,7 @@ async def _bind_outgoing_application_media(hass, registry, session, application,
     application.require_current()
     # Teardown must cancel preparation before closing its media/ports.
     # Otherwise a remote BYE can leave start() waiting outside the owner.
-    if not started:
-        await session.create_task(media.start(), name="automation-media-start")
+    await session.create_task(media.start(), name="automation-media-start")
     application.require_current()
     if confirmed_outgoing_dialog(registry, session, client, participant=participant) is None:
         raise ServiceValidationError("The destination ended before audio became ready")
@@ -270,7 +269,7 @@ async def _async_originate_application_call(
         application.arm_deadline()
         return {"call_id": session.call_id, "generation": session.generation}
 
-    def prepare(target, resolution, *, initial=False, contact=None):
+    def prepare(target, resolution, *, initial=False):
         from ...pbx.dial.preflight import endpoint_preflight_disposition
 
         endpoint = resolution.endpoint or logical_endpoint_for_member(resolver.hass, target, peers, entries)
@@ -287,9 +286,6 @@ async def _async_originate_application_call(
             if endpoint is None or account_uses_ha_only(hass, endpoint):
                 raise ServiceValidationError("Outgoing automation calls currently require a SIP or ESPHome destination")
         uri, _, _ = dialer.sip_uri_for_member(target, peers, entries)
-        if contact is not None:
-            from ...core.sip import parse_sip_uri
-            uri = parse_sip_uri(contact.uri)
         route = resolution.decision
         if route.reason is RouteReason.TRUNK_UNAVAILABLE:
             raise trunk_selection.unavailable_error()
@@ -310,7 +306,6 @@ async def _async_originate_application_call(
             member=target, peers=peers, roster_entries=entries,
             local_name=source.display_name, local_rtp_port_index=0,
             uri_override=str(uri),
-            roster_entry_override=contact.roster_entry if contact is not None else None,
             policy=OutboundLegPolicy(
                 call_id=routing_call_id if initial and routing_call_id else "",
                 local_uri_user=source.sip_address.from_user(trunk=use_trunk),
@@ -485,7 +480,7 @@ async def _async_originate_application_call(
             call_id=call_id, on_complete=complete)
         if not media.can_send:
             raise ServiceValidationError("The destination cannot receive announcement audio")
-        await _bind_outgoing_application_media(hass, registry, session, application, client, media)
+        await _bind_outgoing_application_media(registry, session, application, client, media)
 
 
         application.arm_deadline()

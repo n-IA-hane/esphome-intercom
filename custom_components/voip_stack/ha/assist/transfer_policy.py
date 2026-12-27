@@ -100,11 +100,14 @@ def transfer_allowed(runtime, decision, selected: frozenset[str]) -> bool:
     """Check direct choices and local membership. Queues own their exit policy."""
     if not selected or runtime.directory is None:
         return False
-    entries = list(runtime.directory.snapshot())
+    entries = None
 
     def safe_redirect(value, visited):
+        nonlocal entries
         if not value:
             return True
+        if entries is None:
+            entries = list(runtime.directory.snapshot())
         endpoint = runtime.endpoints.get(value)
         target = endpoint.username if endpoint is not None else value
         return allowed(resolve_ha_router(target, entries, trunk_ready=False), visited)

@@ -299,14 +299,6 @@ class QueueCoordinator:
         identities = frozenset(identity for identity in endpoint_ids if identity)
         return {key for key, queue in self.definitions.items() if identities.intersection(queue.members)}
 
-    def has_online_agents(self, ref: str, *, exclude_endpoint_id: str = "") -> bool:
-        """Answer waiting policy without allocating the UI projection.
-
-        Busy, DND, reserved and wrap-up agents still count as online. Only
-        operator availability and transport presence govern no-agent waiting.
-        """
-        return self.has_matching_agents(ref, "online", (), exclude_endpoint_id=exclude_endpoint_id)
-
     def has_matching_agents(self, ref: str, mode: str, exclusions: tuple[str, ...], *,
                             exclude_endpoint_id: str = "", ticket: QueueTicket | None = None) -> bool:
         """Evaluate presence independently of who can receive this particular offer."""

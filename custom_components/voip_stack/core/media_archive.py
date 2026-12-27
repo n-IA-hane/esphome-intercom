@@ -142,7 +142,7 @@ def _segment_path(root: Path, identity: str, name: str) -> Path:
     return path
 
 
-def transcript(message):
+def transcript(message: ArchiveEntry) -> str:
     result = message.get("transcription") or {}
     return result.get("text", "").strip() if result.get("status") == "complete" else ""
 

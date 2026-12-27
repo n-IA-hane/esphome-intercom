@@ -11,7 +11,7 @@ leases, never TCP connections, Digest nonces or capability-probe results.
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import fields
 import hashlib
 import hmac
 import logging
@@ -26,10 +26,9 @@ from ...drivers.sip.sip_registrar import SipRegistration
 _LOGGER = logging.getLogger(__name__)
 
 
-def _lease_fields(row):
-    """Probe state belongs to one listener generation and monotonic clock."""
-    return {key: value for key, value in row.items()
-            if key != "capabilities" and not key.startswith("capability_")}
+# Only scalar lease fields survive a listener restart. Never copy probe results.
+_LEASE_FIELDS = tuple(field.name for field in fields(SipRegistration)
+                      if field.name != "capabilities" and not field.name.startswith("capability_"))
 
 
 class RegistrarLeaseStore:
@@ -54,7 +53,7 @@ class RegistrarLeaseStore:
             if (binding.transport.upper() != "UDP" or binding.expires_at <= now
                     or account is None or not account.enabled):
                 continue
-            row = _lease_fields(asdict(binding))
+            row = {key: getattr(binding, key) for key in _LEASE_FIELDS}
             rows.append({"credential_stamp": self._stamp(account), "binding": row})
         tokens = self.registrar._gruu_tokens
         return {"bindings": rows, "gruu_key": tokens.persistence_key.hex() if tokens is not None else ""}
@@ -75,7 +74,7 @@ class RegistrarLeaseStore:
                 records = ()
             for record in records:
                 try:
-                    values = _lease_fields(dict(record["binding"]))
+                    values = {key: value for key, value in dict(record["binding"]).items() if key in _LEASE_FIELDS}
                     account = self.registrar.accounts.get(str(values["username"]).casefold())
                     if (account is None or not account.enabled
                             or not hmac.compare_digest(str(record.get("credential_stamp", "")), self._stamp(account))):

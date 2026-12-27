@@ -124,7 +124,7 @@ async def test_public_agent_join_wakes_waiting_call_before_retry_and_preserves_d
 
     for identity in lab.manager.definitions[lab.identity].members:
         await agent_state(identity, initial_state if identity == endpoint.endpoint_id else "logged_out")
-    assert not lab.manager.has_online_agents(lab.identity)
+    assert not lab.manager.has_matching_agents(lab.identity, "online", ())
     client, audio = await dial_queue(lab)
     session = lab.calls.get_session(client.dialog_ids.call_id)
     application = lab.calls.resource_for(session.call_id, "queue")

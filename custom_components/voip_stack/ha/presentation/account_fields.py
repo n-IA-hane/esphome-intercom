@@ -55,7 +55,7 @@ def ha_event_payload(hass, payload):
     runtime = getattr(entry, 'runtime_data', None)
     mapping = getattr(entry, "data", {}).get("legacy_phone_references", {})
     current_usernames = {str(row.data.get('username') or '').casefold(): str(row.data.get('username') or '')
-                         for row in getattr(entry, 'subentries', {}).values() if row.subentry_type == 'phone'}
+                         for row in getattr(entry, 'subentries', {}).values() if row.subentry_type == 'phone'} if mapping else {}
     reverse = {}
     for legacy, username in mapping.items():
         current = current_usernames.get(legacy.casefold())

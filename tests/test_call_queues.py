@@ -431,8 +431,8 @@ def test_online_agent_query_preserves_no_agent_semantics_for_temporarily_busy_ag
     else:
         manager.start_wrap_up("1002", "sip:1", duration=5)
     assert not manager.eligible("1002")
-    assert manager.has_online_agents("1002")
-    assert not manager.has_online_agents("1002", exclude_endpoint_id="sip:1")
+    assert manager.has_matching_agents("1002", "online", ())
+    assert not manager.has_matching_agents("1002", "online", (), exclude_endpoint_id="sip:1")
 
 
 @pytest.mark.parametrize("state", ["logged_out", "paused", "offline", "removed"])
@@ -444,8 +444,8 @@ def test_online_agent_query_excludes_unavailable_operator_or_presence(manager, s
         manager.endpoints.remove("sip:1")
     else:
         manager.endpoints.update("sip:1", availability=phones.EndpointAvailability.OFFLINE)
-    assert not manager.has_online_agents("1002")
-    assert not manager.has_online_agents("missing")
+    assert not manager.has_matching_agents("1002", "online", ())
+    assert not manager.has_matching_agents("missing", "online", ())
 
 
 @pytest.mark.parametrize("value", [0, 0.25, 20])

@@ -157,10 +157,6 @@ class QueuePolicy:
     def fallback_for(self, reason: str) -> str:
         return self._fallbacks().get(reason.removeprefix("queue_"), "") or self.fallback
 
-    def fallback_destinations(self) -> set[str]:
-        """Return each distinct destination reachable through a configured exit."""
-        return {target or self.fallback for target in self._fallbacks().values()} - {""}
-
     @classmethod
     def from_data(cls, data: Mapping[str, object] | None) -> QueuePolicy:
         """Validate saved declarations completely before changing the live queue."""
