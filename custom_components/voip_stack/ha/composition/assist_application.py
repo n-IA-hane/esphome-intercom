@@ -12,7 +12,9 @@ from dataclasses import replace
 from ...apps.assist import Assist
 from ...pbx.application import bind_application_policy
 from ...pbx.call.causes import TerminalReason
+from ...pbx.call.operations import OperationRevoked
 from ...pbx.call.origin import CallPermissions
+from ...pbx.call.session import SessionHandoff
 from ...pbx.plan.errors import PlanAdmissionError
 from ...pbx.plan.roster import RosterEntry
 from ...pbx.plan.plan import ApplicationResult
@@ -101,10 +103,10 @@ async def enter_assist_application(hass, request, local_ip):
         profile, agent = _admit_assist(hass, request)
     except PlanAdmissionError as error:
         return ApplicationResult.refused(error.cause, error.code)
-    source = request.source
+    session, source = request.session, request.source
     prompt = ""
     if profile.advanced and not profile.receptionist:
-        prompt = _internal_opening(hass, request.session, profile)
+        prompt = _internal_opening(hass, session, profile)
     elif profile.advanced:
         entries = [*registered_roster_entries(hass), *manual_roster_entries(hass)]
         caller_entry = roster_entry_for_target(source.routing_caller, entries)
@@ -114,10 +116,10 @@ async def enter_assist_application(hass, request, local_ip):
         caller_id = source.routing_caller or source.source_host or "Unknown"
         caller = (caller_entry.name or caller_entry.id) if caller_entry else source.caller or caller_id
         prompt = build_call_connected_intent(caller=caller, caller_id=caller_id,
-            caller_in_phonebook=caller_entry is not None, source=request.session.routing_origin.ingress or "sip",
+            caller_in_phonebook=caller_entry is not None, source=session.routing_origin.ingress or "sip",
             called_extension=request.decision.target or source.target, include_advanced_context=True)
     contact = request.decision.entry or RosterEntry("Assist", name=profile.name)
-    application = attach_local_application(AssistCall, hass, request.session,
+    application = attach_local_application(AssistCall, hass, session,
         source, contact, local_ip, previous=request.previous, local_source=request.participant,
         source_driver=request.source_driver, membership_change=request.membership_change,
         profile=profile, telephone_agent=agent)
@@ -126,31 +128,46 @@ async def enter_assist_application(hass, request, local_ip):
         application.require_current()
         if agent is not None:
             agent.verify(hass)
-            session = request.session
-            routes = profile.destinations if "transfer" in profile.tools else frozenset()
-            if "voicemail" in profile.tools:
-                routes = routes.union("voicemail:" + key.removeprefix("phone:")
-                                      for key in profile.destinations if key.startswith("phone:"))
-            session.set_routing(permissions=replace(CallPermissions.for_session(session), allowed_routes=routes))
+
         def policy(call):
             conversation = AssistConversation(application.media, profile.pipeline, prompt,
                                               call=call, telephone_agent=agent)
             application.conversation = conversation
             return Assist(call, AssistServices(conversation, call), speak_first=bool(prompt or profile.greeting))
         bind_application_policy(application, policy)
+
         async def consume():
             try:
                 await application.policy.run()
             finally:
                 await application.conversation.stop_turn()
 
-        application.consumer_task = application.media.start_consumer(consume,
-            create_task=lambda operation: application.policy.call.spawn(operation,
-                name=f"assist-consumer:{id(application):x}"))
+        # An answered application can lend Assist its PCM attachment without
+        # another SIP answer. Publish the new destination and permissions only
+        # if its consumer can start, keeping the previous host for rollback.
+        registry = session.state_runtime
+        with SessionHandoff(registry, session):
+            if agent is not None:
+                routes = profile.destinations if "transfer" in profile.tools else frozenset()
+                if "voicemail" in profile.tools:
+                    routes = routes.union("voicemail:" + key.removeprefix("phone:")
+                                          for key in profile.destinations if key.startswith("phone:"))
+                session.set_routing(permissions=replace(CallPermissions.for_session(session), allowed_routes=routes))
+            if request.previous is not None and registry.transition(
+                session.call_id, owner=application.owner, route_kind=application.owner,
+                callee=application.connected_party, expected_control=application.commit_receipt.control,
+                expected_revision=session.revision,
+            ) is None:
+                raise OperationRevoked("The call changed before Assist could take control")
+            application.consumer_task = application.media.start_consumer(consume,
+                create_task=lambda operation: application.policy.call.spawn(operation,
+                    name=f"assist-consumer:{id(application):x}"))
     except BaseException:
         try:
             await application.close("startup_failed")
         finally:
             rollback_application_preparation(application)
         raise
+    if request.previous is not None:
+        await request.previous.retire_for_route()
     return ApplicationResult.accepted(application)
