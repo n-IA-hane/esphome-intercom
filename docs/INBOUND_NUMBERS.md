@@ -86,6 +86,10 @@ Enter `00990088` in **Called number** and choose **Welcome** as the
 | `00990088` | Welcome |
 | `009900` | Its own exact destination or the normal incoming route |
 
+The destination can also be a queue. The cookbook shows how to
+[send its calls to the person on call](AUTOMATION_DIALPLAN.md#send-department-calls-to-the-person-on-call)
+when nobody is logged in.
+
 For overlapping blocks, the longest matching prefix with the correct number
 of remaining digits wins. An empty extension prefix keeps just the variable
 digits, including any leading zero.

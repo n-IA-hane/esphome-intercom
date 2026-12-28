@@ -272,7 +272,9 @@ so give a door phone its own account if its calls need special handling.
 For a public caller, select **SIP trunk** and the incoming line. The
 corresponding fields are `trigger.call.ingress` and
 `trigger.call.inbound_trunk_id`. For schedules, use Home Assistant's
-time or calendar conditions and the existing **Forward call** action.
+time or calendar conditions and the existing **Forward call** action. The
+cookbook has a complete example that
+[calls the person on call](AUTOMATION_DIALPLAN.md#send-department-calls-to-the-person-on-call).
 
 ## Actions
 

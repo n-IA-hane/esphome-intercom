@@ -52,6 +52,7 @@ alone does not take ownership or disable the phone's normal fallback.
 | Say a message, then connect to Assist | [Greeting and forward](#forward-after-the-greeting) |
 | Use a name instead of a number | [Destination names and extensions](#destination-names-and-extensions) |
 | Make a contact that runs an automation | [Automation contacts](#automation-contacts) |
+| Send an unstaffed queue to the person on call, then to their mobile | [Person on call](#send-department-calls-to-the-person-on-call) |
 | Show who is calling, or decide by caller, line or queue | [Data passed by a trigger](#use-the-data-a-trigger-passes-to-your-automation) |
 | React only to some calls | [Trigger options](#narrow-a-trigger-with-its-options) |
 | Play information and end the call | [Information line](#say-a-message-and-end-the-call) |
@@ -1050,6 +1051,68 @@ actions:
   data:
     destination: Assist
 ```
+
+### Send department calls to the person on call
+
+The Accounting number reaches a queue during the day. When nobody is logged in
+to the queue, a calendar decides who answers. The person's softphone rings with
+the caller's original name and number. If it is offline, the call goes to their
+mobile. If nobody can take it, the caller reaches a colleague or a mailbox.
+
+| Step | Where to set it | Example |
+| --- | --- | --- |
+| 1. Take one number out of the block | Trunk > **Incoming calls** > **Exact incoming numbers** | `00990044` to **Accounting**. The other numbers still reach their [extensions](INBOUND_NUMBERS.md#set-up-direct-dial-numbers-in-the-editor) |
+| 2. Leave the queue when nobody is logged in | Queue **Accounting** | **Allow callers to join**: **At least one logged-in operator**. **Destination when entry fails**: **On call** |
+| 3. Create the contact that starts the automation | **Contacts** > new contact of type **Automation** | Name **On call**, **Wait for an automation** `5` seconds, and a colleague or `voicemail+400` as its fallback destination |
+| 4. Plan the shifts | A Home Assistant calendar such as **Local calendar** | One event per shift, for example 18:00 to 08:00 the next day. Its title is the full phonebook name of the person's account, such as `Alex`, or its extension |
+| 5. Reach the person away from their phone | Alex's SIP account > **Incoming calls** | **If unavailable**: Alex's [mobile](PHONE_ROUTING.md#forward-direct-calls-to-a-linked-mobile). Select it under **If unanswered** too if the mobile should ring after the softphone |
+| 6. Show the original caller on the mobile | Outgoing trunk > **Outgoing caller identity** | **Caller identity** |
+
+Then create this automation:
+
+```yaml
+alias: VoIP - Call the person on call
+mode: parallel
+max: 10
+triggers:
+- trigger: voip_stack.call_received
+  options:
+    destination: On call
+conditions:
+- condition: state
+  entity_id: calendar.on_call
+  state: 'on'
+actions:
+- action: voip_stack.forward
+  data:
+    destination: '{{ state_attr(''calendar.on_call'', ''message'') }}'
+    ringing_timeout: 25
+```
+
+The calendar is `on` during an event, and its `message` attribute holds the
+event's title. Keep the condition: outside a shift, `message` already shows the
+next event. Capital letters in the title make no difference, but a first name alone does not
+find `Alex Rossi`. Avoid overlapping
+shifts, because the calendar entity shows only one event at a time.
+
+| Situation | Result |
+| --- | --- |
+| Somebody is logged in to Accounting | The queue handles the call |
+| Nobody is logged in, Alex is on call and online | Alex's softphone rings with the caller's name and number |
+| Alex is offline | Alex's mobile rings |
+| Alex has Do not disturb on | The destination under **When busy or Do not disturb** in Alex's account, such as voicemail or the mobile. Without a rule, the fallback of **On call** |
+| Alex or the mobile is busy, declines or does not answer | The fallback of **On call**, after its waiting time |
+| No shift, or a title that matches no phonebook name | The fallback of **On call** |
+
+- **A colleague is logged in but does not answer:** select **On call** under
+  **Fallback after maximum wait** in the queue as well.
+- **No template:** with a few people, add one **If-then** per person. Check that
+  the calendar's `message` attribute is `Alex`, then forward to **Alex**.
+- **Caller number on the mobile:** the provider can refuse or replace a number
+  that is not yours. Make a test call before relying on it. See
+  [caller identity](TRUNK_CALLER_IDENTITY.md).
+- **Mobile voicemail:** if the mobile operator's voicemail answers, the call
+  counts as answered and the fallback does not start.
 
 ### Reject calls while the alarm is triggered
 
