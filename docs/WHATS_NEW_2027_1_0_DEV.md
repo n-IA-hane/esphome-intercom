@@ -45,6 +45,20 @@ I kept Home Assistant busy for about 630 ms on the same Home Assistant OS test m
 
 The receiver got every sample in both runs. The difference was **when** it arrived. For example, a phone expecting a packet every 20 ms once waited more than half a second. With the new engine, its longest wait was 22 ms.
 
+### Hear the start of an Assist reply
+
+The first word could break up even when every packet arrived on time. If Home Assistant got busy after sending just the first syllable, the audio engine could run out of speech. It kept the call going by sending silence.
+
+VoIP Stack now collects the first burst of speech for up to one audio interval (20 ms). In a controlled test, I paused Home Assistant for 700 ms just as the first audio went out. With Opus, G.722 and PCMA the old playback path inserted 440 to 620 ms of silence. The new one played the sentence without an extra pause in all nine repeats. A pause before the voice provider delivers anything can still delay the start of a reply.
+
+If the engine runs out of speech during playback, check the Home Assistant log for **Audio ran out during playback**. It counts only the silent packets the engine had to insert. Pauses already present in the voice don't trigger this message.
+
+### A small gap every ten seconds
+
+An ESP phone converting its microphone from 16 kHz to 48 kHz could lose a complete packet when the sample position drifted by a fraction of a sample. On the same phone, a 39-second call dropped three packets before the fix and none afterwards. Rebuild the ESP firmware with the matching components to get this fix.
+
+### Choose the audio codec on your dashboard
+
 The dashboard can connect directly to the engine over WebRTC. Open **⚙️ > Media devices > Audio codec** to choose **PCM 48 kHz** (default) or **Opus 48 kHz** for lower data use. If WebRTC cannot connect, the card keeps working over Home Assistant's WebSocket. Audio on that route can still pause when Home Assistant is busy.
 
 ## Reach the ESP screen from your dashboard

@@ -2,6 +2,23 @@
 
 ## 2027.1.0-dev
 
+### Keep the first words of an Assist reply together
+
+When a voice provider delivers the start of a sentence in quick bursts,
+VoIP Stack now passes the available speech to the audio engine together.
+It waits at most one 20 ms audio interval for more, even with a slow provider.
+If playback runs out of audio mid-sentence, the log reports how many silent
+packets the engine inserted. A natural pause in the recording does not count.
+The final audio counters include packets sent just before hangup.
+
+### Smoother audio on ESPHome phones
+
+Converting a 16 kHz microphone to a 48 kHz PCM call could lose one packet
+about every ten seconds. The converter now keeps the input and output on
+the same clock. The Spotpear Ball V2 phone and FULL profiles also share
+the display configuration and can send pixels straight from PSRAM.
+Rebuild the device with the matching ESPHome components for these changes.
+
 ### Two-way audio on SIP phones using Opus
 
 Some desk phones accepted a call but started no audio when the SDP named
