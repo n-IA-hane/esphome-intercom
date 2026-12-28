@@ -26,7 +26,7 @@ from . import calls as sip_calls
 from .dialog_info import DialogRecipient, document, filter_dialogs, subscription_filter
 from .event_services import DialogPresentations, MailboxCounts, SipEventServices
 from .sip_listener_request import SipFollowUpRequest, SipRequestResult
-from .sip_registrar import AuthenticatedOutboundFlow, SipRegistrar
+from .sip_registrar import AuthenticatedOutboundFlow, SipRegistrar, SipRegistration
 from .trunk_identity import identify_inbound_trunk
 
 _LOGGER = logging.getLogger(__name__)
@@ -756,14 +756,22 @@ class SipApplicationMethods:
         body = merged_pidf([(item.publication_id, item.body) for item in active])
         return SipPresencePublication("", body, min(item.expires_at for item in active), target)
 
-    def _notify_dialog_changes(self, endpoint_id="", *, dialogs=None):
+    def refresh_handset_dialogs(self, contact: SipRegistration) -> None:
+        """Re-evaluate early BLF subscriptions when the desk's profile becomes known."""
+        self._notify_dialog_changes(handset=contact)
+
+    def _notify_dialog_changes(self, endpoint_id="", *, dialogs=None, handset=None):
         if self.dialog_unsubscribe is None or not self.subscriptions:
             return
-        dialogs = self.host.all_dialogs() if dialogs is None else dialogs
         presentations = DialogPresentations()
         for subscription in tuple((self.subscriptions or {}).values()):
             if subscription.event != "dialog" or (endpoint_id and endpoint_id != subscription.dialog_endpoint_id):
                 continue
+            if handset is not None and (subscription.subscriber != handset.username
+                    or not handset.matches_source(*subscription.addr, subscription.transport)):
+                continue
+            if dialogs is None:
+                dialogs = self.host.all_dialogs()
             current = self.host.dialog_states(subscription.dialog_endpoint_id, dialogs=dialogs,
                                               recipient=subscription.dialog_recipient(), presentations=presentations)
             removed = current is None

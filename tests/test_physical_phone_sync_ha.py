@@ -1,5 +1,6 @@
 """One physical phone changes lines while other clients keep their own bindings."""
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from xml.etree import ElementTree
@@ -851,6 +852,62 @@ async def test_https_download_alone_never_proves_the_configured_sip_handset(desk
     assert not lab.notify
 
 
+@pytest.mark.parametrize("download", ["handset", "missing", "internet"])
+async def test_check_sync_retry_stops_only_after_the_handset_fetches_the_sent_revision(desk, monkeypatch, download):
+    """A missing NOTIFY response must not restart a line change already underway."""
+    from custom_components.voip_stack.drivers.sip.sip_endpoint import SipEndpointManager
+    from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpEndpoint
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+
+    lab = desk
+    lab.hass.config.external_url = "https://remote.example.org"
+    lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="second", name="Second", username="second",
+        kind=EndpointKind.SIP_ACCOUNT))
+    lab.registrar.update_accounts([*lab.registrar.accounts.values(), SipAccount("second", "Second", "fixture-only")])
+    await edit(lab, lines=LINE, host=HOST)
+    await register(lab, await fetch(lab))
+    packets = []
+    sent = asyncio.Event()
+
+    def transmit(raw, addr):
+        packets.append((raw, addr))
+        sent.set()
+        # Drop only the first response. A legitimate UDP retry completes normally.
+        if len(packets) == 2:
+            response = sip.build_uas_response(sip.parse_message(raw), 200, "OK", to_tag="desk")
+            lab.hass.async_create_task(endpoint._handle_datagram(response, addr))
+        return True
+
+    options = dict(local_ip="192.168.10.1", local_rtp_port=41000, supported_formats=[], on_invite=None)
+    endpoint = SipUdpEndpoint(**options, send_override=transmit)
+    manager = SipEndpointManager(**options, host="192.168.10.1", port=5060)
+    manager.udp_server = SimpleNamespace(endpoint=endpoint)
+    monkeypatch.setattr(lab.runtime.services.get("udp_listener"), "async_check_sync", manager.async_check_sync)
+    changing = asyncio.create_task(edit(lab, lines=[{"endpoint_id": "second", "slot": "1"}]))
+    try:
+        await asyncio.wait_for(sent.wait(), 2)
+        first = sip.parse_message(packets[0][0])
+        assert first.header("Event") == "check-sync;reboot=false" and sip.parse_sip_uri(first.uri).user == "first"
+        revision = lab.state["desired_revision"]
+        if download != "missing":
+            source = {"peer_host": HOST} if download == "handset" else {"internet_file": True, "secure": True}
+            assert await lab.manager.async_file(lab.identity, lab.data["provisioning_token"], MAC + ".cfg", **source)
+            assert lab.state["downloaded_revision"] == revision
+        assert (lab.state["device_download_revision"] == revision) == (download == "handset")
+        # The new line has not registered. The old flow is still a usable recipient.
+        assert lab.registrar.registration_matches_source("first", HOST, 5062, "UDP")
+        await asyncio.wait_for(changing, 4)
+        assert lab.state["sync_binding"]["current"] == "first"
+        assert len(packets) == (1 if download == "handset" else 2)
+        if download != "handset":
+            assert packets[0] == packets[1]
+    finally:
+        if not changing.done():
+            changing.cancel()
+            await asyncio.gather(changing, return_exceptions=True)
+
+
 async def test_display_survives_a_key_refresh_only_on_the_same_verified_flow(desk):
     lab = desk
     await edit(lab, lines=LINE)
@@ -874,6 +931,65 @@ async def test_display_survives_a_key_refresh_only_on_the_same_verified_flow(des
         saved[field] = original
     await register(lab, user, seq=2)
     assert lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
+
+
+async def test_verify_refreshes_existing_blf_without_waiting_for_a_call_or_resubscribe(desk):
+    """A phone may subscribe after Digest succeeds but before the binding is verified."""
+    from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+
+    lab = desk
+    lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="target", username="target",
+        extension="418", name="Target", kind=EndpointKind.SIP_ACCOUNT))
+    await edit(lab, lines=LINE)
+    user = await fetch(lab)
+    methods = compose_sip_application(lab.hass, lab.registrar)
+    lab.runtime.services.attach("sip_application", methods, closer=methods.stop)
+    address = (HOST, 5062)
+    notifications = []
+    initial = asyncio.Event()
+
+    async def send(_request, addr, result):
+        body = ElementTree.fromstring(result.follow_up.body)
+        assert dict(result.follow_up.headers)["Subscription-State"].startswith("active")
+        notifications.append((addr, body.attrib["version"], body.findtext(".//{*}state")))
+        initial.set()
+        return sip.SipMessage(status_code=200, reason="OK")
+
+    request = sip.parse_message(sip.build_request("SUBSCRIBE", "sip:418@192.168.10.1", [
+        ("Via", f"SIP/2.0/UDP {HOST}:5062;branch=z9hG4bK-early;rport"),
+        ("From", "<sip:first@192.168.10.1>;tag=desk"), ("To", "<sip:418@192.168.10.1>"),
+        ("Contact", f"<sip:first@{HOST}:5062>"), ("Call-ID", "watch-418"), ("CSeq", "1 SUBSCRIBE"),
+        ("Event", "dialog"), ("Expires", "300"), ("Accept", "application/dialog-info+xml"),
+    ]))
+    registration = None
+    try:
+        # Hold the real preparation owner while the registrar admits the UDP flow.
+        async with lab.manager._prepare_lock:
+            registration = asyncio.create_task(register(lab, user))
+            async with asyncio.timeout(2):
+                while not lab.registrar.registration_matches_source("first", *address, "UDP"):
+                    await asyncio.sleep(.005)
+            assert not lab.manager.dialog_presentation("first", address, "UDP")
+            subscribed = await methods.handle(request, address, "UDP", send)
+            assert subscribed.status == 200
+            subscribed.follow_up_scheduler()
+            await asyncio.wait_for(initial.wait(), 2)
+            assert notifications == [(address, "0", None)]
+
+        await registration
+        assert lab.manager.dialog_presentation("first", address, "UDP") == {"explicit_idle"}
+        await lab.hass.async_block_till_done()
+        assert notifications == [(address, "0", None), (address, "1", "terminated")]
+        assert len(methods.subscriptions) == 1
+        await register(lab, user, seq=3)
+        assert len(notifications) == 2 and not lab.notify
+    finally:
+        if registration is not None and not registration.done():
+            registration.cancel()
+            await asyncio.gather(registration, return_exceptions=True)
+        lab.runtime.services.release("sip_application", methods)
+        await methods.stop()
 
 
 @pytest.mark.parametrize("relocation", [False, True])

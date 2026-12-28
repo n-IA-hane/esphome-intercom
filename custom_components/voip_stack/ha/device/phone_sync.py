@@ -336,4 +336,6 @@ class PhoneSync:
         if saved["registered_revision"] == state.get("desired_revision"):
             state.update(apply_status="registered", apply_error="")
         self.owner.store.async_delay_save(lambda: self.owner.states, 1)
+        if application := self.owner.runtime.services.get("sip_application"):
+            application.refresh_handset_dialogs(contact)
         self.owner._changed(phone["phone_id"])

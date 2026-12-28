@@ -655,7 +655,19 @@ class PhysicalPhoneProvisioner:
             self._changed(identity)
             self.store.async_delay_save(lambda: self.states, 1)
             if notify:
+                def handset_downloaded():
+                    # Only a verified fetch of this payload by this handset
+                    # supersedes an unacknowledged check-sync. A URL hit alone cannot.
+                    if not dispatched or not managed or state.get("device_download_revision") != revision:
+                        return False
+                    saved = self.sync.effective(phone)
+                    return (saved.get("revision") == revision and not saved.get("recovered")
+                            and state.get("device_download_host") == contact.source_host
+                            and state.get("device_download_identity") == phone_enrollment_identity(phone))
+
                 def contact_current():
+                    if handset_downloaded():
+                        return False
                     candidate = target()
                     return (same_candidate() and not self.busy(phone) and candidate is not None
                             and candidate.capability_generation == generation and candidate.flow_key == flow
@@ -686,6 +698,9 @@ class PhysicalPhoneProvisioner:
                 if response is None:
                     if not dispatched:
                         raise PhoneApplyDeferred("phone_apply_target_unverified")
+                    if same_candidate() and handset_downloaded():
+                        status("waiting_registration")
+                        return
                     uncertain()
                     return
                 if not 200 <= response.status_code < 300:
