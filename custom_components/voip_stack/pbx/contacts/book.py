@@ -204,7 +204,7 @@ class ContactBook:
         contact = self.caller_contact(caller)
         return contact.display_name() if contact else ""
 
-    def listed_number_name(self, number: str, viewer: str) -> str:
+    def listed_number(self, number: str, viewer: str) -> Contact | None:
         """Only one published contact may name this specific dialed number."""
         keys = caller_keys(number, self._region)
         candidates = {identity for key in keys for tier in self._index.get(key, {}).values()
@@ -214,7 +214,7 @@ class ContactBook:
                           if source == MANUAL_SOURCE)
         visible = [contact for _, contact in self.listed_contacts(viewer, candidates)
                    if any(item.e164 in keys for item in contact.numbers)]
-        return visible[0].display_name() if len(visible) == 1 else ""
+        return visible[0] if len(visible) == 1 else None
 
     def caller_contact(self, caller: str) -> Contact | None:
         """Use the same unambiguous match for the name and the ringtone."""

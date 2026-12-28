@@ -2,14 +2,17 @@
 
 import socket
 
+from homeassistant.components.http import ApiConfig
 import pytest
 
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.ha.configuration.destination_visibility import viewer_id
+from custom_components.voip_stack.ha.contacts.photos import PhotoStore
 from custom_components.voip_stack.pbx.contacts.model import Contact, ContactNumber
 from .support.sip_invite_auth import send_authenticated_invite
 from .test_automation_originate_ha import PHONE_PASSWORD, assert_call_resources_released, register_shared_phone
 from .test_contact_book_directory_ha import book_lab as book_lab
+from .test_contact_photo_http_ha import png
 from .test_sip_capabilities_ha import wait_until
 from .test_trunk_calls_ha import lab as lab, trunks as trunks
 from .test_udp_outbound_flow_ha import WirePhone
@@ -24,7 +27,7 @@ NAME = 'Caffè "Primo" \\ Roma'
     "progress", "named", "numeric", "bare", "privacy", "large", "picture", "asserted", "asserted_progress", "asserted_large",
 ])
 async def test_registered_caller_gets_only_the_listed_number_on_its_own_trunk_call(
-    trunks, book_lab, case, monkeypatch,
+    trunks, book_lab, case, monkeypatch, tmp_path,
 ):
     runtime = trunks
     store = book_lab.store
@@ -33,7 +36,12 @@ async def test_registered_caller_gets_only_the_listed_number_on_its_own_trunk_ca
     assert viewer
     numbers = (ContactNumber("+390612345678", preferred=True),
                ContactNumber("+39" + NUMBER, private=case == "private"))
-    contact = Contact("shop", "manual", NAME, numbers=numbers,
+    runtime.hass.config.config_dir = str(tmp_path)
+    runtime.hass.config.api = ApiConfig("127.0.0.1", "127.0.0.1", 8123, False)
+    runtime.runtime.transport_config["advertise_host"] = "127.0.0.1"
+    runtime.runtime.contact_photos = PhotoStore(runtime.hass, book_lab.entry.entry_id)
+    pid = await runtime.runtime.contact_photos.async_store(png("blue"))
+    contact = Contact("shop", "manual", NAME, numbers=numbers, photo=pid,
         share_override="hide" if case == "hidden" else "share",
         visible_to=(viewer,) if case in {"personal", "other"} else ())
     store.upsert_manual([contact])
@@ -64,16 +72,9 @@ async def test_registered_caller_gets_only_the_listed_number_on_its_own_trunk_ca
         monkeypatch.setattr(sip_listener, "SIP_UDP_SAFE_REQUEST_BYTES", 350)
     if case == "picture" or case.startswith("asserted") or case in {"privacy","hidden","private","ambiguous","unregistered"}:
         from types import SimpleNamespace
-        from custom_components.voip_stack.ha.contacts import call_photo
         features = {"caller_image_png_96"} if case == "picture" else {"connected_pai"}
         monkeypatch.setattr(runtime.runtime, "physical_phones", SimpleNamespace(
             contact_presentation=lambda _: features))
-        if case == "picture":
-            def picture(*_, handset):
-                assert handset
-                return "https://pbx.example/phone.png"
-
-            monkeypatch.setattr(call_photo, "connected_phone_photo", picture)
     ids = sip.SipDialogIds(call_id=sip.make_call_id("directory"), local_tag=sip.make_tag())
     target = str(sip.SipUri(NUMBER, *listener))
     local = str(sip.SipUri("bedroom1", *caller.address))
@@ -130,7 +131,15 @@ async def test_registered_caller_gets_only_the_listed_number_on_its_own_trunk_ca
                 assert not sip.extract_tag(asserted[0])
             else:
                 assert not asserted
-            assert reply.header("Caller-Image") == ("https://pbx.example/phone.png" if case == "picture" else "")
+            if case == "picture":
+                assert reply.header("Caller-Image").endswith(f"/{pid}.png")
+                assert not reply.header("Call-Info")
+            else:
+                assert not reply.header("Caller-Image")
+                if expected == NAME:
+                    assert sip.call_info_icon(reply).endswith(f"/{pid}.jpg")
+                else:
+                    assert not reply.header("Call-Info")
         assert sip.name_addr_display_name(update.header("From")) == (expected or NUMBER)
     finally:
         transport.close()

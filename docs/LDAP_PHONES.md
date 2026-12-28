@@ -216,6 +216,14 @@ carry the new party's photo if the caller supports it. A group has no single
 photo while several members ring. The PBX checks the registration and
 the viewer's access before offering the image.
 
+For a direct call through an outside line, the PBX looks up the dialed
+number in the caller's directory. One visible match supplies both the
+display name and the photo, even if the number is a secondary phone number
+of a contact linked to a SIP account. The linked extension does not have
+to ring. A private number or an ambiguous match supplies neither. The
+phone may initially show just the number until the provider signals call
+progress. The PBX does not send the local portrait to the provider.
+
 **Checking a phone.** During a call, check whether the phone receives the
 link, requests it over HTTP and displays the returned image. Each step is
 independent. In the lab, bareSIP 4.6.0 received the link but made no image

@@ -151,39 +151,40 @@ class SipIngressPolicy:
             if (not result.replaces and (public_number or asserted)
                     and (uri := icon_identity(request, "To")) and parse_sip_uri(uri).user == number):
                 args = (result.call_id, result.identified_source_endpoint_id, number)
-                resolve = (partial(self._called_name, *args) if public_number
+                resolve = (partial(self._called_party, *args) if public_number
                            else partial(connected_phone_name, self.hass, lease, *args))
                 result = replace(result, called_display=CalledDisplay(resolve, asserted=asserted))
         return result
 
-    def _called_name(self, call_id: str, endpoint_id: str, number: str) -> str:
-        """Name only the original public number of this registered caller's direct trunk route."""
+    def _called_party(self, call_id: str, endpoint_id: str, number: str) -> tuple[str, str]:
+        """Resolve the visible name and photo together on the original direct trunk route."""
         from ..configuration.destination_visibility import viewer_id
         from ..configuration.entry import config_entry
         from ..runtime.entry import runtime_data
 
         runtime = runtime_data(self.hass)
         if not runtime or not runtime.sip or not runtime.directory or runtime.directory.closed:
-            return ""
+            return "", ""
         session = runtime.sip.get_session(call_id)
         if (not session or not session.live or session.participants.source_endpoint_id != endpoint_id
                 or session.routing_origin.ingress != "extension" or not session.outbound_line):
-            return ""
+            return "", ""
         dial = session.artifacts.dial_attempt
         plan = dial.routing_request if dial else None
         if not plan or not plan.initial_selection or plan.decision.target != number:
-            return ""
+            return "", ""
         viewer = viewer_id(config_entry(self.hass), endpoint_id)
         if not viewer:
-            return ""
+            return "", ""
         row = plan.decision.entry
         if row and not row.metadata.get("contact_source"):
             if (not row.enabled or row.number != number or not runtime.directory.listing_current(row)
                     or not (viewer in row.visible_to or not row.visible_to and row.metadata.get("directory_shared", True))):
-                return ""
-            return row.name
+                return "", ""
+            return row.name, ""
         book = runtime.directory.contact_book
-        return book.listed_number_name(number, viewer) if book else ""
+        contact = book.listed_number(number, viewer) if book else None
+        return (contact.display_name(), contact.photo) if contact else ("", "")
 
     def codec_policy_for_invite(self, initial: SipInitialInvite) -> CodecPolicy:
         from ..configuration.codec_settings import trunk_codec_policy

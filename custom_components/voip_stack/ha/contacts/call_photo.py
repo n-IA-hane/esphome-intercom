@@ -213,12 +213,12 @@ def connected_phone_name(hass, lease, call_id, viewer, user):
     entry = config_entry(hass)
     runtime = entry.runtime_data if entry else None
     if not runtime or not runtime.physical_phones or "connected_pai" not in runtime.physical_phones.contact_presentation(lease):
-        return ""
+        return "", ""
     peer = _connected_peer(runtime, call_id, viewer, user)
-    return peer.name if peer and _listed_account(entry, peer.endpoint_id, viewer) else ""
+    return (peer.name if peer and _listed_account(entry, peer.endpoint_id, viewer) else ""), ""
 
 
-def connected_phone_photo(hass, lease, call_id, viewer, user, *, handset):
+def connected_phone_photo(hass, lease, call_id, viewer, user, listed_photo, *, handset):
     """Offer the current callee only to the same registered phone that called."""
     from ..configuration.entry import config_entry
     from .photo_http import phone_photo_url
@@ -236,10 +236,12 @@ def connected_phone_photo(hass, lease, call_id, viewer, user, *, handset):
                 row.contact_uri == lease.uri and row.capability_generation == lease.generation
                 for row in registrar.registered_contacts(lease.account_username)):
             return ""
-    peer = _connected_peer(runtime, call_id, viewer, user)
-    if peer is None:
-        return ""
-    pid = account_photo_id(hass, entry, peer.endpoint_id, viewer=viewer)
+    pid = listed_photo
+    if not pid:
+        peer = _connected_peer(runtime, call_id, viewer, user)
+        if peer is None:
+            return ""
+        pid = account_photo_id(hass, entry, peer.endpoint_id, viewer=viewer)
     if not pid:
         return ""
     try:

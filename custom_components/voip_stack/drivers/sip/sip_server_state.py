@@ -58,7 +58,7 @@ class _SipRequestNotSent(ConnectionError):
 class CalledDisplay:
     """Display the resolved number only to the caller on its initial transaction."""
 
-    resolve: Callable[[], str] = field(repr=False)
+    resolve: Callable[[], tuple[str, str]] = field(repr=False)
     asserted: bool = False
     name: str = field(default="", repr=False)
     status: int = 0
@@ -69,21 +69,21 @@ class IconUpdates:
     """A private observer shared only by copies of one admitted ingress."""
 
     publish: Callable[[str | None], None] | None = field(default=None, repr=False)
-    connected: Callable[[str], str] | None = field(default=None, repr=False)
+    connected: Callable[[str, str], str] | None = field(default=None, repr=False)
     handset: bool = False
     withheld: bool = False
     response_status: int = 0
     response_image: str = field(default="", repr=False)
     allowed: Callable[[str], bool] | None = field(default=None, repr=False)
 
-    def picture(self, user: str, *, status: int = 0) -> tuple[tuple[str, str], ...]:
+    def picture(self, user: str, *, status: int = 0, listed_photo: str = "") -> tuple[tuple[str, str], ...]:
         """Freeze each INVITE response for replay. UPDATE uses the current participant."""
         if self.connected is None:
             return ()
         if status and status == self.response_status:
             url = self.response_image
         else:
-            url = self.connected(user)
+            url = self.connected(user, listed_photo)
             if status:
                 self.response_status, self.response_image = status, url
         return image_header(url, handset=self.handset)

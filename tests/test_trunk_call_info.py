@@ -221,7 +221,7 @@ def test_connected_image_retransmissions_and_changed_identity():
 
     first, second = "http://pbx.example/one.png", "http://pbx.example/two.png"
     images = {"101": first, "102": second}
-    icons = IconUpdates(handset=True, connected=lambda user: images.get(user, ""))
+    icons = IconUpdates(handset=True, connected=lambda user, _: images.get(user, ""))
     assert icons.picture("101", status=180) == (("Caller-Image", first),)
     assert icons.picture("102", status=200) == (("Caller-Image", second),)
     images.clear()
@@ -235,4 +235,4 @@ def test_connected_image_retransmissions_and_changed_identity():
 def test_unusable_managed_image_is_omitted(value):
     from custom_components.voip_stack.drivers.sip.sip_server_state import IconUpdates
 
-    assert not IconUpdates(handset=True, connected=lambda _: value).picture("101", status=180)
+    assert not IconUpdates(handset=True, connected=lambda *_: value).picture("101", status=180)

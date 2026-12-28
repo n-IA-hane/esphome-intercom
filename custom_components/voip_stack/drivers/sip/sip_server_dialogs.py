@@ -284,11 +284,19 @@ class SipServerDialogs:
                     target_addr = (target.host, int(target.port or 5060))
                 # A refreshed target must not redirect an image capability to a different flow.
                 if (connected_user and target_addr == dialog.addr and dialog.invite
-                        and (icons := dialog.invite.icon_updates) and (picture := icons.picture(connected_user))):
-                    from ...core.sip_transport import SIP_UDP_SAFE_REQUEST_BYTES
-                    decorated = render(extra_headers + picture)
-                    if dialog.transport != "UDP" or len(decorated.raw) <= SIP_UDP_SAFE_REQUEST_BYTES:
-                        request = decorated
+                        and (icons := dialog.invite.icon_updates)):
+                    listed_photo = ""
+                    called = dialog.called_display
+                    if called and called.name and connected_user == dialog.invite.request_uri.user:
+                        # Recheck publication before a later identity update.
+                        name, photo = called.resolve()
+                        if name == called.name:
+                            listed_photo = photo
+                    if picture := icons.picture(connected_user, listed_photo=listed_photo):
+                        from ...core.sip_transport import SIP_UDP_SAFE_REQUEST_BYTES
+                        decorated = render(extra_headers + picture)
+                        if dialog.transport != "UDP" or len(decorated.raw) <= SIP_UDP_SAFE_REQUEST_BYTES:
+                            request = decorated
             except (TypeError, ValueError, sip.SipError) as err:
                 _LOGGER.warning(
                     "SIP %s routing rejected call_id=%s: %s", method, call_id, err

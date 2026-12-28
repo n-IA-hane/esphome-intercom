@@ -855,14 +855,16 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
             owner = pending or dialog
             if (owner and initial and initial.icon_updates and owner.to_tag == to_tag
                     and _same_request_transaction(request, owner.request, addr, owner.addr)):
-                picture = initial.icon_updates.picture(owner.connected_identity_user, status=status)
                 called = owner.called_display
+                listed_photo = ""
                 if pending and called and called.status != status:
                     # An answered or forwarded party cannot borrow the requested name.
                     called.status, called.name = status, ""
                     if (pending.connected_identity_user in ("", initial.request_uri.user)
                             and sip.name_addr_display_name(request.header("To")) in ("", initial.request_uri.user)):
-                        called.name = called.resolve()
+                        called.name, listed_photo = called.resolve()
+                picture = initial.icon_updates.picture(owner.connected_identity_user, status=status,
+                    listed_photo=listed_photo)
 
         def render(headers, display=""):
             return sip.build_uas_response(
