@@ -148,7 +148,7 @@ class VoipCallTrigger(Trigger):
                 return
             if result is None:
                 await application.expire()
-            else:
+            elif not application.policy.resume_after_forward():
                 call.finish(
                     TerminationIntent(
                         TerminalReason.LOCAL_HANGUP if call.answered else TerminalReason.TIMEOUT,

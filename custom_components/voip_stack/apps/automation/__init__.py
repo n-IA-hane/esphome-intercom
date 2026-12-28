@@ -62,6 +62,7 @@ class Automation:
     deadline: ApplicationDeadline | None = None
     operation: asyncio.Task[object] | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    _resume_route: asyncio.Task[TransferResult | None] | None = field(default=None, init=False, repr=False)
 
     def require_current(self) -> None:
         """Reject obsolete control and cancel the action when its Call is ending."""
@@ -108,6 +109,7 @@ class Automation:
 
     async def close(self) -> None:
         """Disarm idle expiry and drain the policy's unfinished action."""
+        self._resume_route = None
         self.cancel_deadline()
         task = self.operation
         if task is not None and task is not asyncio.current_task():
@@ -125,6 +127,7 @@ class Automation:
         if self.lock.locked():
             raise ApplicationRejected("An action is already running on this call")
         async with self.lock:
+            self._resume_route = None
             self.cancel_deadline()
             outgoing = self.call.outgoing
             owned = self.call.spawn(operation(), name=f"automation-{action.name}")
@@ -230,6 +233,7 @@ class Automation:
             raise ApplicationRejected("Forward is supported for incoming automation calls")
         if self.lock.locked():
             raise ApplicationRejected("Wait for the current announcement before forwarding")
+        self._resume_route = None
         self.cancel_deadline()
         try:
             route = await self.call.forward(destination, on_failure=on_failure, trunk_id=trunk_id,
@@ -239,15 +243,29 @@ class Automation:
             raise
 
         if on_failure == "resume":
+            self._resume_route = route
             route.add_done_callback(self._forward_finished)
+
+    def resume_after_forward(self) -> bool:
+        """Release a finished script to its last route or the contact's idle timer."""
+        route = self._resume_route
+        if route is not None and route.done():
+            # An immediate refusal can complete while the script still owns
+            # the call, when arming its idle deadline is deliberately deferred.
+            self._forward_finished(route)
+        return self._resume_route is not None
 
     def _forward_finished(self, route: asyncio.Task[TransferResult | None]) -> None:
         """Restore idle expiry only if the failed route retained this exact contact."""
-        if not route.cancelled() and route.exception() is None:
-            result = route.result()
-            if result is not None and result.continuation is not None:
-                result.continuation.add_done_callback(self._forward_finished)
-                return
+        if route is not self._resume_route:
+            return
+        result = route.result() if not route.cancelled() and route.exception() is None else None
+        if result is not None and result.continuation is not None:
+            self._resume_route = result.continuation
+            result.continuation.add_done_callback(self._forward_finished)
+            return
+        if result is None or result.status != "failed_resumed":
+            self._resume_route = None
         # The HA sequence may have finished while the phones were ringing.
         # arm_deadline also checks attachment ownership and active executions.
         if self.deadline is None and not self.lock.locked():
