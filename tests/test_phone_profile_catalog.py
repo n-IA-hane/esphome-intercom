@@ -7,7 +7,7 @@ assets are explicitly skipped; an explicitly configured bad path is a failure.
 
 from copy import deepcopy
 from hashlib import sha256
-from importlib import util
+from importlib import import_module
 from io import BytesIO
 import json
 import os
@@ -155,11 +155,13 @@ def real_assets():
     assert (root / "manifest.json").is_file(), "configured catalog manifest is missing"
     manifest = json.loads((root / "manifest.json").read_text())
     catalog_module.validate_catalog(manifest)
-    spec = util.spec_from_file_location("asset_reference_render", root / "phone_profiles/render.py")
-    reference = util.module_from_spec(spec)
-    spec.loader.exec_module(reference)
-    context = json.loads((root / "examples/context.json").read_text())
-    return root, manifest, reference, context
+    # The reference renderer loads vendor validators relative to its own package.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.syspath_prepend(root)
+        reference = import_module("phone_profiles.render")
+        assert Path(reference.__file__).samefile(root / "phone_profiles/render.py")
+        context = json.loads((root / "examples/context.json").read_text())
+        yield root, manifest, reference, context
 
 
 def decoded(assets, identity):
@@ -185,10 +187,10 @@ def context_for(assets, profile):
     return reference.normalized_context(context)
 
 
-def test_real_manifest_all_98_bundles_decode_without_catalog_widening(real_assets):
+def test_real_manifest_all_bundles_decode_without_catalog_widening(real_assets):
     _, manifest, _, _ = real_assets
-    ready = [item for item in manifest["profiles"] if item["status"] == "software_validated"]
-    assert len(ready) == 98
+    ready = [item for item in manifest["profiles"] if item["status"] != "imported"]
+    assert len(ready) >= 306
     for metadata in ready:
         _, profile, templates = decoded(real_assets, metadata["id"])
         assert profile["id"] == metadata["id"]
@@ -255,7 +257,7 @@ def test_all_real_bundles_root_and_mit_reference_render_identical_bytes(real_ass
     _, manifest, reference, _ = real_assets
     no_language = 0
     for metadata in manifest["profiles"]:
-        if metadata["status"] != "software_validated":
+        if metadata["status"] == "imported":
             continue
         _, profile, templates = decoded(real_assets, metadata["id"])
         context = context_for(real_assets, profile)
@@ -281,7 +283,7 @@ def test_real_bundles_accept_actual_minimal_context_with_ldap_disabled(real_asse
            "lines": [{"slot": 1, "username": "fixture480", "password": "fixture-only",
                       "server": "192.0.2.10", "port": 5060, "transport": "udp"}]}
     for metadata in manifest["profiles"]:
-        if metadata["status"] != "software_validated":
+        if metadata["status"] == "imported":
             continue
         _, profile, templates = decoded(real_assets, metadata["id"])
         expected = reference.render(profile, templates, raw)
