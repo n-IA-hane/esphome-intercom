@@ -16,6 +16,7 @@ from .sip_listener_request import SipRequestResult
 from .caller_icons import updated_icon
 from ...core.task_cleanup import run_cleanup
 from ...core import sdp, sip
+from ...core.media_address import MediaDiscoveryError
 from ...core.sip_auth import DigestChallengeTracker
 from ...core.sip_transport import SIP_UDP_SAFE_REQUEST_BYTES, SipResponseMailbox, udp_fallback_allowed_before_send
 from ...core.sip_dialog import (
@@ -1011,7 +1012,7 @@ class SipServerDialogs:
     async def _answer_dialog_offer(self, request, addr, request_cseq, call_id, dialog, refreshed_remote_target, updated_invite, result) -> None:
         status = int(result.status)
         reason = str(result.reason)
-        answer_sdp = self._local_description(dialog, str(result.answer_sdp or ""))
+        answer_sdp = str(result.answer_sdp or "")
         rollback = result.rollback
         updated_invite = result.media_contract or updated_invite
         if 200 <= status < 300 and answer_sdp:
@@ -1019,6 +1020,9 @@ class SipServerDialogs:
             try:
                 if updated_invite is None or updated_invite.call_id != call_id:
                     raise sdp.SdpError("answer has no matching committed media contract")
+                if updated_invite.video_format is not None and updated_invite.inbound_media is not None:
+                    await updated_invite.inbound_media.prepare_video_offer()
+                answer_sdp = self._local_description(dialog, answer_sdp)
                 sdp.validate_sdp_answer(request.body, answer_sdp)
                 dialog.proposed_video_payloads(updated_invite)
                 validate_answer_contract(sdp.RtpPcmDirection(updated_invite.send_format,
@@ -1026,7 +1030,7 @@ class SipServerDialogs:
                     answer_sdp, events=updated_invite.dtmf_direction,
                     compatibility=(updated_invite.audio_compatibility
                         or legacy_pcm_compatibility(updated_invite.peer_profile == "dahua")), remote_sdp=request.body)
-            except (ValueError, sdp.SdpError):
+            except (ValueError, sdp.SdpError, MediaDiscoveryError):
                 status, reason = 488, "Not Acceptable Here"
         next_sdp_version = int(dialog.local_sdp_session_version)
         if answer_sdp:

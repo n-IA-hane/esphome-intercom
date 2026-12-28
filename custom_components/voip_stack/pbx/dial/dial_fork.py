@@ -31,6 +31,7 @@ from .offers import (
 from ..plan.ring_settings import ForkStrategy
 from ..call.session import CallToken, CallSession
 from ..call.causes import TerminalReason
+from ...core.media_address import MediaDiscoveryError
 from ...core.task_cleanup import async_wait_for_cleanup
 from ...core.worker_tasks import WorkerTasks
 from ...core.clock import Clock, EventLoopClock, wait_until
@@ -282,6 +283,10 @@ class DialForkController:
             try:
                 if candidate.adopt is None or await candidate.adopt():
                     return DialOutcome(DialDisposition.ANSWERED)
+            except MediaDiscoveryError as error:
+                # The destination answered. A local media failure must not
+                # trigger that account's unavailable or no-answer diversion.
+                return DialOutcome(DialDisposition.UNAVAILABLE, reason=str(error), cause=TerminalReason.ROUTE_FAILED)
             except Exception as error:
                 _LOGGER.debug("Dial candidate commit failed candidate=%s", candidate.candidate_id, exc_info=True)
                 return DialOutcome(DialDisposition.PROTOCOL_ERROR, reason=str(error))

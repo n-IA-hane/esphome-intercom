@@ -58,6 +58,7 @@ def acquire_audio_leg(
             raise RuntimeError("The internal adapter names a different permanent peer")
         return current
     try:
+        stream.inbound_media = getattr(contract, "inbound_media", None)
         return AudioMediaLeg(accepted, stream, sender=sender, internal_peer=internal_peer)
     except BaseException:
         if stream._start_task is None and not stream.state and stream.attachment is None:

@@ -120,6 +120,13 @@ class SipIngressPolicy:
         result = ingress.apply_caller_identity(request, classified, display_name=display_name,
             trunk_config=lambda identity: trunk_config(self.hass, trunk_id=identity) if identity else trunk_config(self.hass))
 
+        if result.received_via_trunk:
+            from ...drivers.sip.trunk_media import InboundTrunkMedia
+            from ..runtime.entry import sip_trunk
+            trunk = sip_trunk(self.hass, result.trunk_id or None)
+            if trunk is not None:
+                result = replace(result, inbound_media=InboundTrunkMedia.for_peer(trunk, result.source_host))
+
         if (result.icon_updates and not result.received_via_trunk and result.offer_contact
                 and len(result.offer_contact.contact_leases) == 1):
             from functools import partial

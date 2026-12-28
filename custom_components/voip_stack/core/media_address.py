@@ -12,6 +12,10 @@ from ipaddress import ip_address
 from collections.abc import Mapping
 
 
+class MediaDiscoveryError(OSError):
+    """The PBX could not establish a reachable address for its own media."""
+
+
 @dataclass(frozen=True, slots=True)
 class MediaEndpoint:
     local_port: int

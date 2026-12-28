@@ -56,6 +56,7 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
         self.rtp_transport = self.rtcp_transport = None
         self.local_address = ""
         self.engine = None
+        self.inbound_media = None
         self.state: dict[str, Any] = {}
         self.resources: dict[str, tuple[Any, Callable]] = {}
         self.dropped_unconnected = 0
@@ -103,7 +104,7 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
 
     async def _start(self) -> None:
         loop = asyncio.get_running_loop()
-        audio = self.state.get("audio_leg") if self.engine is not None else None
+        audio = self.state.get("audio_leg")
         try:
             for control, port, name in ((False, self.local_port, "rtp"),
                                         (True, self.local_port + 1, "rtcp")):
@@ -116,8 +117,25 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
                     self._socket_bindings[name] = (sock, sock.fileno(), sock.getsockname())
                 if not control:
                     self.local_address = sock.getsockname()[0]
-                if audio is not None:
-                    continue
+            if self.inbound_media is not None:
+                report_socket = self.rtcp_socket
+                if audio is not None and (not audio.contract.audio_rtcp_allowed
+                                          or audio.contract.audio_rtcp_min_interval <= 0):
+                    report_socket = None
+                await self.inbound_media.prepare("audio" if audio is not None else "video",
+                                                 self.rtp_socket, report_socket)
+                if self.closed:
+                    raise RuntimeError("The media leg ended during address discovery")
+            if audio is not None and self.engine is not None:
+                await self.engine.open(audio)
+                # The worker now owns both descriptors. Keep only the address
+                # and the logical port lease through teardown.
+                self.rtp_socket.close()
+                self.rtcp_socket.close()
+                self.rtp_socket = self.rtcp_socket = None
+                self._socket_bindings.clear()
+                return
+            for control, name, sock in ((False, "rtp", self.rtp_socket), (True, "rtcp", self.rtcp_socket)):
                 transport, _ = await loop.create_datagram_endpoint(
                     lambda control=control: _MediaProtocol(self, control=control), sock=sock)
                 if sock.family == socket.AF_INET6:
@@ -126,14 +144,6 @@ class MediaStream(MediaPort[tuple[str, int], bytes]):
                 if self.closed:
                     transport.close()
                     raise RuntimeError("The media leg ended while binding")
-            if audio is not None:
-                await self.engine.open(audio)
-                # The worker now owns both descriptors. Keep only the address
-                # and the logical port lease through teardown.
-                self.rtp_socket.close()
-                self.rtcp_socket.close()
-                self.rtp_socket = self.rtcp_socket = None
-                self._socket_bindings.clear()
         except BaseException:
             self._close_transports()
             raise

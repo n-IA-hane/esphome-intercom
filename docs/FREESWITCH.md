@@ -98,9 +98,9 @@ or external PBX route has passed current physical qualification.
 NAT reachability is separate from codec negotiation. A remote PBX must have a
 reachable media address and RTP/RTCP ports from the beginning of the stream.
 Losing the initial SPS/PPS can leave video undecodable even while audio works.
-See [outgoing media through NAT](SIP_TRUNK.md#outgoing-media-through-nat).
-The current address override is a literal IPv4 address; automatic DDNS handling
-is not implemented by that option.
+See [incoming and outgoing media through NAT](SIP_TRUNK.md#incoming-and-outgoing-media-through-nat).
+Manual mode accepts an IPv4 or IPv6 address. Update it when the public
+address changes.
 
 ## Sources
 

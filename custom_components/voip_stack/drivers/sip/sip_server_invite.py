@@ -1033,6 +1033,7 @@ class SipIncomingInvites:
                 original = delayed.initial_invite if delayed is not None else None
             if original is not None:
                 initial = replace(initial, **identity_fields(original), caller=original.caller,
+                                  inbound_media=original.inbound_media,
                                   caller_uri=original.caller_uri, caller_route=original.caller_route,
                                   received_via_trunk=original.received_via_trunk,
                                   caller_icon_uri=original.caller_icon_uri, icon_updates=original.icon_updates,
@@ -1274,6 +1275,7 @@ class SipIncomingInvites:
                 # answer omits a=rtcp-mux, regardless of the original offer.
                 signaling_transport=initial.signaling_transport,
                 received_via_trunk=initial.received_via_trunk,
+                inbound_media=initial.inbound_media,
                 caller_icon_uri=initial.caller_icon_uri, icon_updates=initial.icon_updates,
                 trunk_id=initial.trunk_id,
                 outbound_trunk_id=initial.outbound_trunk_id,

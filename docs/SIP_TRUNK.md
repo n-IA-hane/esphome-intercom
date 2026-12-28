@@ -187,11 +187,11 @@ line retains its setting and releases the port. Use automatic assignment
 for TCP, TLS or a trunk bound to an incoming SIP account. Static trunks
 continue to use the shared listener.
 
-Behind NAT, the REGISTER Contact still advertises the local address and
-configured port. VoIP Stack uses the address and port reported in the
-REGISTER response to detect translation and send keepalives. It does not
-rewrite Contact to the public mapping, configure your router or change RTP
-ports.
+For a public IPv4 provider over UDP, VoIP Stack learns the public SIP
+address and port from `received` and `rport` in the matching REGISTER
+response. It uses that Contact for this line's registration and dialogs
+while the mapping is valid. Two lines behind the same router can have
+different public ports. Direct routing keeps the local Contact.
 
 Test one incoming call on each number. Check the actual UDP destination
 at Home Assistant. Calls to Accounts should arrive on 5070 and calls to
@@ -607,24 +607,34 @@ than assuming the default line's status applies to all providers.
 INFO logs describe normal call progress. DEBUG logs should be used when tracing
 REGISTER, INVITE, Automation menu input and RTP relay behavior.
 
-### Outgoing media through NAT
+<a id="outgoing-media-through-nat"></a>
+
+### Incoming and outgoing media through NAT
 
 With [IPv6 enabled for SIP](ACCOUNTS_AND_CLIENTS.md#ipv6-for-sip-phones),
 a provider hostname may resolve to both IPv4 and IPv6 destinations. The
 signaling and media addresses follow the selected family. Automatic media
 discovery uses STUN for IPv4 and direct routing for IPv6.
 
-In Manual mode, **Manual audio and video address** sets the reachable
-IPv4 or IPv6 address of your PBX. Choose an address reachable from the
-provider. Use direct routing for a trunk on a LAN or VPN.
+The line's media setting applies when you place a call, answer an incoming
+call and renegotiate media during the call. SIP registration and voice use
+different ports, so the public port learned during registration only tells
+the provider where to send SIP messages.
 
-This setting applies to calls originated through the selected trunk, including
-subsequent media renegotiation. It does not change SIP registration, local socket
-binding, LAN calls or calls arriving from a trunk. RTP and RTCP must be reachable
-at the advertised ports, with no port translation. Configure the corresponding
-restricted port forwarding when the remote peer cannot establish symmetric RTP.
-An address override alone does not create firewall rules or discover NAT mappings.
-Update the setting if your public address changes.
+- **Automatic** uses the STUN servers configured in Home Assistant to check
+  the public address and port of each media socket for a public IPv4 peer.
+  A private destination on your LAN or VPN needs no STUN server. If
+  discovery fails, check the log for the affected stream and verify STUN
+  connectivity or configure a reachable address.
+- **Manual** uses **Manual audio and video address** for the public IPv4 or
+  IPv6 address and keeps the local RTP and RTCP port numbers. Forward those
+  ports unchanged and update the setting if your public address changes.
+- **Direct** advertises the local address. Use it when the provider can
+  reach the PBX directly, for example on a routed LAN or VPN.
+
+Verify that the provider can reach the advertised ports. Address discovery
+does not configure your router. Test an incoming call with audio in both
+directions, put it on hold, resume it and hang up from the provider side.
 
 Why this matters for video: some cameras send their H.264 decoding parameters
 only at call startup. A PBX that first sends video to an unreachable private

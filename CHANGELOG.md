@@ -14,6 +14,17 @@ over if WebRTC cannot connect.
 [Audio timing measurements](docs/WHATS_NEW_2027_1_0_DEV.md) and
 [audio transport and troubleshooting](docs/ACCOUNTS_AND_CLIENTS.md#call-audio)
 
+### Reach the right destination on incoming provider calls
+
+An incoming call now uses the line's media address settings, including
+when you put the caller on hold and resume. Each registered UDP line can
+advertise the public SIP address and port its provider observed.
+
+If a phone loses its connection while still registered, the PBX can follow
+**When unavailable** as soon as the invitation expires. Callers no longer
+wait for SIP cleanup before they reach the next destination or voicemail.
+The active call count and conversation duration stop at hangup.
+
 ### New SIP accounts start with voicemail
 
 Automations can send callers straight to a new account's mailbox. When the

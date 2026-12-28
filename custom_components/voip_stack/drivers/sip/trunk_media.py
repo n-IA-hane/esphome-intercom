@@ -9,8 +9,12 @@ from __future__ import annotations
 
 import asyncio
 from ipaddress import ip_address
+import logging
+from weakref import ref
 
-from ...core.media_address import MediaEndpoint
+from ...core.media_address import MediaDiscoveryError, MediaEndpoint, advertise_local_sdp, apply_media_endpoints
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def media_nat_mode(config) -> str:
@@ -39,8 +43,67 @@ async def discover_pending_media(sockets, get_servers):
     from ...core.media_stun import discover_media_endpoints
     mapped = await discover_media_endpoints(sockets, get_servers() if get_servers else (), timeout=3)
     if mapped.keys() != sockets.keys():
-        raise OSError("Unable to discover public RTP/RTCP destinations for this trunk")
+        _LOGGER.warning("Trunk media unavailable | STUN failed for %s | Check Home Assistant STUN servers "
+                        "or configure a reachable media address on the SIP line",
+                        ", ".join(sorted(sockets.keys() - mapped.keys())))
+        raise MediaDiscoveryError("Unable to discover public RTP/RTCP destinations for this trunk")
     return {key: MediaEndpoint(sock.getsockname()[1], *mapped[key]) for key, sock in sockets.items()}
+
+
+def needs_media_discovery(remote_host):
+    """Local, VPN and native IPv6 paths don't need a public IPv4 binding."""
+    remote = ip_address(remote_host)
+    return remote.version == 4 and remote.is_global
+
+
+class InboundTrunkMedia:
+    """One advertised media address set for the lifetime of an incoming dialog."""
+
+    def __init__(self, address, servers):
+        self.address = address
+        self.servers = servers
+        self.endpoints = {}
+        self._video = None
+
+    def bind_video(self, stream):
+        """Borrow the leg's pending video stream without extending its lifetime."""
+        # A replacement socket can reuse the same local port after a refusal.
+        self.endpoints.pop("video", None)
+        self.endpoints.pop("video_rtcp", None)
+        self._video = ref(stream)
+        stream.inbound_media = self
+
+    async def prepare_video_offer(self):
+        # A local re-INVITE needs the mapping before the relay starts.
+        stream = self._video() if self._video is not None else None
+        if not self.address and stream is not None:
+            await self.prepare("video", stream.rtp_socket, stream.rtcp_socket)
+
+    @classmethod
+    def for_peer(cls, trunk, peer):
+        mode = media_nat_mode(trunk.config)
+        if mode == "manual":
+            return cls(trunk.config.outbound_media_address, None)
+        if mode == "auto" and needs_media_discovery(peer):
+            return cls("", getattr(trunk, "media_stun_urls", None))
+        return None
+
+    async def prepare(self, kind, rtp, rtcp):
+        """Discover the actual pair before giving either socket to its reader."""
+        if self.address:
+            return
+        current = self.endpoints.get(kind)
+        if current is not None and current.local_port == rtp.getsockname()[1]:
+            return
+        sockets = {kind: rtp}
+        if rtcp is not None:
+            sockets[kind + "_rtcp"] = rtcp
+        self.endpoints.update(await discover_pending_media(sockets, self.servers))
+
+    def describe(self, body, local_ip):
+        audio = self.endpoints.get("audio")
+        address = self.address or (audio.host if audio else "")
+        return apply_media_endpoints(advertise_local_sdp(body, local_ip, address), self.endpoints)
 
 
 async def prepare_trunk_media(client, config, remote_host: str, get_servers) -> None:
@@ -63,7 +126,7 @@ async def prepare_trunk_media(client, config, remote_host: str, get_servers) -> 
         remote = ip_address(resolved[0][4][0])
     # Routed local/VPN peers keep their existing host destinations. No
     # internet service participates in an entirely private call path.
-    if not remote.is_global or remote.version != 4:
+    if not needs_media_discovery(remote):
         return
     from ...core.media import sockets as media_sockets
 

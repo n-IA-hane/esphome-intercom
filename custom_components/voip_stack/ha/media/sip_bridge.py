@@ -50,6 +50,7 @@ def acquire_leg_video(hass, call_id, leg_id):
         if media.closed or media.video.closed:
             raise RuntimeError("The video signaling leg has ended")
         return media.video
+    inbound_media = media.audio.stream.inbound_media if media and getattr(media.audio, "stream", None) else None
     # An initial INVITE can already own a bound pair before the first WS or
     # bridge attaches. Promote that exact pair instead of reserving a new one.
     candidates = []
@@ -83,6 +84,8 @@ def acquire_leg_video(hass, call_id, leg_id):
             continue
         stream = acquire_media_stream(hass, port, reservation=reservation,
             rtp_socket=rtp_socket, rtcp_socket=rtcp_socket)
+        if inbound_media is not None:
+            inbound_media.bind_video(stream)
         attach_leg_media(hass, call_id, leg_id, "video", stream)
         if isinstance(owner, dict):
             owner["video_stream"] = stream
@@ -94,6 +97,8 @@ def acquire_leg_video(hass, call_id, leg_id):
     try:
         stream = acquire_media_stream(hass, reservation.ports[0], reservation=reservation,
             rtp_socket=rtp_socket, rtcp_socket=rtcp_socket)
+        if inbound_media is not None:
+            inbound_media.bind_video(stream)
         attach_leg_media(hass, call_id, leg_id, "video", stream)
         if client is not None:
             client.video_stream = stream

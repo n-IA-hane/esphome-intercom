@@ -141,6 +141,10 @@ class EndpointCallRouting:
         )
         try:
             ports = reserve_delayed_offer_ports(hass, registry, initial.call_id)
+            if initial.inbound_media is not None:
+                port = ports.ports[0]
+                await initial.inbound_media.prepare("audio", ports.audio_socket(port),
+                    ports.audio_socket(port + 1) if initial.audio_rtcp_min_interval > 0 else None)
         except (OSError, RuntimeError):
             await EndpointTerminationHandler(hass).terminate_reason(
                 initial.call_id,

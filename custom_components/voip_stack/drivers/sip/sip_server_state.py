@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ...pbx.plan.roster import RosterEntry
+    from .trunk_media import InboundTrunkMedia
 
 from ...core.rtp_payload_map import PayloadMap
 
@@ -148,6 +149,7 @@ class SipInvite:
     audio_evidence: PeerEvidence | None = field(default=None, repr=False)
     caller_icon_uri: str = field(default="", repr=False, kw_only=True)
     icon_updates: IconUpdates | None = field(default=None, repr=False, compare=False, kw_only=True)
+    inbound_media: InboundTrunkMedia | None = field(default=None, repr=False, compare=False, kw_only=True)
 
     @property
     def selected_format(self) -> sdp.RtpPcmFormat:
@@ -293,6 +295,7 @@ class SipInitialInvite:
     audio_evidence: PeerEvidence | None = field(default=None, repr=False)
     caller_icon_uri: str = field(default="", repr=False, kw_only=True)
     icon_updates: IconUpdates | None = field(default=None, repr=False, compare=False, kw_only=True)
+    inbound_media: InboundTrunkMedia | None = field(default=None, repr=False, compare=False, kw_only=True)
     offer_contact: RosterEntry | None = field(default=None, repr=False)
 
     @property

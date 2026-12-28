@@ -9,7 +9,7 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import Context
 import pytest
 
-from custom_components.voip_stack.core import sip
+from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 from custom_components.voip_stack.drivers.sip.trunk_identity import LocalSipPortError, identify_inbound_trunk
@@ -58,25 +58,31 @@ class Provider(Phone):
             self.registrar.datagram_received(raw, address)
         elif msg.is_response:
             self.responses.put_nowait((raw, address))
+        elif msg.method == "UPDATE" and not msg.body:
+            self.respond(msg, address, 200)
         else:
             super().datagram_received(raw, address)
 
     @asynccontextmanager
-    async def call(self, port):
+    async def call(self, port, *, with_client=False, expected=200, video_port=0, delayed_offer=False):
         caller = SipCallClient(local_ip=LOOPBACK, local_name="Provider", local_uri_user="555",
             local_sip_port=self.transport.get_extra_info("sockname")[1],
             local_rtp_port=self.rtp_socket.getsockname()[1],
+            local_video_rtp_port=video_port, video_formats=(sdp.DEFAULT_H264_FORMAT,) if video_port else (),
             supported_formats=[AudioFormat(16000, frame_ms=20)])
         caller.use_reused_signaling_flow(
             send=lambda raw: self.transport.sendto(raw, (LOOPBACK, port)),
             responses=self.responses, close=lambda: None,
         )
         try:
-            state = await caller.invite(target="incoming", remote_host=LOOPBACK, remote_sip_port=port, timeout=3)
+            state = await caller.invite(target="incoming", remote_host=LOOPBACK, remote_sip_port=port,
+                                        timeout=3, delayed_offer=delayed_offer)
             if state == "ringing":
                 state = await caller.wait_for_final(timeout=3)
-            assert state == "in_call", (state, caller.last_sip_status_code)
-            yield caller.dialog_ids.call_id
+            assert caller.last_sip_status_code == expected, (state, caller.last_sip_status_code)
+            if expected == 200:
+                assert state == "in_call"
+            yield caller if with_client else caller.dialog_ids.call_id
         finally:
             await caller.terminate(timeout=1)
             await caller.close()
@@ -107,6 +113,127 @@ async def provider(trunks):
                 await async_stop_sip_trunk(trunks.hass)
             finally:
                 endpoint.close()
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_failed_public_media_discovery_is_not_a_callee_or_protocol_failure(
+    trunks, provider, monkeypatch, caplog,
+):
+    from custom_components.voip_stack.drivers.sip import trunk_media
+
+    client = sip_trunks(trunks.hass)["home"]
+    monkeypatch.setattr(trunk_media, "needs_media_discovery", lambda host: True)
+    monkeypatch.setattr(client, "media_stun_urls", lambda: ())
+    async with provider.call(client.config.fixed_sip_port, expected=503):
+        assert "STUN failed for audio" in caplog.text
+    async with asyncio.timeout(3):
+        while trunks.calls.sessions:
+            await asyncio.sleep(.005)
+    assert not trunks.runtime.rtp_port_pool.snapshot().used_ports
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("mode", ["auto", "manual", "direct", "private"])
+async def test_incoming_line_advertises_the_permanent_socket_on_answer_and_refresh(
+    trunks, provider, mode, monkeypatch,
+):
+    from dataclasses import replace
+
+    from custom_components.voip_stack.drivers.sip import trunk_media
+    from .test_media_stun import _Server, _response
+
+    def reply(server, data, addr):
+        mapped = 48137 if addr[1] % 2 == 0 else 49231
+        server.transport.sendto(_response(data, ip="198.51.100.23", port=mapped), addr)
+
+    stun = _Server(reply)
+    transport, _ = await trunks.hass.loop.create_datagram_endpoint(lambda: stun, local_addr=(LOOPBACK, 0))
+    client = sip_trunks(trunks.hass)["home"]
+    port = client.config.fixed_sip_port
+    monkeypatch.setattr(client, "config", replace(client.config, media_nat_mode="auto" if mode == "private" else mode,
+                        outbound_media_address="198.51.100.25" if mode == "manual" else ""))
+    monkeypatch.setattr(client, "media_stun_urls", lambda: (stun.uri,))
+    if mode != "private":
+        # Only the public/private classification is simulated. The SIP, STUN
+        # and media sockets are real loopback sockets on the registered line.
+        monkeypatch.setattr(trunk_media, "needs_media_discovery", lambda host: True)
+    try:
+        async with provider.call(port, with_client=True) as phone:
+            call_id = phone.dialog_ids.call_id
+            session = trunks.calls.get_session(call_id)
+            source = session.legs[call_id].media.audio
+            local = source.local_port
+            advertised = {"manual": "198.51.100.25", "auto": "198.51.100.23"}.get(mode, LOOPBACK)
+            media_port = 48137 if mode == "auto" else local
+            for attempt in range(2):
+                if attempt:
+                    reply = await phone._send_session_refresh("INVITE")
+                    assert reply is not None and reply.status_code == 200
+                answers = [m for m, _ in provider.wire if m.header("Call-ID") == call_id and m.body and m.status_code == 200]
+                assert len(answers) == attempt + 1
+                answer = answers[-1]
+                assert sip.parse_sip_uri(answer.header("Contact")).port == port
+                assert f"c=IN IP4 {advertised}\r\n" in answer.body.decode()
+                assert f"m=audio {media_port} " in answer.body.decode()
+                assert session.legs[call_id].media.audio is source
+                if mode == "auto":
+                    assert sum(addr[1] == local for _, _, addr in stun.requests) == 1
+                else:
+                    assert not stun.requests
+            assert not any(b"198.51.100." in inv.body for inv in trunks.phones[0].invites)
+        async with asyncio.timeout(3):
+            while trunks.calls.sessions:
+                await asyncio.sleep(.005)
+        assert not trunks.runtime.rtp_port_pool.snapshot().used_ports
+    finally:
+        transport.close()
+        await stun.closed
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_incoming_offerless_line_keeps_the_mapped_port_after_ack(trunks, provider, monkeypatch):
+    from custom_components.voip_stack.drivers.sip import trunk_media
+    from .test_media_stun import _Server, _response
+
+    def reply(server, data, addr):
+        server.transport.sendto(_response(data, ip="198.51.100.23", port=49500 + addr[1] % 2), addr)
+
+    stun = _Server(reply)
+    transport, _ = await trunks.hass.loop.create_datagram_endpoint(lambda: stun, local_addr=(LOOPBACK, 0))
+    client = sip_trunks(trunks.hass)["work"]
+    monkeypatch.setattr(trunk_media, "needs_media_discovery", lambda host: True)
+    monkeypatch.setattr(client, "media_stun_urls", lambda: (stun.uri,))
+    try:
+        async with provider.call(client.config.fixed_sip_port, with_client=True, delayed_offer=True) as phone:
+            call_id = phone.dialog_ids.call_id
+            await asyncio.wait_for(trunks.phones[1].answered.wait(), 2)
+            session = trunks.calls.get_session(call_id)
+            async with asyncio.timeout(2):
+                while not session.answer_committed:
+                    await asyncio.sleep(.005)
+            port = session.legs[call_id].media.audio.local_port
+
+            async def accept_refresh(previous, candidate, method):
+                assert method == "LOCAL_OFFER" and previous.call_id == candidate.call_id
+                assert candidate.local_rtp_port == provider.rtp_socket.getsockname()[1]
+                assert candidate.remote_rtp_host == previous.remote_rtp_host == "198.51.100.23"
+                assert candidate.remote_rtp_port == previous.remote_rtp_port == 49500
+                # The answer can reorder the other codecs and disable RTCP.
+                assert candidate.send_format == previous.send_format
+                assert candidate.recv_format == previous.recv_format
+                assert not candidate.audio_rtcp_allowed
+                return True
+
+            phone.on_media_update = accept_refresh
+            reply = await phone._send_session_refresh("INVITE")
+            assert reply is not None and reply.status_code == 200
+            answers = [m.body for m, _ in provider.wire if m.header("Call-ID") == call_id and m.body and m.status_code == 200]
+            assert len(answers) == 2
+            assert all(b"c=IN IP4 198.51.100.23" in body and b"m=audio 49500 " in body for body in answers)
+            assert sum(addr[1] == port for _, _, addr in stun.requests) == 1
+    finally:
+        transport.close()
+        await stun.closed
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)

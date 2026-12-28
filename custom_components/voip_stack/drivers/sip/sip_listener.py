@@ -421,6 +421,9 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         return self.advertised_ip(local_ip, str(addr[0]))
 
     def _local_description(self, owner, body):
+        invite = getattr(owner, "identity", None) or getattr(owner, "invite", None)
+        if body and invite is not None and invite.inbound_media is not None:
+            return invite.inbound_media.describe(body, self.local_ip)
         return advertise_local_sdp(body, self.local_ip, owner.advertised_ip if owner else "")
 
     def _contact_for_request(self, request, *, transport, addr=None):

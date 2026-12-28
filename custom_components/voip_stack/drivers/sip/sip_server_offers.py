@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from ...core.media import negotiator as media_negotiator
+from ...core.media_address import MediaDiscoveryError
 
 import asyncio
 from dataclasses import replace
@@ -148,6 +149,12 @@ class SipServerOffers:
             offer = current_local_sdp if session_refresh else sdp.build_video_reoffer(
                 current_local_sdp, video_port=int(local_video_rtp_port),
                 video_formats=dialog.codec_policy.video_formats(tuple(video_formats)), video_direction=direction)
+            if not session_refresh and previous.inbound_media is not None:
+                if local_video_rtp_port:
+                    await previous.inbound_media.prepare_video_offer()
+                    if self.active_dialogs.get(call_id) is not dialog or dialog.invite is not previous:
+                        return await settle()
+                offer = self._local_description(dialog, offer)
             # Validate against the actual offer after policy and direction-only
             # selection, not the broader caller capability list.
             video_formats = tuple(sdp.offered_video_formats(offer))
@@ -239,6 +246,10 @@ class SipServerOffers:
             dialog.local_sdp_session_version = next_version
             prepared = True
             return await settle(candidate)
+        except MediaDiscoveryError:
+            # Discovery already logged which RTP or RTCP socket could not be mapped.
+            exchange.blocked_by = LocalOfferBlock.TRANSPORT_UNAVAILABLE
+            return await settle()
         except (TypeError, ValueError, sdp.SdpError, sip.SipError, ConnectionError, OSError):
             _LOGGER.exception(
                 "SIP local video re-INVITE answer rejected call_id=%s",
