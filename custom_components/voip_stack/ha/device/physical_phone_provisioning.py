@@ -584,7 +584,12 @@ class PhysicalPhoneProvisioner:
                         and state["apply_attempted_revision"] != revision):
                     state.pop("apply_attempted_revision")
                     self.store.async_delay_save(lambda: self.states, 1)
-                status("registered" if self.sync.sender_target(phone, managed) else "offline")
+                contact = self.sync.sender_target(phone, managed)
+                if contact and state.get("apply_status") == "offline":
+                    application = self.runtime.services.get("sip_application")
+                    if application is not None:
+                        application.refresh_handset_dialogs(contact)
+                status("registered" if contact else "offline")
             return
         if downloaded_phone and state.get("device_download_revision") == revision:
             if state.get("apply_status") in {"waiting_idle", "manual", "pending"}:

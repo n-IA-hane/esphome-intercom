@@ -30,9 +30,11 @@ KEY_FUNCTIONS = frozenset({"line", "speed_dial", "blf", "queue_login", "queue_pa
 FANVIL_MODELS = {
     label.lower().replace(" ", "-"): label
     for label in (
-        "H2U V2", "V62", "V62 Pro", "V63", "V64", "V65", "V67",
-        "X1S", "X1SG", "X1SP", "X210", "X3SG", "X3SW", "X3U", "X3U Pro",
-        "X4SG", "X4U", "X5S", "X5U", "X6", "X6U", "X7", "X7A",
+        "H2U", "H2U V2", "H3", "H3W", "H5", "H5W", "H6W", "i12", "i20S", "i30",
+        "V62", "V62 Pro", "V63", "V64", "V65", "V66", "V67", "W611W",
+        "X1S", "X1SG", "X1SP", "X2", "X210", "X210i", "X2P", "X3G", "X3S", "X3SG",
+        "X3SP", "X3SW", "X3U", "X3U Pro", "X4", "X4G", "X4SG", "X4U", "X5S",
+        "X5U", "X6", "X6U", "X7", "X7A", "X7C",
     )
 }
 
@@ -51,6 +53,10 @@ def phone_candidate_name(vendor, model):
 def physical_phone_model(profile_id):
     """Display verified model labels without guessing other model names."""
     vendor, _, model = profile_id.partition("/")
+    if vendor == "yealink":
+        return model.upper()
+    if profile_id == "snom/PA1plus":
+        return "PA1+"
     return FANVIL_MODELS.get(model, model) if vendor == "fanvil" else model
 
 
@@ -65,7 +71,7 @@ def matches_announced_model(declared_vendor, declared_model, vendor, model):
 
     def product(value):
         name = normalized(value).removeprefix(brand)
-        if brand == "yealink" and name.startswith("sipt"):
+        if brand == "yealink" and name.startswith(("sipt", "sipcp", "sipax")):
             return name.removeprefix("sip")
         if brand == "snom" and name == "pa1+":
             return "pa1plus"

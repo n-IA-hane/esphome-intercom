@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from xml.etree import ElementTree
 
 import pytest
@@ -1033,3 +1033,46 @@ async def test_registration_before_download_is_not_a_blanket_device_grant(desk, 
     assert lab.state["apply_status"] == "waiting_registration"
     assert not lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
     assert not lab.manager.dialog_presentation("first", (HOST, 5062), "UDP")
+
+
+async def test_late_dhcp_after_start_restores_only_verified_handset_features(desk, monkeypatch):
+    """The native lease may arrive after both the plugin and the SIP registration."""
+    from homeassistant.components.dhcp import helpers as dhcp_helpers
+    from custom_components.voip_stack.ha.configuration.physical_phone import sync_physical_phone_devices
+    from .support.ha_frontend import prepare_frontend_dependency
+    from .test_physical_phone_dhcp_ha import native_cache
+
+    lab = desk
+    hass = lab.hass
+    hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(hass)
+    if not hass.is_running:
+        await hass.async_start()
+    await edit(lab, lines=LINE)
+    await register(lab, await fetch(lab))
+    sync_physical_phone_devices(hass, lab.entry)
+    contact, = lab.registrar.registered_contacts("first")
+    application = SimpleNamespace(refresh_handset_dialogs=Mock())
+    lab.runtime.services.attach("sip_application", application)
+    try:
+        # Simulate the order of events at restart: SIP restored, DHCP cache still empty.
+        watcher = native_cache(lab, matched=True)
+        monkeypatch.setattr(dhcp, "async_discovered_service_info", dhcp_helpers.async_discovered_service_info)
+        await lab.manager._async_apply_if_needed(lab.data)
+        assert lab.state["apply_status"] == "offline"
+        assert not lab.manager.dialog_presentation("first", (HOST, 5062), "UDP")
+        # A lease for the same MAC at a different address cannot identify this flow.
+        watcher.async_process_client(NEXT, "managed-desk", MAC)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert lab.state["apply_status"] == "offline"
+        assert not lab.manager.dialog_presentation("first", (HOST, 5062), "UDP")
+        application.refresh_handset_dialogs.assert_not_called()
+        watcher.async_process_client(HOST, "managed-desk", MAC)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert lab.state["apply_status"] == "registered"
+        assert lab.manager.dialog_presentation("first", (HOST, 5062), "UDP") == {"explicit_idle"}
+        application.refresh_handset_dialogs.assert_called_once_with(contact)
+        assert not lab.notify
+        assert not hass.config_entries.flow.async_progress_by_handler("voip_stack")
+    finally:
+        lab.runtime.services.release("sip_application", application)

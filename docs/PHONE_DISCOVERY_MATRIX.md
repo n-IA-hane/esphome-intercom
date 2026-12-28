@@ -3,9 +3,9 @@
 VoIP Stack can suggest a physical phone when Home Assistant sees a matching
 DHCP record or the PBX receives a compatible SIP `ua-profile` announcement.
 An administrator can also add the phone by MAC and select its profile.
-The tables cover the 98 profiles with downloadable bundles in the referenced
-catalog. Its other 104 entries contain imported source only. Each phone keeps
-the catalog revision selected by its administrator. [Catalog manifest at revision 3faa153](https://github.com/n-IA-hane/voip-stack-phone-profiles/blob/3faa1539cc5715b4ddb1af06f94d771f11d6c05b/manifest.json)
+The [catalog at revision 3bc6a58](https://github.com/n-IA-hane/voip-stack-phone-profiles/blob/3bc6a58f41cd19274974e8068df86e31d2d8ff8c/manifest.json)
+contains 164 installable profiles and 49 entries with imported source only.
+Each phone keeps the catalog revision selected by its administrator.
 
 ## What can appear from a DHCP record
 
@@ -18,20 +18,33 @@ The matching rules apply equally to new records and to HA's cached records.
 
 | Vendor | Catalog model IDs | HA DHCP recognition |
 | --- | --- | --- |
-| Snom | 360 | Observed `snom360` or `snom360-<suffix>`, with prefix `000413`. |
-| Snom | 300, 320, 3xx, 720, 7xx, 820, 8xx | No model-specific matcher. Family profile IDs can represent multiple handsets. |
-| Yealink | t23g, t23p, t27g, t27p, t29g, t31g, t33g, t40g, t40p, t41p, t41s, t42g, t42s, t42u, t43u, t46g, t46s, t46u, t48g, t48s, t52s, t53, t53w, t54s, t57w | Exact documented `SIP-<model>` hostname with a Yealink prefix, case-insensitive. |
-| Yealink | w70b | Exact documented `W70B` hostname of the DECT base with a Yealink prefix. |
-| Yealink | cp860, t21p, t32g, t38g, t49g, t56a, t58a, vp530, w52p, w56p, w60b, w7xp, w80 | No model-specific matcher. An E2 suffix, handset name or family ID does not establish an exact profile. |
+| Snom | 360 | Accept `snom360`, the previously observed `snom360-<suffix>` and `snom360_<last six MAC digits>`. |
+| Snom | D120, D315, D345, D375, D385, D712, D715, D717, D725, D735, D745, D765, D785, D812, D815, D862, D865 | Match `snomD785_123456` or `snomD785-123456` when the last six digits match the MAC. Keep the D in the model name. |
+| Snom | 300, 320, 3xx, 720, 7xx, 820, 8xx, PA1, PA1plus | No model-specific DHCP match. A SIP PnP announcement of `PA1+` selects `PA1plus`. `PA1` has its own profile. |
+| Yealink | t19p, t20p, t21p, t22p, t23g, t23p, t26p, t27g, t27p, t28p, t29g, t31g, t31w, t32g, t33g, t34w, t38g, t40g, t40p, t41p, t41s, t42g, t42s, t42u, t43u, t44w, t46g, t46s, t46u, t48g, t48s, t48u, t49g, t52s, t53, t53w, t54s, t54w, t56a, t57w, t58a, t58v, t58w, t73u, t73w, t74u, t74w, t77u, t85w, t87w, t88v, t88w | Match a complete `SIP-<model>` if supplied. `SIP-T58` alone requires an explicit T58A or T58V choice. `SIP-T19P_E2` and `SIP-T21P_E2` refer to distinct revisions with no matching profile here. |
+| Yealink | cp920, cp925, cp960, cp965 | Match `SIP-CP920`, `SIP-CP925`, `SIP-CP960` or `SIP-CP965`. |
+| Yealink | ax83h, ax86r, cp860, w60b, w70b | Match `AX83H`, `AX86R`, `CP860`, `W60B` or `W70B` without a SIP prefix. |
+| Yealink | vp530, w52p, w56p, w7xp, w80 | No model-specific DHCP match. A handset or family name cannot identify the base. |
 | Fanvil | x3u, x3u-pro | With prefix `0C383E`, `X3U Pro` or `X3U-Pro` identifies the Pro. A bare `X3U` can mean either model. Choose the exact one in setup. |
-| Fanvil | h2u-v2, v62, v62-pro, v63, v64, v65, v67, x1s, x1sg, x1sp, x210, x3sg, x3sw, x4sg, x4u, x5s, x5u, x6, x6u, x7, x7a | Match the complete model name with prefix `0C383E`. Separators can be spaces, hyphens or underscores, as in `H2U V2` and `V62-Pro`. |
+| Fanvil | h2u, h2u-v2, h3, h3w, h5, h5w, h6w, i12, i20s, i30, v62, v62-pro, v63, v64, v65, v66, v67, w611w, x1s, x1sg, x1sp, x2, x210, x210i, x2p, x3g, x3s, x3sg, x3sp, x3sw, x4, x4g, x4sg, x4u, x5s, x5u, x6, x6u, x7, x7a, x7c | Match the complete model name with prefix `0C383E`. Separators can be spaces, hyphens or underscores, as in `H2U V2` and `V62-Pro`. |
 | Gigaset | A540 IP (discovery only) | Observed `A540-IP` with prefix `7C2F80`. This suggests the base, without a provisioning profile. |
 | Grandstream | grp2612, grp2612w, grp2613, grp2614, grp2615, grp2616, gswave, gxp116x, gxp1450bk, gxp17xx, gxp20xx, gxp2100, gxp2124, gxp2130, gxp2135, gxp2140, gxp2160, gxp2170, gxp21xx, gxp21xxbk, gxp2200, gxp3240, gxv300x, gxv3140, gxv3175, gxv3175v2, wp810, wp820 | No confirmed model hostname matcher. GRP2614 exposes a configurable option 12. The gswave profile is a softphone. |
 
-Yealink lists option 12 factory hostnames in the administration guides. The
-W70B uses the base name without the SIP prefix. The integration tests exercise
-model recognition and Home Assistant's native discovery flow with example
-leases. Physical startup and provisioning require separate observation.
+Snom prefixes are `000413` and `1C7126`. The [Snom phone name setting](https://service.snom.com/spaces/wiki/pages/234343324/phone_name)
+documents the D-series option 12 name and its MAC suffix.
+
+The table gives the names VoIP Stack recognizes. Firmware defaults vary.
+Yealink lists examples in its [T2 and T4 guide](https://support-cdn.yealink.com/attachment/upload/attachment/2015-3-11/3/84f5d504-7f97-4b90-bbb2-8f0ab01dda61/Yealink_SIP-T2_Series_T4_Series_IP_Phones_Auto_Provisioning_Guide_V73_40.pdf#page=118),
+[T58V/A guide](https://sip-store.ru/modules/FilesInProduct/Files/Administrator_Guide_Yealink_SIP-T58A_Smart_IP_Phone_V80_14.pdf#page=56),
+[CP96X guide](https://data.nag.wiki/Yealink/VP59/Administrator_Guide_VP59_SIP-T58_CP96X_V86.pdf#page=35),
+[CP860 guide](https://www.phone.com/wp-content/uploads/2016/02/Yealink_CP860_User_Guide_V72.2.pdf#page=99),
+[AX83H guide](https://www.lydisplus.nl/content/pdf/ax83h/yealink%20ax83h%20wi-fi%20ip%20phone%20administrator%20guide.pdf#page=23)
+and [W60 guide](https://www.netxl.com/yealink/docs/W60-DECT-Bundle-QSG.pdf#page=43).
+
+Integration tests exercise model recognition and Home Assistant's native
+discovery flow with example leases. Physical startup and provisioning require
+separate observation. The [optional update on save](PHONE_PROVISIONING.md#yealink-updates-on-save)
+remains limited to the previously qualified Yealink desk phones and W70B.
 [Yealink desk phone guide V86.60](https://support.yealink.com/docs/cp920/yealink-sip-t2-series-t3-series-t4-series-t5-series-cp920-ip-phones-administrator-guide-v86-60-pdf/66e9a9edb3ac435a80105f7e6ca86820) · [Yealink desk phone guide V83.30](https://snr.systems/site/data-files/Yealink/SIP-T23/Yealink_SIP-T2_Series_T4_Series_T5_Series_IP_Phones_Administrator_Guide_V83_30.pdf) · [Yealink DECT DHCP settings](https://support.yealink.com/docs/w71p-w70b-w71h/dhcp-option-for-ipv4/5790d285c57b4db69ba83ce011d7725c) · [Fanvil firmware 2.12.20](https://fanvil.com/upload/files/20240730/222142dj2v.pdf) · [Grandstream GRP administration guide](https://documentation.grandstream.com/knowledge-base/grp261x-grp262x-grp263x-series-administration-guide/)
 
 ### If a phone disappears after a restart
@@ -53,7 +66,7 @@ on the base. Choosing another model's profile can produce incorrect settings.
 
 ## How a phone can obtain its configuration
 
-**Fanvil.** Home Assistant checks all 23 installable profiles against the
+**Fanvil.** Home Assistant checks all 43 installable profiles against the
 model name in DHCP, with or without a Fanvil prefix. Matching ignores case.
 The catalog tests exercise every model with example leases. An arbitrary
 hostname such as `reception` cannot identify a model. The exact hostname
@@ -85,7 +98,8 @@ delivery method and firmware where known.
 
 For other models the catalog validates the output syntax in software.
 Fanvil profiles generate XML named `{mac}.cfg`. Yealink profiles generate CFG
-named `{mac}.cfg`. Snom profiles generate XML named `{mac}.xml`; Grandstream profiles serve
+named `{mac}.cfg`. Snom PA1 and PA1plus use XML named `{mac}.cfg`. The
+other Snom profiles use `{mac}.xml`. Grandstream profiles serve
 `cfg{mac}.xml` and retain the compatible `{mac}.xml` link. A model's bundle can render a file independently of
 the phone's ability to discover the PBX, request that filename or apply the
 settings. Legacy models, family aliases, DECT bases and software clients
@@ -112,7 +126,7 @@ UPnP discovery uses SSDP on `239.255.255.250:1900`. SIP PnP uses
 `224.0.1.75:5060` in the supported PBX listener. Zeroconf discovery uses
 DNS-SD service records. The reviewed sources supply no model-identifying
 SSDP descriptor or DNS-SD service and properties sufficient for a native HA
-matcher for these 98 profiles. Both routes remain unqualified. A recorded
+matcher for these profiles. Both routes remain unqualified. A recorded
 descriptor or service advertisement that identifies the model would allow
 testing that specific route. [UPnP Device Architecture](https://openconnectivity.org/upnp-specs/UPnP-arch-DeviceArchitecture-v2.0-20200417.pdf) · [DNS-Based Service Discovery](https://www.rfc-editor.org/rfc/rfc6763.html)
 

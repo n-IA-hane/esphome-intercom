@@ -29,18 +29,24 @@ pytestmark = pytest.mark.ha
 
 
 @pytest.fixture(scope="module")
-def fanvil_catalog():
+def phone_catalog():
     location = os.environ.get("VOIP_PHONE_PROFILE_CATALOG_PATH")
     if not location:
         pytest.skip("Set VOIP_PHONE_PROFILE_CATALOG_PATH to the separate phone profile checkout")
     root = Path(location)
     manifest = validate_catalog(json.loads((root / "manifest.json").read_text()))
-    rows = [item for item in manifest["profiles"] if item["vendor"] == "fanvil"]
+    return root, manifest["profiles"]
+
+
+@pytest.fixture(scope="module")
+def fanvil_catalog(phone_catalog):
+    root, catalog = phone_catalog
+    rows = [item for item in catalog if item["vendor"] == "fanvil"]
     active = {item["model"]: item for item in rows if item["status"] != "imported"}
     imported = {item["model"] for item in rows if item["status"] == "imported"}
     assert {"x3u", "x3u-pro", "h2u-v2", "v62-pro"} <= active.keys()
     assert FANVIL_MODELS.keys() == active.keys()
-    assert imported and all(item.get("bundle") for item in active.values())
+    assert len(active) >= 43 and all(item.get("bundle") for item in active.values())
     return root, active, imported
 
 
@@ -61,7 +67,7 @@ async def test_native_fanvil_dhcp_discovers_only_available_models_once(discovery
         expected[mac] = (host, model)
         watcher.async_process_client(host, model.upper(), mac.upper())
         watcher.async_process_client(f"192.168.11.{index}", model.upper(), f"001122{index:06x}")
-    invalid = imported | {"x3u-guest", "fanvil", "fanvil x3u-guest", "v62-pro-office"}
+    invalid = imported | {"x3u-guest", "fanvil", "fanvil x3u-guest", "v62-pro-office", "h2u-v3", "x210-v2", "x2/x2p"}
     for index, model in enumerate(sorted(invalid), 1):
         mac = f"0c383e1{index:05x}"
         watcher.async_process_client(f"192.168.12.{index}", model.upper(), mac)
@@ -115,8 +121,8 @@ async def test_fanvil_spaced_and_hyphenated_names_share_one_candidate(discovery_
     lab.catalog_guard.assert_not_called()
 
 
-async def _catalog_watcher(lab, fanvil_catalog, tmp_path, monkeypatch):
-    root, active, _ = fanvil_catalog
+async def _catalog_watcher(lab, catalog_assets, tmp_path, monkeypatch):
+    root, active, _ = catalog_assets
     lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
         "phone_provisioning": {"enabled": True, "base_url": "https://phones.example.org"}})
     watcher = await _watcher(lab)

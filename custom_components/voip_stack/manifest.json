@@ -26,6 +26,9 @@
   ],
   "dhcp": [
     {
+      "registered_devices": true
+    },
+    {
       "macaddress": "0C383E*"
     },
     {
@@ -34,11 +37,31 @@
     },
     {
       "macaddress": "000413*",
-      "hostname": "snom360*"
+      "hostname": "snom*"
+    },
+    {
+      "macaddress": "1C7126*",
+      "hostname": "snom*"
+    },
+    {
+      "macaddress": "001565*",
+      "hostname": "ax8*"
+    },
+    {
+      "macaddress": "001565*",
+      "hostname": "cp860"
+    },
+    {
+      "macaddress": "001565*",
+      "hostname": "sip-cp*"
     },
     {
       "macaddress": "001565*",
       "hostname": "sip-t*"
+    },
+    {
+      "macaddress": "001565*",
+      "hostname": "w60b"
     },
     {
       "macaddress": "001565*",
@@ -46,7 +69,23 @@
     },
     {
       "macaddress": "249AD8*",
+      "hostname": "ax8*"
+    },
+    {
+      "macaddress": "249AD8*",
+      "hostname": "cp860"
+    },
+    {
+      "macaddress": "249AD8*",
+      "hostname": "sip-cp*"
+    },
+    {
+      "macaddress": "249AD8*",
       "hostname": "sip-t*"
+    },
+    {
+      "macaddress": "249AD8*",
+      "hostname": "w60b"
     },
     {
       "macaddress": "249AD8*",
@@ -54,7 +93,23 @@
     },
     {
       "macaddress": "3497D7*",
+      "hostname": "ax8*"
+    },
+    {
+      "macaddress": "3497D7*",
+      "hostname": "cp860"
+    },
+    {
+      "macaddress": "3497D7*",
+      "hostname": "sip-cp*"
+    },
+    {
+      "macaddress": "3497D7*",
       "hostname": "sip-t*"
+    },
+    {
+      "macaddress": "3497D7*",
+      "hostname": "w60b"
     },
     {
       "macaddress": "3497D7*",
@@ -62,7 +117,23 @@
     },
     {
       "macaddress": "44DBD2*",
+      "hostname": "ax8*"
+    },
+    {
+      "macaddress": "44DBD2*",
+      "hostname": "cp860"
+    },
+    {
+      "macaddress": "44DBD2*",
+      "hostname": "sip-cp*"
+    },
+    {
+      "macaddress": "44DBD2*",
       "hostname": "sip-t*"
+    },
+    {
+      "macaddress": "44DBD2*",
+      "hostname": "w60b"
     },
     {
       "macaddress": "44DBD2*",
@@ -70,7 +141,23 @@
     },
     {
       "macaddress": "644F56*",
+      "hostname": "ax8*"
+    },
+    {
+      "macaddress": "644F56*",
+      "hostname": "cp860"
+    },
+    {
+      "macaddress": "644F56*",
+      "hostname": "sip-cp*"
+    },
+    {
+      "macaddress": "644F56*",
       "hostname": "sip-t*"
+    },
+    {
+      "macaddress": "644F56*",
+      "hostname": "w60b"
     },
     {
       "macaddress": "644F56*",
@@ -78,7 +165,23 @@
     },
     {
       "macaddress": "805E0C*",
+      "hostname": "ax8*"
+    },
+    {
+      "macaddress": "805E0C*",
+      "hostname": "cp860"
+    },
+    {
+      "macaddress": "805E0C*",
+      "hostname": "sip-cp*"
+    },
+    {
+      "macaddress": "805E0C*",
       "hostname": "sip-t*"
+    },
+    {
+      "macaddress": "805E0C*",
+      "hostname": "w60b"
     },
     {
       "macaddress": "805E0C*",
@@ -86,7 +189,23 @@
     },
     {
       "macaddress": "805EC0*",
+      "hostname": "ax8*"
+    },
+    {
+      "macaddress": "805EC0*",
+      "hostname": "cp860"
+    },
+    {
+      "macaddress": "805EC0*",
+      "hostname": "sip-cp*"
+    },
+    {
+      "macaddress": "805EC0*",
       "hostname": "sip-t*"
+    },
+    {
+      "macaddress": "805EC0*",
+      "hostname": "w60b"
     },
     {
       "macaddress": "805EC0*",
@@ -94,7 +213,23 @@
     },
     {
       "macaddress": "B061A9*",
+      "hostname": "ax8*"
+    },
+    {
+      "macaddress": "B061A9*",
+      "hostname": "cp860"
+    },
+    {
+      "macaddress": "B061A9*",
+      "hostname": "sip-cp*"
+    },
+    {
+      "macaddress": "B061A9*",
       "hostname": "sip-t*"
+    },
+    {
+      "macaddress": "B061A9*",
+      "hostname": "w60b"
     },
     {
       "macaddress": "B061A9*",
@@ -102,7 +237,23 @@
     },
     {
       "macaddress": "C4FC22*",
+      "hostname": "ax8*"
+    },
+    {
+      "macaddress": "C4FC22*",
+      "hostname": "cp860"
+    },
+    {
+      "macaddress": "C4FC22*",
+      "hostname": "sip-cp*"
+    },
+    {
+      "macaddress": "C4FC22*",
       "hostname": "sip-t*"
+    },
+    {
+      "macaddress": "C4FC22*",
+      "hostname": "w60b"
     },
     {
       "macaddress": "C4FC22*",
@@ -110,7 +261,23 @@
     },
     {
       "macaddress": "EC1DA9*",
+      "hostname": "ax8*"
+    },
+    {
+      "macaddress": "EC1DA9*",
+      "hostname": "cp860"
+    },
+    {
+      "macaddress": "EC1DA9*",
+      "hostname": "sip-cp*"
+    },
+    {
+      "macaddress": "EC1DA9*",
       "hostname": "sip-t*"
+    },
+    {
+      "macaddress": "EC1DA9*",
+      "hostname": "w60b"
     },
     {
       "macaddress": "EC1DA9*",
@@ -118,7 +285,23 @@
     },
     {
       "macaddress": "F01653*",
+      "hostname": "ax8*"
+    },
+    {
+      "macaddress": "F01653*",
+      "hostname": "cp860"
+    },
+    {
+      "macaddress": "F01653*",
+      "hostname": "sip-cp*"
+    },
+    {
+      "macaddress": "F01653*",
       "hostname": "sip-t*"
+    },
+    {
+      "macaddress": "F01653*",
+      "hostname": "w60b"
     },
     {
       "macaddress": "F01653*",

@@ -289,19 +289,30 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_dhcp(self, discovery_info):
         """Admit a native DHCP hint into the same physical-phone proposal."""
         from .ha.configuration.physical_phone import discovery_enabled, physical_phone_records
-        from .ha.configuration.phone_enrollment import dhcp_identity
+        from .ha.configuration.phone_enrollment import dhcp_address, dhcp_identity
         from .ha.runtime.entry import runtime_data
 
         try:
-            mac, _host, _vendor, _model = dhcp_identity(discovery_info)
+            mac, _host = dhcp_address(discovery_info)
         except ValueError:
             return self.async_abort(reason="invalid_phone_discovery")
         entry = self._current_entry()
+        runtime = runtime_data(self.hass) if entry else None
+        if entry:
+            for identity, phone in physical_phone_records(entry).items():
+                if phone["mac"] == mac:
+                    # At startup the authenticated SIP registration and the
+                    # profile can both be ready before HA sees the MAC again.
+                    owner = getattr(runtime, "physical_phones", None)
+                    if owner and owner.owned() and not phone.get("host") and phone.get("enabled", True):
+                        owner.schedule({identity}, eager_start=False)
+                    return self.async_abort(reason="already_configured")
+        try:
+            dhcp_identity(discovery_info)
+        except ValueError:
+            return self.async_abort(reason="invalid_phone_discovery")
         if entry is None:
             return self.async_abort(reason="configure_pbx_first")
-        if any(phone["mac"] == mac for phone in physical_phone_records(entry).values()):
-            return self.async_abort(reason="already_configured")
-        runtime = runtime_data(self.hass)
         discovery = getattr(runtime, "phone_discovery", None)
         if not discovery_enabled(entry) or discovery is None or not discovery.owned():
             return self.async_abort(reason="phone_discovery_expired")
