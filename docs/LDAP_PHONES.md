@@ -61,6 +61,7 @@ For a SIP account named `desk01`, the client settings are:
 | Display/name attribute | `cn` |
 | Number attribute | `telephoneNumber` |
 | URI attribute, if supported | `labeledURI` |
+| Picture attribute, if supported | `thumbnailPhoto` or `jpegPhoto` |
 
 The simple account name `desk01` is also accepted as Bind identity when a phone
 cannot enter a full distinguished name. Adapt both DNs if you change the Base
@@ -242,9 +243,27 @@ http://192.0.2.10:8123/api/voip_stack/contact_photo/<token>/<photo id>.jpg photo
 - A client that reads only `sip:` and `sips:` values from `labeledURI`, such
   as older ESP firmware, ignores the link.
 
-When phones cannot reach Home Assistant's web server at that address, for
-example when it is reachable only through a reverse proxy, they cannot load
-the photos. Contacts keep working without them.
+Phones that use the link need access to Home Assistant's HTTP server.
+The directory stays usable when a phone cannot fetch that URL.
+
+**JPEG in the LDAP response.** A desk phone that accepts JPEG bytes can
+request `thumbnailPhoto` or [`jpegPhoto`](https://www.rfc-editor.org/rfc/rfc2798.html#section-2.6)
+by name after binding with a SIP account. For example, a lookup can ask for
+`cn`, `telephoneNumber` and `thumbnailPhoto`. The response carries the stored
+256 × 256 JPEG directly, so the phone can use it without an HTTP request.
+Select one picture attribute to avoid transmitting the same image twice.
+
+The same visibility rules apply to photographs and contact details. A SIP
+account can use its linked Home Assistant person's picture. The server reads
+only the pictures for matching rows in the returned page. Missing, invalid
+or oversized images are omitted and the contact remains available. Each
+JPEG is limited to 64 KiB. No additional image is stored.
+
+An empty attribute list, `*` alone, anonymous access and the ESP quick list
+return no inline image. A types-only search reads no JPEG data. The existing
+`labeledURI` link remains available to clients that use it. Changing a photo
+or withdrawing access affects future searches. A phone may still have a
+local copy of a picture it previously downloaded.
 
 ### Limits for ESP phones
 

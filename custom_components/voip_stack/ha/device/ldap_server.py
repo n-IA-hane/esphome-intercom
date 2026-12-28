@@ -89,6 +89,9 @@ def matches(filter: codec.Filter, attributes: dict[str, tuple[bytes, ...]]) -> b
         result = matches(filter.children[0], attributes)
         return None if result is None else not result
     attribute = _attribute(filter.attribute)
+    if attribute in codec.PHOTO_ATTRIBUTES:
+        # JPEG values have no text matching rule.
+        return attribute in attributes if operation == "present" else None
     if attribute not in _KNOWN:
         return None
     values = attributes.get(attribute, ())
@@ -158,12 +161,15 @@ class LdapDirectoryServer:
                  esp_reserve_for: Callable[[object], int | None] | None = None,
                  viewer_for: Callable[[str], str] | None = None,
                  quick_for=None, quick_revision=None,
-                 photo_uri: Callable[[str], str] | None = None) -> None:
+                 photo_uri: Callable[[str], str] | None = None,
+                 photo_read: Callable[[str, tuple[str, str], str], Awaitable[bytes | None]] | None = None) -> None:
         self.directory = directory
         self.contact_book = contact_book
         self.number_uri = number_uri
         # A contact photo's absolute URL, published as a second labeledURI value.
         self.photo_uri = photo_uri
+        self.photo_read = photo_read
+        self._photos: dict[str, tuple[tuple[str, str], str]] = {}
         self.esp_reserve_for = esp_reserve_for
         self.viewer_for = viewer_for
         self.quick_for = quick_for
@@ -352,6 +358,7 @@ class LdapDirectoryServer:
         self._links = {}
         self._contact_dns = {}
         self._labels = {}
+        self._photos.clear()
         for entry in self.directory.snapshot():
             if not self.directory.listing_current(entry):
                 current = False
@@ -512,8 +519,9 @@ class LdapDirectoryServer:
             if numbers:
                 attributes["telephonenumber"] = tuple(value.encode() for value in numbers)
             uri = sip_uri or (self.number_uri(number) if self.number_uri is not None else "")
-            self._contact_extras(attributes, uri, contact.photo, contact.categories)
             dn = f"uid={uid},ou=contact,{self.base_dn}"
+            self._contact_extras(attributes, uri, contact.photo, contact.categories,
+                                 dn, (contact.source_id, contact.id))
             try:
                 self._check_bounds(dn, attributes)
             except ValueError:
@@ -521,12 +529,17 @@ class LdapDirectoryServer:
                 continue
             yield dn, attributes, rank, viewers, contact.quick_dial, (True, uid)
 
-    def _contact_extras(self, attributes, uri, photo, categories):
+    def _contact_extras(self, attributes, uri, photo, categories, dn, reference):
         """``labeledURI`` (the dial URI first, then the photo link) and ``businessCategory``.
 
         Without a photo or categories the record is exactly what it was before.
         """
-        link = self.photo_uri(photo) if photo and self.photo_uri is not None and valid_photo_id(photo) else ""
+        link = ""
+        if photo and valid_photo_id(photo):
+            if self.photo_read is not None:
+                self._photos[dn] = (reference, photo)
+            if self.photo_uri is not None:
+                link = self.photo_uri(photo)
         if len(link.encode()) > 512:
             link = ""
         values = tuple(value.encode() for value in (uri, f"{link} photo" if link else "") if value)
@@ -595,15 +608,16 @@ class LdapDirectoryServer:
             attributes["telephonenumber"] = numbers
         uri = self.uri_for(entry) if self.uri_for is not None else entry.sip_uri
         metadata = entry.metadata or {}
+        dn = f"uid={escape_rdn(identity)},ou={kind},{self.base_dn}"
         if metadata.get("contact_source") == MANUAL_SOURCE:
             photo = metadata.get("photo")
             self._contact_extras(attributes, uri, photo if isinstance(photo, str) else "",
-                                 metadata.get("categories") or ())
+                                 metadata.get("categories") or (), dn, (MANUAL_SOURCE, entry.id))
         elif kind == "sip_account" and metadata.get("photo"):
-            self._contact_extras(attributes, uri, metadata["photo"], ())
+            self._contact_extras(attributes, uri, metadata["photo"], (),
+                                 dn, ("sip_account", entry.reference.endpoint_id))
         elif uri:
             attributes["labeleduri"] = (uri.encode(),)
-        dn = f"uid={escape_rdn(identity)},ou={kind},{self.base_dn}"
         self._check_bounds(dn, attributes)
         return dn, attributes
 
@@ -659,10 +673,10 @@ class _Connection:
         except (OSError, ConnectionError):
             pass
 
-    async def _send(self, frame: bytes, generation: int | None = None) -> None:
+    async def _send(self, frame: bytes, generation: int | None = None, *, current=None) -> bool:
         async with self._write_lock:
             if self._closed or (generation is not None and generation != self._generation):
-                return
+                return False
             if (self.server.directory.closed
                     or (self.server.owner_current is not None and not self.server.owner_current())
                     or (self.principal is not None and self.server.authorize is not None
@@ -670,10 +684,13 @@ class _Connection:
                 self._closed = True
                 if not self.writer.is_closing():
                     self.writer.close()
-                return
+                return False
+            if current is not None and not current():
+                return False
             self.writer.write(frame)
             async with asyncio.timeout(self.server.limits.write_seconds):
                 await self.writer.drain()
+            return True
 
     async def _read(self) -> bytes:
         first = await self.reader.readexactly(1)  # An idle connection owns no timer.
@@ -889,6 +906,10 @@ class _Connection:
             return self.server.directory_state(), revision(viewer) if viewer and revision and reserve is not None else ""
 
         directory_generation = state()
+
+        def same_directory():
+            return directory_generation == state()
+
         signature = (request.base_dn, request.scope, request.deref_aliases, request.size_limit, request.time_limit,
                      request.types_only, request.filter, request.attributes, viewer, reserve)
         self._cursors = {key: value for key, value in self._cursors.items() if value[3] > now}
@@ -907,6 +928,8 @@ class _Connection:
         ordered = (self.server.quick_for(viewer)
                    if viewer and reserve is not None and self.server.quick_for else None)
         requested = {_attribute(attr) for attr in request.attributes}
+        photos = (requested & codec.PHOTO_ATTRIBUTES.keys()
+                  if self.principal is not None and not self._esp_view and self.server.photo_read else set())
         if remaining is not None:
             first, rows = remaining
         elif reserve is not None:
@@ -949,7 +972,9 @@ class _Connection:
             base_exists |= name == base
             under = len(name) >= len(base) and name[-len(base):] == base
             selected = name == base if request.scope == 0 else under and len(name) == len(base) + 1 if request.scope == 1 else under
-            if selected and matches(request.filter, attributes) is True:
+            photo = self.server._photos.get(dn) if selected and photos else None
+            searchable = {**attributes, **dict.fromkeys(photos, ())} if photo else attributes
+            if selected and matches(request.filter, searchable) is True:
                 matched += 1
                 if matched > offset:
                     if request.size_limit and matched > request.size_limit:
@@ -965,8 +990,26 @@ class _Connection:
                         else:
                             code = 4
                         break
-                    await self._send(codec.encode_entry(request.message_id, dn,
-                        self.server.select_attributes(attributes, request.attributes), types_only=request.types_only), generation)
+                    result = self.server.select_attributes(attributes, request.attributes)
+                    if photo:
+                        # The paging lookahead and shared record cache hold identities only.
+                        # Read once for both attribute names, after the filter and page limits.
+                        reference, pid = photo
+                        jpeg = None
+                        if not request.types_only:
+                            try:
+                                async with asyncio.timeout_at(deadline):
+                                    jpeg = await self.server.photo_read(self.endpoint_id, reference, pid)
+                            except TimeoutError:
+                                return 3, b"" if paged else None
+                            except OSError:
+                                pass
+                        if request.types_only or (jpeg and len(jpeg) <= codec.MAX_JPEG_BYTES):
+                            for attr in sorted(photos):
+                                result[codec.PHOTO_ATTRIBUTES[attr]] = (jpeg,) if jpeg else ()
+                    frame = codec.encode_entry(request.message_id, dn, result, types_only=request.types_only)
+                    if not await self._send(frame, generation, current=same_directory if photo else None):
+                        return 53, b"" if paged else None
                     sent += 1
             if index % 16 == 15:
                 await asyncio.sleep(0)

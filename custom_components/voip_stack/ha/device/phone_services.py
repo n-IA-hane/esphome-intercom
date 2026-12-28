@@ -61,6 +61,38 @@ class PhoneServices:
             translation_key="phone_service_unavailable",
             translation_placeholders={"service": name.upper(), "port": str(port)})
 
+    async def _ldap_photo(self, viewer, reference, pid):
+        """Read a single stored JPEG while its original directory link is still visible."""
+        from homeassistant.config_entries import ConfigEntryState
+
+        from ...core.utilities.ldap_codec import MAX_JPEG_BYTES
+        from ..contacts.call_photo import account_photo_id
+        from ..contacts.photo_http import offered_photo
+        from ..contacts.photos import photo_id
+
+        photos, contacts = self.runtime.contact_photos, self.runtime.contacts
+        if photos is None or contacts is None:
+            return None
+
+        def current():
+            if (not self._owned() or self.entry.state is not ConfigEntryState.LOADED
+                    or photos is not self.runtime.contact_photos or contacts is not self.runtime.contacts):
+                return False
+            if reference[0] == "sip_account":
+                return (contacts.fallback_photo(*reference) == pid
+                        and account_photo_id(self.hass, self.entry, reference[1], viewer=viewer) == pid)
+            book = self.runtime.directory.contact_book
+            return (book is not None and book.revision == contacts.revision
+                    and offered_photo(self.hass, viewer, reference) == pid)
+
+        if not current():
+            return None
+        data = await photos.async_read(pid)
+        if (data and len(data) <= MAX_JPEG_BYTES and data.startswith(b"\xff\xd8")
+                and data.endswith(b"\xff\xd9") and photo_id(data) == pid and current()):
+            return data
+        return None
+
     def _esp_reserve_for(self, principal):
         """The static-contact reserve for a managed ESP, else None (no budget).
 
@@ -170,6 +202,7 @@ class PhoneServices:
                     contact_book=lambda: getattr(self.runtime.directory, "contact_book", None),
                     number_uri=lambda number: directory_number_uri(self.hass, number),
                     esp_reserve_for=self._esp_reserve_for,
+                    photo_read=self._ldap_photo,
                     photo_uri=lambda photo: phone_photo_url(self.hass, self.runtime, photo))
                 await self._close_listener()
                 if not self._owned(revision):

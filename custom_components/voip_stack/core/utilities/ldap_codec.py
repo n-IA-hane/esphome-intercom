@@ -23,6 +23,10 @@ MAX_FILTER_DEPTH = 16
 MAX_FILTER_NODES = 64
 MAX_ATTRIBUTES = 32
 MAX_VALUE_BYTES = 4096
+# Only explicitly requested, outgoing directory JPEGs get a larger value budget.
+# Incoming frames, filters and ordinary directory records keep their existing limits.
+PHOTO_ATTRIBUTES = {"thumbnailphoto": "thumbnailPhoto", "jpegphoto": "jpegPhoto"}
+MAX_JPEG_BYTES = 64 * 1024
 PAGED_RESULTS = "1.2.840.113556.1.4.319"
 START_TLS = "1.3.6.1.4.1.1466.20037"
 _ATTRIBUTE = re.compile(r"(?:[a-zA-Z][a-zA-Z0-9-]*|[0-9]+(?:\.[0-9]+)+)(?:;[a-zA-Z0-9-]+)*\Z")
@@ -330,11 +334,16 @@ def encode_result(identity: int, operation: str, code: int = 0, *, diagnostic: s
 def encode_entry(identity: int, dn: str, attributes: dict[str, tuple[bytes, ...]], *, types_only: bool = False) -> bytes:
     response, body = _message(identity, "searchResEntry")
     body["object"] = dn
+    budget = MAX_PDU_BYTES
     for index, (name, values) in enumerate(attributes.items()):
+        if not types_only and name in PHOTO_ATTRIBUTES.values():
+            if len(values) != 1 or len(values[0]) > MAX_JPEG_BYTES:
+                raise LdapProtocolError("LDAP photo exceeds its byte budget")
+            budget += len(values[0]) + 64  # One attribute name and its BER framing.
         attribute = body["attributes"][index]
         attribute["type"] = name
         attribute["vals"].extend(() if types_only else values)
     encoded = _ENCODER(response, defMode=True, maxChunkSize=0)
-    if len(encoded) > MAX_PDU_BYTES:
+    if len(encoded) > budget:
         raise LdapProtocolError("LDAP result entry exceeds its byte budget")
     return encoded
