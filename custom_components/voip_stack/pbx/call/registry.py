@@ -360,7 +360,7 @@ class CallRegistryOperations(ABC):
         context = session.event_context
         context.terminal_participants = session.participants
         context.terminal_origin = session.routing_origin
-        context.terminal_outbound_trunk_id = session.policy.outbound_trunk_id
+        context.terminal_outbound_trunk_id = session.outbound_line
         context.terminal_absorbed_into_call_id = session.absorbed_into_call_id
         context.terminal_absorbed_call_ids = session.absorbed_call_ids
         context.terminal_endpoint_ids = (session.participants.endpoint_ids

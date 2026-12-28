@@ -123,9 +123,7 @@ class CallStateTrace:
         facts = dict(snapshot.event_facts)
         details = dict(dict(snapshot.projection_facts).get("", ()))
         inbound = facts.get("inbound_trunk_id")
-        # A saved outgoing line can be present even on a purely local call.
-        # The selected route, not the preference, tells us a trunk is in use.
-        outbound = facts.get("outbound_trunk_id") if snapshot.route_kind == "trunk" else None
+        outbound = facts.get("outbound_trunk_id")
         caller = (facts.get("caller_number") if inbound else None) or snapshot.caller or "Caller"
         destination = snapshot.callee or facts.get("called_number")
         previous, answered, last_line, last_pair, last_ringing = self.states.get(token, ("", False, "", None, ()))

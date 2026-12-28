@@ -87,7 +87,7 @@ def identity_fields(session=None, *, context=None) -> dict[str, Any]:
     if session is not None:
         participants = session.participants
         origin = session.routing_origin
-        outbound = session.policy.outbound_trunk_id
+        outbound = session.outbound_line
         claimed = session.endpoint_claims
         fields = capture_terminal_presentation(session)
         absorbed_into = session.absorbed_into_call_id

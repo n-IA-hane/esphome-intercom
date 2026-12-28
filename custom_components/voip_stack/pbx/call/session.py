@@ -849,6 +849,16 @@ class CallSession:
         self.state_changed()
 
     @property
+    def outbound_line(self) -> str:
+        """Expose the dialed trunk, keeping the account preference private."""
+        for leg in self.legs.values():
+            if (leg.kind is LegKind.TRUNK and leg.role == "callee" and leg.trunk_id
+                    and (not leg.closed or not self.live)):
+                return leg.trunk_id
+        # The initial trunk decision precedes creation of the outbound leg.
+        return self.policy.outbound_trunk_id if self.route_kind == "trunk" else ""
+
+    @property
     def routing_origin(self) -> CallOrigin:
         return self._routing_origin
 

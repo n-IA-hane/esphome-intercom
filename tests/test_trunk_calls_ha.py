@@ -13,6 +13,7 @@ from custom_components.voip_stack.drivers.sip import calls as sip_calls
 
 
 from tests.terminal_test_inputs import legacy_intent_from
+from custom_components.voip_stack.ha.presentation.call_occurrence import event_fields
 
 import asyncio
 import re
@@ -165,6 +166,7 @@ async def test_automation_announcement_uses_selected_trunk_and_preserves_registr
     result = await dial(lab, context, destination="External", trunk_id=identity)
     session = lab.calls.get_session(result["call_id"])
     assert session.metadata["outbound_trunk_id"] == identity
+    assert event_fields(lab.calls, session.call_id, "in_call")["outbound_trunk_id"] == identity
     assert len(lab.phones[index].invites) == 1
     assert not lab.phones[1 - index].invites
     assert lab.phones[index].invites[0].uri.startswith("sip:12345@")
@@ -181,6 +183,7 @@ async def test_automation_announcement_uses_selected_trunk_and_preserves_registr
             voiced.append(packet.payload)
     assert b"".join(voiced) == b"\x01\x80" * 960
     assert lab.phones[index].bye.is_set()
+    assert event_fields(lab.calls, session.call_id, "ended")["outbound_trunk_id"] == identity
     assert not lab.calls.sessions
     assert all(client.ready and not client._outbound_dialogs for client in sip_trunks(lab.hass).values())
 
@@ -205,10 +208,12 @@ async def test_pending_announcement_forward_uses_explicit_trunk(trunks, monkeypa
         assert result["call_id"] == call_id
         assert len(first.invites) == len(second.invites) == 1
         assert lab.calls.get_session(call_id).metadata["outbound_trunk_id"] == "work"
+        assert event_fields(lab.calls, call_id, "in_call")["outbound_trunk_id"] == "work"
         await lab.hass.services.async_call("voip_stack", "tts_say", {
             "tts_entity_id": "tts.test", "message": "Wake up",
         }, blocking=True, context=context)
         await lab.hass.services.async_call("voip_stack", "hangup", {}, blocking=True, context=context)
+        assert event_fields(lab.calls, call_id, "ended")["outbound_trunk_id"] == "work"
         voiced = []
         while not second.audio.empty():
             packet = rtp.parse_packet(second.audio.get_nowait()[0])

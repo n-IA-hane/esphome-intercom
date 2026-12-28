@@ -227,11 +227,14 @@ def route_window_snapshot(invite, decision=None, *, trunk_invite=False, default_
                  or getattr(invite, 'source_account_username', '') or '')
     from ...pbx.plan.directory_aliases import directory_account_id
     destination = directory_account_id(entry)
+    outbound = ""
+    if getattr(decision, "action", None) == "trunk":
+        outbound = getattr(decision, "trunk_id", "") or getattr(invite, "outbound_trunk_id", "")
     return {**identity_fields(invite),
         "source_account_username": source, "dest_account_username": destination,
         "source_extension": str(getattr(invite, 'source_extension', '') or ''),
         "dest_extension": str(getattr(entry, 'extension', '') or ''),
-        "outbound_trunk_id": str(getattr(invite, "outbound_trunk_id", "") or ""),
+        **({"outbound_trunk_id": outbound} if outbound else {}),
         "caller": invite.caller, "callee": target,
         "destination": str(getattr(entry, "display_name", "") or target),
         "called_extension": routing_target if trunk_invite else str(getattr(entry, "extension", "") or routing_target),

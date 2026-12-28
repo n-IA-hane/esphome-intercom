@@ -148,7 +148,7 @@ def test_call_event_exposes_current_trunk_names(hass, catalog):
         ingress="trunk",
         origin="trunk",
         inbound_trunk_id="home",
-        outbound_trunk_id="work",
+        route_kind="trunk", outbound_trunk_id="work",
     )
     events = []
     @callback
@@ -184,7 +184,7 @@ async def test_other_call_publishers_expose_names_without_changing_trunk_ids(has
 
     registry = catalog.runtime_data.sip
     session = registry.upsert("named-call", state="in_call", ingress="trunk", origin="trunk",
-                              inbound_trunk_id="home", outbound_trunk_id="work")
+                              inbound_trunk_id="home", route_kind="trunk", outbound_trunk_id="work")
     if publisher == "phone_state":
         fields = PhoneStateObserver(hass)._call_fields(registry, session.committed_state)
     else:
@@ -899,3 +899,85 @@ async def test_native_first_trunk_keeps_client_ready_with_eager_entry_listener(
     finally:
         unsubscribe()
         await async_stop_sip_trunk(hass)
+
+
+@pytest.mark.parametrize("route", ["direct", "automation", "parking", "queue", "group"])
+async def test_line_preference_does_not_trigger_internal_calls(hass, catalog, route):
+    from homeassistant.helpers.trigger import TriggerConfig
+    from custom_components.voip_stack import trigger
+    from custom_components.voip_stack.ha.presentation.call_occurrence import event_fields
+    from custom_components.voip_stack.pbx.call.causes import TerminalReason
+
+    registry = catalog.runtime_data.sip
+    runs, events = [], []
+
+    def run(variables, *_args):
+        runs.append(variables["call"])
+        done = hass.loop.create_future()
+        done.set_result(None)
+        return done
+
+    @callback
+    def capture(event):
+        events.append(dict(event.data))
+
+    remove = hass.bus.async_listen(CALL_EVENT, capture)
+    subject = trigger.VoipCallTrigger(hass, TriggerConfig("voip_stack.call_connected",
+        options={"outbound_trunk_id": "work"}))
+    detach = await subject.async_attach_runner(run)
+    try:
+        for kind in (route, "trunk"):
+            call_id = f"line-{kind}"
+            session = registry.upsert(call_id, state="ringing", caller="Alice", callee="Bob",
+                                      route_kind=kind, outbound_trunk_id="work")
+            _set_sip_bridge_call_state(hass, "in_call", call_id=call_id, caller="Alice", callee="Bob")
+            await hass.async_block_till_done()
+            assert session.policy.outbound_trunk_id == "work"
+            public = events[-1]
+            await registry.terminate_call_wait(call_id, reason=TerminalReason.LOCAL_HANGUP)
+            end = event_fields(registry, call_id, "ended")
+            if kind == "trunk":
+                assert public["outbound_trunk_id"] == end["outbound_trunk_id"] == "work"
+                assert public["outbound_trunk_name"] == "work"
+            else:
+                assert "outbound_trunk_id" not in public and "outbound_trunk_name" not in public
+                assert "outbound_trunk_id" not in end
+        assert [event["call_id"] for event in runs] == ["line-trunk"]
+    finally:
+        detach()
+        remove()
+
+
+def test_route_window_filters_select_only_an_external_destination():
+    from custom_components.voip_stack.ha.automation.automation_routing import (
+        RouteRequest, matches_call, route_window_snapshot,
+    )
+    from custom_components.voip_stack.pbx.plan.routing import RouteAction, RouteDecision
+
+    request = RouteRequest("call", "Caller", "701", outbound_trunk_id="work")
+    for action in (RouteAction.DIRECT, RouteAction.PARKING, RouteAction.AUTOMATION):
+        decision = RouteDecision(action, target="701", trunk_id="work")
+        fields = route_window_snapshot(request, decision)
+        assert not matches_call(fields, {"outbound_trunk_id": "work"})
+    selected = RouteDecision(RouteAction.TRUNK, target="external", trunk_id="home")
+    fields = route_window_snapshot(request, selected)
+    assert matches_call(fields, {"outbound_trunk_id": "home"})
+    assert not matches_call(fields, {"outbound_trunk_id": "work"})
+
+
+def test_incoming_line_is_not_an_outgoing_line_until_a_callee_uses_one(catalog):
+    from custom_components.voip_stack.ha.presentation.call_occurrence import identity_fields
+    from custom_components.voip_stack.pbx.call.phases import LegKind
+
+    registry = catalog.runtime_data.sip
+    session = registry.upsert("incoming", state="ringing", route_kind="direct",
+        ingress="trunk", inbound_trunk_id="home", outbound_trunk_id="work")
+    assert registry.observe_leg(session.call_id, "origin", role="trunk", kind=LegKind.TRUNK)
+    session.legs["origin"].trunk_id = "home"
+    fields = identity_fields(session)
+    assert fields["inbound_trunk_id"] == "home"
+    assert "outbound_trunk_id" not in fields
+    assert registry.observe_leg(session.call_id, "forward", role="callee", kind=LegKind.TRUNK)
+    session.legs["forward"].trunk_id = "home"
+    assert identity_fields(session)["outbound_trunk_id"] == "home"
+    assert session.policy.outbound_trunk_id == "work"
