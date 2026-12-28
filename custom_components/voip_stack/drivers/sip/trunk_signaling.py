@@ -45,7 +45,7 @@ def reuse_registered_trunk_flow(
             sockets, getattr(trunk, "media_stun_urls", None)
         )
         public_gruu = getattr(trunk, "public_gruu", "") if getattr(trunk, "registered", False) else ""
-        if public_gruu:
+        if public_gruu and not getattr(trunk, "public_signaling_address", None):
             client.local_contact_uri = public_gruu
     open_dialog = getattr(trunk, "open_outbound_dialog", None)
     if not callable(open_dialog):
@@ -58,11 +58,13 @@ def reuse_registered_trunk_flow(
     # The existing registration owner has already selected this UDP next hop.
     # Do not pin subsequent dialog requests to it after Contact/Record-Route.
     client.initial_next_hop = trunk.active_registrar_target
+    contact = getattr(trunk, "outbound_dialog_contact", None)
     client.use_reused_signaling_flow(
         send=send, responses=responses,
         close=lambda: trunk.close_outbound_dialog(call_id),
         udp_send_to=lambda raw, target: trunk.send_outbound_dialog_to(call_id, raw, target),
         registered_udp_transport=True,
+        registered_contact=(lambda: contact(call_id)) if callable(contact) else None,
     )
     bind_usage = getattr(trunk, "bind_outbound_usage", None)
     if bind_usage is not None:
@@ -70,7 +72,8 @@ def reuse_registered_trunk_flow(
     udp_port = getattr(trunk, "_udp_local_port", None)
     if udp_port:
         client.local_sip_port = int(udp_port)
-        if getattr(getattr(trunk, "config", None), "fixed_sip_port", 0) and not trunk.public_gruu:
+        if (getattr(getattr(trunk, "config", None), "fixed_sip_port", 0)
+                and not getattr(trunk, "public_signaling_address", None) and not trunk.public_gruu):
             # A local phone GRUU would send dialog traffic back to the main listener.
             client.local_contact_uri = trunk.contact_uri
     return True

@@ -152,6 +152,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         transaction_flow: Callable[[tuple[str, int]], object] | None = None,
         signaling_transport: str = "UDP",
         flow_trunk_id: str = "",
+        trunk_owner=None,
         enable_video: bool = False,
         enable_video_transcoding: bool = False,
         prefer_browser_video_send: bool = False,
@@ -189,6 +190,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         self.application_tcp_endpoint: SipUdpEndpoint | None = None
         self.application_udp_endpoint: SipUdpEndpoint | None = None
         self.flow_trunk_id = flow_trunk_id
+        self.trunk_owner = trunk_owner
         self.enable_video = bool(enable_video)
         self.enable_video_transcoding = bool(enable_video_transcoding)
         self.prefer_browser_video_send = bool(prefer_browser_video_send)
@@ -426,12 +428,16 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         owner = self.active_dialogs.get(call_id) or self.pending_invites.get(call_id) or self.completed_invites.get(call_id)
         host = (owner.advertised_ip or self.local_ip) if owner else (
             self._address_for_peer(addr) if addr is not None else self.local_ip)
+        port = self.local_sip_port
+        if self.trunk_owner is not None and transport == "UDP":
+            if mapped := self.trunk_owner.public_signaling_address:
+                host, port = mapped
         if not host:
             return ""
         if self.request_router is not None:
-            return self.request_router.local_contact_uri(request, host, self.local_sip_port,
+            return self.request_router.local_contact_uri(request, host, port,
                                                          transport, flow_trunk_id=self.flow_trunk_id)
-        return _response_contact_uri(request, local_ip=host, local_sip_port=self.local_sip_port, transport=transport)
+        return _response_contact_uri(request, local_ip=host, local_sip_port=port, transport=transport)
 
     def _known_control(self, request, addr):
         if self.request_router is not None and self.request_router.known_control(request, addr, self.signaling_transport):

@@ -214,7 +214,7 @@ class SipLocalOffers:
                             fallback_target or current.remote_target_uri or current.remote_uri
                         ),
                         route_set=current.route_set,
-                        contact_uri=self._pending_contact_uri or current.local_uri,
+                        contact_uri=self._dialog_contact_uri() or current.local_uri,
                         transport=self.signaling_transport,
                         via_sent_by=(self.advertised_ip, self.local_sip_port),
                         local_display_name=self.local_name,

@@ -182,7 +182,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self.local_uri_user = str(local_uri_user or username or local_name).strip()
         self.local_identity_uri = str(local_identity_uri or "").strip()
         self.fixed_local_identity = bool(fixed_local_identity)
-        self.local_contact_uri = ""
+        self._local_contact_uri = ""
         self.resolve_local_target: Callable[[sip.SipUri], sip.SipUri | None] | None = None
         self.local_sip_port = int(local_sip_port)
         self.local_rtp_port = int(local_rtp_port)
@@ -302,6 +302,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self._udp_contact_alias: tuple[sip.SipUri, sip.SipUri] | None = None
         self._reused_udp_send_to: Callable[[bytes, tuple[str, int]], bool | None] | None = None
         self._registered_udp_transport = False
+        self._registered_contact: Callable[[], str] | None = None
         self._reused_flow_responses: asyncio.Queue[bytes | tuple[bytes, tuple[str, int]]] | None = None
         self._reused_flow_close: Callable[[], None] | None = None
         self.bind_signaling_usage: Callable[[str], Callable[[], None]] | None = None
@@ -681,6 +682,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self._udp_contact_alias = None
         self._reused_udp_send_to = None
         self._registered_udp_transport = False
+        self._registered_contact = None
         try:
             try:
                 if tcp_writer is not None:
@@ -751,6 +753,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self._udp_contact_alias = None
         self._reused_udp_send_to = None
         self._registered_udp_transport = False
+        self._registered_contact = None
 
     def use_reused_signaling_flow(
         self,
@@ -762,6 +765,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         udp_contact_alias: tuple[sip.SipUri, sip.SipUri] | None = None,
         udp_send_to: Callable[[bytes, tuple[str, int]], bool | None] | None = None,
         registered_udp_transport: bool = False,
+        registered_contact: Callable[[], str] | None = None,
     ) -> None:
         """Use one externally owned SIP flow for this dialog.
 
@@ -773,6 +777,27 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self._udp_contact_alias = udp_contact_alias
         self._reused_udp_send_to = udp_send_to
         self._registered_udp_transport = registered_udp_transport
+        self._registered_contact = registered_contact if registered_udp_transport else None
+
+    def _active_registration_contact(self) -> str:
+        # A large first INVITE may leave the UDP lease for TCP before send.
+        if (self._registered_contact is not None and self.signaling_transport == "UDP"
+                and self._reused_flow_send is not None):
+            return self._registered_contact()
+        return ""
+
+    @property
+    def local_contact_uri(self) -> str:
+        """Select the Contact on the flow actually chosen for the initial request."""
+        return self._active_registration_contact() or self._local_contact_uri
+
+    @local_contact_uri.setter
+    def local_contact_uri(self, value: str) -> None:
+        self._local_contact_uri = value
+
+    def _dialog_contact_uri(self) -> str:
+        """A new dialog transaction may advertise a refreshed UDP mapping."""
+        return self._active_registration_contact() or self._pending_contact_uri
 
     async def _connect_tcp(self, remote_host: str, remote_sip_port: int) -> None:
         async with self._start_lock:
@@ -1162,12 +1187,13 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         body: bytes = b"",
         to_tag: str = "",
     ) -> bool:
+        cached = self._find_in_dialog_response(request) if self._registered_contact is not None else None
         raw = sip.build_uas_response(
             request,
             status,
             reason,
             contact_uri=(
-                self._pending_contact_uri
+                (cached.contact_uri if cached is not None else self._dialog_contact_uri())
                 or getattr(self.dialog, "local_uri", "")
                 or self._pending_local_uri
             ),
@@ -1473,7 +1499,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         ]
         self._in_dialog_responses.append(
             _InDialogResponse(request, int(status), str(reason), extra_headers, body, to_tag,
-                                  self._pending_contact_uri or getattr(self.dialog, "local_uri", ""))
+                                  self._dialog_contact_uri() or getattr(self.dialog, "local_uri", ""))
         )
         del self._in_dialog_responses[:-16]
 

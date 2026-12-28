@@ -86,7 +86,7 @@ class SipDialogRequests:
                                 remote_uri=usage.remote_uri if usage else dialog.remote_uri,
                                 remote_target_uri=usage.remote_target_uri if usage else dialog.remote_target_uri,
                                 route_set=usage.route_set if usage else dialog.route_set,
-                                contact_uri=self._pending_contact_uri or (usage.local_uri if usage else dialog.local_uri),
+                                contact_uri=self._dialog_contact_uri() or (usage.local_uri if usage else dialog.local_uri),
                                 transport=self.signaling_transport,
                                 via_sent_by=(self.advertised_ip, self.local_sip_port),
                                 local_display_name=self.local_name if local_display_name is None else local_display_name,

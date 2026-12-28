@@ -54,8 +54,8 @@ _UDP_KEEPALIVE_INTERVAL = 25.0
 TrunkRequestHandler = Callable[[bytes, tuple[str, int]], Awaitable[None]]
 
 
-def _registration_expires(message: sip.SipMessage, default: int, contact_uri: str = "") -> int:
-    values = [message.header("Expires")]
+def _registration_contact(message: sip.SipMessage, contact_uri: str) -> dict[str, str | None] | None:
+    """Find this line in the registrar's list of current bindings."""
     owned = sip.parse_sip_uri(contact_uri) if contact_uri else None
     contacts = [item for header in message.header_values("Contact")
                 for item in sip._split_comma_header_values(header)]
@@ -70,11 +70,15 @@ def _registration_expires(message: sip.SipMessage, default: int, contact_uri: st
             continue
         if owned is None and len(contacts) != 1:
             continue
-        expires = dict(parameters).get("expires")
-        if expires is not None:
-            values.insert(0, expires)
-        break
-    for value in values:
+        if owned is not None and (line := dict(target.params).get("line")) and line != dict(owned.params).get("line"):
+            continue
+        return dict(parameters)
+    return None
+
+
+def _registration_expires(message: sip.SipMessage, default: int, contact_uri: str = "") -> int:
+    contact = _registration_contact(message, contact_uri)
+    for value in ((contact or {}).get("expires"), message.header("Expires")):
         try:
             return max(0, min(86400, int(value)))
         except (TypeError, ValueError):
@@ -126,8 +130,20 @@ class _UdpDialogFlow:
     """One dialog's bounded inbox and destinations on the trunk-owned socket."""
 
     transport: asyncio.DatagramTransport
+    registrar: tuple[str, int]
     responses: asyncio.Queue[tuple[bytes, tuple[str, int]]]
     next_hops: set[tuple[str, int]]
+
+
+@dataclass(frozen=True, slots=True)
+class _UdpBinding:
+    """The last accepted Contact, including the flow on which it was observed."""
+
+    transport: asyncio.DatagramTransport
+    registrar: tuple[str, int]
+    uri: str
+    mapping: tuple[str, int] | None
+    pending: str = ""
 
 
 class _RegistrationSocket(SipDatagramQueueProtocol):
@@ -202,6 +218,7 @@ class SipTrunkClient:
         self._previous_udp: _RegistrationSocket | None = None
         self.transport: asyncio.DatagramTransport | None = None
         self._udp_local_port: int | None = None
+        self._udp_binding: _UdpBinding | None = None
         self.reader: asyncio.StreamReader | None = None
         self.writer: asyncio.StreamWriter | None = None
         self._tcp_writer: SipTcpWriter | None = None
@@ -265,11 +282,19 @@ class SipTrunkClient:
         if self.transport_name != "UDP" or not self.registered or self.transport is None or not call_id or call_id in self._outbound_dialogs:
             return None
         responses: asyncio.Queue[tuple[bytes, tuple[str, int]]] = asyncio.Queue(maxsize=64)
-        self._outbound_dialogs[call_id] = _UdpDialogFlow(self.transport, responses, set())
+        self._outbound_dialogs[call_id] = _UdpDialogFlow(self.transport, self.active_registrar_target, responses, set())
 
         def send(raw: bytes) -> bool:
             return self.send_outbound_dialog_to(call_id, raw, self.active_registrar_target)
         return send, responses
+
+    def outbound_dialog_contact(self, call_id: str) -> str:
+        """A re-INVITE may advertise a new mapping only on its original registration flow."""
+        flow = self._outbound_dialogs.get(call_id)
+        if (flow is None or self.transport is not flow.transport or self.active_registrar_target != flow.registrar
+                or self.public_signaling_address is None):
+            return ""
+        return self.public_gruu or self.contact_uri
 
     def send_outbound_dialog_to(self, call_id: str, raw: bytes, target: tuple[str, int]) -> bool:
         """Send on a live dialog lease, independent of REGISTER refresh state."""
@@ -378,10 +403,59 @@ class SipTrunkClient:
 
     @property
     def contact_uri(self) -> str:
+        return self._contact_uri(self.public_signaling_address)
+
+    def _contact_uri(self, mapping: tuple[str, int] | None) -> str:
         params = (("transport", self.transport_name.lower()),)
         if self.contact_line:
             params += (("line", self.contact_line),)
-        return str(sip.SipUri(self.config.username, self.signaling_ip, self.local_sip_port, params=params))
+        host, port = mapping or (self.signaling_ip, self.local_sip_port)
+        return str(sip.SipUri(self.config.username, host, port, params=params))
+
+    @property
+    def public_signaling_address(self) -> tuple[str, int] | None:
+        """Only this line's live UDP registration can advertise a public Contact."""
+        binding = self._udp_binding
+        if (binding is not None and self.registered and not self._stopped and self.expires_at > time.time()
+                and self.transport is binding.transport and not self.transport.is_closing()
+                and self.active_registrar_target == binding.registrar):
+            return binding.mapping
+        return None
+
+    def _discover_udp_contact(self) -> bool:
+        if self.transport_name != "UDP" or not self.config.register or self.config.media_nat_mode == "direct":
+            return False
+        host = self.active_registrar_target[0]
+        try:
+            peer = ipaddress.IPv4Address(host)
+        except ValueError:
+            return False
+        return peer.is_global and not peer.is_multicast and str(peer) in self._trusted_udp_hosts
+
+    def _matches_registration_flow(self, msg: sip.SipMessage) -> bool:
+        """A response with another sent-by or ambiguous Via cannot complete this REGISTER."""
+        via = sip.parse_via(msg.header("Via"))
+        keys = [name for name, _ in via.params]
+        return (via.transport == "UDP" and via.port == self._udp_local_port
+                and sip.sip_hosts_equal(via.host, self.signaling_ip)
+                and sip.extract_tag(msg.header("From")) == self.local_tag
+                and keys.count("branch") == 1 and keys.count("received") <= 1 and keys.count("rport") <= 1)
+
+    def _observed_contact(self, msg: sip.SipMessage) -> tuple[str, int] | None:
+        """RFC 3581 reports one UDP flow, never a generic media or host address."""
+        if not self._discover_udp_contact():
+            return None
+        via = sip.parse_via(msg.header("Via"))
+        if not via.rport:
+            return None
+        try:
+            host = ipaddress.IPv4Address(via.received)
+        except ValueError:
+            return None
+        if (not host.is_global or host.is_multicast
+                or (str(host), via.rport) == (self.signaling_ip, self._udp_local_port)):
+            return None
+        return str(host), via.rport
 
     @property
     def address_uri(self) -> str:
@@ -523,7 +597,7 @@ class SipTrunkClient:
             self._keepalive_task.cancel()
             await asyncio.gather(self._keepalive_task, return_exceptions=True)
             self._keepalive_task = None
-        if self.registered:
+        if self.registered or self._udp_binding is not None:
             try:
                 await self.register(expires=0, timeout=1.5)
             except Exception:
@@ -563,6 +637,10 @@ class SipTrunkClient:
             self.writer = None
             self.reader = None
         self._reader_ready.clear()
+        self._udp_binding = None
+        self.registered = False
+        self.expires_at = 0.0
+        self.public_gruu = self.temporary_gruu = ""
 
     def _ensure_refresh_task(self) -> None:
         if not self._stopped and (
@@ -974,7 +1052,7 @@ class SipTrunkClient:
                 and (not expected_branch or key[2] == expected_branch)
                 and (message.status_code or 0) >= 200
             )
-            if matches:
+            if matches and (not self._discover_udp_contact() or self._matches_registration_flow(message)):
                 return message
             cseq = message.header("CSeq").split()
             _LOGGER.debug(
@@ -1021,6 +1099,7 @@ class SipTrunkClient:
                 detach(self.inbound_endpoint)
         from ...core.codec_policy import CodecPolicy
         endpoint = SipUdpEndpoint(
+            trunk_owner=self,
             local_ip=manager.local_ip,
             ipv6_host=getattr(manager, "ipv6_host", ""),
             local_sip_port=self.config.fixed_sip_port or manager.port,
@@ -1276,6 +1355,10 @@ class SipTrunkClient:
                         else:
                             _LOGGER.debug("SIP trunk ignored response without an endpoint owner")
                         continue
+                    if self._discover_udp_contact() and addr[:2] != self.active_registrar_target:
+                        # The broader trust set admits provider requests, but
+                        # only the actual next hop can report our UDP mapping.
+                        continue
                     if put_drop_oldest(self.responses, msg):
                         _LOGGER.debug("SIP trunk response queue full; dropped oldest response")
                     continue
@@ -1309,10 +1392,38 @@ class SipTrunkClient:
         auth_challenges = DigestChallengeTracker()
         register_challenges: dict[str, tuple[str, int]] = {}
         interval_retried = False
+        mapping = self.public_signaling_address
+        registrar = self.active_registrar_target
+        corrected = False
+
+        def renew_authorizations() -> None:
+            for header, (challenge, count) in tuple(register_challenges.items()):
+                auth_values[header] = build_digest_authorization(
+                    challenge_header=challenge, username=self.config.username,
+                    auth_username=self.config.auth_username, password=self.config.password,
+                    method="REGISTER", uri=self.registration_uri, nonce_count=count + 1,
+                )
+                register_challenges[header] = (challenge, count + 1)
+
         while True:
+            if registrar != self.active_registrar_target:
+                registrar = self.active_registrar_target
+                mapping = None
+                corrected = False
             self.cseq += 1
             request_uri = self.registration_uri
-            headers = self._register_headers(expires_value, auth_values=auth_values)
+            binding = self._udp_binding
+            contact = self._contact_uri(mapping)
+            if not expires_value and binding is not None:
+                contact = binding.uri
+            retire = ()
+            if binding is not None:
+                retire = tuple(uri for uri in (binding.uri, binding.pending) if uri and uri != contact)
+                if expires_value > 0 and contact != binding.uri:
+                    # The registrar may commit just before a cancellation
+                    # loses its reply. Shutdown must withdraw both candidates.
+                    self._udp_binding = replace(binding, pending=contact)
+            headers = self._register_headers(expires_value, contact=contact, retire=retire, auth_values=auth_values)
             via_values = [value for key, value in headers if key.lower() == "via"]
             expected_branch = sip.parse_via(via_values[0] if via_values else "").branch
             raw = sip.build_request("REGISTER", request_uri, headers, b"")
@@ -1413,6 +1524,10 @@ class SipTrunkClient:
                     return sip.sip_failure_reason(msg.status_code)
                 auth_values[auth_header] = auth_value
                 register_challenges[auth_header] = (challenge, 1)
+                if expires_value > 0:
+                    # A challenge has installed no binding. Use the observed
+                    # address in the authenticated request on this same flow.
+                    mapping = self._observed_contact(msg) or mapping
                 continue
             if msg.status_code == 423 and expires_value > 0 and not interval_retried:
                 try:
@@ -1423,35 +1538,63 @@ class SipTrunkClient:
                     interval_retried = True
                     expires_value = minimum
                     self._minimum_registration_expires = minimum
-                    for header, (challenge, count) in tuple(register_challenges.items()):
-                        auth_values[header] = build_digest_authorization(
-                            challenge_header=challenge, username=self.config.username,
-                            auth_username=self.config.auth_username, password=self.config.password,
-                            method="REGISTER", uri=request_uri, nonce_count=count + 1,
-                        )
-                        register_challenges[header] = (challenge, count + 1)
+                    renew_authorizations()
                     continue
             if 200 <= msg.status_code < 300:
-                granted_expires = _registration_expires(msg, expires_value, self.contact_uri)
+                if expires_value > 0 and self._discover_udp_contact() and self.transport is not None:
+                    observed = self._observed_contact(msg) or mapping
+                    desired = self._contact_uri(observed)
+                    accepted = _registration_contact(msg, contact)
+                    if desired != contact and accepted is None and _registration_contact(msg, desired) is not None:
+                        # The registrar already corrected the Contact for us.
+                        contact, mapping = desired, observed
+                    elif (mapping or observed) and msg.header_values("Contact") and accepted is None:
+                        self.registered = False
+                        self.status_reason = "Registrar did not confirm the requested Contact"
+                        return "protocol_error"
+                    if any(_registration_contact(msg, uri) is not None and _registration_expires(msg, expires_value, uri)
+                           for uri in retire if uri != contact):
+                        self.registered = False
+                        self.status_reason = "Registrar retained the previous Contact"
+                        return "protocol_error"
+                    # Keep the accepted URI for withdrawal even if shutdown
+                    # interrupts the corrective transaction before its reply.
+                    self._udp_binding = _UdpBinding(self.transport, registrar, contact, mapping)
+                    if desired != contact and _registration_expires(msg, expires_value, contact):
+                        self.registered = False
+                        if corrected:
+                            self.status_reason = "UDP registration mapping changed during correction"
+                            return "protocol_error"
+                        corrected = True
+                        mapping = observed
+                        auth_challenges = DigestChallengeTracker()
+                        renew_authorizations()
+                        continue
+                else:
+                    self._udp_binding = None
+                granted_expires = _registration_expires(msg, expires_value, contact)
                 self.registered = expires_value > 0 and granted_expires > 0
                 self.expires_at = time.time() + granted_expires if self.registered else 0.0
                 self.digest_budget = DigestBudget.from_registration(auth_values, request_uri) if self.registered else None
+                self.public_gruu = self.temporary_gruu = ""
                 if self.registered:
-                    for raw_contact in msg.header_values("Contact"):
-                        _uri, parameters = sip._split_semicolon_params(raw_contact)
-                        params = dict(parameters)
-                        if str(params.get("+sip.instance") or "").strip('"<>') != self._instance_id:
-                            continue
+                    params = _registration_contact(msg, contact) or {}
+                    if (str(params.get("+sip.instance") or "").strip('"<>') == self._instance_id
+                            and params.get("reg-id", str(self.config.registration_id)) == str(self.config.registration_id)):
                         for name, attribute in (("pub-gruu", "public_gruu"), ("temp-gruu", "temporary_gruu")):
                             value = str(params.get(name) or "").strip('"')
                             if value:
-                                parsed = sip.parse_sip_uri(value)
+                                try:
+                                    parsed = sip.parse_sip_uri(value)
+                                except sip.SipError:
+                                    continue
                                 if any(key.casefold() == "gr" for key, _ in parsed.params):
                                     setattr(self, attribute, str(parsed))
                     if self.transport_name == "UDP":
                         via = sip.parse_via(msg.header("Via"))
                         behind_nat = bool(
-                            (via.received and via.received != self.signaling_ip)
+                            self.public_signaling_address is not None
+                            or (via.received and via.received != self.signaling_ip)
                             or (via.rport is not None and via.rport != self._udp_local_port)
                         )
                         self._flow_timer = _UDP_KEEPALIVE_INTERVAL if behind_nat else 0.0
@@ -1477,6 +1620,7 @@ class SipTrunkClient:
                         msg.reason,
                     )
                 else:
+                    self._udp_binding = None
                     _LOGGER.debug(
                         "SIP trunk registration ended server=%s transport=%s status=%s %s",
                         self.config.server,
@@ -1517,6 +1661,8 @@ class SipTrunkClient:
         self,
         expires: int,
         *,
+        contact: str = "",
+        retire: tuple[str, ...] = (),
         auth_values: dict[str, str] | None = None,
     ) -> list[tuple[str, str]]:
         local_uri = self.address_uri
@@ -1532,12 +1678,17 @@ class SipTrunkClient:
             remote_uri=local_uri,
             dialog=dialog,
             method="REGISTER",
-            contact_uri=self.contact_uri,
+            contact_uri=contact or self.contact_uri,
             transport=self.transport_name,
             via_sent_by=(self.signaling_ip, self._udp_local_port)
             if self.transport_name == "UDP" and self._udp_local_port is not None
             else None,
         )
+        for uri in retire:
+            # RFC 3261 sections 10.2.2/10.2.4: update only this UA's bindings
+            # in one transaction. Other clients can share the same AoR.
+            headers.insert(next(i for i, (name, _) in enumerate(headers) if name == "Contact"),
+                           ("Contact", f"<{uri}>;expires=0"))
         headers.append(("Expires", str(int(expires))))
         headers = [(key, f"{value}, gruu" if key.lower() == "supported" else
                     f'{value};+sip.instance="<{self._instance_id}>"' if key.lower() == "contact" and self.transport_name == "UDP" else value)
