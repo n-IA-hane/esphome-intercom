@@ -19,6 +19,9 @@ from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
 from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkClient
 from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
 from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
+from custom_components.voip_stack.ha.presentation.call_occurrence import event_fields
+from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+from .test_queue_call_ha import queue_lab as queue_lab
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 from .test_browser_logical_availability_ha import resources
 
@@ -70,7 +73,6 @@ async def test_direct_uri_trunk_cancel_closes_pending_peer_and_can_ring_again(tr
         from homeassistant.config_entries import ConfigSubentry
         from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
         from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
-        from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
         from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 
         destination = "Unregistered office line"
@@ -135,6 +137,8 @@ async def test_direct_uri_trunk_cancel_closes_pending_peer_and_can_ring_again(tr
                 assert not lab.phones[1].invites
             if end == 'answer':
                 assert await client.wait_for_final(timeout=3) == 'in_call'
+                fields = event_fields(lab.calls, session.call_id, "in_call")
+                assert fields.get("outbound_trunk_id") == ("home" if target_kind == "mobility" else None)
                 readers.append(asyncio.create_task(client.wait_for_dialog_termination()))
                 await asyncio.sleep(0)
                 while True:
@@ -259,3 +263,33 @@ async def test_answered_ivr_contact_failure_sends_bye_and_reuses_the_next_call(
 
     detach()
     await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_default_line_appears_only_after_forwarding_an_unanswered_extension(queue_lab):
+    from .test_sip_capabilities_ha import wait_until
+
+    lab = queue_lab
+    assert not lab.runtime.endpoints.require("source").policy.outbound_trunk_id
+    assert lab.runtime.default_trunk_id == "home"
+    lab.phones[1].auto_answer = False
+    lab.runtime.endpoints.update("bedroom1", policy=PhonePolicy.from_data({
+        "ringing_timeout": 1, "no_answer": {"kind": "contact", "target": "External"},
+    }))
+    caller, _audio = await lab.caller()
+    try:
+        assert await caller.invite(target="bedroom1", remote_host="127.0.0.1",
+            remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3) == "ringing"
+        call_id = caller.dialog_ids.call_id
+        await asyncio.wait_for(lab.phones[1].invited.wait(), 2)
+        assert not lab.phones[0].invites
+        assert "outbound_trunk_id" not in event_fields(lab.calls, call_id, "ringing")
+        assert await caller.wait_for_final(timeout=4) == "in_call"
+        assert len(lab.phones[0].invites) == 1
+        assert lab.phones[0].invites[0].uri.startswith("sip:12345@")
+        assert event_fields(lab.calls, call_id, "in_call")["outbound_trunk_id"] == "home"
+        await caller.terminate()
+        await wait_until(lambda: not lab.calls.sessions)
+        assert event_fields(lab.calls, call_id, "ended")["outbound_trunk_id"] == "home"
+    finally:
+        await caller.close()

@@ -27,7 +27,7 @@ from ..runtime.local_identity import home_phone_name
 from .forward_runtime import ForwardRuntime
 from .routing.call_forwarder import bind_forward_admission
 from .conference_ringing import ConferenceRingRuntime, ring_configured_conference_members
-from ..configuration.config import trunk_config, trunk_enabled
+from ..configuration.config import trunk_config
 from ...drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
 from ..runtime.entry import call_runtime_artifacts as call_registry
 from .routing.endpoint_routing import EndpointRouteResolver, is_ha_target, logical_endpoint_for_member
@@ -381,7 +381,6 @@ def compose_call_routing(
         local_ip=local_ip,
         registrar=ingress.registrar,
         get_trunk_config=trunk_config,
-        trunk_enabled=trunk_enabled,
         is_trunk_invite=ingress.is_trunk,
         is_ha_target=partial(is_ha_target, resolver.hass),
         ha_router_decision=resolver.route,

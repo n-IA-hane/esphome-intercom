@@ -86,7 +86,6 @@ def _runtime() -> invite_router.InviteRuntime:
         local_ip="192.0.2.1",
         registrar=SimpleNamespace(registration_matches_source=Mock(return_value=False)),
         get_trunk_config=Mock(return_value={}),
-        trunk_enabled=Mock(return_value=False),
         is_trunk_invite=Mock(return_value=False),
         is_ha_target=Mock(return_value=False),
         ha_router_decision=Mock(),
@@ -423,7 +422,6 @@ async def test_restricted_registered_caller_cannot_egress_after_route_override(
     )
     runtime.ha_router_decision.return_value = route
     runtime.get_trunk_config.return_value = {"trunk_server": "provider.example"}
-    runtime.trunk_enabled.return_value = True
     caller = PhoneEndpoint(
         endpoint_id="sip:alice",
         username="alice",
@@ -461,7 +459,8 @@ async def test_restricted_registered_caller_cannot_egress_after_route_override(
         ),
     )
     monkeypatch.setattr(
-        invite_router, "sip_trunk", lambda _: SimpleNamespace(ready=True)
+        "custom_components.voip_stack.ha.sip.trunk_selection.select_call_trunk",
+        Mock(side_effect=AssertionError("forbidden call must not attempt line selection")),
     )
     execute = AsyncMock(
         side_effect=AssertionError("forbidden call must not execute a Plan")

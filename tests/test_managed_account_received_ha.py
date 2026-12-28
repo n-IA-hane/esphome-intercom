@@ -137,6 +137,10 @@ async def test_registered_managed_account_received(
     username = "transfer_b" if use_sip_peer else "bedroom1"
     hardware, account = attach_hardware(lab, username)
     attach_hardware(lab, "transfer_a")
+    if origin != "trunk":
+        source_id = "transfer_a" if origin == "sip" else lab.browser_endpoint_id
+        preference = replace(lab.runtime.endpoints.require(source_id).policy, outbound_trunk_id="work")
+        lab.runtime.endpoints.update(source_id, policy=preference)
     group = None
     if group_route:
         lab.phones[0].auto_answer = False

@@ -299,7 +299,9 @@ async def dial_browser_trunk(lab, hass_admin_user, override, index, *, preferred
         assert session is not None
         assert any(leg.dialog is not None and leg.dialog.dialog_ids.call_id == wire_id
             for leg in session.legs.values())
-        assert session.metadata["outbound_trunk_id"] == ("home" if index == 0 else "work")
+        selected = "home" if index == 0 else "work"
+        assert session.metadata["outbound_trunk_id"] == selected
+        assert event_fields(lab.calls, call_id, "in_call")["outbound_trunk_id"] == selected
         assert document_audio_port(find_document_participant(session, phone.endpoint_id)) is document.media.frame_audio
         assert document.media.frame_audio.attachment.current
         if check_media is not None:
@@ -310,6 +312,7 @@ async def dial_browser_trunk(lab, hass_admin_user, override, index, *, preferred
             PhoneOperation.HANGUP, CallControlRequest(call_id=call_id),
         )
         assert not lab.calls.sessions
+        assert event_fields(lab.calls, call_id, "ended")["outbound_trunk_id"] == selected
         assert all(client.ready for client in sip_trunks(lab.hass).values())
     finally:
         unsubscribe()
@@ -554,8 +557,8 @@ async def test_registrar_only_phone_keeps_local_call_and_cannot_dial_or_forward_
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("rename", [False, True])
-async def test_sip_phone_uses_its_line_preference_through_real_ha_listener_and_duplex_rtp(trunks, rename):
+@pytest.mark.parametrize(("rename", "preference"), [(False, "work"), (True, "work"), (False, "removed")])
+async def test_sip_phone_uses_its_line_preference_through_real_ha_listener_and_duplex_rtp(trunks, rename, preference):
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
     from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
@@ -565,7 +568,7 @@ async def test_sip_phone_uses_its_line_preference_through_real_ha_listener_and_d
     lab = trunks
     lab.runtime.endpoints.register(PhoneEndpoint(
         endpoint_id="source", name="Source", username="source", kind=EndpointKind.SIP_ACCOUNT,
-        availability="available", policy=PhonePolicy(outbound_trunk_id="work"),
+        availability="available", policy=PhonePolicy(outbound_trunk_id=preference),
     ))
     lab.roster.append(RosterEntry("source", address="127.0.0.2", metadata={"endpoint_id": "source"}))
     account = sip_test_account(lab, "source")
@@ -588,10 +591,15 @@ async def test_sip_phone_uses_its_line_preference_through_real_ha_listener_and_d
                                      remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
         if result == "ringing":
             result = await client.wait_for_final(timeout=3)
+        if preference == "removed":
+            assert client.last_sip_status_code == 503
+            assert not any(phone.invites for phone in lab.phones)
+            return
         assert result == "in_call"
         assert not lab.phones[0].invites and len(lab.phones[1].invites) == 1
         session = lab.calls.get_session(client.dialog_ids.call_id)
         assert session.metadata["outbound_trunk_id"] == "work"
+        assert event_fields(lab.calls, session.call_id, "in_call")["outbound_trunk_id"] == "work"
         platform = None
         if rename:
             from datetime import timedelta
@@ -638,6 +646,7 @@ async def test_sip_phone_uses_its_line_preference_through_real_ha_listener_and_d
         if barrier is not None:
             await barrier
         assert not lab.calls.sessions
+        assert event_fields(lab.calls, session.call_id, "ended")["outbound_trunk_id"] == "work"
         assert all(trunk.ready for trunk in sip_trunks(lab.hass).values())
         if rename:
             await client.close()

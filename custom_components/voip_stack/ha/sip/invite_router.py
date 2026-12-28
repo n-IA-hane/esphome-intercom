@@ -35,10 +35,9 @@ from collections.abc import Awaitable
 from homeassistant.core import HomeAssistant
 
 from ...pbx.plan.trunk_policy import external_call_denied
-from ...drivers.sip.trunk_identity import trunk_available
 from ...core import sdp as sip_sdp  # noqa: F401 - Preserve the routing adapter's public module export.
 from ...pbx.call.call_scope import pending_routes as _pending_routes
-from ..runtime.entry import endpoint_directory, preferred_browser_phone, require_runtime_data, sip_trunk
+from ..runtime.entry import endpoint_directory, preferred_browser_phone, require_runtime_data
 from ..directory.account_selection import initial_ha_phone
 from ..configuration.const import (
     CONF_AUTOMATION_ROUTING_ENABLED,
@@ -88,7 +87,6 @@ class InviteRuntime:
     local_ip: str
     registrar: SipRegistrar
     get_trunk_config: Callable[..., dict[str, Any]]
-    trunk_enabled: Callable[..., bool]
     is_trunk_invite: Callable[..., bool]
     is_ha_target: Callable[..., bool]
     ha_router_decision: Callable[..., Any]
@@ -113,7 +111,6 @@ async def route_invite(
     def _get_inbound_trunk_config(hass):
         return (_get_trunk_config(hass, trunk_id=invite.trunk_id)
                 if invite.trunk_id else _get_trunk_config(hass))
-    _trunk_enabled = runtime.trunk_enabled
     _is_trunk_invite = runtime.is_trunk_invite
     _is_ha_target = runtime.is_ha_target
     _ha_router_decision = runtime.ha_router_decision
@@ -148,7 +145,7 @@ async def route_invite(
     registration_only = invite.authenticated_username if source_endpoint is None and not trunk_invite else ""
     if not trunk_invite and source_endpoint is None and not registration_only:
         return refuse_invite(TerminalReason.FORBIDDEN, detail='unauthorized_caller')
-    from .trunk_selection import parse_public_trunk_destination
+    from .trunk_selection import parse_public_trunk_destination, select_call_trunk
 
     requested_trunk, dial_target = (parse_public_trunk_destination(hass, invite.routing_target)
                                     if not trunk_invite else ("", invite.routing_target))
@@ -333,15 +330,6 @@ async def route_invite(
             or invite.target
         ).strip()
 
-    selected_trunk_id = getattr(decision, "trunk_id", "") or invite.outbound_trunk_id
-    trunk_cfg = _get_trunk_config(hass, trunk_id=selected_trunk_id) if selected_trunk_id else _get_trunk_config(hass)
-    trunk = sip_trunk(hass, selected_trunk_id) if selected_trunk_id else sip_trunk(hass)
-    trunk_ready = _trunk_enabled(trunk_cfg) and bool(
-        trunk_available(trunk)
-    )
-    bridge_to_trunk = bool(
-        not force_browser_phone and decision.action is RouteAction.TRUNK and trunk_ready
-    )
     if not force_browser_phone and (registration_only or external_call_denied(
         runtime.config, source_endpoint_id, session=registry.get_session(invite.call_id), number=external_number(decision)
     )) and (
@@ -368,12 +356,10 @@ async def route_invite(
         _route_session = registry.observe_session(invite.call_id)
         if rejected_route := route_refusal_response(decision):
             return rejected_route
-    if (
-        not force_browser_phone
-        and decision.action is RouteAction.TRUNK
-        and not bridge_to_trunk
-    ):
-        return refuse_invite(TerminalReason.APPLICATION_FAILED)
+        if decision.action is RouteAction.TRUNK:
+            selected = decision.trunk_id or invite.outbound_trunk_id
+            if not select_call_trunk(hass, inherited=selected).available:
+                return refuse_invite(TerminalReason.APPLICATION_FAILED, detail=RouteReason.TRUNK_UNAVAILABLE.value)
     if force_browser_phone:
         from ...pbx.plan.roster import RosterEntry
         row = next((entry for entry in roster_entries
