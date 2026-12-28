@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import hmac
 import json
@@ -60,19 +61,35 @@ def _flow_id(contact):
     return hashlib.sha256(json.dumps(contact.flow_key).encode()).hexdigest()
 
 
+def _key_change_only(previous, current):
+    """Compare the original render inputs, including the account generation."""
+    def without_keys(rows):
+        return tuple((key, without_keys(value) if key == "retired" else value)
+                     for key, value in rows if key not in {"keys", "quick_keys"})
+
+    def line_inputs(inputs):
+        return replace(inputs, phone=without_keys(inputs.phone), context=without_keys(inputs.context),
+                       footprint=without_keys(inputs.footprint))
+
+    return previous != current and line_inputs(previous) == line_inputs(current)
+
+
 class PhoneSync:
     """Track effective vs desired ownership. Never assume a NOTIFY changes a line."""
 
     def __init__(self, owner):
         self.owner = owner
         self.desks = {}
+        self._verified = {}
 
     def forget(self, identity):
+        self._verified.pop(identity, None)
         old = self.desks.pop(identity, None)
         if old:
             old[0].remove_desk(old[1])
 
     def close(self):
+        self._verified.clear()
         for identity in tuple(self.desks):
             self.forget(identity)
 
@@ -160,7 +177,7 @@ class PhoneSync:
                 self.forget(identity)
             registrar.provision_desk(name, desk_password(phone), host)
             self.desks[identity] = registrar, name
-        else:
+        elif identity in self.desks:
             self.forget(identity)
 
     def contacts(self, phone, spec, user, *, candidate=False):
@@ -282,22 +299,35 @@ class PhoneSync:
         if len(contacts) != 1:
             return
         contact = contacts[0]
-        # Handsets can register before fetching their file at boot. Only reuse
-        # that line on a matching DHCP lease, never across account or key changes.
+        identity = phone["phone_id"]
+        prepared = self.owner.files.get(identity)
+        direct = (not saved.get("recovered") and state.get("device_download_host") == contact.source_host
+                  and state.get("device_download_revision") == saved.get("revision")
+                  and state.get("device_download_identity") == saved.get("identity"))
+        # A boot-time registration may precede the download on a matching lease.
         early = contact.registered_at <= saved.get("downloaded_at", float("inf"))
         routed = saved.get("recovered") and phone.get("host")
-        if early and (phone.get("host") or saved.get("recovered")
-                      or not 0 < contact.registered_at < saved.get("downloaded_at", 0)
+        if early and (saved.get("recovered") or not 0 < contact.registered_at < saved.get("downloaded_at", 0)
                       or saved.get("current", user) != user
-                      or saved.get("endpoint", "") not in ("", saved.get("pending_endpoint"))
-                      or saved.get("registered_revision", saved.get("revision")) != saved.get("revision")):
+                      or saved.get("endpoint", "") not in ("", saved.get("pending_endpoint"))):
             return
+        if early and (phone.get("host") or saved.get("registered_revision", saved.get("revision")) != saved.get("revision")):
+            # A key-only check-sync need not renew the SIP line. Require the
+            # same live Contact and the exact prior verification in this runtime.
+            previous = self._verified.get(identity)
+            if (not direct or not previous or not prepared or previous[0] == saved.get("revision")
+                    or not self.confirmed_flow(saved, contact)
+                    or saved.get("host") != contact.source_host or saved.get("current") != user
+                    or saved.get("endpoint") != saved.get("pending_endpoint")
+                    or saved.get("revision") != state.get("apply_attempted_revision")
+                    or previous[:2] != (saved.get("registered_revision"), contact.capability_generation)
+                    or not _key_change_only(previous[2], prepared.dependencies)):
+                return
         if early or routed:
             # contacts() already matched the model, MAC, and authorized address.
             # An ambiguous source or changed owner cannot prove this delivery.
             host = contact.source_host
             registrar = self.owner.runtime.services.get("registrar")
-            prepared = self.owner.files.get(phone["phone_id"])
             if (not phone["lines"] or not prepared or self.owner.catalog.current_source(phone) is None
                     or self.owner.authentication_owner(phone) != prepared.dependencies.authentication
                     or saved["pending_host"] != host or self.destination(phone) != user
@@ -333,7 +363,10 @@ class PhoneSync:
                     registrar.remove_contact(prior.flow_key)
                     break
         # A REGISTER confirms the line. It cannot prove a key or LED changed.
+        self._verified.pop(identity, None)
         if saved["registered_revision"] == state.get("desired_revision"):
+            if direct and prepared and phone["lines"]:
+                self._verified[identity] = saved["registered_revision"], contact.capability_generation, prepared.dependencies
             state.update(apply_status="registered", apply_error="")
         self.owner.store.async_delay_save(lambda: self.owner.states, 1)
         if application := self.owner.runtime.services.get("sip_application"):

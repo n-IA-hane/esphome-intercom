@@ -384,6 +384,7 @@ async def test_physical_buttons_use_real_admin_service_and_context_without_bypas
 async def test_registered_state_belongs_to_the_downloading_handset(physical_entities, monkeypatch):
     from custom_components.voip_stack.ha.configuration.physical_phone import physical_phone_id
     from custom_components.voip_stack.ha.entities.physical_phone_entity import PhysicalPhoneProvisioningSensor
+    from custom_components.voip_stack.ha.configuration.phone_enrollment import phone_enrollment_identity
     from .test_physical_phone_runtime_ha import register_cached_account
 
     lab = physical_entities
@@ -394,9 +395,12 @@ async def test_registered_state_belongs_to_the_downloading_handset(physical_enti
     contacts = [SimpleNamespace(source_host="192.0.2.19", instance_id="other")]
     monkeypatch.setattr(lab.registrar, "registered_contacts", lambda _name: contacts)
     monkeypatch.setattr("custom_components.voip_stack.ha.configuration.phone_enrollment.phone_dhcp_host",
-                        lambda *_: "192.0.2.18")
+                        lambda *_, enrollment: "192.0.2.18" if enrollment else "")
     assert sensor.native_value == "downloaded"
     contacts.append(SimpleNamespace(source_host="192.0.2.18", instance_id="handset"))
+    # A reused address or a download by a different handset cannot verify this one.
+    assert sensor.native_value == "downloaded"
+    state["device_download_identity"] = phone_enrollment_identity(lab.inventory)
     assert sensor.native_value == "registered"
     state["state"] = "ready"
     assert sensor.native_value == "ready"
