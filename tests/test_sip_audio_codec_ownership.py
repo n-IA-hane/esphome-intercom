@@ -162,6 +162,9 @@ async def test_only_the_worker_encodes_and_a_recording_shares_its_decoder(monkey
             await asyncio.gather(left.close(), right.close())
             await engine.close()
         assert not engine.ports
+        # A short call can end before the first periodic statistics snapshot.
+        assert left.rx_packets == len(payloads)
+        assert right.tx_packets == len(payloads) * (incoming.frame_ms // target.frame_ms)
 
 
 async def test_host_prepares_consumer_and_format_changes_without_local_dsp():

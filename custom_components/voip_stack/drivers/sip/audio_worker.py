@@ -247,8 +247,7 @@ class AudioWorker:
                 await self.retire(port.route)
             finally:
                 await port.leg.close()
-            if port.leg.nat_traversal:
-                return port.leg.counters
+            return port.leg.counters
 
     async def handle(self, op, args, data, fds):
         if op == "open":

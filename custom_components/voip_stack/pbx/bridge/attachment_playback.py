@@ -13,17 +13,20 @@ audio. An old stop never clears audio queued by a new application.
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import aclosing
 from collections.abc import AsyncGenerator, Callable
 from typing import Protocol, TYPE_CHECKING
 
 from ...core.audio_format import AudioFormat
+from ...core.task_cleanup import async_wait_for_cleanup
+from ...core.trace import call_progress
 from ..call.application import ApplicationHost, AudioStream
 
 if TYPE_CHECKING:
     from ..call.connection_ports import CurrentAttachment
 
-from ...core.task_cleanup import async_wait_for_cleanup
+_LOGGER = logging.getLogger(__name__)
 
 
 class PlaybackMedia(Protocol):
@@ -54,6 +57,14 @@ class PlaybackLease:
         self.task: asyncio.Task[None] | None = None
         self.interrupted = False
         self.error: Exception | None = None
+        self._initial_silence: int | None = None
+        self._gap_packets = 0
+
+    def observe_playout(self, silence: int) -> None:
+        """Count empty output ticks only between acknowledgements of this prompt."""
+        if self._initial_silence is None:
+            self._initial_silence = silence
+        self._gap_packets = silence - self._initial_silence
 
     @property
     def current(self) -> bool:
@@ -95,6 +106,10 @@ class PlaybackLease:
                 if self.repeat and not frames:
                     raise ValueError("The hold recording contains no audio")
                 if not self.repeat:
+                    if self._gap_packets > 0 and self.current:
+                        call_progress(_LOGGER, self.application.session.generation,
+                                      "%s | Audio ran out during playback. Sent %s silent packets",
+                                      self.application.owner, self._gap_packets)
                     return
         except PlaybackRevoked:
             return

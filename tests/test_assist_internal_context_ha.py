@@ -1,6 +1,7 @@
 """An internal assistant can receive one verified caller introduction before speech."""
 
 import asyncio
+import logging
 
 from homeassistant.components import conversation, tts
 from homeassistant.helpers import intent
@@ -19,8 +20,77 @@ from .test_automation_originate_ha import (
     PHONE_CAPABILITIES, assert_call_resources_released, register_client_capabilities, register_shared_phone,
 )
 from .test_queue_call_ha import lab as lab, queue_lab as queue_lab, trunks as trunks, wait_until
+from .test_sip_audio_conference_ha import isolated_room as isolated_room
 
 pytestmark = pytest.mark.ha
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("starved", [False, True])
+async def test_assist_only_reports_silence_inserted_between_spoken_packets(
+    isolated_room, hass_storage, tmp_path, monkeypatch, caplog, starved,
+):
+    """Distinguish a natural pause from an empty queue on the SIP wire."""
+    state = isolated_room
+    hass = state.hass
+    hass.config.config_dir = str(tmp_path)
+    caplog.set_level(logging.INFO)
+    resume = asyncio.Event()
+
+    async def agent(**kwargs):
+        response = intent.IntentResponse(language="en")
+        response.async_set_speech("Voice reply")
+        return conversation.ConversationResult(response=response)
+
+    class PausingReply(Reply):
+        async def async_stream_result(self):
+            async for block in super().async_stream_result():
+                yield block
+                if starved:
+                    await resume.wait()
+                else:
+                    yield bytes(len(block))
+                yield block
+
+    await _install_pipeline(hass, hass_storage, monkeypatch, agent)
+    monkeypatch.setattr(tts, "async_get_stream", lambda *_: PausingReply())
+    profile = add_profile(hass, name="Office", extension="1000", pipeline="repeat", advanced_call_context=True)
+    state.roster.append(profile.roster_entry())
+    state.runtime.directory.replace(state.roster)
+    await register_shared_phone(state, 1, network=True, expires=0)
+    client, audio = await state.caller("bedroom1")
+    await register_client_capabilities(state, 1, client, PHONE_CAPABILITIES)
+    try:
+        result = await client.invite(target="1000", remote_host="127.0.0.1",
+                                     remote_sip_port=state.runtime.transport_config["sip_port"], timeout=3)
+        if result == "ringing":
+            result = await client.wait_for_final(timeout=3)
+        assert result == "in_call"
+        session = state.calls.get_session(client.dialog_ids.call_id)
+        spoken = gap = 0
+        async with asyncio.timeout(5):
+            while True:
+                packet = rtp.parse_packet(await hass.loop.sock_recv(audio, 4096))
+                if any(packet.payload):
+                    if gap:
+                        break
+                    spoken += 1
+                elif spoken:
+                    gap += 1
+                    if gap >= 3:
+                        resume.set()
+        assert gap >= 3
+        await wait_until(lambda: session.control.application.media._accepting_input)
+        reports = [r.getMessage() for r in caplog.records if "Audio ran out during playback" in r.getMessage()]
+        assert len(reports) == int(starved)
+        if starved:
+            assert f"Sent {gap} silent packets" in reports[0]
+        await client.terminate(timeout=1)
+        await asyncio.wait_for(session.terminated.wait(), 3)
+        assert_call_resources_released(state)
+    finally:
+        resume.set()
+        await client.close()
 
 
 async def test_call_details_selector_has_native_labels_and_help(assistant_flow):

@@ -223,10 +223,10 @@ class AudioControl:
             if self.process.running:
                 # Use final counts, not a periodic snapshot taken before the last RTP arrived.
                 counts = await self.process.request("release", self.key)
-                if counts is not None and self.leg.nat_traversal:
+                if counts is not None:
                     leg = self.leg
                     leg.counters.update(counts)
-                    if (leg.contract.local_audio_direction == "sendrecv"
+                    if (leg.nat_traversal and leg.contract.local_audio_direction == "sendrecv"
                             and not leg.contract.remote_audio_connection_held
                             and leg.tx_packets > counts.get("rtp_startup", 0) and not leg.rx_packets):
                         trace_call(_LOGGER, leg.contract.call_id,
@@ -418,6 +418,8 @@ class _PlaybackWindow:
         if serial != self.serial:
             return
         self.application.counters["tx_silence"] = silence
+        if playback := self.application.output_playback.active:
+            playback.observe_playout(silence)
         self.application._last_output_deadline = (asyncio.get_running_loop().time()
             + self.port.leg.output_format.frame_ms / 1000)
         while self.done < count and self.pending:
