@@ -53,8 +53,10 @@ async def test_key_only_direct_fetch_keeps_the_same_authenticated_line(desk, con
         assert lab.state["desired_revision"] != previous
         assert lab.state["apply_status"] == "requested"
         assert not lab.manager.paging_lease(lab.identity, "sip:first")
-        assert await fetch(lab) == user
-        assert lab.state["apply_status"] == "registered"
+        # A handset can repeat the download before it renews the SIP line.
+        for _ in range(2):
+            assert await fetch(lab) == user
+            assert lab.state["apply_status"] == "registered"
         previous = lab.state["desired_revision"]
         assert lab.state["sync_binding"]["registered_revision"] == previous
         assert lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]

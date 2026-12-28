@@ -61,7 +61,7 @@ def _flow_id(contact):
     return hashlib.sha256(json.dumps(contact.flow_key).encode()).hexdigest()
 
 
-def _key_change_only(previous, current):
+def _same_line_inputs(previous, current):
     """Compare the original render inputs, including the account generation."""
     def without_keys(rows):
         return tuple((key, without_keys(value) if key == "retired" else value)
@@ -71,7 +71,7 @@ def _key_change_only(previous, current):
         return replace(inputs, phone=without_keys(inputs.phone), context=without_keys(inputs.context),
                        footprint=without_keys(inputs.footprint))
 
-    return previous != current and line_inputs(previous) == line_inputs(current)
+    return previous == current or line_inputs(previous) == line_inputs(current)
 
 
 class PhoneSync:
@@ -315,13 +315,13 @@ class PhoneSync:
             # A key-only check-sync need not renew the SIP line. Require the
             # same live Contact and the exact prior verification in this runtime.
             previous = self._verified.get(identity)
-            if (not direct or not previous or not prepared or previous[0] == saved.get("revision")
+            if (not direct or not previous or not prepared
                     or not self.confirmed_flow(saved, contact)
                     or saved.get("host") != contact.source_host or saved.get("current") != user
                     or saved.get("endpoint") != saved.get("pending_endpoint")
                     or saved.get("revision") != state.get("apply_attempted_revision")
                     or previous[:2] != (saved.get("registered_revision"), contact.capability_generation)
-                    or not _key_change_only(previous[2], prepared.dependencies)):
+                    or not _same_line_inputs(previous[2], prepared.dependencies)):
                 return
         if early or routed:
             # contacts() already matched the model, MAC, and authorized address.
