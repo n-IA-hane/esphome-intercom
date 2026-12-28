@@ -198,7 +198,7 @@ responses:
           "queue_ambiguous": "Ci sono più code con questo nome. Dimmi il numero della coda.",
           "mobile_missing": "Non trovo un cellulare collegato al tuo interno.",
           "mobile_ambiguous": "Hai più cellulari. Scegline uno nelle impostazioni del tuo interno.",
-          "mobile_conflict": "Hai già una deviazione diversa. L’ho lasciata invariata.",
+          "mobile_conflict": "Hai già una deviazione diversa. L'ho lasciata invariata.",
           "mobile_failed": "Non riesco a modificare la deviazione sul cellulare.",
           "mobile_on": "Deviazione sul cellulare attivata " ~ condition ~ ".",
           "mobile_off": "Deviazione sul cellulare disattivata " ~ condition ~ ".",

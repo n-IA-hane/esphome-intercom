@@ -43,7 +43,7 @@
           "rtp_port": "Porta UDP RTP base per media e relay HA.",
           "advertise_host": "Override opzionale pubblicato nelle rubriche ESP. Usalo quando HA è dietro routing, NAT, LXC, VPN o più subnet e l'indirizzo annunciato automaticamente non è raggiungibile dagli ESP.",
           "sip_remote_phones": "Usa il nome host dell'URL esterno di Home Assistant per la segnalazione SIP, l'audio e il video fuori dalla rete locale. I telefoni in LAN mantengono l'indirizzo locale. Inoltra le porte SIP e RTP sul router. Nessuna porta viene aperta automaticamente.",
-          "assist_intents": "Usa Assist per telefonare, lasciare messaggi, verificare la disponibilità e gestire Non disturbare, code e deviazioni sul cellulare. Per il motore nativo installa o aggiorna il file della tua lingua in custom_sentences ed esegui conversation.reload. Per un agente IA abilita l’API Assist di Home Assistant.",
+          "assist_intents": "Usa Assist per telefonare, lasciare messaggi, verificare la disponibilità e gestire Non disturbare, code e deviazioni sul cellulare. Per il motore nativo installa o aggiorna il file della tua lingua in custom_sentences ed esegui conversation.reload. Per un agente IA abilita l'API Assist di Home Assistant.",
           "assist_endpoint_enabled": "Aggiunge un interno SIP collegato direttamente a una pipeline Assist di Home Assistant, senza integrazioni VoIP o listener SIP separati.",
           "debug_mode": "Aggiunge dettagli su SIP, RTP e media. Non registra l'audio delle chiamate. Per seguire le decisioni di instradamento, abilita la registrazione di debug dalla pagina dell'integrazione VoIP Stack.",
           "media_capture": "Registra esplicitamente audio privato delle chiamate: fino a 15 secondi per direzione del client browser e 8 secondi per tratta relay, salvati come WAV/JSON in Media > Contenuti multimediali locali > voip_stack > debug (o nella prima cartella multimediale configurata; permessi 0700) e limitati a 24 file / 64 MiB. Mantienilo disabilitato salvo durante una cattura diagnostica.",
@@ -1825,8 +1825,8 @@
           },
           "data_description": {
             "extension": "Scegli un numero libero, ad esempio 404. Componilo per parlare con questo assistente.",
-            "pipeline": "Scegli l’assistente vocale di Home Assistant che risponde a questo interno.",
-            "mode": "L’assistente interno usa i permessi già impostati in Home Assistant. Se scegli la receptionist, nella schermata successiva puoi impostare i comandi e le destinazioni autorizzate."
+            "pipeline": "Scegli l'assistente vocale di Home Assistant che risponde a questo interno.",
+            "mode": "L'assistente interno usa i permessi già impostati in Home Assistant. Se scegli la receptionist, nella schermata successiva puoi impostare i comandi e le destinazioni autorizzate."
           }
         },
         "receptionist": {
