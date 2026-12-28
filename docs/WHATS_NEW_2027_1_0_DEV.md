@@ -2,6 +2,33 @@
 
 <img src="images/voip-stack-office.png" width="100%" alt="The office doorbell rings while two callers ask for technical support">
 
+## One extension at the office and on the road
+
+I can leave my desk, switch off Wi-Fi and take a call on the same extension. A colleague working from home can use a SIP desk phone, a SIP app or both. Answer on one phone and the others stop ringing.
+
+<img src="images/lan-wan-pbx.svg" width="100%" alt="Remote SIP phones connect to VoIP Stack in Home Assistant. A local video door station can call a dashboard, an ESP32-P4 or an ESP32-S3 display.">
+
+The video intercom stays on the LAN. An ESP32-P4 can receive H.264 or JPEG with the matching firmware. A compatible ESP32-S3 screen receives JPEG. If the intercom sends H.264 and the screen needs JPEG, enable [video transcoding](SIP_VIDEO.md#direct-media-and-conversion).
+
+For private connections between sites, use a VPN. To register SIP phones directly over the internet, enable **SIP phones over the Internet** and [configure the public address and firewall](ACCOUNTS_AND_CLIENTS.md#sip-phones-over-the-internet). Direct SIP and RTP on this path are unencrypted. The Home Assistant dashboard has its own authenticated connection.
+
+### When a phone keeps trying the wrong password
+
+<img src="images/sip-authentication-source-blocked.png" width="430" alt="The Home Assistant Notifications panel shows an example six-hour block for 203.0.113.42">
+
+This example uses a six-hour block. The duration is configurable. The first request for credentials is part of a normal SIP login. VoIP Stack counts distinct authentication failures and ignores identical retries. A block applies to phones sharing the same public IP.
+
+Check the source first. If it is your phone, correct its password. Under **VoIP Stack > Banned IPs**, an administrator can check the expiry time or choose **Unban**. Dismissing the notification leaves the block in place. Restarting Home Assistant preserves the deadline.
+
+### Calls we tried at the office
+
+| What happened | What we checked |
+| --- | --- |
+| Someone called the main number. | The call reached a queue and an operator answered on a desk phone. |
+| A caller asked for a colleague. | We transferred the call directly. On a second call we spoke to the colleague before completing the transfer. |
+| Nobody answered the queue. | An automation sent the call to voicemail. We checked that the message was recorded. |
+| A desk phone dialed a mobile number. | The supported handset showed the name and photo from the shared directory while the mobile rang. |
+
 ## VoIP Stack now runs audio in a separate process
 
 On a few servers I could hear tiny gaps in a conversation, even with the CPU almost idle. A spoken prompt would sometimes pause in the middle of a word. The phones were still sending audio on time. VoIP Stack shared Home Assistant's Python process, so a busy moment in Home Assistant could hold up the next packet.

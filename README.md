@@ -121,6 +121,18 @@ Administrators manage people and numbers in **Contacts**, in the Home Assistant 
 
 [Groups and queues](docs/GROUPS_AND_QUEUES.md) · [Voicemail](docs/VOICEMAIL.md) · [Parking](docs/CALL_PARKING.md) · [Paging](docs/PAGING.md) · [Recording](docs/CALL_RECORDING.md)
 
+### Take your extension with you
+
+A SIP app on mobile data and a desk phone at home can ring for the same extension. Answer on either one and the other stops ringing. At the office, a video intercom can call a dashboard or a compatible ESPHome display.
+
+<img src="docs/images/lan-wan-pbx.svg" width="100%" alt="VoIP Stack in Home Assistant connects a remote SIP app and desk phone to a LAN with a video intercom, dashboard, ESP32-P4 and ESP32-S3 screens and a local phone">
+
+For private calls across networks, use a VPN. Direct SIP access is optional and carries unencrypted media. [Connect remote phones](docs/ACCOUNTS_AND_CLIENTS.md#sip-phones-over-the-internet) · [Video formats and conversion](docs/SIP_VIDEO.md#direct-media-and-conversion)
+
+Home Assistant alerts you when repeated authentication failures block an IP address. An administrator can see the expiry time and lift the block under **VoIP Stack > Banned IPs**.
+
+<img src="docs/images/sip-authentication-source-blocked.png" width="420" alt="Home Assistant notification showing a temporary SIP authentication block for the example address 203.0.113.42">
+
 <a id="standard-sip-phones-accounts-and-outside-lines"></a>
 
 ### Connect desk phones and outside lines

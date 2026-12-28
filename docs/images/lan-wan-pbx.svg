@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1040" height="780" viewBox="0 0 1040 780" role="img" aria-labelledby="title description">
+  <title id="title">One VoIP Stack PBX on the LAN and over the internet</title>
+  <desc id="description">A remote SIP app and desk phone can ring together. On the local network a video door station calls through Home Assistant to a dashboard or a compatible ESP32-P4 or ESP32-S3 display.</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2="1">
+      <stop stop-color="#17223f"/><stop offset="1" stop-color="#121527"/>
+    </linearGradient>
+    <linearGradient id="floor" x2=".95" y2=".6">
+      <stop stop-color="#081821"/><stop offset="1" stop-color="#0d2831"/>
+    </linearGradient>
+    <linearGradient id="primary" x2="1" y2="1">
+      <stop stop-color="#233d5b"/><stop offset="1" stop-color="#15424a"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1.25" fill="#94c2e0" opacity=".14"/>
+    </pattern>
+    <g id="person">
+      <rect x="-47" y="-32" width="94" height="64" rx="8" fill="#2b5766"/>
+      <path d="M-46 5l19-14 14 9 10-10 18 2 11-12 20 9v35q0 7-7 7h-78q-7 0-7-7Z" fill="#417e84"/>
+      <circle cx="30" cy="-19" r="6" fill="#ffdeb4"/>
+      <path d="M-27 32c1-14 14-21 27-21s26 7 27 21" fill="#efb16c"/>
+      <path d="M-5 5h10v10L0 21l-5-6Z" fill="#ffb28e"/>
+      <ellipse cy="-2" rx="12" ry="15" fill="#ffd6b0"/>
+      <path d="M-12 4q-5-24 13-25Q18-21 12 3l-5-14Q-2-5-9-6Z" fill="#422e3a"/>
+      <circle cx="-4" cy="-2" r="1.3" fill="#352839"/><circle cx="4" cy="-2" r="1.3" fill="#352839"/>
+      <path d="M-3 5q3 3 6 0" fill="none" stroke="#9e4f48" stroke-width="1.5" stroke-linecap="round"/>
+    </g>
+    <g id="handset">
+      <path d="M-11-18Q-22-17-19-6Q-12 15 9 19Q18 20 19 10L10 3Q7 1 4 6L2 8Q-4 6-10-3L-6-7Q-4-9-6-12Z" fill="#7beed9"/>
+    </g>
+    <style>
+      text {font-family:"DejaVu Sans","Liberation Sans",sans-serif; fill:#f3f8ff; font-weight:700}
+      .label {font-size:27px}
+      .note {font-size:21px;fill:#cee0f4;font-weight:400}
+      .tag {font-size:22px;letter-spacing:2px}
+      .port {fill:#0a1a28;stroke:#9bcbdb;stroke-width:3}
+      .lan {stroke:#59ddc1;fill:none;stroke-width:4}
+      .wan {stroke:#a8acff;fill:none;stroke-width:4}
+      .node {fill:#142337;stroke:#44586f;stroke-width:2}
+    </style>
+  </defs>
+  <rect width="1040" height="780" rx="28" fill="url(#sky)"/>
+  <path d="M0 275H1040V752Q1040 780 1012 780H28Q0 780 0 752Z" fill="url(#floor)"/>
+  <rect width="1040" height="780" rx="28" fill="url(#dots)"/>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <text x="44" y="52" class="tag" style="fill:#bebeff">WAN</text>
+    <text x="995" y="52" text-anchor="end" class="note">Away from the office</text>
+    <path d="M44 76H996" stroke="#384269" stroke-width="2"/>
+    <path d="M262 211v14q0 13 13 13H765q13 0 13-13v-14M520 238v76" class="wan"/>
+    <g transform="translate(43 94)">
+      <rect width="440" height="118" rx="20" class="node"/>
+      <rect x="36" y="16" width="53" height="86" rx="11" class="port"/>
+      <path d="M55 24h15M57 94h11" stroke="#93c9dc" stroke-width="3"/>
+      <use xlink:href="#handset" transform="translate(63 57) scale(.8)"/>
+      <text x="122" y="54" class="label">SIP app</text>
+      <text x="122" y="85" class="note">Mobile data or Wi-Fi</text>
+    </g>
+    <g transform="translate(557 94)">
+      <rect width="440" height="118" rx="20" class="node"/>
+      <rect x="31" y="29" width="74" height="63" rx="7" class="port"/>
+      <rect x="21" y="23" width="22" height="74" rx="10" fill="#9bcbdb"/>
+      <rect x="55" y="38" width="39" height="17" rx="4" fill="#70d7cf"/>
+      <path d="M57 65h35M57 76h35" stroke-width="5" stroke="#9bcbdb" stroke-dasharray="3 12"/>
+      <text x="127" y="54" class="label">Desk phone</text>
+      <text x="127" y="85" class="note">On another network</text>
+    </g>
+    <circle cx="520" cy="238" r="8" fill="#b5baff"/>
+    <path d="M0 275H1040" stroke="#718aa8" stroke-dasharray="7 9" stroke-width="2"/>
+    <rect x="385" y="254" width="270" height="43" rx="21" fill="#313c65" stroke="#959ee0"/>
+    <text x="520" y="283" class="note" text-anchor="middle" style="fill:#f4f4ff">VPN or direct SIP</text>
+    <text x="44" y="321" class="tag" style="fill:#63e4cd">LAN</text>
+    <text x="995" y="321" text-anchor="end" class="note">At the office</text>
+    <path d="M520 298v54" class="wan"/>
+    <path d="M250 424h54M520 497v42M172 590v-31q0-20 20-20h656q20 0 20 20v31M520 539v51" class="lan"/>
+    <circle cx="520" cy="539" r="8" fill="#66e2ce"/>
+    <g transform="translate(304 350)">
+      <rect width="432" height="148" rx="26" fill="url(#primary)" stroke="#77dddc" stroke-width="2.5"/>
+      <g transform="translate(87 74)">
+        <circle r="49" fill="#112933" stroke="#62e6db" stroke-width="2.5"/>
+        <use xlink:href="#handset" transform="scale(1.36)"/>
+        <path d="M4-24a22 22 0 0 1 22 22M4-14A12 12 0 0 1 16-2" stroke="#d7fafd" fill="none" stroke-width="4"/>
+      </g>
+      <text x="167" y="69" font-size="38">VoIP Stack</text>
+      <text x="167" y="103" font-size="23" style="fill:#afeadf">Home Assistant</text>
+    </g>
+    <g transform="translate(138 402)">
+      <rect x="-32" y="-58" width="64" height="109" rx="13" class="port"/>
+      <circle cy="-29" r="17" stroke="#79d8fa" stroke-width="3" fill="#254f73"/>
+      <circle cy="-29" r="8" fill="#061622"/>
+      <circle cx="3" cy="-32" r="3" fill="#a2e8ff"/>
+      <rect x="-14" y="-3" width="28" height="5" rx="2.5" fill="#738f9e"/>
+      <circle cy="25" r="12" stroke="#62e2c7" stroke-width="3" fill="#23666c"/>
+      <text y="88" class="label" text-anchor="middle">Video intercom</text>
+    </g>
+    <path d="M196 424h54" class="lan"/>
+    <path d="M288 416l12 8-12 8M212 416l-12 8 12 8" class="lan"/>
+    <g transform="translate(894 396)">
+      <rect x="-64" y="-41" width="128" height="82" rx="11" class="port"/>
+      <use xlink:href="#person" transform="translate(0 -3)"/>
+      <rect x="-74" y="42" width="148" height="9" rx="4" fill="#acd2e2"/>
+      <text y="94" class="label" text-anchor="middle">Dashboard</text>
+    </g>
+    <path d="M736 424h73M752 416l-12 8 12 8M793 416l12 8-12 8" class="lan"/>
+    <g text-anchor="middle">
+      <g transform="translate(172 645)">
+        <rect x="-67" y="-54" width="134" height="105" rx="14" class="port"/>
+        <use xlink:href="#person" transform="translate(0 -6) scale(1.17)"/>
+        <circle cy="41" r="3" fill="#6fe0cc"/>
+        <text y="89" class="label">ESP32-P4</text>
+        <text y="117" class="note">H.264 or JPEG</text>
+      </g>
+      <g transform="translate(520 645)">
+        <rect x="-50" y="-54" width="100" height="105" rx="19" class="port"/>
+        <use xlink:href="#person" transform="translate(0 -4) scale(.86)"/>
+        <path d="M-19 38H19" stroke="#7899b8" stroke-width="4" stroke-dasharray="2 7"/>
+        <text y="89" class="label">ESP32-S3</text>
+        <text y="117" class="note">JPEG receiver</text>
+      </g>
+      <g transform="translate(868 645)">
+        <path d="M-68-42q0-12 13-12H50q10 0 12 10l13 73q3 19-17 19H-56q-12 0-12-10Z" class="port"/>
+        <rect x="-77" y="-61" width="34" height="116" rx="13" fill="#95c7d7"/>
+        <rect x="-29" y="-43" width="75" height="39" rx="5" fill="#2c5e70"/>
+        <path d="M-17-31h49M-17-19h32" stroke="#86eddb" stroke-width="4"/>
+        <path d="M-23 9h43M-23 20h43M-23 31h43" stroke-width="5" stroke="#abceda" stroke-dasharray="4 13"/>
+        <circle cx="46" cy="22" r="11" fill="#6be1bd"/>
+        <text y="89" class="label">Local phone</text>
+        <text y="117" class="note">Two-way audio</text>
+      </g>
+    </g>
+  </g>
+</svg>
