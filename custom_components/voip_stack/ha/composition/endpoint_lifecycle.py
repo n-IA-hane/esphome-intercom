@@ -54,7 +54,11 @@ async def _async_stop_sip_endpoint(runtime, calls, services) -> None:
     leases = services.get("registrar_leases")
     if leases is not None:
         try:
-            await leases.async_close()
+            events = services.get("sip_application")
+            if events is not None and services.phase is ServicePhase.RUNNING:
+                await leases.async_close(dialogs=events.suspend_dialogs())
+            else:
+                await leases.async_close()
         except Exception:
             _LOGGER.exception("Could not persist SIP leases before shutdown")
     await _cancel_runtime_tasks(runtime)

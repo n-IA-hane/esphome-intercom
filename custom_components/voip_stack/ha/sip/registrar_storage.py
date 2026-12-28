@@ -11,16 +11,19 @@ leases, never TCP connections, Digest nonces or capability-probe results.
 
 from __future__ import annotations
 
-from dataclasses import fields
+from dataclasses import asdict, fields
 import hashlib
 import hmac
 import logging
 import time
 
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 
 from ...core import sip
 from ...core.sip_gruu import GruuTokens
+from ...drivers.sip.dialog_lease import DialogLease
+from ...drivers.sip.event_methods import MAX_EVENT_USAGES
 from ...drivers.sip.sip_registrar import SipRegistration
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,7 +39,8 @@ class RegistrarLeaseStore:
 
     def __init__(self, hass, registrar, entry_id):
         self.registrar = registrar
-        self.store = Store(hass, 1, f"voip_stack.registrar.{entry_id}", private=True)
+        self.store = Store(hass, 1, f"voip_stack.registrar.{entry_id}", private=True, atomic_writes=True)
+        self._dialogs: list[tuple[SipRegistration, DialogLease]] = []
         self._unsubscribe = None
         self._account_unsubscribe = None
         self._closed = False
@@ -45,7 +49,7 @@ class RegistrarLeaseStore:
     def _stamp(account):
         return hashlib.sha256((account.username + "\0" + account.password).encode()).hexdigest()
 
-    def snapshot(self):
+    def snapshot(self, *, dialogs=None):
         rows = []
         now = time.time()
         for binding in self.registrar.registrations.values():
@@ -54,9 +58,20 @@ class RegistrarLeaseStore:
                     or account is None or not account.enabled):
                 continue
             row = {key: getattr(binding, key) for key in _LEASE_FIELDS}
-            rows.append({"credential_stamp": self._stamp(account), "binding": row})
+            record = {"credential_stamp": self._stamp(account), "binding": row}
+            if dialogs and (leases := dialogs.get(binding.capability_generation)):
+                record["dialogs"] = [asdict(lease) for lease in leases]
+            rows.append(record)
         tokens = self.registrar._gruu_tokens
-        return {"bindings": rows, "gruu_key": tokens.persistence_key.hex() if tokens is not None else ""}
+        data = {"bindings": rows, "gruu_key": tokens.persistence_key.hex() if tokens is not None else ""}
+        if dialogs:
+            data["dialog_restart"] = {"version": 1, "port": self.registrar.local_sip_port}
+        return data
+
+    def take_dialogs(self):
+        """One successful listener startup can claim the consumed checkpoint."""
+        rows, self._dialogs = self._dialogs, []
+        return rows
 
     async def async_restore(self):
         data = await self.store.async_load()
@@ -72,6 +87,10 @@ class RegistrarLeaseStore:
             if not isinstance(records, (list, tuple)):
                 _LOGGER.warning("Stored SIP leases are invalid")
                 records = ()
+            restart = data.get("dialog_restart")
+            valid = (isinstance(restart, dict) and type(restart.get("version")) is int
+                     and restart.get("version") == 1 and restart.get("port") == self.registrar.local_sip_port)
+            pending = []
             for record in records:
                 try:
                     values = {key: value for key, value in dict(record["binding"]).items() if key in _LEASE_FIELDS}
@@ -89,8 +108,28 @@ class RegistrarLeaseStore:
                     restored += 1
                 except (KeyError, TypeError, ValueError):
                     _LOGGER.warning("Ignoring an invalid stored SIP lease")
+                    continue
+                dialogs = record.get("dialogs")
+                if valid and isinstance(dialogs, list):
+                    for row in dialogs[:MAX_EVENT_USAGES - len(pending)]:
+                        try:
+                            pending.append((binding, DialogLease(**row)))
+                        except TypeError:
+                            continue
             if restored:
                 _LOGGER.info("Restored %s unexpired SIP UDP registrations", restored)
+            if "dialog_restart" in data:
+                # The Store can log an I/O failure without raising it. Consume
+                # and read back before allowing a single new NOTIFY sequence.
+                plain = self.snapshot()
+                try:
+                    await self.store.async_save(plain)
+                    if await self.store.async_load() == plain:
+                        self._dialogs = pending
+                    else:
+                        _LOGGER.warning("Skipped BLF recovery after an unconfirmed registrar write")
+                except (HomeAssistantError, OSError):
+                    _LOGGER.warning("Skipped BLF recovery because the checkpoint could not be consumed")
         self._unsubscribe = self.registrar.subscribe_contact_changes(self._changed)
         self._account_unsubscribe = self.registrar.subscribe_account_changes(self._changed)
 
@@ -98,7 +137,7 @@ class RegistrarLeaseStore:
         if not self._closed:
             self.store.async_delay_save(self.snapshot, 1.0)
 
-    async def async_close(self):
+    async def async_close(self, *, dialogs=None):
         if self._closed:
             return
         self._closed = True
@@ -106,4 +145,5 @@ class RegistrarLeaseStore:
             if remove is not None:
                 remove()
         self._unsubscribe = self._account_unsubscribe = None
-        await self.store.async_save(self.snapshot())
+        self._dialogs.clear()
+        await self.store.async_save(self.snapshot(dialogs=dialogs))

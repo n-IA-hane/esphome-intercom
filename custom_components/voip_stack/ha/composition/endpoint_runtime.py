@@ -77,7 +77,7 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
     from ..configuration.config import async_advertise_host
     from .sip_events import compose_sip_application
     from ...drivers.sip.sip_endpoint import SipEndpointManager
-    from ...drivers.sip.sip_registrar import SipRegistrar
+    from ...drivers.sip.sip_registrar import SipRegistrar, SipRegisterResult
     from ..sip.signaling import enable_reused_tcp_connection, uri_transport
     from ..configuration.entry import config_entry
 
@@ -181,6 +181,8 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
         )
 
         async def _on_register(request, addr, transport):
+            if application_methods.stopping:
+                return SipRegisterResult(503, "Service Unavailable")
             remote = bool(cfg.get("sip_remote_phones")) and remote_address is not None and remote_address.is_remote(addr[0])
             result = await registrar.handle_register(request, addr, transport, remote=remote)
             if runtime_data(hass) is not runtime or runtime.sip is not pbx_runtime:
@@ -295,6 +297,8 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
             if runtime.sip is pbx_runtime:
                 runtime.sip = None
             return False
+        if entry is not None and (saved := leases.take_dialogs()):
+            endpoint.restore_dialogs(saved)
         runtime.forwarding = routing.forwarding
         # Restored UDP contacts can be dialled before the next REGISTER.
         # Probe only after both the listener and registrar have live owners.

@@ -1178,6 +1178,12 @@ class PhysicalPhoneProvisioner:
                          language_code=context["physical"]["language_code"],
                          file_formats=formats)
             published = True
+            # A restored UDP lease may already have active BLFs when its local
+            # profile first becomes available. The recipient check still applies.
+            if prepared is None and (spec := sync_capability(phone, profile)):
+                application = self.runtime.services.get("sip_application")
+                if application is not None and (contact := self.sync.sender_target(phone, spec)):
+                    application.refresh_handset_dialogs(contact)
             self._changed(identity)
         finally:
             if footprint_attempted and not published:

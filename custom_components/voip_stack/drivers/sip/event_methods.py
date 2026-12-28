@@ -24,6 +24,7 @@ from ...core.task_runtime import create_deferred_task
 from ...core.task_cleanup import async_wait_for_cleanup
 from . import calls as sip_calls
 from .dialog_info import DialogRecipient, document, filter_dialogs, subscription_filter
+from .dialog_lease import DialogLease
 from .event_services import DialogPresentations, MailboxCounts, SipEventServices
 from .sip_listener_request import SipFollowUpRequest, SipRequestResult
 from .sip_registrar import AuthenticatedOutboundFlow, SipRegistrar, SipRegistration
@@ -174,17 +175,70 @@ class SipApplicationMethods:
             if (event == "message-summary" and result.status == 200 and self.mailbox_unsubscribe is None
                     and _subscription_key(request) in self.subscriptions):
                 self.mailbox_unsubscribe = self.host.observe_mailbox(self._mailbox_changed)
-            if (event == "dialog" and result.status == 200 and self.dialog_unsubscribe is None
-                    and any(item.event == "dialog" for item in self.subscriptions.values())):
-                self.dialog_unsubscribe = self.host.observe_dialogs(
-                    lambda dialogs: self._notify_dialog_changes(dialogs=dialogs))
-            if event == "dialog" and result.status == 200 and self.queue_unsubscribe is None:
-                self.queue_unsubscribe = self.host.observe_queues(self._notify_dialog_changes)
+            if event == "dialog" and result.status == 200 and _subscription_key(request) in self.subscriptions:
+                self._observe_dialogs()
             if (event == "presence" and result.status == 200 and self.presence_unsubscribe is None
                     and any(item.presence_endpoint_id for item in self.subscriptions.values())):
                 self.presence_unsubscribe = self.host.observe_presence(self._presence_changed)
             return result
         return SipRequestResult(405, "Method Not Allowed")
+
+    def _observe_dialogs(self):
+        if self.dialog_unsubscribe is None:
+            self.dialog_unsubscribe = self.host.observe_dialogs(
+                lambda dialogs: self._notify_dialog_changes(dialogs=dialogs))
+        if self.queue_unsubscribe is None:
+            self.queue_unsubscribe = self.host.observe_queues(self._notify_dialog_changes)
+
+    def suspend_dialogs(self) -> dict[str, list[DialogLease]]:
+        """Freeze NOTIFY sequence allocation before the orderly registrar flush."""
+        if self.stopping:
+            return {}
+        self.stopping = True
+        now, wall = asyncio.get_running_loop().time(), time.time()
+        bindings = {r.capability_generation: r for r in self.registrar.registrations.values()
+                    if r.transport.upper() == "UDP" and r.expires_at > wall}
+        saved: dict[str, list[DialogLease]] = {}
+        for item in tuple(self.subscriptions.values()):
+            if item.event != "dialog" or item.notify_terminated:
+                continue
+            if item.notify_task is not None:
+                item.notify_task.cancel()
+            binding = bindings.get(item.registration_generation)
+            if (binding is None or item.expires_at <= now or not item.authentication_generation
+                    or item.authentication_generation != self.registrar.authentication_generation(item.subscriber)):
+                continue
+            try:
+                lease = DialogLease.capture(item, binding, wall + (item.expires_at - now), self.gruu_id)
+            except (TypeError, ValueError, sip.SipError):
+                continue
+            if lease is not None:
+                saved.setdefault(binding.capability_generation, []).append(lease)
+        return saved
+
+    def restore_dialogs(self, rows, sender: "SipFollowUpSender") -> None:
+        """Reissue full current state only after the actual UDP listener is ready."""
+        if self.stopping or not self.registrar.enabled:
+            return
+        for binding, lease in rows:
+            try:
+                target = lease.validate(binding, self.gruu_id)
+                expires = int(lease.expires_at - time.time())
+                if (expires < 1 or expires > sip.DEFAULT_EVENT_SUBSCRIPTION_EXPIRES
+                        or self.host.dialog_target(target, binding.username) != lease.resource):
+                    continue
+                addr = (binding.source_host, binding.source_port)
+                request = lease.request(expires)
+                if (_subscription_key(request) in self.subscriptions
+                        or self.registrar.account_for_source(addr, "UDP", username=binding.username) is None):
+                    continue
+                result = self._subscribe(request, addr, binding.username, sender,
+                    dialog_endpoint_id=lease.resource, transport="UDP", resumed=(binding, lease))
+            except (TypeError, ValueError, OverflowError, sip.SipError):
+                continue
+            if result.status == 200 and result.follow_up_scheduler is not None:
+                self._observe_dialogs()
+                result.follow_up_scheduler()
 
     def _own_mailbox_target(self, target: str, username: str) -> bool:
         identity = target.casefold()
@@ -458,6 +512,7 @@ class SipApplicationMethods:
         subscriber: str,
         follow_up_sender: "SipFollowUpSender | None",
         *, mailbox_id: str = "", dialog_endpoint_id: str = "", transport: str = "", feature_endpoint_id: str = "",
+        resumed: tuple[SipRegistration, DialogLease] | None = None,
     ) -> SipRequestResult:
         """Create, refresh or terminate one RFC 6665 presence subscription."""
 
@@ -516,8 +571,16 @@ class SipApplicationMethods:
             if (len(owned) >= MAX_EVENT_USAGES or
                     sum(item.subscriber == subscriber for item in owned.values()) >= MAX_EVENT_USAGES_PER_SUBSCRIBER):
                 return self._subscription_capacity_rejection(subscriber)
-        to_tag = current.to_tag if current is not None else secrets.token_hex(8)
         try:
+            flow, generation = self._subscription_flow(request, subscriber, addr, transport)
+            version = current.dialog_version if current is not None else 0
+            if resumed is not None:
+                binding, lease = resumed
+                if generation != binding.capability_generation:
+                    return SipRequestResult(481, "Subscription Does Not Exist")
+                to_tag, version = lease.local_tag, lease.next_version
+            else:
+                to_tag = current.to_tag if current is not None else secrets.token_hex(8)
             if current is not None:
                 if current.target != target or current.subscriber != subscriber or current.mailbox_id != mailbox_id:
                     return SipRequestResult(403, "Forbidden")
@@ -525,6 +588,8 @@ class SipApplicationMethods:
                 dialog_state = current.dialog
             else:
                 dialog_state = SubscriptionDialog.from_request(request, to_tag)
+                if resumed is not None:
+                    dialog_state.local_cseq = resumed[1].next_cseq
         except sip.SipError:
             return SipRequestResult(400, "Bad Request")
         except ValueError:
@@ -538,7 +603,7 @@ class SipApplicationMethods:
             presence_endpoint_id=presence_endpoint.endpoint_id if presence_endpoint is not None else "",
             feature_endpoint_id=feature_endpoint_id,
             dialog_filter=dialog_filter,
-            dialog_version=current.dialog_version if current is not None else 0,
+            dialog_version=version,
             target=target,
             subscriber=subscriber,
             to_tag=to_tag,
@@ -548,7 +613,8 @@ class SipApplicationMethods:
             sender=follow_up_sender,
             transport=transport.upper(),
             authentication_generation=self.registrar.authentication_generation(subscriber),
-            outbound_flow=self._subscription_outbound_flow(request, subscriber, addr, transport),
+            outbound_flow=flow,
+            registration_generation=generation,
             notify_lock=current.notify_lock if current is not None else asyncio.Lock(),
         )
         if current is not None:
@@ -968,18 +1034,21 @@ class SipApplicationMethods:
 
         subscription.notify_task = self._track(send(), f"voip-sip-notify-{subscription.key}")
 
-    def _subscription_outbound_flow(self, request, subscriber, addr, transport):
-        """Retain only the authenticated RFC 5626 binding selected by this usage."""
+    def _subscription_flow(self, request, subscriber, addr, transport):
+        """Bind outbound routing or a unique ordinary UDP registration lifetime."""
         if request.header_values("Record-Route"):
-            return None
+            return None, ""
         contact = sip.contact_target_uri(request)
+        direct = []
         for binding in self.registrar.registered_contacts(subscriber):
-            if (binding.outbound and binding.transport.upper() == transport.upper()
-                    and (binding.source_host, binding.source_port) == addr
-                    and contact in {binding.contact_uri, binding.advertised_contact_uri}):
+            if not binding.matches_source(*addr, transport):
+                continue
+            if binding.outbound and contact in {binding.contact_uri, binding.advertised_contact_uri}:
                 return AuthenticatedOutboundFlow(self.registrar, binding.username, binding.contact_uri,
-                    binding.capability_generation, binding.flow_key)
-        return None
+                    binding.capability_generation, binding.flow_key), ""
+            if not binding.outbound and transport.upper() == "UDP":
+                direct.append(binding.capability_generation)
+        return None, direct[0] if len(direct) == 1 else ""
 
     def application_follow_up_flow(self, request, dialog):
         """Resolve a retained binding through the registrar without an IP heuristic."""
@@ -1281,6 +1350,7 @@ class SipEventSubscription:
     notify_lock: asyncio.Lock
     transport: str = ""
     authentication_generation: str | None = None
+    registration_generation: str = ""
     outbound_flow: AuthenticatedOutboundFlow | None = None
     event: str = "presence"
     mailbox_id: str = ""
