@@ -101,6 +101,21 @@ def dhcp_identity(info):
     raise ValueError("invalid_phone_discovery")
 
 
+def _observed_mac(info):
+    value = getattr(info, "macaddress", "")
+    return value.lower().replace(":", "").replace("-", "") if isinstance(value, str) else ""
+
+
+def phone_dhcp_unobserved(hass, mac, host):
+    """Distinguish a missing lease from any observation of the device or its IP."""
+    if "dhcp" not in hass.config.components:
+        return False
+    from homeassistant.components.dhcp import async_discovered_service_info
+
+    return not any(_observed_mac(info) == mac or getattr(info, "ip", None) == host
+                   for info in async_discovered_service_info(hass))
+
+
 def phone_dhcp_host(hass, phone, *, require_model=True, enrollment=False):
     """Match both directions. Discovery and PnP always require a recognized model.
 
@@ -111,14 +126,10 @@ def phone_dhcp_host(hass, phone, *, require_model=True, enrollment=False):
         return ""
     from homeassistant.components.dhcp import async_discovered_service_info
 
-    def mac_of(info):
-        value = getattr(info, "macaddress", "")
-        return value.lower().replace(":", "").replace("-", "") if isinstance(value, str) else ""
-
     records = async_discovered_service_info(hass)
     host = ""
     for info in records:
-        if mac_of(info) != phone.get("mac"):
+        if _observed_mac(info) != phone.get("mac"):
             continue
         try:
             if require_model:
@@ -136,7 +147,7 @@ def phone_dhcp_host(hass, phone, *, require_model=True, enrollment=False):
         if host and host != address:
             return ""
         host = address
-    if host and any(getattr(other, "ip", None) == host and mac_of(other) != phone["mac"] for other in records):
+    if host and any(getattr(other, "ip", None) == host and _observed_mac(other) != phone["mac"] for other in records):
         return ""
     return host
 

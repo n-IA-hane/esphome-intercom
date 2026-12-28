@@ -20,7 +20,7 @@ import socket
 import time
 from urllib.parse import quote
 
-from homeassistant.core import callback
+from homeassistant.core import CoreState, callback
 from homeassistant.exceptions import HomeAssistantError
 
 from ..configuration.physical_phone import (
@@ -37,7 +37,7 @@ from ..configuration.physical_phone_quick import account_layout, bound_owner, fo
 from ...core.utilities.profile_path import safe_profile_path
 from .physical_phone_apply import is_safe_phone_error, safe_phone_error
 from .phone_sync import PhoneSync, desk_name, desk_password, matches_handset
-from ..configuration.phone_enrollment import phone_enrollment_identity, yealink_sync_profile
+from ..configuration.phone_enrollment import phone_dhcp_unobserved, phone_enrollment_identity, yealink_sync_profile
 from ..runtime.entry import runtime_data
 from ..runtime.phone_profile_catalog import profile_selector
 
@@ -277,6 +277,42 @@ class PhysicalPhoneProvisioner:
 
         return resolve
 
+    def _presentation_before_dhcp(self, phone, contacts=None):
+        """Recognize the same verified SIP flow for display only while DHCP catches up."""
+        identity = phone["phone_id"]
+        prepared = self.files.get(identity)
+        if (phone.get("host") or not phone["lines"] or not prepared
+                or not (spec := sync_capability(phone, prepared.profile))
+                or prepared.dependencies.phone != _freeze(_render_inventory(phone))
+                or self.authentication_owner(phone) != prepared.dependencies.authentication):
+            return None
+        state = self.states.get(identity, {})
+        saved = self.sync.effective(phone)
+        host, user = saved.get("host"), saved.get("current")
+        revision = saved.get("registered_revision")
+        line = phone["lines"][0]
+        if (not host or not user or not revision or state.get("error") or saved.get("pending") or saved.get("recovered")
+                or saved.get("endpoint") != line["endpoint_id"] or self.sync.destination(phone) != user
+                or state.get("device_download_host") != host or state.get("device_download_identity") != saved["identity"]
+                or not (revision == saved.get("revision") == state.get("device_download_revision")
+                        == state.get("downloaded_revision") == state.get("desired_revision"))
+                or not self.sync.unique(phone, host) or not phone_dhcp_unobserved(self.hass, phone["mac"], host)):
+            return None
+        registrar = self.runtime.services.get("registrar")
+        if not registrar or not registrar.enabled:
+            return None
+        if contacts is None:
+            contacts = registrar.registered_contacts(user)
+        matches = [contact for contact in contacts if contact.source_host == host]
+        if len(matches) != 1:
+            return None
+        contact = matches[0]
+        if (contact.username == user and contact.capability_generation and 0 < contact.registered_at <= time.time()
+                and contact.transport.lower() == (line.get("transport") or "udp").lower()
+                and self.sync.confirmed_flow(saved, contact) and matches_handset(phone, spec, contact, host)):
+            return contact
+        return None
+
     def dialog_presentation(self, subscriber, address, transport, *, handsets=None, contacts=None):
         """Select opt-in display settings for a single registered handset."""
         if not self.catalog.sources or not self.owned():
@@ -319,11 +355,15 @@ class PhysicalPhoneProvisioner:
                     and self.sync.confirmed_flow(saved, matches[0])
                     and matches_handset(phone, spec, matches[0], address[0])):
                 return options & {"explicit_idle", "login_available", "hold_as_busy"}
-            matches = self._device_contacts(phone, matches)
+            verified = self._device_contacts(phone, matches)
+            if not verified and len(matches) == 1 and self._presentation_before_dhcp(phone, bindings) is matches[0]:
+                return options
+            matches = verified
         return options if len(matches) == 1 else frozenset()
 
     async def async_start(self):
         from homeassistant.helpers.storage import Store
+        from homeassistant.helpers.start import async_at_started
         self.store = Store(self.hass, 1, f"voip_stack.physical_phones.{self.entry.entry_id}", atomic_writes=True)
         saved = await self.store.async_load()
         if not self.owned():
@@ -335,6 +375,13 @@ class PhysicalPhoneProvisioner:
                     state.update(apply_status="uncertain" if state.get("apply_attempted_revision") else "pending",
                         apply_error="phone_apply_result_uncertain" if state.get("apply_attempted_revision") else "")
         from ..configuration.const import CALL_EVENT
+        if self.hass.state is not CoreState.running:
+            @callback
+            def retry_missing_profiles(_hass):
+                self.schedule({key for key, phone in physical_phone_records(self.entry).items()
+                               if (origin := phone.get("catalog_origin")) and origin not in self.catalog.sources})
+
+            self._unsubscribers.append(async_at_started(self.hass, retry_missing_profiles))
         self._unsubscribers.append(self.hass.bus.async_listen(
             CALL_EVENT, self._wake_idle))
         self._unsubscribers.append(self.hass.bus.async_listen(
@@ -430,6 +477,11 @@ class PhysicalPhoneProvisioner:
             identity = self._pending.pop()
             phone = physical_phone_records(self.entry).get(identity)
             if phone is None:
+                continue
+            # Local providers register independently during HA startup. Their
+            # source_changed callback schedules preparation as soon as possible.
+            if (self.hass.state is not CoreState.running and phone.get("enabled", True)
+                    and (origin := phone.get("catalog_origin")) and origin not in self.catalog.sources):
                 continue
             try:
                 await self.async_prepare(phone)
@@ -1189,8 +1241,10 @@ class PhysicalPhoneProvisioner:
             # profile first becomes available. The recipient check still applies.
             if prepared is None and (spec := sync_capability(phone, profile)):
                 application = self.runtime.services.get("sip_application")
-                if application is not None and (contact := self.sync.sender_target(phone, spec)):
-                    application.refresh_handset_dialogs(contact)
+                if application is not None:
+                    contact = self.sync.sender_target(phone, spec) or self._presentation_before_dhcp(phone)
+                    if contact is not None:
+                        application.refresh_handset_dialogs(contact)
             self._changed(identity)
         finally:
             if footprint_attempted and not published:
@@ -1328,12 +1382,13 @@ class PhysicalPhoneProvisioner:
                 continue
             state = self.states.get(identity, {})
             host = state.get("device_download_host")
-            if (not host or state.get("device_download_identity") != phone_enrollment_identity(phone)
-                    or not self.sync.authorized_host(phone, host)):
+            if not host or state.get("device_download_identity") != phone_enrollment_identity(phone):
                 continue
-            matches = [c for c in registrar.registered_contacts(endpoint.username) if c.source_host == host]
+            bindings = registrar.registered_contacts(endpoint.username)
+            matches = [c for c in bindings if c.source_host == host]
             if (len(matches) == 1 and matches[0].contact_uri == lease.uri
-                    and matches[0].capability_generation == lease.generation):
+                    and matches[0].capability_generation == lease.generation
+                    and (self.sync.authorized_host(phone, host) or self._presentation_before_dhcp(phone, bindings) is matches[0])):
                 return options
         return frozenset()
 

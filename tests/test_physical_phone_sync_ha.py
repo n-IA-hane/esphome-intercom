@@ -66,8 +66,11 @@ async def desk(phone_lab, monkeypatch):
         return SimpleNamespace(status_code=200)
 
     integration_services(lab.hass).attach("udp_listener", SimpleNamespace(async_check_sync=send))
-    remove = async_register_phone_profiles(lab.hass, "test_phones", bundle,
+    # Keep the same pinned bundle, including the ZIP metadata, across a reload.
+    lab.profile_bundle = bundle()
+    remove = async_register_phone_profiles(lab.hass, "test_phones", lambda: lab.profile_bundle,
         presentation={"demo/desk": frozenset({"explicit_idle"})})
+    lab.remove_profile = remove
     manager = lab.manager = lab.runtime.physical_phones = PhysicalPhoneProvisioner(lab.hass, lab.entry)
     manager.catalog._fetch = AsyncMock(side_effect=OSError("offline"))
     try:
@@ -1060,7 +1063,8 @@ async def test_late_dhcp_after_start_restores_only_verified_handset_features(des
         monkeypatch.setattr(dhcp, "async_discovered_service_info", dhcp_helpers.async_discovered_service_info)
         await lab.manager._async_apply_if_needed(lab.data)
         assert lab.state["apply_status"] == "offline"
-        assert not lab.manager.dialog_presentation("first", (HOST, 5062), "UDP")
+        assert lab.manager.dialog_presentation("first", (HOST, 5062), "UDP") == {"explicit_idle"}
+        assert not lab.manager.paging_lease(lab.identity, "sip:first")
         # A lease for the same MAC at a different address cannot identify this flow.
         watcher.async_process_client(NEXT, "managed-desk", MAC)
         await hass.async_block_till_done(wait_background_tasks=True)
@@ -1076,3 +1080,143 @@ async def test_late_dhcp_after_start_restores_only_verified_handset_features(des
         assert not hass.config_entries.flow.async_progress_by_handler("voip_stack")
     finally:
         lab.runtime.services.release("sip_application", application)
+
+
+async def test_restored_phone_first_invite_before_dhcp_only_uses_verified_presentation(desk, monkeypatch):
+    from homeassistant.core import CoreState
+    from custom_components.voip_stack.core.sip_contacts import ContactLease
+    from custom_components.voip_stack.drivers.sip.sip_invite_exchange import InviteExchange
+    from custom_components.voip_stack.ha.composition.routing.endpoint_dialing import _incoming_icon
+    from custom_components.voip_stack.ha.contacts import photo_http
+    from custom_components.voip_stack.ha.sip.registrar_storage import RegistrarLeaseStore
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+    lab = desk
+    await edit(lab, lines=LINE)
+    await register(lab, await fetch(lab))
+    leases = RegistrarLeaseStore(lab.hass, lab.registrar, lab.entry.entry_id)
+    await leases.store.async_save(leases.snapshot())
+    await lab.manager.async_close()
+    lab.runtime.physical_phones = None
+    lab.remove_profile()
+    lab.registrar.registrations.clear()
+    lab.leases.clear()
+    await leases.async_restore()
+    binding, = lab.registrar.registered_contacts("first")
+    lease = ContactLease("first", binding.contact_uri, binding.capability_generation)
+    application = SimpleNamespace(refresh_handset_dialogs=Mock())
+    lab.runtime.services.attach("sip_application", application)
+    manager = lab.runtime.physical_phones = PhysicalPhoneProvisioner(lab.hass, lab.entry)
+    remove = None
+    before = lab.hass.state
+    lab.hass.set_state(CoreState.starting)
+    try:
+        await manager.async_start()
+        await lab.hass.async_block_till_done()
+        assert not manager.contact_presentation(lease)
+        startup_error = manager.states[lab.identity].get("error")
+        options = frozenset({"explicit_idle", "login_available", "caller_image_png_96", "connected_pai"})
+        remove = async_register_phone_profiles(lab.hass, "test_phones", lambda: lab.profile_bundle,
+                                               presentation={"demo/desk": options})
+        await lab.hass.async_block_till_done()
+        assert manager.states[lab.identity]["state"] == "downloaded", manager.states[lab.identity].get("error")
+        row = RosterEntry("first", sip_uri=lease.uri, account_username="first", contact_leases=(lease,),
+                          metadata={"registered": True, "user_agent": UA})
+        lab.runtime.services.get("udp_listener").invite_for_call = lambda _: None
+        lab.runtime.sip.upsert("boot", caller="Caller", callee="first", state="ringing", source_endpoint_id="caller")
+        monkeypatch.setattr(photo_http, "person_photo_url", lambda *_, png=False: (
+            "https://pbx.example/caller.png" if png else "https://pbx.example/caller.jpg"))
+        url, image = _incoming_icon(lab.hass, row, sip.parse_sip_uri(lease.uri), None, "boot", None, None)
+        packet = InviteExchange.compose_request(request_uri=lease.uri, remote_uri=lease.uri, route_set=(),
+            local_uri="sip:caller@192.168.10.1", contact_uri="sip:caller@192.168.10.1",
+            local_name="Caller", target_display_name="Desk",
+            dialog=sip.SipDialogIds(call_id="boot", local_tag="a", branch="z9hG4bK-boot", cseq=1),
+            body=b"", transport="UDP", via_sent_by=("192.168.10.1", 5060), caller_icon=url, caller_image_header=image)
+        invite = sip.parse_message(packet)
+        assert invite.header("Caller-Image") == "https://pbx.example/caller.png", invite.header("Call-Info")
+        assert not startup_error and manager.contact_presentation(lease) == options
+        application.refresh_handset_dialogs.assert_called_once_with(binding)
+        for lookup in (manager.dialog_presentation, manager.dialog_presentation_batch()):
+            assert lookup("first", (HOST, 5062), "UDP") == options
+        assert not manager.contact_presentation(ContactLease("first", lease.uri, "stale"))
+        assert not manager.paging_lease(lab.identity, "sip:first")
+        assert not manager.sync.authorized_host(lab.data, HOST)
+        assert not await manager.async_file(lab.identity, lab.data["provisioning_token"], MAC + ".cfg", peer_host=HOST)
+        assert not lab.notify
+    finally:
+        lab.hass.set_state(before)
+        await manager.async_close()
+        lab.runtime.physical_phones = None
+        lab.runtime.services.release("sip_application", application)
+        if remove:
+            remove()
+
+
+@pytest.mark.parametrize("reason", [
+    "address_reused", "mac_moved", "model", "mac", "flow", "sibling", "expired",
+    "pending", "receipt", "revision", "rotation", "unloaded",
+])
+async def test_restored_phone_presentation_rejects_conflicts_before_dhcp(desk, reason):
+    from custom_components.voip_stack.core.sip_contacts import ContactLease
+
+    lab = desk
+    await edit(lab, lines=LINE)
+    user = await fetch(lab)
+    await register(lab, user)
+    lab.leases.clear()
+    contact, = lab.registrar.registered_contacts("first")
+    lease = ContactLease("first", contact.contact_uri, contact.capability_generation)
+    assert lab.manager.contact_presentation(lease) == {"explicit_idle"}
+    if reason == "address_reused":
+        lab.leases.append(SimpleNamespace(ip=HOST, macaddress="00:11:22:33:44:55"))
+    elif reason == "mac_moved":
+        lab.leases.append(SimpleNamespace(ip=NEXT, macaddress=MAC))
+    elif reason == "model":
+        contact.user_agent = f"Demo D2 {MAC}"
+    elif reason == "mac":
+        contact.user_agent = "Demo D1 001122334455"
+    elif reason == "flow":
+        contact.call_id = "another-flow"
+    elif reason == "sibling":
+        await register(lab, user, port=5063, ua="Other")
+    elif reason == "expired":
+        contact.expires_at = 0
+    elif reason == "pending":
+        lab.state["sync_binding"]["pending"] = "first"
+    elif reason == "receipt":
+        lab.state.pop("device_download_identity")
+    elif reason == "revision":
+        lab.state["device_download_revision"] = "older"
+    elif reason == "rotation":
+        await edit(lab, provisioning_token="rotated")
+    else:
+        lab.remove_profile()
+    assert not lab.manager.contact_presentation(lease)
+    for lookup in (lab.manager.dialog_presentation, lab.manager.dialog_presentation_batch()):
+        assert not lookup("first", (HOST, 5062), "UDP")
+    assert not lab.manager.paging_lease(lab.identity, "sip:first")
+
+
+async def test_missing_local_profile_reports_error_when_startup_finishes(desk):
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+    from homeassistant.core import CoreState
+
+    lab = desk
+    await lab.manager.async_close()
+    lab.runtime.physical_phones = None
+    lab.remove_profile()
+    manager = lab.runtime.physical_phones = PhysicalPhoneProvisioner(lab.hass, lab.entry)
+    before = lab.hass.state
+    lab.hass.set_state(CoreState.starting)
+    try:
+        await manager.async_start()
+        await lab.hass.async_block_till_done()
+        assert not manager.states[lab.identity].get("error") and not manager.files
+        lab.hass.set_state(CoreState.running)
+        lab.hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await lab.hass.async_block_till_done()
+        assert manager.states[lab.identity]["state"] == "error" and not manager.files
+    finally:
+        lab.hass.set_state(before)
+        await manager.async_close()
+        lab.runtime.physical_phones = None
