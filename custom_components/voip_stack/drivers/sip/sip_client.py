@@ -480,6 +480,12 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         if self._invite_transaction_active:
             with contextlib.suppress(Exception):
                 self.cancel()
+            if not self._has_signaling_path():
+                # The transport may have closed while the initial INVITE
+                # was still listening for a late reply. Wake its sole reader.
+                for transaction in (self._invite_transaction, self._cancel_transaction):
+                    if transaction is not None:
+                        transaction.reset_deadline(0)
         # Detach and release media before the first cancellation point.  SIP
         # TCP shutdown can wait on a congested writer, but it must never hold
         # video sockets or an allocator reservation hostage.
@@ -1009,9 +1015,9 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
     def _has_signaling_path(self) -> bool:
         if self._reused_flow_send is not None:
             return True
-        if self.signaling_transport in {"TCP", "TLS"}:
-            return self.writer is not None
-        return self.transport is not None
+        flow = self.writer if self.signaling_transport in {"TCP", "TLS"} else self.transport
+        closing = getattr(flow, "is_closing", None)
+        return flow is not None and (closing is None or not closing())
 
     def matches_local_invite_source(self, invite, *, listener_hosts, listener_port: int) -> bool:
         """Correlate an initial local INVITE with this owned signaling flow."""

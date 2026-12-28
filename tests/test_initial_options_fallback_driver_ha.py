@@ -139,6 +139,37 @@ async def test_final_busy_timeout_cancel_and_contact_replacement_never_trigger_p
     assert not value['invalidated'] and value['dialog'] is None
 
 
+@pytest.mark.parametrize('late_trying', [False, True])
+async def test_lost_udp_transport_retires_the_silent_invite_reader(socket_enabled, late_trying):
+    """A closed socket cannot deliver a late INVITE or CANCEL response."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+        peer.bind(('127.0.0.1', 0))
+        peer.setblocking(False)
+        client = SipCallClient(local_ip='127.0.0.1', local_name='HA', local_sip_port=0,
+            local_rtp_port=41000, audio_profile=profile(known=False))
+        try:
+            assert await client.invite(target='peer', remote_host='127.0.0.1',
+                remote_sip_port=peer.getsockname()[1], timeout=.1) == 'timeout'
+            reader = client.retiring_initial_invite
+            assert reader is not None and not reader.done()
+            if late_trying:
+                loop = asyncio.get_running_loop()
+                async with asyncio.timeout(1):
+                    raw, address = await loop.sock_recvfrom(peer, 65535)
+                    invite = sip.parse_message(raw)
+                    assert invite.method == 'INVITE'
+                    await loop.sock_sendto(peer, sip.build_uas_response(invite, 100, 'Trying'), address)
+                    cancel = sip.parse_message(await loop.sock_recv(peer, 65535))
+                assert cancel.method == 'CANCEL' and cancel.header('Via') == invite.header('Via')
+                assert not reader.done()
+            client.transport.close()
+            await asyncio.wait_for(client.close(), 1)
+            assert reader.done() and reader.result() == 'cancelled'
+            assert client._closed and client.transport is None
+        finally:
+            await client.close()
+
+
 @pytest.mark.parametrize('known,observation_current', [(False, True), (True, False)])
 async def test_unknown_or_expired_observation_uses_only_the_baseline_without_a_profile_retry(
     socket_enabled, known, observation_current,
