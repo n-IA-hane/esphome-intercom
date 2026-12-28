@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from homeassistant.core import HomeAssistant, callback
 
@@ -91,7 +91,7 @@ class HAEventServices:
 
         runtime = require_runtime_data(self.hass)
         options = frozenset()
-        if recipient is not None and runtime.physical_phones is not None and not target.startswith("parking:"):
+        if recipient is not None and runtime.physical_phones is not None:
             handset = recipient.username, recipient.address, recipient.transport
             phones = runtime.physical_phones
             if presentations is None:
@@ -114,6 +114,11 @@ class HAEventServices:
                 and not any(state.state != "terminated" for state in states)):
             identity = recipient.previous_id or (states[0].identity if states else target)
             return (IndicatorState(identity, "terminated", "recipient"),)
+        if "hold_as_busy" in options:
+            # Omit the optional rendering indication only for this subscriber.
+            # Project before comparing snapshots, including on a fresh SUBSCRIBE.
+            return tuple(replace(state, held=False, rendering="") if state.held or state.rendering else state
+                         for state in states)
         return states
 
     def observe_dialogs(self, changed: Callable[[DialogIndex], None]) -> Unsubscribe:

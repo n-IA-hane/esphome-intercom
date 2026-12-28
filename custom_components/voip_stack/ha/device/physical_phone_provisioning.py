@@ -318,7 +318,7 @@ class PhysicalPhoneProvisioner:
                     and len(matches) == 1 and self.sync.authorized_host(phone, address[0])
                     and self.sync.confirmed_flow(saved, matches[0])
                     and matches_handset(phone, spec, matches[0], address[0])):
-                return options & {"explicit_idle", "login_available"}
+                return options & {"explicit_idle", "login_available", "hold_as_busy"}
             matches = self._device_contacts(phone, matches)
         return options if len(matches) == 1 else frozenset()
 

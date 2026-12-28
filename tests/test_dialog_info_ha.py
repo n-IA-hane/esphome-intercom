@@ -631,3 +631,56 @@ async def test_explicit_idle_display_retires_the_same_dialog_and_leaves_other_cl
         assert (await current()).find("d:dialog", NS) is None
     finally:
         lab.runtime.physical_phones = None
+
+
+async def test_blf_hold_as_busy_is_per_recipient_on_change_and_resubscribe(lab, blf):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from custom_components.voip_stack.drivers.sip.dialog_info import DialogState
+
+    methods, notifications, send = blf
+    desk = ("127.0.0.3", 5060)
+    other = ("127.0.0.3", 5062)
+    methods.registrar.registrations["other"] = SipRegistration(
+        "watcher", "sip:watcher@127.0.0.3:5062", *other, "UDP", time.time() + 300)
+
+    def preferences(username, address, transport):
+        return {"hold_as_busy", "explicit_idle"} if address == desk else set()
+
+    lab.runtime.physical_phones = SimpleNamespace(
+        dialog_presentation=preferences, dialog_presentation_batch=lambda: preferences)
+    active = DialogState("a", "confirmed", "recipient", "wire", "tag1", "tag2",
+                         local_target="sip:101@192.0.2.1", peer_user="302")
+    held = replace(active, held=True, rendering="no")
+    dialogs = {"bedroom0": (active,)}
+
+    async def current():
+        message = await asyncio.wait_for(notifications.get(), 1)
+        return ElementTree.fromstring(message.body)
+
+    try:
+        for index, address in enumerate((desk, other)):
+            initial = await methods.handle(subscribe(call_id=f"desk-{index}"), address, "UDP", send)
+            initial.follow_up_scheduler()
+            await current()
+        methods._notify_dialog_changes(dialogs=dialogs)
+        for _ in range(2):
+            assert (await current()).findtext("d:dialog/d:state", None, NS) == "confirmed"
+        dialogs["bedroom0"] = (held,)
+        methods._notify_dialog_changes(dialogs=dialogs)
+        # Only the standard subscriber sees the change, the desk stays busy.
+        assert (await current()).find("d:dialog/d:local/d:target/d:param", NS) is not None
+        await lab.hass.async_block_till_done()
+        assert notifications.empty()
+        from unittest.mock import patch
+        with patch("custom_components.voip_stack.ha.presentation.dialog_info.snapshot", return_value=(held,)):
+            again = await methods.handle(subscribe(call_id="desk-renewal"), desk, "UDP", send)
+            again.follow_up_scheduler()
+            doc = await current()
+        item = doc.find("d:dialog", NS)
+        assert item.findtext("d:state", None, NS) == "confirmed"
+        assert item.get("call-id") == "wire" and item.find("d:remote/d:identity", NS) is not None
+        assert item.find("d:local/d:target/d:param", NS) is None
+        assert dialogs["bedroom0"][0].held and held.rendering == "no"
+    finally:
+        lab.runtime.physical_phones = None
