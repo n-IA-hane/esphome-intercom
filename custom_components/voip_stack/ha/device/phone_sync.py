@@ -258,7 +258,8 @@ class PhoneSync:
         # The next change can return to an earlier revision (A -> B -> A).
         if state.get("apply_attempted_revision") != saved["revision"]:
             state.pop("apply_attempted_revision", None)
-        self.owner.schedule({phone["phone_id"]})
+        # async_file still has to publish the downloaded revision and receipt.
+        self.owner.schedule({phone["phone_id"]}, eager_start=False)
         return True
 
     @staticmethod
@@ -278,32 +279,43 @@ class PhoneSync:
                 self.owner.store.async_delay_save(lambda: self.owner.states, 1)
             return
         contacts = self.contacts(phone, spec, user, candidate=True)
-        if len(contacts) != 1 or contacts[0].registered_at <= saved.get("downloaded_at", float("inf")):
+        if len(contacts) != 1:
             return
-        if saved.get("recovered") and phone.get("host"):
-            # A routed download must be followed by one fresh REGISTER of
-            # the assigned line, not a sibling behind the same gateway.
-            contact = contacts[0]
-            host = phone["host"]
-            now = time.time()
-            prepared = self.owner.files.get(phone["phone_id"])
+        contact = contacts[0]
+        # Handsets can register before fetching their file at boot. Only reuse
+        # that line on a matching DHCP lease, never across account or key changes.
+        early = contact.registered_at <= saved.get("downloaded_at", float("inf"))
+        routed = saved.get("recovered") and phone.get("host")
+        if early and (phone.get("host") or saved.get("recovered")
+                      or not 0 < contact.registered_at < saved.get("downloaded_at", 0)
+                      or saved.get("current", user) != user
+                      or saved.get("endpoint", "") not in ("", saved.get("pending_endpoint"))
+                      or saved.get("registered_revision", saved.get("revision")) != saved.get("revision")):
+            return
+        if early or routed:
+            # contacts() already matched the model, MAC, and authorized address.
+            # An ambiguous source or changed owner cannot prove this delivery.
+            host = contact.source_host
             registrar = self.owner.runtime.services.get("registrar")
+            prepared = self.owner.files.get(phone["phone_id"])
             if (not phone["lines"] or not prepared or self.owner.catalog.current_source(phone) is None
                     or self.owner.authentication_owner(phone) != prepared.dependencies.authentication
                     or saved["pending_host"] != host or self.destination(phone) != user
                     or phone["lines"][0]["endpoint_id"] != saved["pending_endpoint"]
                     or saved["revision"] != state.get("desired_revision")
                     or saved["revision"] != state.get("downloaded_revision")
-                    or saved["downloaded_at"] != state.get("last_download")
-                    or now - saved["downloaded_at"] > _RECOVERY_WINDOW or contact.registered_at > now
                     or not 1 <= contact.source_port <= 65535
                     or contact.transport.lower() != (phone["lines"][0].get("transport") or "udp").lower()
                     or sum(c.source_host == host for c in registrar.registered_contacts(user)) != 1):
                 return
+        if routed:
+            now = time.time()
+            if (contact.source_host != phone["host"] or saved["downloaded_at"] != state.get("last_download")
+                    or now - saved["downloaded_at"] > _RECOVERY_WINDOW or contact.registered_at > now):
+                return
         previous = saved.get("current")
         moved = saved.get("host") != saved.get("pending_host")
         previous_flow = saved.get("flow")
-        contact = contacts[0]
         saved.update(current=user, endpoint=saved.pop("pending_endpoint", ""), host=saved.pop("pending_host"),
                      flow=_flow_id(contact), registered_revision=saved.get("revision"))
         saved.pop("pending", None)

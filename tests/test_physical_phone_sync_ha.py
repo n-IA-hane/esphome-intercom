@@ -874,3 +874,46 @@ async def test_display_survives_a_key_refresh_only_on_the_same_verified_flow(des
         saved[field] = original
     await register(lab, user, seq=2)
     assert lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
+
+
+@pytest.mark.parametrize("relocation", [False, True])
+async def test_registered_handset_download_after_dhcp_move_needs_no_second_renewal(desk, relocation):
+    """The handset can register before it gets its own file through HA's HTTPS proxy."""
+    lab = desk
+    lab.hass.config.external_url = "https://phones.example.org"
+    await edit(lab, lines=LINE)
+    user = ("first", "fixture-only-password")
+    if relocation:
+        await fetch(lab)
+        await register(lab, user)
+    lab.leases[0].ip = NEXT
+    await register(lab, user, host=NEXT)
+    assert not lab.manager.dialog_presentation("first", (NEXT, 5062), "UDP")
+    assert await lab.manager.async_file(lab.identity, lab.data["provisioning_token"], MAC + ".cfg",
+        peer_host="", proxy_candidate=NEXT, internet_file=True, secure=True)
+    await lab.hass.async_block_till_done()
+    assert lab.state["apply_status"] == "registered"
+    assert lab.state["device_download_host"] == NEXT
+    assert lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
+    assert lab.manager.dialog_presentation("first", (NEXT, 5062), "UDP") == {"explicit_idle"}
+    assert not lab.manager.dialog_presentation("first", (HOST, 5062), "UDP")
+    assert not lab.notify
+
+
+@pytest.mark.parametrize("reason", ["other_mac", "sibling", "other_model", "other_transport", "no_timestamp", "reassigned"])
+async def test_registration_before_download_is_not_a_blanket_device_grant(desk, reason):
+    lab = desk
+    if reason == "reassigned":
+        await register(lab, await fetch(lab))
+    await edit(lab, lines=[{**LINE[0], "transport": "tcp"}] if reason == "other_transport" else LINE)
+    ua = {"other_mac": "Demo D1 000000000022", "other_model": f"Demo D2 {MAC}"}.get(reason, UA)
+    user = ("first", "fixture-only-password")
+    await register(lab, user, ua=ua)
+    if reason == "sibling":
+        await register(lab, user, port=5063, ua="Other")
+    if reason == "no_timestamp":
+        lab.registrar.registered_contacts("first")[0].registered_at = 0
+    await fetch(lab)
+    assert lab.state["apply_status"] == "waiting_registration"
+    assert not lab.manager.public_state(lab.identity)["lines"][0]["device_registration_verified"]
+    assert not lab.manager.dialog_presentation("first", (HOST, 5062), "UDP")

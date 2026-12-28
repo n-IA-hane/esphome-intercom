@@ -67,10 +67,16 @@ An integration may supply non-secret `options` for its templates as
 `profile_options` and per-model `presentation` flags for SIP dialog indicators.
 `explicit_idle` sends a terminated dialog with an empty remote party on idle.
 `login_available` lights the login key only while a queue member is available.
-Both require a matching registration address, port and transport. Use the
-configured **Host** IP or, for the managed profiles described below, a verified
-DHCP address. These flags leave the PBX call state, queue membership,
-pause keys and other clients unchanged.
+`hold_as_busy` keeps a monitored line busy while it is on hold. Use this
+for handsets that cannot display the optional SIP rendering parameter.
+These flags apply only to the matching registered handset. They leave call
+state, queue membership and the other clients on the account unchanged.
+
+For managed handsets that read the connected name from a response header,
+`connected_pai` adds P-Asserted-Identity on eligible direct trunk calls.
+The caller must be registered and the number must have one visible directory
+match. This is a handset display preference. The PBX does not send the
+directory name to the provider.
 
 ## Physical phone, line and extension
 
@@ -460,13 +466,19 @@ phone reachable while no user is assigned. The phone registers with a private
 device identity. This identity can receive an instruction to fetch its settings.
 It has no extension, call privileges, directory access or voicemail.
 
-Leave **Host** empty if Home Assistant can see one unique DHCP match for the
-phone's MAC and IPv4 address. If you enter a LAN IP, that address takes
-precedence. To verify the handset for standby registration, it must download
-its own configuration directly on the LAN without a proxy. A remote download
-with a token alone cannot establish that identity. The next authenticated SIP registration must
-match the expected line, address, model and MAC. After an address change, the
-phone must download again and register from the new address.
+Leave **Host** empty when Home Assistant sees a unique DHCP match for the
+phone's MAC and IPv4 address. A manual address takes precedence over DHCP.
+Clear it when moving a phone from a fixed address to a DHCP network.
+**Host** identifies the handset. The provisioning URL tells the handset
+where to find Home Assistant.
+
+A managed handset may register before fetching its file at startup. When
+DHCP, the MAC, model, line, transport and active registration agree, the
+PBX can match that download immediately. After a DHCP address change the
+phone must register and download from the new address, in either order.
+A change of account or a standby enrollment still requires a fresh
+registration after delivery. A remote download link alone cannot prove
+which phone is registered.
 
 When you assign the phone to another user, VoIP Stack sends a SIP `check-sync`
 request to the verified handset while it is idle. Only the previous registration
@@ -551,8 +563,8 @@ finishes after its dependencies change cannot replace the current files.
 prove every setting was applied.
 
 For standby-capable profiles, `waiting_registration` means the phone has
-downloaded the file. `registered` confirms the expected SIP line registered
-afterwards. `offline` means there is no longer a unique matching registration.
+downloaded the file and the PBX is waiting for a matching SIP registration.
+`registered` means the PBX matched the expected line to the handset. `offline` means there is no longer a unique matching registration.
 
 Application metadata is separate: `apply_status: requested` means the native request was
 accepted, not that the phone applied the revision. `apply_status: uncertain` means
