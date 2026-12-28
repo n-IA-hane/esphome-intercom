@@ -101,11 +101,12 @@ delivery method and firmware where known.
 | Fanvil X3U Pro | The manual describes SIP PnP, DHCP, a static server, and TR-069. The directory can serve the device-specific CFG file. | On firmware 2.12.20 the project observed a native apply request, matching download and changed settings. Automatic application is qualified only for this model and firmware. [Fanvil manual](https://www.fanvil.com/upload/files/20220518/134146j8vz.pdf) · [Catalog qualification](https://github.com/n-IA-hane/voip-stack-phone-profiles/blob/04fee24de3d92fc75c4474a51cda07cc2a5e893a/README.md#directory-modes-and-application-capabilities) |
 | Grandstream GRP2614 | Multicast SIP provisioning is configurable. The vendor PBX sends an XML file URL by SIP and a directory by DHCP option 66. The GRP tries `cfg{mac}.xml` when looking in a directory. | The current catalog serves `cfg{mac}.xml` for hardware boot downloads and retains `{mac}.xml` as a compatibility link. SIP PnP supplies the complete file URL; DHCP and manual setup use the directory. Hardware confirmation must still record the requested path and applied revision. [GRP manual](https://documentation.grandstream.com/knowledge-base/grp261x-grp262x-grp263x-series-administration-guide/) · [Grandstream Zero Config](https://documentation.grandstream.com/knowledge-base/zero-config-guide/) |
 
-**Caller photos on X3U Pro 2.12.20.** The phone requested a directory
-thumbnail during a call. It received a matching LDAP entry and a valid
-JPEG, yet the display showed no picture. The tested firmware has a
-separate contact image setting that is off by default. No documented
-provisioning switch was found. See the [display check](https://github.com/n-IA-hane/voip-stack-phone-profiles/blob/819546aba6a7f891644f5f52be5dd0123afca04c/CONTRACT.md#x3u-pro-caller-display).
+**Caller photos on X3U Pro 2.12.20.** A real incoming call displayed
+the correct name and number and the built-in person icon. The phone
+received one matching LDAP entry with a valid JPEG. Enabling contact
+images for directory lookup did not change the icon during ringing or
+after answer. The current profile keeps directory lookup enabled and
+omits that extra setting. See the [display check](https://github.com/n-IA-hane/voip-stack-phone-profiles/blob/7e9f17387b74dd82d0d8164065eca53156e3273d/CONTRACT.md#x3u-pro-caller-display).
 
 For other models the catalog validates the output syntax in software.
 Fanvil profiles generate text or XML named `{mac}.cfg` according to
