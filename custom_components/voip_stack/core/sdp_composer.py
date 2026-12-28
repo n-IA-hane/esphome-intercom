@@ -140,6 +140,12 @@ class SdpOfferDescription:
     video_direction: str
 
 
+def _audio_rtpmap(fmt: RtpPcmFormat) -> str:
+    """Use the RFC 7587 spelling even for peers with case-sensitive audio drivers."""
+    name = "opus" if fmt.encoding == "OPUS" else fmt.encoding
+    return f"a=rtpmap:{fmt.payload_type} {name}/{fmt.sample_rate}/{fmt.channels}"
+
+
 def serialize_offer(
     description: SdpOfferDescription,
     origin_ip: str,
@@ -161,9 +167,7 @@ def serialize_offer(
     if not description.audio_rtcp:
         lines.extend(("b=RS:0", "b=RR:0"))
     for fmt in description.audio_formats:
-        lines.append(
-            f"a=rtpmap:{fmt.payload_type} {fmt.encoding}/{fmt.sample_rate}/{fmt.channels}"
-        )
+        lines.append(_audio_rtpmap(fmt))
         parameters = str(fmt.fmtp or "").strip()
         if not parameters and fmt.encoding == "OPUS":
             parameters = DEFAULT_OPUS_RECEIVE_FMTP
@@ -581,9 +585,7 @@ def build_answer_directional(
     if not audio_rtcp:
         audio_lines.extend(("b=RS:0", "b=RR:0"))
     for fmt in selected:
-        audio_lines.append(
-            f"a=rtpmap:{fmt.payload_type} {fmt.encoding}/{fmt.sample_rate}/{fmt.channels}"
-        )
+        audio_lines.append(_audio_rtpmap(fmt))
         if fmt.encoding == "OPUS":
             opus_fmtp = str(fmt.fmtp or "").strip() or (DEFAULT_OPUS_RECEIVE_FMTP)
             audio_lines.append(f"a=fmtp:{fmt.payload_type} {opus_fmtp}")

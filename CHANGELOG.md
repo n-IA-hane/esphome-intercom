@@ -2,6 +2,13 @@
 
 ## 2027.1.0-dev
 
+### Two-way audio on SIP phones using Opus
+
+Some desk phones accepted a call but started no audio when the SDP named
+the codec in uppercase. VoIP Stack now writes `opus/48000/2` in both offers
+and answers and still accepts either spelling. Codec priorities, payload
+numbers and packet timing stay the same.
+
 ### Keep calls moving while Home Assistant is busy
 
 One audio process handles SIP calls, paging, conference mixing and the

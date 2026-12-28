@@ -73,12 +73,30 @@ class SdpPcmProfileTest(unittest.TestCase):
             recv_rtp_formats=(opus_20, opus_10, pcm_10),
         )
 
-        self.assertEqual(offer.count(" OPUS/48000/2\r\n"), 1)
+        self.assertEqual(offer.count(" opus/48000/2\r\n"), 1)
         # Every advertised mapping accepts the same media-level receiver preference.
         self.assertIn("a=ptime:10\r\n", offer)
         self.assertIn(" L16/16000/1\r\n", offer)
         self.assertEqual([(fmt.payload_type,fmt.encoding) for fmt in sdp.offered_pcm_formats(offer)],
                          [(98,"OPUS"),(97,"L16")])
+
+    def test_opus_answers_use_the_registered_spelling_without_remapping_payloads(self):
+        # The SIP stack can accept a case-insensitive name while its audio
+        # backend uses a case-sensitive codec lookup. Exercise both spellings.
+        for pt, name in ((98, "OPUS"), (111, "opus"), (107, "OpUs")):
+            with self.subTest(payload=pt, name=name):
+                remote = (
+                    "v=0\r\no=- 1 1 IN IP4 192.0.2.2\r\ns=Phone\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\n"
+                    f"m=audio 11852 RTP/AVP {pt}\r\na=rtpmap:{pt} {name}/48000/2\r\n"
+                    "a=ptime:20\r\na=sendrecv\r\n"
+                )
+                (opus,) = sdp.offered_pcm_formats(remote)
+                self.assertEqual(opus.encoding, "OPUS")
+                answer = sdp.build_answer_directional("192.0.2.1", "192.0.2.1", 40000,
+                    opus, opus, remote_sdp=remote)
+                self.assertIn(f"a=rtpmap:{pt} opus/48000/2\r\n", answer)
+                self.assertIn("a=ptime:20\r\n", answer)
+                self.assertIn(f"a=fmtp:{pt} ", answer)
 
     def test_video_offer_has_one_mapping_per_payload_type(self) -> None:
         local = [audio_format.AudioFormat(16000, "s16le", 1, 20)]

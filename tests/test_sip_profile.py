@@ -93,7 +93,7 @@ class SipProfileTest(unittest.TestCase):
                 audio_format.AudioFormat(8000, "s16le", 1, 20),
             ],
         )
-        self.assertNotIn("OPUS/48000/2", body)
+        self.assertNotIn("opus/48000/2", body.lower())
         self.assertNotIn("PCMA/8000", body)
         self.assertNotIn("PCMU/8000", body)
 
@@ -117,7 +117,7 @@ class SipProfileTest(unittest.TestCase):
                 include_common_codecs=True,
                 codec_policy=CodecPolicy(audio=("OPUS","G722","PCMA","PCMU","L16","L24","PCM")))
         self.assertIn("m=audio 40000 RTP/AVP 98 9 8 0", ordered)
-        self.assertIn("a=rtpmap:98 OPUS/48000/2", body)
+        self.assertIn("a=rtpmap:98 opus/48000/2", body)
         self.assertIn(
             "a=fmtp:98 stereo=0;sprop-stereo=0;maxaveragebitrate=28000",
             body,
@@ -138,7 +138,7 @@ class SipProfileTest(unittest.TestCase):
                 list(audio_format.HA_TRUNK_AUDIO_FORMATS),
                 include_common_codecs=True,
             )
-        self.assertNotIn(" OPUS/", body)
+        self.assertNotIn(" opus/", body.lower())
         self.assertNotIn(" G722/", body)
         self.assertIn("a=rtpmap:8 PCMA/8000/1", body)
         self.assertIn("a=rtpmap:0 PCMU/8000/1", body)

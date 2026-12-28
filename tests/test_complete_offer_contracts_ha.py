@@ -169,7 +169,7 @@ class IndependentPeer(asyncio.DatagramProtocol):
             # The independent peer requires the explicit PT or its actual fixed
             # legacy packet time, rather than echoing the production planner.
             mapping=re.search(rb"^a=rtpmap:(\d+) L16/48000/1\r?$",request.body,re.MULTILINE) if self.wide_pcm else None
-            accepted=(mapping is not None and b"a=ptime:10\r\n" in request.body) if self.wide_pcm else b"a=rtpmap:110 OPUS/48000/2\r\n" in request.body
+            accepted=(mapping is not None and b"a=ptime:10\r\n" in request.body) if self.wide_pcm else b"a=rtpmap:110 opus/48000/2\r\n" in request.body
             if not accepted:
                 self.transport.sendto(sip.build_response(488,"Not Acceptable Here",headers),address)
                 return
@@ -252,13 +252,13 @@ def test_common_offer_uses_actual_directional_backend_probes(monkeypatch):
     try:
         body=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,
             list(HA_TRUNK_AUDIO_FORMATS),list(HA_TRUNK_AUDIO_FORMATS),include_common_codecs=True)
-        assert " OPUS/" not in body and " G722/" not in body
+        assert " opus/" not in body.lower() and " G722/" not in body
         assert "a=rtpmap:0 PCMU/8000/1\r\n" in body
         assert "a=rtpmap:8 PCMA/8000/1\r\n" in body
         receive=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,
             list(HA_TRUNK_AUDIO_FORMATS),list(HA_TRUNK_AUDIO_FORMATS),include_common_codecs=True,
             audio_direction="recvonly")
-        assert " OPUS/" in receive and " G722/" in receive
+        assert " opus/" in receive and " G722/" in receive
     finally:
         codec_capabilities.codec_available.cache_clear()
 
@@ -277,7 +277,7 @@ def test_receive_only_offer_never_allocates_a_transmit_encoder(monkeypatch):
             list(HA_TRUNK_AUDIO_FORMATS),list(HA_TRUNK_AUDIO_FORMATS),include_common_codecs=True,
             audio_direction="recvonly",codec_policy=CodecPolicy(audio=("OPUS","G722","PCMU")))
         assert allocated==[]
-        assert " OPUS/" in body and " G722/" in body and " PCMU/" in body
+        assert " opus/" in body and " G722/" in body and " PCMU/" in body
     finally:
         codec_capabilities.codec_available.cache_clear()
 
