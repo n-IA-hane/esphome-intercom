@@ -169,6 +169,7 @@ ha_tests=(
   tests/test_retained_video_refusal_ha.py
   tests/test_optional_video_connection_ha.py
   tests/test_native_browser_authorization_chromium_ha.py
+  tests/test_registered_call_photo_chromium_ha.py
   tests/test_browser_audio_main_stall_ha.py
   tests/test_unprivileged_sipp_ha.py
   tests/test_native_route_precedence_ha.py
@@ -289,6 +290,7 @@ ha_tests=(
   tests/test_browser_paging_source_ha.py
   tests/test_queue_call_ha.py
   tests/test_queue_baresip_ha.py
+  tests/test_baresip_call_pictures_ha.py
   tests/test_phone_routing_ha.py
   tests/test_phone_settings_ha.py
   tests/test_phone_policy_runtime_ha.py
@@ -666,11 +668,15 @@ PY
       tests/test_dashboard_incoming_layout_browser.py
       tests/test_dashboard_intent_browser.py
       tests/test_dashboard_contact_projection_browser.py
+      tests/test_dashboard_identity_browser.py
+      tests/test_dashboard_late_video_browser.py
       tests/test_dashboard_rebind_browser.py
       tests/test_phonebook_card_browser.py
       tests/test_frontend_card_browser_layout.py
       tests/test_frontend_card_ux_browser.py
       tests/test_frontend_call_hold_browser.py
+      tests/test_frontend_call_photo_browser.py
+      tests/test_frontend_answer_coalescing.py
       tests/test_esp_mirror_editor_browser.py
       tests/test_remote_screen_browser.py
       tests/test_esp_mirror_native_controls_browser.py

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from ...core import sip
 
 
@@ -37,11 +39,12 @@ def icon_identity(message: sip.SipMessage, header: str) -> str:
     return str(uri)
 
 
-def updated_icon(message: sip.SipMessage, previous_identity: str, *, username: str = "") -> str | None:
+def updated_icon(message: sip.SipMessage, previous_identity: str, *, username: str = "",
+                 allowed: Callable[[str], bool] | None = None) -> str | None:
     """An ordinary refresh retains the picture. A changed party cannot inherit it."""
     identity = icon_identity(message, "From")
     if not identity or (username and sip.parse_sip_uri(identity).user.casefold() != username.casefold()):
         return ""
     if message.header_values("Call-Info"):
-        return sip.call_info_icon(message)
+        return sip.call_info_icon(message, allowed=allowed)
     return None if identity == previous_identity else ""

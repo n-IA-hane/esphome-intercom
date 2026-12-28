@@ -6,6 +6,7 @@ import pytest
 from custom_components.voip_stack.drivers.sip.calls import current_icon_uri
 from .test_automation_originate_ha import lab as lab
 from .test_peer_trunk_ingress_ha import bind_peer, peer_client
+from .test_contact_photo_http_ha import book_lab as book_lab, photo_lab as photo_lab
 from .test_trunk_calls_ha import trunks as trunks
 
 
@@ -17,6 +18,7 @@ async def test_digest_peer_icon_is_private_and_never_blindly_propagated(lab, pri
     bind_peer(lab)
     caller = peer_client("UDP")
     url = "https://provider.invalid/call-media"
+    lab.hass.config.allowlist_external_urls.add("https://provider.invalid/")
     build = caller._build_pending_invite
     headers = f"Call-Info: <{url}>;purpose=icon\r\n" + ("Privacy: id\r\n" if privacy else "")
     caller._build_pending_invite = lambda: build().replace(b"\r\n\r\n", b"\r\n" + headers.encode() + b"\r\n", 1)
@@ -49,6 +51,7 @@ async def test_local_digest_phone_needs_its_own_authenticated_contact(lab, regis
         lambda: SipDatagramQueueProtocol(caller.queue), local_addr=("127.0.0.7", 0))
     caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
     url = "https://provider.invalid/local-picture"
+    lab.hass.config.allowlist_external_urls.add("https://provider.invalid/")
     caller.caller_icon = url
     try:
         if registered_here:
@@ -125,3 +128,91 @@ async def test_provider_answer_and_update_change_the_same_live_picture(trunks, h
             if active.live:
                 await trunks.calls.request_termination(active.call_id, legacy_intent_from(TerminationIntent, "test_cleanup"))
         await drain_tasks(tasks)
+
+
+@pytest.mark.parametrize("case", ["mixed", "unlisted", "unreachable", "private", "hidden", "revoke"])
+async def test_registered_source_and_local_fallback_obey_photo_visibility(photo_lab, monkeypatch, case):
+    from unittest.mock import AsyncMock
+    from urllib.parse import urlsplit
+    from homeassistant.components.http import ApiConfig
+    from custom_components.voip_stack.core import sip
+    from custom_components.voip_stack.core.sip_invite_size import InviteSizePolicy
+    from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
+    from custom_components.voip_stack.ha.configuration.destination_visibility import viewer_id
+    from custom_components.voip_stack.ha.contacts import call_photo, photo_http
+    from custom_components.voip_stack.ha.contacts.photos import normalize_photo
+    from custom_components.voip_stack.ha.runtime.entry import sip_registrar
+    from .test_automation_originate_ha import (
+        PHONE_CAPABILITIES, PHONE_PASSWORD, register_client_capabilities, register_shared_phone,
+    )
+    from .test_contact_photo_http_ha import get, png
+
+    lab = photo_lab
+    hass = lab.hass
+    hass.config.api = ApiConfig("127.0.0.1", "127.0.0.1", 8123, False)
+    if case != "unlisted":
+        hass.config.allowlist_external_urls.add("https://provider.invalid/avatars/")
+    lab.store.set_fallback_photos({("sip_account", "bedroom1"): lab.pid})
+    account = viewer_id(lab.entry, "bedroom1")
+    assert account and viewer_id(lab.entry, "bedroom0")
+    if case == "hidden":
+        lab.store.set_destination_visibility(account, "hidden")
+    local = photo_http.photo_path(lab.token, lab.pid)
+    monkeypatch.setattr(photo_http, "person_photo_url", lambda *_: "http://127.0.0.1:8123" + local)
+    remote = "https://provider.invalid/avatars/source.png"
+    blue = normalize_photo(png("blue"))
+    fetch = AsyncMock(return_value=blue if case == "mixed" else None)
+    monkeypatch.setattr(call_photo, "_fetch", fetch)
+    await register_shared_phone(lab, 0, network=True, user_agent="ESPHome-VoIP-Stack Call-Info-Icon/1")
+    row = next(item for item in sip_registrar(hass).registered_roster_entries() if item.id == "bedroom0")
+    lab.roster[next(i for i, current in enumerate(lab.roster) if current.id == row.id)] = row
+    lab.runtime.directory.replace(lab.roster)
+    caller = peer_client("UDP", caller="bedroom1", username="bedroom1", password=PHONE_PASSWORD)
+    caller.transport, caller.protocol = await hass.loop.create_datagram_endpoint(
+        lambda: SipDatagramQueueProtocol(caller.queue), local_addr=("127.0.0.7", 0))
+    caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
+    caller.invite_size_policy = InviteSizePolicy(path_mtu=8192)
+    caller.caller_icon = remote
+    build = caller._build_pending_invite
+    prefix = b'Call-Info: <https://other.invalid/info>;purpose=info;label="Hello, office", ' \
+             b'<https://other.invalid/first.png>;purpose=icon\r\n'
+    if case == "private":
+        prefix += b"Privacy: id\r\n"
+    caller._build_pending_invite = lambda: build().replace(b"Call-Info: ", prefix + b"Call-Info: ", 1)
+    screen = lab.phones[0]
+    screen.auto_answer = False
+    try:
+        await register_client_capabilities(lab, 1, caller, PHONE_CAPABILITIES)
+        assert await caller.invite(target="bedroom0", remote_host="127.0.0.1",
+                                   remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=4) == "ringing"
+        await asyncio.wait_for(screen.invited.wait(), 2)
+        assert remote not in str(screen.invites[0].headers)
+        assert "other.invalid" not in str(screen.invites[0].headers)
+        picture = sip.call_info_icon(screen.invites[0])
+        fetch.assert_not_awaited()
+        if case in {"private", "hidden"}:
+            assert not picture
+        elif case == "unlisted":
+            assert urlsplit(picture).path == local
+            assert (await get(hass, lab.token, lab.pid + ".jpg")).status == 200
+            fetch.assert_not_awaited()
+        else:
+            path = urlsplit(picture).path
+            assert path.startswith("/api/voip_stack/contact_photo/") and path != local
+            token, filename = path.split("/")[-2:]
+            if case == "revoke":
+                lab.store.set_destination_visibility(account, "hidden")
+            response = await get(hass, token, filename)
+            if case == "revoke":
+                assert response.status == 404
+                fetch.assert_not_awaited()
+            else:
+                fetch.assert_awaited_once_with(hass, remote)
+                assert response.status == 200
+                assert response.body == (blue if case == "mixed" else await lab.photos.async_read(lab.pid))
+        screen.answer()
+        assert await caller.wait_for_final(timeout=3) == "in_call"
+    finally:
+        await caller.terminate()
+        await caller.close()
+        await lab.store.async_flush()

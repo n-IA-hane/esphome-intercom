@@ -19,6 +19,7 @@ pytestmark = pytest.mark.ha
 @pytest.mark.parametrize("registered,managed,visible,revoke", [
     (True, True, True, False), (False, True, True, False), (True, False, True, False),
     (True, True, False, False), (True, True, True, True),
+    (True, False, True, True), (True, False, False, False), (False, False, True, False),
 ])
 async def test_connected_picture_on_the_calling_registration(lab, monkeypatch, registered, managed, visible, revoke):
     caller = peer_client("UDP", caller="bedroom1", username="bedroom1", password=PHONE_PASSWORD)
@@ -28,19 +29,24 @@ async def test_connected_picture_on_the_calling_registration(lab, monkeypatch, r
     observed = []
     picture = "http://127.0.0.1:8123/api/vsip/" + "B" * 43 + "/" + "9" * 40 + ".png"
 
+    jpeg = "http://127.0.0.1:8123/api/voip_stack/contact_photo/" + "B" * 43 + "/" + "9" * 40 + ".jpg"
+
     def photo(hass, entry, identity, *, viewer):
+        if (identity, viewer) == ("bedroom1", "bedroom0"):
+            # The incoming INVITE also looks up the original caller.
+            return ""
         assert (identity, viewer) == ("bedroom0", "bedroom1")
         return "9" * 40 if visible else ""
 
     monkeypatch.setattr(call_photo, "account_photo_id", photo)
-    monkeypatch.setattr(photo_http, "phone_photo_url", lambda h, r, pid, *, png: picture if png and pid else "")
+    monkeypatch.setattr(photo_http, "phone_photo_url", lambda h, r, pid, *, png: (picture if png else jpeg) if pid else "")
     monkeypatch.setattr(lab.runtime, "physical_phones", SimpleNamespace(
         contact_presentation=lambda lease: {"caller_image_png_96"} if managed and lease.account_username == "bedroom1" else set()))
 
     def capture(raw, address):
         msg = sip.parse_message(raw)
         if msg.method == "UPDATE" or msg.header("CSeq").endswith(" INVITE"):
-            observed.append((msg.status_code or msg.method, msg.header("Caller-Image")))
+            observed.append((msg.status_code or msg.method, msg.header("Caller-Image"), msg.header("Call-Info")))
         receive(raw, address)
 
     try:
@@ -52,17 +58,21 @@ async def test_connected_picture_on_the_calling_registration(lab, monkeypatch, r
         state = await caller.invite(target="bedroom0", remote_host="127.0.0.1",
             remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
         assert state == "ringing"
-        if revoke:
+        handset = managed
+        if revoke and managed:
             managed = False
+        elif revoke:
+            from custom_components.voip_stack.ha.runtime.entry import sip_registrar
+            assert sip_registrar(lab.hass).remove_flow("127.0.0.7", caller.local_sip_port, "UDP")
         assert send_final_response(lab.hass, caller.dialog_ids.call_id, 183, "Session Progress")
         lab.phones[0].answer()
         assert await caller.wait_for_final(timeout=3) == "in_call"
         await caller.terminate()
-        assert {180, 183, 200, "UPDATE"} <= {status for status, _ in observed}
-        expected = picture if registered and (managed or revoke) and visible else ""
-        for status, image in observed:
-            shown = status == 180 or (not revoke and status in {183, 200, "UPDATE"})
-            assert image == (expected if shown else ""), observed
+        assert {180, 183, 200, "UPDATE"} <= {status for status, _, _ in observed}
+        for status, image, icon in observed:
+            shown = registered and visible and (status == 180 or (not revoke and status in {183, 200, "UPDATE"}))
+            assert image == (picture if shown and handset else ""), observed
+            assert icon == (f"<{jpeg}>;purpose=icon" if shown and not handset else ""), observed
     finally:
         await caller.close()
 

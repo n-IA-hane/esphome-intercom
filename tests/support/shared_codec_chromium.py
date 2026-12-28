@@ -180,7 +180,8 @@ with sync_playwright() as runner:
                 elif action == "answer":
                     # The real button deliberately pulses. A user's center click
                     # does not require Playwright's animation-stability gate.
-                    box = page.get_by_role(
+                    surface = page.locator("main > voip-stack-card") if command.get("standalone") else page
+                    box = surface.get_by_role(
                         "button", name="Answer", exact=True
                     ).bounding_box()
                     page.mouse.click(
@@ -212,6 +213,35 @@ with sync_playwright() as runner:
                 elif action == "screenshot":
                     page.screenshot(path=command["path"])
                     result = True
+                elif action == "photo-state":
+                    # Measure the rendered peer image. Never return the URL,
+                    # which contains the capability for the contact photo.
+                    result = page.evaluate("""() => {
+                      function picture(image) {
+                        if (!image) return null;
+                        const box = image.getBoundingClientRect();
+                        const state = {visible: image.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}),
+                          complete: image.complete, width: box.width, height: box.height};
+                        if (image.complete && image.naturalWidth) {
+                          const canvas = document.createElement('canvas');
+                          canvas.width = canvas.height = 1;
+                          const context = canvas.getContext('2d');
+                          context.drawImage(image, 0, 0, 1, 1);
+                          state.rgb = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+                        }
+                        return state;
+                      }
+                      const session = card._accountSnapshot;
+                      const row = card._monitoredCall();
+                      const dashboard = window.siblingCard;
+                      return {state: session?.state, direction: session?.direction,
+                        settled: !card._starting && !card._stopping,
+                        peer: row?.peer_name, supplied: !!row?.peer_photo,
+                        standalone: picture(card.shadowRoot.querySelector('.call-photo')),
+                        dashboard: picture(dashboard?.shadowRoot.querySelector('.owner-call-icon img')),
+                        dashboardPeer: dashboard?._headerCall?.peer_name,
+                        dashboardFallback: dashboard?._els?.callIcon?.hidden === false};
+                    }""")
                 elif action == "snapshot":
                     result = page.evaluate("""()=>hass.callWS({type:'voip_stack/account_state',
                         device_id:window.__voipTestDeviceId,media_client_id:engine.mediaClientId})""")
@@ -279,6 +309,11 @@ with sync_playwright() as runner:
                       window.siblingCard=sibling;
                       return {mediaClientId:engine.mediaClientId};
                     }""", command.get("dashboard", False))
+                    if command.get("stacked"):
+                        page.evaluate("""() => {
+                          card.style.cssText = "display:block;height:345px";
+                          siblingCard.style.cssText = "display:block;height:520px";
+                        }""")
                     page.wait_for_function("""state=>{
                       const snapshot=siblingCard._accountSnapshot || siblingCard._ownerSnapshot;
                       return snapshot?.state===state && snapshot?.call_id===card._accountSnapshot?.call_id;

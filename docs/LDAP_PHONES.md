@@ -187,6 +187,11 @@ homeassistant:
     - "https://pbx.example.org/avatars/"
 ```
 
+When a caller offers multiple images, VoIP Stack selects the first valid
+icon in the message that Home Assistant allows. It ignores other purposes,
+such as an automatic answer instruction. A blocked URL cannot hide a later
+permitted icon. The PBX never passes an external image URL to a phone.
+
 The SIP card, Dashboard and supported phones request a local Home Assistant
 image URL. The PBX fetches the provider image on demand with a two-second
 timeout, without following redirects. It accepts JPEG, PNG and WebP images
@@ -202,12 +207,20 @@ instead. This requires a verified local registration for that device.
 The phone must be able to reach the Home Assistant HTTP server. If the
 link would make a UDP request too large, the call continues without it.
 
-When a managed phone with that capability places a call, VoIP Stack can
-also return the visible account photo during ringing, early media and answer.
-A connected identity UPDATE can carry the new party's photo if the caller
-supports it. A group has no single photo while several members ring. The phone
-decides whether to display the image at each stage. The PBX omits the image
-if the registration or the viewer's access cannot be verified.
+**Outgoing calls.** When a registered phone calls another account, the
+visible picture of the person being called can travel back to the caller
+in `180 Ringing`, `183 Session Progress` and `200 OK`. The usual format is a
+JPEG link in `Call-Info` with `purpose=icon`. A verified profile that needs
+`Caller-Image` gets its PNG link instead. A connected identity UPDATE can
+carry the new party's photo if the caller supports it. A group has no single
+photo while several members ring. The PBX checks the registration and
+the viewer's access before offering the image.
+
+**Checking a phone.** During a call, check whether the phone receives the
+link, requests it over HTTP and displays the returned image. Each step is
+independent. In the lab, bareSIP 4.6.0 received the link but made no image
+request by default. The [Fanvil X3U Pro](PHONE_DISCOVERY_MATRIX.md) looked
+up a picture via LDAP but showed its built-in icon on the call screen.
 
 Home Assistant produces the 96 by 96 PNG only when the phone requests
 it. Up to 16 recent conversions stay in memory. The original JPEG remains

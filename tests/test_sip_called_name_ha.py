@@ -68,7 +68,12 @@ async def test_registered_caller_gets_only_the_listed_number_on_its_own_trunk_ca
         features = {"caller_image_png_96"} if case == "picture" else {"connected_pai"}
         monkeypatch.setattr(runtime.runtime, "physical_phones", SimpleNamespace(
             contact_presentation=lambda _: features))
-        monkeypatch.setattr(call_photo, "connected_phone_photo", lambda *_: "https://pbx.example/phone.png")
+        if case == "picture":
+            def picture(*_, handset):
+                assert handset
+                return "https://pbx.example/phone.png"
+
+            monkeypatch.setattr(call_photo, "connected_phone_photo", picture)
     ids = sip.SipDialogIds(call_id=sip.make_call_id("directory"), local_tag=sip.make_tag())
     target = str(sip.SipUri(NUMBER, *listener))
     local = str(sip.SipUri("bedroom1", *caller.address))

@@ -68,10 +68,13 @@ class CalledDisplay:
 class IconUpdates:
     """A private observer shared only by copies of one admitted ingress."""
 
-    publish: Callable[[str], None] | None = field(default=None, repr=False)
+    publish: Callable[[str | None], None] | None = field(default=None, repr=False)
     connected: Callable[[str], str] | None = field(default=None, repr=False)
+    handset: bool = False
+    withheld: bool = False
     response_status: int = 0
     response_image: str = field(default="", repr=False)
+    allowed: Callable[[str], bool] | None = field(default=None, repr=False)
 
     def picture(self, user: str, *, status: int = 0) -> tuple[tuple[str, str], ...]:
         """Freeze each INVITE response for replay. UPDATE uses the current participant."""
@@ -83,7 +86,7 @@ class IconUpdates:
             url = self.connected(user)
             if status:
                 self.response_status, self.response_image = status, url
-        return image_header(url, handset=True)
+        return image_header(url, handset=self.handset)
 
 
 @dataclass(frozen=True, slots=True)

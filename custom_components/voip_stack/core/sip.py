@@ -13,6 +13,7 @@ ordinary SIP/2.0 messages.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 import hashlib
 import ipaddress
@@ -813,8 +814,8 @@ def _split_semicolon_params(value: str) -> tuple[str, tuple[tuple[str, str | Non
     return head, tuple(params)
 
 
-def call_info_icon(message: SipMessage) -> str:
-    """Read an explicit RFC 3261 icon hint. This never authorizes URL access."""
+def call_info_icon(message: SipMessage, *, allowed: Callable[[str], bool] | None = None) -> str:
+    """Select the first explicit, valid RFC 3261 icon accepted by the caller."""
     for value in message.header_values("Call-Info"):
         if len(value) > MAX_SIP_MESSAGE_BYTES or any(ord(c) < 32 and c != "\t" for c in value):
             continue
@@ -837,7 +838,8 @@ def call_info_icon(message: SipMessage) -> str:
             try:
                 parsed = urlsplit(uri)
                 if (parsed.scheme in ("http", "https") and parsed.hostname and parsed.port != 0
-                        and not parsed.netloc.endswith(":") and not set("@%").intersection(parsed.netloc)):
+                        and not parsed.netloc.endswith(":") and not set("@%").intersection(parsed.netloc)
+                        and (allowed is None or allowed(uri))):
                     return uri
             except ValueError:
                 continue

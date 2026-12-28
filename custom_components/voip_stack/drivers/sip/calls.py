@@ -127,15 +127,22 @@ def _bind_caller_icon(session, invite):
     updates = getattr(invite, "icon_updates", None)
     if updates is None or updates.publish is not None or invite.call_id != session.call_id:
         return
+    if updates.withheld:
+        session.caller_photo_withheld = True
+        return
     owner = ref(session)
     session.caller_icon_endpoint_id = "" if invite.received_via_trunk else invite.identified_source_endpoint_id
     session.caller_icon_uri = invite.caller_icon_uri
 
-    def publish(uri: str):
+    def publish(uri: str | None):
         session = owner()
-        if session is None or not session.live or session.caller_icon_uri == uri:
+        if session is None or not session.live:
             return
-        session.caller_icon_uri = uri
+        withheld = uri is None
+        if session.caller_icon_uri == (uri or "") and session.caller_photo_withheld == withheld:
+            return
+        session.caller_photo_withheld = withheld
+        session.caller_icon_uri = uri or ""
         session.icon_changed()
 
     updates.publish = publish

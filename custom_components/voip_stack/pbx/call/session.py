@@ -447,6 +447,7 @@ class CallSession:
         # Never put untrusted image hints in public metadata or activity history.
         self.caller_icon_uri: str | None = None
         self.caller_icon_endpoint_id = ""
+        self.caller_photo_withheld = False
         self.icon_revision = 0
         self.callee = ""
         self.route_kind = ""

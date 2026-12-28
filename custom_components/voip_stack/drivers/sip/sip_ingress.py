@@ -191,6 +191,7 @@ def authorize_initial_invite(
 def apply_caller_identity(
     request: SipMessage, classified: SipInitialInvite, *,
     trunk_config: Callable[[str], dict[str, Any]], display_name: Callable[[str, str], str],
+    icon_allowed: Callable[[str], bool] | None = None,
 ) -> SipInitialInvite:
     """Resolve an admitted identity while honoring the peer's SIP privacy headers."""
     if classified.received_via_trunk:
@@ -209,8 +210,8 @@ def apply_caller_identity(
             # All subsequent presentations and forwarded legs use the private identity.
             label = classified.caller if classified.caller.casefold() in _WITHHELD else "Anonymous"
             return replace(classified, caller=label, caller_uri=SipUri("anonymous", "anonymous.invalid"),
-                           caller_route="anonymous")
-        return classified
+                           caller_route="anonymous", icon_updates=IconUpdates(withheld=True))
+        return replace(classified, icon_updates=IconUpdates(withheld=True))
     # For local users admission alone does not establish a registered phone.
     # incoming_contact already matched the authenticated account, flow and Contact.
     account = classified.authenticated_username.casefold()
@@ -219,8 +220,12 @@ def apply_caller_identity(
                    and user.casefold() == account and contact is not None
                    and contact.account_username.casefold() == account and len(contact.contact_leases) == 1
                    and contact.contact_leases[0].account_username.casefold() == account)
-    if (classified.received_via_trunk or local_phone) and user and icon_identity(request, "From"):
-        classified = replace(classified, caller_icon_uri=call_info_icon(request), icon_updates=IconUpdates())
+    if classified.received_via_trunk or local_phone:
+        if user and icon_identity(request, "From"):
+            classified = replace(classified, caller_icon_uri=call_info_icon(request, allowed=icon_allowed),
+                                 icon_updates=IconUpdates(allowed=icon_allowed))
+        else:
+            classified = replace(classified, icon_updates=IconUpdates(withheld=True))
     number_key = normalize_roster_key(user)
     # Resolve a trunk's admitted number, never a provider-supplied label.
     # An authenticated local account still owns its explicit display name.

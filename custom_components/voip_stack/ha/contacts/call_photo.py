@@ -18,7 +18,7 @@ from .photos import normalize_photo
 _MAX_BYTES = 1024 * 1024
 
 
-def _allowed(hass, uri):
+def icon_url_allowed(hass, uri):
     """Only operator-authorized origins. Never delegate a header URL to a client."""
     if not uri or len(uri) > 2048 or "\\" in uri:
         return False
@@ -78,9 +78,11 @@ class CallPhoto:
         call = runtime.sip.get_session(self.call_id, generation=self.generation) if runtime.sip else None
         if not call or not call.live or call.metadata.get("conference_room"):
             return ""
+        if self.direction == "recipient" and not caller_photo_visible(hass, runtime, call, self.viewer):
+            return ""
         leg = call.artifacts.dial_attempt
         uri = current_icon_uri(call, self.direction, leg.incoming_presentation if leg else None)
-        return uri if uri and self.key(uri) == pid and _allowed(hass, uri) else ""
+        return uri if uri and self.key(uri) == pid and icon_url_allowed(hass, uri) else ""
 
     async def read(self, hass, runtime, pid, png):
         # Fetch lazily on the HTTP path. A slow provider never delays SIP signaling.
@@ -95,21 +97,25 @@ class CallPhoto:
         data = self.jpeg
         if data and png:
             data = await hass.async_add_executor_job(photos._encode_phone_png, data)
-        if not data and self.fallback:
-            from .photo_http import offered_photo
-
-            call = runtime.sip.get_session(self.call_id, generation=self.generation)
+        if not data and self.fallback and self.direction == "recipient":
+            call = runtime.sip.get_session(self.call_id, generation=self.generation) if runtime.sip else None
             dial = call.artifacts.dial_attempt if call and call.live else None
             offer = dial.incoming_presentation if dial else None
-            if (self.direction == "recipient" and offer and offer.caller_photo_ref
-                    and offered_photo(hass, self.viewer, offer.caller_photo_ref) == self.fallback):
+            if call and call.live and _recipient_fallback(hass, call, self.viewer, offer) == self.fallback:
                 data = await (photos.async_read_phone_png(self.fallback) if png else photos.async_read(self.fallback))
+                if _recipient_fallback(hass, call, self.viewer, offer) != self.fallback:
+                    return None
         return data if self.current(hass, runtime, pid) else None
 
 
 def call_photo_id(hass, runtime, session, direction, viewer, offer, fallback):
+    if direction == "recipient":
+        if not caller_photo_visible(hass, runtime, session, viewer):
+            return ""
+        if session.caller_icon_endpoint_id:
+            fallback = _recipient_fallback(hass, session, viewer, offer)
     uri = current_icon_uri(session, direction, offer)
-    if not _allowed(hass, uri) or runtime.contact_photos is None or runtime.contacts is None:
+    if not icon_url_allowed(hass, uri) or runtime.contact_photos is None or runtime.contacts is None:
         return fallback
     image = CallPhoto(session.call_id, session.generation, direction, viewer, fallback)
     pid = image.key(uri)
@@ -119,6 +125,34 @@ def call_photo_id(hass, runtime, session, direction, viewer, offer, fallback):
             cache.popitem(last=False)
         cache[pid] = image
     return pid
+
+
+def caller_photo_visible(hass, runtime, session, viewer, source=""):
+    """Apply SIP privacy and the current account audience to every picture source."""
+    from ..configuration.entry import config_entry
+
+    if session.caller_photo_withheld:
+        return False
+    identity = source or session.caller_icon_endpoint_id
+    if not identity or runtime.contacts is None:
+        return True
+    entry = config_entry(hass)
+    return bool(entry and entry.runtime_data is runtime and _listed_account(entry, identity, viewer))
+
+
+def _recipient_fallback(hass, session, viewer, offer):
+    """Look up the current visible picture for the original recipient and caller."""
+    from ..configuration.entry import config_entry
+    from .photo_http import offered_photo
+
+    source = session.caller_icon_endpoint_id
+    if source:
+        if source != session.participants.source_endpoint_id or not (entry := config_entry(hass)):
+            return ""
+        return account_photo_id(hass, entry, source, viewer=viewer)
+    if offer and offer.caller_photo_ref:
+        return offered_photo(hass, viewer, offer.caller_photo_ref)
+    return ""
 
 
 def _listed_account(entry, identity, viewer):
@@ -145,6 +179,9 @@ def account_photo_id(hass, entry, identity, *, viewer=""):
     if not key or entry.runtime_data.contact_photos is None:
         return ""
     pid = store.fallback_photo("sip_account", identity)
+    sources = getattr(entry.runtime_data.contact_photos, "sources", None)
+    if pid and sources and sources.origin(("sip_account", identity)) == "person":
+        pid = sources.sip_person_photo(identity)
     if not pid and (contact := store.contact_for_account(entry.entry_id, key)) and contact.enabled:
         if viewer:
             ref = ((contact.source_id, contact.id) if contact.has_directory_target() else ("sip_account", key))
@@ -181,15 +218,24 @@ def connected_phone_name(hass, lease, call_id, viewer, user):
     return peer.name if peer and _listed_account(entry, peer.endpoint_id, viewer) else ""
 
 
-def connected_phone_photo(hass, lease, call_id, viewer, user):
+def connected_phone_photo(hass, lease, call_id, viewer, user, *, handset):
     """Offer the current callee only to the same registered phone that called."""
     from ..configuration.entry import config_entry
     from .photo_http import phone_photo_url
 
     entry = config_entry(hass)
     runtime = entry.runtime_data if entry else None
-    if not runtime or not runtime.physical_phones or "caller_image_png_96" not in runtime.physical_phones.contact_presentation(lease):
+    if not runtime:
         return ""
+    if handset:
+        if not runtime.physical_phones or "caller_image_png_96" not in runtime.physical_phones.contact_presentation(lease):
+            return ""
+    else:
+        registrar = runtime.services.get("registrar")
+        if not registrar or not registrar.enabled or not any(
+                row.contact_uri == lease.uri and row.capability_generation == lease.generation
+                for row in registrar.registered_contacts(lease.account_username)):
+            return ""
     peer = _connected_peer(runtime, call_id, viewer, user)
     if peer is None:
         return ""
@@ -197,6 +243,6 @@ def connected_phone_photo(hass, lease, call_id, viewer, user):
     if not pid:
         return ""
     try:
-        return phone_photo_url(hass, runtime, pid, png=True)
+        return phone_photo_url(hass, runtime, pid, png=handset)
     except (TypeError, ValueError):
         return ""

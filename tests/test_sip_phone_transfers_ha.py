@@ -150,8 +150,9 @@ module_app account.so
             manual = getattr(request, "param", {}).get("manual", ())
             manual = (manual,) if isinstance(manual, str) else manual
             answer_mode = "manual" if name in manual else "auto"
+            signaling = ";transport=tcp" if getattr(request, "param", {}).get("sip_transport") == "TCP" else ""
             accounts.write_text(
-                f'<sip:{name}@127.0.0.1:{lab.runtime.transport_config["sip_port"]}>'
+                f'<sip:{name}@127.0.0.1:{lab.runtime.transport_config["sip_port"]}{signaling}>'
                 f';auth_user={name};auth_pass=isolated-test-only;regint=60;answermode={answer_mode}\n'
             )
             if codecs:

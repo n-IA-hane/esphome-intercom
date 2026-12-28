@@ -95,25 +95,24 @@ def _incoming_icon(hass, member_entry, uri, invite, source_call_id, source_drive
     if source_driver is not None and (source_driver.session is not session or not source_driver.current()):
         return "", False
 
+    from ...contacts.call_photo import call_photo_id, caller_photo_visible
     from ...contacts.photo_http import offered_photo, person_photo_url, phone_photo_url
 
     trunk = (session.routing_origin.inbound_trunk_id or session.routing_origin.ingress == "trunk"
              or getattr(invite, "received_via_trunk", False))
     url = ""
     receiver = runtime.endpoints.by_username(contact.lease.account_username)
-    if receiver:
-        from ...contacts.call_photo import call_photo_id
+    source = source_driver.endpoint_id if source_driver else session.participants.source_endpoint_id
+    if not receiver or not caller_photo_visible(hass, runtime, session, receiver.endpoint_id, "" if trunk else source):
+        return "", False
 
-        pid = ""
-        if offer and offer.caller_photo_ref:
-            pid = offered_photo(hass, receiver.endpoint_id, offer.caller_photo_ref)
-        if trunk or not source_driver or source_driver.endpoint_id == session.participants.source_endpoint_id:
-            pid = call_photo_id(hass, runtime, session, "recipient", receiver.endpoint_id, offer, pid)
+    if trunk or source == session.participants.source_endpoint_id:
+        pid = offered_photo(hass, receiver.endpoint_id, offer.caller_photo_ref) if offer and offer.caller_photo_ref else ""
+        pid = call_photo_id(hass, runtime, session, "recipient", receiver.endpoint_id, offer, pid)
         if pid:
             url = phone_photo_url(hass, runtime, pid, png=png)
     if not url and not trunk:
         # The retained participant owns the next offer during a transfer.
-        source = source_driver.endpoint_id if source_driver else session.participants.source_endpoint_id
         url = person_photo_url(hass, source, png=True) if png else person_photo_url(hass, source)
     if png and len(url) > 127:
         return "", False

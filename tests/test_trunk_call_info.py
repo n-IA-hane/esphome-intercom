@@ -26,6 +26,27 @@ def test_repeated_headers_and_quoted_parameters_do_not_confuse_icon_and_auto_ans
     assert sip.call_info_icon(message) == ICON
 
 
+@pytest.mark.parametrize("separate", [False, True])
+def test_call_info_chooses_first_valid_permitted_icon_in_wire_order(separate):
+    denied = "https://other.invalid/source.png"
+    first = f'<sip:auto@example.test>;answer-after=0, <{denied}>;purpose=icon;verified="true"'
+    rest = (f'<cid:business@example.test>;purpose=jcard;call-reason="Appointments, today", '
+            f'<https://bad.invalid/%00>;purpose=icon, <{ICON}>;purpose=icon, '
+            '<https://provider.invalid/later.jpg>;purpose=icon')
+    fields = (first, rest) if separate else (first + ", " + rest,)
+    message = sip.SipMessage(headers=tuple(("Call-Info", field) for field in fields))
+    checked = []
+
+    def permitted(uri):
+        checked.append(uri)
+        return uri == ICON
+
+    assert sip.call_info_icon(message) == denied
+    assert sip.call_info_icon(message, allowed=permitted) == ICON
+    assert checked == [denied, ICON]
+    assert not sip.call_info_icon(message, allowed=lambda _: False)
+
+
 @pytest.mark.parametrize("value", [
     "<https://example.test/no-purpose>", "<https://example.test>;purpose=info",
     "<https://example.test>;purpose=icon;Purpose=card", "https://example.test;purpose=icon",
@@ -40,10 +61,10 @@ def test_bad_hint_is_ignored(value):
     assert sip.call_info_icon(sip.SipMessage(headers=(("Call-Info", value),))) == ""
 
 
-def admitted(request, trusted=True):
+def admitted(request, trusted=True, *, icon_allowed=None):
     owner = endpoint(trusted=trusted)
     owner.invite_identity_resolver = lambda message, initial: apply_caller_identity(
-        message, initial, trunk_config=lambda _: {}, display_name=lambda *_: "")
+        message, initial, trunk_config=lambda _: {}, display_name=lambda *_: "", icon_allowed=icon_allowed)
     return owner, owner._parse_initial_invite(request, ("127.0.0.1", 5090), authorize=True)
 
 
@@ -62,7 +83,7 @@ def test_trunk_admission_and_privacy_precede_icon(trusted, hidden, user):
 async def test_ingress_update_replaces_or_revokes_only_the_current_icon():
     msg = sip.parse_message(wire_invite())
     msg = replace(msg, headers=(*msg.headers, HINT))
-    owner, initial = admitted(msg)
+    owner, initial = admitted(msg, icon_allowed=lambda url: url.startswith("https://provider.invalid/"))
     addr = ("127.0.0.1", 5090)
     first = owner._parse_invite(msg, addr, initial=initial)
     pending = sip_listener._PendingInvite(msg, addr, "local", "UDP",
@@ -79,14 +100,22 @@ async def test_ingress_update_replaces_or_revokes_only_the_current_icon():
     owner._accept_remote_connected_identity(dialog, update)
     assert current_icon_uri(session, "recipient") == ICON
     owner._accept_remote_connected_identity(dialog, replace(update, headers=(
-        *update.headers, ("Call-Info", f"<{fresh}>;purpose=icon"))))
+        *update.headers, ("Call-Info", "<https://other.invalid/image.png>;purpose=icon"),
+        ("Call-Info", f"<{fresh}>;purpose=icon"))))
     assert current_icon_uri(session, "recipient") == fresh
+    owner._accept_remote_connected_identity(dialog, update)
+    assert current_icon_uri(session, "recipient") == fresh and not session.caller_photo_withheld
     owner._accept_remote_connected_identity(dialog, replace(update, headers=(
         *update.headers, ("Privacy", "id"), HINT)))
     assert not current_icon_uri(session, "recipient")
+    assert session.caller_photo_withheld
+    owner._accept_remote_connected_identity(dialog, update)
+    assert not current_icon_uri(session, "recipient") and session.caller_photo_withheld
     owner._accept_remote_connected_identity(dialog, replace(update, headers=(*update.headers, HINT)))
+    assert current_icon_uri(session, "recipient") == ICON and not session.caller_photo_withheld
     owner._accept_remote_connected_identity(dialog, replace(update, headers=(("From", "<sip:222@caller.example>"),)))
     assert not current_icon_uri(session, "recipient")
+    assert session.caller_photo_withheld
     leg.phase = LegPhase.CLOSED
     owner._accept_remote_connected_identity(dialog, replace(update, headers=(*update.headers, HINT)))
     assert not current_icon_uri(session, "recipient")
@@ -192,7 +221,7 @@ def test_connected_image_retransmissions_and_changed_identity():
 
     first, second = "http://pbx.example/one.png", "http://pbx.example/two.png"
     images = {"101": first, "102": second}
-    icons = IconUpdates(connected=lambda user: images.get(user, ""))
+    icons = IconUpdates(handset=True, connected=lambda user: images.get(user, ""))
     assert icons.picture("101", status=180) == (("Caller-Image", first),)
     assert icons.picture("102", status=200) == (("Caller-Image", second),)
     images.clear()
@@ -206,4 +235,4 @@ def test_connected_image_retransmissions_and_changed_identity():
 def test_unusable_managed_image_is_omitted(value):
     from custom_components.voip_stack.drivers.sip.sip_server_state import IconUpdates
 
-    assert not IconUpdates(connected=lambda _: value).picture("101", status=180)
+    assert not IconUpdates(handset=True, connected=lambda _: value).picture("101", status=180)
