@@ -16,6 +16,7 @@ from aiortc.rtcicetransport import parse_stun_turn_uri
 from homeassistant.components import web_rtc
 
 from ...core.task_runtime import create_deferred_task
+from ...core.trace import call_progress
 from ...drivers.sip.audio_wire import pcm_fields
 from ..runtime.entry import require_runtime_data
 
@@ -94,6 +95,7 @@ class AudioPeer:
             self.answer.set_result(args[0])
         elif op == "connected":
             self.connection_state = "connected"
+            self.codec = args[0]
             self.connected.set()
         elif op == "input" and self.active and time.monotonic() - args[0] < .12:
             self.lease.send(data)
@@ -144,6 +146,7 @@ class AudioPeer:
             raise ConnectionError("WebRTC participant has changed")
         self.active = True
         self.lease.direct = self
+        call_progress(_LOGGER, self.receiver.audio_generation, "Audio: WebRTC | %s", self.codec)
         self.sync()
         if hasattr(self.receiver, "send_pcm"):
             self.reader = create_deferred_task(self._speaker(), name="voip-rtc-speaker")
@@ -204,9 +207,10 @@ class AudioPeer:
 class BrowserUpgrade:
     """Keep the original authenticated socket for signaling and automatic fallback."""
 
-    def __init__(self, hass, lease, ws):
+    def __init__(self, hass, lease, ws, generation):
         self.hass = hass
         self.audio_lease = lease
+        self.audio_generation = generation
         self.ws = ws
         self.servers = servers_for(hass)
         self.peer = self.setup = self.recovery = None
@@ -224,8 +228,10 @@ class BrowserUpgrade:
     async def fallback(self):
         peer, self.peer = self.peer, None
         if peer is not None:
+            reason = "disconnected" if peer.active else "unavailable"
             await peer.close()
             if not self.closed and self.audio_lease.current and not self.ws.closed:
+                call_progress(_LOGGER, self.audio_generation, "Audio: WebRTC %s -> WebSocket | PCM 48 kHz", reason)
                 await self.ws.send_json({"type": "rtc_fallback"})
 
     async def _offer(self, peer):

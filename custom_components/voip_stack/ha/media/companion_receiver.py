@@ -149,6 +149,10 @@ class CompanionReceiver:
     def audio_lease(self):
         return self._lease
 
+    @property
+    def audio_generation(self):
+        return self._prepared.token.generation
+
     def receive_pcm(self, data: bytes):
         """Reframe continuous 48 kHz mono S16LE for the PBX capture clock."""
         if self._lease is None or not self._lease.current:

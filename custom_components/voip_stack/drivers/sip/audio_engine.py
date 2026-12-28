@@ -15,6 +15,7 @@ import logging
 
 from ...core.dtmf import RtpDtmfReport, telephone_event_code
 from ...core.task_runtime import create_deferred_task
+from ...core.trace import call_progress
 from ...core.transactions import after_commit
 from ...pbx.bridge.application_pcm import ApplicationPcmAttachment
 from ...pbx.bridge.pcm_connection import PcmDuplexConnection
@@ -87,7 +88,7 @@ class AudioEngine:
                 await child.close()
                 raise
             self.process = child
-            _LOGGER.info("VoIP Stack audio engine ready (PID %s)", child.pid)
+            call_progress(_LOGGER, 0, "Audio engine ready | PID %s", child.pid)
 
     async def admit(self):
         """Share the in-flight restart; never run one restart per waiting caller."""
@@ -102,7 +103,7 @@ class AudioEngine:
                 else:
                     await self.start()
         except (TimeoutError, RuntimeError, OSError):
-            _LOGGER.warning("SIP admission unavailable while audio engine is restarting")
+            _LOGGER.warning("Audio engine unavailable -> SIP 503 | Service unavailable")
             return False
         return not self.closed and self.process is not None and self.process.running
 
@@ -117,6 +118,7 @@ class AudioEngine:
             if self.process is not None:
                 await self.process.close()
                 self.process = None
+                call_progress(_LOGGER, 0, "Audio engine stopped")
 
     def lost(self, child, reason, *, restart=True):
         if self.closed or child is not self.process:
@@ -135,8 +137,12 @@ class AudioEngine:
         # One immediate recovery. A process that repeatedly dies on startup
         # must not create a respawn loop when nobody is calling.
         now = asyncio.get_running_loop().time()
-        if restart and (not self._last_failure or now - self._last_failure > 10):
-            self._restart = create_deferred_task(self._recover(), name="voip-audio-restart")
+        if restart:
+            if not self._last_failure or now - self._last_failure > 10:
+                call_progress(_LOGGER, 0, "Audio engine lost -> Restarting")
+                self._restart = create_deferred_task(self._recover(), name="voip-audio-restart")
+            else:
+                call_progress(_LOGGER, 0, "Audio engine lost again -> Retry on next call")
         self._last_failure = now
 
     async def _recover(self):

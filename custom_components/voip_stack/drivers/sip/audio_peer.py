@@ -129,7 +129,9 @@ class Peer:
         elif (self.pc.connectionState == "connected" and not self.connected
               and (self.playback or self.channel and self.channel.readyState == "open")):
             self.connected = True
-            self.event("connected")
+            codec = "PCM 48 kHz" if self.channel else (
+                "Opus 48 kHz" if self.adapter and self.adapter.target else "audio track")
+            self.event("connected", codec)
 
     def _track(self, track):
         if track.kind == "audio" and self.reader is None and self.playback:
@@ -143,6 +145,10 @@ class Peer:
                 if self.active:
                     for mono in converter.resample(frame):
                         self.ingest(bytes(mono.planes[0])[:mono.samples * 2])
+        except MediaStreamError:
+            # aiortc ends recv() this way when the remote audio track closes.
+            if track.readyState != "ended":
+                raise
         finally:
             self.fail()
 

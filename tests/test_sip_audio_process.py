@@ -75,6 +75,40 @@ def _assert_reaped(pid):
         os.waitpid(pid, os.WNOHANG)
 
 
+async def test_supervisor_reports_one_restart_then_retries_on_demand(caplog):
+    from custom_components.voip_stack.drivers.sip.audio_engine import AudioEngine
+
+    caplog.set_level("INFO", logger="custom_components.voip_stack")
+    engine = AudioEngine(lambda _: None)
+    try:
+        await engine.start()
+        original = engine.process.pid
+        os.kill(original, signal.SIGKILL)
+        async with asyncio.timeout(5):
+            while engine.process is None or engine.process.pid in (None, original):
+                await asyncio.sleep(.01)
+        _assert_reaped(original)
+        replacement = engine.process.pid
+        os.kill(replacement, signal.SIGKILL)
+        async with asyncio.timeout(5):
+            while engine.process is not None:
+                await asyncio.sleep(.01)
+        _assert_reaped(replacement)
+        assert all(await asyncio.gather(engine.admit(), engine.admit()))
+        last = engine.process.pid
+    finally:
+        await engine.close()
+    _assert_reaped(last)
+    assert [r.getMessage() for r in caplog.records if r.name == "voip_stack"] == [
+        f"PBX Audio engine ready | PID {original}",
+        "PBX Audio engine lost -> Restarting",
+        f"PBX Audio engine ready | PID {replacement}",
+        "PBX Audio engine lost again -> Retry on next call",
+        f"PBX Audio engine ready | PID {last}",
+        "PBX Audio engine stopped",
+    ]
+
+
 async def test_production_worker_starts_handles_release_and_closes(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     events, exits = [], []

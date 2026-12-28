@@ -221,6 +221,13 @@ The setting does not change any SIP phone or ESP account.
   without re-encoding. A different codec, packet size or receiver limit
   can require conversion.
 
+For example, an ESP may receive L16 at 48 kHz and send microphone audio
+at 16 kHz. With the card set to PCM, VoIP Stack sends the 48 kHz samples
+to the ESP in RTP byte order and resamples the microphone audio to 48 kHz.
+With the card set to Opus, the engine also decodes the card's audio and
+encodes the microphone audio. The card keeps your bandwidth preference
+even when the other phone uses PCM.
+
 The card starts with its authenticated audio WebSocket and switches only
 after the new connection is ready. If WebRTC cannot connect or drops, the
 same call uses WebSocket PCM. The setting also applies to the dashboard
@@ -238,11 +245,22 @@ cause short gaps.
 
 ### Checking startup and recovery
 
-Set the log level of `custom_components.voip_stack` to `info` to see
-`VoIP Stack audio engine ready (PID ...)`. If the process stops unexpectedly,
-affected calls end and VoIP Stack attempts a restart. New incoming calls
-wait up to two seconds during recovery, then receive SIP 503 if the engine
-is still unavailable. If the log reports a version mismatch after an update,
+Set the log level of `custom_components.voip_stack` to `info`. The process
+ID changes after a restart. The number in brackets identifies one call.
+
+```text
+PBX Audio engine ready | PID 2041
+[042] Audio: WebRTC | Opus 48 kHz
+[042] Audio: WebRTC disconnected -> WebSocket | PCM 48 kHz
+```
+
+If the process stops unexpectedly, affected calls end. Look for
+`PBX Audio engine lost -> Restarting` followed by a new ready line.
+Incoming SIP calls wait up to two seconds for recovery, then receive
+SIP 503 if the engine is still unavailable. A second failure within ten
+seconds defers another start until the next call. During a normal shutdown
+you should see `PBX Audio engine stopped` without a restart attempt.
+If the log reports a version mismatch after an update,
 restart Home Assistant to load matching code. Reloading the integration
 ends existing calls.
 

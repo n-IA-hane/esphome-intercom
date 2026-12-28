@@ -668,7 +668,7 @@ async def _run_frame_audio_session(
             factory = await hass.async_add_executor_job(_rtc_factory)
             if not lease.current:
                 return
-            upgrade = factory(hass, lease, ws)
+            upgrade = factory(hass, lease, ws, session.call_token.generation)
         await ws.send_json({
             **({"rtc": {"iceServers": upgrade.servers}} if upgrade else {}),
             "state": "in_call", "call_id": session.call_id,

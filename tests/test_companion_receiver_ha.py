@@ -298,7 +298,7 @@ async def companion_engine(canonical_browser):
 @pytest.mark.parametrize("route", ["callback", "incoming", "callback_early_ready"])
 async def test_webrtc_companion_duplex_sip(
     canonical_browser, hass_admin_user, hass_client, hass_ws_client, hass_read_only_access_token,
-    monkeypatch, route, record_property,
+    monkeypatch, route, record_property, caplog,
 ):
     """Use the production invitation and WebRTC drivers, with loopback ICE and SIP."""
     from uuid import uuid4
@@ -311,6 +311,7 @@ async def test_webrtc_companion_duplex_sip(
     from pytest_homeassistant.common import MockConfigEntry
 
     lab = canonical_browser
+    caplog.set_level("INFO", logger="custom_components.voip_stack")
     user = hass_admin_user
     monkeypatch.setattr("aioice.ice.get_host_addresses", lambda **_kwargs: ["127.0.0.1"])
     # Keep the loopback call independent of public STUN and verify a local-only provider.
@@ -410,6 +411,8 @@ async def test_webrtc_companion_duplex_sip(
                 assert not peer.invites and not session.answer_committed
                 ready = group.create_task(update("ready"))
             assert (await ready)["state"] == "active"
+        assert any(record.name == "voip_stack" and record.getMessage() ==
+                   f"[{session.generation:03d}] Audio: WebRTC | Opus 48 kHz" for record in caplog.records)
         if incoming is not None:
             assert await incoming.wait_for_final(timeout=3) == "in_call"
             watcher = asyncio.create_task(incoming.wait_for_dialog_termination())

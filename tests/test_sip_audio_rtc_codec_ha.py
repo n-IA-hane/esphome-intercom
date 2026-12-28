@@ -35,6 +35,50 @@ async def _until(predicate):
             await asyncio.sleep(.005)
 
 
+async def test_browser_reports_active_pcm_and_only_one_fallback(hass, socket_enabled, monkeypatch, caplog):
+    from custom_components.voip_stack.core.audio_format import BROWSER_CAPTURE_FORMAT, BROWSER_PLAYBACK_FORMAT
+    from custom_components.voip_stack.drivers.sip.audio_engine import AudioEngine
+    from custom_components.voip_stack.drivers.ws.frame_audio_port import FrameAudioPort
+    from custom_components.voip_stack.ha.companion import rtc
+
+    caplog.set_level("INFO", logger="custom_components.voip_stack")
+    engine = AudioEngine(lambda _: None)
+    runtime = SimpleNamespace(media_streams=SimpleNamespace(engine=engine))
+    monkeypatch.setattr(rtc, "require_runtime_data", lambda _: runtime)
+    monkeypatch.setattr(rtc, "servers_for", lambda _: [])
+    monkeypatch.setattr("aioice.ice.get_host_addresses", lambda **_: ["127.0.0.1"])
+    owner = SimpleNamespace(client_id="card", handoff_requested=asyncio.Event(), token=object())
+    port = FrameAudioPort(input_format=BROWSER_CAPTURE_FORMAT, output_format=BROWSER_PLAYBACK_FORMAT)
+    lease = port.acquire_document(owner, is_current=lambda: True)
+    sent = asyncio.Queue()
+    upgrade = rtc.BrowserUpgrade(hass, lease, SimpleNamespace(closed=False, send_json=sent.put), 42)
+    browser = RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    channel = browser.createDataChannel("voip-pcm-v1", ordered=False, maxRetransmits=0)
+    try:
+        await engine.start()
+        await browser.setLocalDescription(await browser.createOffer())
+        await upgrade.handle({"type": "rtc_offer", "sdp": browser.localDescription.sdp})
+        answer = await asyncio.wait_for(sent.get(), 5)
+        await browser.setRemoteDescription(aiortc.RTCSessionDescription(answer["sdp"], "answer"))
+        await _until(lambda: channel.readyState == "open")
+        await upgrade.handle({"type": "rtc_ready"})
+        assert await asyncio.wait_for(sent.get(), 3) == {"type": "rtc_active"}
+        channel.close()
+        assert await asyncio.wait_for(sent.get(), 3) == {"type": "rtc_fallback"}
+        await upgrade.handle({"type": "rtc_fallback"})
+        assert lease.current and lease.direct is None and sent.empty()
+        assert [r.getMessage() for r in caplog.records if r.name == "voip_stack"
+                and r.getMessage().startswith("[042]")] == [
+            "[042] Audio: WebRTC | PCM 48 kHz",
+            "[042] Audio: WebRTC disconnected -> WebSocket | PCM 48 kHz",
+        ]
+    finally:
+        await upgrade.close()
+        await browser.close()
+        lease.release()
+        await engine.close()
+
+
 def _loopback(sender):
     # The HA runner advertises a fictitious interface via ifaddr. Keep real
     # candidate gathering and constrain only this peer's bind to loopback.

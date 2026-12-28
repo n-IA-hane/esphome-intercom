@@ -405,6 +405,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
 
 def _audio_failed(runtime, legs):
     """Retire only sessions using the failed process, via normal PBX teardown."""
+    from ...core.trace import call_progress
     from ...pbx.call.causes import TerminalReason
     from ...pbx.call.termination import TerminationIntent
 
@@ -415,6 +416,7 @@ def _audio_failed(runtime, legs):
     for session in tuple(registry.sessions.values()):
         if any(leg.media is not None and id(leg.media.audio) in failed
                for leg in session.legs.values()):
+            call_progress(_LOGGER, session.generation, "Audio engine unavailable -> Ending call")
             registry.request_termination(session.call_id,
                 TerminationIntent(TerminalReason.MEDIA_ERROR, detail="audio_engine_stopped"),
                 generation=session.generation)

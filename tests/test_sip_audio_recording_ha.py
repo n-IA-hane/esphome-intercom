@@ -219,13 +219,30 @@ async def test_recording_is_one_way_without_block_acknowledgements(pair, monkeyp
     assert not replies and not pair.engine.recordings and pair.session.live
 
 
-async def test_worker_loss_finalizes_a_partial_recording_once(pair):
+async def test_worker_loss_finalizes_a_partial_recording_once(pair, caplog):
+    caplog.set_level("INFO", logger="custom_components.voip_stack")
     recording = await pair.start()
     await until(lambda: len(recording.writer.disk.current) == 2)
-    os.kill(pair.engine.process.pid, signal.SIGKILL)
+    original = pair.engine.process.pid
+    os.kill(original, signal.SIGKILL)
     await until(lambda: not pair.runtime.calls.sessions and len(pair.events) == 1)
     assert pair.events[0]["status"] == "partial" and recording.error == "capture_error"
     assert recording.task.done() and not pair.engine.recordings and not pair.archive._reserved
+    await until(lambda: pair.engine.process is not None and pair.engine.process.running)
+    replacement = pair.engine.process.pid
+    assert replacement and original != replacement
+    progress = [record.getMessage() for record in caplog.records if record.name == "voip_stack"]
+    assert f"[{pair.session.generation:03d}] Audio engine unavailable -> Ending call" in progress
+    assert progress.count("PBX Audio engine lost -> Restarting") == 1
+    assert progress.count(f"PBX Audio engine ready | PID {replacement}") == 1
+    await asyncio.to_thread(pair.peers[0].dial, "transfer_b")
+    await until(lambda: any(call.state == "in_call" for call in pair.runtime.calls.sessions.values()))
+    current = next(iter(pair.runtime.calls.sessions.values()))
+    relay = pair.runtime.calls.resource_for(current.call_id, "relay")
+    await until(lambda: relay.left_rx_packets > 5 and relay.right_rx_packets > 5)
+    assert pair.engine.process.pid == replacement
+    await asyncio.to_thread(pair.peers[0].hangup)
+    await until(lambda: not pair.runtime.calls.sessions)
 
 
 async def test_shutdown_drains_a_single_recording_before_releasing_ports(pair):
