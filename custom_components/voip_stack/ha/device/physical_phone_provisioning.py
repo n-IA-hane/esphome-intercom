@@ -309,7 +309,7 @@ class PhysicalPhoneProvisioner:
         contact = matches[0]
         if (contact.username == user and contact.capability_generation and 0 < contact.registered_at <= time.time()
                 and contact.transport.lower() == (line.get("transport") or "udp").lower()
-                and self.sync.confirmed_flow(saved, contact) and matches_handset(phone, spec, contact, host)):
+                and self.sync.same_display_flow(saved, contact) and matches_handset(phone, spec, contact, host)):
             return contact
         return None
 

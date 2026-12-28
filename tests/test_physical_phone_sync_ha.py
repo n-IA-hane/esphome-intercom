@@ -1,6 +1,7 @@
 """One physical phone changes lines while other clients keep their own bindings."""
 
 import asyncio
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from xml.etree import ElementTree
@@ -111,14 +112,14 @@ async def fetch(lab, address=HOST, *, headers=None, filename=None, status=200, t
         return body.findtext("account"), body.findtext("secret")
 
 
-async def register(lab, credentials, *, host=HOST, ua=UA, port=5062, seq=1, expected=200):
+async def register(lab, credentials, *, host=HOST, ua=UA, port=5062, seq=1, expected=200, call_id=''):
     username, password = credentials
     uri = "sip:192.168.10.1"
     addr = (host, port)
     headers = (("Via", f"SIP/2.0/UDP {host}:{port};branch=z9hG4bK{seq};rport"),
         ("From", f"<sip:{username}@192.168.10.1>;tag=demo"),
         ("To", f"<sip:{username}@192.168.10.1>"), ("User-Agent", ua),
-        ("Call-ID", f"{username}-{host}-{port}"), ("CSeq", f"{seq} REGISTER"),
+        ("Call-ID", call_id or f"{username}-{host}-{port}"), ("CSeq", f"{seq} REGISTER"),
         ("Contact", f"<sip:{username}@{host}:{port}>"), ("Expires", "300"))
     request = sip.SipMessage(method="REGISTER", uri=uri, headers=headers)
     first = await lab.registrar.handle_register(request, addr, "UDP")
@@ -1082,7 +1083,8 @@ async def test_late_dhcp_after_start_restores_only_verified_handset_features(des
         lab.runtime.services.release("sip_application", application)
 
 
-async def test_restored_phone_first_invite_before_dhcp_only_uses_verified_presentation(desk, monkeypatch):
+@pytest.mark.parametrize("renewed", [False, True])
+async def test_restored_phone_first_invite_before_dhcp_only_uses_verified_presentation(desk, monkeypatch, renewed):
     from homeassistant.core import CoreState
     from custom_components.voip_stack.core.sip_contacts import ContactLease
     from custom_components.voip_stack.drivers.sip.sip_invite_exchange import InviteExchange
@@ -1093,7 +1095,8 @@ async def test_restored_phone_first_invite_before_dhcp_only_uses_verified_presen
 
     lab = desk
     await edit(lab, lines=LINE)
-    await register(lab, await fetch(lab))
+    user = await fetch(lab)
+    await register(lab, user)
     leases = RegistrarLeaseStore(lab.hass, lab.registrar, lab.entry.entry_id)
     await leases.store.async_save(leases.snapshot())
     await lab.manager.async_close()
@@ -1102,6 +1105,11 @@ async def test_restored_phone_first_invite_before_dhcp_only_uses_verified_presen
     lab.registrar.registrations.clear()
     lab.leases.clear()
     await leases.async_restore()
+    if renewed:
+        prior, = lab.registrar.registered_contacts("first")
+        await register(lab, user, call_id="new-device-transaction")
+        current, = lab.registrar.registered_contacts("first")
+        assert current.call_id != prior.call_id and current.capability_generation != prior.capability_generation
     binding, = lab.registrar.registered_contacts("first")
     lease = ContactLease("first", binding.contact_uri, binding.capability_generation)
     application = SimpleNamespace(refresh_handset_dialogs=Mock())
@@ -1220,3 +1228,33 @@ async def test_missing_local_profile_reports_error_when_startup_finishes(desk):
         lab.hass.set_state(before)
         await manager.async_close()
         lab.runtime.physical_phones = None
+
+
+@pytest.mark.parametrize("change", ["renew", "moved", "model", "withdrawn", "expired"])
+async def test_display_re_registration_is_only_for_same_authenticated_contact(desk, change):
+    from custom_components.voip_stack.core.sip_contacts import ContactLease
+    from custom_components.voip_stack.ha.sip.registrar_storage import RegistrarLeaseStore
+
+    lab = desk
+    await edit(lab, lines=LINE)
+    user = await fetch(lab)
+    await register(lab, user)
+    old, = lab.registrar.registered_contacts("first")
+    old_flow = old.flow_key
+    if change == "withdrawn":
+        lab.registrar.remove_contact(old_flow)
+    if change == "expired":
+        old.expires_at = time.time() - 1
+    lab.leases.clear()
+    await register(lab, user, call_id="restart", ua="Other" if change == "model" else UA,
+                   port=5063 if change == "moved" else 5062)
+    if change == "renew":
+        await register(lab, user, call_id="restart", seq=2)
+    fresh = next(x for x in lab.registrar.registered_contacts("first") if x.call_id == "restart")
+    assert fresh.capability_generation != old.capability_generation
+    lease = ContactLease("first", fresh.contact_uri, fresh.capability_generation)
+    assert bool(lab.manager.contact_presentation(lease)) is (change == "renew")
+    assert not lab.manager.sync.confirmed_flow(lab.state["sync_binding"], fresh)
+    assert not lab.manager.paging_lease(lab.identity, "sip:first")
+    snapshot = RegistrarLeaseStore(lab.hass, lab.registrar, lab.entry.entry_id).snapshot()
+    assert all("capability_previous_call_id" not in row["binding"] for row in snapshot["bindings"])

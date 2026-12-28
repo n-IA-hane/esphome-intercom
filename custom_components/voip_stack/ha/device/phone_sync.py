@@ -283,6 +283,14 @@ class PhoneSync:
     def confirmed_flow(saved, contact):
         return saved.get("flow") == _flow_id(contact)
 
+    @staticmethod
+    def same_display_flow(saved, contact):
+        """A re-REGISTER may replace only Call-ID before the DHCP cache is ready."""
+        if PhoneSync.confirmed_flow(saved, contact):
+            return True
+        prior = contact.capability_previous_call_id
+        return bool(prior and PhoneSync.confirmed_flow(saved, replace(contact, call_id=prior)))
+
     def verify(self, phone, spec, state):
         """Confirm the last served revision, even if a newer one is queued."""
         saved = self.effective(phone)

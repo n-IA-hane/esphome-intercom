@@ -134,6 +134,9 @@ class SipRegistration:
     capability_source_flow: tuple = ()
     capability_source_user_agent: str = ""
     capability_observation_id: str = ""
+    # Transient proof of a restart on the very same Contact. Keep a previous
+    # REGISTER Call-ID only for comparing handset presentation, never dialogs.
+    capability_previous_call_id: str = field(default="", compare=False, repr=False)
     # Only an accepted REGISTER confirms a download. Older persisted leases
     # without this timestamp and capability updates cannot confirm one.
     registered_at: float = field(default=0.0, compare=False)
@@ -1282,6 +1285,13 @@ class SipRegistrar:
                     outbound=contact.outbound,
                     gruu_epoch=epoch, public_gruu=public_gruu, temporary_gruu=temporary_gruu,
                 )
+                if (previous_binding is not None and transport.upper() == "UDP"
+                        and previous_binding.user_agent == updated_binding.user_agent
+                        and previous_binding.matches_source(addr[0], addr[1], transport)
+                        and previous_binding.expires_at > registered_at):
+                    updated_binding.capability_previous_call_id = (
+                        previous_binding.capability_previous_call_id if previous_binding.call_id == call_id
+                        else previous_binding.call_id)
                 if previous_binding is not None and previous_binding.flow_key == updated_binding.flow_key:
                     updated_binding.capability_generation = previous_binding.capability_generation
                     if previous_binding.user_agent == updated_binding.user_agent:
