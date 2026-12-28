@@ -1283,20 +1283,20 @@ class PhysicalPhoneProvisioner:
         self._changed(identity)
         return data
 
-    def caller_image_png(self, lease):
-        """Use a profile's icon format only on its own current registration."""
+    def contact_presentation(self, lease):
+        """One registered handset owns both its image and connected-line policy."""
         if not self.catalog.sources or not self.owned():
-            return False
+            return frozenset()
         registrar = self.runtime.services.get("registrar")
         endpoint = self.runtime.endpoints.by_username(lease.account_username)
         if endpoint is None or not registrar or not registrar.enabled:
-            return False
+            return frozenset()
         for identity, phone in physical_phone_records(self.entry).items():
             if not phone.get("enabled", True) or not any(
                     line["endpoint_id"] == endpoint.endpoint_id for line in phone["lines"]):
                 continue
             source = self.catalog.current_source(phone)
-            if source is None or "caller_image_png_96" not in source.presentation.get(phone["profile_id"], ()):
+            if source is None or not (options := source.presentation.get(phone["profile_id"])):
                 continue
             state = self.states.get(identity, {})
             host = state.get("device_download_host")
@@ -1306,8 +1306,8 @@ class PhysicalPhoneProvisioner:
             matches = [c for c in registrar.registered_contacts(endpoint.username) if c.source_host == host]
             if (len(matches) == 1 and matches[0].contact_uri == lease.uri
                     and matches[0].capability_generation == lease.generation):
-                return True
-        return False
+                return options
+        return frozenset()
 
     def paging_lease(self, identity, endpoint_id):
         """Return one verified current registration on the selected desk's first line."""

@@ -155,7 +155,7 @@ def connected_phone_photo(hass, lease, call_id, viewer, user):
 
     entry = config_entry(hass)
     runtime = entry.runtime_data if entry else None
-    if not runtime or not runtime.physical_phones or not runtime.physical_phones.caller_image_png(lease):
+    if not runtime or not runtime.physical_phones or "caller_image_png_96" not in runtime.physical_phones.contact_presentation(lease):
         return ""
     session = runtime.sip.get_session(call_id)
     if (not session or not session.live or session.participants.source_endpoint_id != viewer

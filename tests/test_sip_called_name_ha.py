@@ -21,7 +21,7 @@ NAME = 'Caffè "Primo" \\ Roma'
 
 @pytest.mark.parametrize("case", [
     "shared", "personal", "hidden", "private", "other", "ambiguous", "unregistered",
-    "progress", "named", "numeric", "bare", "privacy", "large", "picture",
+    "progress", "named", "numeric", "bare", "privacy", "large", "picture", "asserted", "asserted_progress", "asserted_large",
 ])
 async def test_registered_caller_gets_only_the_listed_number_on_its_own_trunk_call(
     trunks, book_lab, case, monkeypatch,
@@ -48,7 +48,7 @@ async def test_registered_caller_gets_only_the_listed_number_on_its_own_trunk_ca
     media.bind(("127.0.0.2", 0))
     provider = runtime.phones[0]
     provider.auto_answer = False
-    if case == "progress":
+    if case in {"progress", "asserted_progress"}:
         respond = provider.respond
 
         def progress_response(request, address, status, body=b""):
@@ -59,13 +59,15 @@ async def test_registered_caller_gets_only_the_listed_number_on_its_own_trunk_ca
                 respond(request, address, status, body)
 
         monkeypatch.setattr(provider, "respond", progress_response)
-    if case == "large":
+    if case in {"large", "asserted_large"}:
         from custom_components.voip_stack.drivers.sip import sip_listener
         monkeypatch.setattr(sip_listener, "SIP_UDP_SAFE_REQUEST_BYTES", 350)
-    if case == "picture":
+    if case == "picture" or case.startswith("asserted") or case in {"privacy","hidden","private","ambiguous","unregistered"}:
         from types import SimpleNamespace
         from custom_components.voip_stack.ha.contacts import call_photo
-        monkeypatch.setattr(runtime.runtime, "physical_phones", SimpleNamespace(caller_image_png=lambda _: True))
+        features = {"caller_image_png_96"} if case == "picture" else {"connected_pai"}
+        monkeypatch.setattr(runtime.runtime, "physical_phones", SimpleNamespace(
+            contact_presentation=lambda _: features))
         monkeypatch.setattr(call_photo, "connected_phone_photo", lambda *_: "https://pbx.example/phone.png")
     ids = sip.SipDialogIds(call_id=sip.make_call_id("directory"), local_tag=sip.make_tag())
     target = str(sip.SipUri(NUMBER, *listener))
@@ -86,8 +88,9 @@ async def test_registered_caller_gets_only_the_listed_number_on_its_own_trunk_ca
             f"m=audio {media.getsockname()[1]} RTP/AVP 96\r\na=rtpmap:96 L16/16000/1\r\na=ptime:20\r\na=sendrecv\r\n").encode()
         request = await send_authenticated_invite(transport, listener, sip.build_request("INVITE", target, headers, offer),
             caller.receive, "bedroom1", PHONE_PASSWORD)
-        progress, _ = await caller.receive(status=183 if case == "progress" else 180)
+        progress, _ = await caller.receive(status=183 if case in {"progress", "asserted_progress"} else 180)
         assert sip.parse_sip_uri(provider.last_request.uri).user == NUMBER
+        assert not provider.last_request.header("P-Asserted-Identity")
         provider.answer()
         answer, _ = await caller.receive(status=200)
         tag = sip.extract_tag(answer.header("To"))
@@ -107,13 +110,21 @@ async def test_registered_caller_gets_only_the_listed_number_on_its_own_trunk_ca
         await caller.receive(status=200)
         await wait_until(lambda: not runtime.calls.sessions)
         assert_call_resources_released(runtime)
-        expected = NAME if case in {"shared", "personal", "progress", "numeric", "bare", "picture"} else ""
+        expected = NAME if case in {"shared", "personal", "progress", "numeric", "bare", "picture", "asserted", "asserted_progress"} else ""
         if case == "named":
             expected = "My own label"
         for reply in (progress, answer):
             assert tag and sip.extract_tag(reply.header("To")) == tag
             assert reply.header("To").endswith(f"{address};tag={tag}")
             assert sip.name_addr_display_name(reply.header("To")) == expected
+            asserted = reply.header_values("P-Asserted-Identity")
+            if case in {"asserted", "asserted_progress"}:
+                assert len(asserted) == 1
+                assert sip.name_addr_display_name(asserted[0]) == NAME
+                assert sip.parse_sip_uri(asserted[0]).user == NUMBER
+                assert not sip.extract_tag(asserted[0])
+            else:
+                assert not asserted
             assert reply.header("Caller-Image") == ("https://pbx.example/phone.png" if case == "picture" else "")
         assert sip.name_addr_display_name(update.header("From")) == (expected or NUMBER)
     finally:

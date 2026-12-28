@@ -113,7 +113,7 @@ async def _watch_agent(state, wire, monkeypatch, hold_as_busy):
         return set()
 
     monkeypatch.setattr(state.runtime, "physical_phones", SimpleNamespace(
-        caller_image_png=lambda lease: False, dialog_presentation=profile, dialog_presentation_batch=lambda: profile))
+        contact_presentation=lambda lease: (), dialog_presentation=profile, dialog_presentation_batch=lambda: profile))
     ids = sip.SipDialogIds(call_id="watch-agent", local_tag="desk")
     target = str(sip.SipUri("400", *wire.listener))
     headers = sip.dialog_headers(request_uri=target, local_uri="sip:418@127.0.0.1",

@@ -199,8 +199,8 @@ class SipIncomingInvites:
         )
         connected_name = pending.connected_identity_name or signaling_invite.target
         connected_user = pending.connected_identity_user or signaling_invite.routing_target
-        local_name = pending.response_name or sip.name_addr_display_name(request.header("To"))
-        if (pending.called_name and local_name and connected_user == signaling_invite.request_uri.user
+        local_name = (pending.called_display.name if pending.called_display else "") or sip.name_addr_display_name(request.header("To"))
+        if (pending.called_display and local_name and connected_user == signaling_invite.request_uri.user
                 and connected_name == connected_user):
             # The initial connected-identity UPDATE must not undo the name
             # just presented. A real new identity still owns its own display.
@@ -219,7 +219,7 @@ class SipIncomingInvites:
             remote_uri=_uri_text_from_header(request.header("From")),
             local_uri=_uri_text_from_header(request.header("To")),
             local_display_name=local_name,
-            response_name=pending.response_name,
+            called_display=pending.called_display,
             remote_target_uri=remote_target,
             route_set=sip.record_route_set(request),
             status=pending.status,
@@ -604,7 +604,7 @@ class SipIncomingInvites:
             return
         to_tag = sip.make_tag()
         pending = _PendingInvite(request, addr, to_tag, self.signaling_transport,
-            codec_policy=signaling_invite.codec_policy, identity=signaling_invite, called_name=signaling_invite.called_name)
+            codec_policy=signaling_invite.codec_policy, identity=signaling_invite, called_display=signaling_invite.called_display)
         # Select the address from the authenticated signaling flow, never a
         # Contact, Via or SDP host. Keep it through retransmissions and refreshes.
         if signaling_invite.authenticated_username and not signaling_invite.received_via_trunk:

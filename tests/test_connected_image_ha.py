@@ -34,7 +34,7 @@ async def test_connected_picture_on_the_calling_registration(lab, monkeypatch, r
     monkeypatch.setattr(call_photo, "account_photo_id", photo)
     monkeypatch.setattr(photo_http, "phone_photo_url", lambda h, r, pid, *, png: picture if png and pid else "")
     monkeypatch.setattr(lab.runtime, "physical_phones", SimpleNamespace(
-        caller_image_png=lambda lease: managed and lease.account_username == "bedroom1"))
+        contact_presentation=lambda lease: {"caller_image_png_96"} if managed and lease.account_username == "bedroom1" else set()))
 
     def capture(raw, address):
         msg = sip.parse_message(raw)

@@ -152,7 +152,8 @@ async def test_shared_extension_sends_picture_only_to_the_opted_in_contact(
     assert len(row.sip_contacts.contacts()) == 2
     if managed:
         selected = next(c.lease for c in row.sip_contacts.contacts() if c.media.user_agent == "DeskPhone/1")
-        monkeypatch.setattr(lab.runtime, "physical_phones", SimpleNamespace(caller_image_png=lambda lease: lease == selected))
+        monkeypatch.setattr(lab.runtime, "physical_phones", SimpleNamespace(
+            contact_presentation=lambda lease: {"caller_image_png_96"} if lease == selected else set()))
     lab.roster[next(i for i, current in enumerate(lab.roster) if current.id == row.id)] = row
     lab.runtime.directory.replace(lab.roster)
     caller, _ = await lab.caller()

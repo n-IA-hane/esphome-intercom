@@ -86,7 +86,7 @@ def _incoming_icon(hass, member_entry, uri, invite, source_call_id, source_drive
     ua = contact.media.user_agent
     if ua.startswith("ESPHome-VoIP-Stack") and "Call-Info-Icon/1" not in ua.split():
         return "", False
-    png = bool(runtime.physical_phones and runtime.physical_phones.caller_image_png(contact.lease))
+    png = bool(runtime.physical_phones and "caller_image_png_96" in runtime.physical_phones.contact_presentation(contact.lease))
     call_id = source_call_id or (source_driver.session.call_id if source_driver is not None
                                  else getattr(invite, "call_id", ""))
     session = runtime.sip.get_session(call_id) if call_id else None
