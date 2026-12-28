@@ -233,6 +233,7 @@ class PhoneStateObserver:
             for name in (EVENT_VOICEMAIL_CHANGED, PARKING_CHANGED, EVENT_QUEUE_CHANGED)
         ]
         self.unsubscribers.append(runtime.sip.subscribe_state(self._committed))
+        self.unsubscribers.append(runtime.sip.subscribe_terminating(self._terminating))
         self.unsubscribers.append(runtime.endpoints.subscribe(self._endpoint_changed))
 
     @callback
@@ -246,10 +247,10 @@ class PhoneStateObserver:
         self._refresh_call(snapshot, call_endpoints=tuple(sorted(endpoints)))
 
     @callback
-    def terminating(self, snapshot):
+    def _terminating(self, session):
         """Remove the dialog while retaining its last committed occurrence for automations."""
-        if self.unsubscribers:
-            self._refresh_call(snapshot)
+        if self.unsubscribers and session.answer_committed and session.committed_state is not None:
+            self._refresh_call(session.committed_state)
 
     @callback
     def _refresh_call(self, snapshot, *, call_endpoints=()):

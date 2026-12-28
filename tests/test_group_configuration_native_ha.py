@@ -236,6 +236,7 @@ async def test_paging_form_preserves_explicit_answer_window_and_can_restore_inhe
 
 
 async def test_native_application_entities_follow_existing_owners_without_polling(phone_lab):
+    import asyncio
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
     from homeassistant.components.sensor import SensorEntity
@@ -298,8 +299,18 @@ async def test_native_application_entities_follow_existing_owners_without_pollin
         session = lab.runtime.sip.upsert("native-active-counter", state="ringing", owner="router")
         await lab.hass.async_block_till_done()
         assert pbx_counts["active_calls"].native_value == 1
-        await EndpointTerminationHandler(lab.hass).terminate(session.call_id, TerminationIntent(TerminalReason.LOCAL_HANGUP))
-        await lab.hass.async_block_till_done()
+        lab.runtime.sip.upsert(session.call_id, state="in_call", owner="router")
+        session.event_context.connected_at -= 5
+        pbx_counts["active_calls"].async_write_ha_state.reset_mock()
+        # Even if the SIP transaction keeps draining, the caller has hung up.
+        assert EndpointTerminationHandler(lab.hass).request(
+            session.call_id, TerminationIntent(TerminalReason.LOCAL_HANGUP))
+        assert not session.live and not session.terminated.is_set()
+        pbx_counts["active_calls"].async_write_ha_state.assert_called_once()
+        assert pbx_counts["active_calls"].native_value == 0
+        assert session.event_context.duration_seconds == 5
+        await asyncio.wait_for(session.terminated.wait(), 2)
+        assert session.event_context.duration_seconds == 5
         assert pbx_counts["active_calls"].native_value == 0
         lab.registrar.enabled = True
         lab.registrar.update_accounts([SipAccount(username, username, "fixture-only-password")])

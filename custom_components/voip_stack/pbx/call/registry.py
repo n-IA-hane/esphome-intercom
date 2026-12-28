@@ -172,6 +172,7 @@ class CallRegistryOperations(ABC):
         self.optional_connection_video: OptionalConnectionVideo | None = None
         self.calls: dict[str, CallSession] = {}
         self.sessions = self.calls
+        self._terminating_listeners: set[Callable[[CallSession], None]] = set()
         self.leg_index: dict[str, str] = {}
         self.media_legs: dict[MediaIdentity, MediaLeg] = {}
         self._pending_media_legs: dict[MediaIdentity, tuple[CallSession, str]] = {}
@@ -261,10 +262,8 @@ class CallRegistryOperations(ABC):
         if state == "in_call" and not context.connected_at:
             context.connected_at = time.monotonic()
             context.connected_at_epoch = time.time()
-        if state in TERMINAL_STATES and context.connected_at and context.duration_seconds is None:
-            context.duration_seconds = max(
-                0, round(time.monotonic() - context.connected_at)
-            )
+        if state in TERMINAL_STATES:
+            context.stop_timing()
 
 
     def artifact_for(self, call_id: str, name: str) -> Any | None:
@@ -428,6 +427,18 @@ class CallRegistryOperations(ABC):
             if generation is None or terminal_generation == int(generation):
                 return True
         return False
+
+    def subscribe_terminating(self, listener: Callable[[CallSession], None]) -> Callable[[], None]:
+        """Invalidate live views before cleanup, without a second terminal event."""
+        self._terminating_listeners.add(listener)
+        return lambda: self._terminating_listeners.discard(listener)
+
+    def notify_terminating(self, session: CallSession) -> None:
+        for listener in tuple(self._terminating_listeners):
+            try:
+                listener(session)
+            except Exception:
+                _LOGGER.exception("Call termination observer failed")
 
     def begin_termination(
         self,

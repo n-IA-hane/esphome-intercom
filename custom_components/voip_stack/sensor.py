@@ -59,20 +59,17 @@ async def async_setup_entry(
     await async_setup_physical_phone_sensors(hass, entry, async_add_entities)
     runtime = require_runtime_data(hass)
     async_add_entities([VoipPhonebookSensor(runtime.phonebook)])
-    counters = [PbxCountSensor(entry, key) for key in ("active_calls", "registered_contacts")]
-    async_add_entities(counters, config_subentry_id=pbx_subentry_id(entry))
-
-    @callback
-    def refresh_counters(_change=None):
-        for entity in counters:
-            entity.refresh()
+    active = PbxCountSensor(entry, "active_calls")
+    registered = PbxCountSensor(entry, "registered_contacts")
+    async_add_entities([active, registered], config_subentry_id=pbx_subentry_id(entry))
 
     if runtime.sip is not None:
-        entry.async_on_unload(runtime.sip.subscribe_state(refresh_counters))
+        entry.async_on_unload(runtime.sip.subscribe_state(active.changed))
+        entry.async_on_unload(runtime.sip.subscribe_terminating(active.changed))
         registrar = runtime.services.get("registrar")
         if registrar is not None:
-            entry.async_on_unload(registrar.subscribe_contact_changes(refresh_counters))
-            entry.async_on_unload(registrar.subscribe_account_changes(refresh_counters))
+            entry.async_on_unload(registrar.subscribe_contact_changes(registered.changed))
+            entry.async_on_unload(registrar.subscribe_account_changes(registered.changed))
     reconcile_queues = async_setup_native_service_entities(hass, entry, async_add_entities,
         lambda owner, row: [QueueCountSensor(owner, row.subentry_id, key) for key in ("waiting", "available_agents")],
         include=lambda row: row.subentry_type == "group" and row.data.get("kind") == "queue")
@@ -101,6 +98,10 @@ class PbxCountSensor(NativeServiceEntity, SensorEntity):
         self.key = key
         self._attr_translation_key = "pbx_" + key
         self._attr_icon = "mdi:phone-in-talk" if key == "active_calls" else "mdi:phone-check"
+
+    @callback
+    def changed(self, _change=None):
+        self.refresh()
 
     @property
     def native_value(self):

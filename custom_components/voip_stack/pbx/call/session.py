@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, fields, replace
 from enum import Enum, IntEnum
 import inspect
 import logging
+import time
 from types import TracebackType
 from typing import Any, Literal, NamedTuple, TypeAlias, TYPE_CHECKING, TypeVar, Unpack
 from weakref import ReferenceType, WeakKeyDictionary, ref
@@ -338,6 +339,11 @@ class CallEventContext:
     trigger_sequences: WeakKeyDictionary[object, dict[str, tuple[int, str]]] | None = field(default=None, repr=False)
     connected_at_epoch: float = 0.0
     terminal_revision: int = field(default=0, kw_only=True)
+
+    def stop_timing(self) -> None:
+        """End conversation time at hangup, before SIP teardown can block."""
+        if self.connected_at and self.duration_seconds is None:
+            self.duration_seconds = max(0, round(time.monotonic() - self.connected_at))
 
     def accept_trigger(self, subscriber: object, sequence: int, destination: str, *, namespace: str = "") -> bool:
         """Publish a call transition once per native subscription and destination."""
@@ -1327,7 +1333,10 @@ class CallSession:
         self._termination_intent = intent
         self.revision += 1
         self.artifacts.trunk_closed = True
+        self.event_context.stop_timing()
         self.termination_started.set()
+        if self.state_runtime is not None:
+            self.state_runtime.notify_terminating(self)
         return True
 
     def start_termination(

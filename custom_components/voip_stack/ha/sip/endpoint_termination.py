@@ -19,7 +19,7 @@ from ...pbx.call.phases import LegKind, LegPhase, SessionPhase
 from ...pbx.call.termination import TerminationInitiator, TerminationIntent, TerminationPreparation
 from ...drivers.sip.termination import SipTerminalEvent, SipTerminationPreparation, parse_sip_terminal
 from .signaling import prepare_sip_termination
-from ..runtime.entry import call_runtime_artifacts, integration_services
+from ..runtime.entry import call_runtime_artifacts
 from ...pbx.call.causes import TerminalReason
 _LOGGER = logging.getLogger(__name__)
 
@@ -162,14 +162,6 @@ class _EndpointTerminationHandler:
                 intent.reason,
             )
             return None
-        # A losing INVITE can still be draining when the answered call ends.
-        if session is not None and session.answer_committed and session.committed_state is not None:
-            try:
-                observer = integration_services(self.hass).get("phone_state")
-                if observer is not None:
-                    observer.terminating(session.committed_state)
-            except Exception:
-                _LOGGER.exception("Failed to publish terminating phone state")
         return call_id, registry, session.generation if session is not None else None, departed
 
     async def _drain(
