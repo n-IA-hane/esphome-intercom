@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 
 from ..call.session import CallSession
+from ..call.causes import TerminalReason
 from .dial_attempt import DialAttempt
 from .dial_fork import DialForkController
 from .live import LiveOffers
@@ -34,9 +35,9 @@ async def run_pickup_fork[Payload](
     gate.invite = invite
     prepare_timeout = before_timeout
 
-    async def expired() -> None:
+    async def expired(cause: TerminalReason) -> None:
         gate.expire()
-        if prepare_timeout is not None:
+        if prepare_timeout is not None and cause in (TerminalReason.NO_ANSWER, TerminalReason.TIMEOUT):
             await prepare_timeout()
     async def adopt_external() -> bool:
         answer = gate.current

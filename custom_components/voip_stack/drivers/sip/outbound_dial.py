@@ -23,6 +23,7 @@ from ...core.sip_transaction import DEFAULT_SIP_INVITE_TIMEOUT
 from ...core.task_runtime import create_deferred_task
 from ...pbx.dial.dial_fork import DialDisposition, DialOutcome
 from .outcomes import dial_outcome
+from .sip_client_types import _is_invite_progress_response
 from ...pbx.call.observations import CallState, terminal_observation
 
 if TYPE_CHECKING:
@@ -33,6 +34,16 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 _PROVISIONAL = frozenset({"ringing", "calling", "remote_ringing", "progress"})
+
+
+def expired_invite(client: SipCallClient) -> DialOutcome:
+    """Use the same transaction evidence at both the wire and fork deadlines."""
+    # A 100 only acknowledges the next hop. The same 1xx indications that
+    # open the normal answer wait qualify as progress on a shared deadline.
+    status = getattr(client, "invite_progress_status", 0)
+    if _is_invite_progress_response(status):
+        return dial_outcome("no_answer")
+    return dial_outcome("unavailable" if status else "transport_unreachable")
 
 
 class OutboundDial:
@@ -67,6 +78,8 @@ class OutboundDial:
     def _outcome(self, result: str) -> DialOutcome:
         if result == "in_call" and self.client.dialog is None:
             return DialOutcome(DialDisposition.PROTOCOL_ERROR)
+        if result == self.initial_result == "timeout":
+            return expired_invite(self.client)
         return dial_outcome(result,
             sip_status=self.client.last_sip_status_code,
             response_reason=getattr(self.client, "last_sip_reason", ""))

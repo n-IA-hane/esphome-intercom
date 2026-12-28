@@ -133,6 +133,19 @@ async def test_ringing_deadline_requests_cancel_and_reports_no_answer(first):
     assert client.cancelled == 1 and client.dialog is None
 
 
+@pytest.mark.parametrize(("provisional", "cause"), [
+    (0, "transport_unreachable"), (100, "unavailable"), (180, "no_answer"), (183, "no_answer"),
+])
+def test_offer_expiry_uses_invite_progress_without_fabricating_a_final_response(provisional, cause):
+    # A retry may have left an earlier authentication challenge in the diagnostics.
+    client = Client(status=407)
+    client.invite_progress_status = provisional
+    result = driver.expired_invite(client)
+    assert result.terminal_reason.value == cause
+    assert result.disposition is (DialDisposition.TIMEOUT if provisional > 100 else DialDisposition.UNAVAILABLE)
+    assert not hasattr(result, "status")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ringing_timeout", [None, 0])
 async def test_unlimited_ringing_waits_until_answer_and_keeps_answer_mode(ringing_timeout):

@@ -52,7 +52,7 @@ class DialForkController:
         overall_timeout: float = float("inf"),
         step_timeout: float | None = None,
         clock: Clock | None = None,
-        before_timeout: Callable[[], Awaitable[None]] | None = None,
+        before_timeout: Callable[[TerminalReason], Awaitable[None]] | None = None,
         retire: RetireFork | None = None,
         live: LiveOffers | None = None,
     ) -> None:
@@ -94,10 +94,10 @@ class DialForkController:
         else:
             self.step_timeout = float(step_timeout)
 
-    async def prepare_timeout(self) -> None:
+    async def prepare_timeout(self, cause: TerminalReason = TerminalReason.NO_ANSWER) -> None:
         prepare, self.before_timeout = self.before_timeout, None
         if prepare is not None:
-            await prepare()
+            await prepare(cause)
 
     def _begin_close(
         self,

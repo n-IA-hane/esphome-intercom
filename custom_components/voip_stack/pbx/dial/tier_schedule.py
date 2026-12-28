@@ -18,10 +18,19 @@ from ...core.worker_tasks import WorkerTasks
 from ..call.causes import TerminalReason
 from ..call.session import CallSession, CallToken
 from .live import LiveInventory, LiveStep
-from .offers import DialAcceptance, DialCandidate, DialDisposition, DialOutcome, ForkAllResult, LegCloseMode, WinnerCommit
+from .offers import (
+    DialAcceptance, DialCandidate, DialDisposition, DialOutcome, ForkAllResult, LegCloseMode, WinnerCommit,
+    reduce_dial_failures,
+)
 
 _LOGGER = logging.getLogger(__name__)
 type CandidateCleanup = Callable[[Iterable[DialCandidate], LegCloseMode], Awaitable[None]]
+
+
+def _expiry_reason(failures: list[DialOutcome]) -> TerminalReason:
+    reason = reduce_dial_failures(failures).terminal_reason
+    assert reason is not None  # Accepted and rerouted branches never expire.
+    return reason
 
 
 class AcceptedCandidates:
@@ -72,7 +81,7 @@ class TierSchedule:
     clock: Clock
     deadline: float
     step_timeout: float | None
-    prepare_timeout: Callable[[], Awaitable[None]]
+    prepare_timeout: Callable[[TerminalReason], Awaitable[None]]
     close_candidates: CandidateCleanup
     prepare_answer: Callable[[DialCandidate, float], Awaitable[DialOutcome]]
     live: LiveInventory | None = None
@@ -126,12 +135,9 @@ class TierSchedule:
                     return None, DialOutcome(DialDisposition.CANCELLED), failures
                 timeout = max(0.0, deadline - self.clock.time())
                 if timeout <= 0:
+                    failures.extend(tasks[task].expired() for task in pending)
                     if deadline == self.deadline:
-                        await self.prepare_timeout()
-                    failures.extend(
-                        DialOutcome(DialDisposition.TIMEOUT, cause=TerminalReason.NO_ANSWER)
-                        for _task in pending
-                    )
+                        await self.prepare_timeout(_expiry_reason(failures))
                     exhausted = True
                     return None, None, failures
                 waiters = {*pending, termination}
@@ -253,6 +259,7 @@ class TierSchedule:
                 if winner is not None or control is not None:
                     return winner, control, failures
                 continue
+            expired = None
             try:
                 pending = self.session.create_task(candidate.dial(),
                     name=f"dial-step:{id(self):x}:{candidate.candidate_id}")
@@ -260,8 +267,9 @@ class TierSchedule:
                 try:
                     done, _ = await wait_until((pending,), expires, clock=self.clock)
                     if not done:
+                        expired = candidate.expired()
                         if expires == self.deadline:
-                            await self.prepare_timeout()
+                            await self.prepare_timeout(_expiry_reason([*failures, expired]))
                         raise TimeoutError
                     outcome = pending.result()
                 finally:
@@ -269,7 +277,7 @@ class TierSchedule:
                         pending.cancel()
                     await async_wait_for_cleanup(asyncio.gather(pending, return_exceptions=True))
             except asyncio.TimeoutError:
-                outcome = DialOutcome(DialDisposition.TIMEOUT, cause=TerminalReason.NO_ANSWER)
+                outcome = expired or candidate.expired()
                 if accepted is None:
                     await self.close_candidates((candidate,), LegCloseMode.CANCEL_OR_BYE)
             except Exception:

@@ -73,6 +73,11 @@ class ForwardOperation:
         session, registry = self.source.session, self.registry
         client, outbound = self.client, self.outbound_leg
         destination = sip_calls.client_leg_for(registry, client, call_id=session.call_id) if client else None
+        if (destination is None and outbound is not None and outbound.client is client
+                and outbound.retirement.drain_task is not None):
+            # A direct target is also a fork candidate. Its captured drain
+            # already owns this detached client and its port reservation.
+            client = outbound = None
         control = self.source.control
         prepared = self.prepared_media
         if prepared is not None:

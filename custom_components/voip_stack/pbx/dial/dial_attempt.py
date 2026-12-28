@@ -125,7 +125,7 @@ class ForkLaunchOptions(TypedDict, total=False):
     overall_timeout: float
     step_timeout: float | None
     clock: Clock | None
-    before_timeout: Callable[[], Awaitable[None]] | None
+    before_timeout: Callable[[TerminalReason], Awaitable[None]] | None
     retire: RetireFork | None
     live: LiveOffers | None
 

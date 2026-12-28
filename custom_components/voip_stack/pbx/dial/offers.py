@@ -190,6 +190,13 @@ class DialCandidate:
     transferred: Callable[[], bool] | None = None
     before_close: Callable[[LegCloseMode], None] | None = None
     keeps_offer_open: bool = True
+    on_expiry: Callable[[], DialOutcome] | None = None
+
+    def expired(self) -> DialOutcome:
+        """Capture a pending branch's result before any cancellation or cleanup."""
+        if self.on_expiry is not None:
+            return self.on_expiry()
+        return DialOutcome(DialDisposition.TIMEOUT, cause=TerminalReason.NO_ANSWER)
 
 
 @dataclass(frozen=True, slots=True)

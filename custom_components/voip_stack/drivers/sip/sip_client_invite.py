@@ -361,11 +361,12 @@ class SipInviteTransactions:
             raise ValueError("Unsupported SIP answer mode")
         if audio_direction not in {"sendrecv", "sendonly", "recvonly", "inactive"}:
             raise ValueError("Unsupported SIP audio direction")
-        self.invite_sent_at = None
         if self._closing or self._closed:
             raise RuntimeError("SIP client is already closed")
         if self._invite_task is not None and not self._invite_task.done():
             raise RuntimeError("INVITE transaction already active")
+        self.invite_sent_at = None
+        self.invite_progress_status = 0
         progress = asyncio.get_running_loop().create_future()
         self._invite_progress = progress
         task = create_deferred_task(
@@ -796,7 +797,11 @@ class SipInviteTransactions:
         previous_early = self.early_dialogs.get(remote_tag)
         if msg.status_code > 100 and remote_tag:
             self.early_dialogs.setdefault(remote_tag, None)
+        # A late response still permits CANCEL, but cannot change an expired
+        # offer. A reordered 100 cannot undo earlier progress either.
         self._received_provisional = True
+        if not self._cancel_requested:
+            self.invite_progress_status = max(self.invite_progress_status, msg.status_code)
         if not await self._ack_reliable_provisional(msg, addr):
             self.request_cancel()
             return "prack_failed"
@@ -933,19 +938,29 @@ class SipInviteTransactions:
                 response_timer = self._cancel_transaction or transaction
                 received = await response_timer.receive(
                     self._read_response, retransmit,
-                    retransmit_enabled=(self._cancel_transaction is not None or not self._received_provisional),
+                    retransmit_enabled=(self._cancel_transaction is not None
+                                        or not (self._received_provisional or self._cancel_requested)),
                 )
                 if received is None:
                     if response_timer is transaction and self._cancel_transaction is not None:
+                        continue
+                    if not self._cancel_requested:
+                        replacement = await self._failover_initial_transaction(exchange, deadline)
+                        if replacement is not None:
+                            transaction = replacement
+                            continue
+                    # The configured response budget can expire before Timer B.
+                    # Return that result to Dial now, keeping this sole reader
+                    # for a deferred CANCEL or a late answer on the same branch.
+                    if self._retire_unanswered_invite(transaction):
                         continue
                     if self._cancel_requested:
                         self._invite_transaction_active = False
                         self._cancel_transaction = None
                         return "cancelled"
-                    transaction = await self._failover_initial_transaction(exchange, deadline)
-                    if transaction is None:
-                        return "timeout"
-                    continue
+                    if not self._received_provisional:
+                        self._invite_transaction_active = False
+                    return "timeout"
                 msg, addr = received
             except (ConnectionError, OSError, RuntimeError) as err:
                 if self._cancel_requested:
@@ -1041,12 +1056,44 @@ class SipInviteTransactions:
                 return _sip_decline_reason(msg) or sip.sip_failure_reason(msg.status_code)
 
 
+    def _retire_unanswered_invite(self, transaction: SipClientTransaction) -> bool:
+        """Publish the initial timeout once, even if Dial cancelled at the same deadline."""
+        progress = self._invite_progress
+        if (progress is None or progress.done() or self.invite_sent_at is None
+                or self._closing or not self._has_signaling_path()):
+            return False
+        cancelled = self._cancel_requested
+        if not self._received_provisional:
+            remaining = self.invite_sent_at + SIP_TIMER_B - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                return False
+            transaction.reset_deadline(remaining)
+        elif cancelled:
+            # An earlier CANCEL already spent its own Timer F.
+            return False
+        if not self.request_cancel():
+            return False
+        progress.set_result("cancelled" if cancelled else "timeout")
+        return True
+
+
+    @property
+    def retiring_initial_invite(self) -> asyncio.Task[str] | None:
+        """Return the existing wire owner only for an abandoned initial offer."""
+        owner, progress = self._invite_task, self._invite_progress
+        if (not self._cancel_requested or self.invite_sent_at is None or owner is None or owner.done()
+                or progress is None or progress.cancelled()
+                or progress.done() and progress.result() not in {"timeout", "cancelled"}):
+            return None
+        return owner
+
+
     async def wait_for_final(self, timeout: float | None = None) -> str:
         """Await the final result from the sole INVITE transaction owner."""
 
         if self._closing or self._closed:
             return "cancelled"
-        if self.dialog is not None:
+        if self.dialog is not None and self.retiring_initial_invite is None:
             return "in_call"
         task = self._invite_task
         if task is None:
@@ -1055,7 +1102,15 @@ class SipInviteTransactions:
         if transaction is not None and timeout is not None and not self._cancel_requested:
             transaction.reset_deadline(timeout)
         try:
-            return await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+            # A concurrent waiter observes the same application deadline as
+            # invite(), even if the transaction still owes a final ACK.
+            async with asyncio.timeout(timeout):
+                progress = self._invite_progress
+                if progress is not None:
+                    initial = await asyncio.shield(progress)
+                    if initial in {"timeout", "cancelled"}:
+                        return initial
+                return await asyncio.shield(task)
         except TimeoutError:
             self.request_cancel()
             return "timeout"

@@ -11,7 +11,9 @@ from dataclasses import replace
 
 from ...core.task_cleanup import async_wait_for_cleanup
 from .calls import SipClientBinding
-from ...pbx.call.phases import LegKind
+from ...pbx.call.participation import commit_leg_retirement
+from ...pbx.call.phases import LegKind, LegPhase
+from ...pbx.call.session import SessionHandoff
 from ...pbx.dial.offers import LegCloseMode
 from .outbound_attempts import async_close_outbound_leg
 
@@ -35,7 +37,6 @@ def group_leg_observer(registry, session, *, selection=None, offer_peer_leg_id=N
             return
         previous = observed.get(identity)
         if previous is not None:
-            from ...pbx.call.phases import LegPhase
             if (session.legs.get(identity) is not previous
                     or previous.phase in {LegPhase.CLOSING, LegPhase.CLOSED}):
                 # A late provisional/final response still belongs to the
@@ -84,7 +85,7 @@ def group_leg_observer(registry, session, *, selection=None, offer_peer_leg_id=N
 
 
 def group_leg_closer(registry, session):
-    """Drain the exact signaling owner before withdrawing a fork projection."""
+    """Keep the exact signaling and media owners until their transaction drains."""
     token = session.token
 
     async def close(outbound, mode):
@@ -107,10 +108,34 @@ def group_leg_closer(registry, session):
                  or pending.video is not None
                  and pending.video is getattr(outbound.client, "video_stream", None)))
         captured = replace(outbound)
+        retiring = None
+        if (leg is not None and leg.phase is not LegPhase.CLOSING and mode is not LegCloseMode.ANSWERED_ELSEWHERE
+                and session.owns(token) and registry.get_session(token.call_id, generation=token.generation) is session
+                and session.legs.get(identity) is leg and leg.dialog is captured.client):
+            retiring = captured.client.retiring_initial_invite
+        if retiring is not None:
+            # A late response belongs only to the old client. Detach this
+            # participation before the next destination can claim the call.
+            retired = f"retired_destination:{identity}"
+
+            async def join(_reason):
+                await async_wait_for_cleanup(retirement.drain_task)
+
+            with SessionHandoff(registry, session):
+                registry.retire_leg(token.call_id, leg, endpoint_id=leg.endpoint_id, generation=token.generation)
+                commit_leg_retirement(registry, session, leg, leg, name=retired, closer=join)
 
         async def drain():
             if leg is not None:
-                await leg.close(mode.value)
+                try:
+                    if retiring is not None:
+                        await async_wait_for_cleanup(retiring)
+                finally:
+                    await leg.close(mode.value)
+                if retiring is not None:
+                    if session.owns(token):
+                        session.release_resource(retired, value=leg)
+                    return
                 if (session.live
                         and registry.get_session(token.call_id, generation=token.generation) is session
                         and session.legs.get(identity) is leg):
@@ -130,6 +155,7 @@ def group_leg_closer(registry, session):
 
         retirement.drain_task = session.create_cleanup_task(drain(),
             name=f"outbound-retirement:{identity}")
-        await async_wait_for_cleanup(retirement.drain_task)
+        if retiring is None:
+            await async_wait_for_cleanup(retirement.drain_task)
 
     return close

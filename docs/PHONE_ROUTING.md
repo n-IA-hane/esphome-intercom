@@ -31,6 +31,13 @@ Open the phone card's **Options > Call routing**, or choose the native action
 | After timeout | Hang up, forward, or enter an enabled voicemail mailbox. |
 | Preferred outgoing SIP trunk | Choose this phone's default provider for external calls. |
 
+A phone can lose its network connection while its registration is still
+valid. If no device reports ringing or other call progress by the SIP
+invitation deadline, **When unavailable** applies. A `100 Trying` alone
+only acknowledges the request. If a device reports ringing (`180`) or
+session progress (`183`), its unanswered call follows **After timeout**.
+The PBX can start the next destination while it closes the earlier attempt.
+
 An account without its own ringing number inherits the PBX value from
 **Reconfigure > General settings**, initially filled with 120 seconds. An
 explicit zero means unlimited. The no-answer destination is independent of

@@ -347,6 +347,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self._pending_cancel_request = b""
         self.cancel_reason = ""
         self._received_provisional = False
+        self.invite_progress_status = 0
         self._invite_task: asyncio.Task[str] | None = None
         self._invite_progress: asyncio.Future[str] | None = None
         self._invite_transaction: SipClientTransaction[

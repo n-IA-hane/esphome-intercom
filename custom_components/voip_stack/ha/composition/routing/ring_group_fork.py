@@ -24,7 +24,7 @@ from ....pbx.dial.dial_fork import (
 )
 from ....drivers.ws.dial import BrowserLeg
 from ....drivers.sip.outbound_attempts import OutboundLeg, async_close_outbound_leg, async_retire_outbound_offer, sip_candidate_id
-from ....drivers.sip.outbound_dial import async_dial_outbound_leg
+from ....drivers.sip.outbound_dial import async_dial_outbound_leg, expired_invite
 from ....pbx.call.causes import TerminalReason
 
 if TYPE_CHECKING:
@@ -90,6 +90,7 @@ def build_offer_candidates(
 
         candidates.append(DialCandidate(candidate_id, dial, close,
             tier=attempt.tier, order=attempt.order, endpoint_id=attempt.endpoint_id,
+            on_expiry=partial(expired_invite, attempt.client),
             adopt=partial(adopt_sip, attempt) if adopt_sip is not None else None,
             before_close=prepare_close if before_close_sip is not None else None))
 
