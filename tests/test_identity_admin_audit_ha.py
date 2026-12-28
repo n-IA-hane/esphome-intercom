@@ -159,7 +159,7 @@ async def test_deleted_invalid_record_closes_native_repair_without_touching_wave
     entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=4, data={"initial_phone_created": True})
     entry.add_to_hass(hass)
     hass.config.media_dirs = {"local": str(tmp_path)}
-    root = tmp_path / "voip_stack"
+    root = tmp_path / "VoIP_Stack"
     root.mkdir()
     invalid = root / ("a" * 32 + ".json")
     invalid.write_bytes(b"{invalid")
@@ -276,7 +276,7 @@ async def test_rename_membership_and_physical_binding_commit_and_rollback_share_
     entity = er.async_get(hass).async_get_or_create("sensor", "voip_stack", "phone_endpoint_Desk_call_state",
         config_entry=entry, config_subentry_id=account.subentry_id, device_id=device.id)
     hass.config.media_dirs = {"local": str(tmp_path)}
-    archive = MediaArchive(tmp_path / "voip_stack", hass.async_add_executor_job)
+    archive = MediaArchive(tmp_path / "VoIP_Stack", hass.async_add_executor_job)
     await archive.load()
     writer = await archive.begin("Desk")
     assert writer.offer(b"\x12\x34" * 320, AudioFormat(16000, "s16le", 1, 20), offset=0)
@@ -450,7 +450,7 @@ async def test_rename_rechecks_live_call_claim_after_storage_prepare_before_nati
     entity = er.async_get(lab.hass).async_get_or_create("sensor", "voip_stack", "phone_endpoint_Desk_call_state",
         config_entry=lab.entry, config_subentry_id=account.subentry_id, device_id=device.id)
     lab.hass.config.media_dirs = {"local": str(tmp_path)}
-    archive = MediaArchive(tmp_path / "voip_stack", lab.hass.async_add_executor_job)
+    archive = MediaArchive(tmp_path / "VoIP_Stack", lab.hass.async_add_executor_job)
     await archive.load()
     writer = await archive.begin("Desk")
     assert writer.offer(b"\x12\x34" * 320, AudioFormat(16000, "s16le", 1, 20), offset=0)

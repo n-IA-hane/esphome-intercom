@@ -15,6 +15,12 @@ added. A removed or renamed one needs an entry on this page.
   `queuepause+1002`. Existing keys with a hyphen continue to work.
 - **Voicemail.** Keep the mailbox enabled if you need its messages. As in
   previous versions, switching it off removes the recordings, PIN and settings.
+- **Media.** Home Assistant's local media now has one `VoIP_Stack` folder.
+  [Existing files move on startup](VOICEMAIL.md#moving-an-existing-media-folder).
+  Update fixed paths in your own automations after the move. The separate
+  `media-source://voip_stack` source has been removed. Read transcripts on
+  the phone card and use the [private message history](SERVICES.md#send-a-sip-text-message)
+  for SIP texts.
 - **Voicemail files.** New messages are always Ogg Opus, and the `audio_format`
   setting no longer has an effect. A `message_id` is now the mailbox folder and
   file name, such as `Test/Casa-2026-12-27_12-05-38`. Automations that take it

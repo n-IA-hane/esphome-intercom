@@ -132,7 +132,9 @@ async def _async_setup_shared(hass: HomeAssistant, config: dict | None = None) -
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up VoIP Stack defaults from configuration.yaml."""
     from ...core.codec_capabilities import preload_codec_capabilities
+    from ..runtime.storage_paths import async_migrate_media
 
+    await async_migrate_media(hass)
     await hass.async_add_executor_job(preload_codec_capabilities)
     await _async_setup_shared(hass, config)
     return True

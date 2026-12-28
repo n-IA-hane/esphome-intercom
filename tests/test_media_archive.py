@@ -162,7 +162,7 @@ async def test_cancelled_mailbox_write_finishes_disk_and_memory_together(archive
 
     async def io(function, *args):
         result = await original_io(function, *args)
-        if function is module._atomic_json or function.__name__ == "remove":
+        if function is module._save_entry or function.__name__ == "remove":
             written.set()
             await release.wait()
         return result
@@ -809,28 +809,99 @@ async def test_earlier_message_stays_playable_when_its_new_record_cannot_be_save
     assert archive.segment_path(message["id"], "test").is_file()
 
 
-def test_quota_skips_links_unrelated_files_and_active_private_segments(tmp_path, module):
-    private = tmp_path / "private"
+@pytest.mark.parametrize("folder", ["private", "VoIP_Stack"])
+def test_quota_skips_links_unrelated_files_and_active_private_segments(tmp_path, module, folder):
+    private = tmp_path / folder
     public = module.mailbox_media.media_root(private)
     folder = private / "Desk"
     folder.mkdir(parents=True)
-    (private / "legacy").write_bytes(b"12")
+    (private / ("a" * 32 + ".json")).write_bytes(b"12")
+    (private / "personal.wav").write_bytes(b"ignored")
     name = "Caller-2026-12-27_09-30-45"
     (folder / f"{name}.json").write_bytes(b"123")
     (folder / f"{name}-000.wav").write_bytes(b"1234")
     (folder / "diagnostics.json").write_bytes(b"ignored")
-    (folder / f"{name}-001.wav").symlink_to(private / "legacy")
+    (folder / f"{name}-001.wav").symlink_to(private / "personal.wav")
     (private / "Alias").symlink_to(folder)
     audio = public / "Desk"
     (audio / "txt").mkdir(parents=True)
-    (audio / "message.opus").write_bytes(b"12345")
-    (audio / "txt" / "note").write_bytes(b"123456")
-    (audio / "alias").symlink_to(private / "legacy")
-    (public / "Alias").symlink_to(audio)
+    message = "Visitor-2026-12-27_09-30-46"
+    (audio / f"{message}.opus").write_bytes(b"12345")
+    (audio / "txt" / f"{message}.txt").write_bytes(b"123456")
+    (audio / "message.opus").write_bytes(b"ignored")
+    (audio / "txt" / "note.txt").write_bytes(b"ignored")
+    (audio / f"{message}.wav").symlink_to(private / "personal.wav")
+    (public / "PublicAlias").symlink_to(audio)
     (public / "Other").mkdir()
     (public / "Other" / "txt").symlink_to(audio / "txt")
     assert module._audio_bytes(private) == 20
     assert module._audio_bytes(private, (f"Desk/{name}",)) == 13
+    assert module._audio_bytes(private, (f"Desk/{message}",)) == 9
+
+
+async def test_unified_archive_keeps_private_files_local_for_network_mailbox(tmp_path, module):
+    root = tmp_path / "VoIP_Stack"
+    share = tmp_path / "network"
+    root.mkdir()
+    share.mkdir()
+    (root / "Desk").symlink_to(share, target_is_directory=True)
+    private = root / ".archive" / "Desk"
+    archive = module.MediaArchive(root, asyncio.to_thread)
+    await archive.load()
+    try:
+        fmt = module.AudioFormat(16000, frame_ms=20)
+        writer = await archive.begin("desk", account_name="Desk", caller="Caller")
+        assert writer.disk.pending.parent == private
+        assert writer.offer(bytes(640), fmt)
+        message = await writer.finish()
+        identity = message["id"]
+        await archive.store_transcription(identity, "desk", {"status": "complete", "text": "Good morning"})
+        media = share / (Path(identity).name + ".opus")
+        assert media.is_file()
+        assert (share / "txt" / (media.stem + ".txt")).read_text() == "Good morning"
+        assert archive._used == sum(path.stat().st_size for path in private.iterdir())
+        recording = await archive.begin("desk", kind="recording", account_name="Desk", caller="Other")
+        assert recording.offer(bytes(640), fmt, offset=0)
+        assert recording.offer(bytes(640), fmt, channel="callee", offset=0)
+        call = await recording.finish()
+        assert archive.segment_path(call["id"], "desk").parent == private
+        assert not list(share.rglob("*.json")) and not list(share.rglob("*.wav"))
+        await archive.mark_read(identity, "desk")
+        await archive.load()
+        assert archive.counts("desk") == (0, 1)
+        assert archive.list("desk", kind="recording") == [call]
+        assert archive._used == sum(path.stat().st_size for path in private.iterdir())
+        archive.quota_bytes = archive._used + module._METADATA_RESERVE - 1
+        with pytest.raises(module.ArchiveError, match="quota"):
+            await archive.begin("desk")
+        change = await archive.prepare_account_rebind({"desk": "new-desk"}, load_from_storage=True)
+        await change.commit()
+        await archive.load()
+        await archive.remove_mailbox("new-desk")
+        await archive.delete(call["id"], "new-desk")
+        assert not media.exists() and (root / "Desk").is_symlink()
+        assert archive._used == 0
+    finally:
+        await archive.close()
+
+
+@pytest.mark.parametrize("linked", [".archive", ".archive/Desk"])
+async def test_network_mailbox_refuses_links_in_local_journal_path(tmp_path, module, linked):
+    root = tmp_path / "VoIP_Stack"
+    share = tmp_path / "network"
+    share.mkdir()
+    (root / linked).parent.mkdir(parents=True)
+    (root / linked).symlink_to(share, target_is_directory=True)
+    (root / "Desk").symlink_to(share, target_is_directory=True)
+    archive = module.MediaArchive(root, asyncio.to_thread)
+    await archive.load()
+    try:
+        with pytest.raises(module.ArchiveError, match="symbolic links"):
+            await archive.begin("desk", account_name="Desk")
+        assert not any(share.iterdir())
+        assert archive._used == archive._reserved == 0
+    finally:
+        await archive.close()
 
 
 async def test_archive_views_follow_ownership_order_and_read_changes(archive, module, monkeypatch):
@@ -849,9 +920,6 @@ async def test_archive_views_follow_ownership_order_and_read_changes(archive, mo
     await archive.mark_read(ids[0], "desk")
     assert before == {"desk": (2, 0), "other": (1, 0)}
     assert archive.mailbox_counts() == {"desk": (1, 1), "other": (1, 0)}
-    groups, texts = archive.media_folders({"desk"})
-    assert not texts and set(groups) == {("desk", "voicemail"), ("desk", "recording")}
-    assert {identity for identity, _ in groups["desk", "voicemail"]} == set(ids)
     await archive.delete(ids[1], "desk")
     assert archive.message_ids("desk") == ids[:1]
     assert archive.mailbox_counts()["desk"] == archive.counts("desk") == (0, 1)

@@ -87,12 +87,15 @@ Subsequent actions can use `recording.file_path` for a file attachment or
 saved file, not an exported copy. The recording ID identifies this one file;
 it is returned by `start_recording` and included in the completion event.
 
-In **Media > VoIP Stack**, choose the account and open **Recordings**.
-Home Assistant plays the existing file. This view does not copy the audio
-or change the media identifiers used by automations.
+Open **Media** in Home Assistant, choose **My media** if prompted and
+browse to **VoIP_Stack > Kitchen** for a call recorded by Kitchen.
+Home Assistant plays the saved file directly. Its usual media permissions
+apply. If the account folder links to network storage, use
+`voip_stack.get_recording` to retrieve the local recording in
+`VoIP_Stack/.archive/<account>/`. The browser hides folders beginning with
+a dot. See [moving an existing media folder](VOICEMAIL.md#moving-an-existing-media-folder).
 
-Files use the existing `voip_stack` directory in Home Assistant's configured
-Media directory. A conversation becomes one WAV containing both directions,
+A conversation becomes one WAV containing both directions,
 mixed on their recorded timeline. Finalization retains the highest recorded
 sample rate, sample width and channel count. Temporary native-format segments
 are removed after the final file and metadata commit successfully.

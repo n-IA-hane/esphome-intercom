@@ -3,7 +3,7 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-"""Mailbox metadata controls; audio belongs to the normal phone call."""
+"""Mailbox metadata controls and private SIP message history."""
 
 import voluptuous as vol
 
@@ -14,9 +14,11 @@ from .authorization import (
     require_websocket_endpoint_control, require_websocket_endpoint_read, websocket_can_control_endpoint,
 )
 from ..configuration.const import EVENT_VOICEMAIL_CHANGED
+from ..configuration.entry import config_entry
 from ...core.media_archive import ArchiveError
 from ..media.mailbox import get_archive, message_duration
-from ..runtime.entry import require_runtime_data
+from ..media.messages import history, owner_id
+from ..runtime.entry import require_runtime_data, runtime_data
 from ...pbx.account.endpoint_registry import EndpointLookup
 from ...pbx.plan.mailbox_address import message_address
 from ..configuration.account_references import resolve_service_phone
@@ -114,6 +116,35 @@ async def websocket_message(hass, connection, msg):
         connection.send_error(msg["id"], "mailbox_unavailable", str(err))
 
 
+@websocket_api.websocket_command({
+    vol.Required("type"): "voip_stack/messages/list",
+    vol.Required("endpoint_id"): str,
+    vol.Optional("offset", default=0): vol.All(int, vol.Range(min=0)),
+    vol.Optional("limit", default=50): vol.All(int, vol.Range(min=1, max=100)),
+})
+@websocket_api.async_response
+async def websocket_messages(hass, connection, msg):
+    """Read each direction newest first, only for the same authorized account."""
+    runtime = runtime_data(hass)
+    endpoint = runtime.endpoints.get(msg["endpoint_id"]) if runtime else None
+    require_websocket_endpoint_control(hass, connection, endpoint)
+    entry = config_entry(hass)
+    key = owner_id(entry, endpoint)
+    if key:
+        rows = await history(hass, runtime, entry).for_owner(key)
+        if (runtime_data(hass) is runtime and config_entry(hass) is entry
+                and runtime.endpoints.get(endpoint.endpoint_id) is endpoint and owner_id(entry, endpoint) == key):
+            require_websocket_endpoint_control(hass, connection, endpoint)
+            start = msg["offset"]
+            connection.send_result(msg["id"], {
+                direction: rows.get(direction, [])[start:start + msg["limit"]]
+                for direction in ("received", "sent")
+            })
+            return
+    connection.send_error(msg["id"], "messages_unavailable", "Message history is unavailable")
+
+
 def async_register_mailbox_api(hass):
     websocket_api.async_register_command(hass, websocket_list)
     websocket_api.async_register_command(hass, websocket_message)
+    websocket_api.async_register_command(hass, websocket_messages)

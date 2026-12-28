@@ -251,7 +251,7 @@ async def test_registered_application_receives_native_document_source(
         if action is RouteAction.VOICEMAIL:
             archive = lab.runtime.services.get("media_archive")
             assert isinstance(archive, MediaArchive)
-            assert archive.root == tmp_path / "media" / "voip_stack"
+            assert archive.root == tmp_path / "media" / "VoIP_Stack"
             assert archive.counts(endpoint.endpoint_id) == (0, 0)
         received.append(request)
         return ApplicationResult.deferred(application)

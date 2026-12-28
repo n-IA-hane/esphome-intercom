@@ -10,6 +10,7 @@ from ...configuration.entry import config_entry
 from ...configuration.group_records import group_records
 from ...configuration.ringtones import ringtone_profile
 from ...runtime.entry import require_runtime_data
+from ...runtime.media_references import audio_reference
 
 
 def _current_group(entry, decision, queue_offer):
@@ -74,5 +75,6 @@ def incoming_presentation(hass, invite, source_endpoint_id, decision, queue_offe
     for identity in (contact.ringtone_id if contact and contact.enabled else "",
                      group.get("ringtone_id"), trunk.get("ringtone_id")):
         if profile := ringtone_profile(entry, identity):
-            return IncomingPresentation(name, number, profile["media"], profile["alert_info"], photo_ref, caller_icon_uri=icon)
+            ringtone = audio_reference(hass, profile["media"])
+            return IncomingPresentation(name, number, ringtone, profile["alert_info"], photo_ref, caller_icon_uri=icon)
     return IncomingPresentation(name, number, caller_photo_ref=photo_ref, caller_icon_uri=icon)

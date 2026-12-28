@@ -59,11 +59,14 @@ def media_path(root: Path, name: str, *, text: bool = False) -> Path:
             or not re.fullmatch(r"[\w +().-]+-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(?:-\d+)?\.(?:wav|opus)", filename)
             or filename.startswith((".", " "))):
         raise ValueError("Invalid voicemail media reference")
-    directory = media_root(root) / account
+    base = media_root(root)
+    if base.is_symlink():
+        raise ValueError("Invalid voicemail media directory")
+    directory = base / account
     path = directory / filename
     if text:
         path = directory / "txt" / (path.stem + ".txt")
-    if path.is_symlink():
+    if (text and path.parent.is_symlink()) or path.is_symlink():
         raise ValueError("Voicemail media cannot use symbolic links")
     return path
 
@@ -77,7 +80,13 @@ def remove_empty_folders(root: Path, names: set[str]) -> None:
         except ValueError:
             continue
     for directory in directories:
-        for folder in (directory / "txt", directory, root / directory.name):
+        private = root / ".archive"
+        folders = [] if directory.is_symlink() else [directory / "txt", directory]
+        if not private.is_symlink():
+            folders.append(private / directory.name)
+        if root != directory.parent:
+            folders.append(root / directory.name)
+        for folder in folders:
             try:
                 folder.rmdir()
             except OSError:
@@ -85,29 +94,48 @@ def remove_empty_folders(root: Path, names: set[str]) -> None:
                 pass
 
 
-def published_size(root: Path) -> int:
-    """Quota includes published files, without traversing user symlinks."""
+def published_size(root: Path, active: tuple[str, ...] = ()) -> int:
+    """Count only named messages and transcripts, excluding reserved or linked data."""
+    def file_size(account: str, item: os.DirEntry[str], suffixes: tuple[str, ...]) -> int:
+        if not item.name.endswith(suffixes) or not item.is_file(follow_symlinks=False):
+            return 0
+        identity = f"{account}/{item.name.rsplit('.', 1)[0]}"
+        if identity in active or not MESSAGE_NAME.fullmatch(identity):
+            return 0
+        return item.stat(follow_symlinks=False).st_size
+
     base = media_root(root)
     if base.is_symlink() or not base.is_dir():
         return 0
     size = 0
     with os.scandir(base) as folders:
         for folder in folders:
-            if not folder.is_dir(follow_symlinks=False):
+            if folder.name.startswith(".") or not folder.is_dir(follow_symlinks=False):
                 continue
             with os.scandir(folder) as files:
                 for item in files:
-                    if item.is_file(follow_symlinks=False):
-                        size += item.stat(follow_symlinks=False).st_size
-                    elif item.name == "txt" and item.is_dir(follow_symlinks=False):
+                    if item.name == "txt" and item.is_dir(follow_symlinks=False):
                         with os.scandir(item) as texts:
-                            size += sum(text.stat(follow_symlinks=False).st_size for text in texts
-                                        if text.is_file(follow_symlinks=False))
+                            size += sum(file_size(folder.name, text, (".txt",)) for text in texts)
+                    else:
+                        size += file_size(folder.name, item, (".opus", ".wav"))
     return size
 
 
 def publish_text(path: Path, content: bytes) -> None:
     path.parent.mkdir(mode=0o700, exist_ok=True)
+    if path.parent.parent.is_symlink():
+        # A linked account receives only the completed text, without a draft
+        # or a hard-link requirement on the remote filesystem.
+        with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
+            try:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            except BaseException:
+                path.unlink(missing_ok=True)
+                raise
+        return
     with NamedTemporaryFile(dir=path.parent, mode="wb", prefix=".voicemail-") as stream:
         stream.write(content)
         stream.flush()

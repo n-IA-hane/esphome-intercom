@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 
 from ...core.audio_format import LOCAL_PCM_FORMAT
 from ...core.task_cleanup import async_wait_for_cleanup, async_wait_for_owned_task
+from ..runtime.media_references import audio_reference
 
 
 def tts_audio_output() -> dict[str, str | int]:
@@ -36,6 +37,7 @@ async def _input_chunks(hass: HomeAssistant, media_id: str) -> AsyncGenerator[by
     from homeassistant.exceptions import HomeAssistantError
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+    media_id = audio_reference(hass, media_id)
     path = None
     url = media_id
     if media_source.is_media_source_id(media_id):

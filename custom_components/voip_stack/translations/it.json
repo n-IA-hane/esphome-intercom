@@ -8,13 +8,7 @@
     "mail_number": "Numero",
     "mail_date": "Data",
     "mail_duration": "Durata",
-    "mail_unavailable": "Trascrizione non disponibile",
-    "media_voicemail": "Segreteria",
-    "media_recording": "Registrazioni",
-    "media_transcripts": "Trascrizioni",
-    "media_messages": "Messaggi",
-    "media_received": "Ricevuti",
-    "media_sent": "Inviati"
+    "mail_unavailable": "Trascrizione non disponibile"
   },
   "config": {
     "step": {

@@ -136,7 +136,7 @@ async def test_corrupt_archive_metadata_does_not_block_healthy_rebind_and_repair
     entry.add_to_hass(hass)
     account = add_account(hass, entry, 'sip:recording-owner', 'Archive account')
     hass.config.media_dirs = {'local': str(tmp_path / 'media')}
-    root = tmp_path / 'media/voip_stack'
+    root = tmp_path / 'media/VoIP_Stack'
     archive = MediaArchive(root, hass.async_add_executor_job)
     await archive.load()
     writer = await archive.begin('sip:recording-owner')

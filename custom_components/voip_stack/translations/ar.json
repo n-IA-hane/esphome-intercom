@@ -8,13 +8,7 @@
     "mail_number": "الرقم",
     "mail_date": "التاريخ",
     "mail_duration": "المدة",
-    "mail_unavailable": "النسخ النصي غير متاح",
-    "media_voicemail": "البريد الصوتي",
-    "media_recording": "التسجيلات",
-    "media_transcripts": "النسخ النصية",
-    "media_messages": "الرسائل",
-    "media_received": "المستلمة",
-    "media_sent": "المرسلة"
+    "mail_unavailable": "النسخ النصي غير متاح"
   },
   "config": {
     "step": {

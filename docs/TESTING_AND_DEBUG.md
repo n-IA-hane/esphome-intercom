@@ -564,14 +564,14 @@ For HA-side runtime, inspect call events, account state events and
 
 ## Audio debug
 
-When private media capture is explicitly enabled, find WAV captures in Home
-Assistant's native Media Browser at **Media > Local media > voip_stack > debug**.
+When media capture is explicitly enabled, open **Media** in Home Assistant.
+Choose **My media** if prompted, then **VoIP_Stack > debug** for the WAV files.
 The capture directory uses the configured `local` media root, or the first
 configured media directory when `local` is unavailable. On HAOS with the usual
-`local: /media` mapping, this is:
+`local: /media` mapping, Home Assistant saves captures here.
 
 ```text
-/media/voip_stack/debug/
+/media/VoIP_Stack/debug/
 ```
 
 The filenames include source/destination call IDs and side labels. Use these

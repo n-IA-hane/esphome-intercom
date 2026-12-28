@@ -382,24 +382,17 @@ actions:
 
 ## Browse by account
 
-In Home Assistant, open **Media > VoIP Stack** and choose the account.
-For example, **Casa > Voicemail** lists its messages, newest first.
-**Casa > Recordings** lists recorded calls separately. **Transcripts**
-shows completed transcriptions. Open a row to read it in the browser.
-Deleting the voicemail removes its transcript. Opening audio or text
-through Media leaves the unread count unchanged.
+Open **Media** in Home Assistant. Choose **My media** if Home Assistant
+offers several sources, then open **VoIP_Stack** and the account folder.
+For example, **VoIP_Stack > Casa** contains Casa's voicemail and any
+[recorded calls](CALL_RECORDING.md). Playing audio here leaves the unread
+count unchanged. Anyone with access to that media directory can listen.
+A mailbox PIN protects access by phone only.
 
-**Messages** groups [SIP texts](SERVICES.md#send-a-sip-text-message)
-under **Received** and **Sent**. An account appears when it has content
-you can access. Each folder disappears when its last item is removed.
-
-The integration adds the source automatically. Existing media references
-keep working, even after an account is renamed. HA Media permissions apply
-to the audio files. A mailbox PIN protects access by phone only. To read
-texts, use the built-in browser player with permission to control the account.
-Home Assistant displays the text as an image generated when you open it.
-The browser preview creates no extra file. Diagnostic captures and archive
-metadata stay out of the phone library.
+Read a transcript on the phone card or use `voip_stack.get_voicemail` with
+`include_transcription: true`. The Media browser filters out text files,
+so the `txt` folder can appear empty. [SIP text messages](SERVICES.md#send-a-sip-text-message)
+remain in private Home Assistant storage.
 
 ## Saved files and format
 
@@ -419,6 +412,11 @@ Missing caller names use `Unknown`. Unsafe characters are replaced and a
 numeric suffix distinguishes messages saved in the same second. The text file
 uses UTF-8.
 
+If an account folder already links to network storage, voicemail audio
+and its `txt` files use that location. VoIP Stack keeps the account's
+metadata and conversation recordings locally under
+`VoIP_Stack/.archive/<account>/`. The local quota scan skips linked folders.
+
 This name identifies the message everywhere. Without the extension it is the
 `message_id` in events, triggers and actions, for example
 `Test/+391234567890-2026-12-08_16-27-04`. The digits of
@@ -430,6 +428,19 @@ Messages saved by earlier versions take their new name at the first start.
 Their audio is unchanged, so WAV recordings remain WAV and still play.
 Access to files through HA Media follows Home Assistant's media permissions.
 Deleting a message removes its audio and saved text together.
+
+## Moving an existing media folder
+
+On startup, VoIP Stack moves the contents of the old `voip_stack` directory
+into `VoIP_Stack` in the same HA media directory. Files you added yourself
+keep their relative paths. For example, `voip_stack/Announcements/bell.wav`
+becomes `VoIP_Stack/Announcements/bell.wav`.
+
+If two different files have the same relative path, the migration stops
+and preserves both files. Check the Home Assistant log, resolve the conflict
+and restart Home Assistant to retry. Keep an account's recording files and
+metadata together. Use the current media ID from the voicemail or recording
+action in automations that play saved calls.
 
 ## Storage and deletion
 

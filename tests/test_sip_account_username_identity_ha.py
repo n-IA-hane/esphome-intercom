@@ -355,7 +355,7 @@ async def test_upgrade_rebinds_queue_ownership_and_archive_access_without_changi
              'policies': {'support': {'agent_order': [old, 'other']}}, 'unknown': {'literal': old}}
     await queue.async_save(saved)
     hass.config.media_dirs = {'local': str(tmp_path / 'media')}
-    archive = MediaArchive(tmp_path / 'media/voip_stack', hass.async_add_executor_job)
+    archive = MediaArchive(tmp_path / 'media/VoIP_Stack', hass.async_add_executor_job)
     await archive.load()
     messages = []
     fmt = AudioFormat(16000, 's16le', 1, 20)
@@ -542,7 +542,7 @@ async def test_generated_login_rebinds_both_old_username_and_endpoint_without_to
     queue = Store(hass, 1, 'voip_stack.queues.' + entry.entry_id)
     await queue.async_save({'agent_states': {'support': {login: 'paused'}}, 'round_robin': {'support': old}})
     hass.config.media_dirs = {'local': str(tmp_path / 'media')}
-    archive = MediaArchive(tmp_path / 'media/voip_stack', hass.async_add_executor_job)
+    archive = MediaArchive(tmp_path / 'media/VoIP_Stack', hass.async_add_executor_job)
     await archive.load()
     writer = await archive.begin(login, caller='Kept caller')
     assert writer.offer(b'\x12\x34' * 320, AudioFormat(16000, 's16le', 1, 20), offset=0)

@@ -25,12 +25,12 @@ async def test_native_media_browser_lists_and_resolves_debug_audio(hass, tmp_pat
 
     source = await async_get_media_source(hass)
     browse = await source.async_browse_media(MediaSourceItem(
-        hass, "media_source", f"{media_id}/voip_stack/debug", None))
+        hass, "media_source", f"{media_id}/VoIP_Stack/debug", None))
     assert len(browse.children) == 2
     assert all(child.can_play and child.media_content_type == "audio/x-wav" for child in browse.children)
     for child in browse.children:
-        assert child.media_content_id.startswith(f"media-source://media_source/{media_id}/voip_stack/debug/")
+        assert child.media_content_id.startswith(f"media-source://media_source/{media_id}/VoIP_Stack/debug/")
         playback = await source.async_resolve_media(MediaSourceItem(
             hass, "media_source", child.identifier, None))
         assert playback.path.parent == directory
-        assert playback.url.startswith(f"/media/{media_id}/voip_stack/debug/")
+        assert playback.url.startswith(f"/media/{media_id}/VoIP_Stack/debug/")

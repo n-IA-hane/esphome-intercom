@@ -25,7 +25,7 @@ async def test_relay_writes_private_capture_in_selected_media_directory(tmp_path
     audio = _load_intercom_module("audio_format")
     bridge = _load_intercom_module("drivers.sip.sip_rtp_bridge")
     fmt = audio.AudioFormat(16000, "s16le", 1, 20)
-    directory = tmp_path / "media" / "voip_stack" / "debug"
+    directory = tmp_path / "media" / "VoIP_Stack" / "debug"
     relay = make_memory_relay(
         left=bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
         right=bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
@@ -86,7 +86,7 @@ def test_browser_capture_writes_only_in_selected_media_directory(tmp_path):
     view = _load_audio_ws_runtime_module()
     audio = _load_intercom_module("audio_format")
     fmt = audio.AudioFormat(16000, "s16le", 1, 20)
-    directory = tmp_path / "custom-media" / "voip_stack" / "debug"
+    directory = tmp_path / "custom-media" / "VoIP_Stack" / "debug"
     with patch.object(Path, "home", side_effect=AssertionError("HOME is not HA media")):
         capture = view._DebugAudioCapture("../../call", directory=directory,
                                           rx_format=fmt, tx_format=fmt)
@@ -130,14 +130,14 @@ async def test_unwritable_browser_capture_releases_background_writer(tmp_path, m
 
 
 @pytest.mark.parametrize("directories, expected", [
-    ({"local": "/media"}, Path("/media/voip_stack")),
-    ({"other": "/custom/media", "local": "/config/media"}, Path("/config/media/voip_stack")),
-    ({"custom": "/srv/ha-media"}, Path("/srv/ha-media/voip_stack")),
+    ({"local": "/media"}, Path("/media/VoIP_Stack")),
+    ({"other": "/custom/media", "local": "/config/media"}, Path("/config/media/VoIP_Stack")),
+    ({"custom": "/srv/ha-media"}, Path("/srv/ha-media/VoIP_Stack")),
     ({}, None),
 ])
 def test_capture_uses_configured_archive_media_root(directories, expected):
     paths = _load_intercom_module("ha.runtime.storage_paths")
-    hass = SimpleNamespace(config=SimpleNamespace(media_dirs=directories))
+    hass = SimpleNamespace(data={}, config=SimpleNamespace(media_dirs=directories))
     with patch.object(Path, "home", side_effect=AssertionError("HOME must not select HA media")):
         assert paths.archive_path(hass) == expected
         assert paths.debug_capture_path(hass) == (expected / "debug" if expected else None)

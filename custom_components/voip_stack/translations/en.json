@@ -8,13 +8,7 @@
     "mail_number": "Number",
     "mail_date": "Date",
     "mail_duration": "Duration",
-    "mail_unavailable": "Transcription unavailable",
-    "media_voicemail": "Voicemail",
-    "media_recording": "Recordings",
-    "media_transcripts": "Transcripts",
-    "media_messages": "Messages",
-    "media_received": "Received",
-    "media_sent": "Sent"
+    "mail_unavailable": "Transcription unavailable"
   },
   "config": {
     "step": {

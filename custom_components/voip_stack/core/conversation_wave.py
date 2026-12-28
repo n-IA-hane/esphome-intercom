@@ -103,7 +103,7 @@ def write_wave(root: Path, message: ArchiveEntry, path: Path) -> ArchiveSegment:
                 file.flush()
                 os.fsync(file.fileno())
             os.replace(temporary, path)
-            return {"file": path.relative_to(root).as_posix(), "channel": "caller", "sample_rate": rate,
+            return {"file": message["id"] + "-final.wav", "channel": "caller", "sample_rate": rate,
                 "sample_width": destination.container_bytes_per_sample, "channels": destination.channels,
                 "frames": total, "start": 0.0}
         finally:

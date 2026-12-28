@@ -93,7 +93,7 @@ async def test_available_applications_do_not_open_an_unused_archive(lab, tmp_pat
     assert lot is not None and not lot.calls and not lab.calls.sessions
     assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     assert _integration_services(lab.hass).get("media_archive") is None
-    assert not (tmp_path / "voip_stack").exists()
+    assert not (tmp_path / "VoIP_Stack").exists()
     assert not any(t.get_name() == "parking-hold-audio" for t in asyncio.all_tasks())
     assert mailbox_snapshot(lab.hass, "unused")["available"]
     assert not mailbox_snapshot(lab.hass, "unused")["enabled"]

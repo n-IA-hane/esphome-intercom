@@ -91,7 +91,31 @@ class ArchiveError(RuntimeError):
     """A recording cannot be created, finalized or accessed."""
 
 
+def archive_folder(root: Path, account: str) -> Path:
+    """Keep the journal, metadata and private WAV segments local to the archive."""
+    if root.is_symlink() or not account or account in {".", "..", ".archive"} or Path(account).name != account:
+        raise ArchiveError("Invalid archive folder")
+    folder = root / account
+    if not folder.is_symlink():
+        return folder
+    private = root / ".archive"
+    if private.is_symlink() or (private / account).is_symlink():
+        raise ArchiveError("Archive metadata cannot use symbolic links")
+    return private / account
+
+
+def _private_path(root: Path, name: str) -> Path:
+    account, sep, filename = name.partition("/")
+    if sep:
+        return archive_folder(root, account) / filename
+    if root.is_symlink():
+        raise ArchiveError("Invalid archive folder")
+    return root / name
+
+
 def _atomic_json(path: Path, data: Mapping[str, object]) -> None:
+    if path.parent.is_symlink():
+        raise ArchiveError("Archive metadata cannot use symbolic links")
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
     if len(raw) > _METADATA_RESERVE - 8192:
         raise ArchiveError("Recording metadata exceeds its bound")
@@ -106,17 +130,38 @@ def _atomic_json(path: Path, data: Mapping[str, object]) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _save_entry(root: Path, entry: ArchiveEntry) -> None:
+    _atomic_json(_private_path(root, entry["id"] + ".json"), entry)
+
+
 def is_record(identity: str) -> bool:
     """Accept a message name, or the identifier of a record not renamed yet."""
     return bool(_LEGACY.fullmatch(identity) or mailbox_media.message_date(identity))
 
 
+def _private_files(root: Path) -> Iterator[tuple[os.DirEntry[str], str]]:
+    """Scan only regular archive files, including local journals for linked mailboxes."""
+    if root.is_symlink():
+        raise ArchiveError("Invalid archive folder")
+    for base in (root, root / ".archive"):
+        if base.is_symlink() or not base.is_dir():
+            continue
+        with os.scandir(base) as children:
+            for child in children:
+                if child.is_file(follow_symlinks=False):
+                    if base == root:
+                        yield child, child.name
+                elif not child.name.startswith(".") and child.is_dir(follow_symlinks=False):
+                    with os.scandir(child) as files:
+                        for item in files:
+                            if item.is_file(follow_symlinks=False):
+                                yield item, f"{child.name}/{item.name}"
+
+
 def _records(root: Path, suffix: str) -> Iterator[tuple[Path, str]]:
-    """List record files by the identity in their path."""
-    for path in sorted((*root.glob("*" + suffix), *root.glob("*/*" + suffix))):
-        identity = path.relative_to(root).as_posix().removesuffix(suffix)
-        if is_record(identity) and not path.parent.is_symlink():
-            yield path, identity
+    """List record files by logical identity, independently of the local folder."""
+    yield from sorted((Path(item.path), identity) for item, name in _private_files(root)
+                      if name.endswith(suffix) and is_record(identity := name.removesuffix(suffix)))
 
 
 def _is_published(identity: str, name: str) -> bool:
@@ -136,30 +181,9 @@ def _segment_path(root: Path, identity: str, name: str) -> Path:
             raise ArchiveError("Invalid published media path") from exc
     if not re.fullmatch(re.escape(identity) + r"-(?:\d{3}|final)\.wav", name):
         raise ArchiveError("Invalid recording segment")
-    path = root / name
-    if path.is_symlink() or path.parent.is_symlink():
+    path = _private_path(root, name)
+    if path.is_symlink():
         raise ArchiveError("Recording segments cannot be symbolic links")
-    return path
-
-
-def transcript(message: ArchiveEntry) -> str:
-    result = message.get("transcription") or {}
-    return result.get("text", "").strip() if result.get("status") == "complete" else ""
-
-
-def published_audio_path(root: Path, entry: ArchiveEntry) -> Path:
-    """Resolve a single completed recording without exposing drafts or metadata."""
-    if len(entry["segments"]) != 1:
-        raise ArchiveError("Recording is not available")
-    return checked_audio_path(root, entry["id"], entry["segments"][0]["file"])
-
-
-def checked_audio_path(root: Path, identity: str, filename: str) -> Path:
-    if root.is_symlink():
-        raise ArchiveError("Recording is not available")
-    path = _segment_path(root, identity, filename)
-    if not path.is_file():
-        raise ArchiveError("Recording is not available")
     return path
 
 
@@ -218,22 +242,9 @@ def _read_entry(path: Path, identity: str) -> ArchiveEntry:
 
 
 def _audio_bytes(root: Path, active: tuple[str, ...] = ()) -> int:
-    private = 0
-    if root.is_symlink() or not root.is_dir():
-        return mailbox_media.published_size(root)
-    with os.scandir(root) as children:
-        for child in children:
-            if child.is_file(follow_symlinks=False):
-                private += child.stat(follow_symlinks=False).st_size
-            elif child.is_dir(follow_symlinks=False):
-                with os.scandir(child) as files:
-                    for item in files:
-                        # Diagnostics and other folders are not part of the archive.
-                        owner = _PRIVATE_FILE.fullmatch(f"{child.name}/{item.name}")
-                        if (owner and owner[1] not in active and is_record(owner[1])
-                                and item.is_file(follow_symlinks=False)):
-                            private += item.stat(follow_symlinks=False).st_size
-    return private + mailbox_media.published_size(root)
+    private = sum(item.stat(follow_symlinks=False).st_size for item, name in _private_files(root)
+                  if (owner := _PRIVATE_FILE.fullmatch(name)) and owner[1] not in active and is_record(owner[1]))
+    return private + mailbox_media.published_size(root, active)
 
 
 def _consolidate(root: Path, entry: ArchiveEntry) -> ArchiveEntry:
@@ -243,7 +254,7 @@ def _consolidate(root: Path, entry: ArchiveEntry) -> ArchiveEntry:
     original = entry["segments"]
     result = deepcopy(entry)
     result["segments"] = [write_wave(root, entry, _segment_path(root, entry["id"], f'{entry["id"]}-final.wav'))]
-    _atomic_json(root / f'{entry["id"]}.json', result)
+    _save_entry(root, result)
     for segment in original:
         _segment_path(root, entry["id"], segment["file"]).unlink(missing_ok=True)
     return result
@@ -268,7 +279,7 @@ def _rename_record(root: Path, entry: ArchiveEntry, taken: Collection[tuple[str,
     folder = (first.partition("/")[0] if _is_published(old, first)
               else entry.get("account_name") or entry["mailbox_id"])
     name = _free_name(root, taken, mailbox_media.message_names(folder, entry.get("caller", ""), entry["created_at"]))
-    (root / name).parent.mkdir(mode=0o700, exist_ok=True)
+    _private_path(root, name).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     result = deepcopy(entry)
     result["id"] = name
     moves = []
@@ -285,7 +296,7 @@ def _rename_record(root: Path, entry: ArchiveEntry, taken: Collection[tuple[str,
         for source, target in moves:
             source.rename(target)
             moved.append((source, target))
-        _atomic_json(root / f"{name}.json", result)
+        _save_entry(root, result)
     except OSError:
         for source, target in moved:
             target.rename(source)
@@ -312,13 +323,15 @@ def _load(root: Path, quota_bytes: int = 1024 ** 3,
           keep: Collection[str] = ()) -> tuple[dict[str, ArchiveEntry], int, int]:
     entries: dict[str, ArchiveEntry] = {}
     errors = 0
+    if root.is_symlink():
+        raise ArchiveError("Invalid archive folder")
     if not root.exists():
         return entries, mailbox_media.published_size(root), 0
     for temporary in root.glob(".voicemail-*.tmp"):
         temporary.unlink()
     for pending, identity in _records(root, ".pending.json"):
         try:
-            committed = root / f"{identity}.json"
+            committed = _private_path(root, identity + ".json")
             if committed.exists():
                 final = _read_entry(committed, identity)
                 if (final.get("status") in {"complete", "partial"} and final["segments"]
@@ -359,7 +372,7 @@ def _load(root: Path, quota_bytes: int = 1024 ** 3,
                     path.unlink(missing_ok=True)
             if segments:
                 data.update({"segments": segments, "recovered": True, "status": "partial", "error": "interrupted"})
-                _atomic_json(root / f"{identity}.json", data)
+                _save_entry(root, data)
             pending.unlink()
         except (OSError, ValueError, KeyError, TypeError, ArchiveError):
             errors += 1
@@ -383,7 +396,7 @@ def _load(root: Path, quota_bytes: int = 1024 ** 3,
             elif data["segments"][0]["file"].endswith("-final.wav"):
                 # A crash after the atomic manifest commit can leave only old
                 # fragments to remove. The final WAV is already authoritative.
-                for fragment in root.glob(f"{identity}-[0-9][0-9][0-9].wav"):
+                for fragment in metadata.parent.glob(f"{metadata.stem}-[0-9][0-9][0-9].wav"):
                     fragment.unlink()
             if data.get("transcription", {}).get("status") == "pending":
                 # Never resend a private recording after an interrupted provider job.
@@ -403,9 +416,9 @@ class _DiskRecording:
         self.root, self.entry = root, entry
         self.open_files: dict[str, tuple[wave.Wave_write, BinaryIO]] = {}
         self.current: dict[str, ArchiveSegment] = {}
-        self.pending = root / f'{entry["id"]}.pending.json'
+        self.pending = _private_path(root, entry["id"] + ".pending.json")
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.pending.parent.mkdir(exist_ok=True, mode=0o700)
+        self.pending.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.message: OpusRecorder | None = None
         if entry["kind"] == "voicemail":
             name = entry["id"] + ".opus"
@@ -443,7 +456,8 @@ class _DiskRecording:
                 if len(self.entry["segments"]) >= _MAX_SEGMENTS:
                     raise ArchiveError("Too many recording format changes or gaps")
                 name = f'{self.entry["id"]}-{len(self.entry["segments"]):03d}.wav'
-                stream = os.fdopen(os.open(self.root / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
+                path = _segment_path(self.root, self.entry["id"], name)
+                stream = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
                 wav = wave.open(stream, "wb")
                 wav.setnchannels(fmt.channels)
                 wav.setsampwidth(width)
@@ -474,11 +488,9 @@ class _DiskRecording:
         self.entry["segments"] = [segment for segment in self.entry["segments"] if segment["frames"]]
         if self.entry["segments"]:
             self.entry.update({"status": "partial" if error else "complete", "error": error})
-            _atomic_json(self.root / f'{self.entry["id"]}.json', self.entry)
+            _save_entry(self.root, self.entry)
             result = self.entry
         else:
-            for path in self.root.glob(f'{self.entry["id"]}-*.wav'):
-                path.unlink()
             result = None
         self.pending.unlink(missing_ok=True)
         if result is None:
@@ -645,15 +657,15 @@ class _PreparedAccountRebind:
                 written = []
                 try:
                     for identity, data in self.previous.items():
-                        if _read_entry(self.owner.root / f"{identity}.json", identity) != data:
+                        if _read_entry(_private_path(self.owner.root, identity + ".json"), identity) != data:
                             raise ArchiveError("Media archive metadata changed during account migration")
                     for identity, data in self.future.items():
                         if data != self.previous[identity]:
-                            _atomic_json(self.owner.root / f"{identity}.json", data)
+                            _save_entry(self.owner.root, data)
                             written.append(identity)
                 except BaseException:
                     for identity in reversed(written):
-                        _atomic_json(self.owner.root / f"{identity}.json", self.previous[identity])
+                        _save_entry(self.owner.root, self.previous[identity])
                     raise
             async def apply() -> None:
                 await self.owner.run_io(write)
@@ -666,8 +678,8 @@ class _PreparedAccountRebind:
             return
         async with self.owner._lock:
             def write() -> None:
-                for identity, data in self.previous.items():
-                    _atomic_json(self.owner.root / f"{identity}.json", data)
+                for data in self.previous.values():
+                    _save_entry(self.owner.root, data)
             async def apply() -> None:
                 await self.owner.run_io(write)
                 for identity, value in self.cache_previous.items():
@@ -861,20 +873,6 @@ class MediaArchive:
                        if entry["mailbox_id"] == mailbox_id and entry["kind"] == kind),
                       key=lambda entry: entry["created_at"], reverse=True)
 
-    def media_folders(self, owners: Collection[str]) -> tuple[dict[tuple[str, str], list[tuple[str, str]]], set[str]]:
-        """Detach only file references and transcript availability for the Media browser."""
-        audio: dict[tuple[str, str], list[tuple[str, str]]] = {}
-        texts: set[str] = set()
-        for entry in self._entries.values():
-            owner, kind = entry["mailbox_id"], entry["kind"]
-            if owner not in owners:
-                continue
-            if len(entry["segments"]) == 1:
-                audio.setdefault((owner, kind), []).append((entry["id"], entry["segments"][0]["file"]))
-            if kind == "voicemail" and owner not in texts and transcript(entry):
-                texts.add(owner)
-        return audio, texts
-
     def message_ids(self, mailbox_id: str) -> tuple[str, ...]:
         """Freeze only the menu order. Playback reads the current message."""
         return tuple(entry["id"] for entry in self._ordered(mailbox_id, "voicemail"))
@@ -922,11 +920,10 @@ class MediaArchive:
             if result.get("status") == "complete" and not result.get("text", "").strip():
                 raise ArchiveError("Empty voicemail transcription")
             entry["transcription"] = dict(result)
-            path = self.root / f"{identity}.json"
             async def commit() -> None:
                 if self._usage_dirty:
                     await self._recount_usage(self._active)
-                old_size = await self.run_io(lambda: path.stat().st_size)
+                old_size = await self.run_io(lambda: _private_path(self.root, identity + ".json").stat().st_size)
                 new_size = len(json.dumps(entry, ensure_ascii=False, separators=(",", ":")).encode())
                 name = entry["segments"][0]["file"]
                 content = (result["text"].encode()
@@ -935,7 +932,7 @@ class MediaArchive:
                 if (new_size > _METADATA_RESERVE - 8192
                         or not self._reserve(new_size + len(content))):
                     raise ArchiveError("Transcription exceeds archive quota")
-                def write() -> None:
+                def write() -> int:
                     text = None
                     if content:
                         try:
@@ -944,17 +941,18 @@ class MediaArchive:
                             raise ArchiveError("Invalid transcript path") from exc
                         mailbox_media.publish_text(text, content)
                     try:
-                        _atomic_json(path, entry)
+                        _save_entry(self.root, entry)
                     except BaseException:
                         if text is not None:
                             text.unlink(missing_ok=True)
                         raise
+                    return len(content) if text is not None and not text.parent.parent.is_symlink() else 0
                 try:
-                    await self.run_io(write)
+                    local_text = await self.run_io(write)
                 finally:
                     self._reserved -= new_size + len(content)
                 self._entries[identity] = entry
-                self._used += new_size + len(content) - old_size
+                self._used += new_size + local_text - old_size
             await async_wait_for_cleanup(self._start_operation(commit, name="voip-archive-transcription"))
 
     async def schedule_transcription(self, identity: str, mailbox_id: str, *,
@@ -1058,9 +1056,8 @@ class MediaArchive:
                 # Persist the claim before handoff. A failed or interrupted SMTP
                 # operation may already have reached the server, so never retry it.
                 current["email_claimed"] = True
-                path = self.root / f"{identity}.json"
                 async def commit() -> None:
-                    await self.run_io(_atomic_json, path, current)
+                    await self.run_io(_save_entry, self.root, current)
                     self._entries[identity] = current
                     self._usage_dirty = True
                 await async_wait_for_cleanup(self._start_operation(commit, name="voip-message-claim"))
@@ -1084,7 +1081,7 @@ class MediaArchive:
             entry = deepcopy(self._require(identity, mailbox_id))
             entry["read"] = True
             async def commit() -> None:
-                await self.run_io(_atomic_json, self.root / f"{identity}.json", entry)
+                await self.run_io(_save_entry, self.root, entry)
                 self._entries[identity] = entry
                 if on_committed is not None:
                     on_committed()
@@ -1150,7 +1147,7 @@ class MediaArchive:
                             raise ArchiveError("Invalid transcript path") from exc
                         text.unlink(missing_ok=True)
                     _segment_path(self.root, identity, segment["file"]).unlink(missing_ok=True)
-                (self.root / f"{identity}.json").unlink(missing_ok=True)
+                _private_path(self.root, identity + ".json").unlink(missing_ok=True)
             async def commit() -> None:
                 await self.run_io(remove)
                 self._entries.pop(identity)

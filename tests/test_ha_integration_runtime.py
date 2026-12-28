@@ -1398,9 +1398,10 @@ async def test_keypad_completion_condition_keeps_existing_result_contract(hass, 
         current_execution.reset(binding)
 
 
-async def test_media_sources_include_voip_stack_without_manual_directory(hass, tmp_path):
-    """The integration platform appears alongside My media, even with multiple media roots."""
+async def test_voip_stack_uses_only_native_media_directories(hass, tmp_path):
+    """Multiple local roots keep their existing IDs and no extra source appears."""
     from homeassistant.components import media_source
+    from homeassistant.components.media_player import BrowseError
 
     hass.config.media_dirs = {"local": str(tmp_path), "cameras": str(tmp_path / "cameras")}
     (tmp_path / "cameras").mkdir()
@@ -1408,17 +1409,21 @@ async def test_media_sources_include_voip_stack_without_manual_directory(hass, t
     _prepare_integration_dependencies(hass)
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
-    sources = await media_source.async_browse_media(hass, None)
-    titles = {child.media_content_id: child.title for child in sources.children}
-    assert titles["media-source://voip_stack"] == "VoIP Stack"
-    assert "media-source://media_source" in titles
-    assert (await media_source.async_browse_media(hass, "media-source://voip_stack")).children == []
+    sources = await media_source.async_browse_media(hass, "media-source://")
+    identifiers = {child.media_content_id for child in sources.children}
+    assert "media-source://media_source" in identifiers
+    assert "media-source://voip_stack" not in identifiers
+    with pytest.raises(BrowseError):
+        await media_source.async_browse_media(hass, "media-source://voip_stack")
+    with pytest.raises(media_source.Unresolvable):
+        await media_source.async_resolve_media(hass, "media-source://voip_stack/kitchen/messages/sent/demo", None)
     assert set(hass.config.media_dirs) == {"local", "cameras"}
 
 
-async def test_message_history_in_native_media_browser(hass, hass_ws_client, tmp_path):
-    """Use the browser's real browse and resolve requests with its authenticated user."""
-    from base64 import b64decode
+async def test_private_message_history_requires_account_control(
+    hass, hass_ws_client, hass_read_only_access_token, tmp_path,
+):
+    """Read SIP history over HA's authenticated WebSocket without publishing files."""
     from homeassistant.config_entries import ConfigSubentry
     from homeassistant.helpers import device_registry as dr
     from custom_components.voip_stack.ha.composition.sip_events import HAEventServices
@@ -1426,9 +1431,10 @@ async def test_message_history_in_native_media_browser(hass, hass_ws_client, tmp
     from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
     from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 
-    hass.config.media_dirs = {"local": str(tmp_path)}
-    assert await async_setup_component(hass, "media_source", {})
+    media = tmp_path / "media"
+    hass.config.media_dirs = {"local": str(media)}
     client = await hass_ws_client(hass)
+    reader = await hass_ws_client(hass, access_token=hass_read_only_access_token)
     try:
         _prepare_integration_dependencies(hass)
         assert await async_setup_component(hass, DOMAIN, {})
@@ -1445,21 +1451,28 @@ async def test_message_history_in_native_media_browser(hass, hass_ws_client, tmp
             device_id=device.id, config_entry=entry)
         registry.register(PhoneEndpoint(endpoint_id="kitchen", name="Kitchen", username="kitchen",
                           kind=EndpointKind.SIP_ACCOUNT, device_id=device.id))
-        HAEventServices(hass).message_received("kitchen", "desk", "text/plain", "Hello from Kitchen")
+        command = {"type": "voip_stack/messages/list", "endpoint_id": "kitchen"}
+        await client.send_json({"id": 1, **command})
+        assert (await client.receive_json())["result"] == {"received": [], "sent": []}
+        event = HAEventServices(hass)
+        event.message_received("kitchen", "desk", "text/plain", "Hello from Kitchen")
+        event.message_received("desk", "kitchen", "text/plain", "Hello from Desk")
+        event.message_received("kitchen", "desk", "text/plain", "Ready")
         await hass.async_block_till_done()
-        address = "media-source://voip_stack"
-        for number, expected in enumerate(("Kitchen", "Messages", "Sent", None), 1):
-            await client.send_json({"id": number, "type": "media_source/browse_media", "media_content_id": address})
-            response = await client.receive_json()
-            assert response["success"], response
-            child, = response["result"]["children"]
-            if expected:
-                assert child["title"] == expected
-            assert "Hello from Kitchen" not in str(child)
-            address = child["media_content_id"]
-        await client.send_json({"id": 5, "type": "media_source/resolve_media", "media_content_id": address})
-        resolved = (await client.receive_json())["result"]
-        assert resolved["mime_type"] == "image/svg+xml"
-        assert b"Hello from Kitchen" in b64decode(resolved["url"].split(",", 1)[1])
+        await reader.send_json({"id": 1, **command})
+        denied = await reader.receive_json()
+        assert denied["error"]["code"] == "unauthorized" and "Hello" not in str(denied)
+        await client.send_json({"id": 2, **command, "limit": 1})
+        page = (await client.receive_json())["result"]
+        received, = page["received"]
+        sent, = page["sent"]
+        assert received["text"] == "Hello from Desk" and sent["text"] == "Ready"
+        assert received["peer"] == sent["peer"] == "desk"
+        assert received["id"] != sent["id"]
+        await client.send_json({"id": 3, **command, "offset": 1})
+        older = (await client.receive_json())["result"]
+        assert older["received"] == [] and [item["text"] for item in older["sent"]] == ["Hello from Kitchen"]
+        assert not list(media.rglob("*"))
     finally:
+        await reader.close()
         await client.close()

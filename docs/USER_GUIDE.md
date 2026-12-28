@@ -938,8 +938,9 @@ See [parking and pickup](CALL_PARKING.md) for slot numbers and time limits.
 Get everyone's consent first. Enable **Show recording controls** in the
 card editor. During a supported two-party call, start recording, then stop
 when you have what you need. Automations can use **Start call recording**
-and **Stop call recording**. Find the audio under **Media > VoIP Stack >
-Kitchen > Recordings** for Kitchen. See [call recording](CALL_RECORDING.md)
+and **Stop call recording**. Open **Media**, choose **My media** if prompted
+and look in **VoIP_Stack > Kitchen** for Kitchen's recordings.
+See [call recording](CALL_RECORDING.md)
 for supported calls and storage.
 
 ## Missed calls and messages
@@ -1018,10 +1019,14 @@ listen, or open a preview to read the full text and mark it read.
 
 <img src="images/mail-theatre.png" width="360" alt="Opened transcript with the new venue and time for a screening">
 
-In **Media > VoIP Stack**, open the account folder. **Voicemail** holds
-recordings, **Transcripts** holds text files and **Messages** separates
-**Received** and **Sent** text messages. Folders appear when content is
-saved. Playing a file in Media leaves the mailbox's unread count unchanged.
+To listen in Home Assistant, open **Media**, choose **My media** if
+prompted, then open **VoIP_Stack** and the account folder. Playing a file
+here leaves the mailbox's unread count unchanged. Read transcripts on the
+phone card. Home Assistant filters text files out of the Media browser.
+
+You can keep your own audio in the same folder. For example, create
+`VoIP_Stack/Announcements` for spoken notices and `VoIP_Stack/Music on Hold`
+for queue audio. Select the saved file from the Home Assistant media picker.
 
 See [voicemail](VOICEMAIL.md) for telephone keys and how to transcribe a
 saved recording.

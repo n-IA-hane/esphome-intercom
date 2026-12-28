@@ -46,18 +46,25 @@ data:
 response_variable: delivery
 ```
 
-Open **Media > VoIP Stack > [account] > Messages** to read the history.
-The authenticated sending account sees **Sent** and the addressed local
-account sees **Received**. A message sent by Home Assistant appears once
-in the recipient's **Received** folder after at least one client accepts it.
-Acceptance does not confirm that anyone read it. Home Assistant itself
-has no sending phone account.
+VoIP Stack keeps SIP texts in private Home Assistant storage. The sending
+account has a sent copy and the local recipient has a received copy.
+A message from Home Assistant appears once in the recipient's history
+when at least one client accepts it. Acceptance gives no read receipt.
 
-The history starts when this version is installed. VoIP Stack keeps the
-latest 200 messages of up to 4096 UTF-8 bytes per direction per account in
-private Home Assistant storage. The integration checks account control
-permission when listing and opening texts. Removing the integration clears
-its message store.
+An authenticated Home Assistant WebSocket client with control permission
+on the account can request its history. For example, send this request for
+the account with ID `kitchen`.
+
+```json
+{"id": 1, "type": "voip_stack/messages/list", "endpoint_id": "kitchen", "offset": 0, "limit": 50}
+```
+
+The result contains `received` and `sent` lists, newest first. Each message
+has an `id`, a Unix timestamp in `time`, a `peer` and plain `text`. Each
+list uses the same optional `offset` and `limit` (defaults 0 and 50,
+maximum 100 per request). VoIP Stack keeps up to 200 messages per direction
+per account and up to 4096 UTF-8 bytes per message. Removing the integration
+clears its message store.
 
 To send a saved voicemail transcript, omit `message`. Supply the mailbox
 and message ID from the transcription event instead. This example sends
