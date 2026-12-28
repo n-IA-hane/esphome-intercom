@@ -30,8 +30,11 @@ INTENT_DECLINE = "VoipDecline"
 INTENT_DND_ON = "VoipDndOn"
 INTENT_DND_OFF = "VoipDndOff"
 INTENT_AVAILABILITY = "VoipAvailability"
+INTENT_QUEUE = "VoipQueue"
+INTENT_MOBILE = "VoipMobileFallback"
+INTENT_MESSAGE = "VoipLeaveMessage"
 INTENT_TYPES = (INTENT_CALL, INTENT_HANGUP, INTENT_ANSWER, INTENT_DECLINE,
-                INTENT_DND_ON, INTENT_DND_OFF, INTENT_AVAILABILITY)
+                INTENT_DND_ON, INTENT_DND_OFF, INTENT_AVAILABILITY, INTENT_QUEUE, INTENT_MOBILE, INTENT_MESSAGE)
 
 
 @dataclass(frozen=True)
@@ -112,7 +115,7 @@ def _resolve_contact_name(raw_name: str, contacts: list[ContactCandidate]) -> Co
 
 
 def _response(
-    intent_obj: Intent, speech: str, *, target: str = "", error: str = "", phone_status: str = ""
+    intent_obj: Intent, speech: str, *, target: str = "", error: str = "", phone_status: str = "", result: str = ""
 ) -> IntentResponse:
     """Opt in to HA response templates without breaking existing sentences."""
     response = intent_obj.create_response()
@@ -122,6 +125,7 @@ def _response(
             "spoken_target": _slot_value(intent_obj, "target"),
             "error": error,
             "phone_status": phone_status,
+            "result": result,
             "action": intent_obj.intent_type,
         })
         if error:
@@ -421,6 +425,19 @@ async def _telephone_command(intent_obj: Intent, action: str, **arguments):
     return {"error": "unknown_origin"}
 
 
+async def _self_command(intent_obj: Intent, action: str, **arguments):
+    """Only an exact satellite or the authenticated caller can change its account."""
+    from .account_commands import account_command
+
+    if not intent_obj.device_id:
+        return await _telephone_command(intent_obj, action, **arguments)
+    origin = await _origin_device(intent_obj)
+    if not origin or origin.get("device_id") != intent_obj.device_id:
+        return {"error": "unknown_origin"}
+    return await account_command(intent_obj.hass, intent_obj.context,
+                                 origin.get("account_device_id") or origin["device_id"], action, arguments)
+
+
 class VoipDndOnIntentHandler(_VoipIntentHandler):
     """Set an explicit value on this phone only, never on a named target."""
 
@@ -429,16 +446,7 @@ class VoipDndOnIntentHandler(_VoipIntentHandler):
     enabled = True
 
     async def async_handle(self, intent_obj: Intent) -> IntentResponse:
-        from .account_commands import set_self_dnd
-
-        if not intent_obj.device_id:
-            result = await _telephone_command(intent_obj, "self_dnd", enabled=self.enabled)
-        else:
-            origin = await _origin_device(intent_obj)
-            if not origin or origin.get("device_id") != intent_obj.device_id:
-                return _response(intent_obj, "I cannot identify this phone.", error="unknown_origin")
-            result = await set_self_dnd(intent_obj.hass, intent_obj.context,
-                                        origin.get("account_device_id") or origin["device_id"], self.enabled)
+        result = await _self_command(intent_obj, "self_dnd", enabled=self.enabled)
         if error := result.get("error"):
             return _response(intent_obj, "I could not change Do Not Disturb.", error=error)
         return _response(intent_obj, "Do Not Disturb is on." if self.enabled else "Do Not Disturb is off.")
@@ -448,6 +456,96 @@ class VoipDndOffIntentHandler(VoipDndOnIntentHandler):
     intent_type = INTENT_DND_OFF
     description = "Disable Do Not Disturb on this phone account only, on explicit request."
     enabled = False
+
+
+class VoipQueueIntentHandler(_VoipIntentHandler):
+    intent_type = INTENT_QUEUE
+
+    @property
+    def description(self):
+        from .account_commands import QUEUE_DESCRIPTION
+        return QUEUE_DESCRIPTION
+
+    @property
+    def slot_schema(self):
+        from .account_commands import QUEUE_PARAMETERS
+        return QUEUE_PARAMETERS
+
+    async def async_handle(self, intent_obj: Intent) -> IntentResponse:
+        queue = _slot_value(intent_obj, "queue")
+        result = await _self_command(intent_obj, "self_queue", queue=queue,
+                                     operation=_slot_value(intent_obj, "operation"))
+        if error := result.get("error"):
+            return _response(intent_obj, "I could not access that queue.", target=queue, error=error)
+        state = result["state"]
+        phrase = {"logged_out": "logged out of", "paused": "paused in", "available": "logged in to"}[state]
+        return _response(intent_obj, f"You are {phrase} {result['queue']}.",
+                         target=result["queue"], result="queue_" + state)
+
+
+class VoipMobileFallbackIntentHandler(_VoipIntentHandler):
+    intent_type = INTENT_MOBILE
+
+    @property
+    def description(self):
+        from .account_commands import MOBILE_DESCRIPTION
+        return MOBILE_DESCRIPTION
+
+    @property
+    def slot_schema(self):
+        from .account_commands import MOBILE_PARAMETERS
+        return MOBILE_PARAMETERS
+
+    async def async_handle(self, intent_obj: Intent) -> IntentResponse:
+        condition = _slot_value(intent_obj, "condition")
+        result = await _self_command(intent_obj, "self_mobile", condition=condition,
+                                     enabled=intent_obj.slots["enabled"]["value"])
+        if error := result.get("error"):
+            return _response(intent_obj, "I could not change mobile forwarding.", error=error)
+        state = "on" if result["enabled"] else "off"
+        phrase = {"unavailable": "when unavailable", "no_answer": "when unanswered",
+                  "busy": "when busy", "always": "for all calls"}[condition]
+        return _response(intent_obj, f"Mobile forwarding {phrase} is {state}.",
+                         target=condition, result="mobile_" + state)
+
+
+class VoipLeaveMessageIntentHandler(_VoipIntentHandler):
+    intent_type = INTENT_MESSAGE
+    description = ("Call a person's voicemail directly to leave a recording without ringing. "
+                   "Use the requested name or extension. This never plays existing messages.")
+
+    @property
+    def slot_schema(self):
+        return {"target": cv.string}
+
+    async def async_handle(self, intent_obj: Intent) -> IntentResponse:
+        from homeassistant.exceptions import HomeAssistantError
+        from .account_commands import shared_phone
+        from ..configuration.mailbox_config import mailbox_settings
+
+        target = _slot_value(intent_obj, "target")
+        if not intent_obj.device_id:
+            result = await _telephone_command(intent_obj, "voicemail", target=target)
+            if result.get("status") not in {"entered", "connected"}:
+                return _response(intent_obj, "I could not reach that voicemail.",
+                                 error=result.get("error", "voicemail_unavailable"))
+        else:
+            origin = await self._require_origin(intent_obj)
+            if isinstance(origin, IntentResponse):
+                return origin
+            endpoint, name = await shared_phone(intent_obj.hass, intent_obj, target)
+            if endpoint is None:
+                return _response(intent_obj, "I could not find that phone.", error=name)
+            if not mailbox_settings(intent_obj.hass, endpoint.endpoint_id).get("enabled"):
+                return _response(intent_obj, "Voicemail is unavailable.", error="voicemail_unavailable")
+            try:
+                await intent_obj.hass.services.async_call(DOMAIN, "call", {
+                    "device_id": origin["device_id"], "destination": "voicemail+" + endpoint.username,
+                }, blocking=True, context=intent_obj.context)
+            except (HomeAssistantError, ValueError):
+                return _response(intent_obj, "I could not reach that voicemail.", error="voicemail_unavailable")
+            target = name
+        return _response(intent_obj, f"Connecting you to voicemail for {target}.", target=target)
 
 
 class VoipAvailabilityIntentHandler(_VoipIntentHandler):
@@ -501,7 +599,7 @@ class VoipCallIntentHandler(_VoipIntentHandler):
         origin = await _origin_device(intent_obj)
         if origin is None:
             result = await _telephone_command(intent_obj, "transfer", destination=spoken_target)
-            if result.get("status") == "connected":
+            if result.get("status") in {"connected", "entered"}:
                 return _response(intent_obj, f"Calling {spoken_target}.", target=spoken_target)
             if result.get("error") == "contact_or_area":
                 return _ask_contact_or_area(intent_obj, result["target"])
@@ -681,6 +779,9 @@ def async_register_assist_intents(hass: HomeAssistant) -> None:
         VoipDndOnIntentHandler(),
         VoipDndOffIntentHandler(),
         VoipAvailabilityIntentHandler(),
+        VoipQueueIntentHandler(),
+        VoipMobileFallbackIntentHandler(),
+        VoipLeaveMessageIntentHandler(),
     ):
         intent.async_register(hass, handler)
     registration_data(hass).assist_intents = True

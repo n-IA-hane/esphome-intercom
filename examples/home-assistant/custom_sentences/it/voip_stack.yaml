@@ -9,6 +9,9 @@ intents:
   VoipCall:
     data:
     - sentences:
+      - "(mi passi|passami|mi colleghi|collegami) [a] {target}"
+      - "(mi passi|passami) [all']interno {target}"
+      - "puoi chiamare {target}"
       - "chiama (l'interno|interno) {target}"
       - chiama {target}
       - chiama{target}
@@ -56,6 +59,9 @@ intents:
   VoipAvailability:
     data:
     - sentences:
+      - "[mi] (guardi|controlli|verifichi|controlla|verifica) se {target} è disponibile [per essere (chiamato|chiamata)]"
+      - "posso chiamare {target}"
+      - "{target} è (libero|libera) [per una chiamata]"
       - "{target} è disponibile"
       - "{target} è presente"
       - "è disponibile {target}"
@@ -64,7 +70,115 @@ intents:
       slots:
         voip_response: template
       response: default
+  VoipLeaveMessage:
+    data:
+    - sentences:
+      - "(mi passi|passami|chiama|apri) [la] segreteria [telefonica] di {target}"
+      - "(lascia|voglio lasciare|vorrei lasciare) un messaggio [vocale] a {target}"
+      - "(mandami|portami) (alla|in) segreteria di {target}"
+      slots:
+        voip_response: template
+      response: default
+  VoipQueue:
+    data:
+    - sentences:
+      - "(mi logghi|loggami|fammi entrare|entra) (nella|in) coda {queue}"
+      slots:
+        voip_response: template
+        operation: "login"
+      response: default
+    - sentences:
+      - "(mi slogghi|sloggami|fammi uscire|esci|scollegami) dalla coda {queue}"
+      slots:
+        voip_response: template
+        operation: "logout"
+      response: default
+    - sentences:
+      - "(mettimi|mi metti|vai) in pausa (nella|in|sulla) coda {queue}"
+      - "metti in pausa la coda {queue}"
+      slots:
+        voip_response: template
+        operation: "pause"
+      response: default
+    - sentences:
+      - "(rientra|fammi rientrare|rimettimi) in coda {queue}"
+      - "(togli la pausa dalla|riprendi la) coda {queue}"
+      slots:
+        voip_response: template
+        operation: "resume"
+      response: default
+    - sentences:
+      - "(come sono messo|sono loggato|sono in pausa|qual è il mio stato) (nella|in) coda {queue}"
+      - "stato [della] coda {queue}"
+      slots:
+        voip_response: template
+        operation: "status"
+      response: default
+  VoipMobileFallback:
+    data:
+    - sentences:
+      - "(attiva|abilita|mi abiliti|mi attivi) [il] fallback sul [mio] [numero di] cellulare"
+      - "(attiva|abilita|mi abiliti|mi attivi) [la] deviazione [delle chiamate] sul [mio] [numero di] cellulare (quando|se) (sono offline|sono irraggiungibile|non sono disponibile)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "unavailable"
+      response: default
+    - sentences:
+      - "(attiva|abilita|mi abiliti|mi attivi) [la] deviazione [delle chiamate] sul [mio] [numero di] cellulare (quando|se) sono (occupato|occupata)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "busy"
+      response: default
+    - sentences:
+      - "(attiva|abilita|mi abiliti|mi attivi) [la] deviazione [delle chiamate] sul [mio] [numero di] cellulare (quando|se) non rispondo"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "no_answer"
+      response: default
+    - sentences:
+      - "(attiva|abilita|mi abiliti|mi attivi) [la] deviazione di tutte le chiamate sul [mio] cellulare"
+      - "(attiva|abilita|mi abiliti|mi attivi) [la] deviazione [delle chiamate] sul [mio] [numero di] cellulare sempre"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "always"
+      response: default
+    - sentences:
+      - "(disattiva|disabilita|mi disabiliti|mi disattivi|togli) [il] fallback sul [mio] [numero di] cellulare"
+      - "(disattiva|disabilita|mi disabiliti|mi disattivi|togli) [la] deviazione [delle chiamate] sul [mio] [numero di] cellulare (quando|se) (sono offline|sono irraggiungibile|non sono disponibile)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "unavailable"
+      response: default
+    - sentences:
+      - "(disattiva|disabilita|mi disabiliti|mi disattivi|togli) [la] deviazione [delle chiamate] sul [mio] [numero di] cellulare (quando|se) sono (occupato|occupata)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "busy"
+      response: default
+    - sentences:
+      - "(disattiva|disabilita|mi disabiliti|mi disattivi|togli) [la] deviazione [delle chiamate] sul [mio] [numero di] cellulare (quando|se) non rispondo"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "no_answer"
+      response: default
+    - sentences:
+      - "(disattiva|disabilita|mi disabiliti|mi disattivi|togli) [la] deviazione di tutte le chiamate sul [mio] cellulare"
+      - "(disattiva|disabilita|mi disabiliti|mi disattivi|togli) [la] deviazione [delle chiamate] sul [mio] [numero di] cellulare sempre"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "always"
+      response: default
 lists:
+  queue:
+    wildcard: true
   target:
     wildcard: true
 
@@ -72,7 +186,23 @@ responses:
   intents:
     VoipCall:
       default: &voip_response >-
+        {% set condition = {"unavailable": "quando non sei raggiungibile", "no_answer": "quando non rispondi", "busy": "quando il tuo interno è occupato", "always": "per tutte le chiamate"}.get(slots.target, "") %}
         {% set messages = {
+          "VoipLeaveMessage": "Ti passo la segreteria di " ~ slots.target ~ ".",
+          "voicemail_unavailable": "La segreteria di " ~ slots.target ~ " non è disponibile.",
+          "queue_available": "Sei in servizio nella coda " ~ slots.target ~ ".",
+          "queue_logged_out": "Sei fuori dalla coda " ~ slots.target ~ ".",
+          "queue_paused": "Sei in pausa nella coda " ~ slots.target ~ ".",
+          "queue_failed": "Non riesco ad accedere alla coda.",
+          "queue_not_found": "Non trovo " ~ slots.target ~ " tra le tue code.",
+          "queue_ambiguous": "Ci sono più code con questo nome. Dimmi il numero della coda.",
+          "mobile_missing": "Non trovo un cellulare collegato al tuo interno.",
+          "mobile_ambiguous": "Hai più cellulari. Scegline uno nelle impostazioni del tuo interno.",
+          "mobile_conflict": "Hai già una deviazione diversa. L’ho lasciata invariata.",
+          "mobile_failed": "Non riesco a modificare la deviazione sul cellulare.",
+          "mobile_on": "Deviazione sul cellulare attivata " ~ condition ~ ".",
+          "mobile_off": "Deviazione sul cellulare disattivata " ~ condition ~ ".",
+
           "unknown_origin": "Non so quale dispositivo VoIP ha ricevuto il comando.",
           "missing_target": "Quale contatto VoIP devo chiamare?",
           "not_found": "Non trovo un contatto VoIP chiamato " ~ slots.target ~ ".",
@@ -97,7 +227,7 @@ responses:
           "VoipAnswer": "Rispondo.",
           "VoipDecline": "Rifiuto la chiamata."
         } %}
-        {{ messages.get(slots.error or slots.phone_status or slots.action, messages.call_failed) }}
+        {{ messages.get(slots.error or slots.phone_status or slots.result or slots.action, messages.call_failed) }}
     VoipHangup:
       default: *voip_response
     VoipAnswer:
@@ -109,4 +239,10 @@ responses:
     VoipDndOff:
       default: *voip_response
     VoipAvailability:
+      default: *voip_response
+    VoipQueue:
+      default: *voip_response
+    VoipMobileFallback:
+      default: *voip_response
+    VoipLeaveMessage:
       default: *voip_response

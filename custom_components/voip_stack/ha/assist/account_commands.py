@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import probatio
 from homeassistant.const import STATE_HOME, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.exceptions import HomeAssistantError
 
@@ -21,6 +22,24 @@ from ..configuration.entry import config_entry
 from ..directory.account_runtime import account_has_ha_receiver
 from ..runtime.entry import registration_data, runtime_data, sip_registrar
 from ..web.authorization import async_require_service_endpoint_read, async_require_service_read
+
+QUEUE_DESCRIPTION = (
+    "Check or change the calling account's state in one assigned queue. "
+    "Use the queue name or extension without the word queue. Only change state on explicit request."
+)
+MOBILE_DESCRIPTION = (
+    "Enable or disable forwarding to the calling account's own linked mobile. "
+    "Use unavailable for fallback or offline, no_answer for unanswered calls, busy for busy or DND, "
+    "and always only when explicitly asked to forward all calls. Never supply a phone number."
+)
+QUEUE_PARAMETERS = {
+    probatio.Required("queue"): str,
+    probatio.Required("operation"): probatio.In(("status", "login", "logout", "pause", "resume")),
+}
+MOBILE_PARAMETERS = {
+    probatio.Required("condition"): probatio.In(("unavailable", "no_answer", "busy", "always")),
+    probatio.Required("enabled"): bool,
+}
 
 
 def internal_caller(hass, session, application):
@@ -57,29 +76,57 @@ async def set_self_dnd(hass, context, device_id, enabled):
     return {"dnd": enabled}
 
 
-async def phone_availability(hass, request, target):
-    """Report phone state only, with the same read permissions as HA services."""
+async def account_command(hass, context, device_id, action, arguments):
+    """Receive the calling device from the trusted origin, never from a voice slot."""
+    if action == "self_dnd":
+        return await set_self_dnd(hass, context, device_id, arguments.get("enabled"))
+    if action == "self_queue":
+        from .queue_commands import self_queue
+        return await self_queue(hass, context, device_id, arguments.get("queue"), arguments.get("operation"))
+    if action == "self_mobile":
+        from .mobile_commands import self_mobile
+        return await self_mobile(hass, context, device_id, arguments.get("condition"), arguments.get("enabled"))
+    return {"error": "unknown_origin"}
+
+
+async def shared_phone(hass, request, target):
+    """Resolve one readable, shared line by name, extension or linked person."""
     runtime = runtime_data(hass)
     directory = runtime.directory if runtime else None
     if directory is None or directory.closed or not target:
-        return {"error": "not_found"}
+        return None, "not_found"
     try:
         await async_require_service_read(hass, request)
         from .spoken_target import spoken_row
         row = spoken_row(directory, target)
+        if row is None:
+            from .transfer_policy import approved_person
+            match = approved_person(hass, runtime, target, None)
+            if match:
+                row = directory.resolve(match.username)
+                if row is not None and row.reference.endpoint_id != match.endpoint_id:
+                    return None, "not_found"
         if (row is None or not directory.listing_current(row) or row.visible_to
                 or not row.metadata.get("directory_shared", True)):
-            return {"error": "not_found"}
+            return None, "not_found"
         endpoint = runtime.endpoints.get(row.reference.endpoint_id)
         if endpoint is None:
-            return {"error": "not_found"}
+            return None, "not_found"
         await async_require_service_endpoint_read(hass, request, endpoint)
     except RosterError:
-        return {"error": "ambiguous"}
+        return None, "ambiguous"
     except HomeAssistantError:
-        return {"error": "not_found"}
+        return None, "not_found"
+    return endpoint, row.display_name
+
+
+async def phone_availability(hass, request, target):
+    """Report phone state only, with the same read permissions as HA services."""
+    endpoint, name = await shared_phone(hass, request, target)
+    if endpoint is None:
+        return {"error": name}
     status, registered = _phone_status(hass, endpoint)
-    return {"target": row.display_name, "phone_status": status, "registered": registered,
+    return {"target": name, "phone_status": status, "registered": registered,
             "busy": bool(endpoint.active_call_id), "dnd": endpoint.dnd}
 
 

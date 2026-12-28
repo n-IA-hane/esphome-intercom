@@ -230,33 +230,71 @@ one you mean. In English or Italian, answer **the area** or **the contact**
 **Chiama Cucina**, answering **l'area** rings the eligible phones in
 Cucina together. The same destination permissions still apply.
 
-Enable **Assist intents** to add account commands to your internal
-assistants. These options require a verified internal
-caller. Reception has a separate read-only phone check limited to approved
-accounts. It cannot change Do Not Disturb.
+Enable **Assist intents** to add phone commands to your internal
+assistants. The PBX identifies the calling account from the authenticated
+call. A receptionist has its own approved destinations and cannot change
+a caller's settings.
+
+### Choose how Assist understands a request
+
+* **Home Assistant conversation agent.** Install the [sentence file for
+  your language](#install-or-update-your-sentences). HA matches phrases
+  locally. No language model or OpenAI key is required for this step.
+* **An agent with the Home Assistant Assist API.** VoIP Stack supplies
+  descriptions of its phone tools with the call. Keep your normal home
+  instructions and exposed entities. You can ask the same assistant to
+  turn on a light, check a colleague's line or put you through.
+* **Both.** With **Prefer handling commands locally** enabled, install
+  the sentences for your language so familiar requests can stay local.
+  The conversation agent can handle requests the local engine misses.
+  This setting is for an internal assistant. Keep it off for reception.
+
+### Try these commands
 
 | Request | What happens |
 | --- | --- |
 | Turn on do not disturb | Sets DND on the calling account, including its other clients. The current call continues. |
 | Turn off do not disturb | Clears DND on that same account. |
 | Is Marco available? | Checks the shared phone by name or extension. The reply distinguishes SIP registration, an HA receiver, busy, DND and offline. |
+| Put me through to Marco | Transfers your live call to Marco. |
+| Leave a voice message for Marco | Connects you to Marco's mailbox without ringing his phone. Speak after the tone. This command can only leave a new message. |
+| Log me into queue Sales | Signs your account in to a queue you already belong to. |
+| Pause me in queue Sales | Pauses your account. Other agents keep receiving calls. |
+| Resume queue Sales | Makes you available again. |
+| What is my status in queue Sales? | Checks whether you are signed in, paused or signed out. |
+| Log me out of queue Sales | Signs you out without removing your membership. |
+| Enable fallback to my mobile | Forwards calls to your linked mobile when your extension is unavailable. |
+| Disable fallback to my mobile | Removes that mobile rule for unavailable calls only. |
+| Enable forwarding to my mobile when busy | Applies to busy and Do Not Disturb. |
+| Enable forwarding to my mobile if I do not answer | Applies after the ringing timeout. |
+| Enable forwarding of all calls to my mobile | Sets **Always**. Use **Disable** to remove the same rule. |
+
+Use the queue name or its extension. Queue changes affect your own account
+across its registered phones. Mobile forwarding uses the number linked in
+**Contacts**, including a mobile hidden from the phonebook. The assistant
+does not need the digits. With several mobiles, choose the intended one in
+**Incoming calls** first. An existing rule pointing to a colleague or
+voicemail stays in place. The normal outgoing line and permissions apply.
 
 A registered phone or an enabled receiver tells you where a call can ring.
 It cannot tell you whether Marco is in the room. No location or presence
 sensor is read. A SIP caller must authenticate as the source account.
 Presenting its number as caller ID grants no account access.
 
-Italian examples include **Chiama Marco**, **Chiama interno 205**,
-**Attiva non disturbare**, **Disattiva non disturbare** and
-**Marco è presente?** The last question reports the phone state.
+Italian examples include **Mi passi a Marco?**, **Mi guardi se Marco è
+disponibile per essere chiamato?**, **Mi slogghi dalla coda contabilità?**,
+**Mi abiliti il fallback sul mio numero di cellulare?** and **Mi passi la
+segreteria di Marco?** You can also say **Attiva non disturbare** or
+**Disattiva non disturbare**.
 
 ## Voice commands from a satellite
 
 Enable **Assist intents** in the VoIP Stack integration to use voice commands
 for calling, answering, declining and hanging up. The command acts on the VoIP
 device that heard it. A contact name, extension or Home Assistant area can be
-used as the destination. The same DND and availability commands work
-here too. DND requires the specific linked phone that heard the command.
+used as the destination. Availability, queue, voicemail and forwarding
+commands work here too. Account changes require the linked phone that
+heard the command.
 A nearby satellite in the same area cannot change its settings.
 
 These commands control the phone that heard the request. To call an HA Assist
@@ -339,7 +377,8 @@ You can instead give each intent its own `default` template.
 | --- | --- |
 | `slots.target` | Resolved contact name on success, or the requested contact/area when it could not be resolved. |
 | `slots.spoken_target` | Destination as recognized from the user's words, before contact/area resolution. |
-| `slots.action` | `VoipCall`, `VoipAnswer`, `VoipHangup` `VoipDecline`, `VoipDndOn`, `VoipDndOff` or `VoipAvailability`. |
+| `slots.action` | `VoipCall`, `VoipAnswer`, `VoipHangup`, `VoipDecline`, `VoipDndOn`, `VoipDndOff`, `VoipAvailability`, `VoipQueue`, `VoipMobileFallback` or `VoipLeaveMessage`. |
+| `slots.result` | `queue_available`, `queue_paused`, `queue_logged_out`, `mobile_on` or `mobile_off`. For forwarding, `slots.target` holds the condition. |
 | `slots.phone_status` | `registered`, `receiver`, `busy`, `dnd` or `offline` for availability responses. |
 | `slots.error` | Empty on success; otherwise one of the error keys below. |
 
@@ -358,6 +397,9 @@ The supplied templates handle these error keys:
 - `area_empty`: the area contains no VoIP device.
 - `ambiguous_area_device`: the area contains several VoIP devices.
 - `dnd_failed` means the phone could not apply the requested DND setting.
+- `queue_not_found`, `queue_ambiguous` and `queue_failed` distinguish a missing membership, an unclear queue and a rejected command.
+- `mobile_missing`, `mobile_ambiguous`, `mobile_conflict` and `mobile_failed` cover mobile selection, conflicting rules and rejected changes.
+- `voicemail_unavailable` means the destination cannot take a message.
 - `call_failed`, `answer_failed`, `hangup_failed`, `decline_failed`: the requested
   call operation failed. Technical details remain in the Home Assistant log.
 

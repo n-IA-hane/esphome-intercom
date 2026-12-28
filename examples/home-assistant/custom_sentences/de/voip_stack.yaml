@@ -10,6 +10,8 @@ intents:
     data:
     - sentences:
       - "rufe nebenstelle {target} an"
+      - "verbinde mich mit [der Nebenstelle] {target}"
+      - "ruf {target} an"
       - rufe {target} an
       - '{target} anrufen'
       slots:
@@ -56,10 +58,118 @@ intents:
     data:
     - sentences:
       - "ist {target} erreichbar"
+      - "(prüfe|schau nach) ob {target} erreichbar ist"
+      - "kann ich {target} anrufen"
+      - "telefoniert {target} [gerade]"
       slots:
         voip_response: template
       response: default
+  VoipLeaveMessage:
+    data:
+    - sentences:
+      - "hinterlasse eine (Nachricht|Sprachnachricht) für {target}"
+      - "ich möchte eine (Nachricht|Sprachnachricht) für {target} hinterlassen"
+      - "verbinde mich mit (der Mailbox|dem Anrufbeantworter) von {target}"
+      - "(ruf|rufe) die Mailbox von {target} an"
+      slots:
+        voip_response: template
+      response: default
+  VoipQueue:
+    data:
+    - sentences:
+      - "melde mich (in der|bei der|an der) Warteschlange {queue} an"
+      slots:
+        voip_response: template
+        operation: "login"
+      response: default
+    - sentences:
+      - "melde mich (aus der|bei der|von der) Warteschlange {queue} ab"
+      slots:
+        voip_response: template
+        operation: "logout"
+      response: default
+    - sentences:
+      - "(pausiere mich|setz mich auf Pause) in der Warteschlange {queue}"
+      - "pausiere die Warteschlange {queue}"
+      slots:
+        voip_response: template
+        operation: "pause"
+      response: default
+    - sentences:
+      - "beende meine Pause in der Warteschlange {queue}"
+      - "setz die Warteschlange {queue} fort"
+      slots:
+        voip_response: template
+        operation: "resume"
+      response: default
+    - sentences:
+      - "wie ist mein Status in der Warteschlange {queue}"
+      - "bin ich in der Warteschlange {queue} (angemeldet|pausiert)"
+      slots:
+        voip_response: template
+        operation: "status"
+      response: default
+  VoipMobileFallback:
+    data:
+    - sentences:
+      - "aktiviere die Rufumleitung auf mein (Handy|Mobiltelefon) (bei Nichterreichbarkeit|wenn ich nicht erreichbar bin|wenn ich offline bin)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "unavailable"
+      response: default
+    - sentences:
+      - "aktiviere die Rufumleitung auf mein (Handy|Mobiltelefon) (bei besetzt|wenn ich telefoniere)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "busy"
+      response: default
+    - sentences:
+      - "aktiviere die Rufumleitung auf mein (Handy|Mobiltelefon) (bei Nichtannahme|wenn ich nicht rangehe|wenn ich nicht abnehme)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "no_answer"
+      response: default
+    - sentences:
+      - "aktiviere die (Rufumleitung|Weiterleitung) aller Anrufe auf mein (Handy|Mobiltelefon)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "always"
+      response: default
+    - sentences:
+      - "deaktiviere die Rufumleitung auf mein (Handy|Mobiltelefon) (bei Nichterreichbarkeit|wenn ich nicht erreichbar bin|wenn ich offline bin)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "unavailable"
+      response: default
+    - sentences:
+      - "deaktiviere die Rufumleitung auf mein (Handy|Mobiltelefon) (bei besetzt|wenn ich telefoniere)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "busy"
+      response: default
+    - sentences:
+      - "deaktiviere die Rufumleitung auf mein (Handy|Mobiltelefon) (bei Nichtannahme|wenn ich nicht rangehe|wenn ich nicht abnehme)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "no_answer"
+      response: default
+    - sentences:
+      - "deaktiviere die (Rufumleitung|Weiterleitung) aller Anrufe auf mein (Handy|Mobiltelefon)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "always"
+      response: default
 lists:
+  queue:
+    wildcard: true
   target:
     wildcard: true
 
@@ -67,7 +177,23 @@ responses:
   intents:
     VoipCall:
       default: &voip_response >-
+        {% set condition = {"unavailable": "bei Nichterreichbarkeit", "no_answer": "bei Nichtannahme", "busy": "bei besetzt", "always": "für alle Anrufe"}.get(slots.target, "") %}
         {% set messages = {
+          "VoipLeaveMessage": "Ich verbinde dich mit der Mailbox von " ~ slots.target ~ ".",
+          "voicemail_unavailable": "Die Mailbox von " ~ slots.target ~ " ist nicht erreichbar.",
+          "queue_available": "Du bist in der Warteschlange " ~ slots.target ~ " angemeldet.",
+          "queue_logged_out": "Du bist von der Warteschlange " ~ slots.target ~ " abgemeldet.",
+          "queue_paused": "Du machst in der Warteschlange " ~ slots.target ~ " gerade Pause.",
+          "queue_failed": "Ich kann nicht auf die Warteschlange zugreifen.",
+          "queue_not_found": "Ich finde " ~ slots.target ~ " nicht unter deinen Warteschlangen.",
+          "queue_ambiguous": "Mehrere Warteschlangen passen dazu. Sag mir die Nummer der Warteschlange.",
+          "mobile_missing": "Mit diesem Konto ist kein Handy verknüpft.",
+          "mobile_ambiguous": "Mit diesem Konto sind mehrere Handys verknüpft. Wähle eines in den Kontoeinstellungen aus.",
+          "mobile_conflict": "Es ist bereits eine andere Rufumleitung eingerichtet. Ich habe sie unverändert gelassen.",
+          "mobile_failed": "Ich konnte die Rufumleitung auf dein Handy nicht ändern.",
+          "mobile_on": "Die Rufumleitung auf dein Handy ist " ~ condition ~ " eingeschaltet.",
+          "mobile_off": "Die Rufumleitung auf dein Handy ist " ~ condition ~ " ausgeschaltet.",
+
           "unknown_origin": "Ich weiß nicht, welches VoIP-Gerät den Befehl gehört hat.",
           "missing_target": "Welchen VoIP-Kontakt soll ich anrufen?",
           "not_found": "Ich finde keinen VoIP-Kontakt namens " ~ slots.target ~ ".",
@@ -92,7 +218,7 @@ responses:
           "VoipAnswer": "Ich nehme den Anruf an.",
           "VoipDecline": "Ich lehne den Anruf ab."
         } %}
-        {{ messages.get(slots.error or slots.phone_status or slots.action, messages.call_failed) }}
+        {{ messages.get(slots.error or slots.phone_status or slots.result or slots.action, messages.call_failed) }}
     VoipHangup:
       default: *voip_response
     VoipAnswer:
@@ -104,4 +230,10 @@ responses:
     VoipDndOff:
       default: *voip_response
     VoipAvailability:
+      default: *voip_response
+    VoipQueue:
+      default: *voip_response
+    VoipMobileFallback:
+      default: *voip_response
+    VoipLeaveMessage:
       default: *voip_response

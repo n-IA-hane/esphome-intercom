@@ -285,7 +285,16 @@ controls only.
 
 In **VoIP Stack > Add telephone assistant**, give each role its own number.
 For example, dial **403** for your home assistant and **404** for Reception.
+An internal number opens the selected Assist pipeline. Only receptionists
+have a second page for call controls, approved destinations and call limits.
 [Try a call to Sales before routing outside calls](ASSIST_INTENTS.md#do-i-need-two-voice-assistants).
+
+With **Assist intents** enabled, you can say "Log me out of queue Sales",
+ask whether Marco is free or leave him a voice message without ringing
+his phone. "Enable fallback to my mobile" uses your linked mobile when
+your extension is unavailable. You can still ask Assist to turn off the
+lights in the same conversation. For native recognition,
+[update your sentence file](ASSIST_INTENTS.md#install-or-update-your-sentences).
 
 A receptionist can now transfer callers to a queue that uses an automation
 when no one answers. [See how one queue handles customers and the doorbell](ASSIST_INTENTS.md#transfer-to-a-queue-with-an-automation).

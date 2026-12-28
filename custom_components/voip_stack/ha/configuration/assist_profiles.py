@@ -17,9 +17,9 @@ ASSIST_REFERENCE = "service:assist_pipeline"
 ASSIST_LIMIT = "assist_max_calls"
 DEFAULT_ASSIST_LIMIT = 4
 MAX_ASSIST_LIMIT = 16
-INTERNAL_TOOLS = ("self_dnd",)
-RECEPTION_TOOLS = ("presence", "voicemail")
-ACCOUNT_TOOLS = ("availability", *RECEPTION_TOOLS)
+INTERNAL_TOOLS = ("self_dnd", "self_queue", "self_mobile")
+RECEPTION_TOOLS = ("presence",)
+ACCOUNT_TOOLS = ("availability", *RECEPTION_TOOLS, "voicemail")
 CALL_TOOLS = ("status", "transfer", "hangup", "resume", *INTERNAL_TOOLS, *ACCOUNT_TOOLS)
 INTERNAL_CALL_TOOLS = frozenset(CALL_TOOLS).difference(RECEPTION_TOOLS)
 

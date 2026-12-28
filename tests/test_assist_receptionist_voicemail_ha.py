@@ -206,3 +206,73 @@ async def test_transfer_permission_alone_cannot_deposit_after_no_answer(conversa
         assert_call_resources_released(lab)
     finally:
         await caller.close()
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("method", ["native", "llm"])
+async def test_internal_assist_deposits_audio_without_ringing_or_playing_a_mailbox(
+    conversations, mailbox_lab, received_voice, method, tmp_path, monkeypatch,
+):
+    from homeassistant.components.conversation.agent_manager import async_converse
+    from custom_components.voip_stack.llm import async_get_tools
+    from .test_assist_spoken_commands_ha import setup_language
+
+    lab = conversations
+    assert mailbox_lab.hass is lab.hass
+    configure_recipient(lab, personal=True, controls=[])
+    await setup_language(lab.hass, monkeypatch, tmp_path, "unused")
+    caller, audio = await lab.caller()
+    recording = asyncio.Event()
+    saved = asyncio.Queue()
+
+    @callback
+    def started(event):
+        if event.data.get("event_type") == "voicemail_recording":
+            recording.set()
+
+    @callback
+    def deposited(event):
+        saved.put_nowait(event.data)
+
+    remove = lab.hass.bus.async_listen(CALL_EVENT, started)
+    unsubscribe = lab.hass.bus.async_listen(EVENT_VOICEMAIL_RECEIVED, deposited)
+    try:
+        result = await caller.invite(target="403", remote_host="127.0.0.1",
+            remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
+        if result == "ringing":
+            result = await caller.wait_for_final(timeout=3)
+        assert result == "in_call"
+        session = lab.calls.get_session(caller.dialog_ids.call_id)
+        context = session.control.application.conversation.context
+        if method == "native":
+            result = await async_converse(lab.hass, "Mi guardi se Taylor è disponibile per essere chiamato",
+                                          None, context, language="it")
+            assert "registrato" in result.response.speech["plain"]["speech"]
+            assert not any(phone.invites for phone in lab.phones)
+            result = await async_converse(lab.hass, "Mi passi la segreteria di Taylor",
+                                          None, context, language="it")
+            assert "segreteria" in result.response.speech["plain"]["speech"]
+        else:
+            llm_context = call_context(context)
+            api = async_get_tools(lab.hass, llm_context, llm.LLM_API_ASSIST)
+            message = next(tool for tool in api.tools if tool.name == "VoipLeaveMessage")
+            for invalid in ("mailbox", "mailbox+205", "*98", "voicemail+205"):
+                error = await message.async_call(lab.hass, llm.ToolInput(message.name, {"target": invalid}), llm_context)
+                assert error.get("error")
+            result = await message.async_call(lab.hass, llm.ToolInput(message.name, {"target": "205"}), llm_context)
+            assert result["status"] in {"connected", "entered"}
+        await asyncio.wait_for(recording.wait(), 4)
+        assert not any(phone.invites for phone in lab.phones)
+        await send_caller_audio(caller, audio)
+        await caller.terminate()
+        await wait_until(lambda: not lab.calls.sessions)
+        entry = await asyncio.wait_for(saved.get(), 4)
+        assert entry["mailbox_id"] == "bedroom1"
+        archive = await get_archive(lab.hass)
+        assert struct.pack("<h", 1670) * 160 in received_voice(archive, entry["message_id"], "bedroom1")
+        assert archive.counts("bedroom1") == (1, 0)
+        assert_call_resources_released(lab)
+    finally:
+        remove()
+        unsubscribe()
+        await caller.close()

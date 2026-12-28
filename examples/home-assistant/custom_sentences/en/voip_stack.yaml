@@ -9,6 +9,7 @@ intents:
   VoipCall:
     data:
     - sentences:
+      - "(put me through to|connect me to|transfer me to) {target}"
       - "call extension {target}"
       - call {target}
       slots:
@@ -55,12 +56,121 @@ intents:
   VoipAvailability:
     data:
     - sentences:
+      - "(check if|can you check whether) {target} is available [for a call]"
+      - "can I call {target}"
+      - "is {target} free for a call"
       - "is {target} available"
       - "is {target} on the phone"
       slots:
         voip_response: template
       response: default
+  VoipLeaveMessage:
+    data:
+    - sentences:
+      - "(leave|I want to leave) a [voice] message for {target}"
+      - "(call|connect me to) {target}['s] voicemail"
+      - "put me through to voicemail for {target}"
+      slots:
+        voip_response: template
+      response: default
+  VoipQueue:
+    data:
+    - sentences:
+      - "(log me in to|log me into|join) [the] queue {queue}"
+      slots:
+        voip_response: template
+        operation: "login"
+      response: default
+    - sentences:
+      - "(log me out of|leave) [the] queue {queue}"
+      slots:
+        voip_response: template
+        operation: "logout"
+      response: default
+    - sentences:
+      - "pause me in [the] queue {queue}"
+      - "pause [the] queue {queue}"
+      slots:
+        voip_response: template
+        operation: "pause"
+      response: default
+    - sentences:
+      - "resume [the] queue {queue}"
+      - "unpause me in [the] queue {queue}"
+      slots:
+        voip_response: template
+        operation: "resume"
+      response: default
+    - sentences:
+      - "(what is my status in|am I logged in to) [the] queue {queue}"
+      - "queue status for {queue}"
+      slots:
+        voip_response: template
+        operation: "status"
+      response: default
+  VoipMobileFallback:
+    data:
+    - sentences:
+      - "(turn on|enable) [the] fallback to my mobile"
+      - "(turn on|enable) [call] forwarding to my (mobile|cell phone) when (unavailable|offline)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "unavailable"
+      response: default
+    - sentences:
+      - "(turn on|enable) [call] forwarding to my (mobile|cell phone) when busy"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "busy"
+      response: default
+    - sentences:
+      - "(turn on|enable) [call] forwarding to my (mobile|cell phone) (when unanswered|if I do not answer)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "no_answer"
+      response: default
+    - sentences:
+      - "(turn on|enable) forwarding [of] all calls to my (mobile|cell phone)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "always"
+      response: default
+    - sentences:
+      - "(turn off|disable) [the] fallback to my mobile"
+      - "(turn off|disable) [call] forwarding to my (mobile|cell phone) when (unavailable|offline)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "unavailable"
+      response: default
+    - sentences:
+      - "(turn off|disable) [call] forwarding to my (mobile|cell phone) when busy"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "busy"
+      response: default
+    - sentences:
+      - "(turn off|disable) [call] forwarding to my (mobile|cell phone) (when unanswered|if I do not answer)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "no_answer"
+      response: default
+    - sentences:
+      - "(turn off|disable) forwarding [of] all calls to my (mobile|cell phone)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "always"
+      response: default
 lists:
+  queue:
+    wildcard: true
   target:
     wildcard: true
 
@@ -68,7 +178,23 @@ responses:
   intents:
     VoipCall:
       default: &voip_response >-
+        {% set condition = {"unavailable": "when unavailable", "no_answer": "when unanswered", "busy": "when busy", "always": "for all calls"}.get(slots.target, "") %}
         {% set messages = {
+          "VoipLeaveMessage": "Connecting you to voicemail for " ~ slots.target ~ ".",
+          "voicemail_unavailable": "Voicemail for " ~ slots.target ~ " is unavailable.",
+          "queue_available": "You are logged in to " ~ slots.target ~ ".",
+          "queue_logged_out": "You are logged out of " ~ slots.target ~ ".",
+          "queue_paused": "You are paused in " ~ slots.target ~ ".",
+          "queue_failed": "I cannot access that queue.",
+          "queue_not_found": "I cannot find " ~ slots.target ~ " among your queues.",
+          "queue_ambiguous": "More than one queue matches. Say the queue number.",
+          "mobile_missing": "There is no mobile linked to this account.",
+          "mobile_ambiguous": "There is more than one mobile. Choose one in the account settings.",
+          "mobile_conflict": "Another forwarding rule is already set. I left it unchanged.",
+          "mobile_failed": "I could not change mobile forwarding.",
+          "mobile_on": "Forwarding to your mobile is on " ~ condition ~ ".",
+          "mobile_off": "Forwarding to your mobile is off " ~ condition ~ ".",
+
           "unknown_origin": "I do not know which VoIP device heard that.",
           "missing_target": "Which VoIP contact should I call?",
           "not_found": "I cannot find a VoIP contact named " ~ slots.target ~ ".",
@@ -93,7 +219,7 @@ responses:
           "VoipAnswer": "Answering.",
           "VoipDecline": "Declining."
         } %}
-        {{ messages.get(slots.error or slots.phone_status or slots.action, messages.call_failed) }}
+        {{ messages.get(slots.error or slots.phone_status or slots.result or slots.action, messages.call_failed) }}
     VoipHangup:
       default: *voip_response
     VoipAnswer:
@@ -105,4 +231,10 @@ responses:
     VoipDndOff:
       default: *voip_response
     VoipAvailability:
+      default: *voip_response
+    VoipQueue:
+      default: *voip_response
+    VoipMobileFallback:
+      default: *voip_response
+    VoipLeaveMessage:
       default: *voip_response

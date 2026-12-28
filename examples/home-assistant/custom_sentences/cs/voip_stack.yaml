@@ -11,6 +11,8 @@ intents:
     data:
     - sentences:
       - "zavolej na linku {target}"
+      - "(spoj|přepoj) mě (s|se) {target}"
+      - "přepoj mě na [linku] {target}"
       - zavolej {target}
       - volej {target}
       - zavolej na {target}
@@ -61,10 +63,116 @@ intents:
     data:
     - sentences:
       - "je {target} k dispozici"
+      - "(ověř|zjisti) jestli je {target} k dispozici"
+      - "můžu zavolat [na linku] {target}"
+      - "telefonuje [teď] {target}"
       slots:
         voip_response: template
       response: default
+  VoipLeaveMessage:
+    data:
+    - sentences:
+      - "(nech|zanech|chci zanechat) [hlasovou] zprávu pro {target}"
+      - "(přepoj mě|zavolej) do hlasové schránky [kontaktu] {target}"
+      slots:
+        voip_response: template
+      response: default
+  VoipQueue:
+    data:
+    - sentences:
+      - "přihlas mě do fronty [hovorů] {queue}"
+      slots:
+        voip_response: template
+        operation: "login"
+      response: default
+    - sentences:
+      - "odhlas mě z fronty [hovorů] {queue}"
+      slots:
+        voip_response: template
+        operation: "logout"
+      response: default
+    - sentences:
+      - "(dej mi|zapni mi) (pauzu|přestávku) ve frontě [hovorů] {queue}"
+      slots:
+        voip_response: template
+        operation: "pause"
+      response: default
+    - sentences:
+      - "(ukonči|zruš) [mi] (pauzu|přestávku) ve frontě [hovorů] {queue}"
+      - "obnov příjem hovorů z fronty {queue}"
+      slots:
+        voip_response: template
+        operation: "resume"
+      response: default
+    - sentences:
+      - "jaký je můj stav ve frontě [hovorů] {queue}"
+      - "mám ve frontě [hovorů] {queue} (pauzu|přestávku)"
+      - "jsem (přihlášený|přihlášená) do fronty [hovorů] {queue}"
+      slots:
+        voip_response: template
+        operation: "status"
+      response: default
+  VoipMobileFallback:
+    data:
+    - sentences:
+      - "zapni přesměrování [hovorů] na [můj] mobil (při nedostupnosti|když jsem offline|když jsem nedostupný|když jsem nedostupná)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "unavailable"
+      response: default
+    - sentences:
+      - "zapni přesměrování [hovorů] na [můj] mobil (při obsazení|když mám obsazeno|když telefonuju)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "busy"
+      response: default
+    - sentences:
+      - "zapni přesměrování [hovorů] na [můj] mobil (když to nezvednu|když neodpovím|při nepřijetí hovoru)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "no_answer"
+      response: default
+    - sentences:
+      - "zapni přesměrování všech hovorů na [můj] mobil"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "always"
+      response: default
+    - sentences:
+      - "vypni přesměrování [hovorů] na [můj] mobil (při nedostupnosti|když jsem offline|když jsem nedostupný|když jsem nedostupná)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "unavailable"
+      response: default
+    - sentences:
+      - "vypni přesměrování [hovorů] na [můj] mobil (při obsazení|když mám obsazeno|když telefonuju)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "busy"
+      response: default
+    - sentences:
+      - "vypni přesměrování [hovorů] na [můj] mobil (když to nezvednu|když neodpovím|při nepřijetí hovoru)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "no_answer"
+      response: default
+    - sentences:
+      - "vypni přesměrování všech hovorů na [můj] mobil"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "always"
+      response: default
 lists:
+  queue:
+    wildcard: true
   target:
     wildcard: true
 
@@ -72,7 +180,23 @@ responses:
   intents:
     VoipCall:
       default: &voip_response >-
+        {% set condition = {"unavailable": "při nedostupnosti", "no_answer": "při nepřijetí hovoru", "busy": "při obsazení", "always": "u všech hovorů"}.get(slots.target, "") %}
         {% set messages = {
+          "VoipLeaveMessage": "Přepojuji tě do hlasové schránky kontaktu " ~ slots.target ~ ".",
+          "voicemail_unavailable": "Hlasová schránka kontaktu " ~ slots.target ~ " není dostupná.",
+          "queue_available": "Ve frontě " ~ slots.target ~ " máš aktivní přihlášení.",
+          "queue_logged_out": "Ve frontě " ~ slots.target ~ " už nemáš aktivní přihlášení.",
+          "queue_paused": "Ve frontě " ~ slots.target ~ " máš přestávku.",
+          "queue_failed": "K této frontě nemám přístup.",
+          "queue_not_found": "Mezi tvými frontami jsem nenašel frontu " ~ slots.target ~ ".",
+          "queue_ambiguous": "Tomu odpovídá více front. Řekni číslo fronty.",
+          "mobile_missing": "K tomuto účtu není přiřazený žádný mobil.",
+          "mobile_ambiguous": "K tomuto účtu je přiřazeno více mobilů. Vyber jeden v nastavení účtu.",
+          "mobile_conflict": "Už máš nastavené jiné přesměrování. Nechal jsem ho beze změny.",
+          "mobile_failed": "Přesměrování na mobil se nepodařilo změnit.",
+          "mobile_on": "Přesměrování na mobil je " ~ condition ~ " zapnuté.",
+          "mobile_off": "Přesměrování na mobil je " ~ condition ~ " vypnuté.",
+
           "unknown_origin": "Nevím, které VoIP zařízení to slyšelo.",
           "missing_target": "Komu mám zavolat?",
           "not_found": "Nenašel jsem kontakt s názvem " ~ slots.target ~ ".",
@@ -97,7 +221,7 @@ responses:
           "VoipAnswer": "Přijímám hovor.",
           "VoipDecline": "Odmítám hovor."
         } %}
-        {{ messages.get(slots.error or slots.phone_status or slots.action, messages.call_failed) }}
+        {{ messages.get(slots.error or slots.phone_status or slots.result or slots.action, messages.call_failed) }}
     VoipHangup:
       default: *voip_response
     VoipAnswer:
@@ -109,4 +233,10 @@ responses:
     VoipDndOff:
       default: *voip_response
     VoipAvailability:
+      default: *voip_response
+    VoipQueue:
+      default: *voip_response
+    VoipMobileFallback:
+      default: *voip_response
+    VoipLeaveMessage:
       default: *voip_response

@@ -89,8 +89,13 @@ def provider(hass, monkeypatch):
         stt_engine="stt.fixture", tts_engine="tts.fixture", stt_language="it", tts_language="it-IT",
         language="it", conversation_language="*")
     monkeypatch.setitem(receptionist._AGENT_TYPES, (AgentFixture.__module__, AgentFixture.__name__), agent.entry.domain)
+    native_agent = agent_manager.async_get_agent
+
+    def resolve_agent(hass, entity_id):
+        return agent if entity_id == agent.entity_id else native_agent(hass, entity_id)
+
     for module in (conversation, agent_manager):
-        monkeypatch.setattr(module, "async_get_agent", lambda hass, entity_id: agent if entity_id == agent.entity_id else None)
+        monkeypatch.setattr(module, "async_get_agent", resolve_agent)
     monkeypatch.setattr(assist_pipeline, "async_get_pipeline", lambda hass, pipeline_id=None: pipeline)
     unregister = llm.async_register_api(hass, receptionist.TelephoneAPI(hass))
     yield SimpleNamespace(agent=agent, pipeline=pipeline)
@@ -187,7 +192,7 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
 @pytest.mark.parametrize("bad", [
     {"allow_external": 1}, {"allow_external": True}, {"mode": "unknown"}, {"mode": "receptionist", "pipeline": ""},
     {"tools": ["unknown"]}, {"tools": ["transfer"], "destinations": ["service:menu"]},
-    {"greeting": "Hello"}, {"waiting_tone": True}, {"tools": ["voicemail"]},
+    {"greeting": "Hello"}, {"waiting_tone": True}, {"tools": ["presence"]},
     {"mode": "receptionist", "tools": ["self_dnd"]},
     *({"mode": "receptionist", "max_calls": limit} for limit in (0, 17, 1.5, True)),
 ])

@@ -11,6 +11,7 @@ intents:
     data:
       - sentences:
           - "appelle le poste {target}"
+          - "(passe-moi|mets-moi en relation avec) [le poste] {target}"
           - "appel[le] {target}"
           - "téléphone à {target}"
         slots:
@@ -64,10 +65,118 @@ intents:
     data:
     - sentences:
       - "est-ce que {target} est disponible"
+      - "vérifie si {target} est disponible"
+      - "est-ce que je peux appeler {target}"
+      - "est-ce que {target} est au téléphone"
       slots:
         voip_response: template
       response: default
+  VoipLeaveMessage:
+    data:
+    - sentences:
+      - "(laisse|je voudrais laisser|je veux laisser) un message [vocal] (à|pour) {target}"
+      - "(passe-moi|appelle) la messagerie [vocale] de {target}"
+      slots:
+        voip_response: template
+      response: default
+  VoipQueue:
+    data:
+    - sentences:
+      - "connecte-moi à la file [d'attente] {queue}"
+      - "rejoins la file [d'attente] {queue}"
+      slots:
+        voip_response: template
+        operation: "login"
+      response: default
+    - sentences:
+      - "déconnecte-moi de la file [d'attente] {queue}"
+      - "quitte la file [d'attente] {queue}"
+      slots:
+        voip_response: template
+        operation: "logout"
+      response: default
+    - sentences:
+      - "mets-moi en pause dans la file [d'attente] {queue}"
+      - "mets la file [d'attente] {queue} en pause"
+      slots:
+        voip_response: template
+        operation: "pause"
+      response: default
+    - sentences:
+      - "(termine|arrête) ma pause dans la file [d'attente] {queue}"
+      - "reprends les appels de la file [d'attente] {queue}"
+      slots:
+        voip_response: template
+        operation: "resume"
+      response: default
+    - sentences:
+      - "quel est mon statut dans la file [d'attente] {queue}"
+      - "est-ce que je suis (en pause|connecté|connectée) dans la file [d'attente] {queue}"
+      slots:
+        voip_response: template
+        operation: "status"
+      response: default
+  VoipMobileFallback:
+    data:
+    - sentences:
+      - "active le (renvoi|transfert) [d'appel[s]] vers mon (portable|mobile) si je suis (injoignable|hors ligne|indisponible)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "unavailable"
+      response: default
+    - sentences:
+      - "active le (renvoi|transfert) [d'appel[s]] vers mon (portable|mobile) si (ma ligne est occupée|je suis au téléphone)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "busy"
+      response: default
+    - sentences:
+      - "active le (renvoi|transfert) [d'appel[s]] vers mon (portable|mobile) si je ne réponds pas"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "no_answer"
+      response: default
+    - sentences:
+      - "active le (renvoi|transfert) de tous les appels vers mon (portable|mobile)"
+      slots:
+        voip_response: template
+        enabled: true
+        condition: "always"
+      response: default
+    - sentences:
+      - "désactive le (renvoi|transfert) [d'appel[s]] vers mon (portable|mobile) si je suis (injoignable|hors ligne|indisponible)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "unavailable"
+      response: default
+    - sentences:
+      - "désactive le (renvoi|transfert) [d'appel[s]] vers mon (portable|mobile) si (ma ligne est occupée|je suis au téléphone)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "busy"
+      response: default
+    - sentences:
+      - "désactive le (renvoi|transfert) [d'appel[s]] vers mon (portable|mobile) si je ne réponds pas"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "no_answer"
+      response: default
+    - sentences:
+      - "désactive le (renvoi|transfert) de tous les appels vers mon (portable|mobile)"
+      slots:
+        voip_response: template
+        enabled: false
+        condition: "always"
+      response: default
 lists:
+  queue:
+    wildcard: true
   target:
     wildcard: true
 
@@ -75,7 +184,23 @@ responses:
   intents:
     VoipCall:
       default: &voip_response >-
+        {% set condition = {"unavailable": "si tu es injoignable", "no_answer": "si tu ne réponds pas", "busy": "si ta ligne est occupée", "always": "pour tous les appels"}.get(slots.target, "") %}
         {% set messages = {
+          "VoipLeaveMessage": "Je te passe la messagerie vocale de " ~ slots.target ~ ".",
+          "voicemail_unavailable": "La messagerie vocale de " ~ slots.target ~ " est indisponible.",
+          "queue_available": "Ta session est ouverte dans la file d'attente " ~ slots.target ~ ".",
+          "queue_logged_out": "Ta session est fermée dans la file d'attente " ~ slots.target ~ ".",
+          "queue_paused": "Tu es en pause dans la file d'attente " ~ slots.target ~ ".",
+          "queue_failed": "Je ne peux pas accéder à cette file d'attente.",
+          "queue_not_found": "Je ne trouve pas " ~ slots.target ~ " parmi tes files d'attente.",
+          "queue_ambiguous": "Plusieurs files d'attente correspondent. Donne-moi le numéro de la file.",
+          "mobile_missing": "Aucun portable n'est associé à ce compte.",
+          "mobile_ambiguous": "Plusieurs portables sont associés à ce compte. Choisis-en un dans les paramètres du compte.",
+          "mobile_conflict": "Un autre renvoi d'appel est déjà configuré. Je l'ai laissé tel quel.",
+          "mobile_failed": "Je n'ai pas pu modifier le renvoi vers ton portable.",
+          "mobile_on": "Le renvoi vers ton portable est activé " ~ condition ~ ".",
+          "mobile_off": "Le renvoi vers ton portable est désactivé " ~ condition ~ ".",
+
           "unknown_origin": "Je ne sais pas quel appareil VoIP a entendu la commande.",
           "missing_target": "Quel contact VoIP dois-je appeler ?",
           "not_found": "Je ne trouve aucun contact VoIP nommé " ~ slots.target ~ ".",
@@ -100,7 +225,7 @@ responses:
           "VoipAnswer": "Je réponds.",
           "VoipDecline": "Je refuse."
         } %}
-        {{ messages.get(slots.error or slots.phone_status or slots.action, messages.call_failed) }}
+        {{ messages.get(slots.error or slots.phone_status or slots.result or slots.action, messages.call_failed) }}
     VoipHangup:
       default: *voip_response
     VoipAnswer:
@@ -112,4 +237,10 @@ responses:
     VoipDndOff:
       default: *voip_response
     VoipAvailability:
+      default: *voip_response
+    VoipQueue:
+      default: *voip_response
+    VoipMobileFallback:
+      default: *voip_response
+    VoipLeaveMessage:
       default: *voip_response

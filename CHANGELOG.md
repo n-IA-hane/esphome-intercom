@@ -158,6 +158,10 @@ enabled. You can edit an account with voicemail off while a phone connects.
 - Dial an [internal assistant](docs/ASSIST_INTENTS.md) to start your usual
   Home Assistant pipeline. Only receptionists have a destination list,
   selectable call controls and simultaneous call limits.
+- Use Assist to sign in, sign out, pause, resume or check your queue state.
+  Leave a voicemail by name or change forwarding to your linked mobile.
+  [Update the sentences](docs/ASSIST_INTENTS.md#install-or-update-your-sentences)
+  for native recognition. Agents using the Assist API receive the phone tools.
 - Additional [phone profiles](docs/PHONE_PROVISIONING.md) can be supplied by
   separately installed integrations. The built-in catalog remains available.
 

@@ -23,9 +23,11 @@ def async_get_tools(
     from .ha.assist.assist_call_tools import call_for_context, current_call_tools
     if call_tools := current_call_tools(hass, llm_context.context):
         return LLMTools(tools=call_tools, prompt=(
-            "You are speaking to a caller on a live telephone call. Use only the available current-call tools. "
-            "If transfer is available, use only approved internal destinations. "
-            "Never ask for a Call-ID or claim a transfer succeeded before its result is known."))
+            "You are speaking to an internal caller over the phone. Handle normal Assist requests as usual. "
+            "For a phone request, transfer the current call to connect someone, check phone availability "
+            "without calling for a status question, or connect to voicemail to leave a message. "
+            "A queue or mobile forwarding change applies only to the caller. "
+            "Use the caller's language. Never ask for a Call-ID. Report only confirmed results."))
     if not llm_context.device_id or call_for_context(hass, llm_context.context) is not None:
         return None
 
@@ -42,7 +44,8 @@ def async_get_tools(
         prompt=(
             "Use VoipCall to make a real phone call from the voice satellite "
             "that heard the request. Pass the requested contact, area or phone "
-            "number as target. Use the VoIP intent tools for answering, declining "
-            "or hanging up calls; do not simulate a call or use an announcement."
+            "number as target. For a message use VoipLeaveMessage. For phone availability check "
+            "VoipAvailability without calling. Queue and forwarding changes apply only to this phone. "
+            "Never simulate a call or use an announcement. Report only confirmed results."
         ),
     )

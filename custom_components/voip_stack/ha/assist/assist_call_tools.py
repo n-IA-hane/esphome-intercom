@@ -12,7 +12,8 @@ from homeassistant.helpers.llm import Tool
 from ...pbx.call.causes import TerminalReason
 from ..configuration.assist_profiles import ACCOUNT_TOOLS, CALL_TOOLS, INTERNAL_TOOLS, RECEPTION_TOOLS
 from .account_commands import (
-    internal_caller, phone_availability, receptionist_availability, receptionist_presence, set_self_dnd,
+    MOBILE_DESCRIPTION, MOBILE_PARAMETERS, QUEUE_DESCRIPTION, QUEUE_PARAMETERS,
+    account_command, internal_caller, phone_availability, receptionist_availability, receptionist_presence, shared_phone,
 )
 
 
@@ -46,12 +47,15 @@ class CurrentCallTool(Tool):
         self.name = {"status": "VoipCurrentCallStatus", "transfer": "VoipTransferCurrentCall",
                      "presence": "VoipPersonPresence", "voicemail": "VoipLeaveMessage",
                      "self_dnd": "VoipSetCallerDnd", "availability": "VoipPhoneAvailability",
+                     "self_queue": "VoipQueue", "self_mobile": "VoipMobileFallback",
                      "hangup": "VoipHangupCurrentCall", "resume": "VoipResumeCurrentCall"}[action]
         self.description = {
             "self_dnd": "Enable or disable Do Not Disturb only for the calling account, on explicit request.",
+            "self_queue": QUEUE_DESCRIPTION,
+            "self_mobile": MOBILE_DESCRIPTION,
             "availability": "Check phone availability by name or extension. Phone status never proves physical presence.",
             "presence": "Check the assigned person's Home zone presence for one approved extension. Unknown means no reliable information. Being away does not mean the phone cannot ring.",
-            "voicemail": "Connect the caller to an approved extension's voicemail to leave a recording. Use the requested person's name or extension. Only do this when asked or after the caller agrees. Never take the message yourself.",
+            "voicemail": "Connect the caller directly to a person's voicemail by name or extension without ringing. Only for leaving a message on request or after agreement. Never take the message yourself.",
             "status": "Read the state and latest transfer result of this telephone conversation.",
             "transfer": "Connect this caller to an internal phone, ring group or queue by name or extension. If unanswered, keep the caller with Assist.",
             "hangup": "End this telephone conversation when the caller asks to finish.",
@@ -66,6 +70,8 @@ class CurrentCallTool(Tool):
             "transfer": {probatio.Required("destination"): str},
             **{name: {probatio.Required("target"): str} for name in ACCOUNT_TOOLS},
             "self_dnd": {probatio.Required("enabled"): bool},
+            "self_queue": QUEUE_PARAMETERS,
+            "self_mobile": MOBILE_PARAMETERS,
         }.get(action, {}))
 
     def _current(self, hass, context):
@@ -88,31 +94,39 @@ class CurrentCallTool(Tool):
         application = self.application
         if application.profile is not None and self.action not in application.profile.tools:
             return {"error": "call_context_expired"}
-        if self.action in INTERNAL_TOOLS or (self.action == "availability" and not application.telephone_agent):
-            caller = internal_caller(hass, session, application)
-            if caller is None or caller.endpoint_id != self.source_id:
-                return {"error": "call_context_expired"}
-            if self.action == "self_dnd":
-                return await set_self_dnd(hass, request.context, caller.ha_device_id, arguments.get("enabled"))
-            return await phone_availability(hass, request, str(arguments.get("target") or "").strip())
-        if agent := application.telephone_agent:
-            if not agent.accepts(request):
+        agent = application.telephone_agent
+        if agent:
+            if self.action in INTERNAL_TOOLS or not agent.accepts(request):
                 return {"error": "call_context_expired"}
             try:
                 agent.verify(hass)
             except ValueError:
                 return {"error": "call_context_expired"}
-        if self.action in ACCOUNT_TOOLS:
-            from .transfer_policy import approved_account
-            if not agent:
+            if self.action in ACCOUNT_TOOLS:
+                from .transfer_policy import approved_account
+
+                endpoint = approved_account(require_runtime_data(hass), arguments.get("target"),
+                                            agent.profile.destinations, hass=hass)
+                if endpoint is None:
+                    return {"error": "destination_not_allowed"}
+                if self.action == "presence":
+                    return receptionist_presence(hass, endpoint)
+                if self.action == "availability":
+                    return receptionist_availability(hass, endpoint)
+        elif self.action in INTERNAL_TOOLS or self.action in ACCOUNT_TOOLS:
+            caller = internal_caller(hass, session, application)
+            if caller is None or caller.endpoint_id != self.source_id or self.action in RECEPTION_TOOLS:
                 return {"error": "call_context_expired"}
-            endpoint = approved_account(require_runtime_data(hass), arguments.get("target"), agent.profile.destinations, hass=hass)
-            if endpoint is None:
-                return {"error": "destination_not_allowed"}
-            if self.action == "presence":
-                return receptionist_presence(hass, endpoint)
+            if self.action in INTERNAL_TOOLS:
+                return await account_command(hass, request.context, caller.ha_device_id, self.action, arguments)
+            target = str(arguments.get("target") or "").strip()
             if self.action == "availability":
-                return receptionist_availability(hass, endpoint)
+                return await phone_availability(hass, request, target)
+            endpoint, name = await shared_phone(hass, request, target)
+            if endpoint is None:
+                return {"error": name}
+            if self._current(hass, request.context) is None:
+                return {"error": "call_context_expired"}
         if self.action == "status":
             return {"state": session.state, "transfer_result": session.metadata.get("assist_transfer_result", ""),
                     "destination": session.metadata.get("assist_transfer_destination", "")}
@@ -252,6 +266,6 @@ def current_call_tools(hass, context, *, telephone_only=False):
     else:
         excluded = RECEPTION_TOOLS
         if not internal_caller(hass, *current):
-            excluded += (*INTERNAL_TOOLS, "availability")
+            excluded += (*INTERNAL_TOOLS, "availability", "voicemail")
     return [CurrentCallTool(*current, action) for action in CALL_TOOLS
             if action in enabled and action not in excluded]
