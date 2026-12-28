@@ -29,7 +29,7 @@ async def test_trunk_logical_domain_remains_independent_of_transport_for_each_pa
     elif path == "browser":
         await _browser(lab, hass_admin_user, "", 1)
     else:
-        await _sip(lab, False)
+        await _sip(lab, rename=False, preference="work")
     observed = []
     for index, identity in enumerate(("home", "work")):
         for invite in lab.phones[index].invites:
