@@ -736,6 +736,7 @@ async def test_assisted_account_stays_draft_until_final_inventory_validation(phy
                    if item.subentry_type == "phone" and item.data["username"] == "new")
     saved = physical_phone_data(physical_record(state))
     assert saved["lines"][0]["endpoint_id"] == account["endpoint_id"]
+    assert account["voicemail"] == {"enabled": True, "max_seconds": 180}
     assert account["password"] == "fixture-new-secret"
     assert state.lab.entry.data["external_call_blocked_endpoints"] == ["new"]
     assert "allow_external_calls" not in account and "allow_external_calls" not in saved

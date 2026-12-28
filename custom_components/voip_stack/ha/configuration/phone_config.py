@@ -49,6 +49,7 @@ from ...pbx.account.phone_policy import DestinationKind, PhoneDestination, Phone
 from ...pbx.account.membership import normalize_phone_queues
 
 
+from .mailbox_config import new_account_mailbox
 from .account_records import (
     CONF_PHONE_ENDPOINT_ID, PHONE_SUBENTRY_TYPE, PhoneIdentityConflict, PhoneRouteConflict,
     phone_endpoint_id, phone_subentries, phone_subentry_data, phone_subentry_storage_data, phone_subentry_by_endpoint_id,
@@ -147,6 +148,7 @@ def async_bootstrap_initial_account(
         endpoint_id="",
     )
     data[CONF_PHONE_KIND] = EndpointKind.SIP_ACCOUNT.value
+    data["voicemail"] = new_account_mailbox(hass)
     data[CONF_PHONE_USERNAME] = _initial_account_username(data)
     data['username_source'] = 'ha_name'
     data[CONF_PHONE_ENDPOINT_ID] = data[CONF_PHONE_USERNAME]
@@ -880,7 +882,9 @@ def replace_sip_account_subentries(
         data = sip_account_phone_data(raw)
         username = str(data[CONF_PHONE_USERNAME]).casefold()
         previous = existing.get(username)
-        if previous is not None:
+        if previous is None:
+            data["voicemail"] = new_account_mailbox(hass)
+        else:
             # Account APIs own credential/registrar fields, not unrelated
             # client preferences, declared HA associations or future metadata.
             managed = {key: data[key] for key in (

@@ -1,8 +1,10 @@
 # Voicemail
 
-A mailbox belongs to a phone, not to a dashboard card. SIP phones and browser clients
-call the same voicemail application. The card displays message
-metadata. Listening uses an ordinary call.
+Each new SIP account starts with **Voicemail** enabled. Its phones and
+dashboard cards share one mailbox. You can use it in an automation right
+away. Choose when unanswered or busy calls go there under **Incoming calls**.
+The account folder appears when VoIP Stack starts recording the first message.
+Existing accounts keep their settings.
 
 Dial `mailbox` to start with the latest message. To open one message, add its
 date and time as digits only: `mailbox*20261208162704`. These are the digits that
@@ -15,7 +17,7 @@ for you. An address without a message plays nothing.
 The front desk can send callers to Sales without ringing a phone. Create a
 dedicated **SIP account** named `SalesMail` with extension `3000`. Keep the
 account enabled and leave its phones unassigned. Under **Account options**,
-enable **Voicemail**. Open **Voicemail greeting and access** to choose a greeting
+leave **Voicemail** enabled. Open **Voicemail greeting and access** to choose a greeting
 and optionally set a PIN. Repeat for `OfficeMail` on `3001`. Each has its own
 messages, greeting, unread count and delivery settings.
 
@@ -287,10 +289,13 @@ not an active call.
 
 Choose **Reconfigure > Voicemail transcription** on the VoIP Stack entry,
 select a Home Assistant speech-to-text provider and a supported language,
-and save. Edit each SIP account that should receive transcripts. Under
-**Settings**, enable **Voicemail** and **Transcribe new messages**.
+and save. New SIP accounts start with **Transcribe new messages** enabled
+when the configured provider is available and supports that language and
+the required audio format. To change the choice for an individual account,
+open **Account options**. Selecting a provider later leaves earlier choices
+untouched. Email delivery is a separate option.
 
-Transcription is off by default. It runs after the recording is saved and
+Transcription runs after the recording is saved and
 preserves the unread count. Changing the defaults affects future messages
 for accounts that use them. A provider and language previously set through
 **Configure voicemail** still take priority. You can continue to use that

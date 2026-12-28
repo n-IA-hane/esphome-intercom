@@ -183,6 +183,7 @@ async def test_corrupt_archive_metadata_does_not_block_healthy_rebind_and_repair
 
 
 async def test_account_creation_and_crud_membership_share_the_ordered_group_owner(phone_lab):
+    from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_settings
     from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, replace_sip_account_subentries
     from custom_components.voip_stack.ha.configuration.group_config import group_records
     lab = phone_lab
@@ -196,6 +197,8 @@ async def test_account_creation_and_crud_membership_share_the_ordered_group_owne
         {'username': 'First', 'password': 'fixture-first', 'display_name': 'First', 'ring_group': 'Updated'},
         {'username': 'Second', 'password': 'fixture-second', 'display_name': 'Second', 'ring_group': 'Updated'}])
     assert first.subentry_id == native_id
+    assert mailbox_settings(lab.hass, "First") == {}
+    assert mailbox_settings(lab.hass, "Second") == {"enabled": True, "max_seconds": 180}
     assert 'ring_group' not in first.data and 'queues' not in first.data
     assert next(row for row in group_records(lab.entry, 'ring').values() if row['name'] == 'Updated')['members'] == ['First', 'Second']
     assert 'First' not in next((row['members'] for row in group_records(lab.entry, 'ring').values() if row['name'] == 'Reception'), [])

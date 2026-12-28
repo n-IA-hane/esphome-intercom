@@ -404,6 +404,7 @@ async def test_identity_idempotence_secret_boundaries_and_sip_readiness(managed,
     await lab.controller.async_sync()
     phone = phone_record(lab)
     assert phone.username == "Ingresso"
+    assert phone_subentry(lab).data["voicemail"] == {"enabled": True, "max_seconds": 180}
     assert lab.registrar.accounts[phone.username.casefold()].password == phone.password
     assert lab.sent[1][1] == dict(account_id="ha", registrar="127.0.0.1", port=5060,
         domain="127.0.0.1", username=phone.username, password=phone.password,

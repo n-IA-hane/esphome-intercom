@@ -24,7 +24,9 @@ from homeassistant.helpers.selector import (
 )
 from .config_validation import entry_route_mappings as _entry_route_mappings
 from .account_records import account_identity, linked_contact, route_account_identity, validate_account_person
-from .mailbox_config import CONF_VOICEMAIL_TRANSCRIPTION_ENABLED, INITIAL_MAILBOX_MAX_SECONDS, account_mailbox_settings
+from .mailbox_config import (
+    CONF_VOICEMAIL_TRANSCRIPTION_ENABLED, INITIAL_MAILBOX_MAX_SECONDS, account_mailbox_settings, new_account_mailbox,
+)
 from .mailbox_form import MAILBOX_FIELDS, add_mailbox_fields, async_apply_mailbox_fields
 from .codec_settings import without_codec_preferences
 from .managed_phones import CONF_ESPHOME_ENROLLMENTS, EXTRA_LINE, MANAGED_ACCOUNT_ID, bound_handset
@@ -142,10 +144,11 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
 
     def _current_data(self) -> Mapping[str, Any]:
         if not self._reconfigure:
+            data: dict[str, Any] = {"voicemail": new_account_mailbox(self.hass)}
             if draft := self._pending_contact:
-                return {CONF_PHONE_NAME: draft.name, CONF_PHONE_EXTENSION: draft.extension,
-                        CONF_PHONE_USERNAME: draft.extension}
-            return {}
+                data.update({CONF_PHONE_NAME: draft.name, CONF_PHONE_EXTENSION: draft.extension,
+                             CONF_PHONE_USERNAME: draft.extension})
+            return data
         from .group_records import project_phone_memberships
         row = self._get_reconfigure_subentry()
         data = phone_subentry_data(row)

@@ -1,5 +1,7 @@
 """Automatic transcription belongs to the target SIP account and its mailbox."""
 
+import asyncio
+
 import pytest
 from homeassistant.helpers.selector import BooleanSelector
 
@@ -85,18 +87,79 @@ async def test_new_account_checkbox_follows_voicemail_and_inherits_speech(mailbo
     assert list(fields).index("voicemail_email_enabled") == list(fields).index("voicemail_enabled") + 1
     assert list(fields).index(TRANSCRIBE) == list(fields).index("voicemail_email_enabled") + 1
     assert isinstance(fields[TRANSCRIBE], BooleanSelector)
-    assert form["data_schema"]({})[TRANSCRIBE] is False
-    result = await submit(hass, form, name="Study", username="study", extension="202",
-                          settings={"voicemail_enabled": True, TRANSCRIBE: True})
+    defaults = form["data_schema"]({})
+    assert defaults["voicemail_enabled"] and defaults[TRANSCRIBE]
+    assert not defaults["voicemail_email_enabled"]
+    result = await submit(hass, form, name="Study", username="study", extension="202")
     assert result["type"] == "create_entry"
     assert mailbox_settings(hass, "study") == {"enabled": True, "transcription_enabled": True, "max_seconds": 180}
     assert mailbox_settings(hass, "kitchen") == {"enabled": True, "max_seconds": 2}
 
 
+async def test_first_deposit_creates_the_account_directory_and_uses_shared_speech(
+    mailbox_lab, speech_entity, custom_integrations
+):
+    from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.core.mailbox_media import media_root
+    from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_destinations
+    from custom_components.voip_stack.ha.media.mailbox import get_archive
+    from custom_components.voip_stack.ha.services.mailbox_services import MailboxServices
+
+    hass = mailbox_lab.hass
+    global_speech(hass, speech_entity.entity_id, "en")
+    form = await account_form(hass, create=True)
+    assert (await submit(hass, form, name="Study", username="study", extension="202"))["type"] == "create_entry"
+    assert "study" in mailbox_destinations(config_entry(hass), "{name}")
+    archive = await get_archive(hass)
+    folder = media_root(archive.root) / "Study"
+    assert archive.counts("study") == (0, 0)
+    assert not folder.exists() and not (archive.root / "Study").exists()
+    writer = await archive.begin("study", account_name="Study", caller="Delivery")
+    assert folder.is_dir()
+    assert writer.offer(b"\x00\x10\x00\xf0" * 1600, AudioFormat(16000, frame_ms=20))
+    message = await writer.finish()
+    await MailboxServices(hass, archive, {}).received("study", message)
+    await asyncio.wait_for(archive._transcriptions[message["id"]], 5)
+    assert archive.segment_path(message["id"], "study").parent == folder
+    assert archive.message(message["id"], "study")["transcription"]["text"] == "A package arrived"
+    assert archive.counts("study") == (1, 0)
+
+
+@pytest.mark.parametrize("speech", ["none", "unavailable", "unsupported"])
+async def test_new_mailbox_works_without_a_usable_speech_default(
+    mailbox_lab, speech_entity, custom_integrations, speech
+):
+    hass = mailbox_lab.hass
+    if speech == "unavailable":
+        global_speech(hass, "stt.missing", "en")
+    elif speech == "unsupported":
+        global_speech(hass, speech_entity.entity_id, "xx")
+    form = await account_form(hass, create=True)
+    defaults = form["data_schema"]({})
+    assert defaults["voicemail_enabled"] and not defaults[TRANSCRIBE]
+    result = await submit(hass, form, name="Study", username="study", extension="202")
+    assert result["type"] == "create_entry"
+    assert mailbox_settings(hass, "study") == {"enabled": True, "max_seconds": 180}
+    global_speech(hass, speech_entity.entity_id, "en")
+    assert not mailbox_settings(hass, "study").get("transcription_enabled")
+
+
+@pytest.mark.parametrize("turn_off", ["voicemail_enabled", TRANSCRIBE])
+async def test_new_account_can_decline_either_default(mailbox_lab, speech_entity, custom_integrations, turn_off):
+    hass = mailbox_lab.hass
+    global_speech(hass, speech_entity.entity_id, "en")
+    form = await account_form(hass, create=True)
+    result = await submit(hass, form, name="Study", username="study", extension="202", settings={turn_off: False})
+    assert result["type"] == "create_entry"
+    saved = mailbox_settings(hass, "study")
+    assert bool(saved.get("enabled")) == (turn_off == TRANSCRIBE)
+    assert not saved.get("transcription_enabled")
+
+
 @pytest.mark.parametrize("reason", ["disabled", "missing", "unknown", "language", "format"])
 async def test_transcription_rejects_unusable_new_settings(mailbox_lab, speech_entity, custom_integrations, reason):
     hass = mailbox_lab.hass
-    if reason != "missing":
+    if reason not in {"missing", "disabled"}:
         global_speech(hass, "stt.unknown" if reason == "unknown" else speech_entity.entity_id,
                       "xx" if reason == "language" else "en")
     if reason == "format":

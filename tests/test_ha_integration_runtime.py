@@ -898,6 +898,7 @@ async def test_new_entry_bootstraps_one_normal_named_account(
     assert phone_endpoint_id(created) == "Casa al Mare"
     assert created.data[CONF_PHONE_KIND] == "sip_account"
     assert created.data["username"] == "Casa al Mare" and created.data["password"]
+    assert created.data["voicemail"] == {"enabled": True, "max_seconds": 180}
     assert not created.data.get("ha_bindings")
     assert created.data[CONF_PHONE_NAME] == "Casa al Mare"
     assert async_bootstrap_initial_account(hass, entry) is None

@@ -135,6 +135,28 @@ def initial_mailbox_settings(data=None) -> dict:
     return validate_mailbox_settings(result)
 
 
+def _can_transcribe(hass: HomeAssistant, mailbox: Mapping[str, object]) -> bool:
+    speech = effective_transcription(hass, mailbox)
+    if speech is None:
+        return False
+    from homeassistant.exceptions import ServiceValidationError
+    from ..media.mailbox_actions import transcription_provider
+
+    try:
+        transcription_provider(hass, *speech)
+    except ServiceValidationError:
+        return False
+    return True
+
+
+def new_account_mailbox(hass: HomeAssistant) -> dict[str, Any]:
+    """Choose defaults only for new SIP accounts, never on load or migration."""
+    settings = initial_mailbox_settings({"enabled": True})
+    if _can_transcribe(hass, settings):
+        settings["transcription_enabled"] = True
+    return settings
+
+
 def account_mailbox_settings(
     hass: HomeAssistant, current: Mapping[str, Any], user_input: Mapping[str, Any], errors: dict[str, str]
 ) -> dict[str, Any]:
@@ -146,23 +168,15 @@ def account_mailbox_settings(
         mailbox["enabled"] = bool(user_input["voicemail_enabled"])
     requested = user_input.get(CONF_VOICEMAIL_TRANSCRIPTION_ENABLED, was_transcribing)
     if requested and not mailbox.get("enabled"):
-        # Switching off an existing mailbox removes all its settings in _finish.
+        # A user can untick the mailbox alone even when both boxes started on.
         if not was_transcribing:
             errors[CONF_VOICEMAIL_TRANSCRIPTION_ENABLED] = "phone_transcription_requires_voicemail"
+        mailbox.pop("transcription_enabled", None)
     elif requested and not (was_enabled and was_transcribing):
-        from homeassistant.exceptions import ServiceValidationError
-        from ..media.mailbox_actions import transcription_provider
-
-        speech = effective_transcription(hass, mailbox)
-        if speech is None:
-            errors[CONF_VOICEMAIL_TRANSCRIPTION_ENABLED] = "phone_transcription_unavailable"
+        if _can_transcribe(hass, mailbox):
+            mailbox["transcription_enabled"] = True
         else:
-            try:
-                transcription_provider(hass, *speech)
-            except ServiceValidationError:
-                errors[CONF_VOICEMAIL_TRANSCRIPTION_ENABLED] = "phone_transcription_unavailable"
-            else:
-                mailbox["transcription_enabled"] = True
+            errors[CONF_VOICEMAIL_TRANSCRIPTION_ENABLED] = "phone_transcription_unavailable"
     elif not requested and was_transcribing:
         mailbox["transcription_enabled"] = False
     if "voicemail_email_recipient" in user_input:

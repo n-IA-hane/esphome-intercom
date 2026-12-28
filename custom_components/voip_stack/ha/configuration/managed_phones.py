@@ -198,6 +198,9 @@ def save_managed_account(hass, entry, phone, *, username_source=None, row=_UNSET
         data.pop("ring_group", None)
     title = phone.display_name or phone.username
     if row is None:
+        from .mailbox_config import new_account_mailbox
+
+        data["voicemail"] = new_account_mailbox(hass)
         row = ConfigSubentry(subentry_type="phone", title=title, unique_id=unique_id, data=MappingProxyType(data))
         hass.config_entries.async_add_subentry(entry, row)
         if phone.active:
