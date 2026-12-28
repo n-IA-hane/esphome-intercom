@@ -231,8 +231,10 @@ class SipApplicationMethods:
                 return
             try:
                 lease.validate(binding, self.gruu_id)
-                expires = int(lease.expires_at - time.time())
-                if expires < 1 or expires > sip.DEFAULT_EVENT_SUBSCRIPTION_EXPIRES:
+                # RFC 6665 §4.2.1.4: if the BLF expired while offline, finish
+                # the original usage. Do not revive it or send current calls.
+                expires = max(0, int(lease.expires_at - time.time()))
+                if expires > sip.DEFAULT_EVENT_SUBSCRIPTION_EXPIRES or (not expires and lease.package != "dialog"):
                     continue
                 addr = (binding.source_host, binding.source_port)
                 request = lease.request(expires)
@@ -589,8 +591,8 @@ class SipApplicationMethods:
             if resumed is not None:
                 binding, lease = resumed
                 # A mailbox read can outlive a binding, lease or target.
-                expires = min(expires, int(lease.expires_at - time.time()))
-                if (current is not None or expires < 1 or generation != binding.capability_generation
+                expires = max(0, min(expires, int(lease.expires_at - time.time())))
+                if (current is not None or (not expires and event != "dialog") or generation != binding.capability_generation
                         or lease.resource != (dialog_endpoint_id or feature_endpoint_id or mailbox_id)):
                     return SipRequestResult(481, "Subscription Does Not Exist")
                 to_tag, version = lease.local_tag, lease.next_version
@@ -659,7 +661,8 @@ class SipApplicationMethods:
             subscriptions.pop(key, None)
             self._cancel_timer(self.subscription_timers, key)
             self._release_dialog_observers_if_unused()
-        result = self._notification_result(subscription, expires=expires, terminated=not expires)
+        result = self._notification_result(subscription, expires=expires, terminated=not expires,
+            dialog_states=() if resumed is not None and not expires else None)
         return replace(result, follow_up_scheduler=lambda: self._schedule_notification(subscription, result))
 
     def _subscription_capacity_rejection(self, subscriber: str) -> SipRequestResult:

@@ -230,7 +230,7 @@ async def test_invalid_blf_lease_cannot_return_after_restart(hass, pbx, reason):
             reply = await desk.subscribe(target, expires=1 if reason == "expired" else 60)
             assert reply.status_code == 200
             tag = sip.extract_tag(reply.header("To"))
-            await desk.notifications(1)
+            original = (await desk.notifications(1))["watch-" + target]
             if reason in {"unregistered", "rebound"}:
                 await desk.register(expires=0)
                 if reason == "rebound":
@@ -255,12 +255,26 @@ async def test_invalid_blf_lease_cannot_return_after_restart(hass, pbx, reason):
                 data={"kind": "sip_account", "name": "Replacement", "extension": target,
                       "username": "replacement", "password": PASSWORD, "username_source": "user"}))
         async with _running(hass, pbx) as new:
+            if reason == "expired":
+                # RFC 6665 section 4.2.1.4: a missed terminal NOTIFY lets a
+                # desk renew a dead dialog instead of starting a fresh watch.
+                ended = (await desk.notifications(1))["watch-" + target]
+                assert ended.header("Subscription-State") == "terminated;reason=timeout"
+                for side in ("From", "To"):
+                    assert sip.extract_tag(ended.header(side)) == sip.extract_tag(original.header(side))
+                assert sip.parse_cseq(ended.header("CSeq")).number > sip.parse_cseq(original.header("CSeq")).number
+                assert not list(ElementTree.fromstring(ended.body))
             await hass.async_block_till_done()
             valid_contact = reason in {"expired", "rebound", "listener-port", "other-target"}
             assert bool(new.services.get("registrar").registered_contacts(_USER)) == valid_contact
             assert not new.services.get("sip_application").subscriptions and not desk.received
             response = await desk.subscribe(target, seq=2, tag=tag)
             assert response.status_code in {403, 481}
+            if reason == "expired":
+                fresh = await desk.subscribe(target, seq=3)
+                assert fresh.status_code == 200 and sip.extract_tag(fresh.header("To")) != tag
+                resumed = (await desk.notifications(1))["watch-" + target]
+                assert resumed.header("Subscription-State").startswith("active;")
 
 
 async def test_restart_consumes_only_direct_blf_state_and_never_stores_request_headers(hass, pbx):

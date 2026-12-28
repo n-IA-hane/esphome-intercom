@@ -26,6 +26,14 @@ creates a fresh SUBSCRIBE and receives a complete current snapshot. No idle
 state is inferred from missing packets, and subscriptions do not become
 immortal after transport loss.
 
+After an orderly restart, VoIP Stack can resume direct UDP BLF watches
+while the original registration and watched destination are still valid.
+If a watch expired while Home Assistant was offline, the phone gets a final
+`NOTIFY` with `terminated;reason=timeout` on the old dialog, with no active
+call details. The phone can then subscribe again. The expired watch gets
+no new lifetime. A missing or replaced registration cannot receive this
+notification. See [RFC 6665 section 4.2.1.4](https://www.rfc-editor.org/rfc/rfc6665.html#section-4.2.1.4).
+
 Dialog subscriptions keep a 60-second maximum by default. Reconfigure exposes
 **Maximum BLF subscription lease**, accepting 60-3600 seconds. A user may choose
 600 or 3600 to reduce periodic renewal traffic. Shorter phone requests are still
