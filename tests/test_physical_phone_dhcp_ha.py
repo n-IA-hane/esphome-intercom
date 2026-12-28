@@ -90,10 +90,11 @@ def test_native_address_requires_an_unambiguous_model_mac_and_ip(monkeypatch, ot
 @pytest.mark.parametrize("model", (
     "T23G T23P T27G T27P T29G T31G T33G T40G T40P T41P T41S T42G T42S T42U T43U "
     "T46G T46S T46U T48G T48S T52S T53 T53W T54S T57W W70B "
+    "T19P-E2 T21-E2 T21P-E2 T30 T30P T31 T31P T33P T41U T44U CP935W "
     "T20P T22P T26P T28P T48U T54W T56A T58W AX83H AX86R CP860 CP920 CP925 CP960 CP965 W60B"
 ).split())
 def test_yealink_dhcp_option_12_uses_documented_model(model):
-    hostname = model if model in {"W70B", "W60B", "AX83H", "AX86R", "CP860"} else f"SIP-{model}"
+    hostname = model if model in {"W70B", "W60B", "AX83H", "AX86R", "CP860"} else "SIP-" + model.replace("-", "_")
     assert dhcp_identity(info(macaddress="805e0c000001", hostname=hostname)) == (
         "805e0c000001", HOST, "yealink", model)
 
@@ -101,10 +102,10 @@ def test_yealink_dhcp_option_12_uses_documented_model(model):
 @pytest.mark.parametrize(("mac", "hostname"), [
     ("000413000001", "SIP-T46U"), ("805e0c000001", "snom360-000001"),
     ("805e0c000001", "SIP-T46U-spare"), ("805e0c000001", "SIP-T46"),
-    ("805e0c000001", "SIP-T21P_E2"), ("805e0c000001", "SIP-W70B"),
-    ("805e0c000001", "SIP-T19P_E2"), ("805e0c000001", "SIP-T58W-rev2"),
+    ("805e0c000001", "SIP-T21P_E3"), ("805e0c000001", "SIP-W70B"),
+    ("805e0c000001", "SIP-T19P_E2_old"), ("805e0c000001", "SIP-T58W-rev2"),
     ("805e0c000001", "AX83H-guest"), ("805e0c000001", "SIP-CP965-old"),
-    ("805e0c000001", "SIP-CP935W"), ("805e0c000001", "SIP-T5x"),
+    ("805e0c000001", "SIP-CP935W-PRO"), ("805e0c000001", "SIP-T5x"),
     ("000413000001", "snomD720_000001"), ("1c7126000001", "snomD785_000002"),
     ("1c7126000001", "snomD785N_000001"), ("000413000001", "snom7xx_000001"),
     ("805e0c000001", "snomD735_000001"), ("000413000001", "SIP-CP925"),

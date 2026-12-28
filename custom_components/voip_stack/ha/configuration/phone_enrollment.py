@@ -20,13 +20,15 @@ _YEALINK_SYNC_DESKS = frozenset({
     "t48g", "t48s", "t52s", "t53", "t53w", "t54s", "t57w",
 })
 _YEALINK_SIP_HOSTS = _YEALINK_SYNC_DESKS | {
-    "t19p", "t20p", "t21p", "t22p", "t26p", "t28p", "t31w", "t32g", "t34w", "t38g",
+    "t19p", "t19p-e2", "t20p", "t21-e2", "t21p", "t21p-e2", "t22p", "t26p", "t28p", "t30",
+    "t30p", "t31", "t31p", "t31w", "t32g", "t33p", "t34w", "t38g", "t41u", "t44u", "cp935w",
     "t44w", "t48u", "t49g", "t54w", "t56a", "t58a", "t58v", "t58w", "t73u", "t73w",
     "t74u", "t74w", "t77u", "t85w", "t87w", "t88v", "t88w", "cp920", "cp925", "cp960", "cp965",
 }
-_SNOM_D_MODELS = frozenset({
-    "d120", "d315", "d345", "d375", "d385", "d712", "d715", "d717", "d725",
-    "d735", "d745", "d765", "d785", "d812", "d815", "d862", "d865",
+_SNOM_MODELS = frozenset({
+    "d120", "d140", "d150", "d315", "d335", "d345", "d375", "d385", "d710", "d712", "d713",
+    "d715", "d717", "d725", "d735", "d745", "d765", "d785", "d810", "d812", "d815", "d862",
+    "d865", "d892", "d895", "sp800",
 })
 _DHCP_FAMILIES = {
     ("fanvil", "X3U / X3U Pro"): {"fanvil/x3u", "fanvil/x3u-pro"},
@@ -75,7 +77,7 @@ def dhcp_identity(info):
         # Snom's default phone name ends in the last six digits of its MAC.
         if hostname.startswith("snom") and hostname.endswith(("_" + mac[-6:], "-" + mac[-6:])):
             model = hostname[4:-7]
-            if model == "360" or model in _SNOM_D_MODELS:
+            if model == "360" or model in _SNOM_MODELS:
                 return mac, address, "snom", "snom" + model.upper()
     if mac.startswith("0c383e"):
         # Match complete catalog names, never a partial name like X3U-guest.
@@ -96,6 +98,7 @@ def dhcp_identity(info):
         if hostname == "sip-t58":
             return mac, address, "yealink", "T58A / T58V"
         prefix, _, model = hostname.partition("-")
+        model = model.replace("_", "-")
         if prefix == "sip" and model in _YEALINK_SIP_HOSTS:
             return mac, address, "yealink", model.upper()
     raise ValueError("invalid_phone_discovery")

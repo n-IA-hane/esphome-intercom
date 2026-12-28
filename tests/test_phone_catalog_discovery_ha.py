@@ -21,7 +21,7 @@ pytestmark = pytest.mark.ha
 def test_catalog_model_names_select_only_the_matching_delivery_profile(phone_catalog):
     root, catalog = phone_catalog
     active = [item for item in catalog if item["status"] != "imported"]
-    assert len(active) >= 164
+    assert len(active) >= 306
     for row in active:
         profile, _ = decode_profile_bundle((root / row["bundle"]["path"]).read_bytes(), row)
         assert profile["id"] == row["id"] and profile["model"] == row["model"]
@@ -29,12 +29,14 @@ def test_catalog_model_names_select_only_the_matching_delivery_profile(phone_cat
         aliases = {model, f"{vendor} {model}"}
         if vendor == "yealink" and model.startswith(("t", "cp", "ax")):
             aliases.add(f"SIP-{model.upper()}")
+        if vendor == "yealink" and model.endswith("-e2"):
+            aliases.add(f"SIP-{model.upper().replace('-', '_')}")
         if row["id"] == "snom/PA1plus":
             aliases.update(("PA1+", "snomPA1+"))
         for name in aliases:
             assert [item["id"] for item in active if matches_announced_profile(item, vendor, name)] == [row["id"]]
             assert [item["id"] for item in active if _model_matches(item["id"], vendor, name)] == [row["id"]]
-    for vendor, model in (("snom", "D720"), ("yealink", "SIP-T19P_E2"), ("yealink", "SIP-T21P_E2"),
+    for vendor, model in (("snom", "D720"), ("yealink", "SIP-T19P_E3"), ("yealink", "SIP-T21P_E2-guest"),
                           ("yealink", "SIP-T58"), ("fanvil", "H2U-V3"), ("fanvil", "X4/X4G")):
         assert not any(matches_announced_profile(item, vendor, model) for item in active)
     assert len([item for item in active if yealink_sync_profile(item)]) == 26
@@ -73,9 +75,12 @@ async def test_snom_paging_announcement_keeps_its_own_model_and_cfg_filename(
     assert _delivery_url(lab.hass, lab.entry, phone, profile, "pnp").endswith(f"/{mac}.cfg")
 
 
-@pytest.mark.parametrize("vendor", ["yealink", "snom"])
+# Keep each network within the real 64 unclaimed phones limit.
+@pytest.mark.parametrize(("vendor", "prefix", "count"), [
+    ("yealink", "t", 62), ("yealink", ("ax", "cp", "w"), 10), ("snom", "", 27),
+])
 async def test_native_model_hints_select_installable_catalog_profiles(
-    discovery_lab, phone_catalog, tmp_path, monkeypatch, vendor,
+    discovery_lab, phone_catalog, tmp_path, monkeypatch, vendor, prefix, count,
 ):
     lab = discovery_lab
     root, catalog = phone_catalog
@@ -87,9 +92,11 @@ async def test_native_model_hints_select_installable_catalog_profiles(
         "805ec0", "b061a9", "c4fc22", "ec1da9", "f01653")
     expected = {}
     for index, (model, item) in enumerate(profiles.items(), 1):
+        if not model.startswith(prefix):
+            continue
         mac = prefixes[index % len(prefixes)] + f"{index:06x}"
         if vendor == "snom":
-            if model != "360" and not model.startswith("D"):
+            if model not in {"360", "SP800"} and not model.startswith("D"):
                 continue
             hostname = f"snom{model}_{mac[-6:]}"
         elif model in {"w60b", "w70b", "ax83h", "ax86r", "cp860"}:
@@ -102,7 +109,7 @@ async def test_native_model_hints_select_installable_catalog_profiles(
         watcher.async_process_client(host, hostname, mac)
         expected[mac] = (host, item)
     await lab.hass.async_block_till_done(wait_background_tasks=True)
-    assert len(expected) == (61 if vendor == "yealink" else 18)
+    assert len(expected) == count
     assert set(lab.collector.candidates) == set(expected)
     assert len(proposals(lab)) == len(expected) and not physical_phone_records(lab.entry)
     for mac, (host, row) in expected.items():

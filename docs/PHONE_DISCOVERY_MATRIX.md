@@ -3,9 +3,13 @@
 VoIP Stack can suggest a physical phone when Home Assistant sees a matching
 DHCP record or the PBX receives a compatible SIP `ua-profile` announcement.
 An administrator can also add the phone by MAC and select its profile.
-The [catalog at revision 3bc6a58](https://github.com/n-IA-hane/voip-stack-phone-profiles/blob/3bc6a58f41cd19274974e8068df86e31d2d8ff8c/manifest.json)
-contains 164 installable profiles and 49 entries with imported source only.
+The [catalog at revision 819546a](https://github.com/n-IA-hane/voip-stack-phone-profiles/blob/819546aba6a7f891644f5f52be5dd0123afca04c/manifest.json)
+contains 306 installable profiles and 19 entries with imported source only.
 Each phone keeps the catalog revision selected by its administrator.
+The [model comparison](https://github.com/n-IA-hane/voip-stack-phone-profiles/blob/819546aba6a7f891644f5f52be5dd0123afca04c/README.md#sip-plug-and-play-coverage)
+finds exact profiles for 207 of the 481 variants in Yeastar's phone tables.
+That count measures template availability. Verifying discovery, delivery and
+application on a specific firmware requires a physical phone.
 
 ## What can appear from a DHCP record
 
@@ -19,16 +23,17 @@ The matching rules apply equally to new records and to HA's cached records.
 | Vendor | Catalog model IDs | HA DHCP recognition |
 | --- | --- | --- |
 | Snom | 360 | Accept `snom360`, the previously observed `snom360-<suffix>` and `snom360_<last six MAC digits>`. |
-| Snom | D120, D315, D345, D375, D385, D712, D715, D717, D725, D735, D745, D765, D785, D812, D815, D862, D865 | Match `snomD785_123456` or `snomD785-123456` when the last six digits match the MAC. Keep the D in the model name. |
+| Snom | D120, D140, D150, D315, D335, D345, D375, D385, D710, D712, D713, D715, D717, D725, D735, D745, D765, D785, D810, D812, D815, D862, D865, D892, D895, SP800 | Match the complete label and MAC suffix as in `snomD785_123456` or `snomSP800-123456`. |
 | Snom | 300, 320, 3xx, 720, 7xx, 820, 8xx, PA1, PA1plus | No model-specific DHCP match. A SIP PnP announcement of `PA1+` selects `PA1plus`. `PA1` has its own profile. |
-| Yealink | t19p, t20p, t21p, t22p, t23g, t23p, t26p, t27g, t27p, t28p, t29g, t31g, t31w, t32g, t33g, t34w, t38g, t40g, t40p, t41p, t41s, t42g, t42s, t42u, t43u, t44w, t46g, t46s, t46u, t48g, t48s, t48u, t49g, t52s, t53, t53w, t54s, t54w, t56a, t57w, t58a, t58v, t58w, t73u, t73w, t74u, t74w, t77u, t85w, t87w, t88v, t88w | Match a complete `SIP-<model>` if supplied. `SIP-T58` alone requires an explicit T58A or T58V choice. `SIP-T19P_E2` and `SIP-T21P_E2` refer to distinct revisions with no matching profile here. |
-| Yealink | cp920, cp925, cp960, cp965 | Match `SIP-CP920`, `SIP-CP925`, `SIP-CP960` or `SIP-CP965`. |
+| Yealink | t19p, t19p-e2, t20p, t21-e2, t21p, t21p-e2, t22p, t23g, t23p, t26p, t27g, t27p, t28p, t29g, t30, t30p, t31, t31g, t31p, t31w, t32g, t33g, t33p, t34w, t38g, t40g, t40p, t41p, t41s, t41u, t42g, t42s, t42u, t43u, t44u, t44w, t46g, t46s, t46u, t48g, t48s, t48u, t49g, t52s, t53, t53w, t54s, t54w, t56a, t57w, t58a, t58v, t58w, t73u, t73w, t74u, t74w, t77u, t85w, t87w, t88v, t88w | Match a complete `SIP-<model>`. `SIP-T58` alone requires an explicit T58A or T58V choice. `SIP-T19P_E2`, `SIP-T21_E2` and `SIP-T21P_E2` select distinct indexed profiles. |
+| Yealink | cp920, cp925, cp935w, cp960, cp965 | Match `SIP-CP920`, `SIP-CP925`, `SIP-CP935W`, `SIP-CP960` or `SIP-CP965`. |
 | Yealink | ax83h, ax86r, cp860, w60b, w70b | Match `AX83H`, `AX86R`, `CP860`, `W60B` or `W70B` without a SIP prefix. |
 | Yealink | vp530, w52p, w56p, w7xp, w80 | No model-specific DHCP match. A handset or family name cannot identify the base. |
 | Fanvil | x3u, x3u-pro | With prefix `0C383E`, `X3U Pro` or `X3U-Pro` identifies the Pro. A bare `X3U` can mean either model. Choose the exact one in setup. |
-| Fanvil | h2u, h2u-v2, h3, h3w, h5, h5w, h6w, i12, i20s, i30, v62, v62-pro, v63, v64, v65, v66, v67, w611w, x1s, x1sg, x1sp, x2, x210, x210i, x2p, x3g, x3s, x3sg, x3sp, x3sw, x4, x4g, x4sg, x4u, x5s, x5u, x6, x6u, x7, x7a, x7c | Match the complete model name with prefix `0C383E`. Separators can be spaces, hyphens or underscores, as in `H2U V2` and `V62-Pro`. |
+| Fanvil | h2u, h2u-v2, h3, h3w, h5, h5w, h6w, i12, i20s, i30, i60, i61, i62, i63, i64, v50g, v61g, v61w, v62, v62-pro, v62g, v62w, v63, v64, v65, v66, v67, w610w, w611w, w620w, x1s, x1sg, x1sp, x2, x210, x210i, x2p, x301, x301g, x301w, x303, x303g, x303w, x3g, x3s, x3sg, x3sg-pro, x3sp, x3sw, x4, x4g, x4sg, x4u, x5s, x5u, x6, x6u, x7, x7a, x7c | Match the complete model name with prefix `0C383E`. Separators can be spaces, hyphens or underscores, as in `H2U V2` and `V62-Pro`. |
 | Gigaset | A540 IP (discovery only) | Observed `A540-IP` with prefix `7C2F80`. This suggests the base, without a provisioning profile. |
-| Grandstream | grp2612, grp2612w, grp2613, grp2614, grp2615, grp2616, gswave, gxp116x, gxp1450bk, gxp17xx, gxp20xx, gxp2100, gxp2124, gxp2130, gxp2135, gxp2140, gxp2160, gxp2170, gxp21xx, gxp21xxbk, gxp2200, gxp3240, gxv300x, gxv3140, gxv3175, gxv3175v2, wp810, wp820 | No confirmed model hostname matcher. GRP2614 exposes a configurable option 12. The gswave profile is a softphone. |
+| Gigaset | Maxwell Basic PRO, Maxwell 2 PRO, Maxwell 3 PRO, Maxwell 4 PRO | No verified DHCP hostname. A matching SIP announcement can identify a desk. The first-line XML selects UDP or TCP for **all** lines on that phone. |
+| Grandstream | [Catalog profiles](https://github.com/n-IA-hane/voip-stack-phone-profiles/blob/819546aba6a7f891644f5f52be5dd0123afca04c/manifest.json) | No confirmed model hostname matcher. GRP2614 exposes a configurable option 12. The gswave profile is a softphone. |
 
 Snom prefixes are `000413` and `1C7126`. The [Snom phone name setting](https://service.snom.com/spaces/wiki/pages/234343324/phone_name)
 documents the D-series option 12 name and its MAC suffix.
@@ -66,7 +71,7 @@ on the base. Choosing another model's profile can produce incorrect settings.
 
 ## How a phone can obtain its configuration
 
-**Fanvil.** Home Assistant checks all 43 installable profiles against the
+**Fanvil.** Home Assistant checks all 62 installable profiles against the
 model name in DHCP, with or without a Fanvil prefix. Matching ignores case.
 The catalog tests exercise every model with example leases. An arbitrary
 hostname such as `reception` cannot identify a model. The exact hostname
@@ -96,8 +101,16 @@ delivery method and firmware where known.
 | Fanvil X3U Pro | The manual describes SIP PnP, DHCP, a static server, and TR-069. The directory can serve the device-specific CFG file. | On firmware 2.12.20 the project observed a native apply request, matching download and changed settings. Automatic application is qualified only for this model and firmware. [Fanvil manual](https://www.fanvil.com/upload/files/20220518/134146j8vz.pdf) · [Catalog qualification](https://github.com/n-IA-hane/voip-stack-phone-profiles/blob/04fee24de3d92fc75c4474a51cda07cc2a5e893a/README.md#directory-modes-and-application-capabilities) |
 | Grandstream GRP2614 | Multicast SIP provisioning is configurable. The vendor PBX sends an XML file URL by SIP and a directory by DHCP option 66. The GRP tries `cfg{mac}.xml` when looking in a directory. | The current catalog serves `cfg{mac}.xml` for hardware boot downloads and retains `{mac}.xml` as a compatibility link. SIP PnP supplies the complete file URL; DHCP and manual setup use the directory. Hardware confirmation must still record the requested path and applied revision. [GRP manual](https://documentation.grandstream.com/knowledge-base/grp261x-grp262x-grp263x-series-administration-guide/) · [Grandstream Zero Config](https://documentation.grandstream.com/knowledge-base/zero-config-guide/) |
 
+**Caller photos on X3U Pro 2.12.20.** The phone requested a directory
+thumbnail during a call. It received a matching LDAP entry and a valid
+JPEG, yet the display showed no picture. The tested firmware has a
+separate contact image setting that is off by default. No documented
+provisioning switch was found. See the [display check](https://github.com/n-IA-hane/voip-stack-phone-profiles/blob/819546aba6a7f891644f5f52be5dd0123afca04c/CONTRACT.md#x3u-pro-caller-display).
+
 For other models the catalog validates the output syntax in software.
-Fanvil profiles generate XML named `{mac}.cfg`. Yealink profiles generate CFG
+Fanvil profiles generate text or XML named `{mac}.cfg` according to
+the model. The supported Gigaset Maxwell desks use `{mac}.xml`.
+Yealink profiles generate CFG
 named `{mac}.cfg`. Snom PA1 and PA1plus use XML named `{mac}.cfg`. The
 other Snom profiles use `{mac}.xml`. Grandstream profiles serve
 `cfg{mac}.xml` and retain the compatible `{mac}.xml` link. A model's bundle can render a file independently of

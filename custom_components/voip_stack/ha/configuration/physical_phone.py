@@ -31,8 +31,10 @@ FANVIL_MODELS = {
     label.lower().replace(" ", "-"): label
     for label in (
         "H2U", "H2U V2", "H3", "H3W", "H5", "H5W", "H6W", "i12", "i20S", "i30",
-        "V62", "V62 Pro", "V63", "V64", "V65", "V66", "V67", "W611W",
+        "i60", "i61", "i62", "i63", "i64", "V50G", "V61G", "V61W", "V62", "V62G", "V62W",
+        "V62 Pro", "V63", "V64", "V65", "V66", "V67", "W610W", "W611W", "W620W",
         "X1S", "X1SG", "X1SP", "X2", "X210", "X210i", "X2P", "X3G", "X3S", "X3SG",
+        "X3SG Pro", "X301", "X301G", "X301W", "X303", "X303G", "X303W",
         "X3SP", "X3SW", "X3U", "X3U Pro", "X4", "X4G", "X4SG", "X4U", "X5S",
         "X5U", "X6", "X6U", "X7", "X7A", "X7C",
     )
