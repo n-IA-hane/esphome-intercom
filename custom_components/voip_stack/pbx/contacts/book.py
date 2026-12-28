@@ -204,6 +204,18 @@ class ContactBook:
         contact = self.caller_contact(caller)
         return contact.display_name() if contact else ""
 
+    def listed_number_name(self, number: str, viewer: str) -> str:
+        """Only one published contact may name this specific dialed number."""
+        keys = caller_keys(number, self._region)
+        candidates = {identity for key in keys for tier in self._index.get(key, {}).values()
+                      for identity in tier}
+        # A manual directory-only card is published under the imported source.
+        candidates.update(("imported", identity) for source, identity in tuple(candidates)
+                          if source == MANUAL_SOURCE)
+        visible = [contact for _, contact in self.listed_contacts(viewer, candidates)
+                   if any(item.e164 in keys for item in contact.numbers)]
+        return visible[0].display_name() if len(visible) == 1 else ""
+
     def caller_contact(self, caller: str) -> Contact | None:
         """Use the same unambiguous match for the name and the ringtone."""
         keys = caller_keys(caller, self._region)

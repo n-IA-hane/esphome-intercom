@@ -197,6 +197,14 @@ class SipIncomingInvites:
             sip.contact_target_uri(request)
             or _uri_text_from_header(request.header("From"))
         )
+        connected_name = pending.connected_identity_name or signaling_invite.target
+        connected_user = pending.connected_identity_user or signaling_invite.routing_target
+        local_name = pending.response_name or sip.name_addr_display_name(request.header("To"))
+        if (pending.called_name and local_name and connected_user == signaling_invite.request_uri.user
+                and connected_name == connected_user):
+            # The initial connected-identity UPDATE must not undo the name
+            # just presented. A real new identity still owns its own display.
+            connected_name = local_name
         dialog = _ActiveDialog(
             request=request,
             addr=addr,
@@ -210,7 +218,8 @@ class SipIncomingInvites:
             codec_policy=pending.codec_policy,
             remote_uri=_uri_text_from_header(request.header("From")),
             local_uri=_uri_text_from_header(request.header("To")),
-            local_display_name=sip.name_addr_display_name(request.header("To")),
+            local_display_name=local_name,
+            response_name=pending.response_name,
             remote_target_uri=remote_target,
             route_set=sip.record_route_set(request),
             status=pending.status,
@@ -224,12 +233,8 @@ class SipIncomingInvites:
             last_response_sdp=pending.answer_sdp,
             local_sdp_session_id=pending.local_sdp_session_id,
             local_sdp_session_version=pending.local_sdp_session_version,
-            connected_identity_name=(
-                pending.connected_identity_name or signaling_invite.target
-            ),
-            connected_identity_user=(
-                pending.connected_identity_user or signaling_invite.routing_target
-            ),
+            connected_identity_name=connected_name,
+            connected_identity_user=connected_user,
             peer_supports_from_change=sip.supports_option(request, "from-change"),
         )
         plan = pending.delayed_offer_plan
@@ -598,7 +603,8 @@ class SipIncomingInvites:
             )
             return
         to_tag = sip.make_tag()
-        pending = _PendingInvite(request, addr, to_tag, self.signaling_transport, codec_policy=signaling_invite.codec_policy, identity=signaling_invite)
+        pending = _PendingInvite(request, addr, to_tag, self.signaling_transport,
+            codec_policy=signaling_invite.codec_policy, identity=signaling_invite, called_name=signaling_invite.called_name)
         # Select the address from the authenticated signaling flow, never a
         # Contact, Via or SDP host. Keep it through retransmissions and refreshes.
         if signaling_invite.authenticated_username and not signaling_invite.received_via_trunk:

@@ -699,17 +699,35 @@ def identity_uri(value: str) -> str:
     return str(parse_sip_uri(raw))
 
 
-def format_name_addr(uri: str | SipUri, display_name: str = "") -> str:
-    """Render one standards-compliant SIP name-address."""
-
-    uri_text = identity_uri(str(uri))
+def _display_prefix(display_name: str) -> str:
     display = str(display_name or "").strip()
     if not display:
-        return f"<{uri_text}>"
+        return ""
     if any(ord(char) < 0x20 or ord(char) == 0x7F for char in display):
         raise SipError("SIP display name contains control characters")
     escaped = display.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}" <{uri_text}>'
+    return f'"{escaped}" '
+
+
+def format_name_addr(uri: str | SipUri, display_name: str = "") -> str:
+    """Render one standards-compliant SIP name-address."""
+    return f"{_display_prefix(display_name)}<{identity_uri(str(uri))}>"
+
+
+def _named_initial_to(value: str, display_name: str) -> str:
+    """Preserve the original URI spelling and To parameters (RFC 3261 §8.2.6.2)."""
+    prefix = _display_prefix(display_name)
+    if "<" in value:
+        # A quoted display name may itself contain angle brackets. Only an
+        # absent name or an exact numeric echo is eligible for replacement.
+        original = name_addr_display_name(value)
+        if original and (not original.removeprefix("+").isdecimal()
+                         or original != parse_sip_uri(name_addr_uri(value)).user):
+            return value
+        return prefix + value[value.index("<"):]
+    # In a bare addr-spec, trailing parameters belong to the To field.
+    address, separator, parameters = value.partition(";")
+    return f"{prefix}<{address}>{separator}{parameters}"
 
 
 def record_route_set(
@@ -1134,6 +1152,7 @@ def build_uas_response(
     *,
     contact_uri: str = "",
     to_tag: str = "",
+    to_display_name: str = "",
     top_via: str = "",
     body: bytes = b"",
     extra_headers: Iterable[tuple[str, str]] = (),
@@ -1153,6 +1172,8 @@ def build_uas_response(
     for name in ("From", "To", "Call-ID", "CSeq"):
         value = request.header(name)
         if name == "To" and value and to_tag and not extract_tag(value):
+            if to_display_name and request.method == "INVITE" and status_code in (180, 183, 200):
+                value = _named_initial_to(value, to_display_name)
             value = f"{value};tag={to_tag}"
         if value:
             headers.append((name, value))

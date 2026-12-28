@@ -297,6 +297,7 @@ class SipInitialInvite:
     icon_updates: IconUpdates | None = field(default=None, repr=False, compare=False, kw_only=True)
     inbound_media: InboundTrunkMedia | None = field(default=None, repr=False, compare=False, kw_only=True)
     offer_contact: RosterEntry | None = field(default=None, repr=False)
+    called_name: Callable[[], str] | None = field(default=None, repr=False, compare=False, kw_only=True)
 
     @property
     def routing_caller(self) -> str:
@@ -383,6 +384,9 @@ class _PendingInvite:
     to_tag: str
     transport: str
     advertised_ip: str = field(default="", kw_only=True)
+    called_name: Callable[[], str] | None = field(default=None, repr=False, kw_only=True)
+    response_name: str = field(default="", repr=False, kw_only=True)
+    response_name_status: int = field(default=0, kw_only=True)
     status: int = 100
     reason: str = "Trying"
     answer_sdp: str = ""
@@ -459,6 +463,7 @@ class _ActiveDialog(DialogSignalingState):
     cseq: int
     transport: str
     advertised_ip: str = field(default="", kw_only=True)
+    response_name: str = field(default="", repr=False, kw_only=True)
     status: int = 200
     reason: str = "OK"
     answer_sdp: str = ""

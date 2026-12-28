@@ -130,13 +130,50 @@ class SipIngressPolicy:
         if (result.icon_updates and not result.received_via_trunk and result.offer_contact
                 and len(result.offer_contact.contact_leases) == 1):
             from functools import partial
+            from ...core.sip import parse_sip_uri
+            from ...drivers.sip.caller_icons import icon_identity
+            from ...pbx.plan.router import looks_public_number
             from ..contacts.call_photo import connected_phone_photo
             lease = result.offer_contact.contact_leases[0]
             runtime = runtime_data(self.hass)
             if runtime and runtime.physical_phones and runtime.physical_phones.caller_image_png(lease):
                 result.icon_updates.connected = partial(connected_phone_photo, self.hass, lease,
                     result.call_id, result.identified_source_endpoint_id)
+            number = result.request_uri.user
+            if (not result.replaces and looks_public_number(number)
+                    and (uri := icon_identity(request, "To")) and parse_sip_uri(uri).user == number):
+                result = replace(result, called_name=partial(self._called_name, result.call_id,
+                    result.identified_source_endpoint_id, number))
         return result
+
+    def _called_name(self, call_id: str, endpoint_id: str, number: str) -> str:
+        """Name only the original public number of this registered caller's direct trunk route."""
+        from ..configuration.destination_visibility import viewer_id
+        from ..configuration.entry import config_entry
+        from ..runtime.entry import runtime_data
+
+        runtime = runtime_data(self.hass)
+        if not runtime or not runtime.sip or not runtime.directory or runtime.directory.closed:
+            return ""
+        session = runtime.sip.get_session(call_id)
+        if (not session or not session.live or session.participants.source_endpoint_id != endpoint_id
+                or session.routing_origin.ingress != "extension" or not session.outbound_line):
+            return ""
+        dial = session.artifacts.dial_attempt
+        plan = dial.routing_request if dial else None
+        if not plan or not plan.initial_selection or plan.decision.target != number:
+            return ""
+        viewer = viewer_id(config_entry(self.hass), endpoint_id)
+        if not viewer:
+            return ""
+        row = plan.decision.entry
+        if row and not row.metadata.get("contact_source"):
+            if (not row.enabled or row.number != number or not runtime.directory.listing_current(row)
+                    or not (viewer in row.visible_to or not row.visible_to and row.metadata.get("directory_shared", True))):
+                return ""
+            return row.name
+        book = runtime.directory.contact_book
+        return book.listed_number_name(number, viewer) if book else ""
 
     def codec_policy_for_invite(self, initial: SipInitialInvite) -> CodecPolicy:
         from ..configuration.codec_settings import trunk_codec_policy

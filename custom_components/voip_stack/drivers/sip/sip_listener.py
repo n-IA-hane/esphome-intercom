@@ -843,6 +843,8 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         extra_headers: tuple[tuple[str, str], ...] = (),
     ) -> bytes:
         picture = ()
+        name = ""
+        pending = None
         if request.method == "INVITE" and status in (180, 183, 200) and not sip.extract_tag(request.header("To")):
             key = request.header("Call-ID")
             pending = self.pending_invites.get(key)
@@ -854,19 +856,41 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
             if (owner and initial and initial.icon_updates and owner.to_tag == to_tag
                     and _same_request_transaction(request, owner.request, addr, owner.addr)):
                 picture = initial.icon_updates.picture(owner.connected_identity_user, status=status)
-        def render(headers):
+                if pending and pending.called_name and pending.response_name_status != status:
+                    # Freeze each reply for retransmission. An answered or
+                    # forwarded identity cannot borrow the requested party's name.
+                    pending.response_name_status = status
+                    pending.response_name = ""
+                    if (pending.connected_identity_user in ("", initial.request_uri.user)
+                            and sip.name_addr_display_name(request.header("To")) in ("", initial.request_uri.user)):
+                        pending.response_name = pending.called_name()
+                name = owner.response_name
+
+        def render(headers, display=""):
             return sip.build_uas_response(
                 request,
                 status,
                 reason,
                 contact_uri=self._contact_for_request(request, transport=self.signaling_transport, addr=addr),
                 to_tag=to_tag,
+                to_display_name=display,
                 top_via=_response_via_header(request, addr),
                 body=body,
                 extra_headers=headers,
                 decline_reason=_identity_header(decline_reason),
             )
 
+        if name:
+            try:
+                response = render(extra_headers + picture, name)
+                if picture and self.signaling_transport == "UDP" and len(response) > SIP_UDP_SAFE_REQUEST_BYTES:
+                    response = render(extra_headers, name)
+            except (sip.SipError, UnicodeError):
+                response = b""
+            if response and (self.signaling_transport != "UDP" or len(response) <= SIP_UDP_SAFE_REQUEST_BYTES):
+                return response
+            if pending:
+                pending.response_name = ""
         response = render(extra_headers + picture)
         if picture and self.signaling_transport == "UDP" and len(response) > SIP_UDP_SAFE_REQUEST_BYTES:
             return render(extra_headers)
