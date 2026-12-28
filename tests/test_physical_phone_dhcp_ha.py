@@ -274,6 +274,68 @@ async def test_admin_enrollment_follows_unique_dhcp_within_same_lan_and_rechecks
     assert not await deliver(changed) and not await deliver(changed)
 
 
+@pytest.mark.parametrize("change", ["none", "expired", "withdrawn", "revoked", "renewed", "moved", "rotated"])
+async def test_pending_first_line_obeys_both_enrollment_and_subscription(
+    discovery_lab, monkeypatch, change,
+):
+    import time
+    from homeassistant.components import network
+    from custom_components.voip_stack.ha.configuration.phone_enrollment import arm_dhcp_enrollment
+    from custom_components.voip_stack.ha.device import physical_phone_discovery as module
+    from .test_physical_phone_runtime_ha import add, phone
+
+    lab = discovery_lab
+    lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data,
+        "phone_provisioning": {"enabled": True, "base_url": "https://ha.example.test"}})
+    mac = "0c383e000024"
+    watcher = native_cache(lab)
+    watcher.async_process_client(HOST, "X3U", mac)
+    data = phone(mac=mac, lines=[])
+    arm_dhcp_enrollment(lab.hass, data)
+    record = add(lab, data)
+    monkeypatch.setattr(network, "async_get_adapters", AsyncMock(return_value=[{"enabled": True,
+        "ipv4": [{"address": "192.168.10.1", "network_prefix": 24}]}]))
+    manager = lab.runtime.physical_phones = SimpleNamespace(owned=lambda: True, schedule=Mock(),
+        _footprint=lambda _: {"lines": {}}, async_provisioning_url=AsyncMock(return_value="https://ha.example.test/"))
+    send = AsyncMock()
+    uri = f"sip:MAC{mac}@224.0.1.75"
+
+    async def subscribe(expires):
+        request = sip.SipMessage(method="SUBSCRIBE", uri=uri, headers=(("From", f"<{uri}>;tag=one"),
+            ("Event", 'ua-profile;vendor="Fanvil";model="X3U Pro"'), ("Contact", f"<sip:{HOST}:5060>"),
+            ("Call-ID", "await-line"), ("Expires", str(expires))))
+        return await lab.collector.handle(request, (HOST, 5060), "UDP", send)
+
+    response = await subscribe(20)
+    assert response.status == 200 and response.follow_up is None
+    manager.async_provisioning_url.assert_not_awaited()
+    if change == "expired":
+        late = time.monotonic() + 21
+        monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: late))
+    elif change == "withdrawn":
+        assert (await subscribe(0)).follow_up is None
+    elif change == "moved":
+        watcher.async_process_client("192.168.10.88", "X3U", mac)
+    elif change == "revoked":
+        data["pnp_enrollment"] = {}
+    elif change == "rotated":
+        data["provisioning_token"] = "new-credential"
+    elif change == "renewed":
+        data["pnp_enrollment"] = {**data["pnp_enrollment"], "issued": data["pnp_enrollment"]["issued"] - 1}
+    lab.hass.config_entries.async_update_subentry(lab.entry, record, data={
+        **data, "lines": [{"slot": "1", "endpoint_id": "481", "transport": "udp"}]})
+    assigned = physical_phone_records(lab.entry)[data["phone_id"]]
+    for _ in range(2):
+        await lab.collector.complete_pending(assigned, manager)
+    await lab.hass.async_block_till_done(wait_background_tasks=True)
+    if change == "none":
+        send.assert_awaited_once()
+        assert send.await_args.args[2].to_tag == response.to_tag
+    else:
+        send.assert_not_awaited()
+        manager.async_provisioning_url.assert_not_awaited()
+
+
 async def test_pnp_socket_failure_preserves_dhcp_collector_and_its_owned_flow(discovery_lab, monkeypatch, caplog):
     lab = discovery_lab
     watcher = native_cache(lab)

@@ -32,12 +32,13 @@ pytestmark = pytest.mark.ha
 MAC = "0c383e000001"
 
 
-@pytest.mark.parametrize(("dhcp_first", "announce_first", "separate"), [
-    (True, False, False), (True, True, False), (True, True, True), (False, True, False),
+@pytest.mark.parametrize(("dhcp_first", "announce_first", "separate", "later"), [
+    (True, False, False, False), (True, True, False, False), (True, True, True, False),
+    (False, True, False, False), (True, True, False, True), (True, False, True, True),
 ])
 @pytest.mark.parametrize("disable_http_server", [True], indirect=True)
 async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_line_and_keys(
-    pnp_listener, request, monkeypatch, unused_tcp_port, disable_http_server, dhcp_first, announce_first, separate,
+    pnp_listener, request, monkeypatch, unused_tcp_port, disable_http_server, dhcp_first, announce_first, separate, later,
 ):
     lab = pnp_listener
     hass, entry = lab.hass, lab.entry
@@ -116,13 +117,19 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
         assert values["profile_id"] == PROFILE
         if dhcp_first:
             assert not values.get("host") and not values.get("advanced", {}).get("host")
-            values["account_device"] = state.lab.runtime.endpoints.get("481").device_id
+            if not later:
+                values["account_device"] = state.lab.runtime.endpoints.get("481").device_id
         adopted = await flow.async_configure(editor["flow_id"], values)
         assert adopted["reason"] == "phone_configured"
         record = physical_record(state)
         assert record.data["mac"] == MAC
-        assert [line["endpoint_id"] for line in record.data["lines"]] == (["481"] if dhcp_first else [])
-        immediate = announce_first and dhcp_first
+        assert [line["endpoint_id"] for line in record.data["lines"]] == (["481"] if dhcp_first and not later else [])
+        immediate = announce_first and dhcp_first and not later
+        if later:
+            await lab.runtime.physical_phones.async_reconcile()
+            await hass.async_block_till_done()
+            await announce("awaiting-line")
+            await assert_no_notify(peer)
         if immediate:
             manager = lab.runtime.physical_phones
             await manager.async_reconcile()
@@ -144,7 +151,7 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
         await manager.async_reconcile()
         await hass.async_block_till_done()
         assert manager.states[candidate.phone_id]["state"] == "ready"
-        if not announce_first:
+        if not announce_first and not later:
             assert not candidate.pnp_host
             assert physical_record(state).data.get("pnp_enrollment")
             wrong = pnp_request(peer, "wrong", "Fanvil").replace(b'model="X3U Pro"', b'model="X3U"')
@@ -153,11 +160,13 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
             await assert_no_notify(peer)
         # A live subscription plus matching DHCP should be completed immediately.
         if not immediate:
-            await announce("adopted")
+            if not later:
+                await announce("adopted")
             notify = await asyncio.wait_for(peer.notifies.get(), 3)
         else:
             await assert_no_notify(peer)
-        assert notify.header("Call-ID") == ("unconfigured" if immediate else "adopted") and notify.header("Content-Type") == "application/url"
+        assert notify.header("Call-ID") == ("unconfigured" if immediate else "awaiting-line" if later else "adopted")
+        assert notify.header("Content-Type") == "application/url"
         assert notify.body == f"{origin}/api/voip/".encode()
         url = notify.body.decode() + MAC + ".cfg"
         async with ClientSession(connector=TCPConnector(local_addr=(source, 0))) as client:
@@ -201,6 +210,25 @@ async def test_unassigned_fanvil_announces_before_setup_and_downloads_selected_l
         assert body.findtext("sip/line/RegisterUser") == "481"
         assert [(key.get("index"), key.findtext("Value")) for key in body.findall("dsskey/dssSide/Fkey")] == [
             ("1", "482@1/bcpickup+482"), ("2", "SIP1")]
+        if later and announce_first:
+            # Clearing the last managed line is an explicit update, unlike
+            # discovering a new phone before a line has ever been assigned.
+            form = await reconfigure(state, "bindings")
+            reset = await submit(state, form, bindings(lines=[], keys=[]))
+            assert reset["reason"] == "reconfigure_successful"
+            await manager.async_reconcile()
+            await hass.async_block_till_done()
+            assert not physical_record(state).data["lines"]
+            await announce("clear-line")
+            clear = await asyncio.wait_for(peer.notifies.get(), 3)
+            assert clear.header("Call-ID") == "clear-line" and clear.body == notify.body
+            async with ClientSession(connector=TCPConnector(local_addr=(source, 0))) as client:
+                async with client.get(url) as response:
+                    assert response.status == 200
+                    body = ElementTree.fromstring(await response.read())
+            retired, = body.findall("sip/line")
+            assert retired.get("index") == "1" and retired.findtext("EnableReg") == "0"
+            assert not retired.findtext("RegisterUser") and not retired.findtext("Password")
         assert not registrar.registrations and not lab.calls.sessions
     finally:
         transport.close()

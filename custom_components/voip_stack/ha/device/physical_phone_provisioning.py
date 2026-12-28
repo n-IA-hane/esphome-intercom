@@ -469,8 +469,10 @@ class PhysicalPhoneProvisioner:
             observed = hosts & {contact.source_host for contact in contacts}
             if observed:
                 hosts = observed
-        elif not hosts:
-            hosts = {contact.source_host for contact in contacts}
+        elif not hosts and not paired:
+            # One registration identifies a line, not a particular handset.
+            # Use the same verified file download and MAC as the device state.
+            hosts = {c.source_host for c in self._device_contacts(phone, contacts)}
         if len(hosts) != 1:
             from .physical_phone_apply import PhoneApplyError
             raise PhoneApplyError("phone_apply_target_unverified")
@@ -1383,7 +1385,8 @@ class PhysicalPhoneProvisioner:
             if matches:
                 return matches
         source = state.get("device_download_host")
-        if not source or not contacts or source != phone_dhcp_host(self.hass, phone):
+        if (not source or not contacts or state.get("device_download_identity") != phone_enrollment_identity(phone)
+                or source != phone_dhcp_host(self.hass, phone, enrollment=True)):
             return []
         matches = [contact for contact in contacts if contact.source_host == source]
         return matches if len(matches) == 1 else []

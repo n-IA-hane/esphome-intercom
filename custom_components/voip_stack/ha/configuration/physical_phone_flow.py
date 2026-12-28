@@ -37,7 +37,7 @@ from ..runtime.phone_profile_catalog import profile_selector
 from .physical_phone import (
     KEY_FUNCTIONS, PHYSICAL_LINE_TRANSPORTS, PHYSICAL_PHONE_SUBENTRY_TYPE, physical_phone_records,
     provisioning_enabled, discovery_enabled, draft_physical_subentry, physical_phone_data, physical_phone_id, physical_phone_model,
-    matches_announced_model, phone_candidate_name, canonical_physical_keys, reorder_physical_keys, provisioning_panel_route,
+    matches_announced_profile, phone_candidate_name, canonical_physical_keys, reorder_physical_keys, provisioning_panel_route,
     apply_account_bindings,
 )
 from .physical_phone_validation import (
@@ -285,8 +285,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             self._draft = {"mac": candidate["mac"]} if candidate.get("mac") else {}
             self._draft["name"] = phone_candidate_name(candidate.get("vendor"), candidate.get("model"))
             self._discovery_initial_name = self._draft["name"]
-            self._discovery_model = (str(candidate.get("vendor") or "").lower(),
-                                     re.sub(r"[^a-z0-9]", "", str(candidate.get("model") or "").lower()))
+            self._discovery_model = (candidate.get("vendor"), candidate.get("model"))
             user_input = None
         self._new_inventory_draft()
         errors = {}
@@ -302,6 +301,22 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             choices.append({"value": item["id"], "label": f"{item['vendor'][:1].upper()}{item['vendor'][1:]} {model}"})
         if not choices:
             return self.async_abort(reason="phone_catalog_unavailable")
+        suggestion = ""
+        if hasattr(self, "_discovery_model"):
+            # A live subscription can identify an ambiguous DHCP family after
+            # the picker opens. Keep the same editor, draft and entered values.
+            live = getattr(self, "_candidate", None)
+            vendor, model = (live.vendor, live.model) if live else self._discovery_model
+            matches = [item["id"] for item in profiles if matches_announced_profile(item, vendor, model)]
+            if len(matches) == 1:
+                suggestion, = matches
+                selected = (user_input or {}).get("profile_id") or self._draft.get("profile_id")
+                name = (user_input or {}).get("name", self._draft.get("name"))
+                if name == self._discovery_initial_name and (not selected or selected == suggestion):
+                    label = next(item["label"] for item in choices if item["value"] == suggestion)
+                    self._discovery_initial_name = self._draft["name"] = label
+                    if user_input is not None:
+                        user_input = {**user_input, "name": label}
         if user_input is not None:
             self._draft.update({key: value for key, value in user_input.items() if key in _IDENTITY_FIELDS})
             if self._current is None:
@@ -390,14 +405,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             except (ValueError, KeyError, TypeError, OSError, TimeoutError, ClientError) as error:
                 errors["base"] = self._error(error)
         values = self._draft
-        default_profile = values.get("profile_id", "")
-        if not default_profile and hasattr(self, "_discovery_model"):
-            vendor, model = self._discovery_model
-            matches = [item for item in profiles if matches_announced_model(item["vendor"], item["model"], vendor, model)]
-            if len(matches) == 1:
-                default_profile = matches[0]["id"]
-                if values.get("name") == self._discovery_initial_name:
-                    values["name"] = next(item["label"] for item in choices if item["value"] == default_profile)
+        default_profile = values.get("profile_id") or suggestion
         fields = {
             vol.Required("name", default=values.get("name", "")): TextSelector(),
             vol.Required("mac", default=values.get("mac", "")): TextSelector(),

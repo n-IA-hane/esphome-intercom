@@ -1077,6 +1077,80 @@ async def test_discovery_model_preselection_requires_exact_verified_vendor_and_m
     assert state.catalog.calls == [("manifest", "", False)]
 
 
+@pytest.mark.parametrize(("vendor", "model", "duplicate", "expected"), [
+    ("demo", "DeskRev2", False, "demo/desk-2024"),
+    ("Demo", "Demo Desk Rev 2", False, "demo/desk-2024"),
+    ("demo", "DeskRev2", True, None),
+    ("other", "DeskRev2", False, None),
+    ("demo", "DeskRev20", False, None),
+    ("yealink", "SIP-T54W", False, "yealink/t54w"),
+    ("snom", "PA1+", False, "snom/pa1plus"),
+    ("snom", "PA1", False, None),
+])
+async def test_discovery_uses_unique_profile_aliases(physical_flow, vendor, model, duplicate, expected):
+    state = physical_flow
+    spec = {"method": "sip_check_sync", "standby_registration": True,
+            "user_agent": "Demo", "models": ["DeskRev2"]}
+    profile = {"id": "demo/desk-2024", "vendor": "demo", "model": "Desk 2024",
+               "catalog_origin": "desk_profiles", "catalog_revision": "a" * 64,
+               "status": "software_validated", "capabilities": {"resync": spec}}
+    rows = state.catalog.manifest["profiles"]
+    rows.append(profile)
+    if duplicate:
+        rows.append({**profile, "id": "demo/other", "model": "Desk 2025"})
+    for brand, code in (("yealink", "t54w"), ("snom", "pa1plus")):
+        rows.append({"vendor": brand, "id": f"{brand}/{code}", "model": code, "status": "software_validated"})
+    candidate = cache_candidate(state, vendor=vendor, model=model)
+    preview = await discover(state, candidate)
+    editor = await state.lab.hass.config_entries.flow.async_configure(preview["flow_id"], {})
+    field = next(field for field in editor["data_schema"].schema if field.schema == "profile_id")
+    assert (field.default() if field.default is not vol.UNDEFINED else None) == expected
+
+
+@pytest.mark.parametrize("remove", ["device", "subentry"])
+async def test_native_deletion_of_a_discovered_handset_preserves_pbx_and_accounts(
+    phone_lab, request, hass_ws_client, remove,
+):
+    from homeassistant import config_entries
+    from homeassistant.components import websocket_api
+    from homeassistant.components.config import config_entries as entries_api, device_registry as devices_api
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.voip_stack.ha.configuration.physical_phone import sync_physical_phone_devices
+
+    hass, entry = phone_lab.hass, phone_lab.entry
+    client = await hass_ws_client(hass)
+    state = request.getfixturevalue("physical_flow")
+    accounts = dict(entry.subentries)
+    assert any(row.subentry_type == "phone" for row in accounts.values())
+    candidate = cache_candidate(state)
+    preview = await discover(state, candidate)
+    flow = hass.config_entries.flow
+    editor = await flow.async_configure(preview["flow_id"], {})
+    assert (await flow.async_configure(editor["flow_id"], editor["data_schema"]({})))["reason"] == "phone_configured"
+    record = physical_record(state)
+    sync_physical_phone_devices(hass, entry)
+    registry = dr.async_get(hass)
+    device = registry.async_get_device_by_identifier(("voip_stack", record.unique_id), entry.entry_id)
+    assert device.config_entry_id == entry.entry_id and device.config_subentry_id == record.subentry_id
+    entry.supports_remove_device = await config_entries.support_remove_from_device(hass, entry.domain)
+    assert entry.supports_remove_device
+    try:
+        if remove == "device":
+            websocket_api.async_register_command(hass, devices_api.websocket_remove_device)
+            command = {"type": "config/device_registry/remove", "device_id": device.id}
+        else:
+            websocket_api.async_register_command(hass, entries_api.config_subentry_delete)
+            command = {"type": "config_entries/subentries/delete", "entry_id": entry.entry_id,
+                       "subentry_id": record.subentry_id}
+        await client.send_json({"id": 1, **command})
+        assert (await client.receive_json())["success"]
+        await hass.async_block_till_done()
+        assert hass.config_entries.async_get_entry(entry.entry_id) is entry
+        assert dict(entry.subentries) == accounts and not registry.async_get(device.id)
+    finally:
+        await client.close()
+
+
 async def test_native_ignore_keeps_inventory_and_accounts_unmodified(physical_flow):
     state = physical_flow
     candidate = cache_candidate(state)

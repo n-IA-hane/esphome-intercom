@@ -150,6 +150,35 @@ async def test_live_announcement_does_not_replace_a_preview_opened_by_the_user(h
     assert updated["description_placeholders"]["model"] == "X3U Pro"
 
 
+@pytest.mark.parametrize("selection", ["refresh", "submitted", "custom"])
+async def test_live_model_refines_an_open_family_picker_without_overwriting_edits(hints, selection):
+    lab = hints
+    flow = lab.hass.config_entries.flow
+    shown = await flow.async_init("voip_stack", context={"source": SOURCE_DHCP},
+        data=info(hostname="X3U", macaddress=MAC))
+    editor = await flow.async_configure(shown["flow_id"], {})
+    assert editor["step_id"] == "phone_user"
+    values = editor["data_schema"]({"profile_id": "fanvil/x3u-pro"})
+    assert values["name"] == "Fanvil X3U / X3U Pro"
+    if selection == "custom":
+        values.update(name="Lobby", profile_id="fanvil/x3u")
+    candidate = lab.runtime.phone_discovery.candidates[MAC]
+    original = candidate.native_subentry
+    assert await announce(lab) == 200
+    await lab.hass.async_block_till_done()
+    assert candidate.native_subentry is original and candidate.flow_id == editor["flow_id"]
+    if selection == "refresh":
+        refreshed = await flow.async_configure(editor["flow_id"])
+        values = refreshed["data_schema"]({})
+        assert values["profile_id"] == "fanvil/x3u-pro" and values["name"] == "Fanvil X3U Pro"
+    result = await flow.async_configure(editor["flow_id"], values)
+    assert result["reason"] == "phone_configured"
+    saved, = physical_phone_records(lab.entry).values()
+    assert saved["name"] == ("Lobby" if selection == "custom" else "Fanvil X3U Pro")
+    assert saved["profile_id"] == ("fanvil/x3u" if selection == "custom" else "fanvil/x3u-pro")
+    assert saved["phone_id"] == original.subentry_id and not saved.get("pnp_enrollment")
+
+
 async def test_restore_discards_expired_ignored_adopted_and_malformed_rows(hints):
     lab = hints
     assert await announce(lab) == 200

@@ -151,11 +151,14 @@ async def test_dhcp_address_hint_does_not_choose_management_target_or_receive_ad
     try:
         with pytest.raises(ValueError, match="phone_apply_target_unverified"):
             await manager._apply_target(data, {"port": 80})
-        # Management follows a current authenticated registrar binding, never
-        # the stale unauthenticated DHCP hint or a persisted discovery IP.
+        # A registered line can belong to a different device. Only the paired
+        # instance can override the stale DHCP address.
         contacts = [SipRegistration("first", "sip:first@192.168.10.68", "192.168.10.68", 5060,
             "UDP", float("inf"), instance_id="urn:uuid:phone")]
         monkeypatch.setattr(lab.registrar, "registered_contacts", lambda _username: contacts)
+        with pytest.raises(ValueError, match="phone_apply_target_unverified"):
+            await manager._apply_target(data, {"port": 80})
+        manager.states[data["phone_id"]] = {"apply_target_instance": contacts[0].instance_id}
         origin, instance = await manager._apply_target(data, {"port": 80})
         assert origin == "http://192.168.10.68" and instance == "urn:uuid:phone"
         assert data["host"] == "" and not lab.sent and not lab.events

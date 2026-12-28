@@ -57,13 +57,32 @@ def physical_phone_model(profile_id):
 def matches_announced_model(declared_vendor, declared_model, vendor, model):
     """Strip the manufacturer's own prefix only after confirming the vendor."""
     def normalized(value):
-        return re.sub(r"[^a-z0-9]", "", str(value).casefold())
+        return re.sub(r"[ _-]", "", str(value or "").casefold())
 
     brand = normalized(declared_vendor)
     if not brand or normalized(vendor) != brand:
         return False
-    announced = normalized(model).removeprefix(brand)
-    return bool(announced) and announced == normalized(declared_model).removeprefix(brand)
+
+    def product(value):
+        name = normalized(value).removeprefix(brand)
+        if brand == "yealink" and name.startswith("sipt"):
+            return name.removeprefix("sip")
+        if brand == "snom" and name == "pa1+":
+            return "pa1plus"
+        return name
+
+    announced = product(model)
+    return bool(announced) and announced == product(declared_model)
+
+
+def matches_announced_profile(profile, vendor, model):
+    """Use complete model names and the profile's declared SIP aliases."""
+    spec = profile.get("capabilities", {}).get("resync")
+    aliases = spec.get("models") if isinstance(spec, dict) and spec.get("method") == "sip_check_sync" else None
+    names = [profile["model"]]
+    if isinstance(aliases, list):
+        names.extend(alias for alias in aliases if isinstance(alias, str))
+    return any(matches_announced_model(profile["vendor"], name, vendor, model) for name in names)
 
 
 def discovery_enabled(entry) -> bool:

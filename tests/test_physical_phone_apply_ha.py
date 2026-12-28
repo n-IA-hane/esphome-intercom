@@ -550,6 +550,15 @@ async def test_dhcp_target_follows_the_paired_registration_instance(apply_owner,
     assert state.data["host"] == "192.168.1.85"
 
 
+async def test_only_other_handset_registered_on_shared_line_is_not_a_management_target(apply_owner, monkeypatch):
+    state = apply_owner
+    contact = SimpleNamespace(instance_id="other-phone", source_host="192.168.1.191")
+    monkeypatch.setattr(state.lab.registrar, "registered_contacts", lambda _: [contact])
+    phone = {**state.data, "host": ""}
+    with pytest.raises(ValueError, match="phone_apply_target_unverified"):
+        await state.manager._apply_target(phone, state.profile["capabilities"]["apply"])
+
+
 async def test_ambiguous_unpaired_contacts_do_not_choose_a_physical_target(apply_owner, monkeypatch):
     state = apply_owner
     contacts = [SimpleNamespace(instance_id="first", source_host="192.168.1.85"),

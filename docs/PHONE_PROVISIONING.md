@@ -352,7 +352,11 @@ and the delivery methods available for each family in the
 [phone discovery matrix](PHONE_DISCOVERY_MATRIX.md).
 
 Accept the proposal, choose the model and optionally assign the first SIP account.
-If DHCP shows **Fanvil X3U / X3U Pro**, choose the exact handset model.
+If DHCP shows **Fanvil X3U / X3U Pro**, check the model on the handset.
+A later SIP announcement can identify it while setup is open. Reopening
+the same form suggests a profile only when the vendor and model match
+one available profile, including its declared model aliases. An explicit
+profile selection or a name you entered takes precedence.
 When you select a SIP account, review the proposed keys before confirming.
 A phone that already has a physical device entry will not be proposed again
 after a factory reset. Removing a line keeps that device. Use **Configure
@@ -363,7 +367,10 @@ integration files when prompted afterwards.
 If the phone has already sent a direct SIP Plug and Play request, VoIP Stack
 can deliver the address as soon as the first line is ready. This requires
 a live subscription with the exact model and a matching DHCP address on
-the same LAN. A restart of Home Assistant closes the live subscription.
+the same LAN. If you save a new Fanvil without a line, a matching live
+subscription can wait for the first assignment. Removing a previously
+managed line still sends the update that clears its credentials.
+A restart of Home Assistant closes the live subscription.
 If the phone was discovered only through DHCP, VoIP Stack waits for
 its first matching SIP Plug and Play request. Leave the URL
 field on the handset alone. For a phone already saved, press **Configure

@@ -7,9 +7,8 @@
 
 from __future__ import annotations
 
-from ..configuration.phone_enrollment import dhcp_identity, enrollment_matches, phone_dhcp_host
-
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 import ipaddress
 import logging
@@ -22,8 +21,9 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.storage import Store
 
 from ...core import sip
+from ..configuration.phone_enrollment import _model_matches, dhcp_identity, enrollment_matches, phone_dhcp_host
 from ..configuration.physical_phone import (
-    discovery_enabled, draft_physical_subentry, phone_candidate_name, physical_phone_id,
+    discovery_enabled, draft_physical_subentry, matches_announced_profile, phone_candidate_name, physical_phone_id,
     physical_phone_records, provisioning_enabled,
 )
 from ..runtime.entry import runtime_data
@@ -33,6 +33,16 @@ PNP_PORT = 5060
 HINT_TTL = 86400
 MAX_CANDIDATES = 64
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Subscription:
+    request: sip.SipMessage
+    address: tuple[str, int]
+    sender: Callable
+    tag: str
+    deadline: float
+    enrollment: dict | None
 
 
 @dataclass(slots=True)
@@ -48,7 +58,7 @@ class PhoneCandidate:
     native_subentry: object | None = field(default=None, repr=False)
     pnp_host: str = field(default="", repr=False)
     last_pnp: float = 0
-    pending: tuple | None = field(default=None, repr=False)
+    pending: _Subscription | None = field(default=None, repr=False)
     _flow_task: asyncio.Task | None = field(default=None, repr=False)
     _flow_context: dict | None = field(default=None, repr=False)
 
@@ -360,25 +370,38 @@ class PhoneDiscovery:
     async def complete_pending(self, phone, manager):
         """Finish a still-live, direct UDP exchange once the selected line is ready."""
         from .physical_phone_enrollment import async_same_phone_lan
-        from ..configuration.phone_enrollment import _model_matches
         from ...drivers.sip.sip_listener import SipRequestResult
 
         candidate = self.candidates.get(phone["mac"])
         if not candidate or not candidate.pending or not phone.get("lines"):
             return
         pending = candidate.pending
-        request, addr, sender, tag, deadline = pending
+        request, addr = pending.request, pending.address
         _, vendor, model = pnp_identity(request, addr)
+
+        def authorized():
+            if pending.enrollment is not None:
+                # A deferred retry cannot outlive or inherit a different grant.
+                return (phone.get("pnp_enrollment") == pending.enrollment
+                        and enrollment_matches(self.hass, phone, addr[0], vendor, model))
+            if (candidate.phone_id != phone["phone_id"] or candidate.pnp_host != addr[0]
+                    or not secrets.compare_digest(candidate.token, phone["provisioning_token"])):
+                return False
+            if "pnp_enrollment" in phone:
+                return enrollment_matches(self.hass, phone, addr[0], vendor, model)
+            if phone.get("catalog_origin"):
+                prepared = manager.files.get(phone["phone_id"])
+                return (prepared is not None and prepared.profile["id"] == phone["profile_id"]
+                        and matches_announced_profile(prepared.profile, vendor, model))
+            return _model_matches(phone["profile_id"], vendor, model)
 
         def current():
             return (self.owned() and manager.owned() and self.runtime.physical_phones is manager
+                    and provisioning_enabled(self.entry)
                     and self.candidates.get(phone["mac"]) is candidate and candidate.pending is pending
-                    and time.monotonic() < deadline and phone.get("enabled", True)
+                    and time.monotonic() < pending.deadline and phone.get("enabled", True)
                     and physical_phone_records(self.entry).get(phone["phone_id"]) == phone
-                    and candidate.phone_id == phone["phone_id"]
-                    and secrets.compare_digest(candidate.token, phone["provisioning_token"])
-                    and _model_matches(phone["profile_id"], vendor, model)
-                    and candidate.pnp_host == addr[0] == phone_dhcp_host(self.hass, phone, require_model=False))
+                    and authorized() and addr[0] == phone_dhcp_host(self.hass, phone, require_model=False))
 
         if not current():
             return
@@ -391,8 +414,8 @@ class PhoneDiscovery:
         if not current():
             return
         candidate.pending = None
-        result = SipRequestResult(to_tag=tag, follow_up=self._notification(request, url))
-        task = self.hass.async_create_background_task(sender(request, addr, result), "voip-phone-pnp-delivery")
+        result = SipRequestResult(to_tag=pending.tag, follow_up=self._notification(request, url))
+        task = self.hass.async_create_background_task(pending.sender(request, addr, result), "voip-phone-pnp-delivery")
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
@@ -416,6 +439,24 @@ class PhoneDiscovery:
         phone = next((item for item in physical_phone_records(self.entry).values() if item["mac"] == mac), None)
         candidate = self.candidates.get(mac)
         accepted = SipRequestResult(200, headers=(("Expires", "0"),), to_tag=secrets.token_hex(8))
+        expires = request.header("Expires")
+        if (expires == "0" and candidate and (pending := candidate.pending)
+                and pending.address == addr and request.header("Call-ID") == pending.request.header("Call-ID")
+                and direct_pnp_contact(request, addr, transport)):
+            candidate.pending = None
+            return SipRequestResult(200, headers=accepted.headers, to_tag=pending.tag)
+        lifetime = 0
+        if (sender and re.fullmatch(r"[0-9]{1,9}", expires or "") and int(expires) > 0
+                and direct_pnp_contact(request, addr, transport) and request.header("Call-ID")
+                and vendor and model and not request.body):
+            lifetime = min(int(expires), 3600)
+
+        def subscribe(candidate):
+            grant = phone.get("pnp_enrollment") if phone else None
+            candidate.pending = _Subscription(request, addr, sender, accepted.to_tag,
+                time.monotonic() + lifetime, dict(grant) if grant else None)
+            return SipRequestResult(200, headers=(("Expires", str(lifetime)),), to_tag=accepted.to_tag)
+
         if phone is None:
             if candidate is not None and candidate.current_host(self.hass) not in ("", addr[0]):
                 return SipRequestResult(403, "Forbidden")
@@ -427,29 +468,23 @@ class PhoneDiscovery:
             candidate.pnp_host = addr[0]
             candidate.last_pnp = time.time()
             candidate.pending = None
-            expires = request.header("Expires")
-            if (sender and re.fullmatch(r"[0-9]{1,9}", expires or "") and int(expires) > 0
-                    and direct_pnp_contact(request, addr, transport) and request.header("Call-ID")
-                    and vendor and model and not request.body):
-                lifetime = min(int(expires), 3600)
-                accepted = SipRequestResult(200, headers=(("Expires", str(lifetime)),), to_tag=accepted.to_tag)
-                candidate.pending = (request, addr, sender, accepted.to_tag, time.monotonic() + lifetime)
-            if vendor and candidate.native_subentry is None:
+            if vendor:
                 candidate.vendor = vendor
-            if model and candidate.native_subentry is None:
+            if model:
                 candidate.model = model
             self._save_later()
             self._schedule_flow(candidate)
             # Admission is not adoption. Neither an enabled provisioner nor a
             # guessed MAC authorizes sending this private URL to an unknown UA.
-            return accepted
+            return subscribe(candidate) if lifetime else accepted
         manager = self.runtime.physical_phones
         if (manager is None or not manager.owned() or not provisioning_enabled(self.entry)
                 or not phone.get("enabled", True) or not direct_pnp_contact(request, addr, transport)):
             return accepted
 
         def authorized():
-            if (not self.owned() or not manager.owned()
+            if (not self.owned() or not manager.owned() or self.runtime.physical_phones is not manager
+                    or not provisioning_enabled(self.entry)
                     or physical_phone_records(self.entry).get(phone["phone_id"]) != phone):
                 return False
             if "pnp_enrollment" in phone:
@@ -467,6 +502,20 @@ class PhoneDiscovery:
                     return accepted
             except (ValueError, HomeAssistantError, OSError):
                 return accepted
+            if not authorized():
+                return accepted
+        # A first assignment can still complete on the original subscription.
+        # Previously managed lines must receive their explicit clearing file.
+        if (lifetime and not phone["lines"] and not phone.get("catalog_origin")
+                and phone_dhcp_host(self.hass, phone, require_model=False) == addr[0]
+                and not manager._footprint(phone)["lines"]):
+            if not _model_matches(phone["profile_id"], vendor, model):
+                return accepted
+            if candidate is None:
+                if len(self.candidates) >= MAX_CANDIDATES:
+                    return accepted
+                candidate = self.candidates[mac] = PhoneCandidate("", mac, addr[0], vendor, model)
+            return subscribe(candidate)
         manager.schedule({phone["phone_id"]})
         try:
             url = await manager.async_provisioning_url(phone, method="pnp")
