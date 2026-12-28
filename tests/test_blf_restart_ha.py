@@ -94,7 +94,7 @@ class _Desk:
             elif msg.is_response:
                 self.replies.put_nowait(msg)
 
-    async def request(self, method, uri, call_id, seq, *, target, tag="", extra=(), contact=""):
+    async def request(self, method, uri, call_id, seq, *, target, tag="", extra=(), contact="", body=b""):
         host = f"127.0.0.1:{self.peer.port}"
         contact = contact or f"sip:{_USER}@{host};transport={self.transport.lower()}"
         headers = [("Via", f"SIP/2.0/{self.transport} {host};branch={sip.make_branch()};rport"),
@@ -102,7 +102,7 @@ class _Desk:
             ("To", f"<sip:{target}@127.0.0.1>" + (f";tag={tag}" if tag else "")),
             ("Call-ID", call_id), ("CSeq", f"{seq} {method}"),
             ("Contact", f"<{contact}>"), *extra]
-        self.peer.transport.sendto(sip.build_request(method, uri, headers), self.listener)
+        self.peer.transport.sendto(sip.build_request(method, uri, headers, body), self.listener)
         msg = await asyncio.wait_for(self.replies.get(), 2)
         assert msg.header("CSeq") == f"{seq} {method}" and msg.header("Call-ID") == call_id
         return msg
@@ -382,7 +382,7 @@ async def test_recovered_blf_uses_the_verified_desk_profile_as_soon_as_it_loads(
     lab.runtime.services.attach("sip_application", methods, closer=methods.stop)
     manager = PhysicalPhoneProvisioner(lab.hass, lab.entry)
     try:
-        methods.restore_dialogs([(binding, lease)], send)
+        await methods.restore_dialogs([(binding, lease)], send)
         assert (await asyncio.wait_for(documents.get(), 1)).find(".//{*}state") is None
         lab.runtime.physical_phones = manager
         await manager.async_start()

@@ -663,11 +663,11 @@ class SipEndpointManager:
         server = self.tcp_server if transport.upper() == "TCP" else self.udp_server
         return getattr(server, "endpoint", None)
 
-    def restore_dialogs(self, rows):
+    async def restore_dialogs(self, rows):
         """Resume datagram subscriptions through the new listener's transaction owner."""
         endpoint = self._contact_endpoint("UDP")
         if endpoint is not None and endpoint.request_router is not None:
-            endpoint.request_router.restore_dialogs(rows, endpoint._send_application_follow_up)
+            await endpoint.request_router.restore_dialogs(rows, endpoint._send_application_follow_up)
 
     async def async_options(self, uri: str, addr: tuple[str, int], transport: str, *, timeout: float = 3.0):
         """Use the listener transport, including an already registered TCP flow."""

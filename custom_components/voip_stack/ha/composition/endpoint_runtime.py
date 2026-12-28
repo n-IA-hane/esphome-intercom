@@ -298,7 +298,8 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
                 runtime.sip = None
             return False
         if entry is not None and (saved := leases.take_dialogs()):
-            endpoint.restore_dialogs(saved)
+            await endpoint.restore_dialogs(saved)
+            require_current()
         runtime.forwarding = routing.forwarding
         # Restored UDP contacts can be dialled before the next REGISTER.
         # Probe only after both the listener and registrar have live owners.

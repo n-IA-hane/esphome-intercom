@@ -24,7 +24,7 @@ from ...core.task_runtime import create_deferred_task
 from ...core.task_cleanup import async_wait_for_cleanup
 from . import calls as sip_calls
 from .dialog_info import DialogRecipient, document, filter_dialogs, subscription_filter
-from .dialog_lease import DialogLease
+from .dialog_lease import DialogLease, RESTART_EVENTS
 from .event_services import DialogPresentations, MailboxCounts, SipEventServices
 from .sip_listener_request import SipFollowUpRequest, SipRequestResult
 from .sip_registrar import AuthenticatedOutboundFlow, SipRegistrar, SipRegistration
@@ -36,6 +36,7 @@ _LOGGER = logging.getLogger(__name__)
 # Retiring notifiers retain their slot until their transaction is released.
 MAX_EVENT_USAGES_PER_SUBSCRIBER = 132
 MAX_EVENT_USAGES = 2048
+_PERSONAL_EVENTS = frozenset({"as-feature-event", "message-summary"})
 
 
 @dataclass(slots=True)
@@ -122,66 +123,71 @@ class SipApplicationMethods:
         if request.method == "PUBLISH":
             return self._publish(request, account.username)
         if request.method == "SUBSCRIBE":
-            if request.header("Event").partition(";")[0].strip().casefold() == "as-feature-event":
-                return await self._feature_subscribe(request, addr, transport, account, follow_up_sender)
-            mailbox_id = ""
-            dialog_endpoint_id = ""
-            event = request.header("Event").partition(";")[0].strip().lower()
-            if event == "dialog":
-                try:
-                    target = sip.parse_sip_uri(request.uri).user
-                    dialog_endpoint_id = self.host.dialog_target(target, account.username)
-                except (ValueError, sip.SipError):
-                    return SipRequestResult(400, "Bad Request")
-                if not dialog_endpoint_id:
-                    return SipRequestResult(404, "Not Found")
-                if request.body:
-                    return SipRequestResult(415, "Unsupported Media Type")
-            if event == "message-summary":
-                try:
-                    target = sip.parse_sip_uri(request.uri).user
-                except (ValueError, sip.SipError):
-                    return SipRequestResult(400, "Bad Request")
-                if not self._own_mailbox_target(target, account.username):
-                    return SipRequestResult(403, "Forbidden")
-                directory = self.host.endpoints
-                endpoint = directory.by_username(account.username) if directory is not None else None
-                if endpoint is None:
-                    return SipRequestResult(404, "Not Found")
-                generation = self.registrar.authentication_generation(account.username)
-                archive = await self.host.mailbox(endpoint.endpoint_id)
-                if self.stopping:
-                    return SipRequestResult(503, "Service Unavailable")
-                # The first archive load can outlive a credential, route or mailbox change.
-                if (self.registrar.authentication_generation(account.username) != generation
-                        or self.registrar.account_for_source(addr, transport, username=subscriber) is None
-                        or not self._own_mailbox_target(target, account.username)):
-                    return SipRequestResult(403, "Forbidden")
-                directory = self.host.endpoints
-                owner = directory.by_username(account.username) if directory is not None else None
-                if archive is None or owner is None or owner.endpoint_id != endpoint.endpoint_id:
-                    return SipRequestResult(404, "Not Found")
-                self.mailbox_archive = archive
-                mailbox_id = endpoint.endpoint_id
-            result = self._subscribe(
-                request,
-                addr,
-                account.username,
-                follow_up_sender,
-                mailbox_id=mailbox_id,
-                dialog_endpoint_id=dialog_endpoint_id,
-                transport=transport,
-            )
-            if (event == "message-summary" and result.status == 200 and self.mailbox_unsubscribe is None
-                    and _subscription_key(request) in self.subscriptions):
-                self.mailbox_unsubscribe = self.host.observe_mailbox(self._mailbox_changed)
-            if event == "dialog" and result.status == 200 and _subscription_key(request) in self.subscriptions:
-                self._observe_dialogs()
-            if (event == "presence" and result.status == 200 and self.presence_unsubscribe is None
-                    and any(item.presence_endpoint_id for item in self.subscriptions.values())):
-                self.presence_unsubscribe = self.host.observe_presence(self._presence_changed)
-            return result
+            return await self._subscribe_event(request, addr, transport, account, follow_up_sender)
         return SipRequestResult(405, "Method Not Allowed")
+
+    async def _subscribe_event(self, request, addr, transport, account, follow_up_sender, *, resumed=None):
+        """Apply the same resource permissions and observers to live and restored watches."""
+        event = request.header("Event").partition(";")[0].strip().lower()
+        if event == "as-feature-event":
+            return await self._feature_subscribe(request, addr, transport, account, follow_up_sender, resumed=resumed)
+        mailbox_id = ""
+        dialog_endpoint_id = ""
+        if event == "dialog":
+            try:
+                target = sip.parse_sip_uri(request.uri).user
+                dialog_endpoint_id = self.host.dialog_target(target, account.username)
+            except (ValueError, sip.SipError):
+                return SipRequestResult(400, "Bad Request")
+            if not dialog_endpoint_id:
+                return SipRequestResult(404, "Not Found")
+            if request.body:
+                return SipRequestResult(415, "Unsupported Media Type")
+        if event == "message-summary":
+            try:
+                target = sip.parse_sip_uri(request.uri).user
+            except (ValueError, sip.SipError):
+                return SipRequestResult(400, "Bad Request")
+            if not self._own_mailbox_target(target, account.username):
+                return SipRequestResult(403, "Forbidden")
+            directory = self.host.endpoints
+            endpoint = directory.by_username(account.username) if directory is not None else None
+            if endpoint is None:
+                return SipRequestResult(404, "Not Found")
+            generation = self.registrar.authentication_generation(account.username)
+            archive = await self.host.mailbox(endpoint.endpoint_id)
+            if self.stopping:
+                return SipRequestResult(503, "Service Unavailable")
+            # The first archive load can outlive a credential, route or mailbox change.
+            if (self.registrar.authentication_generation(account.username) != generation
+                    or self.registrar.account_for_source(addr, transport, username=account.username) is None
+                    or not self._own_mailbox_target(target, account.username)):
+                return SipRequestResult(403, "Forbidden")
+            directory = self.host.endpoints
+            owner = directory.by_username(account.username) if directory is not None else None
+            if archive is None or owner is None or owner.endpoint_id != endpoint.endpoint_id:
+                return SipRequestResult(404, "Not Found")
+            self.mailbox_archive = archive
+            mailbox_id = endpoint.endpoint_id
+        result = self._subscribe(
+            request,
+            addr,
+            account.username,
+            follow_up_sender,
+            mailbox_id=mailbox_id,
+            dialog_endpoint_id=dialog_endpoint_id,
+            resumed=resumed,
+            transport=transport,
+        )
+        if (event == "message-summary" and result.status == 200 and self.mailbox_unsubscribe is None
+                and _subscription_key(request) in self.subscriptions):
+            self.mailbox_unsubscribe = self.host.observe_mailbox(self._mailbox_changed)
+        if event == "dialog" and result.status == 200 and _subscription_key(request) in self.subscriptions:
+            self._observe_dialogs()
+        if (event == "presence" and result.status == 200 and self.presence_unsubscribe is None
+                and any(item.presence_endpoint_id for item in self.subscriptions.values())):
+            self.presence_unsubscribe = self.host.observe_presence(self._presence_changed)
+        return result
 
     def _observe_dialogs(self):
         if self.dialog_unsubscribe is None:
@@ -200,7 +206,7 @@ class SipApplicationMethods:
                     if r.transport.upper() == "UDP" and r.expires_at > wall}
         saved: dict[str, list[DialogLease]] = {}
         for item in tuple(self.subscriptions.values()):
-            if item.event != "dialog" or item.notify_terminated:
+            if item.event not in RESTART_EVENTS or item.notify_terminated or item.refer_notifier is not None:
                 continue
             if item.notify_task is not None:
                 item.notify_task.cancel()
@@ -216,28 +222,31 @@ class SipApplicationMethods:
                 saved.setdefault(binding.capability_generation, []).append(lease)
         return saved
 
-    def restore_dialogs(self, rows, sender: "SipFollowUpSender") -> None:
+    async def restore_dialogs(self, rows, sender: "SipFollowUpSender") -> None:
         """Reissue full current state only after the actual UDP listener is ready."""
-        if self.stopping or not self.registrar.enabled:
-            return
-        for binding, lease in rows:
+        # A first archive load may yield. Install all BLF and DND dialogs
+        # first so an immediate button press on the old dialog can succeed.
+        for binding, lease in sorted(rows, key=lambda row: row[1].package == "message-summary"):
+            if self.stopping or not self.registrar.enabled:
+                return
             try:
-                target = lease.validate(binding, self.gruu_id)
+                lease.validate(binding, self.gruu_id)
                 expires = int(lease.expires_at - time.time())
-                if (expires < 1 or expires > sip.DEFAULT_EVENT_SUBSCRIPTION_EXPIRES
-                        or self.host.dialog_target(target, binding.username) != lease.resource):
+                if expires < 1 or expires > sip.DEFAULT_EVENT_SUBSCRIPTION_EXPIRES:
                     continue
                 addr = (binding.source_host, binding.source_port)
                 request = lease.request(expires)
-                if (_subscription_key(request) in self.subscriptions
-                        or self.registrar.account_for_source(addr, "UDP", username=binding.username) is None):
+                account = self.registrar.account_for_source(addr, "UDP", username=binding.username)
+                if account is None or _subscription_key(request) in self.subscriptions:
                     continue
-                result = self._subscribe(request, addr, binding.username, sender,
-                    dialog_endpoint_id=lease.resource, transport="UDP", resumed=(binding, lease))
+                result = await self._subscribe_event(request, addr, "UDP", account, sender, resumed=(binding, lease))
             except (TypeError, ValueError, OverflowError, sip.SipError):
                 continue
+            except Exception as error:
+                # An unavailable mailbox must not take down the listener.
+                _LOGGER.warning("Skipping SIP %s recovery (%s)", lease.package, type(error).__name__)
+                continue
             if result.status == 200 and result.follow_up_scheduler is not None:
-                self._observe_dialogs()
                 result.follow_up_scheduler()
 
     def _own_mailbox_target(self, target: str, username: str) -> bool:
@@ -245,7 +254,7 @@ class SipApplicationMethods:
         return (identity == username.casefold()
                 or (identity not in self.registrar.accounts and self.host.own_mailbox_alias(target)))
 
-    async def _feature_subscribe(self, request, addr, transport, account, sender):
+    async def _feature_subscribe(self, request, addr, transport, account, sender, *, resumed=None):
         from .sip_feature_sync import CONTENT_TYPE, requested_dnd
 
         directory = self.host.endpoints
@@ -274,7 +283,7 @@ class SipApplicationMethods:
             except (TypeError, ValueError):
                 return SipRequestResult(400, "Bad Request")
         result = self._subscribe(request, addr, account.username, sender,
-            transport=transport, feature_endpoint_id=endpoint.endpoint_id)
+            transport=transport, feature_endpoint_id=endpoint.endpoint_id, resumed=resumed)
         if result.status != 200:
             return result
         if enabled is not None:
@@ -557,6 +566,9 @@ class SipApplicationMethods:
         subscriptions = self.subscriptions
         assert subscriptions is not None
         current = subscriptions.get(key)
+        if current is not None and current.expires_at <= asyncio.get_running_loop().time():
+            self._end_subscription(current)
+            current = None
         if (current is not None and current.presence_endpoint_id
                 and (presence_endpoint is None or presence_endpoint.endpoint_id != current.presence_endpoint_id)):
             return SipRequestResult(481, "Subscription Does Not Exist")
@@ -576,14 +588,25 @@ class SipApplicationMethods:
             version = current.dialog_version if current is not None else 0
             if resumed is not None:
                 binding, lease = resumed
-                if generation != binding.capability_generation:
+                # A mailbox read can outlive a binding, lease or target.
+                expires = min(expires, int(lease.expires_at - time.time()))
+                if (current is not None or expires < 1 or generation != binding.capability_generation
+                        or lease.resource != (dialog_endpoint_id or feature_endpoint_id or mailbox_id)):
                     return SipRequestResult(481, "Subscription Does Not Exist")
                 to_tag, version = lease.local_tag, lease.next_version
             else:
                 to_tag = current.to_tag if current is not None else secrets.token_hex(8)
             if current is not None:
+                # The same address may acquire a new registration after a
+                # logout. It cannot inherit a personal watch or write DND.
+                # An exact unsubscribe still has its ordinary cleanup rights.
+                if (expires and event in _PERSONAL_EVENTS
+                        and current.registration_generation and generation != current.registration_generation):
+                    return SipRequestResult(481, "Subscription Does Not Exist")
                 if current.target != target or current.subscriber != subscriber or current.mailbox_id != mailbox_id:
                     return SipRequestResult(403, "Forbidden")
+                if expires and current.feature_endpoint_id != feature_endpoint_id:
+                    return SipRequestResult(481, "Subscription Does Not Exist")
                 current.dialog.refresh(request)
                 dialog_state = current.dialog
             else:
@@ -1000,6 +1023,10 @@ class SipApplicationMethods:
                 while subscription.pending_notification is not None:
                     pending = subscription.pending_notification
                     subscription.pending_notification = None
+                    if self._personal_address_reassigned(subscription):
+                        self._end_subscription(subscription, notify=False)
+                        subscription.notify_terminated = True
+                        return
                     follow_up = replace(pending.follow_up, cseq=subscription.dialog.next_cseq())
                     if subscription.event == "dialog":
                         body = re.sub(rb'version="[0-9]+"',
@@ -1033,6 +1060,19 @@ class SipApplicationMethods:
                 self._release_dialog_observers_if_unused()
 
         subscription.notify_task = self._track(send(), f"voip-sip-notify-{subscription.key}")
+
+    def _personal_address_reassigned(self, subscription):
+        """REGISTER zero leaves the dialog alive until another binding takes the UDP address."""
+        if subscription.event not in _PERSONAL_EVENTS or not subscription.registration_generation:
+            return False
+        occupied = False
+        now = time.time()
+        for binding in self.registrar.registrations.values():
+            if binding.expires_at > now and binding.matches_source(*subscription.addr, "UDP"):
+                if binding.capability_generation == subscription.registration_generation:
+                    return False
+                occupied = True
+        return occupied
 
     def _subscription_flow(self, request, subscriber, addr, transport):
         """Bind outbound routing or a unique ordinary UDP registration lifetime."""
