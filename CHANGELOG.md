@@ -21,6 +21,14 @@ shared speech provider is configured and usable, new accounts also start
 with transcription enabled. Existing account settings, call forwarding and
 email delivery stay unchanged. The mailbox folder appears on first recording.
 
+### Keep calls to registered UDP phones connected through NAT
+
+Some phones repeat a private address when answering. VoIP Stack now uses
+the address and port observed at registration when the phone repeats that
+same Contact endpoint. This fixes calls dropping about 32 seconds after
+answer. A SIP caller can also redial as soon as the PBX acknowledges
+hangup, even while the other phone takes time to close its call.
+
 ### Answer a door call even when video negotiation fails
 
 If an initial SIP answer accepts audio but returns an unsupported video codec,
