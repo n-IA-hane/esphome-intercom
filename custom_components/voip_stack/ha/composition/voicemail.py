@@ -207,9 +207,18 @@ async def enter_voicemail_application(hass, request, local_ip):
             _menu_voice(hass, mode, request.source_driver)
         except ServiceValidationError:
             return ApplicationResult.refused(TerminalReason.UNAVAILABLE, "voicemail_voice_unavailable")
+    # A receptionist with a spoken introduction has already greeted this caller.
+    # Preserve the personal greeting when handing off to an individual's mailbox.
+    from ...pbx.account.phone_policy import DestinationKind
+
+    receptionist = getattr(request.previous, "telephone_agent", None)
+    always = mailbox.policy.always if mailbox is not None else None
+    introduced = bool(mode == "deposit" and receptionist and receptionist.profile.greeting
+                      and always and always.kind is DestinationKind.VOICEMAIL
+                      and always.target == mailbox.endpoint_id)
     application = await start_voicemail_application(hass, request.session,
         request.source, mailbox, local_ip, previous=request.previous,
-        local_source=request.participant, mode=mode,
+        local_source=request.participant, mode=mode, skip_greeting=introduced,
         selection=decision.entry.mailbox.selection if mode == "own" else "",
         caller_endpoint_id=request.source_endpoint_id, source_driver=request.source_driver,
         membership_change=request.membership_change)

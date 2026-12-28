@@ -47,7 +47,9 @@ class ForwardPlan:
 
     @property
     def policy_endpoint_id(self) -> str:
-        """Retain the destination's policy identity for every transport shape."""
+        """Identify the account whose forwarding rules may handle a failed offer."""
+        if self.selection is not None and not self.selection.follow_account_forwarding:
+            return ""
         if self.decision.account is not None:
             return self.decision.account.endpoint_id
         if self.browser_endpoint is not None:

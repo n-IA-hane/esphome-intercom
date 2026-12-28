@@ -833,6 +833,13 @@ forward:
               step: 0.1
               unit_of_measurement: s
               mode: box
+        follow_account_forwarding:
+          name: Follow account forwarding
+          description: Turn off to call only the selected account for this attempt. Skip personal forwarding,
+            including mobile and voicemail. Do not disturb, busy status and permissions still apply.
+          default: true
+          selector:
+            boolean: {}
     specific_call:
       name: Specific call
       description: Only for manual testing or controlling a different call. Leave empty in an automation started

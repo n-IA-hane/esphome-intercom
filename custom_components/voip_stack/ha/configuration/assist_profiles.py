@@ -45,6 +45,7 @@ class AssistProfile:
     destinations: frozenset[str]
     greeting: str = ""
     waiting_tone: bool = False
+    follow_account_forwarding: bool = True
 
     @classmethod
     def internal(cls, identity, name, extension, pipeline, *, advanced=False):
@@ -89,13 +90,16 @@ class AssistProfile:
             return cls.internal(identity, name.strip(), extension, pipeline.strip(), advanced=advanced)
         if pipeline.strip() == "preferred":
             raise ValueError("assist_receptionist_pipeline")
+        follow = data.get("follow_account_forwarding", True)
+        if type(follow) is not bool:
+            raise ValueError("invalid_assist_phone")
         if (("transfer" in tools and not targets)
                 or (any(tool in ACCOUNT_TOOLS for tool in tools)
                     and not any(key.startswith("phone:") for key in targets))):
             raise ValueError("assist_transfer_targets")
         return cls(identity, name.strip(), extension, pipeline.strip(), advanced, True,
                    external, call_limit(data.get("max_calls", 1)), frozenset(tools), frozenset(targets),
-                   greeting.strip(), waiting_tone)
+                   greeting.strip(), waiting_tone, follow)
 
     def as_data(self):
         common = {"name": self.name, "extension": self.extension, "pipeline": self.pipeline,
@@ -104,6 +108,7 @@ class AssistProfile:
         if not self.receptionist:
             return common
         return {**common, "allow_external": self.external, "max_calls": self.limit,
+                "follow_account_forwarding": self.follow_account_forwarding,
                 **({"greeting": self.greeting} if self.greeting else {}),
                 **({"waiting_tone": True} if self.waiting_tone else {}),
                 "tools": sorted(self.tools), "destinations": sorted(self.destinations)}

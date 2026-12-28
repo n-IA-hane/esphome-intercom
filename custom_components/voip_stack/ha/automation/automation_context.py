@@ -260,12 +260,13 @@ def bind_call_action(call: ServiceCall) -> ServiceCall:
 
 
 def bind_forward_selection(call: ServiceCall):
-    """Translate public keypad options once into an operation-owned selection."""
+    """Keep keypad authority and forwarding preferences on this attempt only."""
     from ...pbx.call.route_selection import DestinationSelection
 
     data = dict(call.data)
+    follow = data.get("follow_account_forwarding", True)
     if not data.pop("use_collected_digits", False):
-        return call, DestinationSelection(data.get("destination", ""))
+        return call, DestinationSelection(data.get("destination", ""), follow_account_forwarding=follow)
     execution = current_execution.get()
     if execution is None or not execution.active:
         raise ServiceValidationError(
@@ -281,7 +282,8 @@ def bind_forward_selection(call: ServiceCall):
         raise ServiceValidationError(
             translation_domain=DOMAIN, translation_key="collected_input_unavailable")
     selection = DestinationSelection.collected(
-        digits, allow_external_numbers=data.pop("allow_external_numbers", False))
+        digits, allow_external_numbers=data.pop("allow_external_numbers", False),
+        follow_account_forwarding=follow)
     data["destination"] = selection.destination
     return ServiceCall(call.hass, call.domain, call.service, data,
                        context=call.context, return_response=call.return_response), selection

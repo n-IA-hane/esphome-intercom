@@ -62,11 +62,21 @@ async def send_caller_audio(caller, audio):
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("ingress", ["extension", "trunk"])
 @pytest.mark.parametrize("target", ["3000", "General mailbox", "Taylor", "disabled", "voicemail_only"])
-async def test_receptionist_can_only_deposit_in_selected_mailboxes(conversations, mailbox_lab, ingress, target, received_voice):
+async def test_receptionist_can_only_deposit_in_selected_mailboxes(conversations, mailbox_lab, ingress, target, received_voice, monkeypatch):
     lab = conversations
     assert mailbox_lab.hass is lab.hass
     controls = ["voicemail"] if target == "voicemail_only" else ["status", "transfer", "voicemail"]
     row, key = configure_recipient(lab, personal=target == "Taylor", controls=controls)
+    if target == "General mailbox":
+        from custom_components.voip_stack.ha.assist.assist_pipeline import AssistConversation
+
+        async def greeting(self, conversation_id, text, turn, *, speak_only=False):
+            assert speak_only and text == "May I take a message?"
+
+        monkeypatch.setattr(AssistConversation, "_text_turn", greeting)
+        assistant = lab.entry.subentries[lab.public.identity]
+        lab.hass.config_entries.async_update_subentry(lab.entry, assistant, data={
+            **assistant.data, "advanced_call_context": False, "greeting": "May I take a message?"})
     recording, saved = asyncio.Event(), asyncio.Queue()
 
     @callback
@@ -111,6 +121,9 @@ async def test_receptionist_can_only_deposit_in_selected_mailboxes(conversations
         conversation = session.control.application.conversation
         context = call_context(conversation.context)
         api = await llm.async_get_api(lab.hass, receptionist.API_ID, context)
+        assert "Local time" in api.api_prompt
+        if target == "General mailbox":
+            assert "May I take a message?" in api.api_prompt
         tools = {tool.action: tool for tool in api.tools}
 
         async def invoke(action, **arguments):
@@ -148,6 +161,7 @@ async def test_receptionist_can_only_deposit_in_selected_mailboxes(conversations
             assert response.get("status") in {"connected", "entered"}, response
             await asyncio.wait_for(recording.wait(), 4)
             assert conversation.detached
+            assert session.control.application.policy.skip_greeting is (target == "General mailbox")
             assert not current_call_tools(lab.hass, context.context, telephone_only=True)
             assert await invoke("voicemail", target=choice) == {"error": "call_context_expired"}
             if "transfer" in tools:

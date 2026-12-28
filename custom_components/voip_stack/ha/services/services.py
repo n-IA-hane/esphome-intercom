@@ -394,6 +394,7 @@ def _register_call_control_services(hass: HomeAssistant, handler_for: ActionHand
             vol.Optional("destination"): URI_TEXT,
             vol.Optional("use_collected_digits"): cv.boolean,
             vol.Optional("allow_external_numbers"): cv.boolean,
+            vol.Optional("follow_account_forwarding", default=True): cv.boolean,
             vol.Optional("trunk_id"): IDENTIFIER_TEXT,
             vol.Optional("ringing_timeout"): vol.All(vol.Coerce(float), vol.Range(min=0, max=3600)),
             vol.Optional("ha_bridge", default=False): cv.boolean,

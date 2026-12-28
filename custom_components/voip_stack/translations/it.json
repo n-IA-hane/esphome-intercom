@@ -1846,6 +1846,7 @@
             "waiting_tone": "Segnale di attesa",
             "tools": "Comandi di chiamata",
             "destinations": "Destinazioni autorizzate",
+            "follow_account_forwarding": "Segui le deviazioni dell'account",
             "max_calls": "Chiamate simultanee a questo interno"
           },
           "data_description": {
@@ -1853,7 +1854,8 @@
             "greeting": "La voce scelta legge questo testo alla risposta, senza inviare i dati del chiamante all'agente. Lascia vuoto per mantenere l'avvio abituale.",
             "waiting_tone": "Solo per il receptionist. Dopo 1,5 secondi emette un breve segnale se l'agente sta ancora preparando la risposta.",
             "tools": "Disponibilità telefonica e presenza della persona sono due verifiche indipendenti. Ciascuna vale per tutti gli account SIP autorizzati per questo assistente. La presenza si basa sulla zona Casa.",
-            "destinations": "Scegli gli interni, i gruppi di squillo e le code raggiungibili tramite questa receptionist. Le autorizzazioni telefoniche sono indipendenti dalle entità esposte ad Assist in Home Assistant. Seleziona ogni interno singolarmente per consentire alla receptionist di verificarne lo stato o trasferire la chiamata alla sua segreteria. Se nessuno risponde, la coda può inviare la chiamata alla propria automazione o segreteria."
+            "destinations": "Scegli gli interni, i gruppi di squillo e le code raggiungibili tramite questa receptionist. Le autorizzazioni telefoniche sono indipendenti dalle entità esposte ad Assist in Home Assistant. Seleziona ogni interno singolarmente per consentire alla receptionist di verificarne lo stato o trasferire la chiamata alla sua segreteria. Se nessuno risponde, la coda può inviare la chiamata alla propria automazione o segreteria.",
+            "follow_account_forwarding": "Disattiva per far squillare solo l'interno autorizzato. Se è occupato, ha attivato Non disturbare o non risponde, il chiamante torna alla receptionist. Gruppi di squillo e code mantengono le proprie regole."
           }
         }
       },
@@ -4251,6 +4253,10 @@
         "ringing_timeout": {
           "name": "Durata squillo predefinita",
           "description": "Limite facoltativo dello squillo per questo tentativo. Ometti per ereditare la regola di account o gruppo e PBX; zero è illimitato. Restano validi i limiti di attesa della coda."
+        },
+        "follow_account_forwarding": {
+          "name": "Segui le deviazioni dell'account",
+          "description": "Disattiva per chiamare solo l'account scelto in questo tentativo, senza deviazioni personali verso cellulare, segreteria o altre destinazioni. Restano validi Non disturbare, stato di occupato e permessi."
         },
         "use_collected_digits": {
           "name": "Usa le cifre raccolte",

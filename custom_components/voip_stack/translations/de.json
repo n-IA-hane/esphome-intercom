@@ -1846,6 +1846,7 @@
             "waiting_tone": "Warteton",
             "tools": "Anrufsteuerung",
             "destinations": "Erlaubte Ziele",
+            "follow_account_forwarding": "Rufumleitungen des Kontos folgen",
             "max_calls": "Gleichzeitige Anrufe an diese Nebenstelle"
           },
           "data_description": {
@@ -1853,7 +1854,8 @@
             "greeting": "Die gewählte Stimme liest diesen Text bei der Rufannahme vor, ohne Anruferdaten an den Agenten zu senden. Leer lassen, um den bisherigen Ablauf beizubehalten.",
             "waiting_tone": "Nur für den Empfang. Nach 1,5 Sekunden ertönt ein kurzer Ton, falls der Agent noch an der Antwort arbeitet.",
             "tools": "Telefonische Erreichbarkeit und Anwesenheit lassen sich für alle freigegebenen SIP-Konten dieses Assistenten getrennt abfragen. Die Anwesenheit bezieht sich auf die Heimzone.",
-            "destinations": "Wähle die Nebenstellen, Rufgruppen und Warteschlangen, die Anrufer über diesen Empfang erreichen können. Diese Berechtigungen sind unabhängig davon, welche Entitäten du in Home Assistant für Assist freigibst. Wähle jede Nebenstelle einzeln aus, damit der Empfang ihren Status abfragen oder Anrufe an ihre Mailbox weiterleiten darf. Eine Warteschlange kann unbeantwortete Anrufe an ihre Automatisierung oder Mailbox weiterleiten."
+            "destinations": "Wähle die Nebenstellen, Rufgruppen und Warteschlangen, die Anrufer über diesen Empfang erreichen können. Diese Berechtigungen sind unabhängig davon, welche Entitäten du in Home Assistant für Assist freigibst. Wähle jede Nebenstelle einzeln aus, damit der Empfang ihren Status abfragen oder Anrufe an ihre Mailbox weiterleiten darf. Eine Warteschlange kann unbeantwortete Anrufe an ihre Automatisierung oder Mailbox weiterleiten.",
+            "follow_account_forwarding": "Deaktivieren, um nur die freigegebene Nebenstelle anzurufen. Bei besetzt, aktivem Modus Bitte nicht stören oder ausbleibender Antwort kehrt der Anrufer zum Empfang zurück. Rufgruppen und Warteschlangen behalten ihre eigenen Regeln."
           }
         }
       },
@@ -4251,6 +4253,10 @@
         "ringing_timeout": {
           "name": "Standard-Klingeldauer",
           "description": "Optionale Klingelzeit für diesen Versuch. Ohne Angabe gelten Konto- oder Gruppen- und PBX-Regeln; null Sekunden bedeutet unbegrenzt. Wartezeitgrenzen der Warteschlange gelten weiterhin."
+        },
+        "follow_account_forwarding": {
+          "name": "Rufumleitungen des Kontos folgen",
+          "description": "Deaktivieren, um bei diesem Versuch nur das gewählte Konto anzurufen und persönliche Rufumleitungen etwa zum Mobiltelefon oder zur Mailbox zu überspringen. Bitte nicht stören, Besetztstatus und Berechtigungen gelten weiterhin."
         },
         "use_collected_digits": {
           "name": "Gesammelte Ziffern verwenden",

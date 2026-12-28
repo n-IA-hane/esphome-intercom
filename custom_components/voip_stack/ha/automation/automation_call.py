@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
@@ -283,7 +284,7 @@ async def async_forward_automation_call(call: ServiceCall, *, selection=None) ->
     application.claim(call)
     # Only the current HA action can continue a queue exit. Never delegate
     # a destination collected from the keypad or supplied by a SIP peer.
-    from ...pbx.call.route_selection import DestinationSelection, DestinationSource
+    from ...pbx.call.route_selection import DestinationSource
 
     execution = current_execution.get()
     if (execution and execution.active and execution.snapshot.get("queue_id")
@@ -292,8 +293,8 @@ async def async_forward_automation_call(call: ServiceCall, *, selection=None) ->
             and execution.token.generation == application.session.generation
             and application.session.routing_permissions.allowed_routes is not None
             and selection is not None and selection.source is DestinationSource.ACTION):
-        selection = DestinationSelection(selection.destination, DestinationSource.QUEUE_AUTOMATION,
-            selection.scope, queue_id=execution.snapshot["queue_id"])
+        selection = replace(selection, source=DestinationSource.QUEUE_AUTOMATION,
+            queue_id=execution.snapshot["queue_id"])
     await application.forward(
         call.data["destination"], on_failure=call.data.get("on_failure", "resume"),
         trunk_id=str(call.data.get("trunk_id") or ""),

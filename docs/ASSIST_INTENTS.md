@@ -92,6 +92,12 @@ pipeline. The next page contains the following controls.
   Reception put callers through. If a direct transfer goes unanswered,
   the caller can continue the same conversation. Once a queue accepts
   the call, the queue controls waiting and unanswered calls.
+- **Follow account forwarding** is on by default. Turn it off to ring
+  only the approved extension. For example, Reception can try 405 even if
+  that account normally forwards to 401 and 401 is outside the approved
+  list. If 405 is busy, has Do not disturb on or goes unanswered, the
+  caller returns to Reception. The setting leaves ring groups, queues
+  and direct calls to 405 unchanged.
 - **Simultaneous calls to this extension** defaults to one. Once you have
   a receptionist, **Reconfigure > Maximum simultaneous receptionist calls**
   sets a total across receptionists, initially four. Both settings accept
@@ -135,8 +141,9 @@ agent to avoid home controls cannot enforce this separation.
    or conversation provider receives the audio or text it processes.
 4. Under **Approved destinations**, choose the extensions, ring
    groups and queues that Reception can offer. Reception cannot dial an
-   outside number, an automation or another assistant. For direct transfers
-   to a phone or ring group, check that its diversions are also allowed.
+   outside number, an automation or another assistant. Check that the
+   diversions of ring groups are allowed. For individual extensions, this
+   check applies when **Follow account forwarding** is on.
    A phone cannot redirect a restricted call to an arbitrary address.
 
 ### Check availability and take a message

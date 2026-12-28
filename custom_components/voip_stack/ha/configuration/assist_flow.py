@@ -98,6 +98,8 @@ class AssistPhoneFlow(ConfigSubentryFlow):
                 "translation_key": "assist_phone_tools", "multiple": True}),
             vol.Optional("destinations", default=[d for d in values.get("destinations", ()) if d in destinations]):
                 SelectSelector({"options": choices, "multiple": True, "mode": "dropdown"}),
+            vol.Required("follow_account_forwarding", default=values.get("follow_account_forwarding", True)):
+                BooleanSelector(),
             vol.Required("max_calls", default=values.get("max_calls", 1)): NumberSelector(
                 {"min": 1, "max": MAX_ASSIST_LIMIT, "step": 1, "mode": "box"}),
         }))

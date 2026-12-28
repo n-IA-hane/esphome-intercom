@@ -127,6 +127,9 @@ class LocalAccountRedirect:
             return RedirectRefusal.INVALID.outcome()
         if not contacts:
             return None
+        selected_by = outbound.selection or self.selection
+        if selected_by is not None and not selected_by.follow_account_forwarding:
+            return RedirectRefusal.REFUSED.outcome()
         if self.session.routing_permissions.allowed_routes is not None:
             return RedirectRefusal.FORBIDDEN.outcome(detail="destination_not_allowed", cause=TerminalReason.FORBIDDEN)
         limit = LOCAL_REDIRECT_HOPS_FIELD.validate(self.config[LOCAL_REDIRECT_MAX_HOPS])
@@ -154,7 +157,6 @@ class LocalAccountRedirect:
                     continue
                 member = instance.account_username
             decision = resolver.route(member, self.entries)
-            selected_by = outbound.selection or self.selection
             if selected_by is not None:
                 try:
                     decision = admit_selection(self.hass, selected_by.redirected(member), decision)

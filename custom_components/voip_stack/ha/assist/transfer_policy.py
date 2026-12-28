@@ -160,8 +160,14 @@ def transfer_allowed(runtime, decision, selected: frozenset[str]) -> bool:
             # transport fork after the first plan admission.
             account_fork = (route.action is RouteAction.GROUP and route.account is not None
                             and route.account.endpoint_id == row.reference.endpoint_id)
-            return ((route.action in {RouteAction.FORWARD, RouteAction.ANSWER_HA} or account_fork)
-                    and safe_member(runtime.endpoints.get(row.reference.endpoint_id), visited))
+            if route.action not in {RouteAction.FORWARD, RouteAction.ANSWER_HA} and not account_fork:
+                return False
+            # The account itself still needs approval. Only inspect personal
+            # destinations when this explicit choice can actually reach them.
+            if (selection is not None and selection.source is DestinationSource.ACTION
+                    and not selection.follow_account_forwarding):
+                return True
+            return safe_member(runtime.endpoints.get(row.reference.endpoint_id), visited)
         if key.startswith("ring:"):
             return (route.action is RouteAction.GROUP and bool(row.group.members)
                     and all(safe_member(runtime.endpoints.get(member), visited) for member in row.group.members)

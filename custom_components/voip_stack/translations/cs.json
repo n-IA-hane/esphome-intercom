@@ -1846,6 +1846,7 @@
             "waiting_tone": "Tón při čekání",
             "tools": "Ovládání hovoru",
             "destinations": "Povolené cíle",
+            "follow_account_forwarding": "Použít přesměrování účtu",
             "max_calls": "Souběžné hovory na tuto linku"
           },
           "data_description": {
@@ -1853,7 +1854,8 @@
             "greeting": "Po přijetí hovoru přečte vybraný hlas tento text bez odeslání údajů o volajícím agentovi. Prázdné pole zachová obvyklý začátek hovoru.",
             "waiting_tone": "Pouze pro recepční. Pokud agent stále připravuje odpověď, po 1,5 sekundy zazní krátký tón.",
             "tools": "Dostupnost telefonu a přítomnost osoby lze ověřovat nezávisle pro všechny povolené SIP účty tohoto asistenta. Přítomnost vychází ze zóny Domov.",
-            "destinations": "Vyberte linky, vyzváněcí skupiny a fronty, na které se volající přes tuto recepci dovolají. Tato oprávnění jsou nezávislá na tom, které entity v Home Assistant zpřístupníte službě Assist. Každou linku vyberte zvlášť, aby recepce mohla zjistit její stav nebo přepojit hovor do její hlasové schránky. Fronta může nezodpovězené hovory předat své automatizaci nebo hlasové schránce."
+            "destinations": "Vyberte linky, vyzváněcí skupiny a fronty, na které se volající přes tuto recepci dovolají. Tato oprávnění jsou nezávislá na tom, které entity v Home Assistant zpřístupníte službě Assist. Každou linku vyberte zvlášť, aby recepce mohla zjistit její stav nebo přepojit hovor do její hlasové schránky. Fronta může nezodpovězené hovory předat své automatizaci nebo hlasové schránce.",
+            "follow_account_forwarding": "Po vypnutí bude vyzvánět pouze povolená linka. Je-li obsazená, v režimu Nerušit nebo bez odpovědi, volající se vrátí k recepční. Skupiny a fronty si zachovají vlastní pravidla."
           }
         }
       },
@@ -4251,6 +4253,10 @@
         "ringing_timeout": {
           "name": "Výchozí doba vyzvánění",
           "description": "Volitelný limit vyzvánění pro tento pokus. Vynechte pro převzetí pravidel účtu nebo skupiny a ústředny; nula znamená neomezeně. Limity čekání fronty stále platí."
+        },
+        "follow_account_forwarding": {
+          "name": "Použít přesměrování účtu",
+          "description": "Vypnutím této volby se při tomto pokusu vytočí pouze vybraný účet a přeskočí se osobní přesměrování na jiné cíle včetně mobilu a hlasové schránky. Režim Nerušit, obsazenost a oprávnění zůstávají v platnosti."
         },
         "use_collected_digits": {
           "name": "Použít zadané číslice",

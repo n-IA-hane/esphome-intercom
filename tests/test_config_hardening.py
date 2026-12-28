@@ -266,7 +266,7 @@ def test_everyday_call_actions_hide_technical_fields_in_collapsed_sections() -> 
         "decline": {"options": {"status", "reason", "decline_reason"},
                     "specific_call": {"device_id", "line_id", "call_id", "media_client_id"}},
         "hangup": {"specific_call": {"device_id", "line_id", "call_id"}},
-        "forward": {"options": {"ringing_timeout"},
+        "forward": {"options": {"ringing_timeout", "follow_account_forwarding"},
                     "specific_call": {"device_id", "call_id", "expected_state", "expected_sequence"}},
         "select_inbound_destination": {"options": {"ringing_timeout", "trunk_id", "fallback_to_original", "fallback_destination"},
                     "specific_call": {"call_id", "expected_state", "expected_sequence"}},
@@ -308,6 +308,14 @@ def test_everyday_call_actions_hide_technical_fields_in_collapsed_sections() -> 
     external = document["forward"]["fields"]["allow_external_numbers"]
     assert external["default"] is False
     assert external["selector"] == {"boolean": {}}
+    follow = _service_description_field(document, "forward", "follow_account_forwarding")
+    assert follow["default"] is True
+    assert follow["selector"] == {"boolean": {}}
+    forward = schemas["forward"]
+    assert forward({"destination": "Office"})["follow_account_forwarding"] is True
+    assert forward({"destination": "Office", "follow_account_forwarding": False})["follow_account_forwarding"] is False
+    with pytest.raises(vol.Invalid):
+        forward({"destination": "Office", "follow_account_forwarding": "sometimes"})
 
 
 def test_home_assistant_call_actions_have_one_destination_vocabulary() -> None:

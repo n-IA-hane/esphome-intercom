@@ -1846,6 +1846,7 @@
             "waiting_tone": "Sinal de espera",
             "tools": "Controles de chamada",
             "destinations": "Destinos autorizados",
+            "follow_account_forwarding": "Seguir os desvios da conta",
             "max_calls": "Chamadas simultâneas para este ramal"
           },
           "data_description": {
@@ -1853,7 +1854,8 @@
             "greeting": "A voz selecionada lê o texto ao atender, sem enviar os dados de quem ligou ao agente. Deixe em branco para manter o início habitual.",
             "waiting_tone": "Somente para recepção. Um sinal curto toca após 1,5 segundo se o agente ainda estiver preparando a resposta.",
             "tools": "Disponibilidade do telefone e presença são consultas independentes para todas as contas SIP autorizadas deste assistente. A presença considera a zona Casa.",
-            "destinations": "Escolha os ramais, grupos de toque e filas que os chamadores podem acessar por meio desta recepção. Essas permissões independem das entidades expostas ao Assist no Home Assistant. Selecione cada ramal separadamente para permitir que a recepção consulte seu estado ou transfira chamadas para sua caixa postal. A fila pode encaminhar chamadas não atendidas para sua automação ou caixa postal."
+            "destinations": "Escolha os ramais, grupos de toque e filas que os chamadores podem acessar por meio desta recepção. Essas permissões independem das entidades expostas ao Assist no Home Assistant. Selecione cada ramal separadamente para permitir que a recepção consulte seu estado ou transfira chamadas para sua caixa postal. A fila pode encaminhar chamadas não atendidas para sua automação ou caixa postal.",
+            "follow_account_forwarding": "Desative para chamar apenas o ramal autorizado. Se estiver ocupado, no modo Não perturbe ou sem resposta, a ligação volta à recepcionista. Grupos de toque e filas mantêm suas próprias regras."
           }
         }
       },
@@ -4251,6 +4253,10 @@
         "ringing_timeout": {
           "name": "Tempo padrão de toque",
           "description": "Limite opcional de toque para esta tentativa. Omita para herdar a regra da conta ou grupo e do PBX; zero é ilimitado. Os limites de espera da fila continuam válidos."
+        },
+        "follow_account_forwarding": {
+          "name": "Seguir os desvios da conta",
+          "description": "Desative para chamar apenas esta conta nesta tentativa, ignorando os desvios pessoais para outros destinos, incluindo celular e correio de voz. O modo Não perturbe, o estado ocupado e as permissões continuam valendo."
         },
         "use_collected_digits": {
           "name": "Usar os dígitos coletados",

@@ -160,7 +160,8 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
     options = await flows.async_configure(edit["flow_id"], reception)
     assert options["step_id"] == "receptionist"
     assert set(options["data_schema"].schema) == {
-        "allow_external", "greeting", "waiting_tone", "tools", "destinations", "max_calls"}
+        "allow_external", "greeting", "waiting_tone", "tools", "destinations", "follow_account_forwarding", "max_calls"}
+    assert options["data_schema"]({})["follow_account_forwarding"] is True
     assert "self_dnd" not in options["data_schema"].schema["tools"].config["options"]
     assert options["data_schema"]({})["tools"] == ["status", "hangup"]
     assert profile_current(lab.hass, record)
@@ -172,16 +173,18 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
         assert options["errors"] == {"base": code}
     done = await flows.async_configure(edit["flow_id"], {
         "allow_external": True, "destinations": [], "tools": [],
-        "max_calls": 2, "greeting": "Welcome", "waiting_tone": True})
+        "max_calls": 2, "greeting": "Welcome", "waiting_tone": True, "follow_account_forwarding": False})
     assert done["type"] == "abort" and done["reason"] == "reconfigure_successful"
     (updated,) = profiles(lab.entry)
     assert updated.identity == record.identity and updated.limit == 2 and not updated.tools
     assert updated.greeting == "Welcome" and updated.waiting_tone
+    assert updated.follow_account_forwarding is False
     assert profile_current(lab.hass, updated) and not profile_current(lab.hass, record)
     edit = await flows.async_init(key, context={"source": "reconfigure", "subentry_id": record.identity})
     settings = await flows.async_configure(edit["flow_id"], reception)
     defaults = settings["data_schema"]({})
     assert defaults["max_calls"] == 2 and defaults["allow_external"] and not defaults["tools"]
+    assert defaults["follow_account_forwarding"] is False
     flows.async_abort(edit["flow_id"])
     edit = await flows.async_init(key, context={"source": "reconfigure", "subentry_id": record.identity})
     assert (await flows.async_configure(edit["flow_id"], basic))["type"] == "abort"
@@ -200,6 +203,7 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
     {"tools": ["unknown"]}, {"tools": ["transfer"], "destinations": ["service:menu"]},
     {"greeting": "Hello"}, {"waiting_tone": True}, {"tools": ["presence"]},
     {"mode": "receptionist", "tools": ["self_dnd"]},
+    {"mode": "receptionist", "follow_account_forwarding": "false"},
     *({"mode": "receptionist", "max_calls": limit} for limit in (0, 17, 1.5, True)),
 ])
 def test_invalid_profile_never_becomes_an_unrestricted_assistant(bad):

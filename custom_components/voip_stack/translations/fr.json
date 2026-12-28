@@ -1846,6 +1846,7 @@
             "waiting_tone": "Signal d'attente",
             "tools": "Commandes d'appel",
             "destinations": "Destinations autorisées",
+            "follow_account_forwarding": "Suivre les renvois du compte",
             "max_calls": "Appels simultanés vers ce poste"
           },
           "data_description": {
@@ -1853,7 +1854,8 @@
             "greeting": "La voix choisie lit ce texte au décroché sans envoyer les données de l'appelant à l'agent. Laissez vide pour conserver le début habituel.",
             "waiting_tone": "Réception uniquement. Un court signal retentit après 1,5 seconde si l'agent prépare encore sa réponse.",
             "tools": "La disponibilité et la présence sont deux contrôles indépendants pour tous les comptes SIP autorisés de cet assistant. La présence utilise la zone Domicile.",
-            "destinations": "Choisissez les postes, groupes de sonnerie et files d'attente que les appelants peuvent joindre via cet accueil. Ces autorisations sont indépendantes des entités exposées à Assist dans Home Assistant. Sélectionnez chaque poste individuellement pour autoriser l'accueil à vérifier son état ou à transférer les appels vers sa messagerie vocale. Une file peut envoyer les appels sans réponse à son automatisation ou à sa messagerie vocale."
+            "destinations": "Choisissez les postes, groupes de sonnerie et files d'attente que les appelants peuvent joindre via cet accueil. Ces autorisations sont indépendantes des entités exposées à Assist dans Home Assistant. Sélectionnez chaque poste individuellement pour autoriser l'accueil à vérifier son état ou à transférer les appels vers sa messagerie vocale. Une file peut envoyer les appels sans réponse à son automatisation ou à sa messagerie vocale.",
+            "follow_account_forwarding": "Désactivez cette option pour faire sonner uniquement le poste autorisé. Si le poste est occupé, en mode Ne pas déranger ou sans réponse, l'appelant revient à l'accueil. Les groupes et les files d'attente gardent leurs propres règles."
           }
         }
       },
@@ -4251,6 +4253,10 @@
         "ringing_timeout": {
           "name": "Default ringing time",
           "description": "Optional ringing limit for this attempt. Omit to inherit the account or group and PBX policy; zero is unlimited. Existing queue wait limits still apply."
+        },
+        "follow_account_forwarding": {
+          "name": "Suivre les renvois du compte",
+          "description": "Désactivez cette option pour appeler uniquement ce compte lors de cette tentative, sans renvoi personnel vers une autre destination, y compris le mobile ou la messagerie vocale. Le mode Ne pas déranger, l'état occupé et les autorisations restent en vigueur."
         },
         "use_collected_digits": {
           "name": "Use collected keypad input",

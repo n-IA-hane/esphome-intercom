@@ -544,7 +544,8 @@ class _ForwardAdmission:
                 mobile_resolver=mobile_resolver(hass, route_resolver.trunk_id),
                 decision=selected, endpoint_registry=endpoint_directory(hass),
                 roster_entries=roster_entries, route_resolver=route_resolver.route,
-                call_id=call_id, apply_policy=self.request.resolved_decision is None,
+                call_id=call_id,
+                apply_policy=self.request.resolved_decision is None and self.request.selection.follow_account_forwarding,
             )
             refusal = resolution.failure
             if refusal is None and self.request.resolved_decision is None:

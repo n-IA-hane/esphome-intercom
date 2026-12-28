@@ -15,6 +15,7 @@ from homeassistant.const import CONF_LLM_HASS_API, CONF_PROMPT, MATCH_ALL
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import llm
+from homeassistant.util import dt as dt_util
 
 from ..configuration.assist_profiles import ACCOUNT_TOOLS, AssistProfile, profile_current
 from ..runtime.entry import require_runtime_data
@@ -139,7 +140,13 @@ class TelephoneAPI(llm.API):
         tools = current_call_tools(self.hass, llm_context.context, telephone_only=True)
         profile = agent.profile
         allowed = []
-        guidance = ""
+        now = dt_util.now()
+        guidance = (f"Local time {now.isoformat(timespec='minutes')}, "
+                    f"weekday {now.isoweekday()} (Monday is 1). ")
+        if profile.greeting:
+            # The opening is synthesized locally, outside the agent's chat history.
+            guidance += ("The caller has already heard this opening. Interpret a short answer "
+                         "in that context: " + json.dumps(profile.greeting, ensure_ascii=False) + ". ")
         if "presence" in profile.tools:
             guidance += ("Use presence only to help route the call. Never disclose a person's whereabouts. "
                          "Away does not mean unreachable. Unknown is not away. ")

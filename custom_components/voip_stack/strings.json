@@ -1846,6 +1846,7 @@
             "waiting_tone": "Waiting tone",
             "tools": "Call controls",
             "destinations": "Approved destinations",
+            "follow_account_forwarding": "Follow account forwarding",
             "max_calls": "Simultaneous calls to this extension"
           },
           "data_description": {
@@ -1853,7 +1854,8 @@
             "greeting": "The selected voice reads this text on answer, without sending caller details to the agent. Leave blank for the usual opening.",
             "waiting_tone": "Receptionist only. Play a short tone after 1.5 seconds if the agent is still preparing its reply.",
             "tools": "Phone availability and presence are separate checks. Each applies to all approved SIP accounts for this assistant. Presence uses the linked person's Home zone.",
-            "destinations": "Choose which extensions, ring groups and queues callers can reach through this receptionist. These permissions are independent of the entities exposed to Assist in Home Assistant. Select each extension separately to let the receptionist check its status or transfer callers to its voicemail. A queue can still send unanswered calls to its own automation or voicemail."
+            "destinations": "Choose which extensions, ring groups and queues callers can reach through this receptionist. These permissions are independent of the entities exposed to Assist in Home Assistant. Select each extension separately to let the receptionist check its status or transfer callers to its voicemail. A queue can still send unanswered calls to its own automation or voicemail.",
+            "follow_account_forwarding": "Turn off to ring only the approved extension. If it is busy, on Do not disturb or unanswered, the caller returns to the receptionist. Ring groups and queues keep their own rules."
           }
         }
       },
@@ -4251,6 +4253,10 @@
         "ringing_timeout": {
           "name": "Default ringing time",
           "description": "Optional ringing limit for this attempt. Omit to inherit the account or group and PBX policy; zero is unlimited. Existing queue wait limits still apply."
+        },
+        "follow_account_forwarding": {
+          "name": "Follow account forwarding",
+          "description": "Turn off to call only the selected account for this attempt. Skip personal forwarding, including mobile and voicemail. Do not disturb, busy status and permissions still apply."
         },
         "use_collected_digits": {
           "name": "Use collected keypad input",

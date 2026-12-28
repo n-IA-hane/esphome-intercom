@@ -32,6 +32,7 @@ class DestinationSelection:
     scope: DestinationScope = DestinationScope.EXTERNAL_DESTINATIONS
     queue_id: str = ""
     queue_exit_reason: str = ""
+    follow_account_forwarding: bool = True
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "destination", str(self.destination or "").strip())
@@ -47,11 +48,13 @@ class DestinationSelection:
         return self.scope is DestinationScope.LOCAL_DESTINATIONS
 
     @classmethod
-    def collected(cls, digits: str, *, allow_external_numbers: bool = False) -> DestinationSelection:
+    def collected(cls, digits: str, *, allow_external_numbers: bool = False,
+                  follow_account_forwarding: bool = True) -> DestinationSelection:
         """Authorize this keypad choice; never upgrade the session's origin."""
         return cls(digits, DestinationSource.KEYPAD,
                    DestinationScope.EXTERNAL_DESTINATIONS if allow_external_numbers
-                   else DestinationScope.LOCAL_DESTINATIONS)
+                   else DestinationScope.LOCAL_DESTINATIONS,
+                   follow_account_forwarding=follow_account_forwarding)
 
     @classmethod
     def configured(cls, destination: str, *, queue_id: str = "", queue_exit_reason: str = "") -> DestinationSelection:

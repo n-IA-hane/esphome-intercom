@@ -5,11 +5,13 @@
 
 """Assist tools bound to an existing call generation and trusted HA context."""
 import asyncio
+from dataclasses import replace
 
 import probatio
 from homeassistant.helpers.llm import Tool
 
 from ...pbx.call.causes import TerminalReason
+from ...pbx.call.route_selection import DestinationSelection
 from ..configuration.assist_profiles import ACCOUNT_TOOLS, CALL_TOOLS, INTERNAL_TOOLS, RECEPTION_TOOLS
 from .account_commands import (
     MOBILE_DESCRIPTION, MOBILE_PARAMETERS, QUEUE_DESCRIPTION, QUEUE_PARAMETERS,
@@ -145,6 +147,7 @@ class CurrentCallTool(Tool):
             return {"error": "transfer_in_progress"}
         runtime = require_runtime_data(hass)
         area_decision = None
+        selection = None
         if self.action == "voicemail":
             from ..media.mailbox import resolve_mailbox_route
             from ...pbx.plan.routing import RouteAction
@@ -163,7 +166,7 @@ class CurrentCallTool(Tool):
             from ...pbx.plan.routing import RouteAction, RouteReason
             from .area import resolve_area, spoken_choice
             from .spoken_target import spoken_alternative
-            from .transfer_policy import approved_person, transfer_allowed
+            from .transfer_policy import approved_person, destination_key, transfer_allowed
 
             permissions = CallPermissions.for_session(session)
             internal = not (agent or (application.profile and application.profile.receptionist)
@@ -199,8 +202,15 @@ class CurrentCallTool(Tool):
                 else:
                     area_decision = route = area.ring_decision(hass)
                     destination = area.name
-            if approved is not None and not transfer_allowed(runtime, route, approved):
-                return {"error": "destination_not_allowed"}
+            if approved is not None:
+                # The profile controls direct account offers only. Reuse this
+                # exact choice for the tool check and every PBX admission.
+                if (not agent.profile.follow_account_forwarding
+                        and destination_key(runtime, route.entry).startswith("phone:")):
+                    selection = DestinationSelection(destination, follow_account_forwarding=False)
+                    route = replace(route, selection=selection)
+                if not transfer_allowed(runtime, route, approved):
+                    return {"error": "destination_not_allowed"}
             target = runtime.endpoints.get(str((route.entry.metadata if route.entry else {}).get("endpoint_id") or ""))
             allowed = target is not None or route.action is RouteAction.QUEUE
             if route.action is RouteAction.GROUP and route.entry is not None and route.entry.group is not None:
@@ -215,7 +225,6 @@ class CurrentCallTool(Tool):
         session.update_metadata(assist_transfer_destination=destination, assist_transfer_result="pending")
         try:
             if area_decision is not None:
-                from ...pbx.call.route_selection import DestinationSelection
                 from ...pbx.dial.forward_plan import ForwardRequest
 
                 receipt = await route.admit(ForwardRequest(
@@ -227,7 +236,7 @@ class CurrentCallTool(Tool):
                 task = receipt.task
             else:
                 task = await route.forward(call_id=self.call_id, destination=destination, on_failure="resume",
-                                           precondition=CallPrecondition.capture(session))
+                                           precondition=CallPrecondition.capture(session), selection=selection)
         except PlanAdmissionError:
             if self._current(hass, request.context) is None:
                 return {"error": "call_context_expired"}

@@ -390,10 +390,30 @@ denied selection replaces the current destination or cancels a ringing fork.
 
 The restriction applies to the destination selected from collected input.
 Explicit destinations, including templates, keep their existing behavior.
-A selected local phone's configured forwarding and a local queue's configured
-fallback retain their owner-defined policies. DTMF sent during an established
+By default, the selected account's forwarding rules and the queue's configured
+fallback still apply. DTMF sent during an established
 call, including a call through an outgoing trunk to an external IVR, is
 unaffected; `send_dtmf` does not require `allow_external_numbers`.
+
+When a queue sends a caller to an Automation contact, you can give the person
+on duty 20 seconds to answer on their SIP account. Turn off **Follow account
+forwarding** under **Options** for that action.
+
+```yaml
+- action: voip_stack.forward
+  data:
+    destination: "205"
+    ringing_timeout: 20
+    follow_account_forwarding: false
+    on_failure: resume
+```
+
+This attempt skips personal forwarding before and after ringing, including
+mobile numbers, voicemail and SIP redirects from the phone. Do not disturb,
+busy status and call permissions still apply. If the account cannot answer,
+`resume` lets the Automation contact use its own fallback after its configured
+waiting time. Other calls keep following the account's rules. The default
+for `follow_account_forwarding` is `true`.
 
 Important rule: forwarding to a registered SIP endpoint keeps that endpoint's
 current registration Contact as the destination. It must not rewrite to
