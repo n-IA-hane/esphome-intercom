@@ -479,6 +479,80 @@ def test_tts_stream_accepts_arbitrary_provider_chunk_boundaries(tts_module) -> N
     asyncio.run(run())
 
 
+def test_assist_starts_with_the_available_speech_burst(tts_module) -> None:
+    async def run():
+        session = _session()
+        pcm = assist_runtime.ASSIST_PCM_FORMAT
+        frame = bytes([42]) * pcm.nominal_frame_bytes
+        resume = asyncio.Event()
+        frames = [bytes([index]) * len(frame) for index in range(1, 51)]
+
+        class Stream:
+            async def async_stream_result(self):
+                for block in frames:
+                    yield block
+                    await asyncio.sleep(0)
+                await resume.wait()
+                yield frame
+
+        tts_module.async_get_stream = lambda *_: Stream()
+        task = asyncio.create_task(session.conversation._stream_tts("token"))
+        try:
+            # At first playout the remaining frames must already be ready,
+            # even if the HA loop stops before the next provider callback.
+            first = await asyncio.wait_for(session.tx_queue.get(), 1)
+            assert first == (frames[0], pcm)
+            session.tx_queue.task_done()
+            for block in frames[1:]:
+                assert session.tx_queue.get_nowait() == (block, pcm)
+                session.tx_queue.task_done()
+            assert not task.done()
+            resume.set()
+            assert await asyncio.wait_for(session.tx_queue.get(), 1) == (frame, pcm)
+            session.tx_queue.task_done()
+            await asyncio.wait_for(task, 1)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_slow_assist_producer_cannot_hold_the_first_syllable_or_outlive_the_call(tts_module, interrupt):
+    async def run():
+        session = _session()
+        frame = bytes([23]) * assist_runtime.ASSIST_PCM_FORMAT.nominal_frame_bytes
+        resume, closed = asyncio.Event(), asyncio.Event()
+
+        class Stream:
+            async def async_stream_result(self):
+                try:
+                    yield frame
+                    await resume.wait()
+                    yield frame
+                finally:
+                    closed.set()
+
+        tts_module.async_get_stream = lambda *_: Stream()
+        task = asyncio.create_task(session.conversation._stream_tts("token"))
+        first, _ = await asyncio.wait_for(session.tx_queue.get(), 0.5)
+        assert first == frame
+        session.tx_queue.task_done()
+        if interrupt:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        else:
+            resume.set()
+            second, _ = await asyncio.wait_for(session.tx_queue.get(), 1)
+            assert second == frame
+            session.tx_queue.task_done()
+            await asyncio.wait_for(task, 1)
+        assert closed.is_set() and session.tx_queue.empty()
+
+    asyncio.run(run())
+
+
 def test_streaming_assist_plays_first_frame_before_intent_end_only_once(tts_module) -> None:
     async def run() -> None:
         session = _session()

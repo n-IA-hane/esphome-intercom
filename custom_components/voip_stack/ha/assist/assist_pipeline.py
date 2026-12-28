@@ -12,6 +12,7 @@ uses its VoiceCommandSegmenter to retain the first syllable.
 from __future__ import annotations
 
 import asyncio
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from functools import partial
 from collections import deque
@@ -25,6 +26,7 @@ from homeassistant.core import Context
 import numpy as np
 from ...pbx.application import ApplicationCall
 from ...core.audio_format import LOCAL_PCM_FORMAT
+from ...core.task_runtime import create_deferred_task
 from ..media.local_call_media import LocalCallMedia
 from ...core.media.pcm_input import PcmInput
 from ..media.announcement_media import tts_audio_output
@@ -36,6 +38,52 @@ _SPEECH_GATE_PREROLL_FRAMES = round(1000 / ASSIST_PCM_FORMAT.frame_ms)
 _SPEECH_GATE_START_SECONDS = 0.2
 _SPEECH_GATE_START_PROBABILITY = 0.5
 _CALL_NOISE_SUPPRESSION_LEVEL = 1
+
+
+async def _speech_chunks(source: AsyncGenerator[bytes]) -> AsyncGenerator[bytes]:
+    """Hand the first available burst to the audio engine in one loop turn."""
+    async with aclosing(source):
+        async for first in source:
+            if first:
+                break
+        else:
+            return
+
+        # A TTS provider can deliver seconds of speech in several callbacks.
+        # Spend at most one PCM tick collecting up to one second of that burst.
+        # A slow provider must keep its pending read when this deadline expires.
+        target = ASSIST_PCM_FORMAT.nominal_frame_bytes * (1000 // ASSIST_PCM_FORMAT.frame_ms)
+        if len(first) < target:
+            parts = [first]
+            collecting = True
+
+            async def collect() -> bytes | None:
+                size = len(first)
+                async for part in source:
+                    if not collecting:
+                        return part
+                    parts.append(part)
+                    size += len(part)
+                    if size >= target:
+                        break
+                return None
+
+            read = create_deferred_task(collect(), name="assist-speech-start")
+            try:
+                await asyncio.wait((read,), timeout=ASSIST_PCM_FORMAT.frame_ms / 1000)
+                collecting = False
+                for part in parts:
+                    yield part
+                parts.clear()
+                if tail := await read:
+                    yield tail
+            finally:
+                read.cancel()
+                await asyncio.gather(read, return_exceptions=True)
+        else:
+            yield first
+        async for part in source:
+            yield part
 
 
 @dataclass(slots=True)
@@ -265,7 +313,7 @@ class AssistConversation:
         stream = tts.async_get_stream(self.hass, token)
         if stream is None:
             raise RuntimeError("Assist TTS stream is unavailable")
-        await self._call.play(stream.async_stream_result())
+        await self._call.play(_speech_chunks(stream.async_stream_result()))
 
     async def _finish_tts_turn(self) -> None:
         turn = self._turn
