@@ -209,6 +209,8 @@ async def test_registered_managed_account_received(
             assert 180 not in responses and 200 not in responses
         assert sorted(label for label, _ in runs) == sorted(selectors)
         offers = [event for event in events if event["event_type"] == "account_offered"]
+        assert all("outbound_trunk_id" not in event and "outbound_trunk_name" not in event for event in offers)
+        assert all("outbound_trunk_id" not in payload for _label, payload in runs)
         offered = [event["dest_account_username"] for event in offers]
         assert offered.count(username) == 1
         assert "transfer_a" not in offered and lab.browser_endpoint_id not in offered

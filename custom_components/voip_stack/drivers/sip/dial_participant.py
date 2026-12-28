@@ -60,6 +60,7 @@ def group_leg_observer(registry, session, *, selection=None, offer_peer_leg_id=N
                 selection=(previous.selection if previous is not None
                            else outbound.selection or selection),
             )
+            participant.trunk_id = outbound.trunk_id or ""
             observed[identity] = participant
             registry.observe_leg(
                 token.call_id,

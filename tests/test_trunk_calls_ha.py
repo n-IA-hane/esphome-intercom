@@ -1518,3 +1518,60 @@ async def test_early_media_prime_uses_negotiated_codec_and_owned_rtp_clock(encod
     finally:
         decoder.close()
         await close_relay(relay)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("external_wins", [True, False])
+async def test_mixed_group_reports_only_the_connected_outgoing_line(trunks, external_wins):
+    """The losing branch can still be closing when HA receives the answer."""
+    from homeassistant.config_entries import ConfigSubentry
+    from homeassistant.core import callback
+
+    from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
+    from custom_components.voip_stack.ha.configuration.group_config import group_roster_entries, normalize_group_data
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    from .test_peer_trunk_ingress_ha import bind_peer, peer_client
+    from .test_queue_call_ha import wait_until
+
+    lab = trunks
+    bind_peer(lab)
+    entry = config_entry(lab.hass)
+    group = normalize_group_data({"kind": "ring", "name": "Team", "members": ["bedroom1", "External"],
+                                  "fallback": "", "extension": "450"})
+    lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+        subentry_type="group", title="Team", unique_id="group:" + group["group_id"], data=group))
+    lab.roster.extend(group_roster_entries(lab.hass, entry))
+    lab.runtime.directory.replace(lab.roster)
+    lab.phones[1].auto_answer = not external_wins
+    lab.phones[0].auto_answer = external_wins
+    events = []
+
+    @callback
+    def observe(event):
+        if event.data.get("state") == "in_call":
+            events.append(dict(event.data))
+
+    caller = peer_client("UDP", caller="+12025550123")
+    caller.transport, caller.protocol = await lab.hass.loop.create_datagram_endpoint(
+        lambda: SipDatagramQueueProtocol(caller.queue), local_addr=("127.0.0.7", 0))
+    caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
+    remove = lab.hass.bus.async_listen(CALL_EVENT, observe)
+    try:
+        result = await caller.invite(target="450", remote_host="127.0.0.1",
+            remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=5)
+        if result == "ringing":
+            result = await caller.wait_for_final(timeout=5)
+        assert result == "in_call"
+        call_id = caller.dialog_ids.call_id
+        await wait_until(lambda: bool(events) and all(phone.invites for phone in lab.phones))
+        await caller.terminate()
+        await wait_until(lambda: not lab.calls.sessions)
+        await lab.hass.async_block_till_done()
+        expected = "home" if external_wins else None
+        assert {event.get("outbound_trunk_id") for event in events} == {expected}
+        assert event_fields(lab.calls, call_id, "ended").get("outbound_trunk_id") == expected
+        assert {event.get("inbound_trunk_id") for event in events} == {"remote"}
+    finally:
+        remove()
+        await caller.close()

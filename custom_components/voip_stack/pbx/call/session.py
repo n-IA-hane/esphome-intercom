@@ -851,9 +851,14 @@ class CallSession:
     @property
     def outbound_line(self) -> str:
         """Expose the dialed trunk, keeping the account preference private."""
+        # A losing external candidate can still be closing while the
+        # connected internal participant is already answering the caller.
+        destination = self.relations.bridge_dest_call_id
+        if destination and (peer := self.legs.get(destination)) is not None:
+            return peer.trunk_id if peer.kind is LegKind.TRUNK and peer.role == "callee" else ""
         for leg in self.legs.values():
             if (leg.kind is LegKind.TRUNK and leg.role == "callee" and leg.trunk_id
-                    and (not leg.closed or not self.live)):
+                    and (not self.live or leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED})):
                 return leg.trunk_id
         # The initial trunk decision precedes creation of the outbound leg.
         return self.policy.outbound_trunk_id if self.route_kind == "trunk" else ""
