@@ -52,6 +52,8 @@ alone does not take ownership or disable the phone's normal fallback.
 | Say a message, then connect to Assist | [Greeting and forward](#forward-after-the-greeting) |
 | Use a name instead of a number | [Destination names and extensions](#destination-names-and-extensions) |
 | Make a contact that runs an automation | [Automation contacts](#automation-contacts) |
+| Show who is calling, or decide by caller, line or queue | [Data passed by a trigger](#use-the-data-a-trigger-passes-to-your-automation) |
+| React only to some calls | [Trigger options](#narrow-a-trigger-with-its-options) |
 | Play information and end the call | [Information line](#say-a-message-and-end-the-call) |
 | Choose where a call rings based on presence or time | [Initial routing](#override-the-initial-destination) |
 | Ring a phone first, then try Assist | [No-answer forwarding](#forward-an-unanswered-ha-call-to-assist) |
@@ -388,6 +390,111 @@ longer sequence, route to an **Automation contact** instead.
 An Automation menu handles input after initial routing. Its explicit forward
 uses the collected destination and does not silently replace an unknown
 extension with another phone.
+
+### Use the data a trigger passes to your automation
+
+Every native call trigger hands the automation a description of the call:
+who is calling, what they dialed, which line it came in on, and more. Use it in
+any later step that accepts a template, for example a notification message:
+
+```yaml
+message: "{{ trigger.call.caller }} is calling {{ trigger.call.callee }}"
+```
+
+To see the real values for your own calls, make a test call, open the
+automation's **Traces**, select the trigger and choose **Changed variables**.
+
+These fields are the useful ones for ordinary automations. A field that does
+not apply to a call is empty or absent, so write
+`{{ trigger.call.called_number | default('', true) }}` when it is optional.
+
+| Field in `trigger.call` | What it tells you | Example |
+| --- | --- | --- |
+| `caller` | Name to show for the caller | `Front door` |
+| `caller_number` | Caller's number on an outside call. On an internal call, the SIP username | `+390212345678` |
+| `caller_name` | Name sent by the calling phone or provider | `Front door` |
+| `source_account_username` | SIP account that is calling. Absent on an outside call | `frontdoor` |
+| `original_caller_account_username` | SIP account verified when the call first entered, kept after forwarding | `frontdoor` |
+| `callee` | Current destination: a contact, account or group | `Welcome` |
+| `dest_account_username` | SIP account receiving this call | `kitchen` |
+| `dialed_target` | Destination requested for this step of the call | `Welcome` |
+| `called_number` | Number that was called. On an outside call it is your own number, kept after forwarding | `0550000007` |
+| `ingress` | `extension` for an internal call, `trunk` for an outside line | `trunk` |
+| `inbound_trunk_name`, `inbound_trunk_id` | Line that received the call. Compare the ID, show the name | `Office line` |
+| `route_kind` | How the call is being delivered, for example `direct`, `group`, `automation` or `voicemail` | `direct` |
+| `outbound_trunk_name`, `outbound_trunk_id` | Line the call goes out on. Not included when the call stays internal | `Office line` |
+| `offered_group` | Ring group that is offering the call to this account | `Incoming team` |
+| `queue_id`, `queue_exit_reason` | Queue the caller left, and why | `queue_timeout` |
+| `answered_by` | Who answered, once somebody has | `Kitchen` |
+| `state` | Call state at this moment | `ringing` |
+| `route_history` | Forwarding steps already made, oldest first | |
+| `call_id`, `generation` | Identity of this call. VoIP actions use it automatically | |
+
+Some triggers add their own data:
+
+| Trigger | Extra data |
+| --- | --- |
+| VoIP call ended | `trigger.call.type` is `ended`, `missed` or `failed`. `trigger.call.reason` is one of the [end reasons](TERMINAL_CAUSES.md). `trigger.call.duration_seconds` is present only if the call was answered |
+| VoIP call keypad digit received | `trigger.call.digit` is the key, `trigger.call.source_leg` is `caller` or `callee`, `trigger.call.source` is the name of who pressed it |
+| VoIP call destination requested | `trigger.call.default_destination` is where the call goes if your automation does not choose |
+| Phone state changed | `trigger.phone` and `trigger.previous` describe the phone now and before. `trigger.call` is present when a call caused the change |
+| Phone mailbox changed | `trigger.phone.mailbox.new` and `trigger.phone.mailbox.old` count unread and read messages. `trigger.previous.mailbox` has the earlier counts |
+| Voicemail received | `trigger.voicemail` has `caller`, `duration` in seconds, `partial`, `mailbox_id`, `message_id`, `file_path` and `media_source_id` |
+
+`trigger.phone` contains `name`, `extension`, `account_username`, `state`,
+`availability`, `dnd`, `queues`, `ring_group`, `calls` and `mailbox`.
+
+The caller's name and number come from the calling side and can be forged on an
+outside line. To open a gate or unlock a door, check the
+`original_caller_account` filter or ask for a PIN.
+
+### Narrow a trigger with its options
+
+Leave every option empty to react to all calls. Options you fill in must all
+match. They are in the trigger's own form, so no template is needed.
+
+| Option in the editor | YAML | Use it for |
+| --- | --- | --- |
+| Automation contact device | `destination_device` | Calls to one Automation contact |
+| Automation contact call event | `destination_entity` | The same, choosing its event entity |
+| Caller account | `caller_account` | Calls made by one SIP account |
+| Receiving account | `destination_account` | Calls offered to one SIP account, also through a group |
+| Original authenticated SIP account | `original_caller_account` | A trusted internal phone, even after forwarding |
+| Caller name or alias, Destination name or alias | `caller`, `destination` | A name, number or extension |
+| Caller telephone number, Called telephone number | `caller_number`, `destination_number` | One telephone number |
+| Caller extension, Destination extension | `caller_extension`, `destination_extension` | One extension |
+| Caller value matching, Destination value matching | `caller_match`, `destination_match` | `exact`, `prefix`, `range` or `pattern` |
+| Last caller number in range, Last destination number in range | `caller_range_end`, `destination_range_end` | End of a `range` |
+| Call origin | `ingress` | Only internal or only outside calls |
+| SIP trunk | `trunk` | Calls that arrived on one line |
+| Called number | `called_number` | One of your outside numbers |
+| Reason for leaving the queue | `queue_exit_reason` | Callers sent on by a queue |
+| Call outcome, End reason | `outcome`, `reason` | Only missed calls, or one end reason |
+| Keypad digit, Who pressed the key | `digit`, `source_leg` | One key from one side of the call |
+| Time without an answer | `for` | How long the phone must ring |
+| Routing priority | `priority` | Which routing rule wins between equally specific ones |
+| Phone | `phone` | The phone to watch, for its state or mailbox |
+| From, To | `from`, `to` | One change of state, such as `ringing` to `idle` |
+| Mailbox | `mailbox` | New messages for one account |
+
+In YAML, `inbound_trunk_id` and `outbound_trunk_id` also accept a line's ID.
+The second can match an internal call, for the reason given above.
+
+The device and event entity options, **Original authenticated SIP account** and
+**Reason for leaving the queue** belong to **VoIP call received**. The editor
+shows only the options each trigger accepts.
+
+For example, this trigger runs only for outside callers whose number starts
+with `+39055`:
+
+```yaml
+triggers:
+  - trigger: voip_stack.call_received
+    options:
+      ingress: trunk
+      caller_number: "+39055"
+      caller_match: prefix
+```
 
 ## Choose conditions without writing templates
 
@@ -1544,11 +1651,45 @@ native VoIP triggers bind the actual call token automatically, so the actions
 need no manual Call ID. Use only one destination selection: device, entity or
 the existing manual destination/account filters.
 
+The contact is therefore a trigger for your automation. Anyone who calls it,
+from a phone, a card, an outside line, a group or a queue, starts the
+automation. The automation can do anything Home Assistant can do, with or
+without answering the caller. It also receives
+[the details of the call](#use-the-data-a-trigger-passes-to-your-automation):
+who is calling, the number they dialed, the line and the queue they came from.
+
 ```yaml
 triggers:
   - trigger: voip_stack.call_received
     options:
       destination_entity: event.welcome_call
+```
+
+This complete example uses those details. Calling **Welcome** sends a
+notification that names the caller and the line, then connects the call:
+
+```yaml
+alias: Tell me who is calling Welcome
+mode: parallel
+triggers:
+  - trigger: voip_stack.call_received
+    options:
+      destination_entity: event.welcome_call
+actions:
+  - action: persistent_notification.create
+    data:
+      title: Call for {{ trigger.call.callee }}
+      message: >-
+        {{ trigger.call.caller | default('Unknown caller', true) }}
+        {% if trigger.call.ingress == 'trunk' %}
+        from outside, {{ trigger.call.caller_number }},
+        on {{ trigger.call.inbound_trunk_name | default('an outside line', true) }}
+        {% else %}
+        from an internal phone
+        {% endif %}
+  - action: voip_stack.forward
+    data:
+      destination: Reception
 ```
 
 Choose the actual event entity in your automation editor. A generic HA event

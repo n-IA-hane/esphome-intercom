@@ -408,6 +408,31 @@ def test_automation_cookbook_uses_real_event_types_and_payload_fields() -> None:
     assert not errors, "Cookbook event contract errors:\n" + "\n".join(errors)
 
 
+def _cookbook_section(heading: str) -> str:
+    text = AUTOMATION_COOKBOOK.read_text().split(f"\n{heading}\n", 1)[1]
+    return re.split(r"^#{2,3} ", text, maxsplit=1, flags=re.MULTILINE)[0]
+
+
+def test_every_trigger_option_is_explained_in_the_cookbook() -> None:
+    """A filter offered by the editor needs an entry users can look up."""
+
+    def names(block):
+        for name, body in (block or {}).items():
+            if "fields" in (body or {}):
+                yield from names(body["fields"])
+            else:
+                yield name
+
+    triggers = yaml.safe_load((ROOT / "custom_components/voip_stack/triggers.yaml").read_text())
+    offered = {name for body in triggers.values() for name in names((body or {}).get("fields"))}
+    rows = [line.split("|") for line in _cookbook_section("### Narrow a trigger with its options").splitlines()
+            if line.startswith("| ") and "`" in line]
+    documented = {name for row in rows for name in re.findall(r"`([a-z_]+)`", row[2])}
+    assert documented == offered
+    missing = [name for name in triggers if f"`voip_stack.{name}`" not in AUTOMATION_COOKBOOK.read_text()]
+    assert not missing
+
+
 def test_internal_reports_are_not_in_public_checkout() -> None:
     """Keep private audit and qualification diaries out of published files."""
     import subprocess

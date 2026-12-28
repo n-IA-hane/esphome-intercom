@@ -221,6 +221,7 @@ data:
   exit_key: "9"
   fallback_key: Request callback
   announcement_tts: tts.home
+  announcement_language: en
   announcement_interval: 30
   announcements:
     - event: welcome

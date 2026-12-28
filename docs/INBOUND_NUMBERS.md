@@ -184,6 +184,9 @@ automation-routing switch on every call.
 
 ## Fields available in `trigger.call`
 
+These fields describe an outside call. For the complete list see
+[the data passed by each trigger](AUTOMATION_DIALPLAN.md#use-the-data-a-trigger-passes-to-your-automation).
+
 | Field | Meaning |
 | --- | --- |
 | `called_number` | Original incoming called number after the configured prefix rule. |
@@ -192,7 +195,7 @@ automation-routing switch on every call.
 | `caller_number` | Original SIP From user. |
 | `caller_name` | Original From display name, or empty when absent. |
 | `inbound_trunk_id` | Stable identity of the recognized incoming trunk. |
-| `outbound_trunk_id` | Selected outgoing line when the call also has an outbound trunk leg. |
+| `outbound_trunk_id` | Line the call goes out on. Not included when the call stays internal. |
 
 Forwarding and media renegotiation preserve the original incoming number and
 caller fields. `callee`, routing history and connected-party fields can follow

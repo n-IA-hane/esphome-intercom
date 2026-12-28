@@ -173,7 +173,8 @@ use the existing forward owner, so pickup adds no second timeout.
 
 The fields are `device_id`, either `target_device_id` or `slot`, and optional
 `answer_timeout`. Advanced `call_id`, `expected_generation` and `leg_id` identify
-one particular ringing call. If several eligible calls are present, select one
+one particular ringing call. `accept_video: false` retrieves a parked call in a
+browser with audio only. If several eligible calls are present, select one
 explicitly: pickup never guesses from whichever call was displayed most recently.
 A native call trigger can supply call context, but the recovering phone is always
 an explicit choice.
@@ -462,7 +463,8 @@ answer control instead.
 
 If `call_id` is omitted and exactly one call is pending, that call is answered.
 Set `send_video: true` to send that browser phone's camera when SIP video is
-enabled and the negotiated call permits it.
+enabled and the negotiated call permits it. Set `accept_video: false` to answer
+an offered video call with audio only.
 
 For conference calls, `call_id: conference:<room>` joins the SIP account to
 the room.
@@ -572,6 +574,7 @@ phone. Select the Phone in the HA action editor; it supplies `device_id`.
 - `no_answer_action`: independent `none`, `hangup`, `forward` or `voicemail`;
   `none` clears the fallback and expiration ends with `no_answer`.
 - `no_answer_to`: destination required for `forward`; for `voicemail`, an enabled phone mailbox, defaulting to this phone when empty.
+- `outbound_trunk`: preferred line for this phone's outside calls. A line chosen in the call action takes precedence.
 
 Omitted fields retain their current values. An empty string clears that rule.
 Known phone destinations are stored by identity, so renaming the destination
@@ -685,7 +688,7 @@ Useful fields:
 - `number`: external trunk number.
 - `ha_bridge`: force HA routing.
 - `transport`, `port`, `rtp_port`: direct SIP/RTP endpoint metadata.
-- `tx_formats`, `rx_formats`, `max_payload_bytes`: optional media metadata.
+- `tx_formats`, `rx_formats`, `tx_rate`, `rx_rate`, `max_payload_bytes`: optional media metadata. Leave them out unless a device needs them.
 - `ring_group`, `conference_group`, `conference_ring`: group membership.
 
 ### `voip_stack.remove_contact`
@@ -1014,6 +1017,8 @@ directly. In that automation, omit `call_id` and `expected_generation` from
 `voip_stack.tts_say` and `voip_stack.forward`. The binding also survives normal
 HA waits and synchronous script calls. Separate calls never share this binding.
 Legacy event-based automations can continue supplying explicit identifiers.
+The trigger also passes the caller, number, line and queue to your templates.
+See [the data passed by each trigger](AUTOMATION_DIALPLAN.md#use-the-data-a-trigger-passes-to-your-automation).
 
 When a native automation finishes, an automation contact still controlled by
 that execution ends its call. A successful forward hands the call to the new

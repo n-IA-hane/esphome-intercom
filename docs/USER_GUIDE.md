@@ -534,6 +534,9 @@ For a door station with a SIP address, add a short extension to reach it
 from a keypad. For a contact with only an outside number, choose the contact
 by name or dial its full number. A local extension alone won't send that
 call through a trunk.
+An Automation contact is a trigger you can dial. In the automation editor choose
+**VoIP call received** and select the contact. Your automation then
+[receives the caller, the number dialed and the line](AUTOMATION_DIALPLAN.md#use-the-data-a-trigger-passes-to-your-automation).
 For an Automation contact, set **Destination if not handled** so callers have
 somewhere to go while you build the [keypad menu](#build-a-keypad-menu).
 

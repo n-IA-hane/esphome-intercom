@@ -34,6 +34,7 @@ from custom_components.voip_stack.pbx.plan.roster import RosterEntry, dump_roste
 from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient, SipDatagramQueueProtocol
 
 from .test_automation_contact_device_ha import contact_entry
+from .test_managed_phones_ha import custom_integration_path as custom_integration_path
 from .test_automation_originate_ha import lab as lab, assert_call_resources_released, tts_fixture
 from .test_trunk_calls_ha import sip_test_account
 
@@ -50,6 +51,61 @@ def contact_selection(hass, entry, subentry, field):
         automation_contact_event_unique_id(entry.entry_id, "welcome-id"), config_entry=entry,
         config_subentry_id=subentry.subentry_id, device_id=device.id, suggested_object_id="welcome_call")
     return entity.entity_id
+
+
+@pytest.mark.parametrize("ingress, expected", [
+    ("trunk", "Alice from outside, +390212345678, on Office line"),
+    ("extension", "Alice from an internal phone"),
+])
+async def test_documented_contact_example_reports_the_caller_and_line(
+    hass, custom_integration_path, ingress, expected,
+):
+    """Run the cookbook's example and read every call field it lists."""
+    from pathlib import Path
+    import re
+
+    import yaml
+    from homeassistant.setup import async_setup_component
+
+    from custom_components.voip_stack.ha.composition.automation_application import attach_automation_application
+    from custom_components.voip_stack.ha.composition.runtime_composition import compose_call_runtime
+    from custom_components.voip_stack.ha.configuration.contact_devices import automation_contact_records
+    from custom_components.voip_stack.ha.runtime.entry import VoipStackRuntime
+    from custom_components.voip_stack.ha.services.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx.runtime.registry import CallRegistry
+
+    guide = (Path(__file__).parents[1] / "docs" / "AUTOMATION_DIALPLAN.md").read_text()
+    example = next(config for block in re.findall(r"```yaml\n(.*?)```", guide, re.DOTALL)
+                   if isinstance(config := yaml.safe_load(block), dict)
+                   and config.get("alias") == "Tell me who is calling Welcome")
+    entry, subentry = contact_entry(hass)
+    hass.config_entries.async_add_subentry(entry, ConfigSubentry(subentry_type="trunk",
+        title="Office line", unique_id="trunk:office", data={"trunk_id": "office"}))
+    example["triggers"][0]["options"]["destination_entity"] = contact_selection(
+        hass, entry, subentry, "destination_entity")
+    endpoints, calls = EndpointRegistry(), CallRegistry(allow_dark_sessions=True)
+    calls.activate()
+    entry.runtime_data = VoipStackRuntime({}, {}, {}, endpoints, PhoneAdapterRegistry(hass, endpoints), sip=calls)
+    compose_call_runtime(hass, entry.runtime_data)
+    notices, forwards = [], []
+    hass.services.async_register("persistent_notification", "create", lambda call: notices.append(dict(call.data)))
+    hass.services.async_register(DOMAIN, "forward", lambda call: forwards.append(dict(call.data)))
+    assert await async_setup_component(hass, "automation", {"automation": [example]})
+    await hass.async_block_till_done()
+    session = calls.upsert("documented-welcome", state="ringing", owner="automation", caller="Alice",
+        callee="Welcome", route_kind="automation", ingress=ingress, caller_number="+390212345678",
+        **({"inbound_trunk_id": "office"} if ingress == "trunk" else {}))
+    application = attach_automation_application(
+        hass, session, None, automation_contact_records(entry)["welcome-id"], "127.0.0.1")
+    try:
+        automation_call.queue_automation_request(application)
+        await hass.async_block_till_done()
+        assert [(item["title"], " ".join(item["message"].split())) for item in notices] == [
+            ("Call for Welcome", expected)]
+        assert forwards == [{"destination": "Reception"}]
+    finally:
+        await calls.shutdown()
 
 
 @pytest.mark.parametrize("field", ["destination_device", "destination_entity"])

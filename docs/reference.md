@@ -465,9 +465,10 @@ for room-specific automations.
 Call events include `inbound_trunk_id` and `outbound_trunk_id` when available,
 with `inbound_trunk_name` and `outbound_trunk_name` resolved from the current
 configured line labels when published. IDs stay stable through renames; names
-are presentation strings. Native call triggers label the optional ID filters
-**Receiving trunk** and **Placing trunk**. The **SIP trunk** device selector
-matches the receiving line. All configured filters must match their respective
+are presentation strings. The **SIP trunk** selector in
+the editor matches the receiving line. In YAML, `inbound_trunk_id` and
+`outbound_trunk_id` match a line by ID. The outgoing line is included only on
+calls that go out on a line. All configured filters must match their respective
 event fields; a call can use different receiving and placing lines.
 
 Public occurrence types are:
@@ -561,15 +562,21 @@ See the [automation examples](AUTOMATION_DIALPLAN.md#automation-contacts).
 The integration provides native HA triggers: `voip_stack.call_started`,
 `voip_stack.call_received`, `voip_stack.route_requested`,
 `voip_stack.call_unanswered`, `voip_stack.call_connected`,
-`voip_stack.call_ended` and `voip_stack.dtmf_received`. Optional filters select
-caller, destination and local/trunk origin. The unanswered trigger uses `for`
+`voip_stack.call_ended`, `voip_stack.call_picked_up`,
+`voip_stack.dtmf_received`, `voip_stack.phone_state_changed`,
+`voip_stack.mailbox_changed` and `voip_stack.voicemail_received`. The cookbook
+lists [the data each trigger passes](AUTOMATION_DIALPLAN.md#use-the-data-a-trigger-passes-to-your-automation)
+and [every option](AUTOMATION_DIALPLAN.md#narrow-a-trigger-with-its-options).
+Optional filters select caller, destination and local/trunk origin. The unanswered trigger uses `for`
 as a duration measured from ringing, cancelled by answering or forwarding.
 
 Call actions inherit the triggering call. Explicit identifiers remain accepted
 for older automations. `voip_stack.wait_for_dtmf` waits for this caller's input
 and exposes its result through `voip_stack.is_dtmf_result` or an optional action
 response. Other conditions are `voip_stack.is_call_state`,
-`voip_stack.is_call_origin` and `voip_stack.is_phone_available`.
+`voip_stack.is_call_origin`, `voip_stack.is_queue_exit_reason`,
+`voip_stack.is_phone_available`, `voip_stack.is_phone_state`,
+`voip_stack.has_ringing_call` and `voip_stack.has_voicemail`.
 
 Use **Add call destination** in VoIP Stack settings to configure a number,
 a SIP address, an automation or a media player. An Automation destination
