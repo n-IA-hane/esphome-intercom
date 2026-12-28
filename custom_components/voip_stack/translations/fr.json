@@ -1821,19 +1821,20 @@
             "name": "Nom",
             "extension": "Poste",
             "pipeline": "Pipeline Assist",
-            "mode": "Mode d'accès"
+            "mode": "Mode d'accès",
+            "advanced_call_context": "Fournir les détails avancés de l'appel"
           },
           "data_description": {
             "extension": "Choisissez un numéro libre, par exemple le 404. Composez-le pour parler à cet assistant.",
             "pipeline": "Choisissez l'assistant vocal Home Assistant qui répond à ce poste.",
-            "mode": "L'assistant interne utilise les autorisations de Home Assistant. Pour un standardiste, choisissez les commandes et les destinations autorisées à l'étape suivante."
+            "mode": "L'assistant interne utilise les autorisations de Home Assistant. Pour un standardiste, choisissez les commandes et les destinations autorisées à l'étape suivante.",
+            "advanced_call_context": "À la réponse, transmettre une seule fois le nom et le numéro de l’appelant, la correspondance dans l’annuaire, la provenance de l’appel et le poste appelé. L’assistant peut alors saluer l’appelant par son nom. Ces données ne prouvent pas son identité. Désactivez cette option pour laisser l’appelant parler en premier."
           }
         },
         "receptionist": {
           "title": "Paramètres du standard",
           "data": {
             "allow_external": "Autoriser les appels externes",
-            "advanced_call_context": "Fournir les détails avancés de l'appel",
             "greeting": "Message d'accueil",
             "waiting_tone": "Signal d'attente",
             "tools": "Commandes d'appel",
@@ -1842,7 +1843,6 @@
           },
           "data_description": {
             "allow_external": "Autorisez l'accueil à répondre aux appels externes. Dans les réglages des appels entrants, choisissez les appels à envoyer à ce poste.",
-            "advanced_call_context": "Transmettez le nom, le numéro, la fiche trouvée, la provenance et le poste appelé en début d'appel. Ces données ne prouvent pas l'identité. Désactivez cette option pour laisser l'appelant parler en premier.",
             "greeting": "La voix choisie lit ce texte au décroché sans envoyer les données de l'appelant à l'agent. Laissez vide pour conserver le début habituel.",
             "waiting_tone": "Réception uniquement. Un court signal retentit après 1,5 seconde si l'agent prépare encore sa réponse.",
             "tools": "La disponibilité et la présence sont deux contrôles indépendants pour tous les comptes SIP autorisés de cet assistant. La présence utilise la zone Domicile.",

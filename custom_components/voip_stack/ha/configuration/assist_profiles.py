@@ -86,7 +86,7 @@ class AssistProfile:
                 raise ValueError("assist_external_requires_receptionist")
             # Older editors saved a tool selection, destinations and a call
             # limit on every profile. None govern an internal Assist call.
-            return cls.internal(identity, name.strip(), extension, pipeline.strip())
+            return cls.internal(identity, name.strip(), extension, pipeline.strip(), advanced=advanced)
         if pipeline.strip() == "preferred":
             raise ValueError("assist_receptionist_pipeline")
         if (("transfer" in tools and not targets)
@@ -99,11 +99,11 @@ class AssistProfile:
 
     def as_data(self):
         common = {"name": self.name, "extension": self.extension, "pipeline": self.pipeline,
-                  "mode": "receptionist" if self.receptionist else "internal"}
+                  "mode": "receptionist" if self.receptionist else "internal",
+                  "advanced_call_context": self.advanced}
         if not self.receptionist:
             return common
-        return {**common, "allow_external": self.external,
-                "advanced_call_context": self.advanced, "max_calls": self.limit,
+        return {**common, "allow_external": self.external, "max_calls": self.limit,
                 **({"greeting": self.greeting} if self.greeting else {}),
                 **({"waiting_tone": True} if self.waiting_tone else {}),
                 "tools": sorted(self.tools), "destinations": sorted(self.destinations)}

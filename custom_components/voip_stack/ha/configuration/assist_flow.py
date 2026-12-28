@@ -63,7 +63,9 @@ class AssistPhoneFlow(ConfigSubentryFlow):
                 errors["base"] = "invalid_assist_phone"
             else:
                 if profile.receptionist and not reception:
-                    self._base = {key: user_input[key] for key in ("name", "extension", "mode", "pipeline")}
+                    self._base = {"name": profile.name, "extension": profile.extension,
+                                  "mode": "receptionist", "pipeline": profile.pipeline,
+                                  "advanced_call_context": profile.advanced}
                     return self._form(None, reception=True)
                 if current is not None:
                     return self.async_update_and_abort(entry, current, data=profile.as_data(), title=profile.name)
@@ -79,6 +81,7 @@ class AssistPhoneFlow(ConfigSubentryFlow):
             pipeline_field: AssistPipelineSelector(),
             vol.Required("mode", default=values.get("mode", "internal")): SelectSelector({
                 "options": ["internal", "receptionist"], "translation_key": "assist_phone_mode", "mode": "dropdown"}),
+            vol.Required("advanced_call_context", default=values.get("advanced_call_context", False)): BooleanSelector(),
         }))
 
     def _receptionist_form(self, previous, values, destinations, errors):
@@ -86,7 +89,6 @@ class AssistPhoneFlow(ConfigSubentryFlow):
                    for key, (name, dial) in sorted(destinations.items(), key=lambda item: item[1][0].casefold())]
         return self.async_show_form(step_id="receptionist", errors=errors, data_schema=vol.Schema({
             vol.Required("allow_external", default=values.get("allow_external", False)): BooleanSelector(),
-            vol.Required("advanced_call_context", default=values.get("advanced_call_context", False)): BooleanSelector(),
             vol.Optional("greeting", default=previous.get("greeting", ""),
                          description={"suggested_value": values.get("greeting", "")}): TextSelector({"multiline": True}),
             vol.Optional("waiting_tone", default=previous.get("waiting_tone", False),

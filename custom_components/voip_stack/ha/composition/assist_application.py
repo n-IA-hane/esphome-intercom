@@ -20,7 +20,7 @@ from ..assist.assist_application import AssistCall
 from ..configuration.assist_profiles import ASSIST_LIMIT, DEFAULT_ASSIST_LIMIT, call_limit, profile_for_entry
 from ..configuration.entry import config_entry
 from ..media.local_application import rollback_application_preparation
-from ..runtime.entry import call_runtime_artifacts as call_registry
+from ..runtime.entry import call_runtime_artifacts as call_registry, require_runtime_data
 from .local_application import attach_local_application
 
 
@@ -69,6 +69,27 @@ async def prepare_assist_application(hass, request):
     _admit_assist(hass, request)
 
 
+def _internal_opening(hass, session, profile):
+    """Describe the admitted account, never a caller's self-reported SIP display name."""
+    from ..assist.assist_pipeline import build_call_connected_intent
+
+    runtime = require_runtime_data(hass)
+    origin = session.routing_origin
+    account = runtime.endpoints.get(session.participants.source_endpoint_id)
+    principal = origin.original_caller_account_username
+    name = number = ""
+    listed = False
+    if (account is not None and not session.routing_permissions.registration_only_caller
+            and (origin.origin == "ha" or (origin.origin == "extension" and principal
+                 and principal.casefold() == account.username.casefold()))):
+        name = account.name
+        number = account.extension or (account.username if account.username.isdigit() else "")
+        row = runtime.directory.get(account.endpoint_id) if runtime.directory is not None else None
+        listed = bool(row and row.enabled)
+    return build_call_connected_intent(caller=name, caller_id=number, caller_in_phonebook=listed,
+        source=origin.origin or origin.ingress, called_extension=profile.extension, include_advanced_context=True)
+
+
 async def enter_assist_application(hass, request, local_ip):
     """Install Assist policy through the same PCM application boundary."""
     from ..assist.assist_pipeline import AssistConversation, AssistServices, build_call_connected_intent
@@ -82,7 +103,9 @@ async def enter_assist_application(hass, request, local_ip):
         return ApplicationResult.refused(error.cause, error.code)
     source = request.source
     prompt = ""
-    if profile.advanced:
+    if profile.advanced and not profile.receptionist:
+        prompt = _internal_opening(hass, request.session, profile)
+    elif profile.advanced:
         entries = [*registered_roster_entries(hass), *manual_roster_entries(hass)]
         caller_entry = roster_entry_for_target(source.routing_caller, entries)
         if caller_entry is None:

@@ -1821,19 +1821,20 @@
             "name": "Název",
             "extension": "Linka",
             "pipeline": "Pipeline Assist",
-            "mode": "Režim přístupu"
+            "mode": "Režim přístupu",
+            "advanced_call_context": "Poskytnout rozšířené údaje o hovoru"
           },
           "data_description": {
             "extension": "Zvolte volné číslo, například 404. Vytočte ho, když chcete mluvit s tímto asistentem.",
             "pipeline": "Vyberte hlasového asistenta Home Assistant, který bude odpovídat na této lince.",
-            "mode": "Interní asistent používá oprávnění nastavená v Home Assistant. Pro recepční v dalším kroku vyberte ovládání hovorů a povolené cíle."
+            "mode": "Interní asistent používá oprávnění nastavená v Home Assistant. Pro recepční v dalším kroku vyberte ovládání hovorů a povolené cíle.",
+            "advanced_call_context": "Po přijetí hovoru jednou odešlete jméno a číslo volajícího, shodu v telefonním seznamu, původ hovoru a volanou klapku. Asistent pak může volajícího pozdravit jménem. Tyto údaje neověřují totožnost. Pokud má první promluvit volající, nechte volbu vypnutou."
           }
         },
         "receptionist": {
           "title": "Nastavení recepční",
           "data": {
             "allow_external": "Povolit externí hovory",
-            "advanced_call_context": "Poskytnout rozšířené údaje o hovoru",
             "greeting": "Uvítání recepční",
             "waiting_tone": "Tón při čekání",
             "tools": "Ovládání hovoru",
@@ -1842,7 +1843,6 @@
           },
           "data_description": {
             "allow_external": "Povolte recepci přijímat externí hovory. V nastavení příchozích hovorů vyberte, které hovory mají směřovat na tuto linku.",
-            "advanced_call_context": "Na začátku hovoru se odešle jméno, číslo, nalezený kontakt, původ hovoru a volaná linka. Tyto údaje neověřují totožnost. Pokud má první promluvit volající, nechte volbu vypnutou.",
             "greeting": "Po přijetí hovoru přečte vybraný hlas tento text bez odeslání údajů o volajícím agentovi. Prázdné pole zachová obvyklý začátek hovoru.",
             "waiting_tone": "Pouze pro recepční. Pokud agent stále připravuje odpověď, po 1,5 sekundy zazní krátký tón.",
             "tools": "Dostupnost telefonu a přítomnost osoby lze ověřovat nezávisle pro všechny povolené SIP účty tohoto asistenta. Přítomnost vychází ze zóny Domov.",

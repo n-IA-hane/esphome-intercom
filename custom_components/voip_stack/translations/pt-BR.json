@@ -1821,19 +1821,20 @@
             "name": "Nome",
             "extension": "Ramal",
             "pipeline": "Pipeline do Assist",
-            "mode": "Modo de acesso"
+            "mode": "Modo de acesso",
+            "advanced_call_context": "Fornecer detalhes avançados da chamada"
           },
           "data_description": {
             "extension": "Escolha um número livre, como 404. Disque esse número para falar com o assistente.",
             "pipeline": "Escolha o assistente de voz do Home Assistant que atende neste ramal.",
-            "mode": "O assistente interno usa as permissões já definidas no Home Assistant. Para a recepcionista, escolha os comandos e os destinos autorizados na próxima etapa."
+            "mode": "O assistente interno usa as permissões já definidas no Home Assistant. Para a recepcionista, escolha os comandos e os destinos autorizados na próxima etapa.",
+            "advanced_call_context": "Ao atender, envie uma única vez o nome e o número de quem ligou, a correspondência na agenda, a origem da chamada e o ramal discado. O assistente poderá cumprimentar a pessoa pelo nome. Esses dados não comprovam a identidade. Desative para deixar quem ligou falar primeiro."
           }
         },
         "receptionist": {
           "title": "Configurações da recepcionista",
           "data": {
             "allow_external": "Permitir chamadas externas",
-            "advanced_call_context": "Fornecer detalhes avançados da chamada",
             "greeting": "Saudação da recepção",
             "waiting_tone": "Sinal de espera",
             "tools": "Controles de chamada",
@@ -1842,7 +1843,6 @@
           },
           "data_description": {
             "allow_external": "Permita que a recepção atenda chamadas externas. Nas configurações de chamadas recebidas, escolha quais serão encaminhadas para este ramal.",
-            "advanced_call_context": "Envie nome, número, contato encontrado, origem e ramal discado no início da chamada. Esses dados não comprovam a identidade. Desative para deixar quem ligou falar primeiro.",
             "greeting": "A voz selecionada lê o texto ao atender, sem enviar os dados de quem ligou ao agente. Deixe em branco para manter o início habitual.",
             "waiting_tone": "Somente para recepção. Um sinal curto toca após 1,5 segundo se o agente ainda estiver preparando a resposta.",
             "tools": "Disponibilidade do telefone e presença são consultas independentes para todas as contas SIP autorizadas deste assistente. A presença considera a zona Casa.",

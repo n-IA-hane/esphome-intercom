@@ -1821,19 +1821,20 @@
             "name": "Name",
             "extension": "Nebenstelle",
             "pipeline": "Assist-Pipeline",
-            "mode": "Zugriffsmodus"
+            "mode": "Zugriffsmodus",
+            "advanced_call_context": "Erweiterte Anrufdetails bereitstellen"
           },
           "data_description": {
             "extension": "Wählen Sie eine freie Nummer, zum Beispiel 404. Rufen Sie sie an, um mit diesem Assistenten zu sprechen.",
             "pipeline": "Wähle den Sprachassistenten von Home Assistant für diese Nebenstelle.",
-            "mode": "Interne Assistenten verwenden die in Home Assistant festgelegten Berechtigungen. Für den Empfang wählst du im nächsten Schritt die Anrufsteuerung und die erlaubten Ziele."
+            "mode": "Interne Assistenten verwenden die in Home Assistant festgelegten Berechtigungen. Für den Empfang wählst du im nächsten Schritt die Anrufsteuerung und die erlaubten Ziele.",
+            "advanced_call_context": "Beim Abheben einmalig Name und Nummer des Anrufers, Telefonbuchtreffer, Herkunft des Anrufs und gewählte Nebenstelle senden. So kann der Assistent den Anrufer mit Namen begrüßen. Diese Angaben bestätigen keine Identität. Lassen Sie die Option aus, damit der Anrufer zuerst spricht."
           }
         },
         "receptionist": {
           "title": "Empfangseinstellungen",
           "data": {
             "allow_external": "Externe Anrufe zulassen",
-            "advanced_call_context": "Erweiterte Anrufdetails bereitstellen",
             "greeting": "Begrüßung am Empfang",
             "waiting_tone": "Warteton",
             "tools": "Anrufsteuerung",
@@ -1842,7 +1843,6 @@
           },
           "data_description": {
             "allow_external": "Erlauben Sie dem Empfang, externe Anrufe anzunehmen. Legen Sie bei den eingehenden Anrufen fest, welche diese Nebenstelle erreichen.",
-            "advanced_call_context": "Zu Beginn werden Name, Nummer, Telefonbucheintrag, Herkunft und gewählte Nebenstelle gesendet. Diese Angaben belegen keine Identität. Lassen Sie die Option aus, damit der Anrufer zuerst spricht.",
             "greeting": "Die gewählte Stimme liest diesen Text bei der Rufannahme vor, ohne Anruferdaten an den Agenten zu senden. Leer lassen, um den bisherigen Ablauf beizubehalten.",
             "waiting_tone": "Nur für den Empfang. Nach 1,5 Sekunden ertönt ein kurzer Ton, falls der Agent noch an der Antwort arbeitet.",
             "tools": "Telefonische Erreichbarkeit und Anwesenheit lassen sich für alle freigegebenen SIP-Konten dieses Assistenten getrennt abfragen. Die Anwesenheit bezieht sich auf die Heimzone.",

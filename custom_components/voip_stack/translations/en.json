@@ -1821,19 +1821,20 @@
             "name": "Name",
             "extension": "Extension",
             "pipeline": "Assist pipeline",
-            "mode": "Access mode"
+            "mode": "Access mode",
+            "advanced_call_context": "Provide advanced call details"
           },
           "data_description": {
             "extension": "Choose an unused number, such as 404. Dial it to speak to this assistant.",
             "pipeline": "Choose the Home Assistant voice assistant that answers this extension.",
-            "mode": "Internal calls start Assist with its existing Home Assistant permissions. For a receptionist, continue to choose call controls and approved destinations."
+            "mode": "Internal calls start Assist with its existing Home Assistant permissions. For a receptionist, continue to choose call controls and approved destinations.",
+            "advanced_call_context": "On answer, send the caller’s name, number, phonebook match, call origin and dialed extension once. The assistant can then greet the caller by name. These details do not verify identity. Leave this off to let the caller speak first."
           }
         },
         "receptionist": {
           "title": "Receptionist settings",
           "data": {
             "allow_external": "Allow external calls",
-            "advanced_call_context": "Provide advanced call details",
             "greeting": "Receptionist greeting",
             "waiting_tone": "Waiting tone",
             "tools": "Call controls",
@@ -1842,7 +1843,6 @@
           },
           "data_description": {
             "allow_external": "Let the receptionist answer outside callers. Choose which calls reach this extension in your incoming call settings.",
-            "advanced_call_context": "Send the caller's name, number, Phonebook match, call origin and dialed extension when the call starts. These details do not verify identity. Leave this off to let the caller speak first.",
             "greeting": "The selected voice reads this text on answer, without sending caller details to the agent. Leave blank for the usual opening.",
             "waiting_tone": "Receptionist only. Play a short tone after 1.5 seconds if the agent is still preparing its reply.",
             "tools": "Phone availability and presence are separate checks. Each applies to all approved SIP accounts for this assistant. Presence uses the linked person's Home zone.",

@@ -123,8 +123,10 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
     key = lab.entry.entry_id, ASSIST_SUBENTRY
     form = await flows.async_init(key, context={"source": "user"})
     assert form["type"] == "form" and form["step_id"] == "user"
-    basic = {"name": "Office", "extension": "403", "pipeline": "office", "mode": "internal"}
+    basic = {"name": "Office", "extension": "403", "pipeline": "office", "mode": "internal",
+             "advanced_call_context": False}
     assert set(form["data_schema"].schema) == set(basic)
+    assert form["data_schema"]({})["advanced_call_context"] is False
     for overrides, code in [
         ({"extension": "402"}, "assist_phone_conflict"),
         ({"extension": "call"}, "invalid_assist_phone"),
@@ -150,22 +152,26 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
     edit = await flows.async_init(key, context={"source": "reconfigure", "subentry_id": record.identity})
     assert set(edit["data_schema"].schema) == set(basic)
     reception = {"name": "Reception", "extension": "405", "pipeline": "reception", "mode": "receptionist"}
+    options = await flows.async_configure(edit["flow_id"], {**reception, "advanced_call_context": True})
+    conflict = await flows.async_configure(edit["flow_id"], {**options["data_schema"]({}), "greeting": "Hello"})
+    assert conflict["errors"] == {"base": "assist_greeting_invalid"}
+    flows.async_abort(edit["flow_id"])
+    edit = await flows.async_init(key, context={"source": "reconfigure", "subentry_id": record.identity})
     options = await flows.async_configure(edit["flow_id"], reception)
     assert options["step_id"] == "receptionist"
     assert set(options["data_schema"].schema) == {
-        "allow_external", "advanced_call_context", "greeting", "waiting_tone", "tools", "destinations", "max_calls"}
+        "allow_external", "greeting", "waiting_tone", "tools", "destinations", "max_calls"}
     assert "self_dnd" not in options["data_schema"].schema["tools"].config["options"]
     assert options["data_schema"]({})["tools"] == ["status", "hangup"]
     assert profile_current(lab.hass, record)
     for override, code in [
-        ({"greeting": "Hello", "advanced_call_context": True}, "assist_greeting_invalid"),
         ({"tools": ["transfer"]}, "assist_transfer_targets"),
         ({"tools": ["presence"]}, "assist_transfer_targets"),
     ]:
         options = await flows.async_configure(edit["flow_id"], {**options["data_schema"]({}), **override})
         assert options["errors"] == {"base": code}
     done = await flows.async_configure(edit["flow_id"], {
-        "allow_external": True, "advanced_call_context": False, "destinations": [], "tools": [],
+        "allow_external": True, "destinations": [], "tools": [],
         "max_calls": 2, "greeting": "Welcome", "waiting_tone": True})
     assert done["type"] == "abort" and done["reason"] == "reconfigure_successful"
     (updated,) = profiles(lab.entry)
@@ -752,7 +758,7 @@ async def test_trial_receptionist_can_choose_one_account_without_affecting_other
     data = profile_data(name="Trial", mode="receptionist", pipeline="reception",
                         tools=["transfer"], destinations=[key])
     options = await flows.async_configure(form["flow_id"],
-        {key: data.pop(key) for key in ("name", "extension", "mode", "pipeline")})
+        {key: data.pop(key) for key in ("name", "extension", "mode", "pipeline", "advanced_call_context")})
     assert options["step_id"] == "receptionist"
     result = await flows.async_configure(options["flow_id"], data)
     assert result["type"] == "create_entry"

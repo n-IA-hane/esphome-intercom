@@ -1821,19 +1821,20 @@
             "name": "Nome",
             "extension": "Interno",
             "pipeline": "Pipeline Assist",
-            "mode": "Modalità di accesso"
+            "mode": "Modalità di accesso",
+            "advanced_call_context": "Fornisci dettagli avanzati sulla chiamata"
           },
           "data_description": {
             "extension": "Scegli un numero libero, ad esempio 404. Componilo per parlare con questo assistente.",
             "pipeline": "Scegli l'assistente vocale di Home Assistant che risponde a questo interno.",
-            "mode": "L'assistente interno usa i permessi già impostati in Home Assistant. Se scegli la receptionist, nella schermata successiva puoi impostare i comandi e le destinazioni autorizzate."
+            "mode": "L'assistente interno usa i permessi già impostati in Home Assistant. Se scegli la receptionist, nella schermata successiva puoi impostare i comandi e le destinazioni autorizzate.",
+            "advanced_call_context": "Alla risposta invia una sola volta nome e numero del chiamante, corrispondenza in rubrica, provenienza e interno chiamato. L’assistente può così salutare chi chiama per nome. Questi dati non provano l’identità. Lascia disattivato se vuoi che parli prima il chiamante."
           }
         },
         "receptionist": {
           "title": "Impostazioni della receptionist",
           "data": {
             "allow_external": "Consenti chiamate esterne",
-            "advanced_call_context": "Fornisci dettagli avanzati sulla chiamata",
             "greeting": "Saluto del receptionist",
             "waiting_tone": "Segnale di attesa",
             "tools": "Comandi di chiamata",
@@ -1842,7 +1843,6 @@
           },
           "data_description": {
             "allow_external": "Permetti al receptionist di rispondere a chi chiama da fuori. Nelle impostazioni delle chiamate in ingresso scegli quali chiamate inviare a questo interno.",
-            "advanced_call_context": "A inizio chiamata invia nome, numero, contatto trovato in rubrica, provenienza e interno chiamato. Questi dati non provano chi stia chiamando. Lascia disattivato se vuoi che parli prima il chiamante.",
             "greeting": "La voce scelta legge questo testo alla risposta, senza inviare i dati del chiamante all'agente. Lascia vuoto per mantenere l'avvio abituale.",
             "waiting_tone": "Solo per il receptionist. Dopo 1,5 secondi emette un breve segnale se l'agente sta ancora preparando la risposta.",
             "tools": "Disponibilità telefonica e presenza della persona sono due verifiche indipendenti. Ciascuna vale per tutti gli account SIP autorizzati per questo assistente. La presenza si basa sulla zona Casa.",
