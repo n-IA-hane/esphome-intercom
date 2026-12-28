@@ -185,3 +185,62 @@ async def test_host_prepares_consumer_and_format_changes_without_local_dsp():
                 assert leg.encoder._codec is None and leg.encoder._converter is None
         finally:
             await leg.close()
+
+
+@pytest.mark.parametrize("state", ["talk", "held", "receive_only", "replaced", "two_way"])
+async def test_worker_starts_only_the_public_leg_and_stops_when_media_flows(state, caplog):
+    """Stop startup silence as soon as the path carries RTP or is withdrawn."""
+    caplog.set_level("INFO", logger="custom_components.voip_stack")
+    failures = []
+    engine = AudioEngine(failures.append)
+    loop = asyncio.get_running_loop()
+    with ExitStack() as stack:
+        left, source = _worker_leg(stack, engine, PCMA)
+        right, sink = _worker_leg(stack, engine, PCMA)
+        right.nat_traversal = True
+        if state in {"held", "receive_only"}:
+            right.prepare_media_update(replace(right.contract, remote_audio_connection_held=state == "held",
+                local_audio_direction="recvonly" if state == "receive_only" else "sendrecv")).commit()
+        relay = SipRtpRelay(left_media=left, right_media=right)
+
+        async def receive():
+            raw, address = await asyncio.wait_for(loop.sock_recvfrom(sink, 4096), 2)
+            assert address[:2] == ("127.0.0.1", right.local_port)
+            return rtp.parse_packet(raw)
+
+        try:
+            await relay.start()
+            if state in {"talk", "replaced", "two_way"}:
+                first, second = await receive(), await receive()
+                assert first.payload_type == second.payload_type == PCMA.payload_type
+                assert first.payload == second.payload == g711.s16le_to_alaw(bytes(320))
+                assert (second.sequence - first.sequence) & 65535 == 1
+                assert (second.timestamp - first.timestamp) & 0xFFFFFFFF == 160
+                if state == "replaced":
+                    await relay.stop()
+                else:
+                    # No codec hop or SSRC change on the first real voice frame.
+                    voice = bytes(range(160))
+                    await loop.sock_sendto(source, rtp.build_packet(rtp.RtpPacket(8, 201, 1400, 7, voice)),
+                        ("127.0.0.1", left.local_port))
+                    packet = await receive()
+                    assert packet.payload == voice
+                    assert packet.ssrc == first.ssrc == second.ssrc
+                    assert (packet.sequence - second.sequence) & 65535 == 1
+                    assert (packet.timestamp - second.timestamp) & 0xFFFFFFFF == 160
+            # Cross the slower retry even if the answering peer never sends audio.
+            await asyncio.sleep(.65)
+            for sock in (source, sink):
+                with pytest.raises(BlockingIOError):
+                    sock.recvfrom(4096)
+            if state == "two_way":
+                # A final packet just before hangup may miss the last statistics report.
+                await loop.sock_sendto(sink, rtp.build_packet(rtp.RtpPacket(8, 41, 640, 9, voice)),
+                    ("127.0.0.1", right.local_port))
+                assert rtp.parse_packet(await asyncio.wait_for(loop.sock_recv(source, 4096), 2)).payload == voice
+        finally:
+            await relay.stop()
+            await asyncio.gather(left.close(), right.close())
+            await engine.close()
+        assert not engine.ports and not failures
+        assert ("Check the advertised media address and NAT port mapping" in caplog.text) == (state == "talk")

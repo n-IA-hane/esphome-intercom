@@ -59,7 +59,9 @@ def acquire_audio_leg(
         return current
     try:
         stream.inbound_media = getattr(contract, "inbound_media", None)
-        return AudioMediaLeg(accepted, stream, sender=sender, internal_peer=internal_peer)
+        owner = AudioMediaLeg(accepted, stream, sender=sender, internal_peer=internal_peer)
+        owner.nat_traversal = stream.inbound_media is not None
+        return owner
     except BaseException:
         if stream._start_task is None and not stream.state and stream.attachment is None:
             stream.discard_unstarted()
@@ -113,6 +115,8 @@ class SipAudioAcquisition:
                 rtp_socket=client.audio_rtp_socket,
                 rtcp_socket=client.audio_rtcp_socket,
                 sender=client.audio_rtp_source)
+            owner.nat_traversal = bool(client.media_endpoints.get("audio") or (
+                client.prepare_media is not None and client.media_ip != client.local_ip))
             client.audio_rtp_socket = client.audio_rtcp_socket = None
         client.audio_media = owner
         self.registry.attach_leg_media(session.call_id, leg.leg_id, "audio", owner)

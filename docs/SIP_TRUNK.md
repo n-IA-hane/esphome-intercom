@@ -632,9 +632,26 @@ the provider where to send SIP messages.
 - **Direct** advertises the local address. Use it when the provider can
   reach the PBX directly, for example on a routed LAN or VPN.
 
-Verify that the provider can reach the advertised ports. Address discovery
-does not configure your router. Test an incoming call with audio in both
-directions, put it on hold, resume it and hang up from the provider side.
+**Check a mobile diversion behind NAT**
+
+Call a direct number from outside while its extension is offline and
+**When unavailable** points to a mobile. Answer on the mobile and speak
+in both directions. Also try hold, resume and hangup. A successful call to
+voicemail alone can hide a problem because the greeting sends audio first.
+
+When the PBX connects two SIP calls, each quiet trunk behind NAT starts
+the path to its provider with silence in the agreed codec. The audio
+engine uses the same UDP port, sequence and clock as the voice. If the
+first packet gets lost, it tries again after one audio frame. It stops
+sending startup silence as soon as traffic flows on that leg.
+
+At hangup, an INFO message identifies the local UDP port if the PBX sent
+media on a two-way trunk and received no RTP at all. Compare the public
+address and port in the SDP with the source of outgoing RTP at the router.
+A router may assign a different port for the provider than for STUN, even when both
+use the same local socket. In that case use a consistent mapping for the
+PBX media range on the public IP used for RTP. The SIP registration can
+use a different address. VoIP Stack never changes router rules.
 
 Why this matters for video: some cameras send their H.264 decoding parameters
 only at call startup. A PBX that first sends video to an unreachable private

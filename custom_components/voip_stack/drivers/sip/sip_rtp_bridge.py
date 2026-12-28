@@ -303,6 +303,7 @@ class SipRtpRelay:
         self.video_upgrade = ConnectionVideoUpgrade()
         self._stop_signal = asyncio.Event()
         self._dtmf_tasks, self._dtmf_report_maps, self._dtmf_fallback_presses = set(), {}, {}
+        self._nat_starters = {}
         self._cn_timers = {}
         self._cn_generations = {"left": 0, "right": 0}
         self._audio_observers = {}
@@ -418,12 +419,14 @@ class SipRtpRelay:
         if not prepared or not all(item.attachment.current for item in prepared):
             raise StaleMediaConnection("The prepared audio connection was not committed")
         self._connection.attachments = tuple(item.attachment for item in prepared)
+        self._start_nat()
 
     def commit(self):
         self.validate()
         self._connection.commit()
         from .dialog_signaling import publish_connection_identity
         publish_connection_identity(self.prepared_attachments)
+        self._start_nat()
 
     async def start(self):
         async with self._lifecycle_lock:
@@ -443,6 +446,9 @@ class SipRtpRelay:
         if self._stop_task is None:
             self._stop_requested = self._released = True
             self.video_upgrade.close()
+            for starter in self._nat_starters.values():
+                starter.cancel()
+            self._nat_starters.clear()
             self.left_to_right_clock.reset()
             self.right_to_left_clock.reset()
             self._stop_signal.set()
@@ -766,6 +772,35 @@ class SipRtpRelay:
         if self.connected and not self._stop_requested:
             source.tick_pcm()
             self._arm_comfort_noise(side)
+
+    def _start_nat(self):
+        # STUN discovered a public mapping, but a port-restricted router
+        # can still drop RTP until this socket sends to the actual peer.
+        from ...core.transactions import after_commit
+        for side, leg in (("left", self.left_media), ("right", self.right_media)):
+            if leg.nat_traversal and leg.control is None:
+                after_commit(lambda side=side: self._prime_nat(side, 0))
+
+    def _prime_nat(self, side, sent):
+        leg = getattr(self, side + "_media")
+        self._nat_starters.pop(side, None)
+        # Real traffic in either direction has already established the path.
+        if (leg.rx_packets or leg.tx_packets != sent or not leg.can_receive
+                or leg.has_pending_pcm or leg.contract.audio_source_hint):
+            return
+        if not self.prime_silence(side):
+            return
+        leg.counters["rtp_startup"] = leg.tx_packets
+        # Give a lost opener one more packet at the negotiated cadence.
+        # Allow a slow answerer to start listening before going idle.
+        if sent == 0:
+            interval = leg.encoder.fmt.frame_ms / 1000
+        elif sent == 1:
+            interval = 0.5
+        else:
+            interval = 15.0  # RFC 6263 section 7, UDP
+        self._nat_starters[side] = asyncio.get_running_loop().call_later(
+            interval, self._prime_nat, side, leg.tx_packets)
 
     def prime_silence(self, side):
         leg = getattr(self, side + "_media")

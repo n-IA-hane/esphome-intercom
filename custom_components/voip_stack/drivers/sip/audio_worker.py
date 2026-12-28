@@ -139,7 +139,7 @@ class AudioWorker:
                 port.snapshot()
             self.timer = asyncio.get_running_loop().call_later(.25, self.report)
 
-    async def open(self, fds, key, fields, sender, internal_peer, reporting):
+    async def open(self, fds, key, fields, sender, internal_peer, reporting, nat_traversal=False):
         sockets = []
         try:
             while fds:
@@ -151,6 +151,7 @@ class AudioWorker:
             stream = MediaStream(rtp.getsockname()[1], rtp_socket=rtp, rtcp_socket=rtcp)
             leg = AudioMediaLeg(contract_from(fields), stream, sender=AudioRtpSenderState(**sender),
                                 internal_peer=internal_peer)
+            leg.nat_traversal = nat_traversal
             try:
                 await leg.start(reporting=reporting)
             except BaseException:
@@ -246,6 +247,8 @@ class AudioWorker:
                 await self.retire(port.route)
             finally:
                 await port.leg.close()
+            if port.leg.nat_traversal:
+                return port.leg.counters
 
     async def handle(self, op, args, data, fds):
         if op == "open":

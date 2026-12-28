@@ -20,6 +20,11 @@ An incoming call now uses the line's media address settings, including
 when you put the caller on hold and resume. Each registered UDP line can
 advertise the public SIP address and port its provider observed.
 
+If an outside caller reaches an offline extension that forwards to a
+mobile, the PBX starts audio on both provider lines behind NAT. This lets
+the router admit the caller's voice even when neither side has spoken yet.
+[Check a mobile diversion](docs/SIP_TRUNK.md#incoming-and-outgoing-media-through-nat)
+
 On a voice call between SIP phones, either side can request video later.
 Both sides must accept the change. If the other party declines, the voice
 call continues.

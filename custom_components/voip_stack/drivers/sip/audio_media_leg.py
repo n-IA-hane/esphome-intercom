@@ -485,6 +485,7 @@ class AudioMediaLeg:
         if "audio_leg" in stream.state:
             raise RuntimeError("The stream already owns an audio leg")
         self.control = None
+        self.nat_traversal = False
         self.contract, self.stream = contract, stream
         # Local adapters have a known permanent counterpart. External SIP legs
         # intentionally retain symmetric RTP, even when their address is local.

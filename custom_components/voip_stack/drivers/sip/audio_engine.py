@@ -15,7 +15,7 @@ import logging
 
 from ...core.dtmf import RtpDtmfReport, telephone_event_code
 from ...core.task_runtime import create_deferred_task
-from ...core.trace import call_progress
+from ...core.trace import call_progress, trace_call
 from ...core.transactions import after_commit
 from ...pbx.bridge.application_pcm import ApplicationPcmAttachment
 from ...pbx.bridge.pcm_connection import PcmDuplexConnection
@@ -159,7 +159,7 @@ class AudioEngine:
         stream = leg.stream
         try:
             await port.process.request("open", port.key, describe(leg.contract),
-                asdict(leg.sender), leg.internal_peer, leg._reports_started,
+                asdict(leg.sender), leg.internal_peer, leg._reports_started, leg.nat_traversal,
                 fds=(stream.rtp_socket.fileno(), stream.rtcp_socket.fileno()))
         except BaseException:
             await port.close()
@@ -221,7 +221,18 @@ class AudioControl:
         if self.engine.ports.pop(self.key, None) is not None:
             self.invalidate()
             if self.process.running:
-                await self.process.request("release", self.key)
+                # Use final counts, not a periodic snapshot taken before the last RTP arrived.
+                counts = await self.process.request("release", self.key)
+                if counts is not None and self.leg.nat_traversal:
+                    leg = self.leg
+                    leg.counters.update(counts)
+                    if (leg.contract.local_audio_direction == "sendrecv"
+                            and not leg.contract.remote_audio_connection_held
+                            and leg.tx_packets > counts.get("rtp_startup", 0) and not leg.rx_packets):
+                        trace_call(_LOGGER, leg.contract.call_id,
+                            "Trunk audio | UDP %s sent %s RTP packets and received none | "
+                            "Check the advertised media address and NAT port mapping",
+                            leg.local_port, leg.tx_packets, level=logging.INFO)
 
     def changed(self):
         after_commit(self.publish)
