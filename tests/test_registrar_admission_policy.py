@@ -109,6 +109,34 @@ async def test_failure_window_stale_nonce_block_expiry_source_isolation_and_noti
     assert not registrar.authentication_failures
 
 
+async def test_remote_phone_reconnects_and_slow_bad_credentials_are_counted_separately(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(sip_registrar, "time", SimpleNamespace(time=time.time, monotonic=lambda: clock[0]))
+    blocks = []
+    registrar = owner(configured_registrar_policy(
+        auth_failure_threshold=5, auth_failure_window=600, auth_block_duration=21600,
+    ), on_source_block=lambda *block: blocks.append(block))
+    address = ("192.0.2.10", 5060)
+
+    # Reconnects, including retries of the same transaction, do not consume
+    # the failure budget. Only distinct rejected credentials count.
+    for seq in range(1, 13):
+        challenge = await registrar.handle_register(request(registrar, seq, None), address, "UDP")
+        assert challenge.status == 401
+    assert (await registrar.handle_register(request(registrar, 13), address, "UDP")).status == 200
+    assert not registrar.authentication_failures
+
+    for seq in range(14, 19):
+        clock[0] += 90
+        attempt = request(registrar, seq, "incorrect")
+        for _ in range(2):
+            response = await registrar.handle_register(attempt, address, "UDP")
+            assert response.status == (403 if seq == 18 else 401)
+    assert blocks == [(address[0], 21600)]
+    assert (await registrar.handle_register(request(registrar, 19), (address[0], 5070), "TCP")).status == 403
+    assert (await registrar.handle_register(request(registrar, 20), ("192.0.2.11", 5060), "UDP")).status == 200
+
+
 async def test_failed_authentication_memory_and_nonce_budgets_remain_bounded():
     registrar = owner(configured_registrar_policy(auth_failure_threshold=2))
     for index in range(sip_registrar.MAX_AUTH_FAILURE_SOURCES + 20):
