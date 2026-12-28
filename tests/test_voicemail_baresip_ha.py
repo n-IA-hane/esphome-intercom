@@ -20,6 +20,7 @@ from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoin
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 from custom_components.voip_stack.ha.configuration.store import config_entry
+from .support.shared_codec_peer import measure_tone, tone_pcm
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 
 pytestmark = [pytest.mark.ha, pytest.mark.skipif(shutil.which("baresip") is None, reason="baresip is not installed")]
@@ -71,8 +72,11 @@ async def test_baresip_registers_gets_mwi_plays_and_deletes_message(trunks, tmp_
     monkeypatch.setattr(voicemail_config, "voice_engine", lambda *_: SimpleNamespace(available=True))
     archive = await get_archive(lab.hass)
     writer = await archive.begin("baresip", caller="Lab delivery")
-    for _ in range(25):
-        assert writer.offer(struct.pack("<3200h", *([2200] * 3200)), AudioFormat(16000, frame_ms=20))
+    # A constant offset can disappear in a speech codec. Identify a signal
+    # distinct from the test phone's own 550 Hz microphone on the return path.
+    tone = tone_pcm(16000, 1100, seconds=0.2)
+    for _ in range(5):
+        assert writer.offer(tone, AudioFormat(16000, frame_ms=20))
     message = await writer.finish()
     config = tmp_path / "baresip"
     config.mkdir()
@@ -121,7 +125,9 @@ module_app mwi.so
         await asyncio.to_thread(peer.wait_for, "Voice-Message: 1/0", 5)
         assert peer.output.count("mwi: subscribing to messages") == 1
         await asyncio.to_thread(peer.dial, dial)
-        await asyncio.to_thread(peer.digits, "01#2", 0.3)
+        await asyncio.to_thread(peer.digits, "01#", 0.3)
+        await asyncio.to_thread(peer.wait_for, "Voice-Message: 0/1", 5)
+        await asyncio.to_thread(peer.digits, "2", 0.3)
         await asyncio.wait_for(deleted.wait(), 5)
         await asyncio.to_thread(peer.wait_for, "Voice-Message: 0/0", 5)
         assert not archive.list("baresip")
@@ -137,8 +143,12 @@ module_app mwi.so
         assert len(decoded_files) == 1
         wav = decoded_files[0]
         with wave.open(str(wav), "rb") as audio:
-            samples = struct.unpack(f"<{audio.getnframes() * audio.getnchannels()}h", audio.readframes(audio.getnframes()))
-            assert any(2000 <= abs(sample) <= 2400 for sample in samples)
+            assert audio.getnchannels() == 1 and audio.getsampwidth() == 2
+            pcm = audio.readframes(audio.getnframes())
+            samples = struct.unpack(f"<{len(pcm) // 2}h", pcm)
+            # Ignore silence recorded while the phone hangs up.
+            end = next((i + 1 for i in reversed(range(len(samples))) if abs(samples[i]) > 1000), 0)
+            measure_tone(pcm[:2 * end], audio.getframerate(), 1100)
         evidence.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(wav, evidence / "received.wav")
         (evidence / "baresip.log").write_text(peer.output)

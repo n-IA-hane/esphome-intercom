@@ -19,6 +19,7 @@ from tests.terminal_test_inputs import legacy_intent_from
 from .support.sip_policy import configured_registrar_policy
 
 import asyncio
+import json
 import re
 import struct
 from pathlib import Path
@@ -774,7 +775,9 @@ async def test_reinvite_during_voicemail_keeps_recording_at_each_native_rate(mai
         path = archive.segment_path(entry["id"], "kitchen")
         assert path.parent.name == "Kitchen"
         assert path.parent.parent.name == "VoIP_Stack"
-        assert [item for item in path.parent.iterdir() if item.is_file()] == [path]
+        metadata = path.with_suffix(".json")
+        assert {item for item in path.parent.iterdir() if item.is_file()} == {path, metadata}
+        assert json.loads(metadata.read_text()) == entry
         assert not list(archive.root.parent.rglob("*.wav"))
     finally:
         unsub()
