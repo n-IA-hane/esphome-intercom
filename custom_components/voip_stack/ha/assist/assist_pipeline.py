@@ -12,7 +12,7 @@ uses its VoiceCommandSegmenter to retain the first syllable.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from collections import deque
 from collections.abc import AsyncGenerator
@@ -114,6 +114,7 @@ class AssistTurn:
     output: asyncio.Task[None] | None = None
     failed: bool = False
     recognized: str = ""
+    tts_token: str = field(default="", repr=False)
     waiting: asyncio.Task[None] | None = None
 
 
@@ -241,11 +242,18 @@ class AssistConversation:
                 event.data,
             )
             return
-        if event_type != "tts-end" or not event.data:
+        if not event.data or turn.output is not None:
             return
-        output = event.data.get("tts_output") or {}
-        token = str(output.get("token") or "")
-        if not token or turn.output is not None:
+        if event_type == "run-start":
+            turn.tts_token = str((event.data.get("tts_output") or {}).get("token") or "")
+            return
+        if event_type == "intent-progress" and event.data.get("tts_start_streaming"):
+            token = turn.tts_token
+        elif event_type == "tts-end":
+            token = str((event.data.get("tts_output") or {}).get("token") or "")
+        else:
+            return
+        if not token:
             return
         turn.output = self._call.spawn(self._stream_tts(token),
             name=f"assist-tts:{id(self):x}")

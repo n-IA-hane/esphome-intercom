@@ -479,6 +479,57 @@ def test_tts_stream_accepts_arbitrary_provider_chunk_boundaries(tts_module) -> N
     asyncio.run(run())
 
 
+def test_streaming_assist_plays_first_frame_before_intent_end_only_once(tts_module) -> None:
+    async def run() -> None:
+        session = _session()
+        conversation = session.conversation
+        turn = conversation.begin_turn(listen=False)
+        frame = bytes([12]) * assist_runtime.ASSIST_PCM_FORMAT.nominal_frame_bytes
+        calls = []
+
+        class Stream:
+            async def async_stream_result(self):
+                yield frame
+
+        def get_stream(_hass, token):
+            calls.append(token)
+            return Stream()
+
+        tts_module.async_get_stream = get_stream
+
+        def emit(event, **data):
+            conversation._pipeline_event(turn, types.SimpleNamespace(type=event, data=data))
+
+        emit("run-start", tts_output={"token": "early", "stream_response": True})
+        emit("intent-progress", chat_log_delta={"content": "Hello."})
+        assert turn.output is None
+        emit("intent-progress", tts_start_streaming=True)
+        assert turn.output is not None
+        first = turn.output
+        assert (await asyncio.wait_for(session.tx_queue.get(), 1))[0] == frame
+        session.tx_queue.task_done()
+        await asyncio.wait_for(first, 1)
+        emit("intent-progress", tts_start_streaming=True)
+        emit("intent-end")
+        emit("tts-end", tts_output={"token": "early"})
+        assert turn.output is first
+        await conversation._finish_tts_turn()
+        assert calls == ["early"] and session.tx_queue.empty()
+
+        # A new turn without a streaming signal must still play its final token.
+        turn = conversation.begin_turn(listen=False)
+        emit("run-start", tts_output={"token": "short"})
+        emit("intent-progress", chat_log_delta={"content": "Yes."})
+        assert turn.output is None
+        emit("tts-end", tts_output={"token": "short"})
+        assert (await asyncio.wait_for(session.tx_queue.get(), 1))[0] == frame
+        session.tx_queue.task_done()
+        await conversation._finish_tts_turn()
+        assert calls == ["early", "short"]
+
+    asyncio.run(run())
+
+
 def test_tts_queue_is_bounded_to_one_second() -> None:
     session = _session()
     assert session.tx_queue.maxsize == 50
