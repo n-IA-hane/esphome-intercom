@@ -1594,7 +1594,20 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             receive_formats = selected.recv_formats
             send_formats = selected.send_formats
             video_formats = self.video_formats or self.video_offer_formats
-            admit_video = bool(self.video_offer_formats and (self.video_receive_allowed or self.video_direction in {"sendonly", "sendrecv"}))
+            # An audio-only initial INVITE says nothing about a later request
+            # to add video. Only a current SIP bridge may offer that request
+            # to its other peer. The bridge must still commit both answers.
+            binding = getattr(self, "_media_signaling", None)
+            relay_offer = bool(
+                not video_formats and self.admitted_video_formats and not local_offer_sdp
+                and self.dialog is current and binding is not None and binding is self.on_media_update
+                and binding.can_relay_video_offer()
+            )
+            if relay_offer:
+                video_formats = self.admitted_video_formats
+            can_send = relay_offer or self.video_direction in {"sendonly", "sendrecv"}
+            can_receive = relay_offer or self.video_receive_allowed
+            admit_video = bool(video_formats and (can_send or can_receive))
             accepted_video = tuple(
                 dict.fromkeys(
                     (
@@ -1615,10 +1628,9 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                     if local_offer_sdp
                     else sdp.negotiate_video_offer_directional(
                         request.body,
-                        local_formats=video_formats,
+                        local_formats=None if relay_offer else video_formats,
                         accepted_encodings=accepted_video,
-                        prefer_browser_send=self.video_direction
-                        in {"sendonly", "sendrecv"},
+                        prefer_browser_send=can_send,
                         allow_passthrough_fallback=self.allow_video_transcoding,
                     )
                 )
@@ -1656,13 +1668,13 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 sdp.constrained_video_direction(
                     video.direction,
                     allow_send=(
-                        self.video_direction in {"sendonly", "sendrecv"}
-                        and (self.generic_video_relay or sdp.browser_video_send_supported(video))
+                        can_send
+                        and (relay_offer or self.generic_video_relay or sdp.browser_video_send_supported(video))
                         and not bool(
                             remote_video and remote_video["connection_held"]
                         )
                     ),
-                    allow_receive=self.video_receive_allowed,
+                    allow_receive=can_receive,
                 )
                 if video is not None
                 else "inactive"

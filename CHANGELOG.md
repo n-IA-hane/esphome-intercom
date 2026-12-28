@@ -20,6 +20,10 @@ An incoming call now uses the line's media address settings, including
 when you put the caller on hold and resume. Each registered UDP line can
 advertise the public SIP address and port its provider observed.
 
+On a voice call between SIP phones, either side can request video later.
+Both sides must accept the change. If the other party declines, the voice
+call continues.
+
 If a phone loses its connection while still registered, the PBX can follow
 **When unavailable** as soon as the invitation expires. Callers no longer
 wait for SIP cleanup before they reach the next destination or voicemail.

@@ -71,7 +71,7 @@ def peer_sdp(audio_port, video_port, version):
     ).encode()
 
 
-async def video_upgrade(phone, video_port, monkeypatch, *, cseq=2, direction="sendrecv", sprop=""):
+async def video_upgrade(phone, video_port, monkeypatch, *, cseq=2, direction="sendrecv", sprop="", offer=None):
     replies = asyncio.Queue()
     receive = phone.datagram_received
 
@@ -92,7 +92,8 @@ async def video_upgrade(phone, video_port, monkeypatch, *, cseq=2, direction="se
         ("To", request.header("From")), ("Call-ID", request.header("Call-ID")),
         ("Contact", f"<sip:bedroom@127.0.0.1:{port}>"),
     ]
-    offer = peer_sdp(phone.rtp_socket.getsockname()[1], video_port, cseq)
+    if offer is None:
+        offer = peer_sdp(phone.rtp_socket.getsockname()[1], video_port, cseq)
     if sprop:
         offer = offer.replace(b"level-asymmetry-allowed=1", f"sprop-parameter-sets={sprop}".encode())
     offer = offer.removesuffix(b"a=sendrecv\r\n") + f"a={direction}\r\n".encode()

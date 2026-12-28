@@ -236,6 +236,117 @@ async def test_incoming_offerless_line_keeps_the_mapped_port_after_ack(trunks, p
         await stun.closed
 
 
+@pytest.mark.parametrize("trunks", ["video"], indirect=True)
+@pytest.mark.parametrize("upgrade", ["initial", "provider", "extension", "refused", "disabled", "stun_failed"])
+async def test_incoming_line_maps_video_on_its_own_sockets(trunks, provider, monkeypatch, upgrade, caplog):
+    from custom_components.voip_stack.drivers.sip import trunk_media
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from .test_automation_originate_ha import PHONE_CAPABILITIES, refresh_shared_phone
+    from .test_conference_media_transition_ha import duplex
+    from .test_media_stun import _Server, _response
+
+    client = sip_trunks(trunks.hass)["home"]
+    if upgrade == "disabled":
+        monkeypatch.setattr(client, "config", replace(client.config, video_codecs=()))
+    phone = trunks.phones[0]
+    await refresh_shared_phone(trunks, 0, capabilities=PHONE_CAPABILITIES + (
+        b"m=video 0 RTP/AVP 105\r\na=rtpmap:105 H264/90000\r\n"
+        b"a=fmtp:105 profile-level-id=42e01f;packetization-mode=1\r\na=sendrecv\r\n"))
+    ports = {}
+
+    def reply(server, data, addr):
+        port = ports.setdefault(addr[1], 48000 + 7 * len(ports))
+        server.transport.sendto(_response(data, ip="198.51.100.23", port=port), addr)
+
+    def answer(peer, video_socket):
+        request = peer.last_request
+        if peer is provider and upgrade == "refused":
+            peer.respond(request, peer.remote, 488)
+            return
+        audio = sdp.offered_pcm_formats(request.body)[0]
+        peer.payload_type = audio.payload_type
+        video = sdp.offered_video_formats(request.body)
+        body = sdp.build_answer_directional(LOOPBACK, LOOPBACK, peer.rtp_socket.getsockname()[1],
+            audio, audio, remote_sdp=request.body, video_format=video[0] if video else None,
+            video_port=video_socket.getsockname()[1] if video else 0)
+        peer.respond(request, peer.remote, 200, body.encode())
+        peer.answered.set()
+
+    stun = _Server(reply)
+    monkeypatch.setattr(trunk_media, "needs_media_discovery", lambda host: True)
+    monkeypatch.setattr(phone, "answer", lambda: answer(phone, target))
+    monkeypatch.setattr(provider, "answer", lambda: answer(provider, source))
+    source, source_control = bind_media_pair()
+    target, target_control = bind_media_pair()
+    with source, source_control, target, target_control:
+        transport, _ = await trunks.hass.loop.create_datagram_endpoint(lambda: stun, local_addr=(LOOPBACK, 0))
+        try:
+            servers = [stun.uri]
+            monkeypatch.setattr(client, "media_stun_urls", lambda: tuple(servers))
+            port = source.getsockname()[1]
+            async with provider.call(client.config.fixed_sip_port, with_client=True, video_port=port if upgrade == "initial" else 0) as caller:
+                call_id = caller.dialog_ids.call_id
+                failed_upgrade = upgrade in {"refused", "disabled", "stun_failed"}
+                if upgrade == "stun_failed":
+                    servers.clear()
+                if upgrade == "provider":
+                    previous = caller.dialog
+                    candidate = await caller.async_prepare_video_reinvite(local_video_rtp_port=port,
+                        video_formats=(sdp.DEFAULT_H264_FORMAT,), timeout=3)
+                    assert candidate is not None and candidate.video_format is not None
+                    assert caller.commit_prepared_reinvite(previous, candidate)
+                elif upgrade != "initial":
+                    from .test_p4_zoiper_video_upgrade_ha import video_upgrade
+
+                    fmt = sdp.offered_pcm_formats(phone.last_request.body)[0]
+                    offer = sdp.build_answer_directional(LOOPBACK, LOOPBACK, phone.rtp_socket.getsockname()[1],
+                        fmt, fmt, remote_sdp=phone.last_request.body)
+                    proposal = sdp.build_video_reoffer(offer, video_port=target.getsockname()[1],
+                        video_formats=(sdp.DEFAULT_H264_FORMAT,), video_direction="sendrecv")
+                    reply = await video_upgrade(phone, target.getsockname()[1], monkeypatch,
+                        offer=sdp.rewrite_sdp_origin(proposal, 0, 1).encode())
+                    if failed_upgrade:
+                        assert reply.status_code == 488 or (reply.status_code == 200 and not sdp.offered_video_formats(reply.body))
+                        assert bool(provider.invites) == (upgrade == "refused")
+                    else:
+                        assert reply.status_code == 200 and sdp.offered_video_formats(reply.body)
+                        before = len(stun.requests)
+                        # A subsequent change of direction reuses both public bindings.
+                        reply = await video_upgrade(phone, target.getsockname()[1], monkeypatch,
+                            offer=sdp.rewrite_sdp_origin(proposal, 0, 2).encode(), cseq=3, direction="sendonly")
+                        assert reply.status_code == 200 and sdp.offered_video_formats(reply.body)
+                        assert len(stun.requests) == before
+                        assert sdp.parse_video_sdp(reply.body)["direction"] == "recvonly"
+                media = trunks.calls.get_session(call_id).legs[call_id].media
+                # Emulate destination NAT at the peer socket, then verify the
+                # unmodified RTP payload in each direction after negotiation.
+                assert ports[media.audio.local_port] == caller.dialog.remote_rtp_port
+                routed = SimpleNamespace(dialog=replace(caller.dialog, remote_rtp_port=media.audio.local_port))
+                await duplex(trunks, routed, provider.rtp_socket, phone, phase=0)
+                if failed_upgrade:
+                    if upgrade == "stun_failed":
+                        assert caplog.text.count("STUN failed for video") == 1
+                        assert "SIP local video re-INVITE answer rejected" not in caplog.text
+                    assert trunks.calls.resource_for(call_id, "relay").video_relay is None
+                    return
+                assert media.video is not None
+                assert b"198.51.100." not in phone.last_request.body
+                body = next(m.body.decode() for m, _ in reversed(provider.wire)
+                            if m.header("Call-ID") == call_id and m.body and b"m=video " in m.body)
+                assert f"m=audio {ports[media.audio.local_port]} " in body
+                assert f"m=video {ports[media.video.local_port]} " in body
+                assert f"a=rtcp:{ports[media.video.local_port + 1]} IN IP4 198.51.100.23" in body
+                assert "127.0.0.1" not in body
+        finally:
+            transport.close()
+            await stun.closed
+            async with asyncio.timeout(3):
+                while trunks.calls.sessions:
+                    await asyncio.sleep(.005)
+            assert not trunks.runtime.rtp_port_pool.snapshot().used_ports
+
+
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_two_registrations_one_provider_both_call_directions(trunks, provider, record_property):
     clients = sip_trunks(trunks.hass)

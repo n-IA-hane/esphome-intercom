@@ -79,6 +79,11 @@ class LegMediaSignaling:
             return session, attachment, attachment.signaling
         return session, None, None
 
+    def can_relay_video_offer(self) -> bool:
+        """Only a live SIP bridge can ask its other participant for a new stream."""
+        _session, _attachment, strategy = self.current()
+        return strategy is not None and strategy.kind == "bridge"
+
     async def local_offer_admission(self, _wire_id):
         from .sip_local_media import admit_local_offer
         session, _attachment, _strategy = self.current()
