@@ -498,7 +498,7 @@ class SipLocalOffers:
             local_video_rtp_port=previous.local_video_rtp_port if previous.video_format else 0,
             video_formats=tuple(formats),
             video_direction=restore_direction,
-            offer_template=previous.local_sdp_body,
+            offer_template=sdp.compensation_offer_template(previous.local_sdp_body, candidate.local_sdp_body),
             expected_dialog=candidate,
             _restore_media_endpoints=previous._local_media_endpoints,
             session_refresh=not bool(formats),

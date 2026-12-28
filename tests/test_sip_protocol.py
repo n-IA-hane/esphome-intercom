@@ -2840,6 +2840,12 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             await client.close()
 
     async def test_accepted_video_offer_is_compensated_without_ending_audio(self):
+        await self._compensate_video_addition(accepted=True)
+
+    async def test_rejected_video_slot_survives_compensation_without_ending_audio(self):
+        await self._compensate_video_addition(accepted=False)
+
+    async def _compensate_video_addition(self, *, accepted):
         client, previous, sent, audio = self._confirmed_audio_client()
         jpeg = sdp.DEFAULT_VIDEO_FORMATS[3]
         task = asyncio.create_task(client.async_prepare_video_reinvite(
@@ -2847,19 +2853,25 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         try:
             request = await self._wait_for_sent_request(sent, "INVITE")
             answer = sdp.build_answer_directional("127.0.0.2", "127.0.0.2", 42000, audio, audio,
-                remote_sdp=request.body, video_port=44000, video_format=jpeg, video_direction="sendrecv")
+                remote_sdp=request.body, video_port=44000 if accepted else 0, video_format=jpeg,
+                video_direction="sendrecv" if accepted else "inactive")
             client.queue.put_nowait((self._response_to_request(request, 200, "OK", answer), ("127.0.0.2", 5060)))
             candidate = await asyncio.wait_for(task, 1)
             self.assertIsNotNone(candidate)
+            self.assertEqual(candidate.video_format is not None, accepted)
             sent.clear()
             task = asyncio.create_task(client.restore_prepared_reinvite(previous, candidate))
             restore = await self._wait_for_sent_request(sent, "INVITE")
             self.assertIn(b"m=video 0", restore.body)
+            self.assertEqual([line.split()[0] for line in restore.body.splitlines() if line.startswith(b"m=")],
+                             [b"m=audio", b"m=video"])
+            self.assertGreater(candidate.local_sdp_session_version, previous.local_sdp_session_version)
             answer = sdp.build_answer_directional("127.0.0.2", "127.0.0.2", 42000, audio, audio,
                 remote_sdp=restore.body, video_port=0, video_format=jpeg, video_direction="inactive")
             client.queue.put_nowait((self._response_to_request(restore, 200, "OK", answer), ("127.0.0.2", 5060)))
             restored = await asyncio.wait_for(task, 1)
             self.assertIs(client.dialog, restored)
+            self.assertGreater(restored.local_sdp_session_version, candidate.local_sdp_session_version)
             self.assertIsNone(restored.video_format)
             self.assertEqual(restored.send_format, previous.send_format)
             self.assertEqual(restored.recv_format, previous.recv_format)

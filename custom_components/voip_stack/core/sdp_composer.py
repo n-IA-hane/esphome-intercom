@@ -352,6 +352,20 @@ def _rejected_media_line(section: dict) -> str:
     return f"m={section['media']} 0 {section['transport']} {formats}"
 
 
+def compensation_offer_template(previous: str, current: str) -> str:
+    """Restore earlier media without deleting streams added by the accepted offer."""
+    if not previous or not current:
+        return previous
+    # RFC 3264 sections 8 and 8.2: even a rejected addition occupies its
+    # m-line in every later offer. Keep the local profile and payload IDs.
+    _, _, original = _parse_media_sections(previous)
+    _, _, latest = _parse_media_sections(current)
+    added = latest[len(original):]
+    if not added:
+        return previous
+    return "\r\n".join((previous.rstrip("\r\n"), *map(_rejected_media_line, added), ""))
+
+
 def _offered_time_lines(sdp_body: str | bytes | SdpDocument) -> list[str]:
     """Return the offer's RFC 3264 session time description unchanged."""
 

@@ -39,6 +39,7 @@ from .sdp_audio_facts import (
 from .sdp_composer import (
     build_answer_directional as build_answer_directional,
     build_video_reoffer as build_video_reoffer,
+    compensation_offer_template as compensation_offer_template,
     options_capabilities as options_capabilities,
     rewrite_sdp_origin as rewrite_sdp_origin,
     sdp_description_changed as sdp_description_changed,

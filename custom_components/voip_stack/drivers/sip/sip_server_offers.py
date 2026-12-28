@@ -433,7 +433,8 @@ class SipServerOffers:
             call_id, local_video_rtp_port=int(video["media_port"]) if video else 0,
             video_formats=tuple(formats),
             video_direction=str(video["direction"]) if video else "inactive",
-            offer_template=previous_local_sdp, expected_invite=candidate,
+            offer_template=sdp.compensation_offer_template(previous_local_sdp, dialog.local_sdp_body),
+            expected_invite=candidate,
             session_refresh=not bool(formats),
         )
         restored = result.candidate
