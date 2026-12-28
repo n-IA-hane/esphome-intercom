@@ -1334,5 +1334,23 @@
         "sha256": "4a57db2364749f0df7483196aa9b8052468d96c25733379808e5322831dbbf90"
       }
     ]
+  },
+  "busy_rule_covers_do_not_disturb": {
+    "captured_on": "2026-12-28",
+    "theme": "Frosted Glass Dark",
+    "source": "Home Assistant 2026.12.3, Chromium, native SIP account form with this commit's English text. The theme and its original wallpaper were loaded in the browser context.",
+    "presentation": "Fictional account settings supplied in the browser. No changes were saved to the PBX.",
+    "processing": "Browser screenshot of the rendered Incoming calls section.",
+    "files": [
+      {
+        "path": "docs/images/phone-mobile-routing.png",
+        "dimensions": [
+          522,
+          776
+        ],
+        "bytes": 99487,
+        "sha256": "08287c53986b8b7b9d5967eae55262b346681300c759ed3311ed88fbf28d1ad2"
+      }
+    ]
   }
 }

@@ -479,7 +479,7 @@
             "description": "Verhalten bei eingehenden Anrufen und die Klingeldauer dieses Kontos festlegen.",
             "data": {
               "forward_route": "Immer",
-              "busy_route": "Bei besetzt",
+              "busy_route": "Bei besetzt oder \"Nicht stören\"",
               "unavailable_route": "Bei Nichterreichbarkeit",
               "no_answer_route": "Bei keiner Antwort",
               "ringing_timeout": "Klingeldauer",
@@ -487,7 +487,7 @@
             },
             "data_description": {
               "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
-              "busy_route": "Wenn dieses Konto besetzt ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
+              "busy_route": "Wenn dieses Konto besetzt ist oder \"Nicht stören\" aktiv ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
               "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
               "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch.",
               "ringing_timeout": "Eigene Klingeldauer für dieses Konto in Sekunden, bis die Regel Bei keiner Antwort greift. 0 setzt keine Zeitgrenze. Ein Wert für den einzelnen Anruf hat Vorrang.",
@@ -745,7 +745,7 @@
               "description": "Verhalten bei eingehenden Anrufen und die Klingeldauer dieses Kontos festlegen.",
               "data": {
                 "forward_route": "Immer",
-                "busy_route": "Bei besetzt",
+                "busy_route": "Bei besetzt oder \"Nicht stören\"",
                 "unavailable_route": "Bei Nichterreichbarkeit",
                 "no_answer_route": "Bei keiner Antwort",
                 "ringing_timeout": "Klingeldauer",
@@ -753,7 +753,7 @@
               },
               "data_description": {
                 "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
-                "busy_route": "Wenn dieses Konto besetzt ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
+                "busy_route": "Wenn dieses Konto besetzt ist oder \"Nicht stören\" aktiv ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
                 "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
                 "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch.",
                 "ringing_timeout": "Eigene Klingeldauer für dieses Konto in Sekunden, bis die Regel Bei keiner Antwort greift. 0 setzt keine Zeitgrenze. Ein Wert für den einzelnen Anruf hat Vorrang.",
@@ -871,7 +871,7 @@
               "description": "Verhalten bei eingehenden Anrufen und die Klingeldauer dieses Kontos festlegen.",
               "data": {
                 "forward_route": "Immer",
-                "busy_route": "Bei besetzt",
+                "busy_route": "Bei besetzt oder \"Nicht stören\"",
                 "unavailable_route": "Bei Nichterreichbarkeit",
                 "no_answer_route": "Bei keiner Antwort",
                 "ringing_timeout": "Klingeldauer",
@@ -879,7 +879,7 @@
               },
               "data_description": {
                 "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
-                "busy_route": "Wenn dieses Konto besetzt ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
+                "busy_route": "Wenn dieses Konto besetzt ist oder \"Nicht stören\" aktiv ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
                 "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
                 "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch.",
                 "ringing_timeout": "Eigene Klingeldauer für dieses Konto in Sekunden, bis die Regel Bei keiner Antwort greift. 0 setzt keine Zeitgrenze. Ein Wert für den einzelnen Anruf hat Vorrang.",
@@ -1632,7 +1632,7 @@
               "description": "Verhalten bei eingehenden Anrufen und die Klingeldauer dieses Kontos festlegen.",
               "data": {
                 "forward_route": "Immer",
-                "busy_route": "Bei besetzt",
+                "busy_route": "Bei besetzt oder \"Nicht stören\"",
                 "unavailable_route": "Bei Nichterreichbarkeit",
                 "no_answer_route": "Bei keiner Antwort",
                 "ringing_timeout": "Klingeldauer",
@@ -1640,7 +1640,7 @@
               },
               "data_description": {
                 "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen. Ein ausgewähltes Ziel erhält die eingehenden Anrufe.",
-                "busy_route": "Wenn dieses Konto besetzt ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
+                "busy_route": "Wenn dieses Konto besetzt ist oder \"Nicht stören\" aktiv ist: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
                 "unavailable_route": "Wenn dieses Konto keine Anrufe empfangen kann: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch wählen.",
                 "no_answer_route": "Aktion nach Ablauf der Klingeldauer: Keine Regel, Anrufbeantworter, Anruf beenden oder ein Ziel aus dem Telefonbuch.",
                 "ringing_timeout": "Eigene Klingeldauer für dieses Konto in Sekunden, bis die Regel Bei keiner Antwort greift. 0 setzt keine Zeitgrenze. Ein Wert für den einzelnen Anruf hat Vorrang.",

@@ -166,7 +166,7 @@ account, choose **Address book only**.
    offline, the caller goes straight to the mobile.
 3. To try the desk first when it is online, set **If unanswered** to the
    same mobile. Turn off **Use system ringing time** and enter **20** seconds.
-   Leave **Always** and **If busy** at **No rule** for this example.
+   Leave **Always** and **When busy or Do not disturb** at **No rule** for this example.
 
 <img src="images/phone-mobile-routing.png" width="390" alt="Office sends unavailable and unanswered calls to the mobile with a 20 second ringing time">
 

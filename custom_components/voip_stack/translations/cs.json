@@ -479,7 +479,7 @@
             "description": "Nastavte zpracování příchozích hovorů a dobu vyzvánění účtu.",
             "data": {
               "forward_route": "Vždy",
-              "busy_route": "Když je obsazeno",
+              "busy_route": "Při obsazení nebo režimu nerušit",
               "unavailable_route": "Když je nedostupný",
               "no_answer_route": "Když nikdo neodpoví",
               "ringing_timeout": "Doba vyzvánění",
@@ -487,7 +487,7 @@
             },
             "data_description": {
               "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu. Vybraný cíl přijme přesměrované hovory.",
-              "busy_route": "Pokud je tento účet obsazený, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+              "busy_route": "Pokud je tento účet obsazený nebo má zapnutý režim nerušit, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
               "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
               "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
               "ringing_timeout": "Vlastní doba vyzvánění účtu v sekundách před pravidlem Když nikdo neodpoví. 0 ruší tento limit. Hodnota pro jednotlivý hovor má přednost.",
@@ -745,7 +745,7 @@
               "description": "Nastavte zpracování příchozích hovorů a dobu vyzvánění účtu.",
               "data": {
                 "forward_route": "Vždy",
-                "busy_route": "Když je obsazeno",
+                "busy_route": "Při obsazení nebo režimu nerušit",
                 "unavailable_route": "Když je nedostupný",
                 "no_answer_route": "Když nikdo neodpoví",
                 "ringing_timeout": "Doba vyzvánění",
@@ -753,7 +753,7 @@
               },
               "data_description": {
                 "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu. Vybraný cíl přijme přesměrované hovory.",
-                "busy_route": "Pokud je tento účet obsazený, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "busy_route": "Pokud je tento účet obsazený nebo má zapnutý režim nerušit, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
                 "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
                 "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
                 "ringing_timeout": "Vlastní doba vyzvánění účtu v sekundách před pravidlem Když nikdo neodpoví. 0 ruší tento limit. Hodnota pro jednotlivý hovor má přednost.",
@@ -871,7 +871,7 @@
               "description": "Nastavte zpracování příchozích hovorů a dobu vyzvánění účtu.",
               "data": {
                 "forward_route": "Vždy",
-                "busy_route": "Když je obsazeno",
+                "busy_route": "Při obsazení nebo režimu nerušit",
                 "unavailable_route": "Když je nedostupný",
                 "no_answer_route": "Když nikdo neodpoví",
                 "ringing_timeout": "Doba vyzvánění",
@@ -879,7 +879,7 @@
               },
               "data_description": {
                 "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu. Vybraný cíl přijme přesměrované hovory.",
-                "busy_route": "Pokud je tento účet obsazený, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "busy_route": "Pokud je tento účet obsazený nebo má zapnutý režim nerušit, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
                 "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
                 "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
                 "ringing_timeout": "Vlastní doba vyzvánění účtu v sekundách před pravidlem Když nikdo neodpoví. 0 ruší tento limit. Hodnota pro jednotlivý hovor má přednost.",
@@ -1632,7 +1632,7 @@
               "description": "Nastavte zpracování příchozích hovorů a dobu vyzvánění účtu.",
               "data": {
                 "forward_route": "Vždy",
-                "busy_route": "Když je obsazeno",
+                "busy_route": "Při obsazení nebo režimu nerušit",
                 "unavailable_route": "Když je nedostupný",
                 "no_answer_route": "Když nikdo neodpoví",
                 "ringing_timeout": "Doba vyzvánění",
@@ -1640,7 +1640,7 @@
               },
               "data_description": {
                 "forward_route": "Vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu. Vybraný cíl přijme přesměrované hovory.",
-                "busy_route": "Pokud je tento účet obsazený, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
+                "busy_route": "Pokud je tento účet obsazený nebo má zapnutý režim nerušit, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
                 "unavailable_route": "Pokud účet nemůže přijímat hovory, vyberte Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
                 "no_answer_route": "Akce po uplynutí doby vyzvánění: Žádné pravidlo, Hlasová schránka, Ukončit hovor nebo cíl z telefonního seznamu.",
                 "ringing_timeout": "Vlastní doba vyzvánění účtu v sekundách před pravidlem Když nikdo neodpoví. 0 ruší tento limit. Hodnota pro jednotlivý hovor má přednost.",

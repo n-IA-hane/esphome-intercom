@@ -479,7 +479,7 @@
             "description": "Choose how incoming calls are handled and how long this account rings.",
             "data": {
               "forward_route": "Always",
-              "busy_route": "If busy",
+              "busy_route": "When busy or Do not disturb",
               "unavailable_route": "If unavailable",
               "no_answer_route": "If unanswered",
               "ringing_timeout": "Ringing time",
@@ -487,7 +487,7 @@
             },
             "data_description": {
               "forward_route": "Choose No rule, Voicemail, End the call, or a destination from the directory. A destination forwards incoming calls there.",
-              "busy_route": "When this account is busy, choose No rule, Voicemail, End the call, or a directory destination.",
+              "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a directory destination.",
               "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a directory destination.",
               "no_answer_route": "Choose the action after the ringing time expires: No rule, Voicemail, End the call, or a directory destination.",
               "ringing_timeout": "Custom ringing time for this account, in seconds, before the unanswered-call rule. 0 removes this limit. A per-call value takes precedence.",
@@ -745,7 +745,7 @@
               "description": "Choose how incoming calls are handled and how long this account rings.",
               "data": {
                 "forward_route": "Always",
-                "busy_route": "If busy",
+                "busy_route": "When busy or Do not disturb",
                 "unavailable_route": "If unavailable",
                 "no_answer_route": "If unanswered",
                 "ringing_timeout": "Ringing time",
@@ -753,7 +753,7 @@
               },
               "data_description": {
                 "forward_route": "Choose No rule, Voicemail, End the call, or a destination from the directory. A destination forwards incoming calls there.",
-                "busy_route": "When this account is busy, choose No rule, Voicemail, End the call, or a directory destination.",
+                "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a directory destination.",
                 "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a directory destination.",
                 "no_answer_route": "Choose the action after the ringing time expires: No rule, Voicemail, End the call, or a directory destination.",
                 "ringing_timeout": "Custom ringing time for this account, in seconds, before the unanswered-call rule. 0 removes this limit. A per-call value takes precedence.",
@@ -871,7 +871,7 @@
               "description": "Choose how incoming calls are handled and how long this account rings.",
               "data": {
                 "forward_route": "Always",
-                "busy_route": "If busy",
+                "busy_route": "When busy or Do not disturb",
                 "unavailable_route": "If unavailable",
                 "no_answer_route": "If unanswered",
                 "ringing_timeout": "Ringing time",
@@ -879,7 +879,7 @@
               },
               "data_description": {
                 "forward_route": "Choose No rule, Voicemail, End the call, or a destination from the directory. A destination forwards incoming calls there.",
-                "busy_route": "When this account is busy, choose No rule, Voicemail, End the call, or a directory destination.",
+                "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a directory destination.",
                 "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a directory destination.",
                 "no_answer_route": "Choose the action after the ringing time expires: No rule, Voicemail, End the call, or a directory destination.",
                 "ringing_timeout": "Custom ringing time for this account, in seconds, before the unanswered-call rule. 0 removes this limit. A per-call value takes precedence.",
@@ -1571,7 +1571,7 @@
               "description": "Choose how incoming calls are handled and how long this account rings.",
               "data": {
                 "forward_route": "Always",
-                "busy_route": "If busy",
+                "busy_route": "When busy or Do not disturb",
                 "unavailable_route": "If unavailable",
                 "no_answer_route": "If unanswered",
                 "ringing_timeout": "Ringing time",
@@ -1579,7 +1579,7 @@
               },
               "data_description": {
                 "forward_route": "Choose No rule, Voicemail, End the call, or a destination from the directory. A destination forwards incoming calls there.",
-                "busy_route": "When this account is busy, choose No rule, Voicemail, End the call, or a directory destination.",
+                "busy_route": "When this account is busy or has Do not disturb on, choose No rule, Voicemail, End the call, or a directory destination.",
                 "unavailable_route": "When this account cannot receive calls, choose No rule, Voicemail, End the call, or a directory destination.",
                 "no_answer_route": "Choose the action after the ringing time expires: No rule, Voicemail, End the call, or a directory destination.",
                 "ringing_timeout": "Custom ringing time for this account, in seconds, before the unanswered-call rule. 0 removes this limit. A per-call value takes precedence.",

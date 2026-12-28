@@ -479,7 +479,7 @@
             "description": "Escolha como tratar as chamadas recebidas e por quanto tempo a conta deve tocar.",
             "data": {
               "forward_route": "Sempre",
-              "busy_route": "Se estiver ocupado",
+              "busy_route": "Quando ocupado ou com não perturbe",
               "unavailable_route": "Se estiver indisponível",
               "no_answer_route": "Se não houver resposta",
               "ringing_timeout": "Tempo de toque",
@@ -487,7 +487,7 @@
             },
             "data_description": {
               "forward_route": "Selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda. Um destino recebe as chamadas encaminhadas.",
-              "busy_route": "Quando a conta estiver ocupada, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
+              "busy_route": "Quando a conta estiver ocupada ou com não perturbe ativado, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
               "unavailable_route": "Quando a conta não puder receber chamadas, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
               "no_answer_route": "Ação após o tempo de toque: Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
               "ringing_timeout": "Tempo de toque próprio desta conta, em segundos, até a regra Se não houver resposta. 0 remove este limite. Um valor informado na chamada tem prioridade.",
@@ -745,7 +745,7 @@
               "description": "Escolha como tratar as chamadas recebidas e por quanto tempo a conta deve tocar.",
               "data": {
                 "forward_route": "Sempre",
-                "busy_route": "Se estiver ocupado",
+                "busy_route": "Quando ocupado ou com não perturbe",
                 "unavailable_route": "Se estiver indisponível",
                 "no_answer_route": "Se não houver resposta",
                 "ringing_timeout": "Tempo de toque",
@@ -753,7 +753,7 @@
               },
               "data_description": {
                 "forward_route": "Selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda. Um destino recebe as chamadas encaminhadas.",
-                "busy_route": "Quando a conta estiver ocupada, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
+                "busy_route": "Quando a conta estiver ocupada ou com não perturbe ativado, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
                 "unavailable_route": "Quando a conta não puder receber chamadas, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
                 "no_answer_route": "Ação após o tempo de toque: Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
                 "ringing_timeout": "Tempo de toque próprio desta conta, em segundos, até a regra Se não houver resposta. 0 remove este limite. Um valor informado na chamada tem prioridade.",
@@ -871,7 +871,7 @@
               "description": "Escolha como tratar as chamadas recebidas e por quanto tempo a conta deve tocar.",
               "data": {
                 "forward_route": "Sempre",
-                "busy_route": "Se estiver ocupado",
+                "busy_route": "Quando ocupado ou com não perturbe",
                 "unavailable_route": "Se estiver indisponível",
                 "no_answer_route": "Se não houver resposta",
                 "ringing_timeout": "Tempo de toque",
@@ -879,7 +879,7 @@
               },
               "data_description": {
                 "forward_route": "Selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda. Um destino recebe as chamadas encaminhadas.",
-                "busy_route": "Quando a conta estiver ocupada, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
+                "busy_route": "Quando a conta estiver ocupada ou com não perturbe ativado, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
                 "unavailable_route": "Quando a conta não puder receber chamadas, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
                 "no_answer_route": "Ação após o tempo de toque: Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
                 "ringing_timeout": "Tempo de toque próprio desta conta, em segundos, até a regra Se não houver resposta. 0 remove este limite. Um valor informado na chamada tem prioridade.",
@@ -1632,7 +1632,7 @@
               "description": "Escolha como tratar as chamadas recebidas e por quanto tempo a conta deve tocar.",
               "data": {
                 "forward_route": "Sempre",
-                "busy_route": "Se estiver ocupado",
+                "busy_route": "Quando ocupado ou com não perturbe",
                 "unavailable_route": "Se estiver indisponível",
                 "no_answer_route": "Se não houver resposta",
                 "ringing_timeout": "Tempo de toque",
@@ -1640,7 +1640,7 @@
               },
               "data_description": {
                 "forward_route": "Selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda. Um destino recebe as chamadas encaminhadas.",
-                "busy_route": "Quando a conta estiver ocupada, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
+                "busy_route": "Quando a conta estiver ocupada ou com não perturbe ativado, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
                 "unavailable_route": "Quando a conta não puder receber chamadas, selecione Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
                 "no_answer_route": "Ação após o tempo de toque: Nenhuma regra, Correio de voz, Encerrar a chamada ou um destino da agenda.",
                 "ringing_timeout": "Tempo de toque próprio desta conta, em segundos, até a regra Se não houver resposta. 0 remove este limite. Um valor informado na chamada tem prioridade.",

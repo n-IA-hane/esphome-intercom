@@ -479,7 +479,7 @@
             "description": "Scegli come gestire le chiamate in arrivo e quanto deve squillare l'account.",
             "data": {
               "forward_route": "Sempre",
-              "busy_route": "Se occupato",
+              "busy_route": "Se occupato o con non disturbare",
               "unavailable_route": "Se non disponibile",
               "no_answer_route": "Se non risponde",
               "ringing_timeout": "Tempo di squillo",
@@ -487,7 +487,7 @@
             },
             "data_description": {
               "forward_route": "Scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica. Una destinazione inoltra lì le chiamate in arrivo.",
-              "busy_route": "Quando l'account è occupato, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
+              "busy_route": "Quando l'account è occupato o ha Non disturbare attivo, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
               "unavailable_route": "Quando l'account non può ricevere chiamate, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
               "no_answer_route": "Azione alla scadenza dello squillo: Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
               "ringing_timeout": "Tempo di squillo per questo account, in secondi, prima della regola Se non risponde. 0 elimina questo limite. Un valore per la singola chiamata ha la precedenza.",
@@ -745,7 +745,7 @@
               "description": "Scegli come gestire le chiamate in arrivo e quanto deve squillare l'account.",
               "data": {
                 "forward_route": "Sempre",
-                "busy_route": "Se occupato",
+                "busy_route": "Se occupato o con non disturbare",
                 "unavailable_route": "Se non disponibile",
                 "no_answer_route": "Se non risponde",
                 "ringing_timeout": "Tempo di squillo",
@@ -753,7 +753,7 @@
               },
               "data_description": {
                 "forward_route": "Scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica. Una destinazione inoltra lì le chiamate in arrivo.",
-                "busy_route": "Quando l'account è occupato, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
+                "busy_route": "Quando l'account è occupato o ha Non disturbare attivo, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
                 "unavailable_route": "Quando l'account non può ricevere chiamate, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
                 "no_answer_route": "Scegli una regola o una voce in rubrica. Puoi anche digitare un numero, un interno o un indirizzo SIP.",
                 "ringing_timeout": "Tempo di squillo per questo account, in secondi, prima della regola Se non risponde. 0 elimina questo limite. Un valore per la singola chiamata ha la precedenza.",
@@ -871,7 +871,7 @@
               "description": "Scegli come gestire le chiamate in arrivo e quanto deve squillare l'account.",
               "data": {
                 "forward_route": "Sempre",
-                "busy_route": "Se occupato",
+                "busy_route": "Se occupato o con non disturbare",
                 "unavailable_route": "Se non disponibile",
                 "no_answer_route": "Se non risponde",
                 "ringing_timeout": "Tempo di squillo",
@@ -879,7 +879,7 @@
               },
               "data_description": {
                 "forward_route": "Scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica. Una destinazione inoltra lì le chiamate in arrivo.",
-                "busy_route": "Quando l'account è occupato, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
+                "busy_route": "Quando l'account è occupato o ha Non disturbare attivo, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
                 "unavailable_route": "Quando l'account non può ricevere chiamate, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
                 "no_answer_route": "Scegli una regola o una voce in rubrica. Puoi anche digitare un numero, un interno o un indirizzo SIP.",
                 "ringing_timeout": "Tempo di squillo per questo account, in secondi, prima della regola Se non risponde. 0 elimina questo limite. Un valore per la singola chiamata ha la precedenza.",
@@ -1632,7 +1632,7 @@
               "description": "Scegli come gestire le chiamate in arrivo e quanto deve squillare l'account.",
               "data": {
                 "forward_route": "Sempre",
-                "busy_route": "Se occupato",
+                "busy_route": "Se occupato o con non disturbare",
                 "unavailable_route": "Se non disponibile",
                 "no_answer_route": "Se non risponde",
                 "ringing_timeout": "Tempo di squillo",
@@ -1640,7 +1640,7 @@
               },
               "data_description": {
                 "forward_route": "Scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica. Una destinazione inoltra lì le chiamate in arrivo.",
-                "busy_route": "Quando l'account è occupato, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
+                "busy_route": "Quando l'account è occupato o ha Non disturbare attivo, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
                 "unavailable_route": "Quando l'account non può ricevere chiamate, scegli Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
                 "no_answer_route": "Azione alla scadenza dello squillo: Nessuna regola, Segreteria, Termina la chiamata oppure una destinazione dalla rubrica.",
                 "ringing_timeout": "Tempo di squillo per questo account, in secondi, prima della regola Se non risponde. 0 elimina questo limite. Un valore per la singola chiamata ha la precedenza.",

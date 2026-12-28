@@ -951,7 +951,7 @@ In Kitchen's **Options > Call routing**, choose the reason for forwarding.
 | Situation | Rule to use |
 | --- | --- |
 | Send every call straight to Office | Always |
-| Kitchen is busy or has Do Not Disturb on | If busy |
+| Kitchen is busy or has Do Not Disturb on | When busy or Do not disturb |
 | No client can take the call | If unavailable |
 | A phone rings and nobody picks up | If unanswered |
 
