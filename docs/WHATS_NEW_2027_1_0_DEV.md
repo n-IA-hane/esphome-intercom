@@ -2,6 +2,24 @@
 
 <img src="images/voip-stack-office.png" width="100%" alt="The office doorbell rings while two callers ask for technical support">
 
+## VoIP Stack now runs audio in a separate process
+
+On a few servers I could hear tiny gaps in a conversation, even with the CPU almost idle. A spoken prompt would sometimes pause in the middle of a word. The phones were still sending audio on time. VoIP Stack shared Home Assistant's Python process, so a busy moment in Home Assistant could hold up the next packet.
+
+**The audio engine now starts with VoIP Stack and keeps its own clock.** Home Assistant still decides who rings. The engine moves the voice between phones, plays announcements and mixes conferences. There's nothing extra to install.
+
+I kept Home Assistant busy for about 630 ms on the same Home Assistant OS test machine before and after the change. Here's the longest gap between audio packets at the receiving phone in each test.
+
+| What the phone received | Expected interval | Before | Separate process |
+| --- | ---: | ---: | ---: |
+| Voice between two SIP phones | 20 ms | 637 ms | 22 ms |
+| Voice sent in 20 ms blocks to a phone requesting 10 ms | 10 ms | 626 ms | 12 ms |
+| A recorded announcement | 20 ms | 647 ms | 21 ms |
+
+The receiver got every sample in both runs. The difference was **when** it arrived. For example, a phone expecting a packet every 20 ms once waited more than half a second. With the new engine, its longest wait was 22 ms.
+
+The dashboard can connect directly to the engine over WebRTC. Open **⚙️ > Media devices > Audio codec** to choose **PCM 48 kHz** (default) or **Opus 48 kHz** for lower data use. If WebRTC cannot connect, the card keeps working over Home Assistant's WebSocket. Audio on that route can still pause when Home Assistant is busy.
+
 ## Reach the ESP screen from your dashboard
 
 The phone on the other floor can stay there. In **ESP mirror**, enable
@@ -222,9 +240,13 @@ with existing Home Assistant automations.
 
 I like hold music, especially if it's gore metal. Even I wouldn't make someone listen until Monday.
 
-Create an enabled SIP account called **SalesMail**, give it extension
-**3000** and turn on **Voicemail**. Leave the phones unassigned. Choose a
-greeting and a PIN. You can repeat this for each team with its own extension.
+New SIP accounts start with **Voicemail** enabled. If the speech provider
+and language configured in VoIP Stack are usable, **Transcribe new messages**
+starts enabled too. Existing accounts keep their settings.
+
+Create a SIP account called **SalesMail** on extension **3000**. Leave its
+phones unassigned and choose a greeting and PIN. The mailbox folder appears
+when the first recording starts. You can give each team its own extension.
 
 In the Sales queue, let callers join and set **Keep callers waiting** to
 **At least one online, unpaused operator**. Under **Fallback without operators**, choose

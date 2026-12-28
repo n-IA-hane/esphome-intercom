@@ -11,7 +11,15 @@ Assistant handles call controls. Choose **Opus 48 kHz** under the card gear in *
 to save bandwidth. PCM remains the default. The existing WebSocket takes
 over if WebRTC cannot connect.
 
-[Audio transport and troubleshooting](docs/ACCOUNTS_AND_CLIENTS.md#call-audio)
+[Audio timing measurements](docs/WHATS_NEW_2027_1_0_DEV.md) and
+[audio transport and troubleshooting](docs/ACCOUNTS_AND_CLIENTS.md#call-audio)
+
+### New SIP accounts start with voicemail
+
+Automations can send callers straight to a new account's mailbox. When the
+shared speech provider is configured and usable, new accounts also start
+with transcription enabled. Existing account settings, call forwarding and
+email delivery stay unchanged. The mailbox folder appears on first recording.
 
 ### Answer a door call even when video negotiation fails
 
