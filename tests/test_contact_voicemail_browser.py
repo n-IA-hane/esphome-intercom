@@ -509,3 +509,32 @@ def test_transcription_is_checked_before_any_write_and_rechecks_after_setup(cont
     assert saved["previous_revision"] == "after-reload"
     assert saved["contact"]["email"] == "updated@example.org"
     assert calls(page, "set_voicemail")[0]["transcription_enabled"]
+
+
+@pytest.mark.parametrize("deleted", [True, False])
+def test_save_restores_only_a_deleted_recipient_with_a_saved_address(contacts, deleted):
+    from playwright.sync_api import expect
+
+    page = contacts
+    dialog = open_office(page, recipient="desk@example.org")
+    save = dialog.get_by_role("button", name="Save", exact=True)
+    save.click()
+    expect(dialog).to_have_count(0)
+    page.evaluate("""deleted => {
+      person.email = "desk@example.org";
+      Object.assign(accounts[0].voicemail, {
+        recipient: "", sender_id: "", recipient_missing: deleted, can_remove: false,
+      });
+    }""", deleted)
+    page.get_by_role("button", name="Edit Office", exact=True).click()
+    expect(dialog.get_by_label("Send recordings by email")).to_be_checked()
+    save.click()
+    expect(dialog).to_have_count(0)
+    changes = calls(page, "set_voicemail")
+    if deleted:
+        change, = changes
+        assert change["delivery"] == "contact" and change["email"] == "desk@example.org"
+        assert change["sender_id"] == "work"
+        assert page.evaluate("accounts[0].voicemail.recipient") == "desk@example.org"
+    else:
+        assert not changes

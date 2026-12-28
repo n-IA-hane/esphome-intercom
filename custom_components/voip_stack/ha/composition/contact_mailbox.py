@@ -12,6 +12,7 @@ import json
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
 from ...pbx.contacts.model import normalize_email
 from ..configuration import smtp_delivery
@@ -37,6 +38,8 @@ def _summary(hass, row, usage, *, recipients=None):
         "enabled": bool(mailbox.get("enabled")),
         "transcription_enabled": bool(mailbox.get("transcription_enabled")),
         "has_recipient": bool(recipient_id),
+        # A disabled recipient or a sender being reloaded still owns its address.
+        "recipient_missing": bool(recipient_id and not target and er.async_get(hass).async_get(recipient_id) is None),
         "recipient": target.get("email", ""),
         "sender_id": target.get("sender_id", ""),
     }
@@ -126,8 +129,10 @@ async def _enable(hass, entry, runtime, msg, row, contact):
                 hass, entry, msg["sender_id"], contact.email)
         except (ValueError, HomeAssistantError):
             raise ValueError("smtp_unavailable") from None
-        # SMTP may have reloaded or a different administrator may have edited
-        # this account while the native recipient flow was open.
+        # HA can restore the deleted registry ID. Recompute the expected
+        # projection of the original immutable row, then verify the live row.
+        if recipient == row.data.get("voicemail", {}).get("email_recipient"):
+            msg = {**msg, "revision": _summary(hass, row, {})["revision"]}
         row, _ = _linked_account(hass, entry, runtime, msg)
         settings = _settings(hass, row, msg, recipient)
     if settings != row.data.get("voicemail", {}):

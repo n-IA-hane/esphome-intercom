@@ -1770,8 +1770,9 @@ class ContactsPanel extends HTMLElement {
       const senders = draft.options.smtp_senders || [];
       const recipient = current.recipient || t("Unavailable recipient");
       // A linked mailbox may predate the contact or have a different SMTP
-      // recipient. Only an address edit or a delivery toggle may replace it.
-      const retarget = box.toggled || email !== box.originalEmail;
+      // recipient. Repair a deleted link on Save without replacing a live target.
+      const repair = current.recipient_missing && email && senders.length;
+      const retarget = repair || box.toggled || email !== box.originalEmail;
       const legacy = current.has_recipient && !retarget && (!email || email !== current.recipient);
       const sending = box.send && (!!email || legacy);
       const senderChanged = box.sender !== (current.sender_id || "");

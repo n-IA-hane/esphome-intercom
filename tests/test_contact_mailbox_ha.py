@@ -496,3 +496,21 @@ async def test_native_account_delivery_and_transcription_change_independently(
         assert current["recipient"] == (ADDRESS if delivery else "")
         assert current["sender_id"] == (selected.entry_id if selected else "")
     assert len(sender.subentries) == len(other.subentries) == 1
+
+
+async def test_removed_smtp_recipient_can_be_repaired_without_changing_email(ws, offline_smtp):
+    sender = await _sender(ws.hass)
+    link = account(ws, "sales", "3000", "Sales")
+    contact = await linked(ws, link)
+    await enable(ws, contact, link, sender)
+    old, = sender.subentries
+    assert ws.hass.config_entries.async_remove_subentry(sender, old)
+    await ws.hass.async_block_till_done()
+    missing = settings(await options(ws), link)
+    assert missing["has_recipient"] and not missing["recipient"]
+    assert missing["recipient_missing"]
+    result = await enable(ws, contact, link, sender)
+    assert result["recipient"] == ADDRESS and not result["recipient_missing"]
+    assert len(sender.subentries) == 1
+    assert old not in sender.subentries
+    assert settings(await options(ws), link)["recipient"] == ADDRESS
