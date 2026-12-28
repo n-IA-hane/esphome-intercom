@@ -36,7 +36,7 @@
           "default_ringing_timeout": "Default ringing time",
           "max_dialog_subscription_expires": "Maximum BLF subscription lease",
           "show_sensitive_data": "Afficher les données sensibles (DTMF, PIN, etc.)",
-          "assist_max_calls": "Nombre maximal d'appels Assist simultanés"
+          "assist_max_calls": "Appels simultanés aux standardistes"
         },
         "data_description": {
           "sip_port": "Port d'écoute du point de terminaison SIP de HA. HA accepte la signalisation SIP en UDP et en TCP sur ce port.",
@@ -53,7 +53,7 @@
           "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
           "max_dialog_subscription_expires": "Maximum dialog/BLF lease, from 60 to 3600 seconds. The initial value remains 60. Longer leases reduce periodic renewals; state changes still notify immediately. A shorter phone request is honored. SIP registration expiry is separate.",
           "show_sensitive_data": "Les chiffres et PIN saisis sont visibles en clair dans les journaux enregistrés. Ils restent masqués dans Activité.",
-          "assist_max_calls": "Total pour tous les assistants téléphoniques, poste initial compris. Choisissez de 1 à 16."
+          "assist_max_calls": "Total de 1 à 16 pour tous les standardistes. VoIP Stack ne limite pas les appels aux assistants internes."
         },
         "sections": {
           "advanced": {
@@ -1821,7 +1821,17 @@
             "name": "Nom",
             "extension": "Poste",
             "pipeline": "Pipeline Assist",
-            "mode": "Mode d'accès",
+            "mode": "Mode d'accès"
+          },
+          "data_description": {
+            "extension": "Choisissez un numéro libre, par exemple le 404. Composez-le pour parler à cet assistant.",
+            "pipeline": "Choisissez l’assistant vocal Home Assistant qui répond à ce poste.",
+            "mode": "L’assistant interne utilise les autorisations de Home Assistant. Pour un standardiste, choisissez les commandes et les destinations autorisées à l’étape suivante."
+          }
+        },
+        "receptionist": {
+          "title": "Paramètres du standard",
+          "data": {
             "allow_external": "Autoriser les appels externes",
             "advanced_call_context": "Fournir les détails avancés de l'appel",
             "greeting": "Message d'accueil",
@@ -1831,9 +1841,6 @@
             "max_calls": "Appels simultanés vers ce poste"
           },
           "data_description": {
-            "extension": "Choisissez un numéro libre, par exemple le 404. Composez-le pour parler à cet assistant.",
-            "pipeline": "Choisissez l'assistant vocal Home Assistant qui répondra. Pour l'accueil, créez un assistant distinct et désactivez le traitement local des commandes.",
-            "mode": "L'assistant interne peut contrôler les appareils que vous lui autorisez. L'accueil peut gérer les appels et les transférer vers les seules destinations autorisées. Il ne peut pas contrôler vos appareils.",
             "allow_external": "Autorisez l'accueil à répondre aux appels externes. Dans les réglages des appels entrants, choisissez les appels à envoyer à ce poste.",
             "advanced_call_context": "Transmettez le nom, le numéro, la fiche trouvée, la provenance et le poste appelé en début d'appel. Ces données ne prouvent pas l'identité. Désactivez cette option pour laisser l'appelant parler en premier.",
             "greeting": "La voix choisie lit ce texte au décroché sans envoyer les données de l'appelant à l'agent. Laissez vide pour conserver le début habituel.",

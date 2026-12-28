@@ -21,6 +21,7 @@ INTERNAL_TOOLS = ("self_dnd",)
 RECEPTION_TOOLS = ("presence", "voicemail")
 ACCOUNT_TOOLS = ("availability", *RECEPTION_TOOLS)
 CALL_TOOLS = ("status", "transfer", "hangup", "resume", *INTERNAL_TOOLS, *ACCOUNT_TOOLS)
+INTERNAL_CALL_TOOLS = frozenset(CALL_TOOLS).difference(RECEPTION_TOOLS)
 
 
 def call_limit(value):
@@ -39,11 +40,17 @@ class AssistProfile:
     advanced: bool
     receptionist: bool
     external: bool
-    limit: int
+    limit: int | None
     tools: frozenset[str]
     destinations: frozenset[str]
     greeting: str = ""
     waiting_tone: bool = False
+
+    @classmethod
+    def internal(cls, identity, name, extension, pipeline, *, advanced=False):
+        """Internal numbers open the selected HA pipeline with its ordinary call tools."""
+        return cls(identity, name, extension, pipeline, advanced, False, False, None,
+                   INTERNAL_CALL_TOOLS, frozenset())
 
     @classmethod
     def from_data(cls, identity: str, data):
@@ -74,22 +81,28 @@ class AssistProfile:
         excluded = INTERNAL_TOOLS if mode == "receptionist" else RECEPTION_TOOLS
         if any(tool in excluded for tool in tools):
             raise ValueError("assist_role_tools")
-        if (mode == "receptionist" and any(tool in ACCOUNT_TOOLS for tool in tools)
-                and not any(key.startswith("phone:") for key in targets)):
-            raise ValueError("assist_transfer_targets")
-        if external and mode != "receptionist":
-            raise ValueError("assist_external_requires_receptionist")
-        if mode == "receptionist" and pipeline.strip() == "preferred":
+        if mode == "internal":
+            if external:
+                raise ValueError("assist_external_requires_receptionist")
+            # Older editors saved a tool selection, destinations and a call
+            # limit on every profile. None govern an internal Assist call.
+            return cls.internal(identity, name.strip(), extension, pipeline.strip())
+        if pipeline.strip() == "preferred":
             raise ValueError("assist_receptionist_pipeline")
-        if "transfer" in tools and not targets:
+        if (("transfer" in tools and not targets)
+                or (any(tool in ACCOUNT_TOOLS for tool in tools)
+                    and not any(key.startswith("phone:") for key in targets))):
             raise ValueError("assist_transfer_targets")
-        return cls(identity, name.strip(), extension, pipeline.strip(), advanced, mode == "receptionist",
+        return cls(identity, name.strip(), extension, pipeline.strip(), advanced, True,
                    external, call_limit(data.get("max_calls", 1)), frozenset(tools), frozenset(targets),
                    greeting.strip(), waiting_tone)
 
     def as_data(self):
-        return {"name": self.name, "extension": self.extension, "pipeline": self.pipeline,
-                "mode": "receptionist" if self.receptionist else "internal", "allow_external": self.external,
+        common = {"name": self.name, "extension": self.extension, "pipeline": self.pipeline,
+                  "mode": "receptionist" if self.receptionist else "internal"}
+        if not self.receptionist:
+            return common
+        return {**common, "allow_external": self.external,
                 "advanced_call_context": self.advanced, "max_calls": self.limit,
                 **({"greeting": self.greeting} if self.greeting else {}),
                 **({"waiting_tone": True} if self.waiting_tone else {}),
@@ -133,11 +146,9 @@ def profile_for_entry(hass, destination):
     old = assist_config(hass)
     if old.get(CONF_ASSIST_ENDPOINT_ENABLED) is False:
         raise ValueError("unknown_assist_phone")
-    # Keep the existing Assistant's public address, preferred pipeline, tools
-    # and single-call behavior. It never grants access to an outside caller.
-    return AssistProfile("", old.get("name") or "Assist", old.get(CONF_ASSIST_EXTENSION) or "",
-                         old.get(CONF_ASSIST_PIPELINE) or "preferred", bool(old.get(CONF_ASSIST_ADVANCED_CALL_CONTEXT)),
-                         False, False, 1, frozenset(CALL_TOOLS).difference(RECEPTION_TOOLS), frozenset())
+    return AssistProfile.internal("", old.get("name") or "Assist", old.get(CONF_ASSIST_EXTENSION) or "",
+                                  old.get(CONF_ASSIST_PIPELINE) or "preferred",
+                                  advanced=bool(old.get(CONF_ASSIST_ADVANCED_CALL_CONTEXT)))
 
 
 def profile_current(hass, profile):

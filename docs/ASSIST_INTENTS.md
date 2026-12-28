@@ -40,8 +40,8 @@ also give each a different voice.
 3. **Settings > Devices & services > VoIP Stack > Add telephone assistant.**
    Enter *Reception* and `404`. Select *Front desk (English)* under
    **Assist pipeline**, then **Telephone-only receptionist** under
-   **Access mode**. Leave **Allow external calls** off for the first test.
-   Choose **Submit**.
+   **Access mode**. Continue to **Receptionist settings**. Leave
+   **Allow external calls** off for the first test and choose **Submit**.
 
 **The extension is ready to call from an internal phone.** You do not
 need a SIP username, a password or a handset for the assistant itself.
@@ -57,11 +57,16 @@ If you already assigned a number through **Reconfigure > Include voice
 assistant**, it stays internal and keeps its settings. You can add Reception
 without changing that number or the wake word on an ESP phone.
 
-In **Add telephone assistant**, choose what this extension can do.
+For an internal number, enter a name and extension, choose your **Assist
+pipeline**, leave **Internal assistant** selected and save. Calling the
+extension starts Assist listening on that pipeline with its Home Assistant
+permissions. Each caller gets a separate conversation. Existing internal
+extensions automatically stop using old call limits and approval lists.
+An external call still cannot enter an internal assistant.
 
-- **Assist pipeline** selects the saved voice assistant. An internal
-  extension can use your preferred assistant. Reception requires an
-  explicit selection.
+Choose **Telephone-only receptionist** to open a second page with the
+controls below. Choose a dedicated pipeline for this role.
+
 - **Receptionist greeting** lets the selected voice say, for example,
   "Good morning. How can I help?" before listening. The greeting goes
   straight to text-to-speech. Leave **Provide advanced call details** off
@@ -75,11 +80,12 @@ In **Add telephone assistant**, choose what this extension can do.
   Reception put callers through. If a direct transfer goes unanswered,
   the caller can continue the same conversation. Once a queue accepts
   the call, the queue controls waiting and unanswered calls.
-- **Simultaneous calls to this extension** defaults to one. The total under
-  **Reconfigure > Maximum simultaneous Assist calls** defaults to four.
-  Both settings accept 1 to 16. Each call has its own audio and conversation
-  history. At either limit the next caller hears busy. Your speech and AI
-  providers must also support the number of calls you choose.
+- **Simultaneous calls to this extension** defaults to one. Once you have
+  a receptionist, **Reconfigure > Maximum simultaneous receptionist calls**
+  sets a total across receptionists, initially four. Both settings accept
+  1 to 16. At either limit the next receptionist caller hears busy. Internal
+  Assist calls use neither limit. Your speech and AI providers may have
+  capacity limits of their own.
 
 Changing or deleting a profile withdraws the call controls it granted.
 
@@ -214,8 +220,7 @@ entered on the keypad, an outgoing trunk or listening to saved messages.
 For example, call your internal assistant on `1000` and say **Call Marco**
 or **Call extension 205**. Assist transfers the current conversation to
 that destination. If Marco does not answer, the assistant can resume.
-Additional assistants need **Transfer this call** and the destination in
-their approved list. For a tool-capable agent such as OpenAI Conversation,
+For a tool-capable agent such as OpenAI Conversation,
 select the Assist API for this internal role. For local sentence recognition,
 install your language file as described below.
 
@@ -225,9 +230,8 @@ one you mean. In English or Italian, answer **the area** or **the contact**
 **Chiama Cucina**, answering **l'area** rings the eligible phones in
 Cucina together. The same destination permissions still apply.
 
-Enable **Assist intents** to add two account features to the original
-internal assistant. For an additional internal assistant, also select each
-feature under **Call controls**. These options require a verified internal
+Enable **Assist intents** to add account commands to your internal
+assistants. These options require a verified internal
 caller. Reception has a separate read-only phone check limited to approved
 accounts. It cannot change Do Not Disturb.
 

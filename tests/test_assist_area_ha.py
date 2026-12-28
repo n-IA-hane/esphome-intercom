@@ -213,12 +213,11 @@ async def test_area_filters_unpublished_rows_and_requires_every_current_approval
     assert not transfer_allowed(runtime, route, selected)
 
 
-@pytest.mark.parametrize("count", [1, 2])
-async def test_named_internal_assistant_rings_only_approved_area_accounts(conversations, count):
+async def test_named_internal_assistant_rings_shared_area_accounts_despite_old_approvals(conversations):
     state = conversations
     kitchen(state, homonym=False)
     record = state.entry.subentries[state.office.identity]
-    allowed = ["phone:" + state.runtime.endpoints.subentry_ids[f"bedroom{i}"] for i in range(count)]
+    allowed = ["phone:" + state.runtime.endpoints.subentry_ids["bedroom0"]]
     state.hass.config_entries.async_update_subentry(
         state.entry, record, data={**record.data, "tools": ["transfer"], "destinations": allowed})
     client, result = await dial(state, "403")
@@ -226,14 +225,14 @@ async def test_named_internal_assistant_rings_only_approved_area_accounts(conver
     try:
         session = state.calls.get_session(client.dialog_ids.call_id)
         context = session.control.application.conversation.context
-        tool, = current_call_tools(state.hass, context)
+        tool = next(t for t in current_call_tools(state.hass, context) if t.action == "transfer")
         llm = LLMContext(platform="conversation", context=context, language="it", assistant="conversation", device_id=None)
         for phone in state.phones:
             phone.final_status = 486
         result = await tool.async_call(state.hass, ToolInput(tool.name, {"destination": "area Cucina"}), llm)
         assert result == {"status": "not_answered", "resumed": True}
-        assert [len(phone.invites) for phone in state.phones] == [1, count - 1]
-        assert session.routing_permissions.allowed_routes == frozenset(allowed)
+        assert [len(phone.invites) for phone in state.phones] == [1, 1]
+        assert session.routing_permissions.allowed_routes is None
     finally:
         await client.terminate()
         await wait_until(lambda: not state.calls.sessions)

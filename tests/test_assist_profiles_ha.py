@@ -118,26 +118,20 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
     key = lab.entry.entry_id, ASSIST_SUBENTRY
     form = await flows.async_init(key, context={"source": "user"})
     assert form["type"] == "form" and form["step_id"] == "user"
+    basic = {"name": "Office", "extension": "403", "pipeline": "office", "mode": "internal"}
+    assert set(form["data_schema"].schema) == set(basic)
     for overrides, code in [
         ({"extension": "402"}, "assist_phone_conflict"),
-        ({"greeting": "Hello"}, "assist_greeting_invalid"),
-        ({"waiting_tone": True}, "assist_greeting_invalid"),
-        ({"mode": "receptionist", "pipeline": "reception", "greeting": "Hello",
-          "advanced_call_context": True}, "assist_greeting_invalid"),
         ({"extension": "call"}, "invalid_assist_phone"),
-        ({"allow_external": True}, "assist_external_requires_receptionist"),
         ({"mode": "receptionist", "pipeline": "preferred"}, "assist_receptionist_pipeline"),
-        ({"tools": ["transfer"]}, "assist_transfer_targets"),
-        ({"tools": ["voicemail"]}, "assist_role_tools"),
-        ({"mode": "receptionist", "tools": ["self_dnd"]}, "assist_role_tools"),
-        ({"mode": "receptionist", "tools": ["presence"]}, "assist_transfer_targets"),
     ]:
-        form = await flows.async_configure(form["flow_id"], profile_data(**overrides))
+        form = await flows.async_configure(form["flow_id"], {**basic, **overrides})
         assert form["errors"] == {"base": code}
-    success = await flows.async_configure(form["flow_id"], profile_data())
+    success = await flows.async_configure(form["flow_id"], basic)
     assert success["type"] == "create_entry"
     (record,) = profiles(lab.entry)
-    assert record.limit == 1 and not record.external
+    assert record.limit is None and not record.external
+    assert lab.entry.subentries[record.identity].data == basic
     entries = assemble_directory_entries(lab.hass, [], [])
     office = next(row for row in entries if row.extension == "403")
     assert profile_for_entry(lab.hass, office) == record
@@ -145,20 +139,45 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
     legacy = next(row for row in entries if row.extension == "402")
     assert not profile_for_entry(lab.hass, legacy).external
     form = await flows.async_init(key, context={"source": "user"})
-    duplicate = await flows.async_configure(form["flow_id"], profile_data(name="Guest"))
+    duplicate = await flows.async_configure(form["flow_id"], {**basic, "name": "Guest"})
     assert duplicate["errors"] == {"base": "assist_phone_conflict"}
     flows.async_abort(form["flow_id"])
     edit = await flows.async_init(key, context={"source": "reconfigure", "subentry_id": record.identity})
-    done = await flows.async_configure(edit["flow_id"], profile_data(name="Reception", extension="405",
-        pipeline="reception", mode="receptionist", tools=[], max_calls=2,
-        greeting="Welcome", waiting_tone=True))
+    assert set(edit["data_schema"].schema) == set(basic)
+    reception = {"name": "Reception", "extension": "405", "pipeline": "reception", "mode": "receptionist"}
+    options = await flows.async_configure(edit["flow_id"], reception)
+    assert options["step_id"] == "receptionist"
+    assert set(options["data_schema"].schema) == {
+        "allow_external", "advanced_call_context", "greeting", "waiting_tone", "tools", "destinations", "max_calls"}
+    assert "self_dnd" not in options["data_schema"].schema["tools"].config["options"]
+    assert options["data_schema"]({})["tools"] == ["status", "hangup"]
+    assert profile_current(lab.hass, record)
+    for override, code in [
+        ({"greeting": "Hello", "advanced_call_context": True}, "assist_greeting_invalid"),
+        ({"tools": ["transfer"]}, "assist_transfer_targets"),
+        ({"tools": ["presence"]}, "assist_transfer_targets"),
+    ]:
+        options = await flows.async_configure(edit["flow_id"], {**options["data_schema"]({}), **override})
+        assert options["errors"] == {"base": code}
+    done = await flows.async_configure(edit["flow_id"], {
+        "allow_external": True, "advanced_call_context": False, "destinations": [], "tools": [],
+        "max_calls": 2, "greeting": "Welcome", "waiting_tone": True})
     assert done["type"] == "abort" and done["reason"] == "reconfigure_successful"
     (updated,) = profiles(lab.entry)
     assert updated.identity == record.identity and updated.limit == 2 and not updated.tools
     assert updated.greeting == "Welcome" and updated.waiting_tone
     assert profile_current(lab.hass, updated) and not profile_current(lab.hass, record)
-    lab.hass.config_entries.async_remove_subentry(lab.entry, record.identity)
+    edit = await flows.async_init(key, context={"source": "reconfigure", "subentry_id": record.identity})
+    settings = await flows.async_configure(edit["flow_id"], reception)
+    defaults = settings["data_schema"]({})
+    assert defaults["max_calls"] == 2 and defaults["allow_external"] and not defaults["tools"]
+    flows.async_abort(edit["flow_id"])
+    edit = await flows.async_init(key, context={"source": "reconfigure", "subentry_id": record.identity})
+    assert (await flows.async_configure(edit["flow_id"], basic))["type"] == "abort"
+    assert lab.entry.subentries[record.identity].data == basic
     assert not profile_current(lab.hass, updated)
+    lab.hass.config_entries.async_remove_subentry(lab.entry, record.identity)
+    assert not profile_current(lab.hass, record)
     assert profile_current(lab.hass, profile_for_entry(lab.hass, legacy))
     with pytest.raises(ValueError, match="unknown_assist_phone"):
         profile_for_entry(lab.hass, office)
@@ -168,7 +187,9 @@ async def test_native_add_edit_conflicts_and_delete_leave_legacy_assistant(assis
 @pytest.mark.parametrize("bad", [
     {"allow_external": 1}, {"allow_external": True}, {"mode": "unknown"}, {"mode": "receptionist", "pipeline": ""},
     {"tools": ["unknown"]}, {"tools": ["transfer"], "destinations": ["service:menu"]},
-    {"max_calls": 0}, {"max_calls": 17}, {"max_calls": 1.5}, {"max_calls": True},
+    {"greeting": "Hello"}, {"waiting_tone": True}, {"tools": ["voicemail"]},
+    {"mode": "receptionist", "tools": ["self_dnd"]},
+    *({"mode": "receptionist", "max_calls": limit} for limit in (0, 17, 1.5, True)),
 ])
 def test_invalid_profile_never_becomes_an_unrestricted_assistant(bad):
     with pytest.raises(ValueError):
@@ -261,17 +282,65 @@ def conversations(queue_lab, provider, monkeypatch):
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_internal_calls_bypass_saved_limits_and_keep_the_receptionist_slot(conversations):
+    lab = conversations
+    lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data, ASSIST_LIMIT: 1})
+    first, second = await asyncio.gather(dial(lab, "403"), dial(lab, "403", 2))
+    try:
+        assert [first[1], second[1]] == ["in_call", "in_call"]
+        private = [lab.calls.get_session(phone.dialog_ids.call_id) for phone, _ in (first, second)]
+        assert all(session.routing_permissions.allowed_routes is None for session in private)
+        assert len({session.control.application.conversation.context.id for session in private}) == 2
+        public, result = await dial(lab, "404", 3)
+        assert result == "in_call"
+        try:
+            _, result = await dial(lab, "404", 4)
+            assert result == "busy"
+            await first[0].terminate()
+            await wait_until(lambda: not private[0].live)
+            assert private[1].live and not private[1].control.application.conversation.detached
+        finally:
+            await public.terminate()
+    finally:
+        await asyncio.gather(first[0].terminate(), second[0].terminate())
+    await wait_until(lambda: not lab.calls.sessions)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_internal_extension_uses_assist_without_an_approved_list(conversations):
+    lab = conversations
+    legacy = add_profile(lab.hass, name="Internal", extension="1000", tools=["transfer"],
+                         destinations=["phone:" + lab.runtime.endpoints.subentry_ids["bedroom0"]])
+    lab.roster.append(legacy.roster_entry())
+    lab.runtime.directory.replace(lab.roster)
+    phone, result = await dial(lab, "1000")
+    try:
+        assert result == "in_call"
+        session = lab.calls.get_session(phone.dialog_ids.call_id)
+        application = session.control.application
+        assert application.telephone_agent is None
+        assert session.routing_permissions.allowed_routes is None
+        tools = current_call_tools(lab.hass, application.conversation.context)
+        assert {"status", "hangup", "transfer", "resume"} <= {tool.action for tool in tools}
+        transfer = next(tool for tool in tools if tool.action == "transfer")
+        response = await transfer.async_call(lab.hass, llm.ToolInput(transfer.name, {"destination": "bedroom1"}),
+                                             call_context(application.conversation.context))
+        assert response["status"] == "connected"
+        assert lab.phones[1].invites and not lab.phones[0].invites
+        await wait_for_bridge(lab, session.call_id)
+    finally:
+        await phone.terminate()
+    await wait_until(lambda: not lab.calls.sessions)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_two_live_profiles_isolate_context_history_tools_and_limits(conversations, provider):
     lab = conversations
     first, result = await dial(lab, "403")
     assert result == "in_call"
-    _, result = await dial(lab, "403", 2)
-    assert result != "in_call"
     second, result = await dial(lab, "404", 2)
     assert result == "in_call"
     await wait_until(lambda: len(lab.conversations) == 2)
-    _, result = await dial(lab, "404", 3)
-    assert result != "in_call"
     one = lab.calls.get_session(first.dialog_ids.call_id)
     two = lab.calls.get_session(second.dialog_ids.call_id)
     office, public = one.control.application.conversation, two.control.application.conversation
@@ -282,7 +351,7 @@ async def test_two_live_profiles_isolate_context_history_tools_and_limits(conver
     assert office_session != public_session
     assert not current_call_tools(lab.hass, public.context)
     private = current_call_tools(lab.hass, office.context)
-    assert [tool.action for tool in private] == ["status", "hangup"]
+    assert [tool.action for tool in private] == ["status", "transfer", "hangup", "resume"]
     context = call_context(public.context)
     api = await llm.async_get_api(lab.hass, receptionist.API_ID, context)
     assert [tool.action for tool in api.tools] == ["status", "transfer", "resume"]
@@ -677,13 +746,16 @@ async def test_trial_receptionist_can_choose_one_account_without_affecting_other
     form = await flows.async_init(flow, context={"source": "user"})
     data = profile_data(name="Trial", mode="receptionist", pipeline="reception",
                         tools=["transfer"], destinations=[key])
-    result = await flows.async_configure(form["flow_id"], data)
+    options = await flows.async_configure(form["flow_id"],
+        {key: data.pop(key) for key in ("name", "extension", "mode", "pipeline")})
+    assert options["step_id"] == "receptionist"
+    result = await flows.async_configure(options["flow_id"], data)
     assert result["type"] == "create_entry"
     (trial,) = profiles(lab.entry)
     assert trial.destinations == {key} and not trial.external
     provider.pipeline.prefer_local_intents = True
     second = await flows.async_init(flow, context={"source": "user"})
-    result = await flows.async_configure(second["flow_id"], profile_data(extension="405", pipeline="preferred"))
+    result = await flows.async_configure(second["flow_id"], {"name": "Office", "mode": "internal", "extension": "405"})
     assert result["type"] == "create_entry"
     assert len(tuple(profiles(lab.entry))) == 2
     entries = compose_directory_entries(lab.hass, [], [])
@@ -714,13 +786,14 @@ async def test_profile_and_global_limit_refresh_in_place_without_stopping_calls(
     # The SIP fixture starts with a minimal entry. Persist the ordinary HA
     # wizard defaults once before testing a change to the limit alone.
     initial = await open_settings()
+    assert ASSIST_LIMIT not in initial["data_schema"].schema
     flows = lab.hass.config_entries.flow
     await flows.async_configure(initial["flow_id"], initial["data_schema"]({}))
     lab.runtime.entry_runtime_signature = entry_runtime_signature(entry)
     reload = AsyncMock()
     monkeypatch.setattr(lab.hass.config_entries, "async_reload", reload)
     session = lab.calls.upsert("in-progress", state="in_call", owner="bridge")
-    record = add_profile(lab.hass)
+    record = add_profile(lab.hass, mode="receptionist", pipeline="reception")
     await async_config_entry_updated(lab.hass, entry)
     assert any(row.extension == "403" for row in lab.runtime.directory.snapshot())
     form = await open_settings()
@@ -744,12 +817,15 @@ async def test_simultaneous_dials_share_one_remaining_slot_and_release_it(conver
     lab = conversations
     if not same_profile:
         lab.hass.config_entries.async_update_entry(lab.entry, data={**lab.entry.data, ASSIST_LIMIT: 1})
-    attempts = await asyncio.gather(dial(lab, "403"), dial(lab, "403" if same_profile else "404", 2))
+    extra = add_profile(lab.hass, name="Second desk", extension="408", mode="receptionist", pipeline="reception")
+    lab.roster.append(extra.roster_entry())
+    lab.runtime.directory.replace(lab.roster)
+    attempts = await asyncio.gather(dial(lab, "408"), dial(lab, "408" if same_profile else "404", 2))
     connected = [client for client, result in attempts if result == "in_call"]
     assert len(connected) == 1
     await connected[0].terminate()
     await wait_until(lambda: not lab.calls.sessions)
-    next_call, result = await dial(lab, "403", 3)
+    next_call, result = await dial(lab, "408", 3)
     assert result == "in_call"
     await next_call.terminate()
     await wait_until(lambda: not lab.calls.sessions)

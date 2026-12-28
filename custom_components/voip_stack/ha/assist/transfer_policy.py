@@ -78,14 +78,19 @@ def approved_account(runtime, target, selected, *, hass=None):
 
 
 def approved_person(hass, runtime, target, selected):
-    """Match one exact friendly name among approved lines without publishing a roster."""
+    """Match a unique name in the shared phonebook or the receptionist's approved lines."""
     from .account_commands import assigned_person_state
 
     if not target or not target[0].isalpha() or any(ch in target for ch in ".:@*#+/"):
         return None
     matches = {}
     for row in runtime.directory.snapshot():
-        if not row.enabled or row.group or row.service or destination_key(runtime, row) not in selected:
+        if not row.enabled or row.group or row.service:
+            continue
+        if selected is None:
+            if row.visible_to or not row.metadata.get("directory_shared", True) or not runtime.directory.listing_current(row):
+                continue
+        elif destination_key(runtime, row) not in selected:
             continue
         endpoint = runtime.endpoints.get(row.reference.endpoint_id)
         if endpoint is None:

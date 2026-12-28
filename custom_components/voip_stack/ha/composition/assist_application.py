@@ -25,14 +25,15 @@ from .local_application import attach_local_application
 
 
 def _admit_assist(hass, request):
-    """Recheck the call origin, profile and both limits immediately before acquiring the call."""
+    """Keep local Assist internal and reserve capacity only for receptionists."""
     from ..assist.receptionist import telephone_agent
 
     session = request.session
     try:
         profile = profile_for_entry(hass, request.decision.entry)
-        entry = config_entry(hass)
-        limit = call_limit(entry.data.get(ASSIST_LIMIT, DEFAULT_ASSIST_LIMIT) if entry else DEFAULT_ASSIST_LIMIT)
+        if profile.receptionist:
+            entry = config_entry(hass)
+            limit = call_limit(entry.data.get(ASSIST_LIMIT, DEFAULT_ASSIST_LIMIT) if entry else DEFAULT_ASSIST_LIMIT)
     except ValueError as error:
         raise PlanAdmissionError(TerminalReason.UNAVAILABLE, "Assistant unavailable", code="assist_unavailable") from error
     if session is None:
@@ -43,13 +44,21 @@ def _admit_assist(hass, request):
                 or getattr(request.source, "received_via_trunk", False) or getattr(request.source, "trunk_id", ""))
     if external and not (profile.receptionist and profile.external):
         raise PlanAdmissionError(TerminalReason.FORBIDDEN, "This assistant is internal only", code="assist_internal_only")
-    active = [other.control.application for other in call_registry(hass).sessions.values()
-              if other is not session and other.live and isinstance(other.control.application, AssistCall)]
-    same = sum((app.profile.identity if app.profile else "") == profile.identity for app in active)
-    if len(active) >= limit or same >= profile.limit:
-        raise PlanAdmissionError(TerminalReason.BUSY, "Assistant is busy", code="assist_in_use")
+    if not profile.receptionist:
+        return profile, None
+    total = same = 0
+    for other in call_registry(hass).sessions.values():
+        if other is session or not other.live:
+            continue
+        app = other.control.application
+        if not isinstance(app, AssistCall) or not app.profile or not app.profile.receptionist:
+            continue
+        total += 1
+        same += app.profile.identity == profile.identity
+        if total >= limit or same >= profile.limit:
+            raise PlanAdmissionError(TerminalReason.BUSY, "Assistant is busy", code="assist_in_use")
     try:
-        return profile, telephone_agent(hass, profile) if profile.receptionist else None
+        return profile, telephone_agent(hass, profile)
     except ValueError as error:
         raise PlanAdmissionError(TerminalReason.FORBIDDEN, "Telephone-only agent unavailable",
                                  code="assist_receptionist_pipeline") from error
@@ -72,13 +81,18 @@ async def enter_assist_application(hass, request, local_ip):
     except PlanAdmissionError as error:
         return ApplicationResult.refused(error.cause, error.code)
     source = request.source
-    entries = [*registered_roster_entries(hass), *manual_roster_entries(hass)]
-    caller_entry = roster_entry_for_target(source.routing_caller, entries)
-    if caller_entry is None:
-        caller_entry = next((entry for entry in entries
-            if source.caller and str(entry.number or "").strip() == source.caller), None)
-    caller_id = source.routing_caller or source.source_host or "Unknown"
-    caller = (caller_entry.name or caller_entry.id) if caller_entry else source.caller or caller_id
+    prompt = ""
+    if profile.advanced:
+        entries = [*registered_roster_entries(hass), *manual_roster_entries(hass)]
+        caller_entry = roster_entry_for_target(source.routing_caller, entries)
+        if caller_entry is None:
+            caller_entry = next((entry for entry in entries
+                if source.caller and str(entry.number or "").strip() == source.caller), None)
+        caller_id = source.routing_caller or source.source_host or "Unknown"
+        caller = (caller_entry.name or caller_entry.id) if caller_entry else source.caller or caller_id
+        prompt = build_call_connected_intent(caller=caller, caller_id=caller_id,
+            caller_in_phonebook=caller_entry is not None, source=request.session.routing_origin.ingress or "sip",
+            called_extension=request.decision.target or source.target, include_advanced_context=True)
     contact = request.decision.entry or RosterEntry("Assist", name=profile.name)
     application = attach_local_application(AssistCall, hass, request.session,
         source, contact, local_ip, previous=request.previous, local_source=request.participant,
@@ -89,18 +103,12 @@ async def enter_assist_application(hass, request, local_ip):
         application.require_current()
         if agent is not None:
             agent.verify(hass)
-        if profile.identity and (profile.receptionist or "transfer" in profile.tools):
             session = request.session
             routes = profile.destinations if "transfer" in profile.tools else frozenset()
             if "voicemail" in profile.tools:
                 routes = routes.union("voicemail:" + key.removeprefix("phone:")
                                       for key in profile.destinations if key.startswith("phone:"))
             session.set_routing(permissions=replace(CallPermissions.for_session(session), allowed_routes=routes))
-        prompt = build_call_connected_intent(caller=caller, caller_id=caller_id,
-            caller_in_phonebook=caller_entry is not None,
-            source=request.session.routing_origin.ingress or "sip",
-            called_extension=request.decision.target or source.target,
-            include_advanced_context=profile.advanced)
         def policy(call):
             conversation = AssistConversation(application.media, profile.pipeline, prompt,
                                               call=call, telephone_agent=agent)

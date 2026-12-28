@@ -155,8 +155,9 @@ enabled. You can edit an account with voicemail off while a phone connects.
   before saving a SIP line. Unassigned extensions cannot turn into public calls.
 - Configure [queue entry and exit conditions](docs/GROUPS_AND_QUEUES.md),
   escalation, announcements, keypad exits and spoken operator confirmations.
-- Add [callable assistants](docs/ASSIST_INTENTS.md) with their own pipelines
-  and call limits. New assistants start with external access off.
+- Dial an [internal assistant](docs/ASSIST_INTENTS.md) to start your usual
+  Home Assistant pipeline. Only receptionists have a destination list,
+  selectable call controls and simultaneous call limits.
 - Additional [phone profiles](docs/PHONE_PROVISIONING.md) can be supplied by
   separately installed integrations. The built-in catalog remains available.
 

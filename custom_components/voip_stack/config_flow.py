@@ -399,7 +399,7 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         softphone and SIP router/B2BUA, and it listens on both SIP/UDP and
         SIP/TCP like a normal SIP endpoint.
         """
-        from .ha.configuration.assist_profiles import ASSIST_LIMIT, DEFAULT_ASSIST_LIMIT, MAX_ASSIST_LIMIT, call_limit
+        from .ha.configuration.assist_profiles import ASSIST_LIMIT, DEFAULT_ASSIST_LIMIT, MAX_ASSIST_LIMIT, call_limit, profiles
         _current_entry, existing = self._current_entry_data()
         if _current_entry is not None and self.source == SOURCE_USER:
             return self.async_abort(reason="single_instance_allowed")
@@ -436,8 +436,9 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_ASSIST_ENDPOINT_ENABLED,
                     default=defaults[CONF_ASSIST_ENDPOINT_ENABLED],
                 ): BooleanSelector(),
-                vol.Optional(ASSIST_LIMIT, default=existing.get(ASSIST_LIMIT, DEFAULT_ASSIST_LIMIT)): NumberSelector(
-                    NumberSelectorConfig(min=1, max=MAX_ASSIST_LIMIT, step=1, mode="box")),
+                **({vol.Optional(ASSIST_LIMIT, default=existing.get(ASSIST_LIMIT, DEFAULT_ASSIST_LIMIT)): NumberSelector(
+                    NumberSelectorConfig(min=1, max=MAX_ASSIST_LIMIT, step=1, mode="box"))}
+                   if any(profile.receptionist for profile in profiles(_current_entry)) else {}),
                 vol.Required(
                     CONF_DEBUG_MODE, default=defaults[CONF_DEBUG_MODE]
                 ): BooleanSelector(),

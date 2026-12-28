@@ -155,7 +155,7 @@ class CurrentCallTool(Tool):
             internal = not (agent or (application.profile and application.profile.receptionist)
                             or permissions.external_participant or permissions.registration_only_caller)
             choice, destination = spoken_choice(destination) if internal else ("", destination)
-            approved = application.profile.destinations if application.profile and application.profile.identity else None
+            approved = agent.profile.destinations if agent else None
             entries = list(runtime.directory.snapshot()) if runtime.directory is not None else []
             route = resolve_ha_router(destination, entries, trunk_ready=False)
             if route.reason == RouteReason.ROUTE_NOT_FOUND and (name := spoken_alternative(destination)):
@@ -163,13 +163,10 @@ class CurrentCallTool(Tool):
                 route = resolve_ha_router(destination, entries, trunk_ready=False)
             area = None
             if internal and choice != "contact" and runtime.directory is not None and not runtime.directory.closed:
-                routes = permissions.allowed_routes
-                if approved is not None:
-                    routes = approved if routes is None else routes & approved
-                area = resolve_area(hass, runtime, destination, entries, approved=routes)
+                area = resolve_area(hass, runtime, destination, entries, approved=permissions.allowed_routes)
             if choice == "area" and (not area or area.error):
                 return {"error": "destination_not_allowed"}
-            if (choice != "area" and approved is not None and route.reason == RouteReason.ROUTE_NOT_FOUND
+            if (choice != "area" and (internal or approved is not None) and route.reason == RouteReason.ROUTE_NOT_FOUND
                     and runtime.directory is not None):
                 person_line = approved_person(hass, runtime, destination, approved)
                 if person_line is not None:
@@ -179,8 +176,6 @@ class CurrentCallTool(Tool):
                         return {"error": "destination_not_allowed"}
             if area and area.members:
                 if not choice and route.entry is not None:
-                    if approved is not None and not transfer_allowed(runtime, route, approved):
-                        return {"error": "destination_not_allowed"}
                     return {"error": "contact_or_area", "target": area.name}
                 if not choice and route.reason != RouteReason.ROUTE_NOT_FOUND:
                     return {"error": "destination_not_allowed"}
