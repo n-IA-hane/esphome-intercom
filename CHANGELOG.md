@@ -17,6 +17,8 @@ Converting a 16 kHz microphone to a 48 kHz PCM call could lose one packet
 about every ten seconds. The converter now keeps the input and output on
 the same clock. The Spotpear Ball V2 phone and FULL profiles also share
 the display configuration and can send pixels straight from PSRAM.
+The first packet's encoding time no longer delays the next microphone
+packet. Repeated calls reuse the speaker queues when their sizes match.
 Rebuild the device with the matching ESPHome components for these changes.
 
 ### Two-way audio on SIP phones using Opus
