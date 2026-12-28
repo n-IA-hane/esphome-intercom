@@ -418,6 +418,13 @@
           "language": "Supported language"
         }
       },
+      "phone_quick_preview": {
+        "title": "Conferir teclas programáveis",
+        "description": "**{action} · {account}**\n\n{layout}\n\n{notice}",
+        "data": {
+          "confirm": "Aplicar as posições mostradas acima"
+        }
+      },
       "phone_bindings": {
         "title": "Lines and programmable keys",
         "description": "Linhas SIP disponíveis ({max_lines}) e teclas programáveis ({max_keys}) para este perfil.",
@@ -587,6 +594,9 @@
       }
     },
     "error": {
+      "phone_quick_unavailable": "A conta ou a agenda está indisponível. Confira a linha selecionada e tente novamente.",
+      "phone_quick_reserved": "Esta posição segue a conta. Escolha outra posição ou personalize as teclas primeiro.",
+      "phone_quick_changed": "O telefone ou os favoritos da conta mudaram. Confira as posições novamente.",
       "sip_rtp_port_conflict": "SIP e RTP devem usar portas diferentes.",
       "invalid_sip_public_address": "Para acesso pela Internet, configure a URL externa do Home Assistant ou informe um endereço IPv4/IPv6 público ou um nome de host DDNS válido. Se especificar um servidor DNS, use o endereço IPv4/IPv6 dele.",
       "invalid_sip_ipv6_address": "Informe um IPv6 global ou local exclusivo do Home Assistant sem colchetes, porta ou prefixo.",
@@ -689,6 +699,9 @@
       "phone_mail_pin": "Use de 4 a 10 dígitos. Para remover o PIN, deixe o campo em branco e selecione Remover o PIN da caixa postal."
     },
     "abort": {
+      "phone_quick_unavailable": "A conta ou a agenda está indisponível. Confira a linha selecionada e tente novamente.",
+      "phone_quick_reserved": "Esta posição segue a conta. Escolha outra posição ou personalize as teclas primeiro.",
+      "phone_quick_changed": "O telefone ou os favoritos da conta mudaram. Confira as posições novamente.",
       "reconfigure_successful": "VoIP Stack reconfigurado com sucesso.",
       "already_configured": "O VoIP Stack já está configurado.",
       "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",

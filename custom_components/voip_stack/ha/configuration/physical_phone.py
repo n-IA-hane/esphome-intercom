@@ -25,8 +25,16 @@ CONF_PHONE_PROVISIONING = "phone_provisioning"
 PHONE_PROVISIONING_PATH = "/api/voip/"
 PHONE_PROVISIONING_CHANGED = "voip_stack.physical_phone_changed"
 KEY_FUNCTIONS = frozenset({"line", "speed_dial", "blf", "queue_login", "queue_pause", "park", "park_call", "directory"})
-# Exact model label from the X3U Pro manual and its verified native UI.
-_MODEL_LABELS = {"fanvil/x3u-pro": "X3U Pro"}
+# Discovery runs before the catalog is available. The catalog contract test
+# checks these labels against every installable Fanvil profile.
+FANVIL_MODELS = {
+    label.lower().replace(" ", "-"): label
+    for label in (
+        "H2U V2", "V62", "V62 Pro", "V63", "V64", "V65", "V67",
+        "X1S", "X1SG", "X1SP", "X210", "X3SG", "X3SW", "X3U", "X3U Pro",
+        "X4SG", "X4U", "X5S", "X5U", "X6", "X6U", "X7", "X7A",
+    )
+}
 
 
 def phone_candidate_name(vendor, model):
@@ -42,7 +50,8 @@ def phone_candidate_name(vendor, model):
 
 def physical_phone_model(profile_id):
     """Display verified model labels without guessing other model names."""
-    return _MODEL_LABELS.get(profile_id, profile_id.partition("/")[2])
+    vendor, _, model = profile_id.partition("/")
+    return FANVIL_MODELS.get(model, model) if vendor == "fanvil" else model
 
 
 def matches_announced_model(declared_vendor, declared_model, vendor, model):

@@ -10,7 +10,7 @@ import ipaddress
 import re
 import time
 
-from .physical_phone import matches_announced_model
+from .physical_phone import FANVIL_MODELS, matches_announced_model
 
 
 _YEALINK_DESK_MODELS = frozenset({
@@ -57,10 +57,14 @@ def dhcp_identity(info):
     hostname = info.hostname.lower()
     if mac.startswith("000413") and re.fullmatch(r"snom360(?:-[a-z0-9][a-z0-9._-]*)?", hostname):
         return mac, address, "snom", "snom360"
-    # The X3U Pro can advertise the same hostname as the X3U. Show the
-    # family without selecting either profile or authorizing PnP delivery.
-    if mac.startswith("0c383e") and hostname == "x3u":
-        return mac, address, "fanvil", "X3U / X3U Pro"
+    if mac.startswith("0c383e"):
+        # Match complete catalog names, never a partial name like X3U-guest.
+        name = hostname.strip().replace(" ", "-").replace("_", "-").removeprefix("fanvil-")
+        if name == "x3u":
+            # Both models advertise this name. Ask which one to use at setup.
+            return mac, address, "fanvil", "X3U / X3U Pro"
+        if model := FANVIL_MODELS.get(name):
+            return mac, address, "fanvil", model
     if mac.startswith("7c2f80") and hostname == "a540-ip":
         return mac, address, "gigaset", "A540 IP"
     # DHCP option 12 factory values and IEEE assignments are cited in the capability matrix.

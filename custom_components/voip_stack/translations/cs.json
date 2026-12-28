@@ -418,6 +418,13 @@
           "language": "Supported language"
         }
       },
+      "phone_quick_preview": {
+        "title": "Zkontrolovat programovatelná tlačítka",
+        "description": "**{action} · {account}**\n\n{layout}\n\n{notice}",
+        "data": {
+          "confirm": "Použít výše uvedené pozice"
+        }
+      },
       "phone_bindings": {
         "title": "Lines and programmable keys",
         "description": "Dostupné linky SIP ({max_lines}) a programovatelná tlačítka ({max_keys}) pro tento profil.",
@@ -587,6 +594,9 @@
       }
     },
     "error": {
+      "phone_quick_unavailable": "Účet nebo telefonní seznam není dostupný. Zkontrolujte vybranou linku a zkuste to znovu.",
+      "phone_quick_reserved": "Tato pozice sleduje účet. Vyberte jinou pozici nebo nejprve upravte tlačítka.",
+      "phone_quick_changed": "Telefon nebo oblíbené účtu se změnily. Znovu zkontrolujte pozice.",
       "sip_rtp_port_conflict": "SIP a RTP musí používat různé porty.",
       "invalid_sip_public_address": "Pro přístup přes internet nastavte externí adresu URL Home Assistantu nebo zadejte platnou veřejnou adresu IPv4/IPv6 či název hostitele DDNS. Pokud zadáváte server DNS, použijte jeho adresu IPv4/IPv6.",
       "invalid_sip_ipv6_address": "Zadejte globální nebo jedinečnou místní adresu IPv6 systému Home Assistant bez závorek, portu a předpony.",
@@ -689,6 +699,9 @@
       "phone_mail_pin": "Použijte 4 až 10 číslic. Pro odebrání PIN ponechte pole prázdné a vyberte Odebrat PIN schránky."
     },
     "abort": {
+      "phone_quick_unavailable": "Účet nebo telefonní seznam není dostupný. Zkontrolujte vybranou linku a zkuste to znovu.",
+      "phone_quick_reserved": "Tato pozice sleduje účet. Vyberte jinou pozici nebo nejprve upravte tlačítka.",
+      "phone_quick_changed": "Telefon nebo oblíbené účtu se změnily. Znovu zkontrolujte pozice.",
       "reconfigure_successful": "VoIP Stack byl úspěšně překonfigurován.",
       "already_configured": "VoIP Stack je již nakonfigurován.",
       "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",

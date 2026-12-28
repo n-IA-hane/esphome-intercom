@@ -418,6 +418,13 @@
           "language": "Lingua supportata"
         }
       },
+      "phone_quick_preview": {
+        "title": "Controlla i tasti programmabili",
+        "description": "**{action} · {account}**\n\n{layout}\n\n{notice}",
+        "data": {
+          "confirm": "Applica le posizioni mostrate sopra"
+        }
+      },
       "phone_bindings": {
         "title": "Linee e tasti programmabili",
         "description": "Linee SIP disponibili ({max_lines}) e tasti programmabili ({max_keys}) per questo profilo.",
@@ -587,6 +594,9 @@
       }
     },
     "error": {
+      "phone_quick_unavailable": "L'account o la rubrica non sono disponibili. Controlla la linea selezionata e riprova.",
+      "phone_quick_reserved": "Questa posizione segue l'account. Scegline un'altra o personalizza prima i tasti.",
+      "phone_quick_changed": "Il telefono o i rapidi dell'account sono cambiati. Ricontrolla le posizioni.",
       "sip_rtp_port_conflict": "SIP e RTP devono usare porte diverse.",
       "invalid_sip_public_address": "Per l'accesso da Internet, configura l'URL esterno di Home Assistant o inserisci un indirizzo IPv4/IPv6 pubblico valido o un nome host DDNS valido. Se specifichi un server DNS, usa il suo indirizzo IPv4/IPv6.",
       "invalid_sip_ipv6_address": "Inserisci un indirizzo IPv6 globale o locale univoco di Home Assistant, senza parentesi, porta o prefisso.",
@@ -689,6 +699,9 @@
       "phone_mail_pin": "Usa da 4 a 10 cifre. Per rimuovere il PIN, lascia il campo vuoto e seleziona Rimuovi il PIN della segreteria."
     },
     "abort": {
+      "phone_quick_unavailable": "L'account o la rubrica non sono disponibili. Controlla la linea selezionata e riprova.",
+      "phone_quick_reserved": "Questa posizione segue l'account. Scegline un'altra o personalizza prima i tasti.",
+      "phone_quick_changed": "Il telefono o i rapidi dell'account sono cambiati. Ricontrolla le posizioni.",
       "reconfigure_successful": "VoIP Stack riconfigurato correttamente.",
       "already_configured": "VoIP Stack è già configurato.",
       "configure_pbx_first": "Configura prima il PBX e abilita il provisioning dei telefoni fisici.",

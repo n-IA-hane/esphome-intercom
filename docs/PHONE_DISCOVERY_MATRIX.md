@@ -23,8 +23,8 @@ The matching rules apply equally to new records and to HA's cached records.
 | Yealink | t23g, t23p, t27g, t27p, t29g, t31g, t33g, t40g, t40p, t41p, t41s, t42g, t42s, t42u, t43u, t46g, t46s, t46u, t48g, t48s, t52s, t53, t53w, t54s, t57w | Exact documented `SIP-<model>` hostname with a Yealink prefix, case-insensitive. |
 | Yealink | w70b | Exact documented `W70B` hostname of the DECT base with a Yealink prefix. |
 | Yealink | cp860, t21p, t32g, t38g, t49g, t56a, t58a, vp530, w52p, w56p, w60b, w7xp, w80 | No model-specific matcher. An E2 suffix, handset name or family ID does not establish an exact profile. |
-| Fanvil | x3u, x3u-pro | Observed `X3U` with prefix `0C383E`. HA shows both model names until the phone identifies itself. |
-| Fanvil | h2u-v2, v62, v62-pro, v63, v64, v65, v67, x1s, x1sg, x1sp, x210, x3sg, x3sw, x4sg, x4u, x5s, x5u, x6, x6u, x7, x7a | No verified model hostname for these phones. |
+| Fanvil | x3u, x3u-pro | With prefix `0C383E`, `X3U Pro` or `X3U-Pro` identifies the Pro. A bare `X3U` can mean either model. Choose the exact one in setup. |
+| Fanvil | h2u-v2, v62, v62-pro, v63, v64, v65, v67, x1s, x1sg, x1sp, x210, x3sg, x3sw, x4sg, x4u, x5s, x5u, x6, x6u, x7, x7a | Match the complete model name with prefix `0C383E`. Separators can be spaces, hyphens or underscores, as in `H2U V2` and `V62-Pro`. |
 | Gigaset | A540 IP (discovery only) | Observed `A540-IP` with prefix `7C2F80`. This suggests the base, without a provisioning profile. |
 | Grandstream | grp2612, grp2612w, grp2613, grp2614, grp2615, grp2616, gswave, gxp116x, gxp1450bk, gxp17xx, gxp20xx, gxp2100, gxp2124, gxp2130, gxp2135, gxp2140, gxp2160, gxp2170, gxp21xx, gxp21xxbk, gxp2200, gxp3240, gxv300x, gxv3140, gxv3175, gxv3175v2, wp810, wp820 | No confirmed model hostname matcher. GRP2614 exposes a configurable option 12. The gswave profile is a softphone. |
 
@@ -52,6 +52,12 @@ setup instructions for it. To use it now, configure its SIP account directly
 on the base. Choosing another model's profile can produce incorrect settings.
 
 ## How a phone can obtain its configuration
+
+**Fanvil.** Home Assistant checks all 23 installable profiles against the
+model name in DHCP, with or without a Fanvil prefix. Matching ignores case.
+The catalog tests exercise every model with example leases. An arbitrary
+hostname such as `reception` cannot identify a model. The exact hostname
+sent by a physical phone can vary with its firmware and settings.
 
 **Fanvil X3U Pro.** Enable phone discovery in VoIP Stack and SIP PnP on
 the handset. At startup, firmware 2.12.20 can announce a SIP user such as

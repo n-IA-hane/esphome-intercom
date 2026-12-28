@@ -389,6 +389,9 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_phone_bindings(self, user_input=None):
         return await self._phone_editor.async_step_bindings(user_input)
 
+    async def async_step_phone_quick_preview(self, user_input=None):
+        return await self._phone_editor.async_step_quick_preview(user_input)
+
     async def async_step_phone_account(self, user_input=None):
         return await self._phone_editor.async_step_account(user_input)
 

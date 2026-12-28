@@ -343,7 +343,7 @@ on multicast `224.0.1.75:5060`. They appear in Home Assistant's **Discovered** l
 with Configure and Ignore. A discovery announcement is an untrusted inventory
 candidate. It does not create accounts, grant permissions, adopt a logical phone
 or expose its configuration before an administrator confirms the binding.
-Home Assistant can also discover a Snom 360 or one of 26 Yealink models from
+Home Assistant can also discover a Snom 360, 23 Fanvil models and 26 Yealink models from
 its DHCP records. VoIP Stack checks both the manufacturer's MAC prefix and the
 model hostname, such as `snom360-123456`, `SIP-T46U` or `W70B`. It checks
 existing DHCP records when discovery starts and new records as HA sees them.
@@ -353,6 +353,13 @@ and the delivery methods available for each family in the
 
 Accept the proposal, choose the model and optionally assign the first SIP account.
 If DHCP shows **Fanvil X3U / X3U Pro**, choose the exact handset model.
+When you select a SIP account, review the proposed keys before confirming.
+A phone that already has a physical device entry will not be proposed again
+after a factory reset. Removing a line keeps that device. Use **Configure
+phone** on the existing device to request a fresh delivery. To remove an
+individual phone, select the device entry named after the handset. Deleting
+the parent VoIP Stack entry removes the whole PBX, even if you keep the
+integration files when prompted afterwards.
 If the phone has already sent a direct SIP Plug and Play request, VoIP Stack
 can deliver the address as soon as the first line is ready. This requires
 a live subscription with the exact model and a matching DHCP address on

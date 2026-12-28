@@ -418,6 +418,13 @@
           "language": "Supported language"
         }
       },
+      "phone_quick_preview": {
+        "title": "Vérifier les touches programmables",
+        "description": "**{action} · {account}**\n\n{layout}\n\n{notice}",
+        "data": {
+          "confirm": "Appliquer les positions indiquées ci-dessus"
+        }
+      },
       "phone_bindings": {
         "title": "Lines and programmable keys",
         "description": "Available SIP lines ({max_lines}) and programmable keys ({max_keys}) for this profile.",
@@ -587,6 +594,9 @@
       }
     },
     "error": {
+      "phone_quick_unavailable": "Le compte ou le répertoire est indisponible. Vérifiez la ligne sélectionnée et réessayez.",
+      "phone_quick_reserved": "Cette position suit le compte. Choisissez une autre position ou personnalisez d'abord les touches.",
+      "phone_quick_changed": "Le téléphone ou les favoris du compte ont changé. Vérifiez à nouveau les positions.",
       "sip_rtp_port_conflict": "SIP et RTP doivent utiliser des ports différents.",
       "invalid_sip_public_address": "Pour l'accès par Internet, configurez l'URL externe de Home Assistant ou indiquez une adresse IPv4/IPv6 publique ou un nom d'hôte DDNS valide. Si vous indiquez un serveur DNS, utilisez son adresse IPv4/IPv6.",
       "invalid_sip_ipv6_address": "Indiquez une adresse IPv6 globale ou locale unique de Home Assistant sans crochets, port ni préfixe.",
@@ -689,6 +699,9 @@
       "phone_mail_pin": "Utilisez 4 à 10 chiffres. Pour supprimer le code PIN, laissez ce champ vide et sélectionnez Supprimer le code PIN de la messagerie."
     },
     "abort": {
+      "phone_quick_unavailable": "Le compte ou le répertoire est indisponible. Vérifiez la ligne sélectionnée et réessayez.",
+      "phone_quick_reserved": "Cette position suit le compte. Choisissez une autre position ou personnalisez d'abord les touches.",
+      "phone_quick_changed": "Le téléphone ou les favoris du compte ont changé. Vérifiez à nouveau les positions.",
       "reconfigure_successful": "VoIP Stack reconfiguré avec succès.",
       "already_configured": "VoIP Stack est déjà configuré.",
       "configure_pbx_first": "Configure the PBX and enable physical phone provisioning first.",

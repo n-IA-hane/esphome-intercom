@@ -26,8 +26,7 @@
   ],
   "dhcp": [
     {
-      "macaddress": "0C383E*",
-      "hostname": "x3u"
+      "macaddress": "0C383E*"
     },
     {
       "macaddress": "7C2F80*",

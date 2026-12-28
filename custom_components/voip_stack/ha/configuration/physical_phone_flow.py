@@ -240,7 +240,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
         self.hass.config_entries.async_add_subentry(self._get_entry(), record)
         return self.async_abort(reason="phone_configured", description_placeholders=_provisioning_link(record))
 
-    def _finish_identity(self):
+    async def _finish_identity(self):
         if self._current is None:
             identity = str(self._draft.pop("account_id", "") or "")
             if identity and identity not in self._phone_accounts():
@@ -265,6 +265,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             owner = viewer_id(entry, data["lines"][0]["endpoint_id"])
             directory = getattr(entry.runtime_data, "directory", None)
             if owner and directory and directory.contact_book is not None:
+                await self._load_selector_labels()
                 self._quick_primary = "1"
                 self._quick_lines = {"1": owner}
                 _, preview = self._review_quick(data, {"quick_action": "follow"}, None)
@@ -379,13 +380,13 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
                                 pass
                             else:
                                 self._draft["language"] = canonical
-                                return self._finish_identity()
+                                return await self._finish_identity()
                         self._language_override = True
                         return await self.async_step_language()
                     self._draft["language"] = canonical
                 else:
                     self._draft["language"] = ""
-                return self._finish_identity()
+                return await self._finish_identity()
             except (ValueError, KeyError, TypeError, OSError, TimeoutError, ClientError) as error:
                 errors["base"] = self._error(error)
         values = self._draft
@@ -444,7 +445,7 @@ class PhysicalPhoneSubentryFlowHandler(ConfigSubentryFlow):
             try:
                 canonical, _vendor = resolve_phone_language(self._profile, user_input.get("language"))
                 self._draft.update(language=canonical, follow_ha_language=False)
-                return self._finish_identity()
+                return await self._finish_identity()
             except ValueError as error:
                 errors["base"] = self._error(error)
                 if self._manifest is None:
