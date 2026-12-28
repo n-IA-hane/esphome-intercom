@@ -812,6 +812,10 @@ def test_standalone_display_phone_feature_composition(tmp_path, profile_path, fe
     generated = next(tmp_path.rglob('main.cpp')).read_text()
     assert ('voip_stack::VoipStack' in generated) is ('voip' in features)
     assert ('lvgl::LvglComponent' in generated) is ('voip' in features and 'display' in features)
+    if 'spotpear' in profile_path:
+        screen = 'voip' in features and 'display' in features
+        assert ('s3_box_lcd->set_psram_dma(true)' in generated) is screen
+        assert ('s3_box_lcd->set_data_rate(40000000.0f)' in generated) is screen
     if 'box-v2' in profile_path or 'spotpear' in profile_path:
         assert ('template__call_button__pstorage' in generated) is ('voip' in features)
         assert ('*const status_led =' in generated) is (

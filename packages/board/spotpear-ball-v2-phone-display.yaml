@@ -3,11 +3,12 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-# Physical screen and backlight for this standalone telephone.
+# Both Spotpear profiles use this panel, touch controller and backlight.
 display:
 - platform: mipi_spi
   id: s3_box_lcd
   model: GC9A01A
+  psram_dma: true
   invert_colors: true
   data_rate: 40MHz
   cs_pin: 5
