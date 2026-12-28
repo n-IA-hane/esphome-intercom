@@ -1828,7 +1828,7 @@
             "extension": "Choisissez un numéro libre, par exemple le 404. Composez-le pour parler à cet assistant.",
             "pipeline": "Choisissez l'assistant vocal Home Assistant qui répond à ce poste.",
             "mode": "L'assistant interne utilise les autorisations de Home Assistant. Pour un standardiste, choisissez les commandes et les destinations autorisées à l'étape suivante.",
-            "advanced_call_context": "À la réponse, transmettre une seule fois le nom et le numéro de l’appelant, la correspondance dans l’annuaire, la provenance de l’appel et le poste appelé. L’assistant peut alors saluer l’appelant par son nom. Ces données ne prouvent pas son identité. Désactivez cette option pour laisser l’appelant parler en premier."
+            "advanced_call_context": "À la réponse, transmettre une seule fois le nom et le numéro de l'appelant, la correspondance dans l'annuaire, la provenance de l'appel et le poste appelé. L'assistant peut alors saluer l'appelant par son nom. Ces données ne prouvent pas son identité. Désactivez cette option pour laisser l'appelant parler en premier."
           }
         },
         "receptionist": {

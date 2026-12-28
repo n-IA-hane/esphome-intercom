@@ -1828,7 +1828,7 @@
             "extension": "Choose an unused number, such as 404. Dial it to speak to this assistant.",
             "pipeline": "Choose the Home Assistant voice assistant that answers this extension.",
             "mode": "Internal calls start Assist with its existing Home Assistant permissions. For a receptionist, continue to choose call controls and approved destinations.",
-            "advanced_call_context": "On answer, send the caller’s name, number, phonebook match, call origin and dialed extension once. The assistant can then greet the caller by name. These details do not verify identity. Leave this off to let the caller speak first."
+            "advanced_call_context": "On answer, send the caller's name, number, phonebook match, call origin and dialed extension once. The assistant can then greet the caller by name. These details do not verify identity. Leave this off to let the caller speak first."
           }
         },
         "receptionist": {

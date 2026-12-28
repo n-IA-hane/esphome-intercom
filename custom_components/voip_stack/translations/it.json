@@ -1828,7 +1828,7 @@
             "extension": "Scegli un numero libero, ad esempio 404. Componilo per parlare con questo assistente.",
             "pipeline": "Scegli l'assistente vocale di Home Assistant che risponde a questo interno.",
             "mode": "L'assistente interno usa i permessi già impostati in Home Assistant. Se scegli la receptionist, nella schermata successiva puoi impostare i comandi e le destinazioni autorizzate.",
-            "advanced_call_context": "Alla risposta invia una sola volta nome e numero del chiamante, corrispondenza in rubrica, provenienza e interno chiamato. L’assistente può così salutare chi chiama per nome. Questi dati non provano l’identità. Lascia disattivato se vuoi che parli prima il chiamante."
+            "advanced_call_context": "Alla risposta invia una sola volta nome e numero del chiamante, corrispondenza in rubrica, provenienza e interno chiamato. L'assistente può così salutare chi chiama per nome. Questi dati non provano l'identità. Lascia disattivato se vuoi che parli prima il chiamante."
           }
         },
         "receptionist": {
