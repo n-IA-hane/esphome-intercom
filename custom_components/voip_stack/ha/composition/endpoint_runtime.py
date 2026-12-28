@@ -117,8 +117,7 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
     from homeassistant.components import persistent_notification
 
     def _on_source_block(address: str, duration: int) -> None:
-        # One bounded notification shows the most recent block; the registrar
-        # owns the in-memory ban and never writes a persistent ban registry.
+        # Only a new block produces an alert. Restoring its deadline is silent.
         if runtime_data(hass) is not runtime:
             return
         persistent_notification.async_create(hass,

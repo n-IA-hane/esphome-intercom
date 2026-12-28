@@ -17,6 +17,12 @@ sent to that editor when it opens and stays masked until you select the eye.
 Clearing the field during an edit keeps the current password. If you save
 a different password, update every client that uses the account.
 
+Repeated wrong passwords can temporarily block all SIP clients sharing a
+source IP. Under **VoIP Stack > Banned IPs**, an administrator can see when
+each block expires and choose **Unban** after correcting the password.
+Restarting Home Assistant preserves the original deadline and does not
+repeat the alert. A new block after expiry or manual unblocking alerts again.
+
 For a dashboard card, select Kitchen in **SIP account** mode.
 For the Android app, see [Companion Phone](USER_GUIDE.md#android-incoming-calls).
 

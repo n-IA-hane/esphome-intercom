@@ -57,6 +57,65 @@ async def test_restart_keeps_only_unexpired_udp_leases_for_the_same_credentials(
         await state.async_close()
     assert not restored._contact_observers
     assert not restored._account_observers
+    assert not restored._block_observers
+
+
+async def test_restart_preserves_block_expiry_without_a_second_alert(hass):
+    from .test_registrar_admission_policy import owner, request
+
+    notifications = []
+    policy = configured_registrar_policy(auth_failure_threshold=1, auth_block_duration=21600)
+    addr = ("192.0.2.10", 5060)
+
+    async def start():
+        registrar = owner(policy, on_source_block=lambda *args: notifications.append(args))
+        store = RegistrarLeaseStore(hass, registrar, "restart")
+        await store.async_restore()
+        return registrar, store
+
+    original, prior = await start()
+    assert (await original.handle_register(request(original, 1, "wrong"), addr, "UDP")).status == 403
+    await prior.async_close()
+    assert notifications == [(addr[0], 21600)]
+    saved = await prior.store.async_load()
+    assert list(saved["source_blocks"]) == [addr[0]]
+    # Five hours passed, including downtime. The original hour left must not restart.
+    saved["source_blocks"][addr[0]] -= 18000
+    await prior.store.async_save(saved)
+    current, store = await start()
+    try:
+        for transport in ("UDP", "TCP"):
+            result = await current.handle_register(request(current, 2), addr, transport)
+            assert result.status == 403
+            assert 3595 <= int(dict(result.headers)["Retry-After"]) <= 3600
+        assert notifications == [(addr[0], 21600)]
+        block, = current.active_source_blocks()
+        assert current.revoke_source_block(block)
+    finally:
+        await store.async_close()
+    fresh, store = await start()
+    try:
+        assert not fresh.active_source_blocks()
+        assert (await fresh.handle_register(request(fresh, 3, "wrong"), addr, "UDP")).status == 403
+        assert notifications == [(addr[0], 21600)] * 2
+    finally:
+        await store.async_close()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_only_live_valid_addresses_return_after_restart(hass, enabled):
+    current = registrar()
+    current.configure_policy(configured_registrar_policy(auth_block_duration=300 if enabled else 0))
+    state = RegistrarLeaseStore(hass, current, "expiry")
+    now = time.time()
+    await state.store.async_save({"source_blocks": {
+        "192.0.2.10": now - 1, "2001:db8::8": now + 100, "bad ip": now + 100, "192.0.2.11": None,
+    }})
+    await state.async_restore()
+    try:
+        assert [x.address for x in current.active_source_blocks()] == (["2001:db8::8"] if enabled else [])
+    finally:
+        await state.async_close()
 
 
 @pytest.mark.parametrize("bindings", [None, "invalid", [None, {}, {"binding": {"username": "Desk"}}]])

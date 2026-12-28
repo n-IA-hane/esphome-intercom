@@ -506,6 +506,23 @@ class SipRegistrar:
         return tuple(state.block for state in self.authentication_failures.values()
                      if state.block is not None and state.block.deadline > now)
 
+    def restore_source_blocks(self, expirations: dict[str, float]) -> None:
+        """Resume remaining lifetimes before admission starts, without new block events."""
+        if not self.policy.auth_block_enabled:
+            return
+        now, clock = time.time(), time.monotonic()
+        for address, expires in expirations.items():
+            if len(self.authentication_failures) >= MAX_AUTH_FAILURE_SOURCES:
+                break
+            if not isinstance(expires, (int, float)) or not now < expires <= now + self.policy.auth_block_duration:
+                continue
+            try:
+                ip_address(address)
+            except ValueError:
+                continue
+            block = SourceBlock(address, clock + (expires - now))
+            self.authentication_failures[address] = _SourceAuthenticationFailures(block=block)
+
     def revoke_source_block(self, block: SourceBlock) -> bool:
         """A delayed admin action cannot release a replacement block."""
         state = self.authentication_failures.get(block.address)

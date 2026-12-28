@@ -3,10 +3,11 @@
 # Your support helps me maintain this project and build new ones.
 # https://github.com/sponsors/n-IA-hane
 
-"""Native HA persistence for still-valid UDP registrar leases.
+"""Native HA persistence for still-valid UDP leases and temporary source blocks.
 
 The registrar remains authoritative. This adapter restores only datagram
-leases, never TCP connections, Digest nonces or capability-probe results.
+leases and block deadlines, never authentication attempts, TCP connections,
+Digest nonces or capability-probe results.
 """
 
 from __future__ import annotations
@@ -41,8 +42,7 @@ class RegistrarLeaseStore:
         self.registrar = registrar
         self.store = Store(hass, 1, f"voip_stack.registrar.{entry_id}", private=True, atomic_writes=True)
         self._dialogs: list[tuple[SipRegistration, DialogLease]] = []
-        self._unsubscribe = None
-        self._account_unsubscribe = None
+        self._subscriptions = []
         self._closed = False
 
     @staticmethod
@@ -64,6 +64,9 @@ class RegistrarLeaseStore:
             rows.append(record)
         tokens = self.registrar._gruu_tokens
         data = {"bindings": rows, "gruu_key": tokens.persistence_key.hex() if tokens is not None else ""}
+        if blocks := self.registrar.active_source_blocks():
+            epoch = time.time() - time.monotonic()
+            data["source_blocks"] = {block.address: epoch + block.deadline for block in blocks}
         if dialogs:
             data["dialog_restart"] = {"version": 1, "port": self.registrar.local_sip_port}
         return data
@@ -76,6 +79,8 @@ class RegistrarLeaseStore:
     async def async_restore(self):
         data = await self.store.async_load()
         if isinstance(data, dict):
+            if isinstance(blocks := data.get("source_blocks"), dict):
+                self.registrar.restore_source_blocks(blocks)
             key = data.get("gruu_key", "")
             if key:
                 try:
@@ -130,10 +135,13 @@ class RegistrarLeaseStore:
                         _LOGGER.warning("Skipped BLF recovery after an unconfirmed registrar write")
                 except (HomeAssistantError, OSError):
                     _LOGGER.warning("Skipped BLF recovery because the checkpoint could not be consumed")
-        self._unsubscribe = self.registrar.subscribe_contact_changes(self._changed)
-        self._account_unsubscribe = self.registrar.subscribe_account_changes(self._changed)
+        self._subscriptions = [
+            self.registrar.subscribe_contact_changes(self._changed),
+            self.registrar.subscribe_account_changes(self._changed),
+            self.registrar.subscribe_source_blocks(self._changed),
+        ]
 
-    def _changed(self, _usernames):
+    def _changed(self, _usernames=None):
         if not self._closed:
             self.store.async_delay_save(self.snapshot, 1.0)
 
@@ -141,9 +149,8 @@ class RegistrarLeaseStore:
         if self._closed:
             return
         self._closed = True
-        for remove in (self._unsubscribe, self._account_unsubscribe):
-            if remove is not None:
-                remove()
-        self._unsubscribe = self._account_unsubscribe = None
+        for remove in self._subscriptions:
+            remove()
+        self._subscriptions.clear()
         self._dialogs.clear()
         await self.store.async_save(self.snapshot(dialogs=dialogs))
