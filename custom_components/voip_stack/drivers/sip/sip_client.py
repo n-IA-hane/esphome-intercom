@@ -299,6 +299,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self._tcp_writer: SipTcpWriter | None = None
         self._reused_flow_send: Callable[[bytes], bool | None] | None = None
         self._reused_udp_next_hop: tuple[str, int] | None = None
+        self._udp_contact_alias: tuple[sip.SipUri, sip.SipUri] | None = None
         self._reused_udp_send_to: Callable[[bytes, tuple[str, int]], bool | None] | None = None
         self._registered_udp_transport = False
         self._reused_flow_responses: asyncio.Queue[bytes | tuple[bytes, tuple[str, int]]] | None = None
@@ -677,6 +678,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self._reused_flow_send = None
         self._reused_flow_responses = None
         self._reused_udp_next_hop = None
+        self._udp_contact_alias = None
         self._reused_udp_send_to = None
         self._registered_udp_transport = False
         try:
@@ -746,6 +748,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self._reused_flow_responses = responses
         self._reused_flow_close = close
         self._reused_udp_next_hop = None
+        self._udp_contact_alias = None
         self._reused_udp_send_to = None
         self._registered_udp_transport = False
 
@@ -756,6 +759,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         responses: asyncio.Queue[bytes | tuple[bytes, tuple[str, int]]],
         close: Callable[[], None],
         udp_next_hop: tuple[str, int] | None = None,
+        udp_contact_alias: tuple[sip.SipUri, sip.SipUri] | None = None,
         udp_send_to: Callable[[bytes, tuple[str, int]], bool | None] | None = None,
         registered_udp_transport: bool = False,
     ) -> None:
@@ -766,6 +770,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         """
         self.use_reused_tcp_connection(send=send, responses=responses, close=close)
         self._reused_udp_next_hop = udp_next_hop
+        self._udp_contact_alias = udp_contact_alias
         self._reused_udp_send_to = udp_send_to
         self._registered_udp_transport = registered_udp_transport
 
@@ -882,12 +887,25 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 return host.strip(), int(remote_sip_port)
         return proxy, int(remote_sip_port)
 
+    def _dialog_hop_uri(self, routing: sip.SipDialogRoute) -> sip.SipUri:
+        """Translate just the socket destination, never the dialog URI or a proxy."""
+        target = sip.parse_sip_uri(routing.next_hop_uri)
+        if self._udp_contact_alias is not None and not routing.route_headers:
+            from .sip_runtime import uri_transport
+            advertised, observed = self._udp_contact_alias
+            if uri_transport(target) == "UDP" and sip.sip_endpoints_equal(
+                    target.host, target.port, advertised.host, advertised.port):
+                return observed
+        return target
+
     async def _prepare_dialog_signaling_target(self, remote_target: str, route_set: tuple[str, ...]):
         """Resolve a borrowed UDP next hop without changing the winning dialog."""
         if self._reused_udp_send_to is None or self.outbound_proxy:
             return None
-        routing = sip.dialog_request_routing(remote_target, route_set)
-        uri = sip.parse_sip_uri(routing.next_hop_uri)
+        return await self._prepare_routed_udp_target(sip.dialog_request_routing(remote_target, route_set))
+
+    async def _prepare_routed_udp_target(self, routing: sip.SipDialogRoute):
+        uri = self._dialog_hop_uri(routing)
         nominal = (uri.host, sip.sip_default_port(uri))
         try:
             ipaddress.ip_address(uri.host)
@@ -1028,12 +1046,12 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             _LOGGER.debug("SIP dialog send failed for %s:%s: %s", host, port, err)
         return False
 
-    def _dialog_next_hop(self, request_uri: str, fallback_host: str, fallback_port: int) -> tuple[str, int]:
+    def _dialog_next_hop(self, routing: sip.SipDialogRoute, fallback_host: str, fallback_port: int) -> tuple[str, int]:
         """Resolve an in-dialog target while preserving an explicit proxy."""
         if self.outbound_proxy:
             return fallback_host, int(fallback_port)
         try:
-            target = sip.parse_sip_uri(request_uri)
+            target = self._dialog_hop_uri(routing)
             if self.resolve_local_target is not None:
                 target = self.resolve_local_target(target) or target
         except (TypeError, ValueError, sip.SipError):
@@ -1091,19 +1109,19 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 sip.record_route_set(response, reverse=True)
                 or self._preloaded_route_set()
             )
+            routing = sip.dialog_request_routing(remote_target, route_set)
         except (TypeError, ValueError, sip.SipError):
             return False
         host, port = self._dialog_next_hop(
-            remote_target,
+            routing,
             self._pending_remote_host,
             self._pending_remote_sip_port,
         )
         # The established reader is synchronous. Let the existing exceptional
         # cleanup task resolve this losing branch, without replacing the winner.
         if self._reused_udp_send_to is not None and not self.outbound_proxy:
-            routing = sip.dialog_request_routing(remote_target, route_set)
             try:
-                ipaddress.ip_address(sip.parse_sip_uri(routing.next_hop_uri).host)
+                ipaddress.ip_address(host)
             except ValueError:
                 duplicate = remote_tag in self._terminated_invite_branches
                 self._terminated_invite_branches.add(remote_tag)
@@ -2314,14 +2332,13 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         network_target=None,
     ) -> sip.SipMessage | None:
         """Await this transaction's mailbox; only the dispatcher reads SIP."""
-        if network_target is None:
-            prepared = await self._prepare_dialog_signaling_target(request.routing.next_hop_uri, ())
-            if prepared is not None:
-                if not active():
-                    raise ConnectionAbortedError("SIP dialog changed during target resolution")
-                network_target = prepared[1]
-                if dialog_scoped:
-                    self._commit_dialog_signaling_target(prepared)
+        if network_target is None and self._reused_udp_send_to is not None and not self.outbound_proxy:
+            prepared = await self._prepare_routed_udp_target(request.routing)
+            if not active():
+                raise ConnectionAbortedError("SIP dialog changed during target resolution")
+            network_target = prepared[1]
+            if dialog_scoped:
+                self._commit_dialog_signaling_target(prepared)
         dispatcher = self._ensure_dialog_dispatcher()
         def matches(message):
             return sip.response_matches_dialog_transaction(message, request.ids, method, creating_dialog=not dialog_scoped)
@@ -3064,7 +3081,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             _LOGGER.warning("SIP ACK routing rejected: %s", err)
             return False
         next_host, next_port = self._dialog_next_hop(
-            request.routing.next_hop_uri,
+            request.routing,
             host,
             int(port),
         )
@@ -3115,7 +3132,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             _LOGGER.warning("SIP BYE routing rejected: %s", err)
             return False
         next_host, next_port = self._dialog_next_hop(
-            request.routing.next_hop_uri,
+            request.routing,
             host,
             int(port),
         )

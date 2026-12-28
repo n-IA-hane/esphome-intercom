@@ -403,6 +403,14 @@ A desk phone can ring at home while a softphone on mobile data rings for
 the same extension. Both use the same SIP account. Each registered phone
 gets a return address for its own network.
 
+Some UDP phones behind NAT repeat their local address and port when they
+answer. If these match the Contact in the authenticated registration,
+VoIP Stack sends the acknowledgement, call updates and hangup to the
+address and port it observed at registration. This prevents a call from
+dropping about 32 seconds after answer. If the phone supplies a different
+host or port, VoIP Stack follows that change. An explicit SIP proxy route
+still takes precedence.
+
 1. Open the VoIP Stack settings and enable **SIP phones over the Internet**.
    By default the PBX takes the hostname from the external Home Assistant URL.
    The web port and URL path are ignored. Keep the local advertised address

@@ -233,7 +233,7 @@ class SipLocalOffers:
                         credentials=credentials, challenges=pending_auth,
                     )
                     next_host, next_port = self._dialog_next_hop(
-                        request.routing.next_hop_uri,
+                        request.routing,
                         current.remote_host,
                         current.remote_sip_port,
                     )

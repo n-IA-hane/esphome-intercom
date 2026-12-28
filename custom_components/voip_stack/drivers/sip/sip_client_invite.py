@@ -301,7 +301,7 @@ class SipInviteTransactions:
                 body=prack_body,
             )
             next_host, next_port = self._dialog_next_hop(
-                request.routing.next_hop_uri,
+                request.routing,
                 addr[0],
                 addr[1],
             )

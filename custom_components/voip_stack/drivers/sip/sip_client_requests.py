@@ -96,7 +96,7 @@ class SipDialogRequests:
                                 body=body,
                             )
                             next_host, next_port = self._dialog_next_hop(
-                                request.routing.next_hop_uri,
+                                request.routing,
                                 sip.parse_sip_uri(usage.remote_target_uri).host if usage else dialog.remote_host,
                                 sip.sip_default_port(sip.parse_sip_uri(usage.remote_target_uri)) if usage else dialog.remote_sip_port,
                             )

@@ -130,8 +130,8 @@ def enable_reused_signaling_flow(
 ) -> bool:
     """Use a selected authenticated UDP flow or the existing TCP connection.
 
-    Registered Contacts retain their authenticated UDP transport. Ordinary
-    Contacts keep standard dialog routing; only RFC 5626 fixes the next hop.
+    RFC 5626 pins the flow. For ordinary UDP, retain the REGISTER translation
+    only for a direct dialog target that repeats the advertised endpoint.
 
     A registered endpoint behind NAT commonly advertises an unreachable
     Contact.  The registrar therefore normalizes TCP contacts to the observed
@@ -153,6 +153,13 @@ def enable_reused_signaling_flow(
             raise ConnectionError("Selected SIP outbound listener is not running")
         address = ((binding.source_host, binding.source_port) if selected_flow.outbound
                    else (uri.host, int(uri.port or default_sip_port)))
+        alias = None
+        if (not selected_flow.outbound and binding.advertised_contact_uri
+                and binding.advertised_contact_uri != binding.contact_uri):
+            advertised = sip.parse_sip_uri(binding.advertised_contact_uri)
+            if uri_transport(advertised) == "UDP" and not sip.sip_endpoints_equal(
+                    advertised.host, advertised.port, *address):
+                alias = (advertised, uri)
 
         udp_transport = server.transport_for_peer(address)
         if udp_transport is None:
@@ -172,6 +179,7 @@ def enable_reused_signaling_flow(
             close=lambda: server.close_reused_dialog(address, client.dialog_ids.call_id, queue=responses),
             udp_next_hop=address if selected_flow.outbound else None,
             udp_send_to=send if not selected_flow.outbound else None,
+            udp_contact_alias=alias,
             registered_udp_transport=True)
         client.local_sip_port = int(udp_transport.get_extra_info("sockname")[1])
         client.bind_signaling_usage = lambda usage_id: server.bind_reused_usage(address,

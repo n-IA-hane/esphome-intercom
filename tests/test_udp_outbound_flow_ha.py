@@ -634,6 +634,73 @@ async def test_browser_call_displays_the_party_on_the_sip_dialog(
         assert (terminal["state"], terminal["peer_name"]) == ("idle", expected)
 
 
+@pytest.mark.parametrize("translation", [
+    "host", "port", "both", "new-contact", "re-register", "loose-route", "strict-route",
+])
+async def test_registered_udp_repeated_contact_follows_its_observed_socket(wire_lab, monkeypatch, translation):
+    """A plain REGISTER and a 200 OK can advertise the same unreachable socket."""
+    wire = wire_lab
+    proxy = translation.endswith("-route")
+    advertised = wire.b.address
+    if translation in {"host", "both", "new-contact", "re-register"}:
+        advertised = ("127.0.0.2", wire.a.address[1] if translation == "host" else wire.b.address[1])
+    wire.a.contact = SimpleNamespace(address=advertised)
+    if proxy:
+        # The proxy has the same address as the advertised Contact on purpose.
+        original = wire.a.respond
+        route = sip.SipUri("proxy", *wire.b.address,
+                           params=(("lr", None),) if translation == "loose-route" else ())
+
+        def route_response(request, address, *, body=b"", headers=()):
+            if request.method == "INVITE":
+                headers = (*headers, ("Record-Route", f"<{route}>"))
+            return original(request, address, body=body, headers=headers)
+
+        monkeypatch.setattr(wire.a, "respond", route_response)
+    declared = str(sip.SipUri("outbound-phone", *advertised))
+    binding = await register_phone(wire, outbound=False, contact_uri=declared)
+    assert binding.contact_uri == str(sip.SipUri("outbound-phone", *wire.a.address))
+    context = Context()
+    token = await dial(wire.lab, context, destination="outbound-phone", answer_timeout=2)
+    client = sip_calls.sip_client_for(wire.lab.calls, token["call_id"])
+    destination = wire.b if proxy else wire.a
+    ack, addr = await destination.receive("ACK")
+    assert addr == wire.listener
+    target = str(sip.SipUri("wire", *advertised))
+    assert client.dialog.remote_target_uri == target
+    assert ack.uri == (str(route) if translation == "strict-route" else target)
+    if translation == "re-register":
+        # A new binding governs the next call, never the existing dialog.
+        refreshed = await register_phone(wire, phone=wire.b, cseq=3, outbound=False, contact_uri=declared)
+        assert refreshed.contact_uri == str(sip.SipUri("outbound-phone", *wire.b.address))
+    wire.a.transport.sendto(wire.a.last_invite_response, wire.listener)
+    duplicate, _ = await destination.receive("ACK")
+    assert duplicate.uri == ack.uri
+    assert await client.send_dtmf_info("7", timeout=1)
+    info, _ = await destination.receive("INFO")
+    assert info.uri == ack.uri
+    if not proxy:
+        if translation == "new-contact":
+            wire.a.contact = wire.b
+        response = await client._send_session_refresh("INVITE")
+        assert response is not None and response.status_code == 200
+        assert len([r for r in wire.a.requests if r.method == "INVITE"]) == 2
+        if translation == "new-contact":
+            destination = wire.b
+        ack, _ = await destination.receive("ACK")
+        assert ack.uri == str(sip.SipUri("wire", *wire.a.contact.address))
+    await wire.lab.hass.services.async_call("voip_stack", "hangup", {
+        "call_id": token["call_id"], "expected_generation": token["generation"],
+    }, blocking=True, context=context)
+    bye, _ = await destination.receive("BYE")
+    assert bye.uri == ack.uri
+    assert not wire.lab.calls.sessions
+    assert not wire.manager.udp_server.endpoint._dialog_queues
+    assert not wire.manager.udp_server.endpoint._reused_dialog_keys
+    if not proxy and translation != "new-contact":
+        assert all(request.method == "OPTIONS" for request in wire.b.requests)
+
+
 @pytest.mark.parametrize("outbound", [False, True], ids=["ordinary-contact-moves", "authenticated-outbound-flow"])
 async def test_public_call_service_keeps_selected_outbound_flow_but_ordinary_contact_moves(wire_lab, outbound):
     wire = wire_lab
