@@ -236,7 +236,7 @@ async def test_shared_account_codec_winner_media_and_reuse(
                 actual_names = set(
                     re.findall(rb"a=rtpmap:\d+ ([^/\s]+)", callee.offers[-1])
                 )
-                assert {b"PCMU", b"G722", b"OPUS"} <= actual_names, callee.offers[
+                assert {b"PCMU", b"G722", b"opus"} <= actual_names, callee.offers[
                     -1
                 ].decode()
             await card.command("wait-answer")

@@ -34,7 +34,7 @@ def body(policy, *, common=True, **kwargs):
 
 
 def assert_frozen_audio_wire(wire, expected):
-    """Allow only the explicit disabled-RTCP bandwidth declaration."""
+    """Check current RTCP, codec order and Opus spelling against the historical offer."""
 
     lines = wire.splitlines(keepends=True)
     audio = [index for index, line in enumerate(lines) if line.startswith("m=audio ")]
@@ -43,8 +43,7 @@ def assert_frozen_audio_wire(wire, expected):
     assert lines[position:position + 2] == ["b=RS:0\r\n", "b=RR:0\r\n"], wire
     assert sum(line.startswith(("b=RS:", "b=RR:")) for line in lines) == 2, wire
     preserved_lines = lines[:position] + lines[position + 2:]
-    # Keep every historical byte except the approved automatic mapping order.
-    # The exact PT/clock/channel/fmtp/ptime/maxptime still reaches the old hash.
+    # Keep the original hashes for every byte outside the declared changes.
     ordering = {
         "35d909a935c5fe78a946b644f92a7ad50aefb53aa908b59390e4f9848f288ab5": (
             (98, 9, 8, 0, 96, 97, 99, 100, 101, 102, 103, 104),
@@ -55,6 +54,11 @@ def assert_frozen_audio_wire(wire, expected):
     }
     if expected in ordering:
         current, historical = ordering[expected]
+        # Some phones accept the call but cannot start audio with uppercase
+        # OPUS. Require the exact new mapping before restoring its old spelling.
+        opus = "a=rtpmap:98 opus/48000/2\r\n"
+        assert preserved_lines.count(opus) == 1, wire
+        preserved_lines[preserved_lines.index(opus)] = "a=rtpmap:98 OPUS/48000/2\r\n"
         media = audio[0]
         fields = preserved_lines[media].strip().split()
         assert tuple(map(int, fields[3:])) == current, wire
@@ -93,7 +97,12 @@ def test_absent_policy_and_default_catalogue_retain_frozen_wire_bytes(
     ):
         pytest.skip("The frozen common-codec oracle requires actual G722/Opus backends")
     policy = CodecPolicy.from_config({}) if configured_absent else None
-    assert_frozen_audio_wire(body(policy, common=common), expected)
+    wire = body(policy, common=common)
+    assert_frozen_audio_wire(wire, expected)
+    if common:
+        # The old bytes match the reference hash but must fail on the wire.
+        with pytest.raises(AssertionError):
+            assert_frozen_audio_wire(wire.replace(" opus/", " OPUS/"), expected)
 
 
 @pytest.mark.parametrize("enabled", [("L24",), ("PCMU", "L24"), ("L16", "L24")])
