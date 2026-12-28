@@ -121,23 +121,29 @@ def call_photo_id(hass, runtime, session, direction, viewer, offer, fallback):
     return pid
 
 
-def account_photo_id(hass, entry, identity, *, viewer=""):
-    """Use the account's own picture or an explicitly linked, visible contact."""
+def _listed_account(entry, identity, viewer):
     from ..configuration.destination_visibility import viewer_id
-    from .photo_http import offered_photo
 
-    runtime = entry.runtime_data
-    store = runtime.contacts
-    if store is None or runtime.contact_photos is None:
-        return ""
+    store = entry.runtime_data.contacts
     key = viewer_id(entry, identity)
-    if not key:
+    if not key or store is None:
         return ""
     if viewer:
         reader = viewer_id(entry, viewer)
         allowed = store.destination_viewers(key)
         if not reader or store.destination_visibility(key) == "hidden" or (allowed and reader not in allowed):
             return ""
+    return key
+
+
+def account_photo_id(hass, entry, identity, *, viewer=""):
+    """Use the account's own picture or an explicitly linked, visible contact."""
+    from .photo_http import offered_photo
+
+    store = entry.runtime_data.contacts
+    key = _listed_account(entry, identity, viewer)
+    if not key or entry.runtime_data.contact_photos is None:
+        return ""
     pid = store.fallback_photo("sip_account", identity)
     if not pid and (contact := store.contact_for_account(entry.entry_id, key)) and contact.enabled:
         if viewer:
@@ -146,6 +152,33 @@ def account_photo_id(hass, entry, identity, *, viewer=""):
         else:
             pid = contact.photo
     return pid
+
+
+def _connected_peer(runtime, call_id, viewer, user):
+    """Match the current party, never another ringing leg or a previous target."""
+    session = runtime.sip.get_session(call_id)
+    if (not session or not session.live or session.participants.source_endpoint_id != viewer
+            or session.metadata.get("conference_room") or session.route_kind == "paging"):
+        return None
+    parties = session.participants
+    if not parties.dest_endpoint_id and len(parties.ring_endpoint_ids) > 1:
+        return None
+    peer = runtime.endpoints.get(parties.dest_endpoint_id or parties.target_endpoint_id)
+    if not peer or peer.endpoint_id == viewer or (user and user not in (peer.username, peer.sip_uri_user, peer.extension)):
+        return None
+    return peer
+
+
+def connected_phone_name(hass, lease, call_id, viewer, user):
+    """Resolve the current internal display for a verified calling registration."""
+    from ..configuration.entry import config_entry
+
+    entry = config_entry(hass)
+    runtime = entry.runtime_data if entry else None
+    if not runtime or not runtime.physical_phones or "connected_pai" not in runtime.physical_phones.contact_presentation(lease):
+        return ""
+    peer = _connected_peer(runtime, call_id, viewer, user)
+    return peer.name if peer and _listed_account(entry, peer.endpoint_id, viewer) else ""
 
 
 def connected_phone_photo(hass, lease, call_id, viewer, user):
@@ -157,15 +190,8 @@ def connected_phone_photo(hass, lease, call_id, viewer, user):
     runtime = entry.runtime_data if entry else None
     if not runtime or not runtime.physical_phones or "caller_image_png_96" not in runtime.physical_phones.contact_presentation(lease):
         return ""
-    session = runtime.sip.get_session(call_id)
-    if (not session or not session.live or session.participants.source_endpoint_id != viewer
-            or session.metadata.get("conference_room") or session.route_kind == "paging"):
-        return ""
-    parties = session.participants
-    if not parties.dest_endpoint_id and len(parties.ring_endpoint_ids) > 1:
-        return ""
-    peer = runtime.endpoints.get(parties.dest_endpoint_id or parties.target_endpoint_id)
-    if not peer or peer.endpoint_id == viewer or (user and user not in (peer.username, peer.sip_uri_user, peer.extension)):
+    peer = _connected_peer(runtime, call_id, viewer, user)
+    if peer is None:
         return ""
     pid = account_photo_id(hass, entry, peer.endpoint_id, viewer=viewer)
     if not pid:

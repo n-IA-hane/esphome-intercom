@@ -134,7 +134,7 @@ class SipIngressPolicy:
             from ...drivers.sip.caller_icons import icon_identity
             from ...drivers.sip.sip_server_state import CalledDisplay
             from ...pbx.plan.router import looks_public_number
-            from ..contacts.call_photo import connected_phone_photo
+            from ..contacts.call_photo import connected_phone_name, connected_phone_photo
             lease = result.offer_contact.contact_leases[0]
             runtime = runtime_data(self.hass)
             phones = runtime.physical_phones if runtime else None
@@ -143,11 +143,14 @@ class SipIngressPolicy:
                 result.icon_updates.connected = partial(connected_phone_photo, self.hass, lease,
                     result.call_id, result.identified_source_endpoint_id)
             number = result.request_uri.user
-            if (not result.replaces and looks_public_number(number)
+            public_number = looks_public_number(number)
+            asserted = "connected_pai" in presentation
+            if (not result.replaces and (public_number or asserted)
                     and (uri := icon_identity(request, "To")) and parse_sip_uri(uri).user == number):
-                result = replace(result, called_display=CalledDisplay(
-                    partial(self._called_name, result.call_id, result.identified_source_endpoint_id, number),
-                    asserted="connected_pai" in presentation))
+                args = (result.call_id, result.identified_source_endpoint_id, number)
+                resolve = (partial(self._called_name, *args) if public_number
+                           else partial(connected_phone_name, self.hass, lease, *args))
+                result = replace(result, called_display=CalledDisplay(resolve, asserted=asserted))
         return result
 
     def _called_name(self, call_id: str, endpoint_id: str, number: str) -> str:

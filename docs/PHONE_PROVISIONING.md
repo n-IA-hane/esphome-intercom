@@ -73,10 +73,16 @@ These flags apply only to the matching registered handset. They leave call
 state, queue membership and the other clients on the account unchanged.
 
 For managed handsets that read the connected name from a response header,
-`connected_pai` adds P-Asserted-Identity on eligible direct trunk calls.
-The caller must be registered and the number must have one visible directory
-match. This is a handset display preference. The PBX does not send the
-directory name to the provider.
+`connected_pai` adds P-Asserted-Identity on eligible calls from a verified
+registration. A direct trunk call needs one visible directory match. For an
+internal call the requested account must be the current visible party. A
+different registration on the same account keeps its own capabilities.
+The directory name stays on the calling side.
+
+For phones supporting `caller_image_png_96`, check the name and picture together,
+both on an incoming INVITE with From alone and on responses to an outgoing
+call. A handset set to read only asserted names may display an unknown caller
+when an INVITE identifies the caller in From.
 
 ## Physical phone, line and extension
 
@@ -343,16 +349,17 @@ on multicast `224.0.1.75:5060`. They appear in Home Assistant's **Discovered** l
 with Configure and Ignore. A discovery announcement is an untrusted inventory
 candidate. It does not create accounts, grant permissions, adopt a logical phone
 or expose its configuration before an administrator confirms the binding.
-Home Assistant can also discover a Snom 360, 23 Fanvil models and 26 Yealink models from
-its DHCP records. VoIP Stack checks both the manufacturer's MAC prefix and the
-model hostname, such as `snom360-123456`, `SIP-T46U` or `W70B`. It checks
+Home Assistant can also suggest 43 Fanvil, 61 Yealink and 18 Snom models
+from DHCP records. VoIP Stack checks the manufacturer's MAC prefix and the
+model hostname, such as `snomD785_123456`, `SIP-T46U`, `SIP-CP925` or `AX83H`. It checks
 existing DHCP records when discovery starts and new records as HA sees them.
 A later SIP announcement joins the same proposal by MAC. See the model list
 and the delivery methods available for each family in the
 [phone discovery matrix](PHONE_DISCOVERY_MATRIX.md).
 
 Accept the proposal, choose the model and optionally assign the first SIP account.
-If DHCP shows **Fanvil X3U / X3U Pro**, check the model on the handset.
+If DHCP shows **Fanvil X3U / X3U Pro** or **Yealink T58A / T58V**, check
+the exact model on the handset before choosing a profile.
 A later SIP announcement can identify it while setup is open. Reopening
 the same form suggests a profile only when the vendor and model match
 one available profile, including its declared model aliases. An explicit
@@ -547,8 +554,9 @@ qualify a model and firmware; command acceptance alone does not establish them.
 ### Yealink updates on save
 
 **Request Yealink updates on save** is off by default. It appears for the
-[desk phones and W70B base with exact DHCP matches](PHONE_DISCOVERY_MATRIX.md)
-in the built-in catalog. First confirm **on that phone** that
+25 supported desk phones and the W70B base in the built-in catalog.
+Other models can appear through [DHCP discovery](PHONE_DISCOVERY_MATRIX.md)
+without offering this setting. First confirm **on that phone** that
 `sip.notify_reboot_enable = 0`. The default value `1` can reboot the phone
 on receipt of a notification. VoIP Stack cannot read this setting from a SIP
 registration. Leave the option off if you cannot verify it. Disable it before
