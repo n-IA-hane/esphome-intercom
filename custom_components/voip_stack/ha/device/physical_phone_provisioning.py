@@ -277,7 +277,7 @@ class PhysicalPhoneProvisioner:
 
         return resolve
 
-    def _presentation_before_dhcp(self, phone, contacts=None):
+    def verified_display_before_dhcp(self, phone, contacts=None):
         """Recognize the same verified SIP flow for display only while DHCP catches up."""
         identity = phone["phone_id"]
         prepared = self.files.get(identity)
@@ -356,7 +356,7 @@ class PhysicalPhoneProvisioner:
                     and matches_handset(phone, spec, matches[0], address[0])):
                 return options & {"explicit_idle", "login_available", "hold_as_busy"}
             verified = self._device_contacts(phone, matches)
-            if not verified and len(matches) == 1 and self._presentation_before_dhcp(phone, bindings) is matches[0]:
+            if not verified and len(matches) == 1 and self.verified_display_before_dhcp(phone, bindings) is matches[0]:
                 return options
             matches = verified
         return options if len(matches) == 1 else frozenset()
@@ -1242,7 +1242,7 @@ class PhysicalPhoneProvisioner:
             if prepared is None and (spec := sync_capability(phone, profile)):
                 application = self.runtime.services.get("sip_application")
                 if application is not None:
-                    contact = self.sync.sender_target(phone, spec) or self._presentation_before_dhcp(phone)
+                    contact = self.sync.sender_target(phone, spec) or self.verified_display_before_dhcp(phone)
                     if contact is not None:
                         application.refresh_handset_dialogs(contact)
             self._changed(identity)
@@ -1388,7 +1388,7 @@ class PhysicalPhoneProvisioner:
             matches = [c for c in bindings if c.source_host == host]
             if (len(matches) == 1 and matches[0].contact_uri == lease.uri
                     and matches[0].capability_generation == lease.generation
-                    and (self.sync.authorized_host(phone, host) or self._presentation_before_dhcp(phone, bindings) is matches[0])):
+                    and (self.sync.authorized_host(phone, host) or self.verified_display_before_dhcp(phone, bindings) is matches[0])):
                 return options
         return frozenset()
 
