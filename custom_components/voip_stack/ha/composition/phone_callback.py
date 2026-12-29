@@ -32,7 +32,7 @@ from ...pbx.dial.pickup_fork import run_pickup_fork
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.operations import CallOperation
 from ...pbx.call.origin import CallOrigin, CallPermissions
-from ...pbx.call.route_selection import DestinationSelection, RouteChoice
+from ...pbx.call.route_selection import DestinationSelection, DestinationSource, RouteChoice
 from ...pbx.call.session import CallLeg, CleanupStage
 from ...pbx.call.termination import TerminationIntent
 from ...pbx.dial.dial_fork import DialCandidate, DialDisposition, DialOutcome
@@ -194,7 +194,7 @@ class AccountCallback:
             raise ServiceValidationError("The calling phone cannot call itself")
         from ...pbx.plan.pbx_routing import roster_entry_for_target
 
-        presentation = roster_entry_for_target(destination, entries)
+        presentation = None if request.configured_number else roster_entry_for_target(destination, entries)
         displayed_number = presentation.extension if presentation is not None else ""
         if not displayed_number:
             digits = destination.removeprefix("+")
@@ -265,7 +265,8 @@ class AccountCallback:
                         candidates.append(offers.candidate(leg))
                         payloads[leg.candidate_id] = leg
             operation.spawn(self._connect(
-                operation, dial, candidates, payloads, DestinationSelection(destination), call.data.get("trunk_id", ""),
+                operation, dial, candidates, payloads, request.configured_number or DestinationSelection(destination),
+                call.data.get("trunk_id", ""),
                 overall_timeout=timeout if timeout is not None else float("inf"), step_timeout=step_timeout,
             ), name="await-origin")
         except BaseException:
@@ -336,6 +337,7 @@ class AccountCallback:
                 trunk_id=trunk_id, precondition=None, control_endpoint_id="",
                 resolved_decision=None, ring_timeout=None, queue_offer=None, source_driver=source.driver,
                 source_authority=operation,
+                configured_number=destination.source is DestinationSource.CONFIGURATION,
             ))
         except PlanAdmissionError as error:
             if operation.current:

@@ -46,6 +46,8 @@ class ContactResolution:
     matches: tuple[str, ...] = ()
     source: str = "contact"
     destination: str = ""
+    number_type: str = ""
+    choices: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -115,7 +117,8 @@ def _resolve_contact_name(raw_name: str, contacts: list[ContactCandidate]) -> Co
 
 
 def _response(
-    intent_obj: Intent, speech: str, *, target: str = "", error: str = "", phone_status: str = "", result: str = ""
+    intent_obj: Intent, speech: str, *, target: str = "", error: str = "", phone_status: str = "",
+    result: str = "", number_type: str = "", choices=(),
 ) -> IntentResponse:
     """Opt in to HA response templates without breaking existing sentences."""
     response = intent_obj.create_response()
@@ -126,6 +129,8 @@ def _response(
             "error": error,
             "phone_status": phone_status,
             "result": result,
+            "number_type": number_type,
+            "choices": list(choices),
             "action": intent_obj.intent_type,
         })
         if error:
@@ -316,11 +321,16 @@ async def _resolve_area_contact(hass: HomeAssistant, raw_name: str) -> ContactRe
     return ContactResolution(canonical=devices[0], matches=(devices[0],), source="area")
 
 
-async def _resolve_contact_or_area(hass: HomeAssistant, raw_name: str) -> ContactResolution:
+async def _resolve_contact_or_area(hass: HomeAssistant, raw_name: str, *,
+                                   number_type="", caller_id="") -> ContactResolution:
     """Keep literal names authoritative and ask about a shared contact/area name."""
     from ..runtime.entry import runtime_data
     from .area import resolve_area, satellite_destination, spoken_choice
+    from .contact_choices import contact_choice
     from .spoken_target import spoken_alternative
+    from ..configuration.destination_visibility import viewer_id
+    from ..configuration.entry import config_entry
+    from ..sip.trunk_access import call_external_call_denied
 
     choice, raw_name = spoken_choice(raw_name)
     contacts = await _phonebook_contacts(hass)
@@ -331,7 +341,19 @@ async def _resolve_contact_or_area(hass: HomeAssistant, raw_name: str) -> Contac
         if not name:
             continue
         contact = _resolve_contact_name(name, contacts)
-        if choice != "contact" and entries:
+        if choice != "area":
+            selected = contact_choice(directory, entries, name, number_type,
+                viewer=viewer_id(config_entry(hass), caller_id) if caller_id else "",
+                literal=contact.error != "not_found",
+                allowed=lambda number: not caller_id or not call_external_call_denied(
+                    runtime, "", caller_id, number=number))
+            if selected is not None:
+                contact = ContactResolution(canonical=selected.name, destination=selected.destination,
+                    source="phonebook_choice", error=selected.error,
+                    number_type=selected.kind, choices=selected.choices)
+            elif number_type:
+                continue
+        if choice != "contact" and not number_type and entries:
             area = resolve_area(hass, runtime, name, entries)
             if area and area.error == "ambiguous_area":
                 return ContactResolution(source="area", error=area.error)
@@ -343,7 +365,7 @@ async def _resolve_contact_or_area(hass: HomeAssistant, raw_name: str) -> Contac
                                          error="" if destination else "ambiguous_area_device")
         if choice != "area" and contact.error != "not_found":
             return contact
-        if choice != "contact":
+        if choice != "contact" and not number_type:
             legacy = await _resolve_area_contact(hass, name)
             if legacy.error != "not_found":
                 return legacy
@@ -578,6 +600,36 @@ class VoipAvailabilityIntentHandler(_VoipIntentHandler):
                          target=result["target"], phone_status=state)
 
 
+async def _call_contact_number(intent_obj, origin, resolved):
+    """Keep the phonebook selection through the same authorized phone dispatcher as call."""
+    from homeassistant.core import ServiceCall
+    from ...pbx.call.route_selection import DestinationSelection
+    from ..runtime.entry import require_runtime_data
+    from ..runtime.phone_commands import OriginateRequest
+    from ..web.authorization import async_require_service_control
+
+    hass = intent_obj.hass
+    call = ServiceCall(hass, DOMAIN, "call", {"device_id": origin["device_id"]}, context=intent_obj.context)
+    await async_require_service_control(hass, call)
+    number = DestinationSelection.configured(resolved.destination, mobile=resolved.number_type == "mobile")
+    await require_runtime_data(hass).phones.originate(call, OriginateRequest(
+        destination=number.destination, configured_number=number,
+        source_endpoint_id=origin["endpoint_id"], context=intent_obj.context))
+
+
+def _contact_response(intent_obj, result, name, number_type, choices):
+    """Keep the phonebook numbers out of spoken answers and model feedback."""
+    speech = {
+        "contact_number": f"Which should I call for {name}? " + " or ".join(choices),
+        "contact_number_missing": f"I don't have that number for {name}. " + " or ".join(choices),
+        "ambiguous_contact": "I found several contacts. Say the full name or the extension.",
+        "ambiguous_number": "I found several matching numbers. Please choose one in the phonebook.",
+    }[result]
+    response = _response(intent_obj, speech, target=name, result=result, number_type=number_type, choices=choices)
+    response.response_type = intent.IntentResponseType.QUERY_ANSWER
+    return response
+
+
 class VoipCallIntentHandler(_VoipIntentHandler):
     """Start a VoIP call from the satellite that heard the command."""
 
@@ -586,28 +638,49 @@ class VoipCallIntentHandler(_VoipIntentHandler):
         "Start a real VoIP phone call from the voice satellite that heard the command. "
         "Use this for requests like 'call kitchen', 'call home', 'call the phone', "
         "or calling an ESPHome VoIP endpoint, SIP account, registered "
-        "softphone, contact name, area name, or phone number. Do not use broadcast "
-        "or announcement tools for call requests."
+        "softphone, contact name or area name. Use number_type only if specified. "
+        "If asked to choose, offer only the listed types and wait for an answer. "
+        "Never invent or read out a phone number."
     )
 
     @property
     def slot_schema(self) -> dict:
-        return {"target": cv.string}
+        import probatio
+        from .contact_choices import NUMBER_TYPES
+
+        return {"target": cv.string, probatio.Optional("number_type"): probatio.In(NUMBER_TYPES)}
 
     async def async_handle(self, intent_obj: Intent) -> IntentResponse:
         spoken_target = _slot_value(intent_obj, "target")
+        requested = _slot_value(intent_obj, "number_type")
         origin = await _origin_device(intent_obj)
         if origin is None:
-            result = await _telephone_command(intent_obj, "transfer", destination=spoken_target)
+            result = await _telephone_command(intent_obj, "transfer", destination=spoken_target,
+                                              **({"number_type": requested} if requested else {}))
             if result.get("status") in {"connected", "entered"}:
                 return _response(intent_obj, f"Calling {spoken_target}.", target=spoken_target)
+            if result.get("status") == "not_answered":
+                return _response(intent_obj, "No answer. Who else should I try?", result="not_answered")
+            if result.get("error") in {"contact_number", "contact_number_missing", "ambiguous_number", "ambiguous_contact"}:
+                return _contact_response(intent_obj, result["error"], result["target"],
+                                         result["number_type"], result["choices"])
             if result.get("error") == "contact_or_area":
                 return _ask_contact_or_area(intent_obj, result["target"])
             if result.get("error") == "destination_not_allowed":
                 return _response(intent_obj, f"I cannot find a VoIP contact named {spoken_target}.", error="not_found")
             error = "unknown_origin" if result.get("error") == "unknown_origin" else "call_failed"
             return _response(intent_obj, "I could not connect that call.", error=error)
-        resolved = await _resolve_contact_or_area(intent_obj.hass, spoken_target)
+        options = {}
+        if requested:
+            options["number_type"] = requested
+        if origin.get("endpoint_id"):
+            options["caller_id"] = origin["endpoint_id"]
+        resolved = await _resolve_contact_or_area(intent_obj.hass, spoken_target, **options)
+        if resolved.error == "destination_not_allowed":
+            return _response(intent_obj, "I cannot call that destination.", error="call_failed")
+        if resolved.error in {"contact_number", "contact_number_missing", "ambiguous_number", "ambiguous_contact"}:
+            return _contact_response(intent_obj, resolved.error, resolved.canonical,
+                                     resolved.number_type, resolved.choices)
         if resolved.error == "contact_or_area":
             return _ask_contact_or_area(intent_obj, resolved.canonical)
         if resolved.error == "missing":
@@ -657,7 +730,9 @@ class VoipCallIntentHandler(_VoipIntentHandler):
             )
 
         try:
-            if resolved.source != "area" and _normalize_contact(resolved.canonical) == _normalize_contact(_ha_peer_name(intent_obj.hass)):
+            if resolved.source == "phonebook_choice" and resolved.number_type != "extension":
+                await _call_contact_number(intent_obj, origin, resolved)
+            elif resolved.source not in {"area", "phonebook_choice"} and _normalize_contact(resolved.canonical) == _normalize_contact(_ha_peer_name(intent_obj.hass)):
                 await _start_call_to_ha_peer(
                     intent_obj.hass,
                     origin,
@@ -676,6 +751,9 @@ class VoipCallIntentHandler(_VoipIntentHandler):
                     context=intent_obj.context,
                 )
         except Exception as err:
+            if resolved.source == "phonebook_choice":
+                return _response(intent_obj, f"I could not call {resolved.canonical}.",
+                                 target=resolved.canonical, error="call_failed")
             _LOGGER.error(
                 "Assist VoIP call failed: %s -> %s (spoken=%r): %s",
                 origin.get("name"),

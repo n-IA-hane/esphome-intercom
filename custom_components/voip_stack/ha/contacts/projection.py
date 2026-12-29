@@ -129,8 +129,8 @@ def pinned_file_numbers(directory):
             yield number, contact.display_name()
 
 
-def _esp_number_choices(contact: Contact):
-    """The public numbers, labels and explicit preference offered on long press."""
+def public_number_choices(contact: Contact):
+    """The visible numbers, labels and explicit preference for phone and voice choices."""
     labels = number_labels(contact)
     preferred = {dialable(n.raw) for n in contact.numbers if n.preferred and not n.private}
     return [(number, labels[number], preferred == {number})
@@ -151,9 +151,9 @@ def shared_set_signature(book: ContactBook | None, esp_reserve: int, viewer: str
             for link in owner.account_links:
                 key = destination_key(link.subentry_id)
                 if link.subentry_id != viewer and key in selected and contact.numbers:
-                    rows.append([key, _esp_number_choices(contact)])
+                    rows.append([key, public_number_choices(contact)])
             if cards and card_key(owner) in cards:
-                choices = _esp_number_choices(contact)
+                choices = public_number_choices(contact)
                 rows.extend([item["key"], item["name"], item["number"], item["sip_uri"], item["extension"],
                              contact.photo, sorted(contact.categories), choices]
                             for item in recipients(owner, contact) if item["key"] in selected)
@@ -161,7 +161,7 @@ def shared_set_signature(book: ContactBook | None, esp_reserve: int, viewer: str
     else:
         # An automatic line can reuse the public digest and add just its private rows.
         contacts = chain(() if shared else book.shared(), book.personal(viewer)) if book else ()
-        rows = [[c.source_id, c.id, c.display_name(), *remote_dial_target(c), _esp_number_choices(c),
+        rows = [[c.source_id, c.id, c.display_name(), *remote_dial_target(c), public_number_choices(c),
                  c.photo, sorted(c.categories), c.quick_dial] for c in contacts]
     payload = json.dumps([int(esp_reserve), shared, rows], separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()

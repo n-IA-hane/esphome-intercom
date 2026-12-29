@@ -175,7 +175,8 @@ PHONE_CAPABILITIES = (
 )
 
 
-async def register_shared_phone(lab, index, *, network=False, peer=None, contact_user=None, expires=120, contact_uri="", user_agent=""):
+async def register_shared_phone(lab, index, *, network=False, peer=None, contact_user=None, expires=120,
+                                contact_uri="", user_agent="", username=""):
     """Authenticate the existing peer Contact through the production registrar."""
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
     registrar = _integration_services(lab.hass).get('registrar')
@@ -184,7 +185,7 @@ async def register_shared_phone(lab, index, *, network=False, peer=None, contact
     address = peer.transport.get_extra_info('sockname')[:2]
     listener = "::1" if ":" in address[0] else "127.0.0.1"
     authority = sip.format_host_port(listener)
-    username = f'bedroom{index}'
+    username = username or f'bedroom{index}'
     uri = f"sip:{authority}:{lab.runtime.transport_config['sip_port']}"
     identity = f'shared-bedroom-registration-{secrets.token_hex(8)}'
     contact = contact_uri or str(sip.SipUri(contact_user or username, *address))

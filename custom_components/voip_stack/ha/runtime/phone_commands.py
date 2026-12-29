@@ -60,6 +60,8 @@ class OriginateRequest:
     send_video: bool = False
     force_ha_bridge: bool = False
     context: Context | None = None
+    configured_number: DestinationSelection | None = None
+    source_endpoint_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)

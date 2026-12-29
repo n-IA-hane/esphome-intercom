@@ -210,6 +210,8 @@ class AssistConversation:
 
     async def stop_turn(self) -> None:
         """Release only this conversation's input, callbacks and TTS task."""
+        if self.detached:
+            self.area_question = None
         turn, self._turn = self._turn, None
         if turn is None:
             return

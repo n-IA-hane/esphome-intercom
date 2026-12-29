@@ -13,6 +13,7 @@ from homeassistant.helpers.llm import Tool, ToolResult
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.route_selection import DestinationSelection
 from ..configuration.assist_profiles import ACCOUNT_TOOLS, CALL_TOOLS, INTERNAL_TOOLS, RECEPTION_TOOLS
+from .contact_choices import NUMBER_TYPES, NumberQuestion, contact_choice
 from .account_commands import (
     MOBILE_DESCRIPTION, MOBILE_PARAMETERS, QUEUE_DESCRIPTION, QUEUE_PARAMETERS,
     account_command, internal_caller, phone_availability, receptionist_availability, receptionist_presence, shared_phone,
@@ -42,10 +43,11 @@ class CurrentCallTool(Tool):
 
     integration = "voip_stack"
 
-    def __init__(self, session, application, action):
+    def __init__(self, session, application, action, *, contact_numbers=False):
         self.call_id, self.generation = session.call_id, session.generation
         self.application, self.action = application, action
         self.source_id = session.participants.source_endpoint_id
+        self.contact_numbers = contact_numbers
         self.name = {"status": "VoipCurrentCallStatus", "transfer": "VoipTransferCurrentCall",
                      "presence": "VoipPersonPresence", "voicemail": "VoipLeaveMessage",
                      "self_dnd": "VoipSetCallerDnd", "availability": "VoipPhoneAvailability",
@@ -68,8 +70,16 @@ class CurrentCallTool(Tool):
                 " An HA area rings its eligible phones together. If the result is contact_or_area, "
                 "ask which one the caller wants before retrying with 'contact NAME' or 'area NAME'."
             )
+        transfer = {probatio.Required("destination"): str}
+        if action == "transfer" and contact_numbers:
+            transfer[probatio.Optional("number_type")] = probatio.In(NUMBER_TYPES)
+            self.description += (
+                " For a named contact, set number_type only if the caller specified it. "
+                "On contact_number or contact_number_missing ask which of the returned choices to try. "
+                "Never supply or read out digits. Ask for the full name on ambiguous_contact."
+            )
         self.parameters = probatio.Schema({
-            "transfer": {probatio.Required("destination"): str},
+            "transfer": transfer,
             **{name: {probatio.Required("target"): str} for name in ACCOUNT_TOOLS},
             "self_dnd": {probatio.Required("enabled"): bool},
             "self_queue": QUEUE_PARAMETERS,
@@ -148,6 +158,8 @@ class CurrentCallTool(Tool):
         runtime = require_runtime_data(hass)
         area_decision = None
         selection = None
+        external = None
+        contact = None
         if self.action == "voicemail":
             from ..media.mailbox import resolve_mailbox_route
             from ...pbx.plan.routing import RouteAction
@@ -183,7 +195,28 @@ class CurrentCallTool(Tool):
                 area = resolve_area(hass, runtime, destination, entries, approved=permissions.allowed_routes)
             if choice == "area" and (not area or area.error):
                 return {"error": "destination_not_allowed"}
-            if (choice != "area" and (internal or approved is not None) and route.reason == RouteReason.ROUTE_NOT_FOUND
+            requested = arguments.get("number_type", "")
+            if requested and requested not in NUMBER_TYPES:
+                return {"error": "invalid_destination"}
+            caller = internal_caller(hass, session, application) if self.contact_numbers and internal else None
+            if (caller and caller.endpoint_id == self.source_id and choice != "area"
+                    and permissions.allowed_routes is None):
+                from ..configuration.destination_visibility import viewer_id
+                from ..configuration.entry import config_entry
+                from ..sip.trunk_access import call_external_call_denied
+                from ..sip.trunk_selection import select_call_trunk
+
+                application.conversation.area_question = None
+                trunk = select_call_trunk(hass, endpoint_id=caller.endpoint_id,
+                    inherited=session.policy.outbound_trunk_id)
+                contact = contact_choice(runtime.directory, entries, destination, requested,
+                    viewer=viewer_id(config_entry(hass), caller.endpoint_id),
+                    literal=bool(area or route.entry),
+                    allowed=lambda number: trunk.available and not call_external_call_denied(
+                        runtime, self.call_id, caller.endpoint_id, number=number))
+            if requested and contact is None:
+                return {"error": "destination_not_allowed"}
+            if (contact is None and choice != "area" and (internal or approved is not None) and route.reason == RouteReason.ROUTE_NOT_FOUND
                     and runtime.directory is not None):
                 person_line = approved_person(hass, runtime, destination, approved)
                 if person_line is not None:
@@ -191,8 +224,8 @@ class CurrentCallTool(Tool):
                     route = resolve_ha_router(destination, entries, trunk_ready=False)
                     if route.entry is None or route.entry.reference.endpoint_id != person_line.endpoint_id:
                         return {"error": "destination_not_allowed"}
-            if area and area.members:
-                if not choice and route.entry is not None:
+            if area and area.members and not requested:
+                if not choice and (route.entry is not None or contact is not None):
                     return {"error": "contact_or_area", "target": area.name}
                 if not choice and route.reason != RouteReason.ROUTE_NOT_FOUND:
                     return {"error": "destination_not_allowed"}
@@ -202,6 +235,20 @@ class CurrentCallTool(Tool):
                 else:
                     area_decision = route = area.ring_decision(hass)
                     destination = area.name
+            elif contact is not None:
+                if contact.error:
+                    language = (getattr(request, "language", "") or "").split("-")[0]
+                    if contact.choices and language in {"it", "en"}:
+                        application.conversation.area_question = NumberQuestion(
+                            contact.name, language, contact.choices, runtime.directory,
+                            getattr(runtime.directory.contact_book, "revision", ""))
+                    return contact.feedback()
+                destination = contact.destination
+                if contact.kind == "extension":
+                    route = resolve_ha_router(destination, entries, trunk_ready=False)
+                else:
+                    external = trunk
+                    selection = DestinationSelection.configured(destination, mobile=contact.kind == "mobile")
             if approved is not None:
                 # The profile controls direct account offers only. Reuse this
                 # exact choice for the tool check and every PBX admission.
@@ -215,14 +262,16 @@ class CurrentCallTool(Tool):
             allowed = target is not None or route.action is RouteAction.QUEUE
             if route.action is RouteAction.GROUP and route.entry is not None and route.entry.group is not None:
                 allowed = all(runtime.endpoints.resolve(member) is not None for member in route.entry.group.members)
-            if not allowed or route.action in {RouteAction.REJECT, RouteAction.BUSY, RouteAction.TRUNK, RouteAction.DIRECT}:
+            if external is None and (not allowed or route.action in {
+                    RouteAction.REJECT, RouteAction.BUSY, RouteAction.TRUNK, RouteAction.DIRECT}):
                 return {"error": "destination_not_allowed"}
         route = runtime.forwarding
         if route is None:
             return {"error": "routing_unavailable"}
         from ...pbx.call.snapshots import CallPrecondition
         from ...pbx.plan.errors import PlanAdmissionError
-        session.update_metadata(assist_transfer_destination=destination, assist_transfer_result="pending")
+        session.update_metadata(assist_transfer_destination=contact.name if contact else destination,
+                                assist_transfer_result="pending")
         try:
             if area_decision is not None:
                 from ...pbx.dial.forward_plan import ForwardRequest
@@ -234,6 +283,10 @@ class CurrentCallTool(Tool):
                     resolved_decision=area_decision, ring_timeout=None, queue_offer=None,
                 ))
                 task = receipt.task
+            elif external is not None:
+                task = await route.forward(call_id=self.call_id, destination=destination, on_failure="resume",
+                    precondition=CallPrecondition.capture(session), selection=selection,
+                    trunk_id=external.identity, configured_number=True)
             else:
                 task = await route.forward(call_id=self.call_id, destination=destination, on_failure="resume",
                                            precondition=CallPrecondition.capture(session), selection=selection)
@@ -270,11 +323,14 @@ def current_call_tools(hass, context, *, telephone_only=False):
     if bool(profile and profile.receptionist) != telephone_only:
         return []
     enabled = profile.tools if profile else CALL_TOOLS
+    caller = None
     if telephone_only:
         excluded = INTERNAL_TOOLS
     else:
         excluded = RECEPTION_TOOLS
-        if not internal_caller(hass, *current):
+        caller = internal_caller(hass, *current)
+        if not caller:
             excluded += (*INTERNAL_TOOLS, "availability", "voicemail")
-    return [CurrentCallTool(*current, action) for action in CALL_TOOLS
+    numbers = caller is not None and current[0].routing_permissions.allowed_routes is None
+    return [CurrentCallTool(*current, action, contact_numbers=numbers) for action in CALL_TOOLS
             if action in enabled and action not in excluded]

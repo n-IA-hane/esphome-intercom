@@ -307,6 +307,22 @@ class PhoneAdapterRegistry(PhoneDispatcher):
                 translation_key="destination_required",
             )
         phone = await self.resolve_source(call, PhoneOperation.ORIGINATE)
+        if request.configured_number is not None:
+            from ..runtime.entry import require_runtime_data
+            from ..sip.trunk_access import call_external_call_denied
+            from ..sip.trunk_selection import select_call_trunk
+
+            number = request.configured_number.require_destination(request.destination).destination
+            if (not request.source_endpoint_id or phone.endpoint_id != request.source_endpoint_id
+                    or phone.kind not in {EndpointKind.ESPHOME, EndpointKind.SIP_ACCOUNT}
+                    or call_external_call_denied(require_runtime_data(call.hass), "", phone.endpoint_id, number=number)):
+                raise ServiceValidationError("This phone cannot call the selected contact number")
+            line = select_call_trunk(call.hass, endpoint_id=phone.endpoint_id)
+            if not line.available or not line.identity:
+                raise line.unavailable_error()
+            call = ServiceCall(call.hass, call.domain, call.service, {**call.data, "trunk_id": line.identity},
+                               context=call.context, return_response=call.return_response)
+
         async def execute() -> PhoneActionResult:
             return await self._adapters[phone.kind].originate(phone, request, call=call)
 
