@@ -33,8 +33,9 @@ from ..media.announcement_media import tts_audio_output
 
 ASSIST_PCM_FORMAT = LOCAL_PCM_FORMAT
 _LOGGER = logging.getLogger(__name__)
-# Telephone-band speech can trigger VAD late; retain the first syllables.
-_SPEECH_GATE_PREROLL_FRAMES = round(1000 / ASSIST_PCM_FORMAT.frame_ms)
+# A soft first syllable can precede voice detection by over 1.2 seconds.
+# This is rolling history, never a delay before opening the microphone.
+_SPEECH_GATE_PREROLL_FRAMES = round(1500 / ASSIST_PCM_FORMAT.frame_ms)
 _SPEECH_GATE_START_SECONDS = 0.2
 _SPEECH_GATE_START_PROBABILITY = 0.5
 _CALL_NOISE_SUPPRESSION_LEVEL = 1

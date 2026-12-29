@@ -70,17 +70,18 @@ async def test_closed_gate_reports_only_aggregate_debug_measurements(
         assert "pcm_ms=0 pcm_peak=0 vad_max=unscored" in summary
 
 
-async def test_long_initial_silence_precedes_Core_run_and_preroll_survives_pause(hass, monkeypatch):
+@pytest.mark.parametrize("quiet_start_ms", [0, 1080])
+async def test_long_initial_silence_precedes_Core_run_and_preroll_survives_pause(hass, monkeypatch, quiet_start_ms):
     import pymicro_vad
     from homeassistant.components import assist_pipeline
     from custom_components.voip_stack.ha.assist.assist_pipeline import AssistConversation, ASSIST_PCM_FORMAT
 
     class ControlledSpeechProbability:
         def Process10ms(self, chunk):  # noqa: N802 - native API
-            return 0.99 if any(chunk) else 0.0
+            return 0.99 if chunk[0] > quiet_frames else 0.0
 
     # Only probability classification and the Core entrypoint are controlled.
-    # The R gate and HA VoiceCommandSegmenter are the actual implementations.
+    # The telephone gate and HA VoiceCommandSegmenter are the actual implementations.
     monkeypatch.setattr(pymicro_vad, "MicroVad", ControlledSpeechProbability)
     from custom_components.voip_stack.core.media.pcm_input import PcmInput
 
@@ -101,6 +102,7 @@ async def test_long_initial_silence_precedes_Core_run_and_preroll_survives_pause
     received = []
     entered = asyncio.Event()
     size = ASSIST_PCM_FORMAT.nominal_frame_bytes
+    quiet_frames = quiet_start_ms // ASSIST_PCM_FORMAT.frame_ms
     second_syllable = bytes([200]) * size
 
     async def observed_Core_entrypoint(_hass, **kwargs):
@@ -129,7 +131,8 @@ async def test_long_initial_silence_precedes_Core_run_and_preroll_survives_pause
         async_fire_time_changed_exact(hass, dt_util.utcnow() + timedelta(seconds=31))
         await hass.async_block_till_done()
         runner.assert_not_awaited()
-        first_syllables = [bytes([index]) * size for index in range(1, 16)]
+        # A soft onset can precede the gate opening by 1.28 s on a SIP call.
+        first_syllables = [bytes([index]) * size for index in range(1, quiet_frames + 16)]
         for frame in first_syllables:
             media.rx_queue.put_nowait(frame)
         for _ in range(round(1200 / ASSIST_PCM_FORMAT.frame_ms)):
