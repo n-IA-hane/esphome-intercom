@@ -2,6 +2,19 @@
 
 ## 2027.1.0-dev
 
+### Calls between two PBXs, door video and long announcements
+
+- When the answering phone identifies itself just after pickup, the PBX
+  keeps connecting the call. Previously an identity update could make the
+  caller hear a disconnect just after the other phone answered.
+- A receive-only H.264 Baseline phone can now display video offered as
+  Constrained Baseline on the same payload. Converted H.264 carries equivalent
+  timing information that avoids a decoding failure on some receivers.
+  Debug logs explain why an answer falls back to audio only.
+- An announcement can recover up to 250 ms of scheduling delay while the
+  same audio is queued. A pause can still be audible, but short pauses no
+  longer keep adding delay for the rest of the announcement.
+
 ### Keep telephone tools available in Assist
 
 VoIP Stack now identifies its tools in the shared Home Assistant Assist
