@@ -15,7 +15,7 @@ from ...pbx.call.route_selection import DestinationSelection
 from ..configuration.assist_profiles import ACCOUNT_TOOLS, CALL_TOOLS, INTERNAL_TOOLS, RECEPTION_TOOLS
 from .contact_choices import MOBILE_PROMPT, NUMBER_TYPES, NumberQuestion, contact_choice, contact_fields
 from .account_commands import (
-    MOBILE_DESCRIPTION, MOBILE_PARAMETERS, QUEUE_DESCRIPTION, QUEUE_PARAMETERS,
+    MOBILE_DESCRIPTION, MOBILE_PARAMETERS, QUEUE_DESCRIPTION, QUEUE_TOOL_PARAMETERS,
     account_command, internal_caller, phone_availability, receptionist_availability, receptionist_presence, shared_phone,
 )
 
@@ -83,7 +83,7 @@ class CurrentCallTool(Tool):
             "transfer": transfer,
             **{name: {probatio.Required("target"): str} for name in ACCOUNT_TOOLS},
             "self_dnd": {probatio.Required("enabled"): bool},
-            "self_queue": QUEUE_PARAMETERS,
+            "self_queue": QUEUE_TOOL_PARAMETERS,
             "self_mobile": MOBILE_PARAMETERS,
         }.get(action, {}))
 

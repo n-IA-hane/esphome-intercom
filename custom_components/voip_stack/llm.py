@@ -11,7 +11,7 @@ from homeassistant.helpers import intent
 from homeassistant.helpers.llm import LLM_API_ASSIST, IntentTool, LLMContext
 
 from .ha import DOMAIN
-from .ha.assist.assist_intents import INTENT_AVAILABILITY, INTENT_CALL, INTENT_MESSAGE, INTENT_TYPES
+from .ha.assist.assist_intents import INTENT_AVAILABILITY, INTENT_CALL, INTENT_MESSAGE, INTENT_QUEUE, INTENT_TYPES
 
 _PREFIX = f"{DOMAIN}__"
 
@@ -38,11 +38,16 @@ def async_get_tools(
     if not llm_context.device_id or call_for_context(hass, llm_context.context) is not None:
         return None
 
-    tools = [
-        IntentTool(_PREFIX + handler.intent_type, handler, integration=DOMAIN)
-        for handler in intent.async_get(hass)
-        if handler.intent_type in INTENT_TYPES
-    ]
+    tools = []
+    for handler in intent.async_get(hass):
+        if handler.intent_type not in INTENT_TYPES:
+            continue
+        tool = IntentTool(_PREFIX + handler.intent_type, handler, integration=DOMAIN)
+        if handler.intent_type == INTENT_QUEUE:
+            import probatio
+            from .ha.assist.account_commands import QUEUE_TOOL_PARAMETERS
+            tool.parameters = probatio.Schema(QUEUE_TOOL_PARAMETERS)
+        tools.append(tool)
     if not tools:
         return None
 

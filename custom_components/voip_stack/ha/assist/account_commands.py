@@ -24,10 +24,11 @@ from ..runtime.entry import registration_data, runtime_data, sip_registrar
 from ..web.authorization import async_require_service_endpoint_read, async_require_service_read
 
 QUEUE_DESCRIPTION = (
-    "Check only the calling account's queue status. Change it only on explicit request. "
-    "Never act for another account or use a person's name as the queue. "
-    "Use the queue name or extension without 'queue'. "
-    "queue_not_found means no matching queue is assigned to the caller. The queue may still exist."
+    "Identify the requested queue member and operation. Use the queue name or extension. "
+    "Set member to 'other' for a named colleague or third person, 'self' only for the speaker. "
+    "Change state only on explicit request. On queue_self_only explain that only the caller's own "
+    "membership is supported. Never retry for the caller. queue_not_found means no matching "
+    "queue is assigned to the caller. The queue may still exist."
 )
 MOBILE_DESCRIPTION = (
     "Enable or disable forwarding to the calling account's own linked mobile. "
@@ -38,6 +39,11 @@ MOBILE_DESCRIPTION = (
 QUEUE_PARAMETERS = {
     probatio.Required("queue"): str,
     probatio.Required("operation"): probatio.In(("status", "login", "logout", "pause", "resume")),
+}
+QUEUE_MEMBER = probatio.In(("self", "other"))
+QUEUE_TOOL_PARAMETERS = {
+    **QUEUE_PARAMETERS,
+    probatio.Required("member", description="Whose queue membership did the speaker ask about?"): QUEUE_MEMBER,
 }
 MOBILE_PARAMETERS = {
     probatio.Required("condition"): probatio.In(("unavailable", "no_answer", "busy", "always")),
@@ -85,6 +91,8 @@ async def account_command(hass, context, device_id, action, arguments):
         return await set_self_dnd(hass, context, device_id, arguments.get("enabled"))
     if action == "self_queue":
         from .queue_commands import self_queue
+        if arguments.get("member") != "self":
+            return {"error": "queue_self_only"}
         return await self_queue(hass, context, device_id, arguments.get("queue"), arguments.get("operation"))
     if action == "self_mobile":
         from .mobile_commands import self_mobile

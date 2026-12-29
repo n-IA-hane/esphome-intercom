@@ -155,13 +155,24 @@ async def test_queue_tool_explains_the_same_error_for_unassigned_and_unknown_que
     lab = queue_lab
     _, _, context = account_context(lab)
     lab.runtime.endpoints.update("bedroom1", name="Avery")
+    api = async_get_tools(lab.hass, context, LLM_API_ASSIST)
+    tool = next(t for t in api.tools if t.name == "voip_stack__VoipQueue")
+    before = deepcopy(lab.manager.agent_states)
+    for member in ({}, {"member": "other"}):
+        for action in ("status", "logout", "pause", "resume", "login"):
+            command = ToolInput(tool.name, {"queue": "Reception", "operation": action, **member})
+            result = await tool.async_call(lab.hass, command, context)
+            assert result.data == {"error": "queue_self_only"}
+            assert lab.manager.agent_states == before
+    own = ToolInput(tool.name, tool.parameters({"queue": "Reception", "operation": "logout", "member": "self"}))
+    assert (await tool.async_call(lab.hass, own, context)).data == {"queue": "Reception", "state": "logged_out"}
+    assert lab.manager.agent_states[lab.identity]["bedroom1"] == "available"
+
     queue = replace(lab.manager.definitions[lab.identity], members=("bedroom1",))
     lab.manager.definitions[lab.identity] = queue
     lab.manager.agent_states[lab.identity] = {"bedroom1": "available"}
-    api = async_get_tools(lab.hass, context, LLM_API_ASSIST)
-    tool = next(t for t in api.tools if t.name == "voip_stack__VoipQueue")
     for target in ("Avery", queue.name, "Unknown"):
-        command = ToolInput(tool.name, {"queue": target, "operation": "logout"})
+        command = ToolInput(tool.name, {"queue": target, "operation": "logout", "member": "self"})
         result = await tool.async_call(lab.hass, command, context)
         assert result.data == {"error": "queue_not_found"}
     assert lab.manager.agent_states[lab.identity] == {"bedroom1": "available"}

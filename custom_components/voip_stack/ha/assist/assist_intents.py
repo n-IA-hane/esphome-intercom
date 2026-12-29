@@ -494,14 +494,24 @@ class VoipQueueIntentHandler(_VoipIntentHandler):
 
     @property
     def slot_schema(self):
-        from .account_commands import QUEUE_PARAMETERS
-        return QUEUE_PARAMETERS
+        import probatio
+        from .account_commands import QUEUE_MEMBER, QUEUE_PARAMETERS
+        return {**QUEUE_PARAMETERS, probatio.Optional("member"): QUEUE_MEMBER}
 
     async def async_handle(self, intent_obj: Intent) -> IntentResponse:
         queue = _slot_value(intent_obj, "queue")
+        # Native personal sentences have no member slot. Model tools must
+        # distinguish a personal request from one about somebody else.
+        member = _slot_value(intent_obj, "member") or ("self" if intent_obj.text_input else "")
         result = await _self_command(intent_obj, "self_queue", queue=queue,
+                                     member=member,
                                      operation=_slot_value(intent_obj, "operation"))
         if error := result.get("error"):
+            if error == "queue_self_only":
+                response = intent_obj.create_response()
+                response.async_set_error(intent.IntentResponseErrorCode.FAILED_TO_HANDLE,
+                                         "Only your own queue membership is supported.")
+                return response
             return _response(intent_obj, "I could not access that queue.", target=queue, error=error)
         state = result["state"]
         phrase = {"logged_out": "logged out of", "paused": "paused in", "available": "logged in to"}[state]

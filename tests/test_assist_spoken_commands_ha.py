@@ -61,7 +61,12 @@ async def test_spoken_queue_state_and_llm_share_one_membership(team, hass_admin_
                      assistant="conversation", device_id="satellite")
     api = async_get_tools(team.hass, llm, LLM_API_ASSIST)
     tool = next(t for t in api.tools if t.name == "voip_stack__VoipQueue")
-    result = await tool.async_call(team.hass, ToolInput(tool.name, {"queue": "0041", "operation": "logout"}), llm)
+    args = {"queue": "0041", "operation": "logout"}
+    for request in (args, {**args, "member": "other"}):
+        denied = await tool.async_call(team.hass, ToolInput(tool.name, request), llm)
+        assert denied.data["response_type"] == "error"
+        assert state()[team.identity] == "available" and state()["other"] == other
+    result = await tool.async_call(team.hass, ToolInput(tool.name, tool.parameters({**args, "member": "self"})), llm)
     assert result.data["response_type"] == "action_done"
     assert state()[team.identity] == "logged_out" and state()["other"] == other
 
