@@ -39,6 +39,13 @@ def ldap_contact_uid(contact: Contact) -> str:
     return "c" + digest[:20]
 
 
+def linked_contact_id(contact: Contact) -> str:
+    """Keep local account links when a directory-only card is published as imported."""
+    if contact.source_id == MANUAL_SOURCE or (contact.source_id == "imported" and contact.directory_only):
+        return contact.id
+    return ""
+
+
 def _digits(text: str) -> str:
     out: list[str] = []
     for ch in text:
@@ -154,6 +161,13 @@ class ContactBook:
         audience = self._line_groups.get(contact_id)
         return audience is not None and (not audience or viewer in audience)
 
+    def linked_row_id(self, contact_id: str, viewer: str) -> str:
+        """Resolve an account's local link to the row already published to this viewer."""
+        for _, card in self.listed_contacts(viewer, ((MANUAL_SOURCE, contact_id), ("imported", contact_id))):
+            if linked_contact_id(card):
+                return card.id if card.source_id == MANUAL_SOURCE else ldap_contact_uid(card)
+        return ""
+
     def has_line_groups(self) -> bool:
         return bool(self._line_groups)
 
@@ -204,17 +218,22 @@ class ContactBook:
         contact = self.caller_contact(caller)
         return contact.display_name() if contact else ""
 
-    def listed_number(self, number: str, viewer: str) -> Contact | None:
-        """Only one published contact may name this specific dialed number."""
+    def listed_number(self, number: str, viewer: str) -> tuple[Contact, str] | None:
+        """Return the unique visible contact and its original spelling of this number."""
         keys = caller_keys(number, self._region)
         candidates = {identity for key in keys for tier in self._index.get(key, {}).values()
                       for identity in tier}
         # A manual directory-only card is published under the imported source.
         candidates.update(("imported", identity) for source, identity in tuple(candidates)
                           if source == MANUAL_SOURCE)
-        visible = [contact for _, contact in self.listed_contacts(viewer, candidates)
-                   if any(item.e164 in keys for item in contact.numbers)]
-        return visible[0] if len(visible) == 1 else None
+        match = None
+        for _, contact in self.listed_contacts(viewer, candidates):
+            raw = next((item.raw for item in contact.numbers if item.e164 in keys), "")
+            if raw:
+                if match is not None:
+                    return None
+                match = contact, raw
+        return match
 
     def caller_contact(self, caller: str) -> Contact | None:
         """Use the same unambiguous match for the name and the ringtone."""

@@ -191,8 +191,10 @@ class SipIngressPolicy:
                 return "", ""
             return row.name, ""
         book = runtime.directory.contact_book
-        contact = lookup(book, viewer) if book else None
-        return (contact.display_name(), contact.photo) if contact else ("", "")
+        if book and (match := lookup(book, viewer)):
+            contact, _ = match
+            return contact.display_name(), contact.photo
+        return "", ""
 
     def codec_policy_for_invite(self, initial: SipInitialInvite) -> CodecPolicy:
         from ..configuration.codec_settings import trunk_codec_policy

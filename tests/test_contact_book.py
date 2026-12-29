@@ -46,7 +46,7 @@ def test_called_number_accepts_country_prefix_changes_but_never_only_a_suffix(re
     entry = Contact("first", MANUAL_SOURCE, "Alex", numbers=with_e164([ContactNumber(stored)], region))
     book = ContactBook([entry], {}, region)
     for dialed in (stored, national):
-        assert book.listed_number(dialed, "desk").id == entry.id
+        assert book.listed_number(dialed, "desk") == (entry, stored)
         assert book.caller_name(dialed) == entry.name
     for other in (national[:-1] + "4", national[:-1] + "8", "9" + national[1:], national[-6:]):
         assert book.listed_number(other, "desk") is None

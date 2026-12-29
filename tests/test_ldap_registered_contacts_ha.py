@@ -29,16 +29,19 @@ pytestmark = pytest.mark.ha
 NUMBER = "3205550100"
 
 
-async def desk(server, username):
+async def desk(server, username, *, favorites=False):
     """Use the production BER and bind/search handlers over a memory transport."""
     frames = []
     connection = _Connection(server, None, Mock(write=frames.append, drain=AsyncMock()))
-    await connection._bind(decode_request(bind(username=username, password=b"fixture-only")))
+    packet = bind(username=username, password=b"fixture-only")
+    if favorites:
+        packet = packet.replace(b"ou=accounts,", b"ou=espbooks,")
+    await connection._bind(decode_request(packet))
     assert response(frames.pop()) == (1, 0x61, 0)
 
-    async def lookup(filter):
+    async def lookup(filter, *extra):
         frames.clear()
-        request = search(filter=filter, attributes=("cn", "telephoneNumber", "mobile", "ou"))
+        request = search(filter=filter, attributes=("cn", "telephoneNumber", "mobile", "ou", *extra))
         await connection._search(decode_request(request), connection._generation)
         assert response(frames.pop()) == (2, 0x65, 0)
         return [attributes(frame) for frame in frames]
@@ -105,6 +108,11 @@ async def test_public_mobile_survives_peer_refresh_without_changing_its_audience
                 listed = mode not in {"hide", "private"} and (mode != "selected" or login == "400")
                 mobile = await lookup(number_filter)
                 assert [row["telephonenumber"] for row in mobile] == ([(NUMBER.encode(),)] if listed else [])
+                for prefix in ("+39", "0039"):
+                    international = (prefix + NUMBER).encode()
+                    assert await lookup(tlv(0xa1, equality("telephonenumber", international)
+                                            + equality("mobile", international))) == mobile
+                assert await lookup(equality("telephonenumber", b"3205550101")) == []
                 matches = await lookup(equality("cn", name.encode()))
                 assert sorted(row["ou"] for row in matches) == ([(b"contact",), (b"sip_account",)]
                     if listed else [(b"sip_account",)])
@@ -114,5 +122,75 @@ async def test_public_mobile_survives_peer_refresh_without_changing_its_audience
                 route = resolve_ha_router(NUMBER, list(directory.snapshot()), trunk_ready=True)
                 assert route.action == RouteAction.TRUNK and route.entry.id == identity
         assert store.manual_contact(identity) == card
+    finally:
+        unsubscribe()
+
+
+@pytest.mark.parametrize("mode", ["shared", "private_number", "hidden_line", "selected", "hidden_card"])
+async def test_imported_contact_groups_only_the_viewers_visible_lines_and_numbers(phone_lab, mode):
+    hass, entry, runtime = phone_lab.hass, phone_lab.entry, phone_lab.runtime
+    name = "Marco Fittizio"
+    for login, title in (("400", "Reception"), ("205", name), ("206", "Portatile studio")):
+        hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+            subentry_type="phone", title=title, unique_id=f"phone:sip:{login}",
+            data={"kind": "sip_account", "name": title, "username": login, "password": "fixture-only",
+                  "extension": login, "username_source": "user", "enabled": True}))
+    sync_registry_from_entry(hass, entry)
+    phone_lab.registrar.enabled = True
+    phone_lab.registrar.update_accounts(sip_accounts(hass))
+    store = runtime.contacts = ContactStore(hass, entry.entry_id)
+    await store.async_load()
+    store.update_settings(home_region="IT")
+    links = tuple(AccountLink(entry.entry_id, viewer_id(entry, f"sip:{login}")) for login in ("205", "206"))
+    if mode == "hidden_line":
+        store.set_destination_visibility(links[1].subentry_id, "hidden")
+    store.upsert_manual([Contact("marco", "manual", name, directory_only=True, quick_dial=False,
+        share_override="hide" if mode == "hidden_card" else "share", account_links=links,
+        visible_to=(viewer_id(entry, "sip:400"),) if mode == "selected" else (),
+        numbers=(ContactNumber(NUMBER, label="cell"), ContactNumber("0212345678", label="home",
+            preferred=True, private=mode == "private_number")))])
+    unsubscribe = async_attach_contacts(hass, entry, runtime)
+    try:
+        await async_refresh_directory(hass)
+        directory = runtime.directory
+        auth = PhoneAccountAuthenticator(hass, entry)
+        server = LdapDirectoryServer(directory, auth.authenticate, authorize_callback=auth.valid,
+            contact_book=lambda: directory.contact_book, viewer_for=lambda endpoint_id: viewer_id(entry, endpoint_id),
+            number_uri=lambda num: directory_number_uri(hass, num), esp_reserve_for=lambda principal: 0)
+        by_name = equality("cn", name.encode())
+        choices = ("voipSipAccount", "voipNumberLabel", "voipPreferredNumber")
+        for login in ("400", "205"):
+            lookup = await desk(server, login)
+            listed = mode != "hidden_card" and (mode != "selected" or login == "400")
+            # Standard LDAP preserves separate entries for a single-number phone.
+            assert len(await lookup(by_name)) == (2 if listed else 1)
+            grouped, = await lookup(by_name, *choices)
+            quick = await desk(server, login, favorites=True)
+            favorite, = await quick(by_name, *choices, "voipQuickDialPosition")
+            assert favorite["telephonenumber"] == (b"205",)
+            if not listed:
+                assert grouped["telephonenumber"] == (b"205",)
+                assert not await lookup(equality("telephonenumber", NUMBER.encode()), *choices)
+                for row in (grouped, favorite):
+                    assert not {"voipsipaccount", "voipnumberlabel", "voippreferrednumber"} & row.keys()
+                continue
+            routes = {b"205 205", b"206 206"}
+            if login == "205":
+                routes.remove(b"205 205")
+            if mode == "hidden_line":
+                routes.remove(b"206 206")
+            numbers = (NUMBER.encode(),) if mode == "private_number" else (b"0212345678", NUMBER.encode())
+            assert grouped["telephonenumber"] == numbers
+            assert await lookup(equality("telephonenumber", b"+39" + NUMBER.encode()), *choices) == [grouped]
+            # Browsing the whole book must not return a second row for the portable line.
+            assert not any(row["cn"] == (b"Portatile studio",) for row in await lookup(None, *choices))
+            for row in (grouped, favorite):
+                if row is favorite and login == "205":
+                    assert "voipsipaccount" not in row  # Own SIP favorites do not gain alternative routes.
+                    continue
+                assert set(row.get("voipsipaccount", ())) == routes
+                labels = (b"cell " + NUMBER.encode(),)
+                assert row["voipnumberlabel"] == (labels if mode == "private_number" else (b"home 0212345678", *labels))
+                assert row.get("voippreferrednumber") == (None if mode == "private_number" else (b"0212345678",))
     finally:
         unsubscribe()

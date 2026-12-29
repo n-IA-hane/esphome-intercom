@@ -108,6 +108,12 @@ not become routing aliases. `labeledURI` provides the canonical SIP address thro
 A contact with a photo adds a second `labeledURI` value, see
 [Contact photos](#contact-photos). A contact's categories are listed in
 `businessCategory`.
+
+An exact `telephoneNumber` lookup uses the same visible contact as the
+outgoing call display. For example, with Italy selected as the home region,
+a lookup with `+39` or `0039` can find a mobile stored in national format.
+The directory returns the stored number. A partial search with a wildcard
+still matches the text you entered.
 A callable entry without a
 numeric extension may therefore require the phone's URI-dialing support;
 assign an extension if that client can dial only numeric LDAP results.

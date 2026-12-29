@@ -42,15 +42,16 @@ def visible_references(published, rows, book, viewer="", *, codes=FeatureCodes()
     # Resolve links only against rows actually being delivered to this audience.
     from ...pbx.contacts.model import MANUAL_SOURCE
 
-    listed = {row.id for row in published if row.enabled and row.metadata.get("contact_source") == MANUAL_SOURCE}
+    listed = {row.id for row in published if row.enabled and row.metadata.get("contact_source") in (MANUAL_SOURCE, "imported")}
     first_line = {}
 
     def link(row):
         contact = row.linked_contact_id
         if not row.enabled or not contact:
             return row
-        if contact in listed:
-            return replace(row, metadata={**row.metadata, "linked_contact_id": contact})
+        identity = book.linked_row_id(contact, viewer) if book else contact
+        if identity in listed:
+            return replace(row, metadata={**row.metadata, "linked_contact_id": identity})
         if book and row.addressing.managed_account and book.group_lines(contact, viewer):
             # Use a public SIP row as the heading. No contact identifier,
             # private number or contact label is needed on the wire.

@@ -1415,16 +1415,17 @@ def test_dashboard_second_account_without_extension_and_single_remaining_route(d
     assert page.evaluate("calls") == [["studio", "lab"], ["studio", "lab"]]
 
 
-def test_standalone_phonebook_groups_public_rows_and_searches_both_routes(phonebook):
+@pytest.mark.parametrize("source", ["manual", "imported"])
+def test_standalone_phonebook_groups_public_rows_and_searches_both_routes(phonebook, source):
     page = phonebook
-    page.evaluate("""async () => {
+    page.evaluate("""async (source) => {
       hass.states["sensor.team"]=sensor([
-        {id:"alex",name:"Alex",number:"111",metadata:{contact_source:"manual"}},
+        {id:"alex",name:"Alex",number:"111",metadata:{contact_source:source}},
         {id:"lab",name:"Office",extension:"418",
           metadata:{endpoint_kind:"sip_account",username:"lab",linked_contact_id:"alex"}}
       ]);
       await mount({entity:"sensor.team"});
-    }""")
+    }""", source)
     for term in ("", "418", "lab", "111"):
         page.get_by_role("searchbox").fill(term)
         assert page.get_by_role("listitem").count() == 1

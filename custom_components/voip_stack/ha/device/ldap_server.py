@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import chain
 import logging
 import secrets
@@ -25,7 +25,7 @@ from ...core.task_cleanup import async_wait_for_cleanup, run_cleanup
 from ...core.task_runtime import create_deferred_task
 from ...core.utilities import ldap_codec as codec
 from ...core.utilities.ldap_dn import name_key, parse_name, parse_name_key
-from ...pbx.contacts.book import ContactBook, esp_contact_budget, ldap_contact_uid
+from ...pbx.contacts.book import ContactBook, esp_contact_budget, ldap_contact_uid, linked_contact_id
 from ...pbx.contacts.model import MANUAL_SOURCE, valid_photo_id
 from ...pbx.contacts.numbers import dialable
 from ...pbx.plan.phone_directory import PhoneDirectory
@@ -75,6 +75,21 @@ def _normal(value: bytes, attribute: str, exact: bool = False) -> str | None:
     if attribute in {"telephonenumber", "mobile", "homephone"}:
         text = text.replace(" ", "").replace("-", "")
     return text
+
+
+def _directory_filter(query: codec.Filter, book: ContactBook, viewer: str) -> codec.Filter:
+    """Resolve phone equality once per query, before walking the visible rows."""
+    if query.children:
+        children = tuple(_directory_filter(child, book, viewer) for child in query.children)
+        return replace(query, children=children) if children != query.children else query
+    if query.operation == "equalityMatch" and _attribute(query.attribute) == "telephonenumber":
+        number = _normal(query.value, "telephonenumber")
+        if number and number.removeprefix("+").isdecimal() and (match := book.listed_number(number, viewer)):
+            _, raw = match
+            value = dialable(raw).encode()
+            if value and value != query.value:
+                return replace(query, value=value)
+    return query
 
 
 def matches(filter: codec.Filter, attributes: dict[str, tuple[bytes, ...]]) -> bool | None:
@@ -527,6 +542,8 @@ class LdapDirectoryServer:
             except ValueError:
                 _LOGGER.debug("Skipping a contact record over its byte budget")
                 continue
+            if linked := linked_contact_id(contact):
+                self._contact_dns[linked] = dn
             yield dn, attributes, rank, viewers, contact.quick_dial, (True, uid)
 
     def _contact_extras(self, attributes, uri, photo, categories, dn, reference):
@@ -924,6 +941,10 @@ class _Connection:
             return 0, b""
         if paged and len(self._cursors) >= self.server.limits.cursors_per_connection:
             return 51, b""
+        if self.server.contact_book and (book := self.server.contact_book()):
+            query = _directory_filter(request.filter, book, viewer)
+            if query is not request.filter:
+                request = replace(request, filter=query)
         base = parse_name_key(request.base_dn)
         ordered = (self.server.quick_for(viewer)
                    if viewer and reserve is not None and self.server.quick_for else None)

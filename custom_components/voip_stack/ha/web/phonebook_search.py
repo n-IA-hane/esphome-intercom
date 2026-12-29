@@ -8,7 +8,7 @@ from itertools import chain
 import voluptuous as vol
 from homeassistant.components import websocket_api
 
-from ...pbx.contacts.book import contact_matches, ldap_contact_uid
+from ...pbx.contacts.book import contact_matches, ldap_contact_uid, linked_contact_id
 from ...pbx.contacts.model import MANUAL_SOURCE, Contact, valid_photo_id
 from ...pbx.contacts.portable import portable_sip_uris
 from ...pbx.plan.roster import parse_roster_json, roster_contacts
@@ -44,7 +44,7 @@ def directory_page(book, query, offset, limit, viewer="", destinations=(), selec
             links.setdefault(row.linked_contact_id, []).append(row)
     for contact in chain(book.alphabetical(), personal):
         manual = contact.source_id == MANUAL_SOURCE
-        accounts = links.get(contact.id, ()) if manual else ()
+        accounts = links.get(linked_contact_id(contact), ())
         if query and not contact_matches(contact, query) and not any(map(matches, accounts)):
             continue
         target = remote_dial_target(contact) if manual else publishable_target(contact)
@@ -96,8 +96,8 @@ def directory_page(book, query, offset, limit, viewer="", destinations=(), selec
                         "categories": sorted(record.categories)}
             if record.numbers:
                 metadata["number_labels"] = number_labels(record)
-            if identity in grouped and record.source_id == MANUAL_SOURCE:
-                metadata["linked_accounts"] = [{"id": a.id, "extension": a.extension} for a in links[identity]]
+            if linked_contact_id(record) in grouped:
+                metadata["linked_accounts"] = [{"id": a.id, "extension": a.extension} for a in links[record.id]]
         else:
             metadata = {"contact_source": "internal", "quick_dial": record.metadata.get("quick_dial", True)}
             if identity in siblings:
@@ -170,12 +170,10 @@ async def websocket_for_account(hass, connection, msg):
         # halves only for the authorized account, without resending the sensor.
         if msg.get("include_quick"):
             private = {row.id for row in rows}
-            contacts = {contact.id for contact in chain(directory.contact_book.shared(),
-                                                        directory.contact_book.personal(viewer))
-                        if contact.source_id == MANUAL_SOURCE}
-            links = {line.id: line.linked_contact_id for line in directory.listed_destinations(viewer)
-                     if line.addressing.managed_account and line.linked_contact_id in contacts
-                     and (line.id in private) != (line.linked_contact_id in private)}
+            links = {line.id: card for line in directory.listed_destinations(viewer)
+                     if line.addressing.managed_account and line.linked_contact_id
+                     and (card := directory.contact_book.linked_row_id(line.linked_contact_id, viewer))
+                     and (line.id in private) != (card in private)}
         from ..configuration.voicemail_config import mailbox_codes
         rows = visible_references(rows, directory.snapshot(), directory.contact_book, viewer, codes=mailbox_codes(hass))
     connection.send_result(msg["id"], {"contacts": roster_contacts(rows),

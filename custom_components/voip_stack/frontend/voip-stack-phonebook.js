@@ -424,7 +424,7 @@ export function stillListed(rows, choice, deposit) {
 }
 
 export function groupPhonebook(rows) {
-  const people = new Map(rows.filter(row => row.enabled !== false && row.metadata?.contact_source === "manual")
+  const people = new Map(rows.filter(row => row.enabled !== false && ["manual", "imported"].includes(row.metadata?.contact_source))
     .map(row => [row.id, []]));
   const lines = new Map(rows.filter(row => row.enabled !== false && isPhone(row) &&
     !row.metadata?.linked_account_id).map(row => [row.id, []]));

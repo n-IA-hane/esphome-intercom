@@ -924,6 +924,43 @@ async def test_quick_groups_without_extensions_show_only_names_in_the_native_pic
     hass.config_entries.subentries.async_abort(form["flow_id"])
 
 
+async def test_imported_person_shows_both_accounts_and_public_numbers_in_one_row(hass, ws, hass_ws_client):
+    from custom_components.voip_stack.pbx.contacts.model import AccountLink, Contact, ContactNumber
+
+    websocket_api.async_register_command(hass, websocket_search)
+    client = await hass_ws_client(hass)
+    viewer, _ = add_account(ws, "reception", extension="420")
+    first, _ = add_account(ws, "studio", extension="205")
+    second, _ = add_account(ws, "portable", extension="206")
+    ws.runtime.endpoints.update("reception", entity_ids=("event.test_reception",))
+    person = Contact("local-card", "manual", "Alex Example", directory_only=True,
+        account_links=tuple(AccountLink(ws.entry.entry_id, account.subentry_id) for account in (first, second)),
+        numbers=(ContactNumber("+12025550101", label="cell"), ContactNumber("+12025550102", label="home"),
+                 ContactNumber("+12025550103", label="work", private=True)))
+    ws.store.upsert_manual([person])
+    snapshot = await async_refresh_directory(hass, peers=[])
+    for term in ("Alex", "studio", "portable", "205", "206", "5550101", "5550102"):
+        page = ok(await search(client, endpoint_id="reception", include_quick=True, query=term, limit=1))
+        assert page["total"] == 1
+        item, = page["items"]
+        assert item["name"] == person.name
+        assert item["id"] != person.id
+        assert "+12025550103" not in str(page)
+        assert set(item["metadata"]["contact_numbers"]) == {"+12025550101", "+12025550102"}
+        lines = item["metadata"]["linked_accounts"]
+        assert {(row["id"], row["extension"]) for row in lines} == {("studio", "205"), ("portable", "206")}
+        assert len({q["key"] for row in [item, *lines] for q in row["quick_choices"]}) == 4
+    public = ws.runtime.phonebook._published_rows(snapshot)
+    for row in public:
+        if row.id in {"studio", "portable"}:
+            assert row.metadata.get("linked_contact_id") == item["id"]
+    ws.store.upsert_manual([replace(person, share_override="share", visible_to=(viewer.subentry_id,))])
+    snapshot = await async_refresh_directory(hass, peers=[])
+    assert not any(row.metadata.get("linked_contact_id") for row in ws.runtime.phonebook._published_rows(snapshot))
+    page = ok(await search(client, endpoint_id="reception", include_quick=True, query="portable"))
+    assert page["items"][0]["name"] == person.name
+
+
 async def test_linked_directory_routes_before_paging_and_after_authorization(hass, ws, hass_ws_client):
     from custom_components.voip_stack.ha.device.ldap_server import LdapDirectoryServer
     from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
