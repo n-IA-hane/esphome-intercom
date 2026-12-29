@@ -3056,6 +3056,8 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
                     ).encode()
                     if self.mode == "other_codec":
                         body = body.replace(b"H264/90000", b"H265/90000")
+                    elif self.mode == "other_profile":
+                        body = body.replace(offered.profile_level_id.encode(), b"64001f")
                     elif self.mode == "video_avpf":
                         body = body.replace(b"m=video 45002 RTP/AVP ", b"m=video 45002 RTP/AVPF ")
                     elif self.mode == "bad_audio":
@@ -3072,9 +3074,11 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
         )
         port = transport.get_extra_info("sockname")[1]
         try:
-            for offer_direction in ("recvonly", "sendrecv"):
-                for mode in ("rejected", "inactive", "accepted", "other_codec", "video_avpf",
-                             "bad_audio", "remapped_audio", "secure_video"):
+            directions = ("recvonly", "sendrecv")
+            modes = ("rejected", "inactive", "accepted", "other_codec", "other_profile", "video_avpf",
+                     "bad_audio", "remapped_audio", "secure_video")
+            for offer_direction in directions:
+                for mode in modes:
                     with self.subTest(offer_direction=offer_direction, mode=mode):
                         peer.mode = mode
                         client = sip_client.SipCallClient(
@@ -3084,10 +3088,14 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
                             video_formats=(sdp.DEFAULT_H264_FORMAT,), video_direction=offer_direction,
                         )
                         try:
-                            result = await client.invite(
-                                target="peer", remote_host="127.0.0.1", remote_sip_port=port,
-                                request_uri=f"sip:peer@127.0.0.1:{port}", timeout=2,
-                            )
+                            with self.assertLogs("custom_components.voip_stack.drivers.sip", level="DEBUG") as logs:
+                                result = await client.invite(
+                                    target="peer", remote_host="127.0.0.1", remote_sip_port=port,
+                                    request_uri=f"sip:peer@127.0.0.1:{port}", timeout=2,
+                                )
+                            if mode == "other_profile":
+                                self.assertTrue(any("continuing with audio only" in line and "64001f" in line
+                                                    for line in logs.output))
                             if mode in {"bad_audio", "remapped_audio", "secure_video"}:
                                 self.assertEqual(result, "media_incompatible")
                                 self.assertIsNone(client.dialog)
@@ -3097,7 +3105,7 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(client.dialog.send_format.encoding, "PCMA")
                             self.assertEqual(client.dialog.local_video_direction,
                                              "recvonly" if mode == "accepted" else "inactive")
-                            if mode in {"rejected", "other_codec", "video_avpf"}:
+                            if mode in {"rejected", "other_codec", "other_profile", "video_avpf"}:
                                 self.assertIsNone(client.dialog.video_format)
                                 self.assertEqual(client.dialog.remote_video_rtp_port, 0)
                                 self.assertEqual(client.dialog.local_video_rtp_port, 0)
@@ -3108,8 +3116,8 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
                         finally:
                             await client.close()
                             self.assertIsNone(client.transport)
-            self.assertEqual(sum(m.method == "BYE" for m in received), 16)
-            self.assertEqual(sum(m.method == "ACK" for m in received), 16)
+            self.assertEqual(sum(m.method == "BYE" for m in received), len(directions) * len(modes))
+            self.assertEqual(sum(m.method == "ACK" for m in received), len(directions) * len(modes))
         finally:
             transport.close()
 

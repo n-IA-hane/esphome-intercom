@@ -759,6 +759,16 @@ class SipLocalOffers:
             if self.video_formats and not unusable_video
             else (None, False)
         )
+        if self.video_formats and video_directional is None and _LOGGER.isEnabledFor(logging.DEBUG):
+            reason = "invalid video answer"
+            if not unusable_video:
+                formats = sdp.offered_video_formats(msg.body)
+                reason = "peer declined video"
+                if formats:
+                    summary = ", ".join(f.wire_token() if f.encoding == "H264"
+                                        else f"pt={f.payload_type}:{f.encoding}" for f in formats)
+                    reason = f"no compatible video format in answer [{summary}]"
+            _LOGGER.debug("SIP call_id=%s continuing with audio only: %s", self.dialog_ids.call_id, reason)
         video_answer = (
             video_directional.send if video_directional is not None else None
         )

@@ -1227,7 +1227,11 @@ def _baseline_answer(
                         and f.transport_profile == offer.transport_profile
                         and f.direction in {"recvonly", "sendrecv"}
                     }))
-        if not dual and not (allow_level and local[0] == remote[0]):
+        # A receive-only Baseline decoder can consume the offered Constrained
+        # Baseline subset. This says nothing about a stream in reverse.
+        send_subset = (exact and selected.direction == "recvonly" and remote_can_send(offer)
+                       and local[0] == "constrained-baseline" and remote[0] == "baseline")
+        if not (send_subset or dual or (allow_level and local[0] == remote[0])):
             continue
         level = offer if local[1] <= remote[1] else selected
         profile = level.profile_level_id

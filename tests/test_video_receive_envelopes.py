@@ -158,3 +158,26 @@ def test_receiving_bridge_can_decode_baseline_on_the_constrained_payload():
     for changed in (answer.replace("105", "108"), answer.replace("42800d", "64000d"),
                     answer.replace("packetization-mode=1", "packetization-mode=0")):
         assert sdp.negotiate_video_answer_directional(changed, offer, decode_baseline_family=True) is None
+
+
+@pytest.mark.parametrize("direction", ["sendrecv", "sendonly"])
+def test_door_video_accepts_receive_only_baseline_on_constrained_payload(direction):
+    from dataclasses import replace
+
+    offer = (sdp.RtpVideoFormat(payload_type=96, profile_level_id="42000a", packetization_mode=0),
+             replace(sdp.CONSTRAINED_BASELINE_H264_FORMAT, payload_type=105, direction=direction),
+             sdp.RtpVideoFormat(payload_type=26, encoding="JPEG"))
+    answer = ("v=0\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\nm=video 53812 RTP/AVP 105\r\n"
+              "a=rtpmap:105 H264/90000\r\na=fmtp:105 profile-level-id=42801F; packetization-mode=1\r\n"
+              "a=recvonly\r\n")
+    for level, expected in (("1F", "1f"), ("0D", "0d"), ("28", "1f")):
+        pair = sdp.negotiate_video_answer_directional(answer.replace("1F", level), offer)
+        assert pair is not None
+        assert (pair.send.payload_type, pair.send.packetization_mode) == (105, 1)
+        assert pair.send.profile_level_id == "42c0" + expected
+        assert pair.send.direction == "recvonly"
+    for invalid in (answer.replace("recvonly", "sendrecv"), answer.replace("recvonly", "sendonly"),
+                    answer.replace("105", "107"), answer.replace("42801F", "64001F"),
+                    answer.replace("packetization-mode=1", "packetization-mode=0")):
+        assert sdp.negotiate_video_answer_directional(invalid, offer) is None
+    assert sdp.negotiate_video_answer_directional(answer, replace(offer[1], direction="recvonly")) is None
