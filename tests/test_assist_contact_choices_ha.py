@@ -62,12 +62,16 @@ async def office(queue_lab, book_lab, tmp_path, monkeypatch, request):
         started.set()
         await asyncio.Event().wait()
     monkeypatch.setattr(AssistConversation, "_run_audio_turn", listen)
-    await register_shared_phone(state, 1, network=True, expires=0)
-    client, _ = await state.caller("bedroom1")
-    await register_client_capabilities(state, 1, client, PHONE_CAPABILITIES)
-    if line := getattr(request, "param", ""):
+    options = getattr(request, "param", {})
+    caller = options.get("caller", "bedroom1")
+    if caller == "bedroom1":
+        await register_shared_phone(state, 1, network=True, expires=0)
+    client, _ = await state.caller(caller)
+    if caller == "bedroom1":
+        await register_client_capabilities(state, 1, client, PHONE_CAPABILITIES)
+    if line := options.get("line"):
         from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
-        state.runtime.endpoints.update("bedroom1", policy=PhonePolicy(outbound_trunk_id=line))
+        state.runtime.endpoints.update(caller, policy=PhonePolicy(outbound_trunk_id=line))
     result = await client.invite(target="1000", remote_host="127.0.0.1",
         remote_sip_port=state.runtime.transport_config["sip_port"], timeout=3)
     if result == "ringing":
@@ -76,7 +80,7 @@ async def office(queue_lab, book_lab, tmp_path, monkeypatch, request):
     await asyncio.wait_for(started.wait(), 2)
     session = state.calls.get_session(client.dialog_ids.call_id)
     application = session.control.application
-    assert internal_caller(state.hass, session, application).endpoint_id == "bedroom1"
+    assert internal_caller(state.hass, session, application).endpoint_id == caller
     state.client, state.session, state.conversation = client, session, application.conversation
     state.context = application.conversation.context
     state.transfer = next(t for t in current_call_tools(state.hass, state.context) if t.action == "transfer")
@@ -154,7 +158,7 @@ async def test_ambiguous_names_and_duplicate_types_are_never_dialled(office):
     assert not any(phone.invites for phone in office.phones)
 
 
-@pytest.mark.parametrize("office", ["work"], indirect=True)
+@pytest.mark.parametrize("office", [{"line": "work"}], indirect=True)
 async def test_selected_contact_uses_the_callers_line_and_exact_number_exception(office):
     from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
     from custom_components.voip_stack.pbx.plan.trunk_policy import (
@@ -258,15 +262,22 @@ async def test_same_first_name_requires_surname_even_with_different_number_types
     assert await invoke(office, "Chiara Esempio", number_type="mobile") == {"status": "connected"}
 
 
-@pytest.mark.parametrize("work", [False, True])
-async def test_office_uses_the_linked_line_only_in_the_absence_of_a_work_number(office, work):
-    numbers = [ContactNumber(CELL, label="cell", preferred=True)]
-    if work:
-        numbers.append(ContactNumber(WORK, label="work"))
-    publish(office, numbers, linked=True)
-    assert await invoke(office, "Alex", number_type="work") == {"status": "connected"}
+@pytest.mark.parametrize(("kind", "expected"), [("work", WORK), ("extension", "bedroom0")])
+async def test_work_number_and_linked_extension_are_independent(office, kind, expected):
+    publish(office, [ContactNumber(CELL, label="cell", preferred=True), ContactNumber(WORK, label="work")],
+            linked=True)
+    assert await invoke(office, "Alex", number_type=kind) == {"status": "connected"}
     invite, = office.phones[0].invites
-    assert sip.parse_sip_uri(invite.uri).user == (WORK if work else "bedroom0")
+    assert sip.parse_sip_uri(invite.uri).user == expected
+
+
+async def test_missing_work_number_never_falls_back_to_the_extension(office):
+    publish(office, [ContactNumber(CELL, label="cell")], linked=True)
+    result = await invoke(office, "Alex", number_type="work")
+    assert result["error"] == "contact_number_missing"
+    assert set(result["choices"]) == {"mobile", "extension"}
+    assert office.conversation.area_question.complete("in ufficio") == "in ufficio"
+    assert not any(phone.invites for phone in office.phones)
 
 
 async def test_no_answer_returns_to_the_same_conversation_without_starting_a_duplicate(office):
@@ -457,17 +468,57 @@ async def test_visible_account_alias_identifies_one_imported_card_with_several_l
     office.roster[:] = compose_directory_entries(office.hass, [], registered_roster_entries(office.hass))
     office.runtime.directory.replace(office.roster)
     assert all(office.runtime.directory.resolve(key).linked_contact_id == "studio" for key in (login, "bedroom1"))
-    if requested == "extension":
-        assert (await invoke(office, name, number_type=requested))["error"] == "ambiguous_number"
+    if requested == "work":
+        result = await invoke(office, name, number_type=requested)
+        assert result["error"] == "contact_number_missing" and "work" not in result["choices"]
         assert not any(phone.invites for phone in office.phones)
         return
-    text = "Chiama " + name + {"": "", "work": " in ufficio", "mobile": " al cellulare"}[requested]
+    text = "Chiama " + name + {"": "", "extension": " all'interno", "mobile": " al cellulare"}[requested]
     result = await async_converse(office.hass, text, None, office.context, language="it")
     assert CELL not in str(result.response.as_dict())
     invite, = office.phones[0].invites
     assert sip.parse_sip_uri(invite.uri).user == (CELL if requested == "mobile" else login)
     if requested != "mobile":
         assert office.session.participants.dest_endpoint_id == "bedroom0"
+
+
+# Leave both target phones registered and idle while a third account talks to Assist.
+@pytest.mark.parametrize("office", [{"caller": "source"}], indirect=True)
+@pytest.mark.parametrize(("second_name", "name", "kind", "endpoint"), [
+    ("Portatile della sede", "Lina", "", None),
+    ("Portatile della sede", "Lina", "extension", "bedroom0"),
+    ("Portatile della sede", "Portatile della sede", "", "bedroom1"),
+    ("Portatile della sede", "Portatile della sede", "extension", "bedroom1"),
+    ("Lina portatile", "Lina", "extension", None),
+])
+async def test_two_named_extensions_remain_separately_callable_without_duplicate_tel_fields(
+        office, second_name, name, kind, endpoint):
+    aliases = {"bedroom0": "Lina Fittizia", "bedroom1": second_name}
+    for index, (identity, title) in enumerate(aliases.items()):
+        office.runtime.endpoints.update(identity, name=title, extension=str(205 + index))
+    links = tuple(AccountLink(office.entry.entry_id,
+        phone_subentry_by_endpoint_id(office.entry, key).subentry_id) for key in aliases)
+    office.store.upsert_manual([Contact("studio", "manual", aliases["bedroom0"], account_links=links,
+        directory_only=True, numbers=(ContactNumber(CELL, label="cell"), ContactNumber(HOME, label="home")))])
+    office.roster[:] = compose_directory_entries(office.hass, [], registered_roster_entries(office.hass))
+    office.runtime.directory.replace(office.roster)
+    assert office.session.participants.source_endpoint_id not in aliases
+    for identity in aliases:
+        assert office.runtime.directory.resolve(identity).sip_contacts.registered
+        assert not office.runtime.endpoints.require(identity).active_call_id
+    result = await invoke(office, name, **({"number_type": kind} if kind else {}))
+    if endpoint is None:
+        if kind == "extension":
+            assert result["error"] == "ambiguous_number"
+        else:
+            assert result["error"] == "contact_number"
+            assert set(result["choices"]) == {"extension", "home", "mobile"}
+        assert not any(phone.invites for phone in office.phones)
+        return
+    assert result == {"status": "connected"}
+    assert office.session.participants.dest_endpoint_id == endpoint
+    invite, = [message for phone in office.phones for message in phone.invites]
+    assert sip.parse_sip_uri(invite.uri).user == endpoint
 
 
 @pytest.mark.parametrize("blocked", [False, True])

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from itertools import chain
 
+from ...pbx.contacts.book import linked_contact_id
 from ...pbx.contacts.model import MANUAL_SOURCE
 from ...pbx.plan.phone_directory import PhoneDirectory
 from ...pbx.plan.roster import RosterError
@@ -58,10 +59,7 @@ class NumberQuestion:
             return reply
         forms = _FORMS[self.language]
         for kind in self.choices:
-            answers = forms[kind]
-            if kind == "extension" and "work" not in self.choices:
-                answers += forms["work"]
-            if _normalized(reply) in answers:
+            if _normalized(reply) in forms[kind]:
                 command = "chiama il contatto" if self.language == "it" else "call the contact"
                 return f"{command} {self.name} {forms[kind][0]}"
         return reply
@@ -111,12 +109,7 @@ def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed,
     named = [row for row in visible if _matches(row.display_name, base)
              or _normalized(row.account_username or "") == base]
     owners = {row.linked_contact_id for row in named if row.linked_contact_id and _public_line(directory, row)}
-    # Manual directory-only cards are published as imported. The private
-    # linkage belongs to a visible SIP row, never to a similar display name.
-    def local_id(card):
-        return card.id if card and card.source_id in (MANUAL_SOURCE, "imported") else ""
-
-    matches = [card for card in cards if local_id(card) in owners or _matches(card.display_name(), base)]
+    matches = [card for card in cards if linked_contact_id(card) in owners or _matches(card.display_name(), base)]
     if not matches and not (requested or suffix):
         return None
     if len(matches) > 1:
@@ -125,7 +118,7 @@ def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed,
     if suffix and requested and requested != suffix:
         return ContactChoice(spoken, error="ambiguous_number")
     requested = requested or suffix
-    linked_id = local_id(contact)
+    linked_id = linked_contact_id(contact) if contact is not None else ""
     if linked_id:
         rows = [r for r in visible if r.linked_contact_id == linked_id]
     else:
@@ -139,42 +132,42 @@ def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed,
     if not contact and len(lines) > 1:
         return ContactChoice(spoken, error="ambiguous_contact")
     title = contact.display_name() if contact else next(iter(lines.values())).display_name
+    # A person may have a separately named second handset. Preserve an
+    # explicit line choice even when both accounts point to the same contact.
+    if len(lines) > 1 and (requested == "extension" or (not requested and not _matches(title, base))):
+        matched = [(user, row) for user, row in lines.items() if row in named]
+        if len(matched) == 1:
+            user, line = matched[0]
+            return ContactChoice(line.display_name, user, "extension")
     destinations = dict.fromkeys(lines, "extension")
     preferred = ""
     labels = set()
     for number, label, explicit in public_number_choices(contact) if contact else ():
-        kind = _KIND.get(label, label)
-        labels.add(kind)
-        # A TEL entry can be the extension of a linked phone. Keep its label
-        # and preference but dial the account exactly once, even without a trunk.
+        # A duplicate TEL field from an import cannot turn an extension into
+        # a work or mobile number. Keep an explicit preference for the line.
         local = [r for r in entries if linked_id and r.linked_contact_id == linked_id
                  and number in (r.extension, r.account_username)]
         if local:
-            if len(local) != 1 or local[0].account_username not in lines:
-                continue
-            target = local[0].account_username
-        elif looks_public_number(number) and allowed(number):
-            target = number
-        else:
+            if explicit and len(local) == 1 and local[0].account_username in lines:
+                preferred = local[0].account_username
             continue
-        destinations[target] = kind
-        if explicit:
-            preferred = target
+        kind = _KIND.get(label, label)
+        labels.add(kind)
+        if looks_public_number(number) and allowed(number):
+            destinations[number] = kind
+            if explicit:
+                preferred = number
     if not destinations and not requested and not labels:
         return None  # Preserve ordinary SIP-only contacts.
 
     def chosen(target):
-        return ContactChoice(title, target, "extension" if target in lines else destinations[target])
+        return ContactChoice(title, target, destinations[target])
 
     if preferred and (not requested or destinations[preferred] == requested):
         return chosen(preferred)
     kinds = tuple(k for k in NUMBER_TYPES if k in destinations.values())
     if requested:
-        # Never substitute an extension for a blocked work line or missing mobile.
-        if requested == "work" and "work" not in labels and lines:
-            requested = "extension"
-        selected = (list(lines) if requested == "extension" else
-                    [value for value, label in destinations.items() if label == requested])
+        selected = [value for value, label in destinations.items() if label == requested]
         if not selected:
             if requested in labels:
                 return ContactChoice(title, error="destination_not_allowed")

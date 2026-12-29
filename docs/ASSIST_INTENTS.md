@@ -253,11 +253,11 @@ precedence. Otherwise Assist asks which one you want. During the same phone
 conversation, you can reply **on mobile**. On a voice satellite you can
 repeat the full request, including the number type.
 
-For example, Alex's work number is **205**. The desk phone also has extension
-**205**. Link the account to Alex in **Contacts** and mark the work number as
-preferred. **Call Alex** now reaches the desk without using an outside line.
-**Call Alex on mobile** still uses the mobile. A second account can share the
-contact without changing the preference.
+For example, Alex has extension **205** and a separate public office number.
+Link the SIP account to Alex in **Contacts**. Save the outside number under
+**Work**. **Call Alex on the extension** reaches the desk on **205**.
+**Call Alex at work** uses the public number. If that field is empty, Assist
+asks what to try next. A second extension belongs under **SIP accounts** too.
 
 If two people share a first name, say the full name. If the contact has no
 listed mobile, Assist asks how to proceed. A request to call somebody on
