@@ -24,8 +24,10 @@ from ..runtime.entry import registration_data, runtime_data, sip_registrar
 from ..web.authorization import async_require_service_endpoint_read, async_require_service_read
 
 QUEUE_DESCRIPTION = (
-    "Check or change the calling account's state in one assigned queue. "
-    "Use the queue name or extension without the word queue. Only change state on explicit request."
+    "Check only the calling account's queue status. Change it only on explicit request. "
+    "Never act for another account or use a person's name as the queue. "
+    "Use the queue name or extension without 'queue'. "
+    "queue_not_found means no matching queue is assigned to the caller. The queue may still exist."
 )
 MOBILE_DESCRIPTION = (
     "Enable or disable forwarding to the calling account's own linked mobile. "

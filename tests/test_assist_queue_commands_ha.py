@@ -146,6 +146,30 @@ async def test_spoken_values_cannot_select_another_phone_or_an_ambiguous_queue(t
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_queue_tool_explains_the_same_error_for_unassigned_and_unknown_queues(queue_lab):
+    from homeassistant.helpers.llm import LLM_API_ASSIST, ToolInput
+    from custom_components.voip_stack.ha.assist.assist_intents import VoipQueueIntentHandler
+    from custom_components.voip_stack.llm import async_get_tools
+    from .test_assist_call_tools_ha import account_context
+
+    lab = queue_lab
+    _, _, context = account_context(lab)
+    lab.runtime.endpoints.update("bedroom1", name="Avery")
+    queue = replace(lab.manager.definitions[lab.identity], members=("bedroom1",))
+    lab.manager.definitions[lab.identity] = queue
+    lab.manager.agent_states[lab.identity] = {"bedroom1": "available"}
+    api = async_get_tools(lab.hass, context, LLM_API_ASSIST)
+    tool = next(t for t in api.tools if t.name == "voip_stack__VoipQueue")
+    for target in ("Avery", queue.name, "Unknown"):
+        command = ToolInput(tool.name, {"queue": target, "operation": "logout"})
+        result = await tool.async_call(lab.hass, command, context)
+        assert result.data == {"error": "queue_not_found"}
+    assert lab.manager.agent_states[lab.identity] == {"bedroom1": "available"}
+    assert tool.description == VoipQueueIntentHandler().description
+    assert result.data["error"] in tool.description
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize(("operation", "state"), [
     ("logout", "logged_out"), ("pause", "paused"), ("resume", "available"),
 ])
