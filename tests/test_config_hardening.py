@@ -261,7 +261,7 @@ def test_everyday_call_actions_hide_technical_fields_in_collapsed_sections() -> 
         "select_inbound_destination": {"destination"},
     }
     expected_sections = {
-        "call": {"options": {"ha_bridge"}},
+        "call": {"options": {"ha_bridge", "return_result"}},
         "answer": {"options": {"accept_video"}, "specific_call": {"device_id", "call_id"}},
         "decline": {"options": {"status", "reason", "decline_reason"},
                     "specific_call": {"device_id", "line_id", "call_id", "media_client_id"}},
