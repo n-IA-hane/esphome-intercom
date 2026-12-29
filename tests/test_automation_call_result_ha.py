@@ -275,7 +275,7 @@ async def test_result_option_rejects_configuration_errors_and_other_callers(lab,
     assert_call_resources_released(lab)
 
 
-async def incoming_call(lab):
+async def incoming_call(lab, target="bedroom1", hops=1):
     from custom_components.voip_stack.ha.configuration.const import SIP_CALL_ENDED_EVENT
     from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
     from .test_peer_trunk_ingress_ha import bind_peer, peer_client
@@ -288,7 +288,7 @@ async def incoming_call(lab):
     ended = []
     off = lab.hass.bus.async_listen(SIP_CALL_ENDED_EVENT, ended.append)
     try:
-        state = await caller.invite(target="bedroom1", remote_host="127.0.0.1",
+        state = await caller.invite(target=target, remote_host="127.0.0.1",
             remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=4)
         if state == "ringing":
             state = await caller.wait_for_final(timeout=4)
@@ -298,7 +298,7 @@ async def incoming_call(lab):
             await caller.terminate()
         if session is not None:
             await asyncio.wait_for(session.terminated.wait(), 4)
-            assert session.event_context.route_hops == 1
+            assert session.event_context.route_hops == hops
         await lab.hass.async_block_till_done()
         event, = [e.data for e in ended if e.data["call_id"] == call_id]
         assert_call_resources_released(lab)
@@ -325,6 +325,35 @@ async def test_incoming_voicemail_diversion_keeps_the_unanswered_phone(trunks, m
         {"action": "attempt", "source": "phone", "destination": "bedroom1", "reason": "no_answer"},
         {"action": "forward", "source": "automation", "destination": "voicemail.kitchen"},
     ]
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("on_failure", ["resume", "terminate"])
+async def test_automation_forward_reaches_the_mailbox_of_an_unanswered_phone(
+    trunks, mailbox_lab, monkeypatch, on_failure,
+):
+    """The retained automation is restored before the account's no-answer rule runs."""
+    from .test_native_route_precedence_ha import attach
+
+    lab = mailbox_lab
+    tts_fixture(monkeypatch, lab)
+    lab.phones[1].auto_answer = False
+    lab.runtime.endpoints.update("bedroom1", policy=PhonePolicy.from_data({
+        "no_answer": {"kind": "voicemail", "target": "kitchen"}, "ringing_timeout": 1,
+    }))
+    lab.roster.append(RosterEntry("On call", extension="999", metadata={
+        "virtual_endpoint": "automation", "automation_timeout": 10}))
+    lab.runtime.directory.replace(lab.roster)
+    run = await attach(lab, {"destination": "On call"}, [{"action": "voip_stack.forward", "data": {
+        "destination": "bedroom1", "on_failure": on_failure}}], trigger_name="voip_stack.call_received")
+    try:
+        state, history = await incoming_call(lab, "999", hops=2)
+        assert state == "in_call"
+        assert len(lab.phones[1].invites) == 1
+        assert [row["destination"] for row in history if row["action"] == "forward"][-1] == "voicemail.kitchen"
+        assert {"action": "attempt", "source": "phone", "destination": "bedroom1", "reason": "no_answer"} in history
+    finally:
+        run.detach()
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)

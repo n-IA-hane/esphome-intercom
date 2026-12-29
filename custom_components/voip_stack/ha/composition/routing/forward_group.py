@@ -416,6 +416,10 @@ class ForwardGroup:
         operation, session = self.operation, self.session
         if not operation.abort.current():
             return
+        if operation.source.application is not None:
+            # A retained application cannot be borrowed while this route is
+            # admitted. ForwardOperation.run restores it, then applies the rule.
+            return
         endpoint = self.endpoints.get(operation.plan.policy_endpoint_id)
         failure = phone_failure_for_cause(endpoint, TerminalReason.NO_ANSWER)
         if failure is None or not failure.target or failure.kind == "mobile":
