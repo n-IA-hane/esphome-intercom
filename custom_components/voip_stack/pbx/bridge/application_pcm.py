@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 
 _RX_QUEUE_FRAMES = 50
 _TX_QUEUE_FRAMES = 50
+# Limit a temporary speed-up to a quarter second of accumulated lateness.
+_MAX_PROMPT_LATENESS = 0.250
 # SIP has no playout-complete acknowledgement. Keep the existing paced RTP
 # silence flowing briefly after outgoing announcements so a normal peer jitter
 # buffer can render the final speech before BYE. Baresip defaults to 100-200 ms.
@@ -38,6 +40,8 @@ _OUTGOING_PLAYOUT_TAIL_SECONDS = 0.2
 
 
 class ApplicationAudioPort(PcmAudioPort, DuplexPcmPort, Protocol):
+    @property
+    def media_generation(self) -> int: ...
     def flush_pending(self) -> None: ...
 
 
@@ -89,6 +93,7 @@ class ApplicationPcmAttachment(ABC):
         self._cleanup_done = asyncio.Event()
         self._completed = self._accepting_input = False
         self._last_output_deadline = 0.0
+        self._continued_format: AudioFormat | None = None
         self._tx_remainder: tuple[bytes, AudioFormat] | None = None
         self._prepared: PreparedConnectionPort | None = None
         self._attachment: CurrentAttachment | None = None
@@ -214,32 +219,41 @@ class ApplicationPcmAttachment(ABC):
             return
         loop = asyncio.get_running_loop()
         deadline = last_tick = interval = 0.0
+        generation = self.audio_leg.media_generation
         wait = self.initial_output_wait()
         wait_until = loop.time() + wait if wait else 0.0
         while not self.closed.is_set() and self._attachment is not None and self._attachment.current:
-            await asyncio.sleep(max(0, deadline - loop.time()))
+            # Keep the media clock independent of the minimum wire spacing.
+            # Even a late wake sends at most one packet per half interval.
+            earliest = last_tick + interval / 2
+            await asyncio.sleep(max(0, max(deadline, earliest) - loop.time()))
             if self.closed.is_set() or not self._attachment.current:
                 break
             now = loop.time()
-            if now - last_tick < interval / 2:
-                # The last wake was almost a tick late. Do not follow it
-                # with a near-simultaneous packet on the old grid.
+            fmt = self.audio_leg.output_format
+            continuous = self._continued_format == fmt and generation == self.audio_leg.media_generation
+            if not continuous and deadline < earliest:
                 deadline = last_tick + interval
+            if now < max(deadline, earliest):
                 continue
             # Continue the normal silence clock. Release the queued audio
             # on the very next tick after the port accepts its return path.
             if wait_until and (now >= wait_until or self.audio_leg.counters.get("rtp_rx") or not self.can_receive):
                 wait_until = 0.0
-            fmt = self.audio_leg.output_format
             interval = fmt.frame_ms / 1000
-            if self._emit_tick(fmt, not wait_until):
-                self._last_output_deadline = loop.time() + interval
-            # Keep the absolute grid through normal jitter. A missed tick must
-            # not drain the backlog in a burst or shorten the next packet.
+            generation = self.audio_leg.media_generation
+            sent = self._emit_tick(fmt, not wait_until)
             last_tick = loop.time()
-            deadline = (deadline or last_tick) + interval
-            if deadline <= last_tick:
-                deadline = last_tick + interval
+            if sent:
+                self._last_output_deadline = last_tick + interval
+            # Only buffered audio on this same output may recover lost time.
+            # Never accelerate idle silence, a replacement prompt or a reoffer.
+            more = sent and (self._tx_remainder is not None or not self.tx_queue.empty())
+            self._continued_format = fmt if more else None
+            late = last_tick - deadline
+            if not deadline or late > _MAX_PROMPT_LATENESS or (not continuous and late >= interval / 2):
+                deadline = last_tick
+            deadline += interval
 
     def _emit_tick(self, fmt: AudioFormat, ready: bool) -> bool:
         queued = ready and (self._tx_remainder is not None or not self.tx_queue.empty())
@@ -370,6 +384,7 @@ class ApplicationPcmAttachment(ABC):
 
     def discard_output(self) -> None:
         """Remove interrupted playback before another application takes over."""
+        self._continued_format = None
         if (control := getattr(self.audio_leg, "control", None)) is not None:
             control.discard(self)
         self._release_remainder()
