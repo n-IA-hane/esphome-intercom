@@ -13,7 +13,7 @@ from homeassistant.helpers.llm import Tool, ToolResult
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.route_selection import DestinationSelection
 from ..configuration.assist_profiles import ACCOUNT_TOOLS, CALL_TOOLS, INTERNAL_TOOLS, RECEPTION_TOOLS
-from .contact_choices import NUMBER_TYPES, NumberQuestion, contact_choice
+from .contact_choices import MOBILE_PROMPT, NUMBER_TYPES, NumberQuestion, contact_choice, contact_fields
 from .account_commands import (
     MOBILE_DESCRIPTION, MOBILE_PARAMETERS, QUEUE_DESCRIPTION, QUEUE_PARAMETERS,
     account_command, internal_caller, phone_availability, receptionist_availability, receptionist_presence, shared_phone,
@@ -72,11 +72,12 @@ class CurrentCallTool(Tool):
             )
         transfer = {probatio.Required("destination"): str}
         if action == "transfer" and contact_numbers:
-            transfer[probatio.Optional("number_type")] = probatio.In(NUMBER_TYPES)
+            transfer.update(contact_fields())
             self.description += (
                 " For a named contact, set number_type only if the caller specified it. "
                 "On contact_number or contact_number_missing ask which of the returned choices to try. "
-                "Never supply or read out digits. Ask for the full name on ambiguous_contact."
+                "Never supply or read out phone numbers. Ask for the full name on ambiguous_contact."
+                + MOBILE_PROMPT
             )
         self.parameters = probatio.Schema({
             "transfer": transfer,
@@ -196,6 +197,9 @@ class CurrentCallTool(Tool):
             if choice == "area" and (not area or area.error):
                 return {"error": "destination_not_allowed"}
             requested = arguments.get("number_type", "")
+            position = arguments.get("mobile_position")
+            if position is not None and requested != "mobile":
+                return {"error": "invalid_destination"}
             if requested and requested not in NUMBER_TYPES:
                 return {"error": "invalid_destination"}
             caller = internal_caller(hass, session, application) if self.contact_numbers and internal else None
@@ -210,6 +214,7 @@ class CurrentCallTool(Tool):
                 trunk = select_call_trunk(hass, endpoint_id=caller.endpoint_id,
                     inherited=session.policy.outbound_trunk_id)
                 contact = contact_choice(runtime.directory, entries, destination, requested,
+                    mobile_position=position,
                     viewer=viewer_id(config_entry(hass), caller.endpoint_id),
                     literal=bool(area or route.entry),
                     allowed=lambda number: trunk.available and not call_external_call_denied(
@@ -238,10 +243,10 @@ class CurrentCallTool(Tool):
             elif contact is not None:
                 if contact.error:
                     language = (getattr(request, "language", "") or "").split("-")[0]
-                    if contact.choices and language in {"it", "en"}:
+                    if (contact.choices or contact.mobile_count) and language in {"it", "en"}:
                         application.conversation.area_question = NumberQuestion(
                             contact.name, language, contact.choices, runtime.directory,
-                            getattr(runtime.directory.contact_book, "revision", ""))
+                            getattr(runtime.directory.contact_book, "revision", ""), contact.mobile_count)
                     return contact.feedback()
                 destination = contact.destination
                 if contact.kind == "extension":

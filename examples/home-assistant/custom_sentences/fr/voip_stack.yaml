@@ -10,6 +10,12 @@ intents:
   VoipCall:
     data:
       - sentences:
+        - "(appelle|téléphone à|passe-moi) {target} sur [son] ({voip_mobile_order:mobile_position} portable|portable numéro {voip_mobile_position:mobile_position})"
+        slots:
+          voip_response: template
+          number_type: mobile
+        response: default
+      - sentences:
         - "(appelle|téléphone à|passe-moi) {target} {voip_number_type:number_type}"
         slots:
           voip_response: template
@@ -180,6 +186,16 @@ intents:
         condition: "always"
       response: default
 lists:
+  voip_mobile_order:
+    values:
+      - in: "premier"
+        out: 1
+      - in: "(deuxième|second)"
+        out: 2
+  voip_mobile_position:
+    range:
+      from: 1
+      to: 50
   voip_number_type:
     values:
       - in: "sur [son] (portable|mobile)"
@@ -203,10 +219,14 @@ responses:
         {% set labels = {"mobile": "portable", "home": "domicile", "work": "bureau", "extension": "poste"} %}
         {% set options = slots.choices | default([], true) %}
         {% set choices = labels.items() | selectattr("0", "in", options) | map(attribute=1) | join(", ") %}
+        {% set mobile_count = slots.mobile_count | default(0, true) | int if slots.result | default("") == "ambiguous_number" and slots.number_type | default("") == "mobile" else 0 %}
         {% set messages = {
           "contact_number": "Pour " ~ slots.target ~ ", j'ai les choix suivants. " ~ choices ~ ". Lequel dois-je appeler ?",
           "contact_number_missing": "Je n'ai pas ce numéro pour " ~ slots.target ~ "." ~ (" " ~ "Je peux appeler ces numéros. " ~ choices ~ ". Lequel préférez-vous ?" if choices else ""),
-          "ambiguous_number": "Plusieurs numéros de ce type existent pour " ~ slots.target ~ ". Choisissez un numéro dans les contacts ou définissez un numéro préféré.",
+          "ambiguous_number": (
+            "J'ai deux numéros de portable pour " ~ slots.target ~ ". Dans l'ordre du répertoire, voulez-vous le premier ou le deuxième ?" if mobile_count == 2 else
+            "J'ai " ~ mobile_count ~ " numéros de portable pour " ~ slots.target ~ ". Lequel voulez-vous appeler ? Dites-moi sa position dans le répertoire." if mobile_count > 2 else
+            "Plusieurs numéros de ce type existent pour " ~ slots.target ~ ". Choisissez un numéro dans les contacts ou définissez un numéro préféré."),
           "ambiguous_contact": "Plusieurs contacts portent ce nom. Pouvez-vous préciser le nom complet ou le poste ?",
           "not_answered": slots.target ~ " ne répond pas. Voulez-vous essayer un autre numéro ?",
           "VoipLeaveMessage": "Je te passe la messagerie vocale de " ~ slots.target ~ ".",

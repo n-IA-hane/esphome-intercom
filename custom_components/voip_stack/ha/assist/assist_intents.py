@@ -20,6 +20,7 @@ from homeassistant.helpers.intent import Intent, IntentHandler, IntentResponse
 
 from ..configuration.const import DOMAIN
 from ..runtime.entry import registration_data
+from .contact_choices import MOBILE_PROMPT, contact_fields
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ class ContactResolution:
     destination: str = ""
     number_type: str = ""
     choices: tuple[str, ...] = ()
+    mobile_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -118,7 +120,7 @@ def _resolve_contact_name(raw_name: str, contacts: list[ContactCandidate]) -> Co
 
 def _response(
     intent_obj: Intent, speech: str, *, target: str = "", error: str = "", phone_status: str = "",
-    result: str = "", number_type: str = "", choices=(),
+    result: str = "", number_type: str = "", choices=(), mobile_count: int = 0,
 ) -> IntentResponse:
     """Opt in to HA response templates without breaking existing sentences."""
     response = intent_obj.create_response()
@@ -131,6 +133,7 @@ def _response(
             "result": result,
             "number_type": number_type,
             "choices": list(choices),
+            "mobile_count": mobile_count,
             "action": intent_obj.intent_type,
         })
         if error:
@@ -322,7 +325,7 @@ async def _resolve_area_contact(hass: HomeAssistant, raw_name: str) -> ContactRe
 
 
 async def _resolve_contact_or_area(hass: HomeAssistant, raw_name: str, *,
-                                   number_type="", caller_id="") -> ContactResolution:
+                                   number_type="", caller_id="", mobile_position=None) -> ContactResolution:
     """Keep literal names authoritative and ask about a shared contact/area name."""
     from ..runtime.entry import runtime_data
     from .area import resolve_area, satellite_destination, spoken_choice
@@ -343,6 +346,7 @@ async def _resolve_contact_or_area(hass: HomeAssistant, raw_name: str, *,
         contact = _resolve_contact_name(name, contacts)
         if choice != "area":
             selected = contact_choice(directory, entries, name, number_type,
+                mobile_position=mobile_position,
                 viewer=viewer_id(config_entry(hass), caller_id) if caller_id else "",
                 literal=contact.error != "not_found",
                 allowed=lambda number: not caller_id or not call_external_call_denied(
@@ -350,7 +354,7 @@ async def _resolve_contact_or_area(hass: HomeAssistant, raw_name: str, *,
             if selected is not None:
                 contact = ContactResolution(canonical=selected.name, destination=selected.destination,
                     source="phonebook_choice", error=selected.error,
-                    number_type=selected.kind, choices=selected.choices)
+                    number_type=selected.kind, choices=selected.choices, mobile_count=selected.mobile_count)
             elif number_type:
                 continue
         if choice != "contact" and not number_type and entries:
@@ -617,7 +621,7 @@ async def _call_contact_number(intent_obj, origin, resolved):
         source_endpoint_id=origin["endpoint_id"], context=intent_obj.context))
 
 
-def _contact_response(intent_obj, result, name, number_type, choices):
+def _contact_response(intent_obj, result, name, number_type, choices, mobile_count=0):
     """Keep the phonebook numbers out of spoken answers and model feedback."""
     speech = {
         "contact_number": f"Which should I call for {name}? " + " or ".join(choices),
@@ -625,7 +629,11 @@ def _contact_response(intent_obj, result, name, number_type, choices):
         "ambiguous_contact": "I found several contacts. Say the full name or the extension.",
         "ambiguous_number": "I found several matching numbers. Please choose one in the phonebook.",
     }[result]
-    response = _response(intent_obj, speech, target=name, result=result, number_type=number_type, choices=choices)
+    if mobile_count:
+        speech = (f"Which mobile should I call for {name}, the first or the second?" if mobile_count == 2
+                  else f"I found {mobile_count} mobiles for {name}. Which one in phonebook order?")
+    response = _response(intent_obj, speech, target=name, result=result, number_type=number_type,
+                         choices=choices, mobile_count=mobile_count)
     response.response_type = intent.IntentResponseType.QUERY_ANSWER
     return response
 
@@ -640,39 +648,41 @@ class VoipCallIntentHandler(_VoipIntentHandler):
         "or calling an ESPHome VoIP endpoint, SIP account, registered "
         "softphone, contact name or area name. Use number_type only if specified. "
         "If asked to choose, offer only the listed types and wait for an answer. "
-        "Never invent or read out a phone number."
+        "Never invent or read out a phone number." + MOBILE_PROMPT
     )
 
     @property
     def slot_schema(self) -> dict:
-        import probatio
-        from .contact_choices import NUMBER_TYPES
-
-        return {"target": cv.string, probatio.Optional("number_type"): probatio.In(NUMBER_TYPES)}
+        return {"target": cv.string, **contact_fields()}
 
     async def async_handle(self, intent_obj: Intent) -> IntentResponse:
         spoken_target = _slot_value(intent_obj, "target")
         requested = _slot_value(intent_obj, "number_type")
+        options = {"number_type": requested} if requested else {}
+        if "mobile_position" in intent_obj.slots:
+            position = intent_obj.slots["mobile_position"]["value"]
+            # Hassil ranges yield integral floats, while named ordinals yield ints.
+            if isinstance(position, float) and position.is_integer():
+                position = int(position)
+            if requested != "mobile" or type(position) is not int or not 1 <= position <= 50:
+                return _response(intent_obj, "Choose a mobile by position.", error="call_failed")
+            options["mobile_position"] = position
         origin = await _origin_device(intent_obj)
         if origin is None:
-            result = await _telephone_command(intent_obj, "transfer", destination=spoken_target,
-                                              **({"number_type": requested} if requested else {}))
+            result = await _telephone_command(intent_obj, "transfer", destination=spoken_target, **options)
             if result.get("status") in {"connected", "entered"}:
                 return _response(intent_obj, f"Calling {spoken_target}.", target=spoken_target)
             if result.get("status") == "not_answered":
                 return _response(intent_obj, "No answer. Who else should I try?", result="not_answered")
             if result.get("error") in {"contact_number", "contact_number_missing", "ambiguous_number", "ambiguous_contact"}:
                 return _contact_response(intent_obj, result["error"], result["target"],
-                                         result["number_type"], result["choices"])
+                                         result["number_type"], result["choices"], result.get("mobile_count", 0))
             if result.get("error") == "contact_or_area":
                 return _ask_contact_or_area(intent_obj, result["target"])
             if result.get("error") == "destination_not_allowed":
                 return _response(intent_obj, f"I cannot find a VoIP contact named {spoken_target}.", error="not_found")
             error = "unknown_origin" if result.get("error") == "unknown_origin" else "call_failed"
             return _response(intent_obj, "I could not connect that call.", error=error)
-        options = {}
-        if requested:
-            options["number_type"] = requested
         if origin.get("endpoint_id"):
             options["caller_id"] = origin["endpoint_id"]
         resolved = await _resolve_contact_or_area(intent_obj.hass, spoken_target, **options)
@@ -680,7 +690,7 @@ class VoipCallIntentHandler(_VoipIntentHandler):
             return _response(intent_obj, "I cannot call that destination.", error="call_failed")
         if resolved.error in {"contact_number", "contact_number_missing", "ambiguous_number", "ambiguous_contact"}:
             return _contact_response(intent_obj, resolved.error, resolved.canonical,
-                                     resolved.number_type, resolved.choices)
+                                     resolved.number_type, resolved.choices, resolved.mobile_count)
         if resolved.error == "contact_or_area":
             return _ask_contact_or_area(intent_obj, resolved.canonical)
         if resolved.error == "missing":

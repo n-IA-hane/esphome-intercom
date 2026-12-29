@@ -156,6 +156,53 @@ async def test_localized_success_uses_resolved_contact(hass, monkeypatch, langua
     assert result.response.as_dict()["response_type"] == "action_done"
 
 
+@pytest.mark.parametrize(("language", "command", "first", "second", "number", "pair", "order"), [
+    ("it", "chiama Nila {}", "al primo cellulare", "al secondo cellulare",
+     "al cellulare numero {}", "il primo o il secondo", "rubrica"),
+    ("en", "call Nila {}", "on the first mobile", "on the second mobile",
+     "on mobile number {}", "the first or the second", "phonebook"),
+    ("de", "ruf Nila {} an", "auf dem ersten Handy", "auf dem zweiten Handy",
+     "auf Handy Nummer {}", "die erste oder die zweite", "Telefonbuch"),
+    ("fr", "appelle Nila {}", "sur son premier portable", "sur son deuxième portable",
+     "sur son portable numéro {}", "le premier ou le deuxième", "répertoire"),
+    ("cs", "zavolej Nila {}", "na první mobil", "na druhý mobil",
+     "na mobil číslo {}", "první, nebo druhé", "telefonním seznamu"),
+    ("ar", "اتصل بنيلا {}", "على الجوال الأول", "على الجوال الثاني",
+     "على الجوال رقم {}", "الأول أم الثاني", "دليل الهاتف"),
+])
+async def test_mobile_position_is_separate_from_the_spoken_name(
+        hass, monkeypatch, language, command, first, second, number, pair, order):
+    resolve, records = await prepare(hass, monkeypatch, language)
+    name = "نيلا" if language == "ar" else "Nila"
+    plain = command.replace(" {}", "")
+    for count in (2, 3):
+        resolve.return_value = assist_intents.ContactResolution(
+            canonical=name, error="ambiguous_number", number_type="mobile", mobile_count=count)
+        result = await async_converse(hass, plain, None, Context(), language=language)
+        speech = result.response.speech["plain"]["speech"]
+        assert name in speech and order in speech
+        assert (pair in speech) == (count == 2)
+        assert "".join(ch for ch in speech if ch.isdigit()) == ("" if count == 2 else "3")
+        assert resolve.await_args.args[1] == name and not resolve.await_args.kwargs
+        assert not records
+
+    resolve.return_value = assist_intents.ContactResolution(
+        canonical=name, error="ambiguous_number", number_type="work", mobile_count=2)
+    generic = await async_converse(hass, plain, None, Context(), language=language)
+    assert pair not in generic.response.speech["plain"]["speech"] and not records
+
+    resolve.return_value = assist_intents.ContactResolution(canonical=name)
+    three = {"it": "tre", "en": "three", "de": "drei", "fr": "trois", "cs": "tři", "ar": "ثلاثة"}[language]
+    for position, words in ((1, first), (2, second), (3, number.format(3)),
+                            (3, number.format(three)), (50, number.format(50))):
+        result = await async_converse(hass, command.format(words), None, Context(), language=language)
+        assert result.response.error_code is None
+        assert resolve.await_args.args[1] == name
+        assert resolve.await_args.kwargs == {"number_type": "mobile", "mobile_position": position}
+        assert type(resolve.await_args.kwargs["mobile_position"]) is int
+    assert len(records) == 5
+
+
 @pytest.mark.parametrize("language,text,fragment", [
     ("cs", "zavolej nikam", "nikam"),
     ("en", "call nowhere", "nowhere"),

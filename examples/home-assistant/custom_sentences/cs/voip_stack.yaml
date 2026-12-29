@@ -10,6 +10,12 @@ intents:
   VoipCall:
     data:
     - sentences:
+      - "(zavolej|volej|(spoj|přepoj) mě (s|se|na)) {target} na ({voip_mobile_order:mobile_position} mobil|mobil číslo {voip_mobile_position:mobile_position})"
+      slots:
+        voip_response: template
+        number_type: mobile
+      response: default
+    - sentences:
       - "(zavolej|volej) {target} {voip_number_type:number_type}"
       - "(spoj|přepoj) mě (s|se) {target} {voip_number_type:number_type}"
       slots:
@@ -177,6 +183,16 @@ intents:
         condition: "always"
       response: default
 lists:
+  voip_mobile_order:
+    values:
+      - in: "první"
+        out: 1
+      - in: "druhý"
+        out: 2
+  voip_mobile_position:
+    range:
+      from: 1
+      to: 50
   voip_number_type:
     values:
       - in: "na mobil"
@@ -200,10 +216,14 @@ responses:
         {% set labels = {"mobile": "mobil", "home": "domů", "work": "do práce", "extension": "linka"} %}
         {% set options = slots.choices | default([], true) %}
         {% set choices = labels.items() | selectattr("0", "in", options) | map(attribute=1) | join(", ") %}
+        {% set mobile_count = slots.mobile_count | default(0, true) | int if slots.result | default("") == "ambiguous_number" and slots.number_type | default("") == "mobile" else 0 %}
         {% set messages = {
           "contact_number": "Pro kontakt " ~ slots.target ~ " mám tyto možnosti. " ~ choices ~ ". Kam mám zavolat?",
           "contact_number_missing": "Pro kontakt " ~ slots.target ~ " takové číslo nemám." ~ (" " ~ "K dispozici je " ~ choices ~ ". Kam mám zavolat?" if choices else ""),
-          "ambiguous_number": "Kontakt " ~ slots.target ~ " má více čísel tohoto typu. Vyberte číslo v kontaktech nebo nastavte výchozí číslo.",
+          "ambiguous_number": (
+            "Kontakt " ~ slots.target ~ " má dvě mobilní čísla. Chcete první, nebo druhé podle pořadí v telefonním seznamu?" if mobile_count == 2 else
+            "Kontakt " ~ slots.target ~ " má " ~ mobile_count ~ (" mobilní čísla" if mobile_count < 5 else " mobilních čísel") ~ ". Které mám vytočit? Řekněte pořadí v telefonním seznamu." if mobile_count > 2 else
+            "Kontakt " ~ slots.target ~ " má více čísel tohoto typu. Vyberte číslo v kontaktech nebo nastavte výchozí číslo."),
           "ambiguous_contact": "Toto jméno má více kontaktů. Řekněte celé jméno nebo linku.",
           "not_answered": "Kontakt " ~ slots.target ~ " neodpovídá. Mám zkusit jiné číslo?",
           "VoipLeaveMessage": "Přepojuji tě do hlasové schránky kontaktu " ~ slots.target ~ ".",

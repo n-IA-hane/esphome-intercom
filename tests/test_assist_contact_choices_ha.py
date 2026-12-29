@@ -309,17 +309,23 @@ async def test_italian_transfer_chooses_requested_type_over_explicit_preference(
     assert sip.parse_sip_uri(office.phones[0].invites[-1].uri).user == CELL
 
 
-@pytest.mark.parametrize("reply", ["Al cellulare", "a casa", "all'interno", "un'altra domanda"])
+@pytest.mark.parametrize("reply", ["Al cellulare", "a casa", "all'interno", "un'altra domanda", "Il secondo."])
 async def test_real_followup_consumes_just_one_turn(office, monkeypatch, hass_storage, reply):
     from homeassistant.components import assist_pipeline, tts
     from homeassistant.components.assist_pipeline.pipeline import (
         STORAGE_KEY, STORAGE_VERSION, STORAGE_VERSION_MINOR,
     )
 
-    publish(office, [ContactNumber(HOME, label="home"), ContactNumber(CELL, label="cell")], linked=True)
-    ask = await async_converse(office.hass, "Mi passi Alex", None, office.context, language="it")
+    ordered = reply == "Il secondo."
+    numbers = [ContactNumber(HOME, label="home"), ContactNumber(CELL, label="cell")]
+    if ordered:
+        numbers.append(ContactNumber(WORK, label="cell"))
+    publish(office, numbers, linked=True)
+    command = "Mi passi Alex al cellulare" if ordered else "Mi passi Alex"
+    ask = await async_converse(office.hass, command, None, office.context, language="it")
     text = ask.response.speech["plain"]["speech"]
-    assert all(kind in text for kind in ("cellulare", "casa", "interno")) and "ufficio" not in text
+    expected = ("primo", "secondo") if ordered else ("cellulare", "casa", "interno")
+    assert all(kind in text for kind in expected) and "ufficio" not in text
     assert office.conversation.area_question.name == "Alex"
     pipeline = dict(id="test-it", name="Test", language="it",
         conversation_engine="conversation.home_assistant", conversation_language="it",
@@ -352,15 +358,19 @@ async def test_real_followup_consumes_just_one_turn(office, monkeypatch, hass_st
         assert office.session.live
         return
     invite, = office.phones[0].invites
-    assert sip.parse_sip_uri(invite.uri).user == {"Al cellulare": CELL, "a casa": HOME, "all'interno": "bedroom0"}[reply]
+    target = {"Al cellulare": CELL, "a casa": HOME, "all'interno": "bedroom0", "Il secondo.": WORK}
+    assert sip.parse_sip_uri(invite.uri).user == target[reply]
 
 
-def install_alias(state):
+def install_alias(state, *, two_mobiles=False):
     from custom_components.voip_stack.pbx.plan.roster import RosterEntry
     from custom_components.voip_stack.pbx.plan.router import resolve_ha_router
     from custom_components.voip_stack.pbx.plan.routing import RouteAction
 
-    publish(state, [ContactNumber(CELL, label="cell"), ContactNumber(WORK, label="work")], directory_only=True)
+    numbers = [ContactNumber(CELL, label="cell"), ContactNumber(WORK, label="work")]
+    if two_mobiles:
+        numbers.insert(0, ContactNumber(HOME, label="cell"))
+    publish(state, numbers, directory_only=True)
     host, port = state.phones[0].transport.get_extra_info("sockname")
     state.roster.append(RosterEntry(CELL, account_username=CELL, sip_uri=f"sip:wrong@{host}:{port}"))
     state.runtime.directory.replace(state.roster)
@@ -368,8 +378,9 @@ def install_alias(state):
 
 
 @pytest.mark.parametrize("source", ["sentence", "tool"])
+@pytest.mark.parametrize("two_mobiles", [False, True])
 async def test_satellite_phone_dials_the_selected_line_not_a_matching_alias(
-        trunks, esp_phones, book_lab, tmp_path, monkeypatch, source):
+        trunks, esp_phones, book_lab, tmp_path, monkeypatch, source, two_mobiles):
     from homeassistant.core import Context
     from homeassistant.helpers.llm import LLM_API_ASSIST, LLMContext
     from custom_components.voip_stack.ha.assist import assist_intents
@@ -379,7 +390,7 @@ async def test_satellite_phone_dials_the_selected_line_not_a_matching_alias(
     phone = esp_phones[0]
     await setup_language(state.hass, monkeypatch, tmp_path, phone.endpoint.ha_device_id)
     monkeypatch.setattr(assist_intents, "_voip_devices", AsyncMock(return_value=[phone.device]))
-    install_alias(state)
+    install_alias(state, two_mobiles=two_mobiles)
     context = Context()
     llm = LLMContext(platform="conversation", context=context, language="it",
                      assistant="conversation", device_id=phone.endpoint.device_id)
@@ -388,12 +399,18 @@ async def test_satellite_phone_dials_the_selected_line_not_a_matching_alias(
     assert CELL not in api.prompt and CELL not in tool.description
     choice = await tool.async_call(state.hass, ToolInput(tool.name, {"target": "Alex"}), llm)
     assert not phone.delivered and CELL not in str(choice.data) and choice.data["response_type"] == "query_answer"
+    args = {"target": "Alex", "number_type": "mobile"}
+    if two_mobiles:
+        prompt = await tool.async_call(state.hass, ToolInput(tool.name, args), llm)
+        assert not phone.delivered and prompt.data["response_type"] == "query_answer"
+        assert CELL not in str(prompt.data) and HOME not in str(prompt.data)
+        args["mobile_position"] = 2
     if source == "tool":
-        outcome = await tool.async_call(state.hass, ToolInput(tool.name,
-            {"target": "Alex", "number_type": "mobile"}), llm)
+        outcome = await tool.async_call(state.hass, ToolInput(tool.name, args), llm)
         assert CELL not in str(outcome.data)
     else:
-        response = await async_converse(state.hass, "Chiama Alex al cellulare", None, context,
+        phrase = "Chiama Alex al secondo cellulare" if two_mobiles else "Chiama Alex al cellulare"
+        response = await async_converse(state.hass, phrase, None, context,
             language="it", device_id=phone.endpoint.device_id)
         assert CELL not in str(response.response.as_dict())
     assert phone.delivered[0]["dest"] == "trunk.work." + CELL
@@ -409,6 +426,56 @@ async def test_satellite_phone_dials_the_selected_line_not_a_matching_alias(
 async def test_same_kind_prefers_only_an_explicitly_selected_number(office):
     publish(office, [ContactNumber(CELL, label="cell"), ContactNumber(WORK, label="cell", preferred=True)])
     assert await invoke(office, "Alex", number_type="mobile") == {"status": "connected"}
+    invite, = office.phones[0].invites
+    assert sip.parse_sip_uri(invite.uri).user == WORK
+
+
+@pytest.mark.parametrize("reply,expected", [("il primo", CELL), ("il secondo", WORK)])
+async def test_two_public_mobiles_ask_once_and_dial_only_the_spoken_choice(office, reply, expected):
+    publish(office, [ContactNumber(HOME, label="cell", private=True), ContactNumber(CELL, label="cell"),
+                     ContactNumber(WORK, label="cell")], linked=True, name="Chiara Esempio")
+    response = await async_converse(office.hass, "Chiama Chiara al cellulare", None, office.context, language="it")
+    speech = response.response.speech["plain"]["speech"].casefold()
+    assert "primo" in speech and "secondo" in speech
+    assert not any(c.isdigit() for c in speech)
+    assert not any(phone.invites for phone in office.phones)
+    question = office.conversation.area_question
+    resolved = await async_converse(office.hass, question.complete(reply), response.conversation_id,
+                                    office.context, language="it")
+    assert not resolved.response.error_code
+    assert all(value not in str(resolved.response.as_dict()) for value in (CELL, WORK, HOME))
+    invite, = office.phones[0].invites
+    assert sip.parse_sip_uri(invite.uri).user == expected
+
+
+async def test_mobile_position_is_scoped_to_the_public_mobiles_only(office):
+    publish(office, [ContactNumber(CELL, label="cell"), ContactNumber(HOME, label="home"),
+                     ContactNumber(WORK, label="cell")])
+    prompt = await invoke(office, "Alex", number_type="mobile")
+    assert prompt["error"] == "ambiguous_number" and prompt["mobile_count"] == 2
+    assert all(value not in str(prompt) for value in (CELL, WORK, HOME))
+    for kind, position in (("mobile", 0), ("mobile", 3), ("home", 1), ("extension", 2)):
+        result = await invoke(office, "Alex", number_type=kind, mobile_position=position)
+        assert result.get("error")
+    assert not any(phone.invites for phone in office.phones)
+    assert await invoke(office, "Alex", number_type="mobile", mobile_position=2) == {"status": "connected"}
+    invite, = office.phones[0].invites
+    assert sip.parse_sip_uri(invite.uri).user == WORK
+
+
+async def test_removing_permission_cannot_move_a_different_mobile_into_the_chosen_position(office):
+    from custom_components.voip_stack.pbx.plan.trunk_policy import (
+        EXTERNAL_CALL_ALLOWED_NUMBERS, EXTERNAL_CALL_BLOCKED_ENDPOINTS,
+    )
+    publish(office, [ContactNumber(CELL, label="cell"), ContactNumber(WORK, label="cell")])
+    assert (await invoke(office, "Alex", number_type="mobile"))["mobile_count"] == 2
+    office.runtime.transport_config[EXTERNAL_CALL_BLOCKED_ENDPOINTS] = ["bedroom1"]
+    office.runtime.transport_config[EXTERNAL_CALL_ALLOWED_NUMBERS] = {"bedroom1": [WORK]}
+    first = await invoke(office, "Alex", number_type="mobile", mobile_position=1)
+    assert first["error"] == "destination_not_allowed"
+    assert not any(phone.invites for phone in office.phones)
+    second = await invoke(office, "Alex", number_type="mobile", mobile_position=2)
+    assert second == {"status": "connected"}
     invite, = office.phones[0].invites
     assert sip.parse_sip_uri(invite.uri).user == WORK
 

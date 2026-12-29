@@ -9,6 +9,12 @@ intents:
   VoipCall:
     data:
     - sentences:
+      - "(call|put me through to|connect me to|transfer me to) {target} on [the] ({voip_mobile_order:mobile_position} mobile|mobile number {voip_mobile_position:mobile_position})"
+      slots:
+        voip_response: template
+        number_type: mobile
+      response: default
+    - sentences:
       - "(call|put me through to|connect me to|transfer me to) {target} {voip_number_type:number_type}"
       slots:
         voip_response: template
@@ -174,6 +180,16 @@ intents:
         condition: "always"
       response: default
 lists:
+  voip_mobile_order:
+    values:
+      - in: "first"
+        out: 1
+      - in: "second"
+        out: 2
+  voip_mobile_position:
+    range:
+      from: 1
+      to: 50
   voip_number_type:
     values:
       - in: "on [the] (mobile|cell|cell phone)"
@@ -197,10 +213,14 @@ responses:
         {% set labels = {"mobile": "mobile", "home": "home", "work": "work", "extension": "extension"} %}
         {% set options = slots.choices | default([], true) %}
         {% set choices = labels.items() | selectattr("0", "in", options) | map(attribute=1) | join(", ") %}
+        {% set mobile_count = slots.mobile_count | default(0, true) | int if slots.result | default("") == "ambiguous_number" and slots.number_type | default("") == "mobile" else 0 %}
         {% set messages = {
           "contact_number": "For " ~ slots.target ~ " I have " ~ choices ~ ". Which one should I call?",
           "contact_number_missing": "I don't have that number for " ~ slots.target ~ "." ~ (" " ~ "I can call " ~ choices ~ ". Which should I use?" if choices else ""),
-          "ambiguous_number": "I have more than one number of that kind for " ~ slots.target ~ ". Choose one in Contacts or set a preferred number.",
+          "ambiguous_number": (
+            "I have two mobile numbers for " ~ slots.target ~ ". In phonebook order, do you want the first or the second?" if mobile_count == 2 else
+            "I have " ~ mobile_count ~ " mobile numbers for " ~ slots.target ~ ". Which one should I call? Tell me its position in the phonebook." if mobile_count > 2 else
+            "I have more than one number of that kind for " ~ slots.target ~ ". Choose one in Contacts or set a preferred number."),
           "ambiguous_contact": "Several contacts share that name. Can you give me a full name or extension?",
           "not_answered": slots.target ~ " didn't answer. Would you like to try another number?",
           "VoipLeaveMessage": "Connecting you to voicemail for " ~ slots.target ~ ".",

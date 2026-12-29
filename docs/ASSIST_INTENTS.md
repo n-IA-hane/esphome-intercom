@@ -259,6 +259,13 @@ Link the SIP account to Alex in **Contacts**. Save the outside number under
 **Call Alex at work** uses the public number. If that field is empty, Assist
 asks what to try next. A second extension belongs under **SIP accounts** too.
 
+With two listed mobiles and no preferred one, Assist asks which to call in
+phonebook order. Say **the second** on the next turn of an English phone call
+or **il secondo** in Italian. From a satellite, say **Call Alex on the second
+mobile**. For a longer list, say **Call Alex on mobile number three**.
+Private numbers do not count. A blocked number keeps its position so that
+the caller's permissions cannot silently change the selection.
+
 If two people share a first name, say the full name. If the contact has no
 listed mobile, Assist asks how to proceed. A request to call somebody on
 their mobile never changes your own forwarding settings.
@@ -424,6 +431,7 @@ You can instead give each intent its own `default` template.
 | `slots.target` | Resolved contact name on success, or the requested contact/area when it could not be resolved. |
 | `slots.number_type` | Requested type, such as `mobile`, `home`, `work` or `extension`. |
 | `slots.choices` | Available types for a clarification. Localize these labels before reading them aloud. |
+| `slots.mobile_count` | Number of visible mobiles when the caller must choose one. The call tools accept `mobile_position` starting at one with `number_type: mobile`. |
 | `slots.spoken_target` | Destination as recognized from the user's words, before contact/area resolution. |
 | `slots.action` | `VoipCall`, `VoipAnswer`, `VoipHangup`, `VoipDecline`, `VoipDndOn`, `VoipDndOff`, `VoipAvailability`, `VoipQueue`, `VoipMobileFallback` or `VoipLeaveMessage`. |
 | `slots.result` | `queue_available`, `queue_paused`, `queue_logged_out`, `mobile_on` or `mobile_off`. For forwarding, `slots.target` holds the condition. |

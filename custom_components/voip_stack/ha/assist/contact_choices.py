@@ -13,6 +13,10 @@ from ...pbx.plan.router import looks_public_number
 from ..contacts.projection import public_number_choices
 
 NUMBER_TYPES = ("home", "mobile", "work", "extension")
+MOBILE_PROMPT = (
+    " When several mobiles match, ask which one in phonebook order. "
+    "Set mobile_position only for a mobile explicitly chosen by position, starting at one."
+)
 _KIND = {"cell": "mobile"}
 _FORMS = {
     "it": {
@@ -28,6 +32,13 @@ _FORMS = {
         "extension": ("on the extension", "extension", "the extension"),
     },
 }
+
+
+def contact_fields():
+    """Keep the internal call and transfer tools on the same vocabulary."""
+    import probatio
+    return {probatio.Optional("number_type"): probatio.In(NUMBER_TYPES),
+            probatio.Optional("mobile_position"): probatio.All(int, probatio.Range(min=1, max=50))}
 
 
 def _normalized(text):
@@ -52,15 +63,28 @@ class NumberQuestion:
     choices: tuple[str, ...]
     directory: PhoneDirectory
     revision: str
+    mobile_count: int = 0
 
     def complete(self, reply):
         book = self.directory.contact_book
         if self.directory.closed or getattr(book, "revision", "") != self.revision:
             return reply
         forms = _FORMS[self.language]
+        command = "chiama il contatto" if self.language == "it" else "call the contact"
+        answer = _normalized(reply)
+        if self.mobile_count:
+            ordinals = ({"primo": 1, "secondo": 2, "terzo": 3, "ultimo": self.mobile_count}
+                        if self.language == "it" else
+                        {"first": 1, "second": 2, "third": 3, "last": self.mobile_count})
+            word = (answer.removeprefix("il ").removeprefix("numero ") if self.language == "it"
+                    else answer.removeprefix("the ").removeprefix("number "))
+            position = int(word) if word.isdecimal() and len(word) <= 2 else ordinals.get(word, 0)
+            if 1 <= position <= self.mobile_count:
+                suffix = "al cellulare numero" if self.language == "it" else "on mobile number"
+                return f"{command} {self.name} {suffix} {position}"
+            return reply
         for kind in self.choices:
-            if _normalized(reply) in forms[kind]:
-                command = "chiama il contatto" if self.language == "it" else "call the contact"
+            if answer in forms[kind]:
                 return f"{command} {self.name} {forms[kind][0]}"
         return reply
 
@@ -72,10 +96,11 @@ class ContactChoice:
     kind: str = ""
     error: str = ""
     choices: tuple[str, ...] = ()
+    mobile_count: int = 0
 
     def feedback(self):
         return {"error": self.error, "target": self.name, "number_type": self.kind,
-                "choices": list(self.choices)}
+                "choices": list(self.choices), **({"mobile_count": self.mobile_count} if self.mobile_count else {})}
 
 
 def _matches(title, name):
@@ -94,7 +119,7 @@ def _public_line(directory, row):
     return row.account_username if line and line.reference.endpoint_id == row.reference.endpoint_id else ""
 
 
-def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed, literal=False):
+def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed, literal=False, mobile_position=None):
     """Match one visible person and offer only that person's published numbers and lines."""
     if directory is None or directory.closed:
         return None
@@ -142,6 +167,7 @@ def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed,
     destinations = dict.fromkeys(lines, "extension")
     preferred = ""
     labels = set()
+    mobiles = []
     for number, label, explicit in public_number_choices(contact) if contact else ():
         # A duplicate TEL field from an import cannot turn an extension into
         # a work or mobile number. Keep an explicit preference for the line.
@@ -153,6 +179,9 @@ def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed,
             continue
         kind = _KIND.get(label, label)
         labels.add(kind)
+        if kind == "mobile":
+            # A change in the caller's permissions must not renumber the contact.
+            mobiles.append(number)
         if looks_public_number(number) and allowed(number):
             destinations[number] = kind
             if explicit:
@@ -163,6 +192,11 @@ def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed,
     def chosen(target):
         return ContactChoice(title, target, destinations[target])
 
+    if mobile_position is not None:
+        if (requested != "mobile" or type(mobile_position) is not int or not 1 <= mobile_position <= len(mobiles)
+                or destinations.get(mobiles[mobile_position - 1]) != "mobile"):
+            return ContactChoice(title, error="destination_not_allowed")
+        return chosen(mobiles[mobile_position - 1])
     if preferred and (not requested or destinations[preferred] == requested):
         return chosen(preferred)
     kinds = tuple(k for k in NUMBER_TYPES if k in destinations.values())
@@ -173,12 +207,15 @@ def contact_choice(directory, entries, spoken, requested="", *, viewer, allowed,
                 return ContactChoice(title, error="destination_not_allowed")
             return ContactChoice(title, kind=requested, error="contact_number_missing", choices=kinds)
         if len(selected) != 1:
-            return ContactChoice(title, kind=requested, error="ambiguous_number")
+            return ContactChoice(title, kind=requested, error="ambiguous_number",
+                                 mobile_count=len(mobiles) if requested == "mobile" else 0)
         return chosen(selected[0])
     if not destinations:
         return ContactChoice(title, error="destination_not_allowed")
     if len(destinations) == 1:
         return chosen(next(iter(destinations)))
+    if kinds == ("mobile",):
+        return ContactChoice(title, kind="mobile", error="ambiguous_number", mobile_count=len(mobiles))
     if len(kinds) < 2:
         return ContactChoice(title, error="ambiguous_number")
     return ContactChoice(title, error="contact_number", choices=kinds)

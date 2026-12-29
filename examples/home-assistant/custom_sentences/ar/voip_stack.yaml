@@ -9,6 +9,12 @@ intents:
   VoipCall:
     data:
     - sentences:
+      - "(اتصل ب{target}|اتصل بـ {target}|(حولني|وصلني) (إلى|الى) {target}) على الجوال ({voip_mobile_order:mobile_position}|رقم {voip_mobile_position:mobile_position})"
+      slots:
+        voip_response: template
+        number_type: mobile
+      response: default
+    - sentences:
       - "اتصل ب{target} {voip_number_type:number_type}"
       - "اتصل بـ {target} {voip_number_type:number_type}"
       - "(حولني|وصلني) (إلى|الى) {target} {voip_number_type:number_type}"
@@ -186,6 +192,16 @@ intents:
         condition: "always"
       response: default
 lists:
+  voip_mobile_order:
+    values:
+      - in: "(الأول|الاول)"
+        out: 1
+      - in: "(الثاني|الثانى)"
+        out: 2
+  voip_mobile_position:
+    range:
+      from: 1
+      to: 50
   voip_number_type:
     values:
       - in: "على (الجوال|المحمول|الهاتف المحمول)"
@@ -209,10 +225,14 @@ responses:
         {% set labels = {"mobile": "الجوال", "home": "المنزل", "work": "المكتب", "extension": "التحويلة"} %}
         {% set options = slots.choices | default([], true) %}
         {% set choices = labels.items() | selectattr("0", "in", options) | map(attribute=1) | join(", ") %}
+        {% set mobile_count = slots.mobile_count | default(0, true) | int if slots.result | default("") == "ambiguous_number" and slots.number_type | default("") == "mobile" else 0 %}
         {% set messages = {
           "contact_number": "لدي هذه الخيارات للاتصال بـ" ~ slots.target ~ ". " ~ choices ~ ". أيها أستخدم؟",
           "contact_number_missing": "ليس لدي هذا الرقم لجهة الاتصال " ~ slots.target ~ "." ~ (" " ~ "الخيارات المتاحة هي " ~ choices ~ ". أيها أستخدم؟" if choices else ""),
-          "ambiguous_number": "هناك أكثر من رقم من هذا النوع لجهة الاتصال " ~ slots.target ~ ". اختر رقمًا من جهات الاتصال أو حدد رقمًا مفضّلًا.",
+          "ambiguous_number": (
+            "لدي رقمان للجوال باسم " ~ slots.target ~ ". حسب ترتيب دليل الهاتف, هل تريد الأول أم الثاني?" if mobile_count == 2 else
+            "عدد أرقام الجوال باسم " ~ slots.target ~ " هو " ~ mobile_count ~ ". بأيها تريد الاتصال? قل ترتيبه في دليل الهاتف." if mobile_count > 2 else
+            "هناك أكثر من رقم من هذا النوع لجهة الاتصال " ~ slots.target ~ ". اختر رقمًا من جهات الاتصال أو حدد رقمًا مفضّلًا."),
           "ambiguous_contact": "هناك عدة جهات اتصال بهذا الاسم. ما الاسم الكامل أو رقم التحويلة؟",
           "not_answered": "لم يرد " ~ slots.target ~ ". هل تريد تجربة رقم آخر؟",
           "VoipLeaveMessage": "سأوصلك بالبريد الصوتي لجهة الاتصال " ~ slots.target ~ ".",

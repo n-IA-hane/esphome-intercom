@@ -9,6 +9,12 @@ intents:
   VoipCall:
     data:
     - sentences:
+      - "(chiama|puoi chiamare|mi passi|passami|mi colleghi|collegami) [a] {target} (al|sul) ({voip_mobile_order:mobile_position} cellulare|cellulare numero {voip_mobile_position:mobile_position})"
+      slots:
+        voip_response: template
+        number_type: mobile
+      response: default
+    - sentences:
       - "(chiama|puoi chiamare) {target} {voip_number_type:number_type}"
       - "(mi passi|passami|mi colleghi|collegami) [a] {target} {voip_number_type:number_type}"
       slots:
@@ -183,6 +189,16 @@ intents:
         condition: "always"
       response: default
 lists:
+  voip_mobile_order:
+    values:
+      - in: "primo"
+        out: 1
+      - in: "secondo"
+        out: 2
+  voip_mobile_position:
+    range:
+      from: 1
+      to: 50
   voip_number_type:
     values:
       - in: "(al|sul) (cellulare|telefonino|mobile)"
@@ -206,10 +222,14 @@ responses:
         {% set labels = {"mobile": "cellulare", "home": "casa", "work": "ufficio", "extension": "interno"} %}
         {% set options = slots.choices | default([], true) %}
         {% set choices = labels.items() | selectattr("0", "in", options) | map(attribute=1) | join(", ") %}
+        {% set mobile_count = slots.mobile_count | default(0, true) | int if slots.result | default("") == "ambiguous_number" and slots.number_type | default("") == "mobile" else 0 %}
         {% set messages = {
           "contact_number": "Per " ~ slots.target ~ " ho " ~ choices ~ ". Quale chiamo?",
           "contact_number_missing": ("Non ho un cellulare per " if slots.number_type | default("") == "mobile" else "Non ho questo recapito per ") ~ slots.target ~ "." ~ (" Ho " ~ choices ~ ". Quale chiamo?" if choices else " Chi vuoi chiamare?"),
-          "ambiguous_number": "Per " ~ slots.target ~ " ho più numeri dello stesso tipo. Scegline uno nella rubrica o impostane uno come predefinito.",
+          "ambiguous_number": (
+            "Per " ~ slots.target ~ " ho due cellulari. Vuoi il primo o il secondo, nell'ordine della rubrica?" if mobile_count == 2 else
+            "Per " ~ slots.target ~ " ho " ~ mobile_count ~ " cellulari. Quale vuoi chiamare? Dimmi la posizione in rubrica." if mobile_count > 2 else
+            "Per " ~ slots.target ~ " ho più numeri dello stesso tipo. Scegline uno nella rubrica o impostane uno come predefinito."),
           "ambiguous_contact": "Ho più contatti con questo nome. Mi dici il nome completo o l'interno?",
           "not_answered": slots.target ~ " non ha risposto. Vuoi provare un altro recapito?",
           "VoipLeaveMessage": "Ti passo la segreteria di " ~ slots.target ~ ".",
