@@ -2,6 +2,58 @@
 
 <img src="images/voip-stack-office.png" width="100%" alt="The office doorbell rings while two callers ask for technical support">
 
+## Contacts in the Home Assistant sidebar
+
+VoIP Stack adds **Contacts** to the left sidebar for Home Assistant administrators.
+On a phone, open the menu at the top left. The page is called **Contacts and extensions**.
+
+Use **Add contact** for a person or business you call. Use **Import** for
+an existing address book or **Sources** to keep a connected one in sync.
+To give someone an extension, link their contact to a SIP account.
+Choose **Set up a phone or service** to register a handset or configure a queue
+in the VoIP Stack integration.
+
+<img src="images/contacts-sidebar.png" width="100%" alt="Contacts selected in the Home Assistant sidebar, with people and numbers above extensions and services">
+
+Look at **Courier**. The eye says **Everyone**, so anyone can find the
+number in **Phonebook**. The star says **1 of 2** because only one of the
+two accounts has it in **Favorites**. Select the star to see which one.
+
+[Manage contacts and visibility](CONTACT_SOURCES.md) · [Organize Favorites](DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts)
+
+## Reach the ESP screen from your dashboard
+
+This feature uses the ESPHome firmware and the VoIP Stack Card.
+The phone on the other floor can stay there. In **ESP mirror**, enable
+**Open in remote control mode** to see its screen and operate it from
+Home Assistant. Drag to scroll, tap to open the phonebook or hold a
+contact to choose which number to call.
+
+<p align="center">
+  <img src="images/phone-cards/esp-mirror-remote.gif" width="430" alt="A WS3 demo in ESP mirror with a swipe, a tap and a long press to choose between SIP and mobile">
+</p>
+
+*Recorded with the card in a test dashboard, WS3 captures and simulated
+ESPHome screens with fictional contacts.*
+
+**Live on** follows screen changes. **Live off** lets you refresh on
+demand. A gesture requests an update either way. The card uses snapshots,
+so expect a short delay. [Set up the display, touch actions and image helper](USER_GUIDE.md#control-the-esp-from-a-dashboard)
+before enabling remote control.
+
+Media players in the ESP contacts list now have a speaker icon.
+Update both the integration and ESP firmware for the new icon.
+
+## Raven is calling
+
+The desk phone rings. You see Raven's photo and check who can take the call. Mina is free. Igor is already on the phone. The gate can wait.
+
+<img src="images/phone-cards/raven-incoming-call.png" width="100%" alt="Incoming call from Raven on a SIP phone with four colleague status lights on the left and four shortcuts on the right, including Open gate (of hell)">
+
+*AI-generated illustration of a SIP desk phone. Caller photos, key labels and live status indicators depend on the handset and its configuration.*
+
+Choose a photo in [Contacts](LDAP_PHONES.md#contact-photos). On a supported desk phone, [follow the account's Favorites](PHONE_PROVISIONING.md#follow-an-accounts-favorites) to keep the keys in the same order as the card.
+
 ## One extension at the office and on the road
 
 I can leave my desk, switch off Wi-Fi and take a call on the same extension. A colleague working from home can use a SIP desk phone, a SIP app or both. Answer on one phone and the others stop ringing.
@@ -28,79 +80,6 @@ Check the source first. If it is your phone, correct its password. Under **VoIP 
 | A caller asked for a colleague. | We transferred the call directly. On a second call we spoke to the colleague before completing the transfer. |
 | Nobody answered the queue. | An automation sent the call to voicemail. We checked that the message was recorded. |
 | A desk phone dialed a mobile number. | The supported handset showed the name and photo from the shared directory while the mobile rang. |
-
-## VoIP Stack now runs audio in a separate process
-
-On a few servers I could hear tiny gaps in a conversation, even with the CPU almost idle. A spoken prompt would sometimes pause in the middle of a word. The phones were still sending audio on time. VoIP Stack shared Home Assistant's Python process, so a busy moment in Home Assistant could hold up the next packet.
-
-**The audio engine now starts with VoIP Stack and keeps its own clock.** Home Assistant still decides who rings. The engine moves the voice between phones, plays announcements and mixes conferences. There's nothing extra to install.
-
-I kept Home Assistant busy for about 630 ms on the same Home Assistant OS test machine before and after the change. Here's the longest gap between audio packets at the receiving phone in each test.
-
-| What the phone received | Expected interval | Before | Separate process |
-| --- | ---: | ---: | ---: |
-| Voice between two SIP phones | 20 ms | 637 ms | 22 ms |
-| Voice sent in 20 ms blocks to a phone requesting 10 ms | 10 ms | 626 ms | 12 ms |
-| A recorded announcement | 20 ms | 647 ms | 21 ms |
-
-The receiver got every sample in both runs. The difference was **when** it arrived. For example, a phone expecting a packet every 20 ms once waited more than half a second. With the new engine, its longest wait was 22 ms.
-
-### Hear the start of an Assist reply
-
-The first word could break up even when every packet arrived on time. If Home Assistant got busy after sending just the first syllable, the audio engine could run out of speech. It kept the call going by sending silence.
-
-VoIP Stack now collects the first burst of speech for up to one audio interval (20 ms). In a controlled test, I paused Home Assistant for 700 ms just as the first audio went out. With Opus, G.722 and PCMA the old playback path inserted 440 to 620 ms of silence. The new one played the sentence without an extra pause in all nine repeats. A pause before the voice provider delivers anything can still delay the start of a reply.
-
-If the engine runs out of speech during playback, check the Home Assistant log for **Audio ran out during playback**. It counts only the silent packets the engine had to insert. Pauses already present in the voice don't trigger this message.
-
-### A small gap every ten seconds
-
-An ESP phone converting its microphone from 16 kHz to 48 kHz could lose a complete packet when the sample position drifted by a fraction of a sample. On the same phone, a 39-second call dropped three packets before the fix and none afterwards. Rebuild the ESP firmware with the matching components to get this fix.
-
-### Choose the audio codec on your dashboard
-
-The dashboard can connect directly to the engine over WebRTC. Open **⚙️ > Media devices > Audio codec** to choose **PCM 48 kHz** (default) or **Opus 48 kHz** for lower data use. If WebRTC cannot connect, the card keeps working over Home Assistant's WebSocket. Audio on that route can still pause when Home Assistant is busy.
-
-## Reach the ESP screen from your dashboard
-
-The phone on the other floor can stay there. In **ESP mirror**, enable
-**Open in remote control mode** to see its screen and operate it from
-Home Assistant. Drag to scroll, tap to open the phonebook or hold a
-contact to choose which number to call.
-
-<p align="center">
-  <img src="images/phone-cards/esp-mirror-remote.gif" width="430" alt="A WS3 demo in ESP mirror with a swipe, a tap and a long press to choose between SIP and mobile">
-</p>
-
-*Recorded with the card in a test dashboard, WS3 captures and simulated
-ESPHome screens with fictional contacts.*
-
-**Live on** follows screen changes. **Live off** lets you refresh on
-demand. A gesture requests an update either way. The card uses snapshots,
-so expect a short delay. [Set up the display, touch actions and image helper](USER_GUIDE.md#control-the-esp-from-a-dashboard)
-before enabling remote control.
-
-Media players in the ESP contacts list now have a speaker icon.
-Update both the integration and ESP firmware for the new icon.
-
-## Contacts in the Home Assistant sidebar
-
-VoIP Stack adds **Contacts** to the left sidebar for Home Assistant administrators.
-On a phone, open the menu at the top left. The page is called **Contacts and extensions**.
-
-Use **Add contact** for a person or business you call. Use **Import** for
-an existing address book or **Sources** to keep a connected one in sync.
-To give someone an extension, link their contact to a SIP account.
-Choose **Set up a phone or service** to register a handset or configure a queue
-in the VoIP Stack integration.
-
-<img src="images/contacts-sidebar.png" width="100%" alt="Contacts selected in the Home Assistant sidebar, with people and numbers above extensions and services">
-
-Look at **Courier**. The eye says **Everyone**, so anyone can find the
-number in **Phonebook**. The star says **1 of 2** because only one of the
-two accounts has it in **Favorites**. Select the star to see which one.
-
-[Manage contacts and visibility](CONTACT_SOURCES.md) · [Organize Favorites](DIALING_CONTACTS.md#choose-which-contacts-get-shortcuts)
 
 ## Hear what is happening before someone answers
 
@@ -373,6 +352,38 @@ setting up the rest of the desks.
 
 [Phone provisioning](PHONE_PROVISIONING.md)
 
+
+## VoIP Stack now runs audio in a separate process
+
+On a few servers I could hear tiny gaps in a conversation, even with the CPU almost idle. A spoken prompt would sometimes pause in the middle of a word. The phones were still sending audio on time. VoIP Stack shared Home Assistant's Python process, so a busy moment in Home Assistant could hold up the next packet.
+
+**The audio engine now starts with VoIP Stack and keeps its own clock.** Home Assistant still decides who rings. The engine moves the voice between phones, plays announcements and mixes conferences. There's nothing extra to install.
+
+I kept Home Assistant busy for about 630 ms on the same Home Assistant OS test machine before and after the change. Here's the longest gap between audio packets at the receiving phone in each test.
+
+| What the phone received | Expected interval | Before | Separate process |
+| --- | ---: | ---: | ---: |
+| Voice between two SIP phones | 20 ms | 637 ms | 22 ms |
+| Voice sent in 20 ms blocks to a phone requesting 10 ms | 10 ms | 626 ms | 12 ms |
+| A recorded announcement | 20 ms | 647 ms | 21 ms |
+
+The receiver got every sample in both runs. The difference was **when** it arrived. For example, a phone expecting a packet every 20 ms once waited more than half a second. With the new engine, its longest wait was 22 ms.
+
+### Hear the start of an Assist reply
+
+The first word could break up even when every packet arrived on time. If Home Assistant got busy after sending just the first syllable, the audio engine could run out of speech. It kept the call going by sending silence.
+
+VoIP Stack now collects the first burst of speech for up to one audio interval (20 ms). In a controlled test, I paused Home Assistant for 700 ms just as the first audio went out. With Opus, G.722 and PCMA the old playback path inserted 440 to 620 ms of silence. The new one played the sentence without an extra pause in all nine repeats. A pause before the voice provider delivers anything can still delay the start of a reply.
+
+If the engine runs out of speech during playback, check the Home Assistant log for **Audio ran out during playback**. It counts only the silent packets the engine had to insert. Pauses already present in the voice don't trigger this message.
+
+### A small gap every ten seconds
+
+An ESP phone converting its microphone from 16 kHz to 48 kHz could lose a complete packet when the sample position drifted by a fraction of a sample. On the same phone, a 39-second call dropped three packets before the fix and none afterwards. Rebuild the ESP firmware with the matching components to get this fix.
+
+### Choose the audio codec on your dashboard
+
+The dashboard can connect directly to the engine over WebRTC. Open **⚙️ > Media devices > Audio codec** to choose **PCM 48 kHz** (default) or **Opus 48 kHz** for lower data use. If WebRTC cannot connect, the card keeps working over Home Assistant's WebSocket. Audio on that route can still pause when Home Assistant is busy.
 
 ## Fixes
 
