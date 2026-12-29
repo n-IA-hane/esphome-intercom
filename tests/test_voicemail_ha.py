@@ -265,11 +265,39 @@ async def test_two_department_mailboxes_without_registered_phones_remain_indepen
         }, blocking=True, return_response=True)
 
 
+@pytest.fixture
+def record_message(hass):
+    """Send known L16 audio over the negotiated RTP path after the recording tone."""
+    recording = asyncio.Event()
+
+    @callback
+    def started(event):
+        if event.data.get("event_type") == "voicemail_recording":
+            recording.set()
+
+    async def send(client, audio):
+        await asyncio.wait_for(recording.wait(), 4)
+        dialog = client.dialog
+        fmt = dialog.send_format
+        samples = fmt.audio_format.nominal_frame_bytes // 2
+        payload = struct.pack("!h", 1540) * samples
+        for i in range(16):
+            packet = rtp.RtpPacket(fmt.payload_type, i, i * fmt.rtp_timestamp_step, 955, payload)
+            audio.sendto(rtp.build_packet(packet), (dialog.remote_rtp_host, dialog.remote_rtp_port))
+            await asyncio.sleep(float(fmt.frame_ms) / 1000)
+
+    unsubscribe = hass.bus.async_listen(CALL_EVENT, started)
+    try:
+        yield send
+    finally:
+        unsubscribe()
+
+
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("address", ["voicemail.kitchen", "voicemail+3000", "*603000"])
-async def test_empty_queue_deposits_audio_without_a_registered_department_handset(queue_lab, mailbox_lab, address, received_voice):
+async def test_empty_queue_deposits_audio_without_a_registered_department_handset(
+        queue_lab, mailbox_lab, address, received_voice, record_message):
     from dataclasses import replace
-    from custom_components.voip_stack.core import rtp
     from .test_queue_call_ha import dial_queue
     from .test_sip_capabilities_ha import wait_until
 
@@ -282,32 +310,16 @@ async def test_empty_queue_deposits_audio_without_a_registered_department_handse
     for member in ("bedroom0", "bedroom1"):
         manager.set_agent_state(lab.identity, member, "logged_out")
     saved = asyncio.Queue()
-    recording = asyncio.Event()
-
-    @callback
-    def started(event):
-        if event.data.get("event_type") == "voicemail_recording":
-            recording.set()
-
     @callback
     def deposited(event):
         saved.put_nowait(event.data)
 
-    unsubscribe = lab.hass.bus.async_listen(CALL_EVENT, started)
     remove = lab.hass.bus.async_listen(EVENT_VOICEMAIL_RECEIVED, deposited)
     try:
         client, audio = await dial_queue(lab)
-        await asyncio.wait_for(recording.wait(), 4)
+        await record_message(client, audio)
         assert not lab.manager.waiting and not lab.manager.reservations
         assert not any(phone.invites for phone in lab.phones)
-        dialog = client.dialog
-        fmt = dialog.send_format
-        samples = fmt.audio_format.nominal_frame_bytes // 2
-        for i in range(16):
-            payload = struct.pack(f"!{samples}h", *([1540] * samples))
-            packet = rtp.RtpPacket(fmt.payload_type, i, i * fmt.rtp_timestamp_step, 955, payload)
-            audio.sendto(rtp.build_packet(packet), (dialog.remote_rtp_host, dialog.remote_rtp_port))
-            await asyncio.sleep(float(fmt.frame_ms) / 1000)
         await client.terminate()
         notice = await asyncio.wait_for(saved.get(), 4)
         assert notice["mailbox_id"] == "kitchen"
@@ -316,7 +328,6 @@ async def test_empty_queue_deposits_audio_without_a_registered_department_handse
         await wait_until(lambda: not lab.calls.sessions)
         assert not lab.runtime.rtp_port_pool.snapshot().used_ports
     finally:
-        unsubscribe()
         remove()
 
 

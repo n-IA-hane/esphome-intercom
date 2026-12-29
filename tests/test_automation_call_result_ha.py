@@ -23,7 +23,7 @@ from .test_automation_originate_ha import assert_call_resources_released, dial, 
 from .test_contact_book_directory_ha import book_lab as book_lab
 from .test_mobile_forwarding_ha import link
 from .test_trunk_calls_ha import trunks as trunks
-from .test_voicemail_ha import mailbox_lab as mailbox_lab
+from .test_voicemail_ha import mailbox_lab as mailbox_lab, record_message as record_message
 
 pytestmark = pytest.mark.ha
 
@@ -275,7 +275,8 @@ async def test_result_option_rejects_configuration_errors_and_other_callers(lab,
     assert_call_resources_released(lab)
 
 
-async def incoming_call(lab, target="bedroom1", hops=1):
+async def incoming_call(lab, target="bedroom1", hops=1, *, record_message=None):
+    import socket
     from custom_components.voip_stack.ha.configuration.const import SIP_CALL_ENDED_EVENT
     from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
     from .test_peer_trunk_ingress_ha import bind_peer, peer_client
@@ -287,7 +288,12 @@ async def incoming_call(lab, target="bedroom1", hops=1):
     caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
     ended = []
     off = lab.hass.bus.async_listen(SIP_CALL_ENDED_EVENT, ended.append)
+    audio = None
     try:
+        if record_message:
+            audio = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            audio.bind(("127.0.0.7", 0))
+            caller.local_rtp_port = audio.getsockname()[1]
         state = await caller.invite(target=target, remote_host="127.0.0.1",
             remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=4)
         if state == "ringing":
@@ -295,6 +301,8 @@ async def incoming_call(lab, target="bedroom1", hops=1):
         call_id = caller.dialog_ids.call_id
         session = lab.calls.get_session(call_id)
         if state == "in_call":
+            if record_message:
+                await record_message(caller, audio)
             await caller.terminate()
         if session is not None:
             await asyncio.wait_for(session.terminated.wait(), 4)
@@ -305,6 +313,8 @@ async def incoming_call(lab, target="bedroom1", hops=1):
         return state, event["route_history"]
     finally:
         off()
+        if audio:
+            audio.close()
         if caller.dialog is not None:
             await caller.terminate()
         await caller.close()
@@ -328,30 +338,47 @@ async def test_incoming_voicemail_diversion_keeps_the_unanswered_phone(trunks, m
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("on_failure", ["resume", "terminate"])
+@pytest.mark.parametrize(("mailbox", "options"), [
+    ("kitchen", {"on_failure": "resume"}), ("kitchen", {"on_failure": "terminate"}),
+    ("bedroom1", {}), ("bedroom1", {"on_failure": "resume"}), ("bedroom1", {"on_failure": "terminate"}),
+    ("bedroom1", {"ringing_timeout": 1}), ("bedroom1", {"on_failure": "resume", "ringing_timeout": 1}),
+])
 async def test_automation_forward_reaches_the_mailbox_of_an_unanswered_phone(
-    trunks, mailbox_lab, monkeypatch, on_failure,
+    trunks, mailbox_lab, monkeypatch, mailbox, options, record_message, received_voice,
 ):
     """The retained automation is restored before the account's no-answer rule runs."""
+    import struct
+    from custom_components.voip_stack.ha.configuration.account_records import phone_subentry_by_endpoint_id
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    from custom_components.voip_stack.ha.media.mailbox import get_archive
     from .test_native_route_precedence_ha import attach
 
     lab = mailbox_lab
     tts_fixture(monkeypatch, lab)
     lab.phones[1].auto_answer = False
+    entry = config_entry(lab.hass)
+    owner = phone_subentry_by_endpoint_id(entry, "bedroom1")
+    lab.hass.config_entries.async_update_subentry(entry, owner, data={
+        **owner.data, "voicemail": {"enabled": True, "max_seconds": 10},
+    })
+    archive = await get_archive(lab.hass)
     lab.runtime.endpoints.update("bedroom1", policy=PhonePolicy.from_data({
-        "no_answer": {"kind": "voicemail", "target": "kitchen"}, "ringing_timeout": 1,
+        "no_answer": {"kind": "voicemail", "target": mailbox}, "ringing_timeout": 1,
     }))
     lab.roster.append(RosterEntry("On call", extension="999", metadata={
         "virtual_endpoint": "automation", "automation_timeout": 10}))
     lab.runtime.directory.replace(lab.roster)
     run = await attach(lab, {"destination": "On call"}, [{"action": "voip_stack.forward", "data": {
-        "destination": "bedroom1", "on_failure": on_failure}}], trigger_name="voip_stack.call_received")
+        "destination": "bedroom1", **options}}], trigger_name="voip_stack.call_received")
     try:
-        state, history = await incoming_call(lab, "999", hops=2)
+        state, history = await incoming_call(lab, "999", hops=2, record_message=record_message)
         assert state == "in_call"
         assert len(lab.phones[1].invites) == 1
-        assert [row["destination"] for row in history if row["action"] == "forward"][-1] == "voicemail.kitchen"
+        assert [row["destination"] for row in history if row["action"] == "forward"][-1] == f"voicemail.{mailbox}"
         assert {"action": "attempt", "source": "phone", "destination": "bedroom1", "reason": "no_answer"} in history
+        message, = archive.list(mailbox)
+        assert struct.pack("<h", 1540) * 160 in received_voice(archive, message["id"], mailbox)
+        assert not archive.list("kitchen" if mailbox == "bedroom1" else "bedroom1")
     finally:
         run.detach()
 
