@@ -757,6 +757,29 @@ class SipVideoRelayTests(unittest.TestCase):
         self.assertEqual(self.relay.dropped, 0)
         self.assertEqual(self.relay.ignored_after_stop, 1)
 
+    def test_transcoded_h264_sps_keeps_clock_and_aggregate_boundaries(self) -> None:
+        # A 320x240 Baseline encoder SPS with timing 1/40. The second SPS
+        # describes the same frames with timing 1000/40000 (H.264 E.1).
+        source = bytes.fromhex("6742c01fda0507ec05a810102a000003000200000300501e306540")
+        expected = bytes.fromhex("6742c01fda0507ec05a810102a000007d0000138801e306540")
+        pps = bytes.fromhex("000468ce3c80")
+        self.right.video_format = _format(105, profile="42c01f")
+        self.right.local_video_format = self.right.video_format
+
+        def aggregate(sps):
+            return b"\x18" + len(sps).to_bytes(2, "big") + sps + pps
+
+        for seq, (payload, result) in enumerate((
+            (source, expected), (aggregate(source), aggregate(expected)), (expected, expected),
+            (aggregate(expected), aggregate(expected)), (source[:18], source[:18]),
+            (b"\x7c\x87" + source, b"\x7c\x87" + source), (b"\x18\x00\x40" + source, b"\x18\x00\x40" + source),
+        )):
+            packet = rtp.RtpPacket(105, seq, 9000, 0x5566, payload, marker=True)
+            self.relay.handle_transcoded_rtp("left", rtp.build_packet(packet))
+            delivered = self.right_rtp.sent[-1][0]
+            self.assertEqual(delivered, rtp.build_packet(replace(packet, payload=result)))
+            self.assertLessEqual(len(result), len(payload))
+
     def test_transcoded_output_uses_advertised_relay_socket(self) -> None:
         jpeg = RtpVideoFormat(payload_type=26, encoding="JPEG")
         h264 = _format(105, profile="42c00c")

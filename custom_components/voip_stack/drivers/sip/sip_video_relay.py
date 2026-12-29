@@ -17,6 +17,7 @@ from time import monotonic
 from typing import Any, Awaitable, Callable
 
 from ...core import rtp
+from ...core.h264_timing import encoder_h264_payload
 from ...core.task_runtime import create_deferred_task
 from ...core.media.rtp_peer import VideoRtpPeer
 from ...core.trace import call_progress
@@ -1652,6 +1653,10 @@ class SipVideoRtpRelay:
             packet = rtp.parse_packet(data)
             if packet.payload_type != int(destination.send_format.payload_type):
                 raise ValueError("unexpected transcoded RTP payload type")
+            if destination.send_format.encoding == "H264":
+                payload = encoder_h264_payload(packet.payload)
+                if payload is not packet.payload:
+                    data = rtp.build_packet(replace(packet, payload=payload))
             self._transcoded_ssrc[source_side] = packet.ssrc
             if output is None:
                 raise ValueError("transcoded destination RTP transport is not ready")
