@@ -128,6 +128,10 @@ class TelephoneAPI(llm.API):
     async def async_get_api_instance(self, llm_context):
         current = call_for_context(self.hass, llm_context.context)
         if current is None:
+            if llm_context.platform == "mcp_server":
+                # MCP lists tools without a call, and one failing API hides
+                # the tools of every other API selected with it.
+                return llm.APIInstance(api=self, llm_context=llm_context, tools=[], api_prompt="")
             raise HomeAssistantError("No current telephone conversation")
         _, application = current
         agent = application.telephone_agent

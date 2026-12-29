@@ -905,6 +905,33 @@ async def test_native_entry_failure_retry_reload_and_late_release_own_exactly_on
     assert not registered()
 
 
+async def test_mcp_server_lists_no_telephone_tools_outside_a_call(phone_lab):
+    class OtherTool(llm.Tool):
+        name = "other_tool"
+
+        async def async_call(self, hass, tool_input, llm_context):
+            return {}
+
+    class OtherAPI(llm.API):
+        async def async_get_api_instance(self, llm_context):
+            return llm.APIInstance(api=self, llm_context=llm_context, tools=[OtherTool()], api_prompt="")
+
+    hass = phone_lab.hass
+    release = llm.async_register_api(hass, receptionist.TelephoneAPI(hass))
+    release_other = llm.async_register_api(hass, OtherAPI(hass=hass, id="other", name="Other"))
+    try:
+        context = replace(call_context(Context()), platform="mcp_server", agent_id=None)
+        api = await llm.async_get_api(hass, receptionist.API_ID, context)
+        assert api.tools == []
+        merged = await llm.async_get_api(hass, ["other", receptionist.API_ID], context)
+        assert [tool.name for tool in merged.tools] == ["other_tool"]
+        with pytest.raises(HomeAssistantError):
+            await llm.async_get_api(hass, receptionist.API_ID, call_context(Context()))
+    finally:
+        release_other()
+        release()
+
+
 async def test_telephone_api_registration_cannot_take_over_an_existing_owner(phone_lab):
     hass = phone_lab.hass
     existing = receptionist.TelephoneAPI(hass)
