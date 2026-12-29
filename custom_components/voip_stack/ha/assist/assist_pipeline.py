@@ -161,6 +161,7 @@ class AssistTurn:
     input: PcmInput | None = None
     output: asyncio.Task[None] | None = None
     failed: bool = False
+    transcribe_only: bool = False
     recognized: str = ""
     tts_token: str = field(default="", repr=False)
     waiting: asyncio.Task[None] | None = None
@@ -283,6 +284,8 @@ class AssistConversation:
                 turn.input.close()
             return
         if event_type == "error":
+            if turn.transcribe_only and (event.data or {}).get("code") == "stt-no-text-recognized":
+                return
             turn.failed = True
             _LOGGER.warning(
                 "Assist pipeline event error call_id=%s data=%s",
@@ -290,7 +293,7 @@ class AssistConversation:
                 event.data,
             )
             return
-        if not event.data or turn.output is not None:
+        if turn.transcribe_only or not event.data or turn.output is not None:
             return
         if event_type == "run-start":
             turn.tts_token = str((event.data.get("tts_output") or {}).get("token") or "")
@@ -379,10 +382,21 @@ class AssistConversation:
         if turn.failed:
             raise RuntimeError("Assist call-connected pipeline reported an error")
 
-    async def _run_audio_turn(self, conversation_id) -> bool:
+    async def transcribe_answer(self) -> str | None:
+        """One gated utterance, without invoking an intent, agent or reply."""
+        try:
+            if not await self._run_audio_turn(None, transcribe_only=True):
+                return None
+            assert self._turn is not None
+            return self._turn.recognized.strip()
+        finally:
+            await self.stop_turn()
+
+    async def _run_audio_turn(self, conversation_id, *, transcribe_only=False) -> bool:
         from homeassistant.components import stt
         from homeassistant.components.assist_pipeline import AudioSettings, async_pipeline_from_audio_stream
         turn = self.begin_turn(listen=True)
+        turn.transcribe_only = transcribe_only
         reader = turn.input
         assert reader is not None
         stream = self._audio_stream(reader)
@@ -400,9 +414,9 @@ class AssistConversation:
         question, self.area_question = self.area_question, None
         try:
             stages = {}
-            if self.telephone_agent is not None or question is not None:
+            if transcribe_only or self.telephone_agent is not None or question is not None:
                 from homeassistant.components.assist_pipeline import PipelineStage
-                if self.telephone_agent is not None:
+                if not transcribe_only and self.telephone_agent is not None:
                     self.telephone_agent.verify(self.hass)
                 stages["end_stage"] = PipelineStage.STT
             await async_pipeline_from_audio_stream(self.hass, context=self.context,
@@ -422,7 +436,7 @@ class AssistConversation:
         await self._call.wait_current()
         if turn.failed:
             raise RuntimeError("Assist pipeline reported an error")
-        if turn.recognized.strip() and (self.telephone_agent is not None or question is not None):
+        if not transcribe_only and turn.recognized.strip() and (self.telephone_agent is not None or question is not None):
             text = (question.complete(turn.recognized)
                     if question is not None and self.telephone_agent is None else turn.recognized)
             await self._text_turn(conversation_id, text, turn)

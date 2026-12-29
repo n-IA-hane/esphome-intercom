@@ -217,7 +217,7 @@ PHONE_ACTION_FIELDS = [
     ('set_account_settings', ('device_id',)),
     ('play_media', ('specific_call', 'device_id')),
     ('tts_say', ('specific_call', 'device_id')), ('wait_unanswered', ('specific_call', 'device_id')),
-    ('wait_for_dtmf', ('specific_call', 'device_id')),
+    ('wait_for_dtmf', ('specific_call', 'device_id')), ('ask_question', ('specific_call', 'device_id')),
     ('set_voicemail_settings', ('device_id',)), ('get_voicemail', ('mailbox',)),
     ('transcribe_voicemail', ('mailbox',)), ('send_to_voicemail', ('mailbox',)),
     ('park', ('specific_call', 'device_id')), ('start_recording', ('specific_call', 'device_id')),

@@ -89,6 +89,7 @@ CALL_ACTIONS = frozenset(
         "start_recording",
         "stop_recording",
         "tts_say",
+        "ask_question",
         "play_media",
         "route",
         "select_inbound_destination",
@@ -104,7 +105,8 @@ CALL_ACTIONS = frozenset(
 
 def _bind_outgoing_action(call: ServiceCall) -> ServiceCall:
     """Resolve from existing session owners, never a global preferred phone."""
-    if call.service not in {"tts_say", "play_media", "hangup", "forward", "wait_for_dtmf", "send_dtmf", "send_to_voicemail"}:
+    if call.service not in {"tts_say", "ask_question", "play_media", "hangup", "forward",
+                            "wait_for_dtmf", "send_dtmf", "send_to_voicemail"}:
         return call
     if call.data.get("call_id") or call.data.get("device_id"):
         return call
@@ -157,6 +159,7 @@ def bind_call_action(call: ServiceCall) -> ServiceCall:
         "start_recording",
         "stop_recording",
         "tts_say",
+        "ask_question",
         "play_media",
         "wait_for_dtmf",
         "send_dtmf",
@@ -222,6 +225,7 @@ def bind_call_action(call: ServiceCall) -> ServiceCall:
             data["device_id"] = device_id
     if call.service in {
         "tts_say",
+        "ask_question",
         "play_media",
         "forward",
         "transfer",

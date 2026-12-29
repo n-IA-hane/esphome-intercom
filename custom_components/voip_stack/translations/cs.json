@@ -2338,6 +2338,19 @@
         "speech": "Přečíst můj text",
         "recording": "Přehrát nahrávku"
       }
+    },
+    "question_answers": {
+      "fields": {
+        "id": {
+          "name": "ID odpovědi"
+        },
+        "sentences": {
+          "name": "Rozpoznávané věty"
+        },
+        "digit": {
+          "name": "Tlačítko telefonu (volitelné)"
+        }
+      }
     }
   },
   "system_health": {
@@ -2892,6 +2905,15 @@
     },
     "phone_mail_recording": {
       "message": "Vyberte zvukovou nahrávku z Home Assistant."
+    },
+    "question_pipeline_unavailable": {
+      "message": "Vyberte konfiguraci Assist s rozpoznáváním řeči a převodem textu na řeč."
+    },
+    "question_failed": {
+      "message": "Otázku se nepodařilo dokončit. Zkontrolujte hlasové služby a zvuk hovoru."
+    },
+    "call_result_requires_automation": {
+      "message": "Chcete-li získat výsledek hovoru, vyberte jako volajícího kontakt Automatizace."
     }
   },
   "device": {
@@ -4211,6 +4233,10 @@
         "receive_video": {
           "name": "Prijimat video",
           "description": "Povolit prijem videa nezavisle na mistni kamere."
+        },
+        "return_result": {
+          "name": "Vrátit výsledek hovoru",
+          "description": "Pro volání z kontaktu Automatizace. Výsledek v proměnné umožní v dalším kroku reagovat na obsazení, odmítnutí nebo nezvednutí hovoru."
         }
       },
       "sections": {
@@ -5479,6 +5505,49 @@
         },
         "message_id": {
           "name": "ID zprávy"
+        }
+      }
+    },
+    "ask_question": {
+      "name": "Položit otázku",
+      "description": "Položte otázku během hovoru kontaktu Automatizace. Uložte odpověď do proměnné pro další krok.",
+      "fields": {
+        "message": {
+          "name": "Otázka k přečtení"
+        },
+        "answers": {
+          "name": "Možné odpovědi",
+          "description": "Každé odpovědi přiřaďte ID a jednu nebo více celých vět. Můžete také přiřadit tlačítko telefonu."
+        },
+        "pipeline_id": {
+          "name": "Konfigurace Assist",
+          "description": "Pokud nevyberete jiného asistenta, použije se hlas a rozpoznávání řeči preferovaného asistenta."
+        },
+        "timeout": {
+          "name": "Čas na odpověď",
+          "description": "Poslech začíná po dočtení otázky. Čas platí pro každý pokus zvlášť."
+        },
+        "retries": {
+          "name": "Počet opakování",
+          "description": "Zopakovat otázku při tichu nebo nerozpoznané odpovědi. Pro jediný pokus zvolte nulu."
+        },
+        "call_id": {
+          "name": "ID hovoru",
+          "description": "Jiný hovor vyberte jen v případě potřeby. Ponechte prázdné, pokud nativní VoIP spouštěč již vybírá hovor."
+        },
+        "device_id": {
+          "name": "Telefon pro ruční testování",
+          "description": "Telefon hovoru vyberte jen při testování bez nativního VoIP spouštěče."
+        }
+      },
+      "sections": {
+        "options": {
+          "name": "Možnosti",
+          "description": "Volitelná nastavení této akce."
+        },
+        "specific_call": {
+          "name": "Konkrétní hovor",
+          "description": "Jen pro ruční testování nebo ovládání jiného hovoru. V automatizaci spuštěné nativním VoIP spouštěčem ponechte prázdné."
         }
       }
     }

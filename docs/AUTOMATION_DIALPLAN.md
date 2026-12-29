@@ -48,6 +48,7 @@ alone does not take ownership or disable the phone's normal fallback.
 | I want to... | Start here |
 | --- | --- |
 | Place a scheduled call and speak after answer | [Outgoing announcements](#place-a-scheduled-announcement-call) |
+| Confirm that somebody answered and is ready | [Spoken or keypad confirmation](#ask-for-a-spoken-or-keypad-confirmation) |
 | Create my first call automation entirely in the editor | [First greeting](#create-your-first-greeting-in-the-editor) |
 | Say a message, then connect to Assist | [Greeting and forward](#forward-after-the-greeting) |
 | Use a name instead of a number | [Destination names and extensions](#destination-names-and-extensions) |
@@ -428,7 +429,7 @@ not apply to a call is empty or absent, so write
 | `queue_id`, `queue_exit_reason` | Queue the caller left, and why | `queue_timeout` |
 | `answered_by` | Who answered, once somebody has | `Kitchen` |
 | `state` | Call state at this moment | `ringing` |
-| `route_history` | Forwarding steps already made, oldest first | |
+| `route_history` | Routing steps in order. A failed phone attempt can appear as `action: attempt` with its `reason`. An attempt does not count as another forward. | |
 | `call_id`, `generation` | Identity of this call. VoIP actions use it automatically | |
 
 Some triggers add their own data:
@@ -2407,6 +2408,61 @@ validated for emergency calling.
 This does not control calls a physical phone sends directly to another PBX.
 Only administrators and automations can change the setting.
 
+## Ask for a spoken or keypad confirmation
+
+The duty phone can forward to a mobile, and a carrier mailbox can pick up.
+To find out if somebody is ready to take calls, ask them directly. This script
+returns a confirmation only for an explicit positive reply.
+
+Create an **Automation** contact called **Duty check** and a destination
+called **Reception**. Choose an Assist pipeline with speech recognition and a
+voice that understand the language of the question. The script uses your
+preferred pipeline unless you choose another under **Options**.
+
+```yaml
+alias: Check the duty phone
+sequence:
+  - action: voip_stack.call
+    data:
+      source_automation: Duty check
+      destination: Reception
+      answer_timeout: 20
+      return_result: true
+    response_variable: attempt
+  - if: "{{ attempt.status == 'answered' }}"
+    then:
+      - action: voip_stack.ask_question
+        data:
+          message: "Can you take calls? Say yes or press 1. To decline, say no or press 2."
+          answers:
+            - id: ready
+              sentences: ["yes", "yes please", "OK"]
+              digit: "1"
+            - id: later
+              sentences: ["no", "not now"]
+              digit: "2"
+        response_variable: reply
+      - if: "{{ reply.status != 'hung_up' }}"
+        then:
+          - action: voip_stack.hangup
+  - variables:
+      result:
+        confirmed: "{{ reply is defined and reply.status == 'answered' and reply.id == 'ready' }}"
+        outcome: "{{ reply.status if reply is defined else attempt.status }}"
+  - stop: Return the result to the calling automation
+    response_variable: result
+```
+
+Use the returned `confirmed` value to decide whether to notify the next
+operator. A negative answer is a recognized reply with ID `later`. Silence,
+an unknown reply, a hangup or a busy phone also leave `confirmed` false.
+Confirmation tells you what was said or pressed. It cannot prove who answered.
+
+For an incoming call to an Automation contact, start with **Ask a question**
+after **VoIP call received**. Leave **Specific call** closed. You can forward
+that caller based on the answer. See the [call outcome](SERVICES.md#voip_stackcall)
+and [question fields](SERVICES.md#voip_stackask_question).
+
 ## Place a scheduled announcement call
 
 An ordinary Home Assistant automation can call a phone, ring a group or leave
@@ -2478,8 +2534,11 @@ not fall back to the configured preferred phone.
 **Timeouts and failures:** `answer_timeout` is the maximum wait for the called
 party's final answer on the initial attempt (0-3600 seconds; omitted inherits
 the account and PBX value, zero is unlimited). A later forward selects its own
-attempt budget. Ringing and early media do not start TTS. Busy, rejection, transport failure and timeout fail the Call action,
-release its resources and stop the sequence. TTS `timeout` covers synthesis and
+attempt budget. Ringing and early media do not start TTS. By default, busy, rejection,
+transport failure and timeout fail the Call action, release its resources and
+stop the sequence. To handle these outcomes in the next step, use
+[`return_result` with a response variable](#ask-for-a-spoken-or-keypad-confirmation).
+TTS `timeout` covers synthesis and
 transmission (default 120 seconds); failure or cancellation closes the outgoing
 call. Remote hangup stops the active operation and cleans up the session.
 

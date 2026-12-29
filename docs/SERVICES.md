@@ -272,6 +272,24 @@ call raises an error, never a fallback to another phone.
 See the [complete scheduled-call recipe](AUTOMATION_DIALPLAN.md#place-a-scheduled-announcement-call)
 for lifecycle, supported destinations and failure behavior.
 
+For an Automation contact, enable **Options > Return the call outcome**
+(`return_result: true`) and save the response in a variable. This lets your
+script try another destination after an unanswered call. With the option off,
+an unsuccessful attempt still stops the action. A missing caller, invalid
+configuration or insufficient permission remains an error in both modes.
+
+| Response field | Meaning |
+| --- | --- |
+| `status` | `answered`, `busy`, `declined`, `unreachable`, `no_answer`, `cancelled` or `failed`. A ringing phone that times out gives `no_answer`. A phone that never responds to SIP can be `unreachable`. |
+| `reason` | The PBX reason for the failure, or an empty string on success. |
+| `sip_status` | Present when a final SIP error response was received, for example 486. |
+| `answer_type` | `extension`, `mobile` for a configured mobile fallback, `trunk` for other outside calls, or `voicemail` for a local mailbox. Empty without an answer. |
+| `answered_by` | Name of the local recipient when known. Empty if the PBX cannot identify the answering party. |
+| `call_id` and `generation` | Present when the PBX created a call. Only `answered` allows the next step to use that live call. |
+
+An outside line can answer on behalf of a carrier mailbox. To confirm that a
+person is available, [ask for a reply](AUTOMATION_DIALPLAN.md#ask-for-a-spoken-or-keypad-confirmation).
+
 `destination` is the only destination field. Its value can be a roster name,
 extension, group name, public number, `user@host` or `sip:user@host`.
 The central phonebook resolves that value; no destination Device ID is needed.
@@ -1160,6 +1178,31 @@ does not establish that a remote IVR accepted the command. An unauthorized
 phone, ambiguous call, changed generation, inactive sender or failed SIP INFO
 raises an action error. Ending the call cancels the sequence before the next
 digit.
+
+### `voip_stack.ask_question`
+
+Ask a question during a call owned by an Automation contact. Use it after an
+incoming call trigger or after that execution's outgoing call has connected.
+Save the result with `response_variable`. The action reads the question before
+listening. It uses Assist for speech synthesis and transcription only. It
+does not pass the reply to a conversation agent or run a voice command.
+
+| Field | What to set |
+| --- | --- |
+| `message` | Question to read aloud, up to 4096 characters. Include any keypad choices in the question. |
+| `answers` | A list of choices. Each needs a unique `id`, a list of complete `sentences` and optionally one `digit`. Phrases and keys cannot select two different choices. Quote numeric keys and words such as `"yes"` in YAML. |
+| `pipeline_id` | Optional Assist pipeline with a voice and speech recognition. Defaults to the preferred assistant. |
+| `timeout` | Seconds to listen after each prompt, from 0.1 to 300. The default is 10. |
+| `retries` | Repeat after silence or an unknown answer, from 0 to 3 extra attempts. The default is one repeat. |
+
+The whole transcript must match a phrase. Case, punctuation and extra spaces
+do not matter. Accents do. The result contains `status` (`answered`, `silence`,
+`unrecognized` or `hung_up`), the selected `id` or null, `sentence`, `digit` and
+`attempts`. A key supplies an empty sentence. Speech supplies an empty digit.
+Unavailable speech providers raise an error. A caller who stays silent or
+gives an unexpected answer leaves the call available for your next action.
+
+[Build a confirmation step](AUTOMATION_DIALPLAN.md#ask-for-a-spoken-or-keypad-confirmation)
 
 ### `voip_stack.wait_for_dtmf`
 

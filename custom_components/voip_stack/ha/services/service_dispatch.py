@@ -53,6 +53,7 @@ ADMIN_SERVICES = frozenset({
     # automations remain allowed; authenticated callers must be admins so
     # global event-entity control cannot affect another user's call.
     "tts_say",
+    "ask_question",
     "play_media",
     "wait_for_dtmf",
     "wait_unanswered",

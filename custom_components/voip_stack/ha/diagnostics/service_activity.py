@@ -55,7 +55,7 @@ def account_service_activity(call: ServiceCall) -> Iterator[None]:
 
     # Arguments may contain PINs, digits, speech or private routing data.
     if call.service in {"answer", "call", "hangup", "forward", "transfer", "park", "pickup",
-                        "wait_for_dtmf", "tts_say", "play_media", "wait_unanswered"}:
+                        "wait_for_dtmf", "tts_say", "ask_question", "play_media", "wait_unanswered"}:
         # The call journal owns the actual outcome, including pending and failed offers.
         return
     action = {

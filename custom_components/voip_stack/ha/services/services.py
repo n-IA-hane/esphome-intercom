@@ -334,6 +334,23 @@ def _validate_keypad_prompt(data):
 
 
 def _register_prompt_and_keypad_services(hass: HomeAssistant, handler_for: ActionHandlerFactory) -> None:
+    from ..automation.question import validate_answers
+    from ...pbx.call.dtmf import DTMF_DIGITS
+
+    question_schema = vol.Schema({
+        **phone_selector_fields,
+        vol.Optional("call_id", default=""): SHORT_TEXT,
+        vol.Optional("expected_generation"): SEQUENCE,
+        vol.Required("message"): vol.All(cv.string, str.strip, vol.Length(min=1, max=4096)),
+        vol.Required("answers"): vol.All([{
+            vol.Required("id"): vol.All(SHORT_TEXT, str.strip, vol.Length(min=1)),
+            vol.Required("sentences"): vol.All([vol.All(cv.string, vol.Length(min=1, max=4096))], vol.Length(min=1)),
+            vol.Optional("digit"): vol.All(cv.string, str.upper, vol.In(["", *DTMF_DIGITS])),
+        }], vol.Length(min=1), validate_answers),
+        vol.Optional("timeout", default=10): vol.All(_finite_duration, vol.Range(min=0.1, max=300)),
+        vol.Optional("retries", default=1): vol.All(_finite_duration, vol.In([0, 1, 2, 3]), vol.Coerce(int)),
+        vol.Optional("pipeline_id", default="preferred"): SHORT_TEXT,
+    }, extra=vol.PREVENT_EXTRA)
     tts_say_schema = vol.Schema({
         **phone_selector_fields,
         vol.Optional("call_id", default=""): SHORT_TEXT,
@@ -381,6 +398,8 @@ def _register_prompt_and_keypad_services(hass: HomeAssistant, handler_for: Actio
     }, extra=vol.PREVENT_EXTRA)
 
     hass.services.async_register(DOMAIN, "play_media", handler_for("play_media"), schema=play_media_schema)
+    hass.services.async_register(DOMAIN, "ask_question", handler_for("ask_question"),
+        schema=question_schema, supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "tts_say", handler_for("tts_say"), schema=tts_say_schema)
     hass.services.async_register(DOMAIN, "wait_unanswered", handler_for("wait_unanswered"), schema=unanswered_wait_schema)
     hass.services.async_register(DOMAIN, "wait_for_dtmf", handler_for("wait_for_dtmf"), schema=dtmf_wait_schema, supports_response=SupportsResponse.OPTIONAL)

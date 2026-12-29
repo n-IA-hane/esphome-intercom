@@ -148,19 +148,20 @@ class Automation:
                 self.call.discard_output()
                 self.arm_deadline()
 
+    async def announce(self, stream_factory: Callable[[], AudioStream]) -> None:
+        """Play a finite stream inside an admitted automation operation."""
+        await self.call.answer()
+        self.require_current()
+        await self.call.wait_ready()
+        if not self.call.can_send:
+            raise ApplicationRejected("This caller cannot receive announcement audio")
+        async with aclosing(stream_factory()) as chunks:
+            await self.call.play(chunks, require_delivery=self.call.outgoing)
+        self.require_current()
+
     async def play(self, action: AutomationAction, stream_factory: Callable[[], AudioStream],
                    *, timeout: float | None) -> None:
-        """Answer, wait for output readiness, and play this action's finite stream."""
-        async def announce() -> None:
-            await self.call.answer()
-            self.require_current()
-            await self.call.wait_ready()
-            if not self.call.can_send:
-                raise ApplicationRejected("This caller cannot receive announcement audio")
-            async with aclosing(stream_factory()) as chunks:
-                await self.call.play(chunks, require_delivery=self.call.outgoing)
-            self.require_current()
-        await self.run_operation(action, announce, timeout=timeout)
+        await self.run_operation(action, lambda: self.announce(stream_factory), timeout=timeout)
 
     async def wait_unanswered(self, action: AutomationAction, duration: float) -> None:
         """Wait on the Call clock while withholding its final answer."""

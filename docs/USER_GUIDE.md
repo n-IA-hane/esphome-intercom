@@ -1257,6 +1257,7 @@ In the Home Assistant automation editor, choose **Add action** and search for **
 | --- | --- | --- |
 | Wait without answering | `voip_stack.wait_unanswered` | Keep the call ringing for a set time. If this is the last step, the call ends unanswered. |
 | Speak to the caller | `voip_stack.tts_say` | Read a message aloud on the Automation call and wait for speech to finish. |
+| Ask a question | `voip_stack.ask_question` | [Ask for a spoken answer or a key](AUTOMATION_DIALPLAN.md#ask-for-a-spoken-or-keypad-confirmation) and use the reply in the next step. |
 | Play audio to the caller | `voip_stack.play_media` | Play an audio file on the Automation call. The next step runs when playback finishes. |
 | Wait for keypad input | `voip_stack.wait_for_dtmf` | Collect digits with an optional prompt that the first key interrupts. A three-second pause completes the entry. Use the result in a condition or forward to that extension. |
 | Send keypad input | `voip_stack.send_dtmf` | Send keypad digits to the other end of an Automation call or a connected phone call. |

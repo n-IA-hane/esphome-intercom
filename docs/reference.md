@@ -570,6 +570,11 @@ and [every option](AUTOMATION_DIALPLAN.md#narrow-a-trigger-with-its-options).
 Optional filters select caller, destination and local/trunk origin. The unanswered trigger uses `for`
 as a duration measured from ringing, cancelled by answering or forwarding.
 
+On a call handled by an Automation contact, `voip_stack.ask_question` can
+collect a spoken answer or a keypad choice. When the contact makes the call,
+enable `return_result` on `voip_stack.call` to handle a busy or unavailable
+phone in the same script. See the [confirmation example](AUTOMATION_DIALPLAN.md#ask-for-a-spoken-or-keypad-confirmation).
+
 Call actions inherit the triggering call. Explicit identifiers remain accepted
 for older automations. `voip_stack.wait_for_dtmf` waits for this caller's input
 and exposes its result through `voip_stack.is_dtmf_result` or an optional action

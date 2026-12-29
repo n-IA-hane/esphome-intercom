@@ -761,6 +761,12 @@ call:
       description: Optional settings for this action.
       collapsed: true
       fields:
+        return_result:
+          name: Return the call outcome
+          description: For calls from an Automation contact. Use a response variable to handle busy, declined or unanswered calls in the next step.
+          default: false
+          selector:
+            boolean: null
         ha_bridge:
           name: Force routing through HA
           required: false
@@ -2199,6 +2205,90 @@ wait_for_dtmf:
               - '#'
               - '*'
           default: ''
+    specific_call:
+      name: Specific call
+      description: Only for manual testing or controlling a different call. Leave empty in an automation started
+        by a native VoIP trigger.
+      collapsed: true
+      fields:
+        call_id:
+          name: Call ID
+          description: Select a different call only when needed. Leave empty when a native VoIP trigger already
+            selects the call.
+          selector:
+            text: {}
+        device_id:
+          name: Phone for manual testing
+          description: Select the phone that owns the call only when testing without a native VoIP trigger.
+          selector:
+            device:
+              filter:
+              - integration: voip_stack
+                model: SIP account
+ask_question:
+  name: Ask a question
+  description: Ask a question on the current Automation contact call. Save the response in a variable to use it in the next step.
+  fields:
+    message:
+      name: Question to read aloud
+      required: true
+      selector:
+        text:
+          multiline: true
+    answers:
+      name: Possible answers
+      description: Give each answer an ID and one or more complete phrases. You can also assign a keypad key to it.
+      required: true
+      selector:
+        object:
+          multiple: true
+          label_field: sentences
+          description_field: id
+          translation_key: question_answers
+          fields:
+            id:
+              required: true
+              selector:
+                text: {}
+            sentences:
+              required: true
+              selector:
+                text:
+                  multiple: true
+            digit:
+              selector:
+                text: {}
+    options:
+      name: Options
+      description: Optional settings for this action.
+      collapsed: true
+      fields:
+        pipeline_id:
+          name: Assist pipeline
+          description: Uses the voice and speech recognition of your preferred assistant unless you select another one.
+          selector:
+            assist_pipeline: {}
+        timeout:
+          name: Time to answer
+          description: Listening starts after the question finishes. Each attempt gets this much time.
+          default: 10
+          selector:
+            number:
+              min: 0.1
+              max: 300
+              step: 0.1
+              unit_of_measurement: s
+              mode: box
+        retries:
+          name: Repetitions
+          description: Repeat after silence or an unknown answer. Choose zero to ask only once.
+          default: 1
+          selector:
+            number:
+              min: 0
+              max: 3
+              step: 1
+              mode: box
     specific_call:
       name: Specific call
       description: Only for manual testing or controlling a different call. Leave empty in an automation started

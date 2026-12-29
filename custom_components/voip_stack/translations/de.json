@@ -2338,6 +2338,19 @@
         "speech": "Meinen Text vorlesen",
         "recording": "Aufnahme abspielen"
       }
+    },
+    "question_answers": {
+      "fields": {
+        "id": {
+          "name": "Antwortkennung"
+        },
+        "sentences": {
+          "name": "Zu erkennende Formulierungen"
+        },
+        "digit": {
+          "name": "Telefontaste (optional)"
+        }
+      }
     }
   },
   "system_health": {
@@ -2892,6 +2905,15 @@
     },
     "phone_mail_recording": {
       "message": "Wählen Sie eine Audioaufnahme aus Home Assistant."
+    },
+    "question_pipeline_unavailable": {
+      "message": "Wähle eine Assist-Pipeline mit Spracherkennung und Sprachausgabe."
+    },
+    "question_failed": {
+      "message": "Die Frage konnte nicht abgeschlossen werden. Prüfe die Sprachdienste und den Ton des Anrufs."
+    },
+    "call_result_requires_automation": {
+      "message": "Wähle einen Automationskontakt als Anrufer, um das Anrufergebnis zu erhalten."
     }
   },
   "device": {
@@ -4211,6 +4233,10 @@
         "receive_video": {
           "name": "Video empfangen",
           "description": "Video unabhaengig von der lokalen Kamera empfangen."
+        },
+        "return_result": {
+          "name": "Anrufergebnis zurückgeben",
+          "description": "Für Anrufe von einem Automationskontakt. Über eine Antwortvariable kannst du im nächsten Schritt auf Besetzt, Ablehnung oder fehlende Antwort reagieren."
         }
       },
       "sections": {
@@ -5479,6 +5505,49 @@
         },
         "message_id": {
           "name": "Nachrichten-ID"
+        }
+      }
+    },
+    "ask_question": {
+      "name": "Eine Frage stellen",
+      "description": "Im aktuellen Anruf des Automationskontakts eine Frage stellen. Speichere die Antwort für den nächsten Schritt in einer Variablen.",
+      "fields": {
+        "message": {
+          "name": "Frage zum Vorlesen"
+        },
+        "answers": {
+          "name": "Mögliche Antworten",
+          "description": "Gib jeder Antwort eine Kennung und eine oder mehrere vollständige Formulierungen. Du kannst ihr auch eine Telefontaste zuweisen."
+        },
+        "pipeline_id": {
+          "name": "Assist-Pipeline",
+          "description": "Verwendet die Stimme und die Spracherkennung des bevorzugten Assistenten, sofern du keinen anderen auswählst."
+        },
+        "timeout": {
+          "name": "Antwortzeit",
+          "description": "Die Aufnahme beginnt nach der Frage. Die Zeit gilt für jeden Versuch einzeln."
+        },
+        "retries": {
+          "name": "Wiederholungen",
+          "description": "Bei Stille oder unbekannter Antwort erneut fragen. Wähle null für eine einzige Frage."
+        },
+        "call_id": {
+          "name": "Anruf-ID",
+          "description": "Nur bei Bedarf einen anderen Anruf wählen. Leer lassen, wenn ein nativer VoIP-Auslöser den Anruf bereits auswählt."
+        },
+        "device_id": {
+          "name": "Telefon für manuelle Tests",
+          "description": "Das Telefon des Anrufs nur bei Tests ohne nativen VoIP-Auslöser wählen."
+        }
+      },
+      "sections": {
+        "options": {
+          "name": "Optionen",
+          "description": "Optionale Einstellungen für diese Aktion."
+        },
+        "specific_call": {
+          "name": "Bestimmter Anruf",
+          "description": "Nur für manuelle Tests oder zur Steuerung eines anderen Anrufs. Bei Automationen mit nativem VoIP-Auslöser leer lassen."
         }
       }
     }

@@ -2338,6 +2338,19 @@
         "speech": "Read my text",
         "recording": "Play a recording"
       }
+    },
+    "question_answers": {
+      "fields": {
+        "id": {
+          "name": "Answer ID"
+        },
+        "sentences": {
+          "name": "Phrases to recognize"
+        },
+        "digit": {
+          "name": "Keypad key (optional)"
+        }
+      }
     }
   },
   "system_health": {
@@ -2892,6 +2905,15 @@
     },
     "phone_mail_recording": {
       "message": "Choose an audio recording from Home Assistant."
+    },
+    "question_pipeline_unavailable": {
+      "message": "Select an Assist pipeline with speech recognition and text-to-speech."
+    },
+    "question_failed": {
+      "message": "The question failed. Check the speech providers and call audio."
+    },
+    "call_result_requires_automation": {
+      "message": "To return the call outcome, select an Automation contact as the caller."
     }
   },
   "device": {
@@ -4211,6 +4233,10 @@
         "receive_video": {
           "name": "Receive video",
           "description": "Allow receiving video independently of the local camera."
+        },
+        "return_result": {
+          "name": "Return the call outcome",
+          "description": "For calls from an Automation contact. Use a response variable to handle busy, declined or unanswered calls in the next step."
         }
       },
       "sections": {
@@ -5479,6 +5505,49 @@
         },
         "message_id": {
           "name": "Message ID"
+        }
+      }
+    },
+    "ask_question": {
+      "name": "Ask a question",
+      "description": "Ask a question on the current Automation contact call. Save the response in a variable to use it in the next step.",
+      "fields": {
+        "message": {
+          "name": "Question to read aloud"
+        },
+        "answers": {
+          "name": "Possible answers",
+          "description": "Give each answer an ID and one or more complete phrases. You can also assign a keypad key to it."
+        },
+        "pipeline_id": {
+          "name": "Assist pipeline",
+          "description": "Uses the voice and speech recognition of your preferred assistant unless you select another one."
+        },
+        "timeout": {
+          "name": "Time to answer",
+          "description": "Listening starts after the question finishes. Each attempt gets this much time."
+        },
+        "retries": {
+          "name": "Repetitions",
+          "description": "Repeat after silence or an unknown answer. Choose zero to ask only once."
+        },
+        "call_id": {
+          "name": "Call ID",
+          "description": "Select a different call only when needed. Leave empty when a native VoIP trigger already selects the call."
+        },
+        "device_id": {
+          "name": "Phone for manual testing",
+          "description": "Select the phone that owns the call only when testing without a native VoIP trigger."
+        }
+      },
+      "sections": {
+        "options": {
+          "name": "Options",
+          "description": "Optional settings for this action."
+        },
+        "specific_call": {
+          "name": "Specific call",
+          "description": "Only for manual testing or controlling a different call. Leave empty in an automation started by a native VoIP trigger."
         }
       }
     }

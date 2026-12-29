@@ -15,7 +15,7 @@ COMPONENT = Path(__file__).parents[1] / "custom_components/voip_stack"
 HIDDEN_CALL_FIELDS = {"expected_generation", "call_generation", "dial_id", "attempt_id"}
 MANUAL_PHONE_ACTIONS = {
     "answer", "decline", "hangup", "forward", "transfer", "play_media", "tts_say",
-    "wait_unanswered", "send_dtmf", "wait_for_dtmf", "send_to_voicemail", "park",
+    "wait_unanswered", "send_dtmf", "wait_for_dtmf", "ask_question", "send_to_voicemail", "park",
     "start_recording", "stop_recording",
 }
 
@@ -38,7 +38,7 @@ def flat_fields(fields):
 def test_all_registered_actions_keep_supported_metadata_fields():
     actions = action_metadata()
     schemas = load_service_schemas()
-    assert len(actions) == 62 and {"hold", "resume", "send_message"} <= set(actions)
+    assert len(actions) == 63 and {"hold", "resume", "send_message", "ask_question"} <= set(actions)
     assert set(schemas) <= set(actions)
     assert schema_fields(schemas["export_phonebook"]) == {"include_contacts"}
     assert schemas["export_phonebook"]({}) == {}
@@ -80,6 +80,23 @@ def test_call_selection_is_one_collapsed_footer_and_real_options_stay_separate()
 ])
 def test_phone_with_user_meaning_stays_visible(name):
     assert "device_id" in action_metadata()[name]["fields"]
+
+
+def test_telephone_question_accepts_multiple_spoken_choices_and_optional_keys():
+    fields = action_metadata()["ask_question"]["fields"]
+    assert fields["answers"]["required"] and fields["message"]["required"]
+    answers = fields["answers"]["selector"]["object"]
+    assert answers["multiple"] and answers["translation_key"] == "question_answers"
+    assert answers["fields"]["sentences"]["selector"]["text"]["multiple"]
+    assert not answers["fields"]["digit"].get("required")
+    data = load_service_schemas()["ask_question"]({
+        "message": "Are you ready?",
+        "answers": [{"id": "ready", "sentences": ["yes", "yes please"], "digit": "1"},
+                    {"id": "later", "sentences": ["not now"]}],
+    })
+    for key in ("timeout", "retries"):
+        assert data[key] == fields["options"]["fields"][key]["default"]
+    assert action_metadata()["call"]["fields"]["options"]["fields"]["return_result"]["default"] is False
 
 
 def test_keypad_pause_and_optional_end_key_are_distinct_options():
@@ -126,7 +143,7 @@ def test_large_actions_use_the_same_categories_as_their_editors(name, sections):
     assert all(fields[key]["collapsed"] is True for key in sections)
 
 
-@pytest.mark.parametrize("locale", ["strings", "en", "it", "de", "cs", "pt-BR"])
+@pytest.mark.parametrize("locale", ["strings", "en", "it", "de", "cs", "pt-BR", "fr", "ar"])
 def test_action_translation_fields_and_sections_match_native_metadata(locale):
     actions = action_metadata()
     path = COMPONENT / "strings.json" if locale == "strings" else COMPONENT / "translations" / f"{locale}.json"

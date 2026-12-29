@@ -2338,6 +2338,19 @@
         "speech": "Ler meu texto",
         "recording": "Reproduzir uma gravação"
       }
+    },
+    "question_answers": {
+      "fields": {
+        "id": {
+          "name": "ID da resposta"
+        },
+        "sentences": {
+          "name": "Frases a reconhecer"
+        },
+        "digit": {
+          "name": "Tecla do telefone (opcional)"
+        }
+      }
     }
   },
   "system_health": {
@@ -2892,6 +2905,15 @@
     },
     "phone_mail_recording": {
       "message": "Escolha uma gravação de áudio do Home Assistant."
+    },
+    "question_pipeline_unavailable": {
+      "message": "Selecione um pipeline do Assist com reconhecimento de fala e síntese de voz."
+    },
+    "question_failed": {
+      "message": "Não foi possível concluir a pergunta. Verifique os serviços de voz e o áudio da chamada."
+    },
+    "call_result_requires_automation": {
+      "message": "Para obter o resultado da chamada, selecione um contato de Automação como origem."
     }
   },
   "device": {
@@ -4211,6 +4233,10 @@
         "receive_video": {
           "name": "Receber video",
           "description": "Permite receber video independentemente da camera local."
+        },
+        "return_result": {
+          "name": "Retornar o resultado da chamada",
+          "description": "Para chamadas de um contato de Automação. Use uma variável de resposta para lidar com linha ocupada, recusa ou falta de resposta na próxima etapa."
         }
       },
       "sections": {
@@ -5479,6 +5505,49 @@
         },
         "message_id": {
           "name": "ID da mensagem"
+        }
+      }
+    },
+    "ask_question": {
+      "name": "Fazer uma pergunta",
+      "description": "Faça uma pergunta na chamada atual do contato de Automação. Salve a resposta em uma variável para a próxima etapa.",
+      "fields": {
+        "message": {
+          "name": "Pergunta a ser lida em voz alta"
+        },
+        "answers": {
+          "name": "Respostas possíveis",
+          "description": "Dê a cada resposta um identificador e uma ou mais frases completas. Também é possível associar uma tecla do telefone."
+        },
+        "pipeline_id": {
+          "name": "Pipeline do Assist",
+          "description": "Usa a voz e o reconhecimento de fala do assistente preferido, a menos que você escolha outro."
+        },
+        "timeout": {
+          "name": "Tempo para responder",
+          "description": "A escuta começa quando a pergunta termina. Cada tentativa tem esse tempo."
+        },
+        "retries": {
+          "name": "Repetições",
+          "description": "Repete a pergunta em caso de silêncio ou resposta desconhecida. Escolha zero para perguntar apenas uma vez."
+        },
+        "call_id": {
+          "name": "ID da chamada",
+          "description": "Selecione outra chamada somente se necessário. Deixe vazio quando um gatilho VoIP nativo já selecionar a chamada."
+        },
+        "device_id": {
+          "name": "Telefone para testes manuais",
+          "description": "Selecione o telefone da chamada somente ao testar sem um gatilho VoIP nativo."
+        }
+      },
+      "sections": {
+        "options": {
+          "name": "Opções",
+          "description": "Configurações opcionais desta ação."
+        },
+        "specific_call": {
+          "name": "Chamada específica",
+          "description": "Somente para testes manuais ou para controlar outra chamada. Deixe vazio em automações iniciadas por um gatilho VoIP nativo."
         }
       }
     }
