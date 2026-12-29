@@ -243,6 +243,33 @@ For a tool-capable agent such as OpenAI Conversation,
 select the Assist API for this internal role. For local sentence recognition,
 install your language file as described below.
 
+### Choose the right number
+
+Suppose Alex has a desk extension, a home number and a mobile in **Contacts**.
+You can ask the internal assistant to **Call Alex on mobile** or **Call Alex
+at home**. If you say **Call Alex**, one visible, usable destination is enough.
+With several choices, a number you explicitly marked as preferred takes
+precedence. Otherwise Assist asks which one you want. During the same phone
+conversation, you can reply **on mobile**. On a voice satellite you can
+repeat the full request, including the number type.
+
+For example, Alex's work number is **205**. The desk phone also has extension
+**205**. Link the account to Alex in **Contacts** and mark the work number as
+preferred. **Call Alex** now reaches the desk without using an outside line.
+**Call Alex on mobile** still uses the mobile. A second account can share the
+contact without changing the preference.
+
+If two people share a first name, say the full name. If the contact has no
+listed mobile, Assist asks how to proceed. A request to call somebody on
+their mobile never changes your own forwarding settings.
+
+The calling account supplies the outgoing line and permission to use it.
+The contact supplies the number. An outside caller cannot use the receptionist
+to reach a personal mobile this way. The conversation agent gets the contact
+name and available choices without the phone numbers.
+
+### Choose between a contact and an area
+
 If a contact and an area share a name, the internal assistant asks which
 one you mean. In English or Italian, answer **the area** or **the contact**
 (**l'area** or **il contatto**) on your next turn. For example, after
@@ -395,6 +422,8 @@ You can instead give each intent its own `default` template.
 | Variable | Meaning |
 | --- | --- |
 | `slots.target` | Resolved contact name on success, or the requested contact/area when it could not be resolved. |
+| `slots.number_type` | Requested type, such as `mobile`, `home`, `work` or `extension`. |
+| `slots.choices` | Available types for a clarification. Localize these labels before reading them aloud. |
 | `slots.spoken_target` | Destination as recognized from the user's words, before contact/area resolution. |
 | `slots.action` | `VoipCall`, `VoipAnswer`, `VoipHangup`, `VoipDecline`, `VoipDndOn`, `VoipDndOff`, `VoipAvailability`, `VoipQueue`, `VoipMobileFallback` or `VoipLeaveMessage`. |
 | `slots.result` | `queue_available`, `queue_paused`, `queue_logged_out`, `mobile_on` or `mobile_off`. For forwarding, `slots.target` holds the condition. |
@@ -412,6 +441,10 @@ The supplied templates handle these error keys:
 - `missing_target`: the call has no destination.
 - `not_found`: no matching contact or area was found.
 - `ambiguous`: more than one contact matches.
+- `contact_number` asks the caller to choose from the available numbers.
+- `contact_number_missing` means that the requested type is unavailable.
+- `ambiguous_number` and `ambiguous_contact` identify a choice that needs more detail.
+- `not_answered` lets the caller try another destination.
 - `ambiguous_area`: more than one area matches.
 - `area_empty`: the area contains no VoIP device.
 - `ambiguous_area_device`: the area contains several VoIP devices.

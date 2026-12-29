@@ -9,6 +9,12 @@ intents:
   VoipCall:
     data:
     - sentences:
+      - "(ruf|rufe) {target} {voip_number_type:number_type} an"
+      - "verbinde mich mit {target} {voip_number_type:number_type}"
+      slots:
+        voip_response: template
+      response: default
+    - sentences:
       - "rufe nebenstelle {target} an"
       - "verbinde mich mit [der Nebenstelle] {target}"
       - "ruf {target} an"
@@ -168,6 +174,16 @@ intents:
         condition: "always"
       response: default
 lists:
+  voip_number_type:
+    values:
+      - in: "(mobil|auf dem Handy)"
+        out: mobile
+      - in: "(zu Hause|zuhause)"
+        out: home
+      - in: "(im Büro|bei der Arbeit)"
+        out: work
+      - in: "auf der Nebenstelle"
+        out: extension
   queue:
     wildcard: true
   target:
@@ -178,7 +194,15 @@ responses:
     VoipCall:
       default: &voip_response >-
         {% set condition = {"unavailable": "bei Nichterreichbarkeit", "no_answer": "bei Nichtannahme", "busy": "bei besetzt", "always": "für alle Anrufe"}.get(slots.target, "") %}
+        {% set labels = {"mobile": "Handy", "home": "zu Hause", "work": "Büro", "extension": "Nebenstelle"} %}
+        {% set options = slots.choices | default([], true) %}
+        {% set choices = labels.items() | selectattr("0", "in", options) | map(attribute=1) | join(", ") %}
         {% set messages = {
+          "contact_number": "Für " ~ slots.target ~ " habe ich diese Möglichkeiten. " ~ choices ~ ". Welche soll ich anrufen?",
+          "contact_number_missing": "Für " ~ slots.target ~ " habe ich diese Nummer nicht." ~ (" " ~ "Verfügbar sind " ~ choices ~ ". Welche Nummer soll ich wählen?" if choices else ""),
+          "ambiguous_number": "Es gibt mehrere solche Nummern für " ~ slots.target ~ ". Wähle eine in den Kontakten aus oder lege eine bevorzugte Nummer fest.",
+          "ambiguous_contact": "Mehrere Kontakte heißen so. Sag mir den vollständigen Namen oder die Nebenstelle.",
+          "not_answered": slots.target ~ " hat nicht geantwortet. Soll ich eine andere Nummer versuchen?",
           "VoipLeaveMessage": "Ich verbinde dich mit der Mailbox von " ~ slots.target ~ ".",
           "voicemail_unavailable": "Die Mailbox von " ~ slots.target ~ " ist nicht erreichbar.",
           "queue_available": "Du bist in der Warteschlange " ~ slots.target ~ " angemeldet.",

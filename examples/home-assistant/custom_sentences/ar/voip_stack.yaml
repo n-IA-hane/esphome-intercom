@@ -9,6 +9,13 @@ intents:
   VoipCall:
     data:
     - sentences:
+      - "اتصل ب{target} {voip_number_type:number_type}"
+      - "اتصل بـ {target} {voip_number_type:number_type}"
+      - "(حولني|وصلني) (إلى|الى) {target} {voip_number_type:number_type}"
+      slots:
+        voip_response: template
+      response: default
+    - sentences:
       - "اتصل بالتحويلة {target}"
       - "(حولني|وصلني) (إلى|الى) [التحويلة] {target}"
       - اتصل بـ{target}
@@ -179,6 +186,16 @@ intents:
         condition: "always"
       response: default
 lists:
+  voip_number_type:
+    values:
+      - in: "على (الجوال|المحمول|الهاتف المحمول)"
+        out: mobile
+      - in: "(في المنزل|على هاتف المنزل)"
+        out: home
+      - in: "(في المكتب|في العمل)"
+        out: work
+      - in: "على التحويلة"
+        out: extension
   queue:
     wildcard: true
   target:
@@ -189,7 +206,15 @@ responses:
     VoipCall:
       default: &voip_response >-
         {% set condition = {"unavailable": "عند تعذر الوصول إليك", "no_answer": "عند عدم الرد", "busy": "عند انشغال الخط", "always": "لجميع المكالمات"}.get(slots.target, "") %}
+        {% set labels = {"mobile": "الجوال", "home": "المنزل", "work": "المكتب", "extension": "التحويلة"} %}
+        {% set options = slots.choices | default([], true) %}
+        {% set choices = labels.items() | selectattr("0", "in", options) | map(attribute=1) | join(", ") %}
         {% set messages = {
+          "contact_number": "لدي هذه الخيارات للاتصال بـ" ~ slots.target ~ ". " ~ choices ~ ". أيها أستخدم؟",
+          "contact_number_missing": "ليس لدي هذا الرقم لجهة الاتصال " ~ slots.target ~ "." ~ (" " ~ "الخيارات المتاحة هي " ~ choices ~ ". أيها أستخدم؟" if choices else ""),
+          "ambiguous_number": "هناك أكثر من رقم من هذا النوع لجهة الاتصال " ~ slots.target ~ ". اختر رقمًا من جهات الاتصال أو حدد رقمًا مفضّلًا.",
+          "ambiguous_contact": "هناك عدة جهات اتصال بهذا الاسم. ما الاسم الكامل أو رقم التحويلة؟",
+          "not_answered": "لم يرد " ~ slots.target ~ ". هل تريد تجربة رقم آخر؟",
           "VoipLeaveMessage": "سأوصلك بالبريد الصوتي لجهة الاتصال " ~ slots.target ~ ".",
           "voicemail_unavailable": "البريد الصوتي لجهة الاتصال " ~ slots.target ~ " غير متاح.",
           "queue_available": "أنت مسجل في طابور " ~ slots.target ~ ".",

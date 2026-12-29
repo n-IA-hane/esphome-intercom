@@ -9,6 +9,12 @@ intents:
   VoipCall:
     data:
     - sentences:
+      - "(chiama|puoi chiamare) {target} {voip_number_type:number_type}"
+      - "(mi passi|passami|mi colleghi|collegami) [a] {target} {voip_number_type:number_type}"
+      slots:
+        voip_response: template
+      response: default
+    - sentences:
       - "(mi passi|passami|mi colleghi|collegami) [a] {target}"
       - "(mi passi|passami) [all']interno {target}"
       - "puoi chiamare {target}"
@@ -177,6 +183,16 @@ intents:
         condition: "always"
       response: default
 lists:
+  voip_number_type:
+    values:
+      - in: "(al|sul) (cellulare|telefonino|mobile)"
+        out: mobile
+      - in: "a casa"
+        out: home
+      - in: "(in ufficio|al lavoro)"
+        out: work
+      - in: "(all'interno|sull'interno)"
+        out: extension
   queue:
     wildcard: true
   target:
@@ -187,7 +203,15 @@ responses:
     VoipCall:
       default: &voip_response >-
         {% set condition = {"unavailable": "quando non sei raggiungibile", "no_answer": "quando non rispondi", "busy": "quando il tuo interno è occupato", "always": "per tutte le chiamate"}.get(slots.target, "") %}
+        {% set labels = {"mobile": "cellulare", "home": "casa", "work": "ufficio", "extension": "interno"} %}
+        {% set options = slots.choices | default([], true) %}
+        {% set choices = labels.items() | selectattr("0", "in", options) | map(attribute=1) | join(", ") %}
         {% set messages = {
+          "contact_number": "Per " ~ slots.target ~ " ho " ~ choices ~ ". Quale chiamo?",
+          "contact_number_missing": ("Non ho un cellulare per " if slots.number_type | default("") == "mobile" else "Non ho questo recapito per ") ~ slots.target ~ "." ~ (" Ho " ~ choices ~ ". Quale chiamo?" if choices else " Chi vuoi chiamare?"),
+          "ambiguous_number": "Per " ~ slots.target ~ " ho più numeri dello stesso tipo. Scegline uno nella rubrica o impostane uno come predefinito.",
+          "ambiguous_contact": "Ho più contatti con questo nome. Mi dici il nome completo o l'interno?",
+          "not_answered": slots.target ~ " non ha risposto. Vuoi provare un altro recapito?",
           "VoipLeaveMessage": "Ti passo la segreteria di " ~ slots.target ~ ".",
           "voicemail_unavailable": "La segreteria di " ~ slots.target ~ " non è disponibile.",
           "queue_available": "Sei in servizio nella coda " ~ slots.target ~ ".",

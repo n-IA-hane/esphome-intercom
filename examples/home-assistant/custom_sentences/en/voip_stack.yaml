@@ -9,6 +9,11 @@ intents:
   VoipCall:
     data:
     - sentences:
+      - "(call|put me through to|connect me to|transfer me to) {target} {voip_number_type:number_type}"
+      slots:
+        voip_response: template
+      response: default
+    - sentences:
       - "(put me through to|connect me to|transfer me to) {target}"
       - "call extension {target}"
       - call {target}
@@ -169,6 +174,16 @@ intents:
         condition: "always"
       response: default
 lists:
+  voip_number_type:
+    values:
+      - in: "on [the] (mobile|cell|cell phone)"
+        out: mobile
+      - in: "at home"
+        out: home
+      - in: "(at work|at the office)"
+        out: work
+      - in: "on [the] extension"
+        out: extension
   queue:
     wildcard: true
   target:
@@ -179,7 +194,15 @@ responses:
     VoipCall:
       default: &voip_response >-
         {% set condition = {"unavailable": "when unavailable", "no_answer": "when unanswered", "busy": "when busy", "always": "for all calls"}.get(slots.target, "") %}
+        {% set labels = {"mobile": "mobile", "home": "home", "work": "work", "extension": "extension"} %}
+        {% set options = slots.choices | default([], true) %}
+        {% set choices = labels.items() | selectattr("0", "in", options) | map(attribute=1) | join(", ") %}
         {% set messages = {
+          "contact_number": "For " ~ slots.target ~ " I have " ~ choices ~ ". Which one should I call?",
+          "contact_number_missing": "I don't have that number for " ~ slots.target ~ "." ~ (" " ~ "I can call " ~ choices ~ ". Which should I use?" if choices else ""),
+          "ambiguous_number": "I have more than one number of that kind for " ~ slots.target ~ ". Choose one in Contacts or set a preferred number.",
+          "ambiguous_contact": "Several contacts share that name. Can you give me a full name or extension?",
+          "not_answered": slots.target ~ " didn't answer. Would you like to try another number?",
           "VoipLeaveMessage": "Connecting you to voicemail for " ~ slots.target ~ ".",
           "voicemail_unavailable": "Voicemail for " ~ slots.target ~ " is unavailable.",
           "queue_available": "You are logged in to " ~ slots.target ~ ".",

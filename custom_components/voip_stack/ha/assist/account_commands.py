@@ -29,6 +29,7 @@ QUEUE_DESCRIPTION = (
 )
 MOBILE_DESCRIPTION = (
     "Enable or disable forwarding to the calling account's own linked mobile. "
+    "Never use this to call a contact's mobile. For that, use the call or transfer tool with number_type=mobile. "
     "Use unavailable for fallback or offline, no_answer for unanswered calls, busy for busy or DND, "
     "and always only when explicitly asked to forward all calls. Never supply a phone number."
 )

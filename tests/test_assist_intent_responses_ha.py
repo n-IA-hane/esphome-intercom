@@ -321,3 +321,30 @@ async def test_article_in_real_contact_wins_over_short_form(hass, contact_direct
     contact_directory([RosterEntry("Ufficio"), RosterEntry("L'Ufficio")])
     result = await assist_intents._resolve_contact_or_area(hass, "l'ufficio")
     assert result.canonical == "L'Ufficio"
+
+
+@pytest.mark.parametrize(("language", "utterance", "person", "kind", "word"), [
+    ("it", "chiama Alex al cellulare", "Alex", "mobile", "cellulare"),
+    ("it", "mi passi Alex in ufficio", "Alex", "work", "ufficio"),
+    ("it", "chiama Alex a casa", "Alex", "home", "casa"),
+    ("it", "chiama Alex all'interno", "Alex", "extension", "interno"),
+    ("cs", "zavolej Alex na mobil", "Alex", "mobile", "mobil"),
+    ("de", "ruf Alex mobil an", "Alex", "mobile", "Handy"),
+    ("en", "call Alex on mobile", "Alex", "mobile", "mobile"),
+    ("fr", "appelle Alex sur son portable", "Alex", "mobile", "portable"),
+    ("ar", "اتصل بأحمد على الجوال", "أحمد", "mobile", "الجوال"),
+])
+async def test_assist_splits_number_type_from_name_before_dialing(
+    hass, monkeypatch, language, utterance, person, kind, word,
+):
+    resolve, calls = await prepare(hass, monkeypatch, language)
+    resolve.return_value = assist_intents.ContactResolution(
+        canonical=person, error="contact_number", choices=(kind, "work" if kind != "work" else "mobile"))
+    response = await async_converse(hass, utterance, None, Context(), language=language)
+    assert resolve.await_count == 1
+    assert resolve.await_args.args[1].casefold() == person.casefold()
+    assert resolve.await_args.kwargs["number_type"] == kind
+    assert not calls
+    speech = response.response.speech["plain"]["speech"]
+    assert word in speech and person in speech
+    assert not any(ch.isdigit() for ch in speech)

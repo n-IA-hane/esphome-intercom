@@ -10,6 +10,11 @@ intents:
   VoipCall:
     data:
       - sentences:
+        - "(appelle|téléphone à|passe-moi) {target} {voip_number_type:number_type}"
+        slots:
+          voip_response: template
+        response: default
+      - sentences:
           - "appelle le poste {target}"
           - "(passe-moi|mets-moi en relation avec) [le poste] {target}"
           - "appel[le] {target}"
@@ -175,6 +180,16 @@ intents:
         condition: "always"
       response: default
 lists:
+  voip_number_type:
+    values:
+      - in: "sur [son] (portable|mobile)"
+        out: mobile
+      - in: "(à la maison|à domicile)"
+        out: home
+      - in: "(au bureau|au travail)"
+        out: work
+      - in: "sur [son] poste"
+        out: extension
   queue:
     wildcard: true
   target:
@@ -185,7 +200,15 @@ responses:
     VoipCall:
       default: &voip_response >-
         {% set condition = {"unavailable": "si tu es injoignable", "no_answer": "si tu ne réponds pas", "busy": "si ta ligne est occupée", "always": "pour tous les appels"}.get(slots.target, "") %}
+        {% set labels = {"mobile": "portable", "home": "domicile", "work": "bureau", "extension": "poste"} %}
+        {% set options = slots.choices | default([], true) %}
+        {% set choices = labels.items() | selectattr("0", "in", options) | map(attribute=1) | join(", ") %}
         {% set messages = {
+          "contact_number": "Pour " ~ slots.target ~ ", j'ai les choix suivants. " ~ choices ~ ". Lequel dois-je appeler ?",
+          "contact_number_missing": "Je n'ai pas ce numéro pour " ~ slots.target ~ "." ~ (" " ~ "Je peux appeler ces numéros. " ~ choices ~ ". Lequel préférez-vous ?" if choices else ""),
+          "ambiguous_number": "Plusieurs numéros de ce type existent pour " ~ slots.target ~ ". Choisissez un numéro dans les contacts ou définissez un numéro préféré.",
+          "ambiguous_contact": "Plusieurs contacts portent ce nom. Pouvez-vous préciser le nom complet ou le poste ?",
+          "not_answered": slots.target ~ " ne répond pas. Voulez-vous essayer un autre numéro ?",
           "VoipLeaveMessage": "Je te passe la messagerie vocale de " ~ slots.target ~ ".",
           "voicemail_unavailable": "La messagerie vocale de " ~ slots.target ~ " est indisponible.",
           "queue_available": "Ta session est ouverte dans la file d'attente " ~ slots.target ~ ".",

@@ -10,6 +10,12 @@ intents:
   VoipCall:
     data:
     - sentences:
+      - "(zavolej|volej) {target} {voip_number_type:number_type}"
+      - "(spoj|přepoj) mě (s|se) {target} {voip_number_type:number_type}"
+      slots:
+        voip_response: template
+      response: default
+    - sentences:
       - "zavolej na linku {target}"
       - "(spoj|přepoj) mě (s|se) {target}"
       - "přepoj mě na [linku] {target}"
@@ -171,6 +177,16 @@ intents:
         condition: "always"
       response: default
 lists:
+  voip_number_type:
+    values:
+      - in: "na mobil"
+        out: mobile
+      - in: "domů"
+        out: home
+      - in: "(do práce|do kanceláře)"
+        out: work
+      - in: "na linku"
+        out: extension
   queue:
     wildcard: true
   target:
@@ -181,7 +197,15 @@ responses:
     VoipCall:
       default: &voip_response >-
         {% set condition = {"unavailable": "při nedostupnosti", "no_answer": "při nepřijetí hovoru", "busy": "při obsazení", "always": "u všech hovorů"}.get(slots.target, "") %}
+        {% set labels = {"mobile": "mobil", "home": "domů", "work": "do práce", "extension": "linka"} %}
+        {% set options = slots.choices | default([], true) %}
+        {% set choices = labels.items() | selectattr("0", "in", options) | map(attribute=1) | join(", ") %}
         {% set messages = {
+          "contact_number": "Pro kontakt " ~ slots.target ~ " mám tyto možnosti. " ~ choices ~ ". Kam mám zavolat?",
+          "contact_number_missing": "Pro kontakt " ~ slots.target ~ " takové číslo nemám." ~ (" " ~ "K dispozici je " ~ choices ~ ". Kam mám zavolat?" if choices else ""),
+          "ambiguous_number": "Kontakt " ~ slots.target ~ " má více čísel tohoto typu. Vyberte číslo v kontaktech nebo nastavte výchozí číslo.",
+          "ambiguous_contact": "Toto jméno má více kontaktů. Řekněte celé jméno nebo linku.",
+          "not_answered": "Kontakt " ~ slots.target ~ " neodpovídá. Mám zkusit jiné číslo?",
           "VoipLeaveMessage": "Přepojuji tě do hlasové schránky kontaktu " ~ slots.target ~ ".",
           "voicemail_unavailable": "Hlasová schránka kontaktu " ~ slots.target ~ " není dostupná.",
           "queue_available": "Ve frontě " ~ slots.target ~ " máš aktivní přihlášení.",
