@@ -9,6 +9,9 @@ import pytest
 
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
+from custom_components.voip_stack.ha.presentation.call_projection import publish_bridge_projection
+from custom_components.voip_stack.pbx.call.phases import LegKind
+from tests.terminal_test_inputs import legacy_intent_for
 from .test_automation_originate_ha import lab as lab
 from .test_dialog_info_ha import blf as blf, subscribe
 
@@ -19,6 +22,62 @@ async def drained(methods):
     async with asyncio.timeout(2):
         while methods.notifiers or any(task.done() for task in methods.tasks):
             await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize("explicit_idle", [True, False])
+async def test_new_dialog_after_timeout_advances_notify_cseq_but_restarts_xml(blf, lab, monkeypatch, explicit_idle):
+    """Some BLF keys compare the last CSeq for the extension even across Call-IDs."""
+    methods, notifications, send = blf
+    if explicit_idle:
+        def presentation(*_):
+            return {"explicit_idle"}
+        monkeypatch.setattr(lab.runtime, "physical_phones", SimpleNamespace(
+            dialog_presentation=presentation, dialog_presentation_batch=lambda: presentation))
+    loop = asyncio.get_running_loop()
+    clock = loop.time
+    offset = 0
+    monkeypatch.setattr(loop, "time", lambda: clock() + offset)
+
+    async def watch(call_id):
+        response = await methods.handle(subscribe(call_id=call_id, cseq=20, expires=3600),
+                                        ("127.0.0.3", 5060), "UDP", send)
+        assert response.status == 200 and dict(response.headers)["Expires"] == "60"
+        response.follow_up_scheduler()
+        return await asyncio.wait_for(notifications.get(), 1)
+
+    initial = await watch("first-watch")
+    call = lab.calls.upsert("office", state="ringing", owner="router", route_kind="sip",
+                            source_endpoint_id="other", dest_endpoint_id="bedroom0")
+    def publish(state):
+        lab.calls.observe_leg(call.call_id, "phone", kind=LegKind.SIP, role="callee",
+                              state=state, endpoint_id="bedroom0")
+        publish_bridge_projection(lab.hass, call)
+
+    lab.calls.claim_endpoint(call.call_id, "bedroom0", role="destination")
+    publish("ringing")
+    ringing = await asyncio.wait_for(notifications.get(), 1)
+    assert b"early" in ringing.body
+    lab.calls.transition(call.call_id, state="in_call")
+    publish("in_call")
+    busy = await asyncio.wait_for(notifications.get(), 1)
+    assert b"confirmed" in busy.body
+    offset = 61
+    terminal = await asyncio.wait_for(notifications.get(), 1)
+    assert dict(terminal.headers)["Subscription-State"] == "terminated;reason=timeout"
+    assert [ringing.cseq, busy.cseq, terminal.cseq] == list(range(initial.cseq + 1, initial.cseq + 4))
+
+    current = await watch("new-watch")
+    assert terminal.cseq < current.cseq < 2**31
+    assert ElementTree.fromstring(current.body).attrib["version"] == "0"
+    assert b"confirmed" in current.body
+    await lab.calls.terminate_call_wait(call.call_id, intent=legacy_intent_for(
+        lab.calls.terminate_call_wait, "remote_hangup"))
+    publish_bridge_projection(lab.hass, call, intent=call.termination_intent)
+    idle = await asyncio.wait_for(notifications.get(), 1)
+    assert idle.cseq == current.cseq + 1
+    assert ElementTree.fromstring(idle.body).attrib["version"] == "1"
+    assert b"confirmed" not in idle.body
+    assert (b"terminated" in idle.body) == explicit_idle
 
 
 @pytest.mark.parametrize("requested,granted", [(3600, 60), (300, 60), (60, 60), (17, 17)])

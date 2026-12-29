@@ -63,6 +63,7 @@ class SipApplicationMethods:
     subscription_rejections: dict[str, tuple[float, int]] = field(default_factory=dict)
     task_failures: int = 0
     peak_notifiers: int = 0
+    _next_blf_cseq: int = field(default=1, init=False)
     signaling_leases: dict[int, asyncio.Task] = field(default_factory=dict)
     event_clients: WeakValueDictionary = field(default_factory=WeakValueDictionary)
     response_cache: dict[tuple, tuple[float, object]] = field(default_factory=dict)
@@ -615,6 +616,10 @@ class SipApplicationMethods:
                 dialog_state = SubscriptionDialog.from_request(request, to_tag)
                 if resumed is not None:
                     dialog_state.local_cseq = resumed[1].next_cseq
+                elif event == "dialog":
+                    # RFC 3261 12.2.1.1 permits a time-based initial CSeq. Some
+                    # line keys retain the previous number across a new Call-ID.
+                    dialog_state.local_cseq = max(self._next_blf_cseq, int(time.time()) >> 1)
         except sip.SipError:
             return SipRequestResult(400, "Bad Request")
         except ValueError:
@@ -1032,6 +1037,8 @@ class SipApplicationMethods:
                         return
                     follow_up = replace(pending.follow_up, cseq=subscription.dialog.next_cseq())
                     if subscription.event == "dialog":
+                        # Reopening a watch can be faster than the clock tick.
+                        self._next_blf_cseq = max(self._next_blf_cseq, subscription.dialog.local_cseq)
                         body = re.sub(rb'version="[0-9]+"',
                                       f'version="{subscription.dialog_version}"'.encode(), follow_up.body, count=1)
                         subscription.dialog_version = (subscription.dialog_version + 1) & 0xFFFFFFFF
