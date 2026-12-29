@@ -79,6 +79,12 @@ internal call the requested account must be the current visible party. A
 different registration on the same account keeps its own capabilities.
 The directory name stays on the calling side.
 
+The public profile for the Fanvil X3U Pro also requests this header. For an
+already provisioned phone, update its pinned profile in VoIP Stack to get
+the new setting. The PBX sends the name during ringing or early media and
+again at answer. The phone's local directory and caller ID priority can
+affect what appears on its display.
+
 For phones supporting `caller_image_png_96`, check the name and picture together,
 both on an incoming INVITE with From alone and on responses to an outgoing
 call. A handset set to read only asserted names may display an unknown caller

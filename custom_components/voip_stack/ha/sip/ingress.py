@@ -132,7 +132,7 @@ class SipIngressPolicy:
         if (result.icon_updates and not result.icon_updates.withheld
                 and not result.received_via_trunk and result.offer_contact
                 and len(result.offer_contact.contact_leases) == 1):
-            from functools import partial
+            from functools import lru_cache, partial
             from ...core.sip import parse_sip_uri
             from ...drivers.sip.caller_icons import icon_identity
             from ...drivers.sip.sip_server_state import CalledDisplay
@@ -151,12 +151,20 @@ class SipIngressPolicy:
             if (not result.replaces and (public_number or asserted)
                     and (uri := icon_identity(request, "To")) and parse_sip_uri(uri).user == number):
                 args = (result.call_id, result.identified_source_endpoint_id, number)
-                resolve = (partial(self._called_party, *args) if public_number
-                           else partial(connected_phone_name, self.hass, lease, *args))
+                if public_number:
+                    # The responses and UPDATE share one contact. A new book or
+                    # viewer must re-evaluate visibility before showing it again.
+                    @lru_cache(maxsize=1)
+                    def lookup(book, viewer):
+                        return book.listed_number(number, viewer)
+
+                    resolve = partial(self._called_party, *args, lookup)
+                else:
+                    resolve = partial(connected_phone_name, self.hass, lease, *args)
                 result = replace(result, called_display=CalledDisplay(resolve, asserted=asserted))
         return result
 
-    def _called_party(self, call_id: str, endpoint_id: str, number: str) -> tuple[str, str]:
+    def _called_party(self, call_id: str, endpoint_id: str, number: str, lookup) -> tuple[str, str]:
         """Resolve the visible name and photo together on the original direct trunk route."""
         from ..configuration.destination_visibility import viewer_id
         from ..configuration.entry import config_entry
@@ -183,7 +191,7 @@ class SipIngressPolicy:
                 return "", ""
             return row.name, ""
         book = runtime.directory.contact_book
-        contact = book.listed_number(number, viewer) if book else None
+        contact = lookup(book, viewer) if book else None
         return (contact.display_name(), contact.photo) if contact else ("", "")
 
     def codec_policy_for_invite(self, initial: SipInitialInvite) -> CodecPolicy:

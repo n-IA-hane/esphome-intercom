@@ -36,6 +36,23 @@ def test_italian_caller_lookup_accepts_national_and_international_numbers():
         assert book.caller_name(caller) == ""
 
 
+@pytest.mark.parametrize(("region", "national", "country_code"), [
+    ("IT", "3205550103", "39"),
+    ("US", "2025550103", "1"),
+    ("FI", "401234567", "358"),
+])
+def test_called_number_accepts_country_prefix_changes_but_never_only_a_suffix(region, national, country_code):
+    stored = "+" + country_code + national
+    entry = Contact("first", MANUAL_SOURCE, "Alex", numbers=with_e164([ContactNumber(stored)], region))
+    book = ContactBook([entry], {}, region)
+    for dialed in (stored, national):
+        assert book.listed_number(dialed, "desk").id == entry.id
+        assert book.caller_name(dialed) == entry.name
+    for other in (national[:-1] + "4", national[:-1] + "8", "9" + national[1:], national[-6:]):
+        assert book.listed_number(other, "desk") is None
+        assert book.caller_name(other) == ""
+
+
 def mk(cid, source, name, *raws, **kw):
     numbers = with_e164([ContactNumber(raw=r) for r in raws], REGION)
     return Contact(id=cid, source_id=source, name=name, numbers=numbers, **kw)

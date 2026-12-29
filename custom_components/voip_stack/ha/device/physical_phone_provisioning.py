@@ -1367,7 +1367,7 @@ class PhysicalPhoneProvisioner:
 
     def contact_presentation(self, lease):
         """One registered handset owns both its image and connected-line policy."""
-        if not self.catalog.sources or not self.owned():
+        if not self.owned() or not (self.catalog.sources or self.files):
             return frozenset()
         registrar = self.runtime.services.get("registrar")
         endpoint = self.runtime.endpoints.by_username(lease.account_username)
@@ -1377,9 +1377,18 @@ class PhysicalPhoneProvisioner:
             if not phone.get("enabled", True) or not any(
                     line["endpoint_id"] == endpoint.endpoint_id for line in phone["lines"]):
                 continue
-            source = self.catalog.current_source(phone)
-            if source is None or not (options := source.presentation.get(phone["profile_id"])):
-                continue
+            if phone.get("catalog_origin"):
+                source = self.catalog.current_source(phone)
+                if source is None or not (options := source.presentation.get(phone["profile_id"])):
+                    continue
+            else:
+                # The verified public bundle can request the connected name.
+                # It cannot opt into a private image format or BLF policy.
+                prepared = self.files.get(identity)
+                if (not prepared or prepared.profile["capabilities"].get("connected_pai") is not True
+                        or prepared.dependencies.phone != _freeze(_render_inventory(phone))):
+                    continue
+                options = frozenset({"connected_pai"})
             state = self.states.get(identity, {})
             host = state.get("device_download_host")
             if not host or state.get("device_download_identity") != phone_enrollment_identity(phone):

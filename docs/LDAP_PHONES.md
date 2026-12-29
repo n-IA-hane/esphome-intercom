@@ -151,7 +151,9 @@ route a synced contact's name.
 
 Standard LDAP searches keep SIP accounts and linked contacts on separate
 rows. This keeps both numbers reachable on desk phones that display only the
-first telephone number. Clients that request `voipSipAccount` explicitly
+first telephone number. For example, searching a colleague's mobile number
+still returns their name when a desk phone with that same name registers
+on their extension. Clients that request `voipSipAccount` explicitly
 receive grouped entries.
 
 The ESP phonebook requests `voipSipAccount`, `voipNumberLabel` and

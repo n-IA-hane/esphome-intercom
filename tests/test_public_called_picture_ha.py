@@ -4,7 +4,7 @@ from dataclasses import replace
 from io import BytesIO
 import socket
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
@@ -36,7 +36,7 @@ from .test_contact_book_directory_ha import book_lab as book_lab
 from .test_contact_photo_http_ha import png
 from .test_phone_profile_cache import supplemental_bundle
 from .test_physical_phone_runtime_ha import (
-    add, hass_config_dir as hass_config_dir, hass_storage as hass_storage, phone,
+    add, cached_profile, hass_config_dir as hass_config_dir, hass_storage as hass_storage, phone,
 )
 from .test_sip_capabilities_ha import wait_until
 from .test_trunk_calls_ha import lab as lab, trunks as trunks
@@ -108,24 +108,36 @@ async def called_directory(trunks, book_lab, tmp_path):
             entry.mock_state(hass, previous)
 
 
-@pytest.fixture
-async def managed_caller(called_directory, book_lab, monkeypatch):
+@pytest.fixture(params=["local", "public"])
+async def managed_caller(called_directory, book_lab, monkeypatch, request):
     hass, entry, runtime = book_lab.hass, book_lab.entry, book_lab.runtime
     # Model the isolated address pair as a private LAN. Production excludes loopback.
     monkeypatch.setattr(phone_sync, "private_address", lambda host: host == HOST)
     monkeypatch.setattr(network, "async_get_adapters", AsyncMock(return_value=[{"enabled": True,
         "ipv4": [{"address": "127.0.0.1", "network_prefix": 24}]}]))
-    bundle = supplemental_bundle(template="<phone>{{ lines[0].username }}</phone>")
-    remove = async_register_phone_profiles(hass, "test_phones", lambda: bundle,
-        presentation={"demo/desk": FEATURES})
+    template = "<phone>{{ lines[0].username }}</phone>"
+    public = request.param == "public"
+    if not public:
+        bundle = supplemental_bundle(template=template)
+        remove = async_register_phone_profiles(hass, "test_phones", lambda: bundle,
+            presentation={"demo/desk": FEATURES})
     manager = runtime.physical_phones = PhysicalPhoneProvisioner(hass, entry)
     manager.store = Store(hass, 1, f"voip_stack.physical_phones.{entry.entry_id}", atomic_writes=True)
     transport, caller = await hass.loop.create_datagram_endpoint(WirePhone, local_addr=(HOST, 0))
     caller.contact = caller
     listener = ("127.0.0.1", runtime.transport_config["sip_port"])
     try:
-        data = phone(profile_id="demo/desk", catalog_origin="test_phones", host=HOST,
-                     catalog_revision=bundle[0]["catalog_revision"], lines=[{"slot": "1", "endpoint_id": "sip:400"}])
+        lines = [{"slot": "1", "endpoint_id": "sip:400"}]
+        if public:
+            data = phone(catalog_commit="a"*40, host=HOST, lines=lines)
+            profile, templates = cached_profile()
+            profile["id"] = data["profile_id"]
+            profile["capabilities"]["connected_pai"] = True
+            templates["templates/config.jinja2"] = template
+            manager.catalog.async_profile = AsyncMock(return_value=(profile, templates))
+        else:
+            data = phone(profile_id="demo/desk", catalog_origin="test_phones", host=HOST,
+                         catalog_revision=bundle[0]["catalog_revision"], lines=lines)
         add(book_lab, data)
         await manager.async_prepare(data)
         delivered = await manager.async_file(data["phone_id"], data["provisioning_token"], data["mac"] + ".cfg",
@@ -134,13 +146,15 @@ async def managed_caller(called_directory, book_lab, monkeypatch):
         wire = SimpleNamespace(lab=book_lab, registrar=sip_registrar(hass), listener=listener, a=caller)
         binding = await register_phone(wire, username="400", outbound=False)
         lease = ContactLease("400", binding.contact_uri, binding.capability_generation)
-        assert manager.contact_presentation(lease) == FEATURES
-        yield caller, listener
+        assert manager.contact_presentation(lease) == ({"connected_pai"} if public else FEATURES)
+        assert not manager.contact_presentation(replace(lease, generation="old"))
+        yield caller, listener, public
     finally:
         transport.close()
         await manager.async_close()
         runtime.physical_phones = None
-        remove()
+        if not public:
+            remove()
 
 
 def pcma(host, port):
@@ -148,10 +162,14 @@ def pcma(host, port):
             f"m=audio {port} RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=ptime:20\r\na=sendrecv\r\n").encode()
 
 
+@pytest.mark.parametrize("dialed", [NUMBER, "+39" + NUMBER, "0039" + NUMBER])
 async def test_public_mobile_uses_linked_person_in_early_media_and_answer(
-    trunks, called_directory, managed_caller, monkeypatch,
+    trunks, called_directory, managed_caller, monkeypatch, dialed,
 ):
-    caller, listener = managed_caller
+    caller, listener, public = managed_caller
+    book = trunks.runtime.directory.contact_book
+    lookup = Mock(wraps=book.listed_number)
+    monkeypatch.setattr(book, "listed_number", lookup)
     provider = trunks.phones[0]
     provider.auto_answer = False
     respond = provider.respond
@@ -168,7 +186,7 @@ async def test_public_mobile_uses_linked_person_in_early_media_and_answer(
 
     monkeypatch.setattr(provider, "respond", respond_with_early_media)
     ids = sip.SipDialogIds(call_id=sip.make_call_id("mobile"), local_tag=sip.make_tag())
-    target = str(sip.SipUri(NUMBER, *listener))
+    target = str(sip.SipUri(dialed, *listener))
     local = str(sip.SipUri("400", *caller.address))
     headers = sip.dialog_headers(request_uri=target, local_uri=local, remote_uri=target,
         contact_uri=local, dialog=ids, method="INVITE", content_type="application/sdp")
@@ -177,8 +195,9 @@ async def test_public_mobile_uses_linked_person_in_early_media_and_answer(
         invite = sip.build_request("INVITE", target, headers, pcma(*media.getsockname()))
         request = await send_authenticated_invite(caller.transport, listener, invite, caller.receive, "400", PASSWORD)
         progress, _ = await caller.receive(status=183)
-        assert sip.parse_sip_uri(provider.last_request.uri).user == NUMBER
+        assert sip.parse_sip_uri(provider.last_request.uri).user == dialed
         assert not provider.last_request.header("Caller-Image")
+        assert NAME not in provider.last_request.header("P-Asserted-Identity")
         assert progress.body and b"PCMA/8000" in progress.body
         sequence = sip.parse_cseq(request.header("CSeq")).number
         prack_uri = sip.name_addr_uri(progress.header("Contact"))
@@ -210,12 +229,18 @@ async def test_public_mobile_uses_linked_person_in_early_media_and_answer(
             for reply in (progress, answer):
                 assert sip.name_addr_display_name(reply.header("To")) == NAME
                 assert sip.name_addr_display_name(reply.header("P-Asserted-Identity")) == NAME
-                assert not reply.header("Call-Info")
-            missing = {reply.status_code for reply in (progress, answer) if not reply.header("Caller-Image")}
-            assert not missing, f"No caller portrait on SIP responses {missing}"
-            await called_directory(answer.header("Caller-Image"))
+                assert sip.parse_sip_uri(reply.header("P-Asserted-Identity")).user == dialed
+                if public:
+                    assert not reply.header("Caller-Image")
+                    assert sip.call_info_icon(reply).endswith(".jpg")
+                else:
+                    assert not reply.header("Call-Info")
+                    assert reply.header("Caller-Image")
+            if not public:
+                await called_directory(answer.header("Caller-Image"))
             assert sip.name_addr_display_name(update.header("From")) == NAME
             assert update.header("Caller-Image") == answer.header("Caller-Image")
+            assert lookup.call_count == 1
         finally:
             send("BYE", sequence + 2)
             await caller.receive(status=200)
