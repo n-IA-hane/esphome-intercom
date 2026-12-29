@@ -2910,10 +2910,10 @@
       "message": "Choisissez un pipeline Assist avec reconnaissance et synthèse vocales."
     },
     "question_failed": {
-      "message": "Impossible de terminer la question. Vérifiez les services vocaux et le son de l’appel."
+      "message": "Impossible de terminer la question. Vérifiez les services vocaux et le son de l'appel."
     },
     "call_result_requires_automation": {
-      "message": "Pour obtenir le résultat de l’appel, choisissez un contact Automatisation comme appelant."
+      "message": "Pour obtenir le résultat de l'appel, choisissez un contact Automatisation comme appelant."
     }
   },
   "device": {
@@ -4235,7 +4235,7 @@
           "description": "Allow receiving video independently of the local camera."
         },
         "return_result": {
-          "name": "Renvoyer le résultat de l’appel",
+          "name": "Renvoyer le résultat de l'appel",
           "description": "Pour les appels depuis un contact Automatisation. Utilisez une variable de réponse pour gérer une ligne occupée, un refus ou une absence de réponse."
         }
       },
@@ -5510,7 +5510,7 @@
     },
     "ask_question": {
       "name": "Poser une question",
-      "description": "Posez une question pendant l’appel du contact Automatisation. Enregistrez la réponse dans une variable pour l’étape suivante.",
+      "description": "Posez une question pendant l'appel du contact Automatisation. Enregistrez la réponse dans une variable pour l'étape suivante.",
       "fields": {
         "message": {
           "name": "Question à lire à voix haute"
@@ -5525,11 +5525,11 @@
         },
         "timeout": {
           "name": "Délai de réponse",
-          "description": "L’écoute commence à la fin de la question. Ce délai s’applique à chaque tentative."
+          "description": "L'écoute commence à la fin de la question. Ce délai s'applique à chaque tentative."
         },
         "retries": {
           "name": "Répétitions",
-          "description": "Répéter après un silence ou une réponse non reconnue. Choisissez zéro pour ne poser la question qu’une fois."
+          "description": "Répéter après un silence ou une réponse non reconnue. Choisissez zéro pour ne poser la question qu'une fois."
         },
         "call_id": {
           "name": "Call ID",

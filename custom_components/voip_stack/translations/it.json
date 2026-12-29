@@ -2910,10 +2910,10 @@
       "message": "Scegli una pipeline Assist con riconoscimento e sintesi vocale."
     },
     "question_failed": {
-      "message": "Non è stato possibile completare la domanda. Controlla i servizi vocali e l’audio della chiamata."
+      "message": "Non è stato possibile completare la domanda. Controlla i servizi vocali e l'audio della chiamata."
     },
     "call_result_requires_automation": {
-      "message": "Per ottenere l’esito della chiamata, seleziona un contatto Automazione come chiamante."
+      "message": "Per ottenere l'esito della chiamata, seleziona un contatto Automazione come chiamante."
     }
   },
   "device": {
@@ -4235,7 +4235,7 @@
           "description": "Consente di ricevere video indipendentemente dalla videocamera locale."
         },
         "return_result": {
-          "name": "Restituisci l’esito della chiamata",
+          "name": "Restituisci l'esito della chiamata",
           "description": "Per le chiamate da un contatto Automazione. Usa una variabile di risposta per decidere cosa fare se il numero è occupato, la chiamata viene rifiutata o nessuno risponde."
         }
       },
@@ -5521,11 +5521,11 @@
         },
         "pipeline_id": {
           "name": "Pipeline Assist",
-          "description": "Usa la voce e il riconoscimento vocale dell’assistente preferito. Qui puoi sceglierne un altro."
+          "description": "Usa la voce e il riconoscimento vocale dell'assistente preferito. Qui puoi sceglierne un altro."
         },
         "timeout": {
           "name": "Tempo per rispondere",
-          "description": "L’ascolto inizia alla fine della domanda. Questo tempo vale per ogni tentativo."
+          "description": "L'ascolto inizia alla fine della domanda. Questo tempo vale per ogni tentativo."
         },
         "retries": {
           "name": "Ripetizioni",
