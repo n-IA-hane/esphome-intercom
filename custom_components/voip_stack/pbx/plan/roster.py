@@ -377,30 +377,42 @@ def find_entry(entries: Iterable[RosterEntry], target: str, *, include_extension
 def merge_roster_overrides(entries: list[RosterEntry], overrides: list[RosterEntry]) -> list[RosterEntry]:
     """Apply manual phonebook overlays without duplicating discovered endpoints."""
 
-    norm = normalize_roster_key
-
     merged = list(entries)
+    if not overrides:
+        return merged
+
+    def keys(row: RosterEntry):
+        for alias in {normalize_roster_key(row.id), normalize_roster_key(row.dial_name)}:
+            if alias:
+                yield "alias", alias
+        if row.reference.device_id:
+            yield "device", row.reference.device_id
+        if row.reference.endpoint_id:
+            yield "endpoint", row.reference.endpoint_id
+
+    positions: dict[tuple[str, str], set[int]] = {}
+
+    def remember(index: int, row: RosterEntry) -> None:
+        for key in keys(row):
+            positions.setdefault(key, set()).add(index)
+
+    for index, row in enumerate(merged):
+        remember(index, row)
     for override in overrides:
-        override_keys = {norm(override.id), norm(override.dial_name)}
-        override_keys.discard("")
-        index = -1
-        for pos, entry in enumerate(merged):
-            entry_keys = {norm(entry.id), norm(entry.dial_name)}
-            entry_keys.discard("")
-            same_device = (override.reference.device_id and
-                           override.reference.device_id == entry.reference.device_id)
-            same_endpoint = (override.reference.endpoint_id and
-                             override.reference.endpoint_id == entry.reference.endpoint_id)
-            # A contact's label or id can match a registered account. Keep its
-            # number on its own row when the registrar replaces the peer.
-            if same_device or same_endpoint or (override_keys & entry_keys
-                    and not (override.metadata.get("contact_source") and entry.addressing.managed_account)):
-                index = pos
-                break
+        # Keep the first eligible row across every key. An address-book label
+        # can match an account, but only an explicit id can override that peer.
+        candidates = (pos for key in keys(override) for pos in positions.get(key, ())
+                      if key[0] != "alias" or not (override.metadata.get("contact_source")
+                                                  and merged[pos].addressing.managed_account))
+        index = min(candidates, default=-1)
         if index < 0:
+            remember(len(merged), override)
             merged.append(override)
             continue
         current = merged[index]
+        # An overlay can replace names and ids. Retire only this row's keys.
+        for key in keys(current):
+            positions[key].remove(index)
         metadata = dict(current.metadata)
         metadata.update({key: value for key, value in override.metadata.items() if value not in (None, "")})
         merged[index] = RosterEntry(
@@ -422,4 +434,5 @@ def merge_roster_overrides(entries: list[RosterEntry], overrides: list[RosterEnt
                 override.reference.device_id or current.reference.device_id,
             ),
         )
+        remember(index, merged[index])
     return merged

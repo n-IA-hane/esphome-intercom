@@ -284,6 +284,36 @@ class RouterContractTest(unittest.TestCase):
         self.assertEqual(merged[0].number, "200")
         self.assertEqual(merged[0].metadata["sip_transport"], "udp")
 
+    def test_overrides_choose_first_eligible_row_across_aliases_and_explicit_ids(self):
+        account = roster.RosterEntry("418", name="Avery Example",
+            metadata={"endpoint_kind": "sip_account", "endpoint_id": "sip:418", "device_id": "desk"})
+        contact = roster.RosterEntry("card", name="avery-example", address="192.0.2.2")
+        later = roster.RosterEntry("later", name="Other", metadata={"endpoint_id": "last"})
+        update = roster.RosterEntry("new", name="Avery%20Example", number="5550100",
+            metadata={"contact_source": "manual", "endpoint_id": "last"})
+        # The account is ineligible by label. The first matching contact
+        # precedes the later explicit endpoint, as in the ordered scan.
+        rows = roster.merge_roster_overrides([account, contact, later], [update])
+        self.assertEqual([row.id for row in rows], ["418", "new", "later"])
+        self.assertEqual(rows[1].address, contact.address)
+        self.assertIs(rows[0], account)
+        self.assertIs(rows[2], later)
+        explicit = roster.RosterEntry("fixed", metadata={"contact_source": "manual", "device_id": "desk"})
+        self.assertEqual(roster.merge_roster_overrides([account], [explicit])[0].id, "fixed")
+
+    def test_later_overrides_see_current_aliases_and_device_ids_only(self):
+        first = roster.RosterEntry("original", name="Old name", address="192.0.2.1",
+            metadata={"endpoint_id": "desk", "device_id": "previous"})
+        renamed = roster.RosterEntry("new", name="New name",
+            metadata={"endpoint_id": "desk", "device_id": "replacement"})
+        added = roster.RosterEntry("original", name="Old name", address="192.0.2.2",
+            metadata={"device_id": "previous"})
+        update_new = roster.RosterEntry("a", name="NEW-name", number="100")
+        update_added = roster.RosterEntry("b", name="old.name", number="200")
+        rows = roster.merge_roster_overrides([first], [renamed, added, update_new, update_added])
+        self.assertEqual([(row.id, row.number, row.address) for row in rows],
+                         [("a", "100", first.address), ("b", "200", added.address)])
+
     def test_ha_router_decodes_sip_uri_user_for_phonebook_lookup(self) -> None:
         entries = roster.parse_roster_json(
             [
