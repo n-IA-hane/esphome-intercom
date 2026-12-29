@@ -25,6 +25,8 @@ class AssistCall(LocalCallApplication):
 
     owner: ClassVar[str] = "assist"
     resource_prefix: ClassVar[str] = "assist_application"
+    # Keep the caller's first syllable across the quiet end of synthesized speech.
+    reply_preroll_ms: ClassVar[int] = 160
     conversation: AssistConversation | None = None
     consumer_task: asyncio.Task[None] | None = None
     policy: Assist | None = None

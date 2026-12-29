@@ -25,6 +25,7 @@ from .test_automation_originate_ha import (
     PHONE_PASSWORD, assert_call_resources_released, register_client_capabilities, register_shared_phone,
 )
 from .test_queue_call_ha import lab as lab, queue_lab as queue_lab, trunks as trunks
+from .test_sip_audio_conference_ha import isolated_room as isolated_room
 from .test_sip_capabilities_ha import wait_until
 
 pytestmark = pytest.mark.ha
@@ -197,13 +198,13 @@ async def test_registered_pcmu_redial_after_hangup_during_intent(queue_lab, monk
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("codec", ["L16", "OPUS"])
-async def test_empty_transcripts_silently_reopen_the_same_call(queue_lab, monkeypatch, hass_storage, tmp_path, codec):
+async def test_empty_transcripts_silently_reopen_the_same_call(isolated_room, monkeypatch, hass_storage, tmp_path, codec):
     """The telephone detects real speech. Only a nonempty transcript reaches the agent."""
     from custom_components.voip_stack.core import rtp
     from custom_components.voip_stack.core.opus_codec import OpusDecoder, OpusEncoder
     from .test_automation_originate_ha import PHONE_CAPABILITIES
 
-    lab, hass = queue_lab, queue_lab.hass
+    lab, hass = isolated_room, isolated_room.hass
     hass.config.config_dir = str(tmp_path)
     commands, events, expected = [], [], []
 
@@ -215,6 +216,25 @@ async def test_empty_transcripts_silently_reopen_the_same_call(queue_lab, monkey
 
     speech = await _install_pipeline(hass, hass_storage, monkeypatch, agent)
     observe = phone_assist.AssistConversation._pipeline_event
+
+    class PaddedReply(Reply):
+        async def async_stream_result(self):
+            # A zero-mean signal avoids the codec's DC filter ringing into
+            # the next turn. Synthesized speech ends with 100 ms of quiet.
+            yield struct.pack("<4h", 4161, 0, -4161, 0) * 400
+            yield bytes(3200)
+
+    monkeypatch.setattr(tts, "async_get_stream", lambda *_: PaddedReply())
+    onsets = []
+    receive = phone_assist.PcmInput.__anext__
+
+    async def observe_input(reader):
+        frame = await receive(reader)
+        if events and events[-1] == "tts-end":
+            onsets.append(max(abs(s) for s, in struct.iter_unpack("<h", frame)))
+        return frame
+
+    monkeypatch.setattr(phone_assist.PcmInput, "__anext__", observe_input)
 
     def record(self, turn, event):
         if event.type in {"error", "tts-end"}:
@@ -262,12 +282,36 @@ async def test_empty_transcripts_silently_reopen_the_same_call(queue_lab, monkey
                 await asyncio.sleep(.02)
                 if media.counters["pipeline_runs"] == turn:
                     break
+            sounded = False
+            if text.strip():
+                # Answer right after the last voiced packet, without waiting
+                # for the PBX to declare itself ready. A single 20 ms word
+                # onset must reach the next listener, even in the TTS padding.
+                async with asyncio.timeout(3):
+                    while True:
+                        raw = await hass.loop.sock_recv(audio, 4096)
+                        payload = rtp.parse_packet(raw).payload
+                        pcm = decoder.decode(payload) if opus else payload
+                        if any(abs(s) > 200 for s, in struct.iter_unpack("<h", pcm)):
+                            sounded = True
+                            break
+                    for _ in range(5):
+                        raw = await hass.loop.sock_recv(audio, 4096)
+                        if opus:
+                            decoder.decode(rtp.parse_packet(raw).payload)
+                marker = struct.pack("<4h" if opus else ">4h", 13000, 0, -13000, 0) * 80
+                packet = rtp.RtpPacket(fmt.payload_type, sequence, sequence * fmt.rtp_timestamp_step,
+                                       1234567, encoder.encode(marker) if opus else marker)
+                await hass.loop.sock_sendto(audio, rtp.build_packet(packet), target)
+                sequence += 1
             await wait_until(lambda: not session.live or (media._accepting_input and media._input is not reader))
+            if text.strip():
+                await wait_until(lambda: onsets)
+                assert onsets[0] > 5000
             assert events == expected
             assert session.live and lab.calls.get_session(dialog.call_id) is session
             assert media.counters["speech_gate_opens"] == media.counters["pipeline_runs"] == turn
             assert commands == (["Check the lights"] if turn >= 3 else [])
-            sounded = False
             while True:
                 try:
                     raw, sender = audio.recvfrom(2000)

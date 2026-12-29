@@ -230,3 +230,114 @@ async def test_internal_sip_caller_uses_account_name_and_extension_before_first_
     finally:
         heard.set()
         await client.close()
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("direction", ["sendrecv", "sendonly", "inactive"])
+async def test_remote_hold_during_assist_greeting_preserves_the_conversation(
+    isolated_room, hass_storage, tmp_path, monkeypatch, direction,
+):
+    """The caller holds the SIP dialog while the last greeting samples are queued."""
+    from pathlib import Path
+    import subprocess
+
+    state, hass = isolated_room, isolated_room.hass
+    hass.config.config_dir = str(tmp_path)
+    held = asyncio.Event()
+    turns = []
+
+    async def agent(*, text, conversation_id, **kwargs):
+        turns.append((conversation_id, text))
+        response = intent.IntentResponse(language="en")
+        response.async_set_speech("Voice reply")
+        return conversation.ConversationResult(response=response, conversation_id=conversation_id)
+
+    class Greeting(Reply):
+        async def async_stream_result(self):
+            # Distinguish the greeting from the reply after resume on the wire.
+            yield b"\x18\x18" * 1600
+            await held.wait()
+            yield b"\x18\x18" * 4800
+
+    await _install_pipeline(hass, hass_storage, monkeypatch, agent)
+    monkeypatch.setattr(tts, "async_get_stream", lambda *_: Greeting() if len(turns) == 1 else Reply())
+    profile = add_profile(hass, name="Office", extension="1000", pipeline="repeat", advanced_call_context=True)
+    state.roster.append(profile.roster_entry())
+    state.runtime.directory.replace(state.roster)
+    await register_shared_phone(state, 1, network=True, expires=0)
+    client, audio = await state.caller("bedroom1")
+    await register_client_capabilities(state, 1, client, PHONE_CAPABILITIES)
+    voice = await asyncio.to_thread(subprocess.check_output, [
+        "ffmpeg", "-nostdin", "-v", "error", "-i", str(Path(__file__).parents[1] / "assets/sounds/available.flac"),
+        "-f", "s16be", "-ac", "1", "-ar", "16000", "pipe:1",
+    ])
+    try:
+        result = await client.invite(target="1000", remote_host="127.0.0.1",
+            remote_sip_port=state.runtime.transport_config["sip_port"], timeout=3)
+        if result == "ringing":
+            result = await client.wait_for_final(timeout=3)
+        assert result == "in_call"
+        session = state.calls.get_session(client.dialog_ids.call_id)
+        application = session.control.application
+        media = application.media
+        offer = client.dialog.local_sdp_body
+
+        async def reoffer(mode):
+            previous = client.dialog
+            candidate = await client.async_prepare_video_reinvite(local_video_rtp_port=0,
+                video_formats=(), video_direction="inactive", session_refresh=True,
+                offer_template=offer.replace("a=sendrecv", "a=" + mode), timeout=3)
+            assert candidate is not None and client.commit_prepared_reinvite(previous, candidate)
+            assert candidate.local_audio_direction == mode
+            assert candidate.remote_audio_direction == ("recvonly" if mode == "sendonly" else mode)
+            await wait_until(lambda: media.can_send == (mode == "sendrecv"))
+
+        async def hear(sample):
+            async with asyncio.timeout(3):
+                while sample * 20 not in rtp.parse_packet(await hass.loop.sock_recv(audio, 4096)).payload:
+                    pass
+
+        await hear(b"\x18\x18")
+        playback = media.output_playback.active
+        assert playback is not None and not media._accepting_input
+        await reoffer(direction)
+        held.set()
+        await wait_until(lambda: not session.live or media.output_playback.active is None)
+        assert session.live and playback.error is None
+
+        seq = 0
+
+        async def speak():
+            nonlocal seq
+            dialog = client.dialog
+            for start in range(0, len(voice), 640):
+                payload = voice[start:start + 640].ljust(640, b"\0")
+                packet = rtp.RtpPacket(dialog.send_format.payload_type, seq, seq * 320, 1234567, payload)
+                await hass.loop.sock_sendto(audio, rtp.build_packet(packet), (dialog.remote_rtp_host, dialog.remote_rtp_port))
+                seq += 1
+                await asyncio.sleep(.02)
+                if len(turns) > 1:
+                    break
+
+        if direction == "sendonly":
+            # A SIP peer can send an audible announcement while on hold.
+            await wait_until(lambda: media._accepting_input)
+            await speak()
+            assert media.counters["rx_suppressed"] > 0
+            assert media.counters["speech_gate_opens"] == 0
+            assert len(turns) == 1
+        if direction != "sendrecv":
+            await reoffer("sendrecv")
+        await wait_until(lambda: media._accepting_input)
+        assert state.calls.get_session(client.dialog_ids.call_id) is session
+        assert session.control.application is application
+        await speak()
+        await wait_until(lambda: media._accepting_input and len(turns) == 2)
+        assert turns[1] == (turns[0][0], "Hello")
+        await hear(b"\x10\x41")
+        assert await client.terminate(timeout=1) == "remote_hangup"
+        await asyncio.wait_for(session.terminated.wait(), 3)
+        assert_call_resources_released(state)
+    finally:
+        held.set()
+        await client.close()

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from abc import ABC, abstractmethod
+from collections import deque
 from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping, MutableMapping
 import contextlib
 from fractions import Fraction
@@ -89,6 +90,7 @@ class ApplicationPcmAttachment(ABC):
         self._consumer_task: asyncio.Task[None] | None = None
         self._tx_task: asyncio.Task[None] | None = None
         self._input: PcmInput | None = None
+        self._reply: deque[tuple[float, bytes]] | None = None
         self._start_lock, self._stop_lock = asyncio.Lock(), asyncio.Lock()
         self._cleanup_done = asyncio.Event()
         self._completed = self._accepting_input = False
@@ -118,8 +120,21 @@ class ApplicationPcmAttachment(ABC):
     def observe_pcm(self, callback: Callable[[bytes, AudioFormat], None]) -> Callable[[], None]:
         return self.audio_leg.observe_pcm(callback)
 
+    def _cancel_reply(self) -> None:
+        if self._reply is not None:
+            self._reply = None
+            if (control := getattr(self.audio_leg, "control", None)) is not None:
+                control.input(self, False)
+
     def _receive_pcm(self, frame: bytes, _format: AudioFormat) -> None:
         if self.closed.is_set():
+            return
+        # A caller on hold can send music in place of microphone audio.
+        if not self.can_send and getattr(self.application, "reply_preroll_ms", 0):
+            self.counters["rx_suppressed"] += 1
+            return
+        if self._reply is not None:
+            self._reply.append((asyncio.get_running_loop().time(), frame))
             return
         if not self._accepting_input:
             self.counters["rx_suppressed"] += 1
@@ -293,6 +308,8 @@ class ApplicationPcmAttachment(ABC):
                 break
 
     def _drain_rx(self) -> None:
+        if self._reply is not None:
+            self._reply.clear()
         while not self.rx_queue.empty():
             with contextlib.suppress(asyncio.QueueEmpty):
                 self.rx_queue.get_nowait()
@@ -301,7 +318,13 @@ class ApplicationPcmAttachment(ABC):
         """Open an exact reader that releases only its own receive queue."""
         if self.closed.is_set() or self._input is not None or self._accepting_input:
             raise RuntimeError("Local call audio is closed or already has an input consumer")
+        reply, self._reply = self._reply, None
         self._drain_rx()
+        if reply:
+            earliest = asyncio.get_running_loop().time() - getattr(self.application, "reply_preroll_ms", 0) / 1000
+            for timestamp, frame in reply:
+                if timestamp >= earliest:
+                    self.rx_queue.put_nowait(frame)
 
         def release() -> None:
             if self._input is reader:
@@ -314,7 +337,7 @@ class ApplicationPcmAttachment(ABC):
         reader = PcmInput(self.rx_queue, release)
         self._input = reader
         self._accepting_input = True
-        if (control := getattr(self.audio_leg, "control", None)) is not None:
+        if reply is None and (control := getattr(self.audio_leg, "control", None)) is not None:
             control.input(self, True)
         return reader
 
@@ -367,6 +390,7 @@ class ApplicationPcmAttachment(ABC):
         if expected is not None and self._consumer_task is not expected:
             return
         task, self._consumer_task = self._consumer_task, None
+        self._cancel_reply()
         if self._input is not None:
             self._input.close()
         if task is not None and task is not asyncio.current_task():
@@ -374,8 +398,18 @@ class ApplicationPcmAttachment(ABC):
             await asyncio.gather(task, return_exceptions=True)
 
     async def drain_output(self) -> None:
-        """Drain the last frame and a bounded silent RTP tail for remote playout."""
+        """Overlap replies with the end of a prompt, or protect final playout."""
+        preroll = getattr(self.application, "reply_preroll_ms", 0)
+        if preroll and self._input is None:
+            # Only the last part of the caller's audio overlaps the next turn.
+            # Never run recognition during playback, or wait for a BYE guard
+            # when the call will continue. SIP hold can suspend transmission.
+            self._reply = deque(maxlen=min(_RX_QUEUE_FRAMES, ceil(preroll / self.receive_format.frame_ms)))
+            if (control := getattr(self.audio_leg, "control", None)) is not None:
+                control.input(self, True)
         await self.tx_queue.join()
+        if preroll and not self.closed.is_set():
+            return
         remaining = self._last_output_deadline + _OUTGOING_PLAYOUT_TAIL_SECONDS - asyncio.get_running_loop().time()
         if remaining > 0:
             await asyncio.sleep(remaining)
@@ -384,6 +418,7 @@ class ApplicationPcmAttachment(ABC):
 
     def discard_output(self) -> None:
         """Remove interrupted playback before another application takes over."""
+        self._cancel_reply()
         self._continued_format = None
         if (control := getattr(self.audio_leg, "control", None)) is not None:
             control.discard(self)
