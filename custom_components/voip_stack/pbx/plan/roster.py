@@ -391,7 +391,10 @@ def merge_roster_overrides(entries: list[RosterEntry], overrides: list[RosterEnt
                            override.reference.device_id == entry.reference.device_id)
             same_endpoint = (override.reference.endpoint_id and
                              override.reference.endpoint_id == entry.reference.endpoint_id)
-            if override_keys & entry_keys or same_device or same_endpoint:
+            # A contact's label or id can match a registered account. Keep its
+            # number on its own row when the registrar replaces the peer.
+            if same_device or same_endpoint or (override_keys & entry_keys
+                    and not (override.metadata.get("contact_source") and entry.addressing.managed_account)):
                 index = pos
                 break
         if index < 0:
