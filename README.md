@@ -6,7 +6,21 @@
 
 VoIP Stack is an independent, open-source SIP phone system (PBX) that runs inside Home Assistant. Give a room or a person an extension. Answer on a dashboard, a desk phone, a SIP app or an ESPHome device you built yourself. Calls between your own phones need no provider.
 
-**[Install](#install) · [First call](#make-your-first-call) · [ESP mirror](#use-an-esp-touchscreen-from-home-assistant) · [Cards](#cards-dashboard-and-call-popups) · [Contacts](#one-phonebook-different-favorites) · [Office calls](#run-it-like-an-office-pbx) · [ESP phones](#build-a-phone-with-esphome) · [Hardware](#supported-hardware) · [Guides](#find-the-task-you-need)**
+**[Install](#install) · [First call](#make-your-first-call) · [Cards](#cards-dashboard-and-call-popups) · [Contacts](#one-phonebook-different-favorites) · [Office calls](#run-it-like-an-office-pbx) · [ESP phones](#build-a-phone-with-esphome) · [ESP mirror](#use-an-esp-touchscreen-from-home-assistant) · [Hardware](#supported-hardware) · [Guides](#find-the-task-you-need)**
+
+![VoIP Dashboard with a ringing kitchen phone, an active call, a caller on hold and contacts](docs/images/voip-dashboard-desktop.png)
+
+*VoIP Dashboard in Home Assistant. The front door is ringing, another call is on hold and you can see who's free to answer. The calls and names are examples.*
+
+<a id="one-home-every-phone"></a>
+
+## Your local phone system
+
+Give **Kitchen** the number **101**. Open its phone card on a tablet and register a desk phone with the same account. Dial **101** and both ring. Answer on either one and the other falls silent.
+
+![The doorbell, a SIP phone, an ESPHome device and a dashboard share one Home Assistant phone system](docs/images/home-assistant-local-sip-pbx.png)
+
+An extension belongs to a SIP account. You choose which devices answer it. You can try the whole setup with two browsers. [Try it now](#make-your-first-call) or [connect a desk phone](#connect-desk-phones-and-outside-lines).
 
 <a id="what-you-can-do"></a>
 <a id="answer-the-door"></a>
@@ -17,45 +31,25 @@ VoIP Stack is an independent, open-source SIP phone system (PBX) that runs insid
 
 **At the door.** Give your [SIP door station](docs/USER_GUIDE.md#connect-a-door-station) a destination. Call Kitchen directly or ring a group so the first person who answers gets the visitor. On a compatible video call the picture appears as soon as the door station sends it. Leave **Send Camera** off to keep your side private. If your door station supports keypad release, open **Keypad** during the call and enter its configured code.
 
-**Between rooms.** Dial **102** on the kitchen tablet and answer hands-free on the ESP upstairs. Give the office desk phone the same account as that ESP and both can ring. Pick up on one and the other stops ringing. Want to call the two devices separately? Give each its own extension.
+**Between rooms.** Dial **Office (102)** from the kitchen tablet. Answer at your computer upstairs, or take the call on your phone over mobile data in the Home Assistant Companion app. Both need access to the same Home Assistant server.
 
-[See which routes carry video](docs/SIP_VIDEO.md#capability-matrix) · [Share one number across devices](docs/USER_GUIDE.md#share-one-account-across-your-phones)
+**Away for the afternoon?** Have the doorbell ring Office during working hours and Kitchen in the evening. If nobody answers, let the visitor [leave a message](#voicemail-and-conversation-recordings). Some combinations of browsers and SIP phones in a group carry audio only.
 
-<a id="control-an-esp-phone"></a>
-
-## Use an ESP touchscreen from Home Assistant
-
-The phone is upstairs. You're on the sofa. Open its **ESP mirror** card on your tablet, swipe to Contacts, tap **Phonebook** and hold a name to choose between an extension and a mobile number. Each gesture goes to the physical ESP. Its screen comes back to the card.
-
-<p align="center">
-  <img src="docs/images/phone-cards/esp-mirror-remote.gif" width="430" alt="ESP mirror demonstration. A swipe opens Contacts, a tap opens Phonebook and a long press reveals Alex's extension and mobile number.">
-</p>
-
-*Demo recorded with the actual card, WS3 screen captures and a simulated ESPHome display. The contacts are fictional. No call is placed.*
-
-**The microphone and speaker stay on the ESP.** If you want to talk through the tablet, use the same line in **SIP account** mode instead.
-
-1. Build the ESP with [screenshot and LVGL touch support](docs/USER_GUIDE.md#control-the-esp-from-a-dashboard). Attach its **Template Image** helper to the same ESPHome device.
-2. Add a **VoIP Stack Card**, choose **ESP mirror**, select the phone and enable **Open in remote control mode**.
-3. Press **Refresh now** to see the current screen. Tap **Live off** to start automatic updates. The button changes to **Live on**. Use **Enlarge** on a small screen.
-
-The card uses snapshots, so refresh an old view before dialing. With the matching firmware, the ESP sends a new image only when the screen changes. Live updates stop when the card is hidden or after a minute without interaction. Leave remote control off for the regular ESP call controls.
-
-Have an LVGL screen without a phone? [ESP Remote Desktop](https://github.com/n-IA-hane/esphome-lvgl-touch) uses the same touch controls with [ESPHome Screenshot](https://github.com/n-IA-hane/esphome-screenshot).
+[See which routes carry video](docs/SIP_VIDEO.md#capability-matrix) · [Share one number across devices](docs/USER_GUIDE.md#share-one-account-across-your-phones) · [See a real MOBOTIX door call in an earlier card](https://github.com/n-IA-hane/esphome-intercom/blob/ded4014ab83e1c73333b377e867490450afaa24b/docs/images/pbx-mobotix-video-green.png)
 
 <a id="installation"></a>
 <a id="home-assistant-through-hacs"></a>
 
 ## Install
 
-You need **Home Assistant 2026.11.1** or newer. To build an ESP phone, you also need **ESPHome 2026.12.0** or newer.
+You need **Home Assistant 2026.11.1** or newer. You can make your first call without buying hardware or signing up with a phone company.
 
 1. Open **Settings > Marketplace** (formerly HACS), find **VoIP Stack** and choose **Install**. Restart Home Assistant.
 2. Open **Settings > Devices & services > Add integration**, select **VoIP Stack** and finish setup. The dashboard cards register automatically.
 
 <a id="install-a-prerelease"></a>
 
-This page follows the **dev** branch. For the newest features, [install the matching preview](docs/INSTALL_PRERELEASE.md). Updating the integration leaves your ESP firmware unchanged. [Deployment guide](docs/DEPLOYMENT_GUIDE.md) · [Release notes](https://github.com/n-IA-hane/esphome-intercom/releases)
+This page follows the **dev** branch. The Marketplace offers stable releases by default. For the newest features, [install the matching preview](docs/INSTALL_PRERELEASE.md). For a new build with the same version, choose **Reinstall**, restart Home Assistant and reload the dashboard. The update includes the cards. Update ESP firmware separately. [Deployment guide](docs/DEPLOYMENT_GUIDE.md) · [Release notes](https://github.com/n-IA-hane/esphome-intercom/releases)
 
 > [!IMPORTANT]
 > **Browser calls need HTTPS.** Use an address with a certificate your devices trust. A dashboard can open over plain HTTP on your LAN while the browser blocks its microphone.
@@ -65,6 +59,8 @@ This page follows the **dev** branch. For the newest features, [install the matc
 ## Make your first call
 
 You can try this with just a computer and a phone, or two different browsers on one computer.
+
+On one computer, open Kitchen in Firefox and Office in Chrome. Switching views in the same tab keeps the current call open, so you need a second browser to answer it.
 
 1. Open **VoIP Stack** in **Devices & services**. The first SIP account has your Home Assistant location's name. Open its gear, rename it **Kitchen**, set **Extension** to **101** and save.
 2. Choose **+ SIP account** and create **Office (102)**. Use two free numbers if those are taken.
@@ -86,7 +82,7 @@ Cards use your Home Assistant login. Keep the generated SIP password for registe
 
 ## Cards, dashboard and call popups
 
-Home Assistant offers two cards. The compact **VoIP Stack Card** has three modes. **VoIP Dashboard** gives you a wider view of the phone system. A popup can follow you across Home Assistant views.
+VoIP Stack adds two cards to Home Assistant. The compact **VoIP Stack Card** has three modes. **VoIP Dashboard** gives you a wider view of the phone system. A popup can follow you across Home Assistant views.
 
 | I want to… | Choose | Where the sound comes from |
 | --- | --- | --- |
@@ -99,7 +95,13 @@ Home Assistant offers two cards. The compact **VoIP Stack Card** has three modes
 
 Open **Favorites** for a shortcut, **Phonebook…** for another contact or **Keypad** to dial by number. Before a call the keypad dials an extension. During a call it sends tones (DTMF) to the other end, for example to choose a menu item or open the gate.
 
-The gear opens **Options**. Choose the microphone, speaker and camera for this browser. Under **Media devices > Audio codec**, keep **PCM 48 kHz** for uncompressed voice or try **Opus 48 kHz** to use less mobile data. The browser remembers those choices. Changing **Do Not Disturb** on the account affects all phones sharing that line.
+If the visitor asks for someone else, put them on hold while you look up the number. Press **Resume** to get back to them.
+
+<p align="center">
+  <img src="docs/images/softphone-hold.png" width="290" alt="The caller from the front door is on hold. Press Resume to speak again.">
+</p>
+
+The gear opens **Options**. Choose the microphone, speaker and camera for this browser. Under **Media devices > Audio codec**, keep **PCM 48 kHz** for uncompressed voice or try **Opus 48 kHz** to use less mobile data. Compatible browsers can switch devices during a call. The browser remembers those choices. Changing **Do Not Disturb** on the account affects all phones sharing that line.
 
 <details>
 <summary>How do the cards and SIP phones exchange audio?</summary>
@@ -114,9 +116,7 @@ Each phone negotiates its own format. For example, an ESP can play 48 kHz audio 
 
 Choose **Calling phone** first. The tiles tell you who is available, who is ringing and who is already talking. See Kitchen ringing with the front door while you're at your desk? Use **Pick up** on its tile when available. Put the caller on hold, find a colleague and transfer the call from the same view.
 
-![VoIP Dashboard with a ringing kitchen phone, an active call, a caller on hold and contacts](docs/images/voip-dashboard-desktop.png)
-
-*Dashboard demonstration with illustrative calls. For a full-width switchboard, create a Home Assistant view of type **Panel (single card)** and add VoIP Dashboard as its only card.*
+The [dashboard at the top](#voip-stack-for-home-assistant-and-esphome) uses a **Panel (single card)** view. Choose a SIP account to talk through the browser or an ESP phone to use its microphone and speaker.
 
 <details>
 <summary>See the dashboard in the Companion app</summary>
@@ -152,7 +152,12 @@ A call that reaches your busy account can leave a **Missed while busy** notice. 
   </tr>
 </table>
 
-When Home Assistant is closed, use an [actionable notification](docs/USER_GUIDE.md#notify-a-phone-when-the-dashboard-is-closed) to open the call. The optional [Companion Phone build for Android](docs/USER_GUIDE.md#android-incoming-calls) also supports native incoming audio calls.
+<p align="center">
+  <img src="docs/images/voip-popup-settings.png" width="430" alt="Call popup options for the Reception account">
+  <img src="docs/images/voip-popup-minimized.png" width="115" alt="The minimized Front door call with its timer and hangup control">
+</p>
+
+A mobile browser can go to sleep. Enable popups on the receiving device so Home Assistant remembers which line to ring even after you close the dashboard. A saved card alone only receives calls while connected. Use an [actionable notification](docs/USER_GUIDE.md#notify-a-phone-when-the-dashboard-is-closed) to open the call. The optional [Companion Phone build for Android](docs/USER_GUIDE.md#android-incoming-calls) also supports native incoming audio calls.
 
 </details>
 
@@ -195,12 +200,29 @@ In the phone card's **Options > Favorites**, drag the numbers into order and sav
 
 Raven's calling. Mina can take it, Igor is busy, and the gate can wait. Link a Home Assistant person or upload a picture in **Contacts**. A compatible handset can show the [caller's photo](docs/LDAP_PHONES.md#contact-photos) while ringing. Busy Lamp Field (BLF) keys show the status of colleagues you monitor.
 
-<a id="your-local-phone-system"></a>
-<a id="one-home-every-phone"></a>
+<p align="center">
+  <img src="docs/images/quick-contacts-dashboard.png" width="610" alt="Studio sees the front door ringing in Kitchen and can pick it up. Office is on a call and Reception is offline.">
+</p>
+
+### What stays in the directory when a phone goes offline?
+
+The contact stays put. You can still look up the person's other numbers. Three separate services keep a desk phone up to date.
+
+| On the phone | Where it comes from |
+| --- | --- |
+| Names and numbers | [LDAP](docs/PHONEBOOK_PROTOCOL.md) supplies the shared directory to compatible SIP and ESP phones. |
+| A light beside a colleague's name | [BLF and presence](docs/USER_GUIDE.md#busy-lamps-on-sip-phones) tell you whether the extension is ringing, busy or available. |
+| A new message light or count | A message waiting indicator (MWI) follows the mailbox of the signed-in account. [Open voicemail](docs/VOICEMAIL.md) to hear the message. |
 
 ## Run it like an office PBX
 
-![The doorbell, a SIP phone, an ESPHome device and a dashboard share one Home Assistant phone system](docs/images/home-assistant-local-sip-pbx.png)
+A customer asks for Sales. The person you need is on another call, the courier is at the door and the only free phone is in the next room.
+
+![An office receptionist answering a desk phone beside a Home Assistant switchboard](docs/images/voip-stack-office.png)
+
+<a id="put-the-caller-through"></a>
+<a id="park-here-continue-over-there"></a>
+<a id="answer-another-ringing-phone"></a>
 
 ### Transfer, park and pick up
 
@@ -211,33 +233,33 @@ Raven's calling. Mina can take it, Igor is busy, and the gate can wait. Link a H
 | You need to continue in another room | Press **P** to park an audio call. Read the slot the PBX gives you, for example **701**, then dial **701** on the other phone. |
 | Kitchen is ringing and you're in Office | Use **Pick up** on the Dashboard or dial `pickup+101` from Office while Kitchen is still ringing. |
 
+**Parking** keeps an answered call alive while you move. The caller can hear music from Home Assistant Media. Set a return destination in case nobody retrieves the call. Nobody has to carry the wall-mounted kitchen tablet upstairs.
+
+![Park a call in Kitchen and dial the assigned slot from Office to resume it](docs/images/park-and-retrieve.svg)
+
+**Pickup** answers a phone that's still ringing, including an eligible member of an audio ring group. You can also use a Home Assistant action for pickup.
+
 [Transfer a call](docs/USER_GUIDE.md#forward-or-transfer-a-call) · [Parking and pickup](docs/CALL_PARKING.md) · [Record a two-party audio call](docs/CALL_RECORDING.md)
 
 ### Ring groups and audio conferences
 
+Open **Add group** in VoIP Stack. Each ring group, queue, conference or paging group gets its own device in Home Assistant. Change which accounts belong to the group in Home Assistant. The ESP phones pick up the change without a firmware update.
+
 ![The first answer takes a ring group call. In a conference, participants talk together.](docs/images/ring-group-conference-group.png)
 
-**One person should answer.** Add Kitchen and Office to a ring group called **Downstairs (110)**. Choose **Ring all** and call **110** from a third phone. When Kitchen answers, Office stops ringing. Set the group's own fallback for unanswered calls, even if the two accounts have voicemail.
+**One person should answer.** Add Kitchen and Office to a ring group called **Downstairs (110)**. Choose **Ring all** and call **110** from a third phone. Busy, disabled and Do Not Disturb settings affect who rings. When Kitchen answers, Office stops ringing. Set the group's own fallback for unanswered calls, even if the two accounts have voicemail.
 
-**Everyone should hear each other.** Call a conference group instead. Members can join by dialing the group number. Conferences are audio only.
+**Everyone should hear each other.** Call a conference group instead. Members can join by dialing the group number. Enable conference ringing to invite members when a call starts. Choose auto-answer individually for phones that should join hands-free. Conferences are audio only.
 
-**Dinner's ready.** Use a paging group for a one-way announcement. You can also give a [compatible Home Assistant speaker](docs/USER_GUIDE.md#make-a-live-announcement-on-a-speaker) an extension. Dial it and speak. The speaker plays your voice in the room. You can't listen back through its microphone.
+**Dinner's ready.** Send a spoken announcement to a paging group, or [page live with two-way audio](docs/PAGING.md#two-way-audio-for-live-calls) and let the kitchen talk back. You can also give a [compatible Home Assistant speaker](docs/USER_GUIDE.md#make-a-live-announcement-on-a-speaker) an extension. Dial it and speak. The speaker plays your voice in the room. That connection is one-way.
 
-[Ring groups, queues and conferences](docs/GROUPS_AND_QUEUES.md) · [Paging](docs/PAGING.md)
+[Group membership](docs/GROUPS.md) · [Queues and conferences](docs/GROUPS_AND_QUEUES.md) · [Paging](docs/PAGING.md)
 
 ### Put customers and the doorbell in the same queue
 
-At our office, Accounting answers both. When the last operator signs out, a customer can leave a message. The courier at the door needs someone in Administration.
+At our office, Accounting answers both. Operators sign in for the day, pause for lunch and sign out at the end of their shift. When the last operator signs out, a customer can leave a message. The courier at the door needs someone in Administration.
 
 Use a **Call queue** to choose how operators ring, how long callers wait and what they hear. In the queue's fallback automation, **Call origin** tells you who originally called. The same queue can send those two callers to different destinations.
-
-At home, the same visual editor can give the doorbell a Saturday schedule.
-
-<img src="docs/images/doorbell-schedule.png" width="100%" alt="Home Assistant automation with a Saturday time condition and a selected phone for the doorbell">
-
-Choose **Use the original destination if offline** if the regular phone should ring when the Saturday tablet is off. For several schedules, give the doorbell one **Automation** contact with a fallback phone, then use **Choose** in one automation. Equally specific rules with the same priority can conflict.
-
-[Doorbell recipes](docs/AUTOMATION_DIALPLAN.md#doorbell-recipes) · [Queue settings](docs/USER_GUIDE.md#call-queues)
 
 ### Voicemail and conversation recordings
 
@@ -252,15 +274,32 @@ Set Kitchen to ring for 20 seconds and choose voicemail under **If unanswered**.
 
 With a voice configured, choose **Read my text** for the greeting. Turn on transcription to read messages on the card. A department can have a mailbox with no handset and [send recordings to a team inbox](docs/VOICEMAIL.md). Email delivery also works without transcription.
 
-Save any messages you need before disabling a mailbox. Switching it off deletes its messages. To record a supported conversation, get everyone's consent and use the separate [call recording controls](docs/USER_GUIDE.md#record-a-phone-call).
+Save any messages you need before disabling a mailbox. Switching it off deletes its messages. To record a supported conversation, get everyone's consent and use the separate [call recording controls](docs/USER_GUIDE.md#record-a-phone-call). Hang up to finish a two-party recording. The audio must pass through VoIP Stack. Conferences and direct calls between phones are outside its scope.
+
+### Read a voicemail as text
+
+Open the message on the card or dial `mailbox` (usually `*97` on a keypad) to listen, repeat or delete it. Compatible ESP phones can send the keypad tones too. The recordings appear in Home Assistant Media.
+
+Want a notification with just the text? Choose **Voicemail received**, then **Transcribe voicemail** with a speech-to-text provider and language you have installed. Use the result in your next action. The original message stays unread until you listen to it.
+
+[Mailbox settings](docs/VOICEMAIL.md) · [Send a transcript in a notification](docs/AUTOMATION_DIALPLAN.md#turn-a-saved-voicemail-into-a-notification)
 
 <a id="standard-sip-phones-accounts-and-outside-lines"></a>
 
 ### Connect desk phones and outside lines
 
-Register a SIP app, desk phone or analog telephone adapter with an account. For supported models, Home Assistant can discover the phone and VoIP Stack can provision its line and keys. [Check your model](docs/PHONE_DISCOVERY_MATRIX.md) · [Set up a handset](docs/PHONE_PROVISIONING.md)
+Register a SIP app such as Zoiper, a desk phone or an analog telephone adapter with an account. SIP works over UDP or TCP. A device with a fixed SIP address can also be a static destination. For supported models, Home Assistant can discover the phone and VoIP Stack can provision its line and keys. [Check your model](docs/PHONE_DISCOVERY_MATRIX.md) · [Set up a handset](docs/PHONE_PROVISIONING.md)
 
 Add a SIP provider when you want outside calls. Route the main number to Reception, a block of direct numbers to individual extensions and a second line to Support. Decide which accounts may call out. You can [keep an existing PBX](docs/CLASSIC_PBX.md) while you test.
+
+<details>
+<summary>Choose an outgoing line or connect two PBXs</summary>
+
+Give each provider or other PBX a named line (trunk). Some providers require registration, others use a fixed, authorized address. Choose a preferred line per account or select one in a Home Assistant action.
+
+On incoming calls, choose a phone, group, automation or an explicit route. Between PBXs you can preserve an extension, present a public direct number or use the company's main number. [Caller identity and calls between PBXs](docs/TRUNK_CALLER_IDENTITY.md) covers two Home Assistant installations as well.
+
+</details>
 
 [Connect a provider](docs/SIP_TRUNK.md) · [Route incoming numbers](docs/INBOUND_NUMBERS.md)
 
@@ -289,7 +328,25 @@ Home Assistant alerts you when repeated authentication failures block an IP addr
 
 Give the household assistant and the receptionist different numbers. Dial **403** from the kitchen and ask Assist to turn off the lights. A customer calling **Reception (404)** can ask for Sales or leave a message. Reception can transfer to the destinations you approve and has no access to the lights.
 
-Prefer a keypad menu? Use **Call received** in the automation editor, play a greeting and ask the caller to press **1** for Sales or **2** for Support. Pick one destination if they stay silent.
+The receptionist uses the Assist pipeline you select. An internal assistant can control the devices you expose to Assist. Each has its own instructions. A terribly polite receptionist and a household assistant with a short temper can share the same PBX.
+
+### Decide who gets the door
+
+Use the automation editor to route calls by time, presence or caller. Here the doorbell rings a different phone on Saturday morning.
+
+<img src="docs/images/doorbell-schedule.png" width="100%" alt="Home Assistant automation with a Saturday time condition and a selected phone for the doorbell">
+
+Choose **Use the original destination if offline** if the regular phone should ring when the Saturday tablet is off. For several schedules, give the doorbell one **Automation** contact with a fallback phone, then use **Choose** in one automation. Equally specific rules with the same priority can conflict.
+
+[Doorbell recipes](docs/AUTOMATION_DIALPLAN.md#doorbell-recipes) · [Queue settings](docs/USER_GUIDE.md#call-queues)
+
+### Give the caller a choice
+
+Create an **Automation** contact called **Welcome** and route the outside line to it. In **Call received**, select Welcome. Play a greeting, collect keypad tones and use **Choose** to send **1** to Sales or **2** to Support. Pick a destination for silence too.
+
+In the [Welcome menu](docs/AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu), wait for a pause between digits or let the caller finish with **#**. This gives a caller dialing **111** time to enter all three digits before the menu acts on **1**. The trigger already identifies the call. Leave **Specific call** closed unless you need to select another one.
+
+An Automation contact can also place a call. For example, when a delivery arrives, ring the stockroom, wait for an answer, play a text-to-speech message or a file from Media, then hang up. [Voice commands for Assist](docs/ASSIST_INTENTS.md) let you place calls by name.
 
 [Set up the two assistants](docs/ASSIST_INTENTS.md) · [Build a keypad menu](docs/AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu) · [Automation cookbook](docs/AUTOMATION_DIALPLAN.md)
 
@@ -316,37 +373,87 @@ Music is playing in the kitchen. The doorbell rings. You see the visitor on a ro
 
 Add the device through ESPHome with a standard VoIP profile. VoIP Stack creates a SIP account, links the hardware and sends it the login. You can call it by name straight away.
 
-Already have Kitchen (101)? [Move the ESP to that account](docs/USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account) or [keep two lines on one ESP](docs/USER_GUIDE.md#keep-two-sip-accounts-on-the-same-esp). To operate the display from another room, add the [ESP mirror card](#use-an-esp-touchscreen-from-home-assistant).
+Already have Kitchen (101)? [Move the ESP to that account](docs/USER_GUIDE.md#move-an-esphome-phone-to-another-sip-account) or [keep two lines on one ESP](docs/USER_GUIDE.md#keep-two-sip-accounts-on-the-same-esp). You can also configure a line on another PBX such as Asterisk or FreeSWITCH.
 
-### An assistant with a face, and sometimes an attitude
+Use **Physical phones > Add** in a SIP account to select a phone. Choose the outgoing line on the ESP. [Link a person](docs/USER_GUIDE.md#assign-a-person-to-a-sip-account) to the account if you want to show their name and picture.
+
+<p align="center">
+  <img src="docs/images/esp-phone-picker.png" width="370" alt="Selecting Kitchen in the physical phone picker">
+  <img src="docs/images/esp-sip-accounts.png" width="205" alt="Two registered lines on one ESP with Office selected for outgoing calls">
+</p>
+
+![The P4 FULL display with shared contacts, available colleagues, ringing phones and calls on hold](docs/images/p4-contacts-blf-demo.png)
+
+<a id="control-an-esp-phone"></a>
+
+### Use an ESP touchscreen from Home Assistant
+
+The phone is upstairs. You're on the sofa. Open its **ESP mirror** card on your tablet, swipe to Contacts, tap **Phonebook** and hold a name to choose between an extension and a mobile number. Each gesture goes to the physical ESP. Its screen comes back to the card.
+
+<p align="center">
+  <img src="docs/images/phone-cards/esp-mirror-remote.gif" width="430" alt="ESP mirror demonstration. A swipe opens Contacts, a tap opens Phonebook and a long press reveals Alex's extension and mobile number.">
+</p>
+
+*Demo recorded with the actual card, WS3 screen captures and a simulated ESPHome display. The contacts are fictional. No call is placed.*
+
+**The microphone and speaker stay on the ESP.** If you want to talk through the tablet, use the same line in **SIP account** mode instead.
+
+1. Build the ESP with [screenshot and LVGL touch support](docs/USER_GUIDE.md#control-the-esp-from-a-dashboard). Attach its **Template Image** helper to the same ESPHome device.
+2. Add a **VoIP Stack Card**, choose **ESP mirror**, select the phone and enable **Open in remote control mode**.
+3. Press **Refresh now** to see the current screen. Tap **Live off** to start automatic updates. The button changes to **Live on**. Use **Enlarge** on a small screen.
+
+The card uses snapshots, so refresh an old view before dialing. With the matching firmware, the ESP sends a new image only when the screen changes. Live updates stop when the card is hidden or after a minute without interaction. Leave remote control off to call a contact, answer or hang up with the regular mirror controls.
+
+Have an LVGL screen without a phone? [ESP Remote Desktop](https://github.com/n-IA-hane/esphome-lvgl-touch) uses the same touch controls with [ESPHome Screenshot](https://github.com/n-IA-hane/esphome-screenshot).
+
+### Share a microphone and speaker
 
 ![A single ESP shares its audio hardware across calls, wake word, Assist and music](docs/images/shared-audio-aec-pipeline.png)
 
-Choose an avatar for a supported display. [LVGL Media](https://github.com/n-IA-hane/esphome-lvgl-media) plays the animations locally as the assistant listens, thinks and replies. The FULL profiles coordinate what happens when a call, a timer and a spoken reply all need the speaker.
+Choose a **FULL** profile to run Assist, Micro Wake Word, timers and a phone on one device. On supported boards you can also play music with Sendspin. The audio profile handles microphone processing and echo cancellation. During a video call, supported profiles pause wake word detection and resume it when the audio hardware is ready.
+
+[Watch the music fade under a reply](docs/images/ducking-barge-in.gif). Say the wake word while the assistant is speaking to interrupt it. If it struggles to hear you at full volume, [lower Master Volume one step](packages/README.md#barge-in-at-high-volume).
 
 <details>
-<summary>See the P4 screen and what happens when you interrupt a reply</summary>
+<summary>Volume, call status and video on the phone</summary>
 
-![Illustrative P4 FULL display with contacts, presence, pickup controls and an animated assistant](docs/images/p4-contacts-blf-demo.png)
+<p align="center">
+  <img src="docs/images/lvgl-audio-volume.jpg" width="220" alt="Master volume and microphone gain on a round display">
+  <img src="docs/images/lvgl-hangup-reason.jpg" width="220" alt="The ESP reports that the other person hung up">
+</p>
 
-[Watch an ESP lower the music for a spoken reply and handle an interruption](docs/images/ducking-barge-in.gif). Wake word detection can pause during video and resume when media resources are free.
+An ESP can send camera video, receive video on a display or do both with the appropriate hardware and firmware. A compatible ESP32-S3 display receives JPEG. A supported ESP32-P4 profile can receive H.264 or JPEG. For an H.264 door station and a JPEG display, [optional FFmpeg conversion](docs/SIP_VIDEO.md) in VoIP Stack lets the S3 show the visitor without decoding H.264 itself.
+
+[Display examples](docs/DEPLOYMENT_GUIDE.md#full-display-examples) · [ESP audio components](docs/ESPRESSIF_COMPONENTS.md) · [PCM, G.722 and Opus](docs/ESP_AUDIO_CODECS.md)
 
 </details>
 
+### An assistant with a face, and sometimes an attitude
+
+**Raven** is the default on FULL assistant displays. She listens, thinks and replies. The agent's instructions shape what she says. A small prefix in the reply tells the display how she feels about it.
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="docs/images/assistant-happy.jpg" width="200" alt="A cheerful reply on a round ESP display"><br><b>Happy</b></td>
+    <td align="center" width="33%"><img src="docs/images/assistant-neutral.jpg" width="200" alt="A neutral expression on the same display"><br><b>Neutral</b></td>
+    <td align="center" width="33%"><img src="docs/images/assistant-angry.jpg" width="200" alt="An impatient expression on the same display"><br><b>Apparently, not today.</b></td>
+  </tr>
+</table>
+
+[LVGL Media](https://github.com/n-IA-hane/esphome-lvgl-media) plays MJPEG animations offline. Only the chosen character and size go into the firmware. Round displays crop the image to a circle and both P4 layouts use square clips. Choose `ai_avatar: n-IA-hane` for another character, or [prepare your own animations](yamls/README.md#choose-an-assist-avatar).
+
 <a id="audio-best-practices-for-calls-and-assist"></a>
 
-A compatible ESP32-S3 screen can receive JPEG. A supported ESP32-P4 profile can receive H.264 or JPEG. If the camera and display need different formats, check [video transcoding](docs/SIP_VIDEO.md#direct-media-and-conversion). Sending video requires a supported camera.
+For these builds, use **ESPHome 2026.12.0** or newer. When moving a device to a new release, update the matching packages and upload the firmware for the new call controls and LDAP directory. If you copied an older configuration, [check the migration guide](docs/ESP_ENTITY_SURFACE.md).
 
 **[Choose your board and firmware](yamls/README.md#how-to-use)** · [Pick features](packages/README.md) · [Tune microphone and echo](docs/AUDIO_TUNING.md)
 
 ## Supported hardware
 
-Choose the exact profile, rather than a board with a similar chip name.
-Statuses below retain the existing profile evidence; they do not certify every
-silicon revision or workload. The [catalog](packages/DEVICE_CATALOG.md) also
+Match the profile to the exact board and its wiring.
+Support varies by board, revision and workload. The [catalog](packages/DEVICE_CATALOG.md) also
 lists VoIP-only and experimental choices. The [component compatibility
 reference](docs/STABILIZATION.md) describes the selected builder and sources.
-Retained screenshots and older field tests do not qualify each new firmware build.
 
 | Device/profile | Support |
 | --- | --- |
@@ -356,8 +463,8 @@ Retained screenshots and older field tests do not qualify each new firmware buil
 | [Waveshare ESP32-P4 Touch LCD, full JPEG videophone](yamls/full-experience/single-bus/waveshare-p4-touch-full-afe-landscape-videophone-jpeg.yaml) | Field tested |
 | [Waveshare ESP32-P4 Touch LCD, portrait](yamls/full-experience/single-bus/waveshare-p4-touch-full-afe-portrait.yaml) | Experimental layout |
 | [Generic ESP32-S3, single bus](yamls/full-experience/single-bus/generic-s3-full-aec.yaml) | Reference profile |
-| [Generic ESP32-S3 with DVP JPEG camera](yamls/full-experience/single-bus/generic-s3-full-aec-camera.yaml) | Reference wiring for Freenove FNK0085 N8R8; camera transmission |
-| [Generic ESP32-S3, single bus, 4 MB flash](yamls/full-experience/single-bus/generic-s3-full-lite-aec.yaml) | Experimental; limited OTA headroom |
+| [Generic ESP32-S3 with DVP JPEG camera](yamls/full-experience/single-bus/generic-s3-full-aec-camera.yaml) | Reference wiring for Freenove FNK0085 N8R8 with camera transmission |
+| [Generic ESP32-S3, single bus, 4 MB flash](yamls/full-experience/single-bus/generic-s3-full-lite-aec.yaml) | Experimental with limited OTA headroom |
 | [Generic ESP32-S3, dual bus](yamls/full-experience/dual-bus/generic-s3-full-aec.yaml) | Reference profile |
 | [Native ESPHome mic/speaker](yamls/full-experience/esphome-native/generic-s3-full-esphome-native.yaml) | Reference profile |
 
