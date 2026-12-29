@@ -1,7 +1,7 @@
-"""Both registered lines must open their own media path before a forwarded call can speak."""
+"""Both external legs must open their own media path before a forwarded call can speak."""
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from dataclasses import replace
 import re
 import struct
@@ -29,7 +29,7 @@ _DID = "00990088"
 
 @asynccontextmanager
 async def _incoming_call(provider, fixed_port):
-    # Both lines share the provider's signaling address. The inbound
+    # Both dialogs share the provider's signaling address. The inbound
     # caller and the dialed mobile have separate, independently gated RTP.
     audio, control = bind_media_pair()
     with audio, control:
@@ -90,12 +90,13 @@ async def _duplex(peers):
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize(("inbound", "outbound"), [
-    ("nat", "nat"), ("nat", "direct"), ("direct", "nat"), ("direct", "direct"), ("lan", "lan"),
-    ("manual", "manual"),
+@pytest.mark.parametrize(("inbound", "outbound", "outbound_line"), [
+    ("nat", "nat", "home"), ("nat", "nat", "work"), ("nat", "direct", "work"),
+    ("direct", "nat", "work"), ("direct", "direct", "work"), ("lan", "lan", "work"),
+    ("manual", "manual", "work"), ("lan", "lan", "home"),
 ])
-async def test_offline_extension_forwards_did_to_mobile_on_second_registered_line(
-    trunks, book_lab, provider, monkeypatch, inbound, outbound,
+async def test_offline_extension_forwards_did_to_mobile_on_registered_line(
+    trunks, book_lab, provider, monkeypatch, inbound, outbound, outbound_line,
 ):
     runtime = book_lab.runtime
     _, person = link(book_lab, "bedroom0")
@@ -103,10 +104,10 @@ async def test_offline_extension_forwards_did_to_mobile_on_second_registered_lin
         trunk_did_exceptions=[{"number": _DID, "destination": "bedroom0"}])
     runtime.endpoints.update("bedroom0", availability="offline", policy=PhonePolicy.from_data({
         "unavailable": {"kind": "mobile", "target": person.numbers[1].number_id},
-        "outbound_trunk_id": "work",
+        "outbound_trunk_id": outbound_line,
     }))
     lines = sip_trunks(trunks.hass)
-    incoming, outgoing = lines["home"], lines["work"]
+    incoming, outgoing = lines["home"], lines[outbound_line]
     before = runtime.directory.snapshot()
     # Keep the actual SIP, STUN and media sockets on loopback. The independent
     # STUN responder records the local side of each advertised translation.
@@ -134,6 +135,12 @@ async def test_offline_extension_forwards_did_to_mobile_on_second_registered_lin
             assert not any(phone.invites for phone in trunks.phones)
             (invite, source), = [(msg, addr) for msg, addr in provider.wire if msg.method == "INVITE"]
             assert source[1] == outgoing.config.fixed_sip_port
+            call_id = caller.dialog_ids.call_id
+            assert invite.header("Call-ID") != call_id
+            answer = next(msg for msg, _ in provider.wire if msg.status_code == 200 and msg.body
+                          and msg.header("Call-ID") == call_id)
+            assert f"m=audio {caller.dialog.remote_rtp_port} ".encode() in answer.body
+            assert f"c=IN IP4 {caller.dialog.remote_rtp_host}".encode() in answer.body
             assert sip.parse_sip_uri(invite.uri).user == "+393331234567"
             offered = int(re.search(rb"m=audio (\d+)", invite.body)[1])
             assert caller.dialog.remote_rtp_host == (_MAPPED_HOST if inbound in {"manual", "nat"} else LOOPBACK)
@@ -152,6 +159,10 @@ async def test_offline_extension_forwards_did_to_mobile_on_second_registered_lin
                 peers.append((sock, address, pt))
                 expected.append(path in {"nat", "manual"})
             assert peers[0][1] != peers[1][1]
+            assert session.legs[call_id].media.audio.local_port == peers[0][1][1]
+            destination = next(leg for leg in session.legs.values()
+                               if leg.dialog and leg.dialog.dialog_ids.call_id == invite.header("Call-ID"))
+            assert destination.media.audio.local_port == peers[1][1][1]
             # A translated leg only admits inbound traffic after sending
             # to the matching peer from the socket that STUN identified.
             starters = await asyncio.gather(*(_starter(peer, active)
@@ -164,7 +175,15 @@ async def test_offline_extension_forwards_did_to_mobile_on_second_registered_lin
                     assert retry.ssrc == first.ssrc
                     assert (retry.sequence - first.sequence) & 0xFFFF == 1
                     assert (retry.timestamp - first.timestamp) & 0xFFFFFFFF == 320
-            await _duplex(peers)
+            with ExitStack() as ports:
+                if incoming is outgoing and inbound == "nat":
+                    # The carrier sends from two new ports on the same host.
+                    # Each dialog must learn its own return path from valid RTP.
+                    for side, (_, address, pt) in enumerate(peers):
+                        media, control = bind_media_pair()
+                        ports.enter_context(control)
+                        peers[side] = (ports.enter_context(media), address, pt)
+                await _duplex(peers)
 
         await asyncio.wait_for(session.terminated.wait(), 3)
         assert_call_resources_released(trunks)
