@@ -19,6 +19,14 @@ If playback runs out of audio mid-sentence, the log reports how many silent
 packets the engine inserted. A natural pause in the recording does not count.
 The final audio counters include packets sent just before hangup.
 
+### Return call quality reports to remote phones
+
+A remote phone could receive speech while its RTCP reports went to the
+private address it advertised. When an authenticated phone offers the
+usual audio and control port pair, reports follow its verified audio
+address. A matching report from the phone can confirm a translated control
+port. Separate control destinations and provider routes stay unchanged.
+
 ### Smoother audio on ESPHome phones
 
 Converting a 16 kHz microphone to a 48 kHz PCM call could lose one packet

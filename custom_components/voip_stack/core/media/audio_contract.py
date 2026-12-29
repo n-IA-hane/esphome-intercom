@@ -41,6 +41,7 @@ class LocalAudioContract[Format: (AudioFormat, RtpPcmFormat) = RtpPcmFormat]:
     dtmf_direction: RtpDtmfDirection | None = None
     source_host: str = ""
     audio_source_hint: str = field(default="", kw_only=True)
+    symmetric_rtcp: bool = field(default=False, kw_only=True)
     remote_audio_rtcp_host: str = ""
     remote_audio_rtcp_port: int = 0
     audio_rtcp_min_interval: float = 0
@@ -76,6 +77,7 @@ class LocalAudioContract[Format: (AudioFormat, RtpPcmFormat) = RtpPcmFormat]:
             send_dtmf_formats=audio.send_dtmf_formats,
             dtmf_direction=audio.dtmf_direction,
             source_host=audio.source_host, audio_source_hint=audio.audio_source_hint,
+            symmetric_rtcp=audio.symmetric_rtcp,
             remote_audio_rtcp_host=audio.remote_audio_rtcp_host,
             remote_audio_rtcp_port=audio.remote_audio_rtcp_port,
             audio_rtcp_min_interval=audio.audio_rtcp_min_interval,

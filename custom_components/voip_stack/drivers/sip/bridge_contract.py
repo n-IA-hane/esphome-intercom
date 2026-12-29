@@ -17,6 +17,7 @@ from ...core.media.rtp_peer import RtpPeer, VideoRtpPeer
 from ...core.media.update import MediaUpdateRefusal
 from ...core.sdp import RtpVideoFormat
 from ...pbx.plan.peer_media_profile import legacy_pcm_compatibility
+from .media_address import paired_phone_rtcp
 from .sip_client_types import SipDialog
 from .sip_server_state import SipInvite
 
@@ -84,6 +85,7 @@ def invite_rtp_peer(
     send_dtmf = invite.send_dtmf_format
     updated = RtpPeer(
         rtcp_host=invite.remote_audio_rtcp_host,
+        symmetric_rtcp=paired_phone_rtcp(invite),
         rtcp_port=invite.remote_audio_rtcp_port,
         rtcp_minimum_interval=invite.audio_rtcp_min_interval,
         audio_rtcp_allowed=invite.audio_rtcp_allowed,

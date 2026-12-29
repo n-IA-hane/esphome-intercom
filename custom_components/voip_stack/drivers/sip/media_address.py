@@ -127,6 +127,20 @@ def inbound_media_source(request, invite):
 _PRIVATE_LANS = tuple(ipaddress.IPv4Network(prefix) for prefix in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
+def paired_phone_rtcp(invite) -> bool:
+    """Only a remote authenticated phone's private RTP/RTCP pair follows NAT."""
+    if (not invite.authenticated_username or invite.received_via_trunk
+            or invite.remote_audio_rtcp_host != invite.remote_rtp_host
+            or invite.remote_audio_rtcp_port != invite.remote_rtp_port + 1):
+        return False
+    try:
+        peer = ipaddress.IPv4Address(invite.source_host)
+        media = ipaddress.IPv4Address(invite.remote_rtp_host)
+    except ValueError:
+        return False
+    return peer.is_global and not peer.is_multicast and any(media in block for block in _PRIVATE_LANS)
+
+
 def ipv4_phone_media(invite, request):
     """Select the actual signaling peer for an IPv4 socket with an IPv6 offer."""
     if not invite.authenticated_username or invite.received_via_trunk:

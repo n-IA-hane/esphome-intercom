@@ -640,7 +640,7 @@ async def test_uas_cancelled_dns_after_wire_ack_terminates_the_accepted_dialog(n
 
 
 def mixed_invite(*, via="192.168.10.23", source="192.168.10.1", user="phone",
-                 trunk=False, host="2001:db8::23"):
+                 trunk=False, host="2001:db8::23", rtcp=""):
     owner = sip_listener.SipUdpEndpoint(local_ip="192.168.10.2", local_sip_port=5060,
         local_rtp_port=41000, supported_formats=[audio_format.AudioFormat(8000)], on_invite=None)
     headers = [("Via", f"SIP/2.0/TCP {via}:43718;branch=z9hG4bK-mixed;rport"),
@@ -648,6 +648,8 @@ def mixed_invite(*, via="192.168.10.23", source="192.168.10.1", user="phone",
         ("Call-ID", "mixed-media"), ("CSeq", "1 INVITE"),
         ("Contact", f"<sip:phone@{source}:34473;transport=tcp>"), ("Content-Type", "application/sdp")]
     body = offer(host, 60324)
+    if rtcp:
+        body += f"a=rtcp:{rtcp}\r\n".encode()
     if ":" in host:
         body = body.replace(b"c=IN IP4", b"c=IN IP6")
     request = sip.parse_message(sip.build_request("INVITE", "sip:desk@example.org", headers, body))
@@ -657,6 +659,82 @@ def mixed_invite(*, via="192.168.10.23", source="192.168.10.1", user="phone",
     invite = owner._parse_invite(request, addr, initial=initial)
     assert invite.remote_sdp == body and invite.source_host == source
     return invite
+
+
+@pytest.mark.parametrize("route", ["local", "bridge"])
+@pytest.mark.parametrize(("changes", "target"), [
+    ({}, ("192.0.0.9", 60325)),
+    (dict(user=""), ("192.168.10.23", 60325)),
+    (dict(trunk=True), ("192.168.10.23", 60325)),
+    (dict(source="192.168.10.1"), ("192.168.10.23", 60325)),
+    (dict(rtcp="60777"), ("192.168.10.23", 60777)),
+    (dict(rtcp="60325 IN IP4 192.168.10.25"), ("192.168.10.25", 60325)),
+])
+async def test_remote_phone_reports_follow_admitted_audio_only_for_paired_nat(route, changes, target):
+    """A phone can offer a private pair while sending from its public SIP flow."""
+    from custom_components.voip_stack.drivers.sip import audio_wire
+    from custom_components.voip_stack.drivers.sip.audio_contract import audio_contract_from_negotiated
+    from .permanent_media_support import MemoryDatagramTransport
+
+    invite = replace(mixed_invite(**(dict(host="192.168.10.23", source="192.0.0.9") | changes)),
+                     audio_rtcp_min_interval=5)
+    peer = bridge_contract.invite_rtp_peer(invite)
+    contract = (audio_contract_from_negotiated(invite) if route == "local"
+                else sip_rtp_bridge.peer_audio_contract(peer))
+    leg = make_audio_leg(peer, contract=audio_wire.contract_from(audio_wire.describe(contract)))
+    output = MemoryDatagramTransport()
+    leg.stream.rtcp_transport = output
+    try:
+        leg.enable_reports()
+        phone = (invite.source_host, 45368)
+        wire = rtp.build_packet(rtp.RtpPacket(8, 77, 8000, 0x1234, b"\x55" * 160))
+        leg.receive_rtp(wire, ("192.0.2.55", phone[1]))
+        leg.receive_rtp(b"bad", phone)
+        assert leg.rtcp.remote_host == invite.remote_audio_rtcp_host
+        leg.receive_rtp(wire, phone)
+        assert (leg.remote_host, leg.remote_port) == phone
+        leg.receive_rtp(wire, (invite.remote_rtp_host, invite.remote_rtp_port))
+        assert leg.counters["rtp_rx"] == 1
+        leg.rtcp.send_report()
+        assert output.sent[-1][1] == target
+        leg.enable_reports()
+        leg.rtcp.send_report()
+        assert output.sent[-1][1] == target
+    finally:
+        await leg.close()
+
+
+async def test_translated_rtcp_port_needs_a_matching_report_and_expires_with_the_pair():
+    from .permanent_media_support import MemoryDatagramTransport
+
+    invite = replace(mixed_invite(host="192.168.10.23", source="192.0.0.9"),
+                     audio_rtcp_min_interval=5)
+    leg = make_audio_leg(bridge_contract.invite_rtp_peer(invite))
+    output = MemoryDatagramTransport()
+    leg.stream.rtcp_transport = output
+    try:
+        leg.enable_reports()
+        # RFC 3550 RR and SDES with the same SSRC as the admitted audio.
+        report = bytes.fromhex("80c90001 00001234 81ca0003 00001234 01047065 65720000")
+        observed = (invite.source_host, 42091)
+        leg.receive_rtcp(report, observed)
+        assert leg.rtcp.remote_host == invite.remote_rtp_host
+        leg.receive_rtp(rtp.build_packet(rtp.RtpPacket(8, 77, 8000, 0x1234, b"\x55" * 160)),
+                        (invite.source_host, 45368))
+        leg.receive_rtcp(report[:-2], observed)
+        leg.receive_rtcp(report.replace(b"\x12\x34", b"\x12\x35"), observed)
+        leg.receive_rtcp(report, ("192.0.2.55", observed[1]))
+        assert leg.rtcp.remote_port == invite.remote_audio_rtcp_port
+        leg.receive_rtcp(report, observed)
+        leg.prepare_media_update(replace(leg.contract, local_audio_direction="sendonly")).commit()
+        leg.rtcp.send_report()
+        assert output.sent[-1][1] == observed
+        leg.prepare_media_update(replace(leg.contract, remote_rtp_port=41000,
+                                         remote_audio_rtcp_port=41001)).commit()
+        leg.rtcp.send_report()
+        assert output.sent[-1][1] == (invite.remote_rtp_host, 41001)
+    finally:
+        await leg.close()
 
 
 async def test_dual_stack_phone_behind_lan_nat_learns_only_valid_audio_source():

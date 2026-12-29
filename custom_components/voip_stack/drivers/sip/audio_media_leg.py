@@ -675,8 +675,11 @@ class AudioMediaLeg:
             self.rtcp.transport = self.stream.rtcp_transport
             self.rtcp.bound_socket = self.stream.rtcp_socket
             self.stream.add_resource("audio-rtcp", self.rtcp, self.rtcp.close)
-            self.rtcp.remote_host = contract.remote_audio_rtcp_host or self.remote_host
-            self.rtcp.remote_port = contract.remote_audio_rtcp_port or self.remote_port + 1
+            # Retain a confirmed NAT path across a refresh of the same pair.
+            # A new RTP address or port resets the leg to its advertised tuple.
+            if not (contract.symmetric_rtcp and self.rtcp.remote_host == self.remote_host == contract.source_host):
+                self.rtcp.remote_host = contract.remote_audio_rtcp_host or self.remote_host
+                self.rtcp.remote_port = contract.remote_audio_rtcp_port or self.remote_port + 1
             if interval > 0:
                 self.rtcp.minimum_interval = interval
             self.rtcp.update_sender(self.sender.ssrc, self.encoder.fmt.rtp_clock_rate)
@@ -842,7 +845,8 @@ class AudioMediaLeg:
                 return
         if self.rtcp is not None:
             if self._learning is None:
-                self.rtcp.datagram_received(data, addr)
+                self.rtcp.datagram_received(data, addr, symmetric=(
+                    self.contract.symmetric_rtcp and self.rtcp.remote_host == self.contract.source_host))
                 return
             if self._learning.locked is None or addr[0] != self._learning.locked[0]:
                 return
@@ -937,6 +941,11 @@ class AudioMediaLeg:
         self.counters["rtp_rx"] += 1
         self.counters["rtp_rx_bytes"] += len(data)
         self.remote_host, self.remote_port = str(addr[0]), int(addr[1])
+        if contract.symmetric_rtcp and self.rtcp is not None and self.rtcp.remote_host != self.remote_host:
+            # Only admitted audio can move the host. A NAT need not preserve
+            # adjacent ports, so keep the SDP port until a matching report.
+            self.rtcp.remote_host = self.remote_host
+            self.rtcp.remote_port = contract.remote_audio_rtcp_port
         if state.changed:
             self._clear_initial_receive()
             self.receiver.reset_source()

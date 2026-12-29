@@ -219,6 +219,7 @@ def peer_audio_contract(peer, previous=None, *, call_id=""):
         dtmf_events=peer.dtmf_events, dtmf_direction=RtpDtmfDirection(
             recv=incoming[0] if incoming else None, send=outgoing[0] if outgoing else None),
         remote_audio_rtcp_host=peer.rtcp_host, remote_audio_rtcp_port=peer.rtcp_port,
+        symmetric_rtcp=peer.symmetric_rtcp,
         audio_rtcp_min_interval=peer.rtcp_minimum_interval, audio_rtcp_allowed=peer.audio_rtcp_allowed)
     return replace(previous, **fields) if previous is not None else LocalAudioContract(call_id=call_id, **fields)
 
@@ -233,6 +234,7 @@ def audio_media_peer(media):
     return RtpPeer(host=media.remote_host, port=media.remote_port,
         advertised_host=contract.remote_rtp_host, signaling_host=contract.source_host,
         audio_source_hint=contract.audio_source_hint,
+        symmetric_rtcp=contract.symmetric_rtcp,
         payload_type=contract.recv_format.payload_type, audio_format=contract.recv_format.audio_format,
         rtp_format=contract.recv_format, inbound_rtp_formats=tuple(contract.recv_formats),
         send_payload_type=contract.send_format.payload_type, send_audio_format=contract.send_format.audio_format,

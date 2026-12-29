@@ -297,7 +297,7 @@ class AudioRtcpSession(asyncio.DatagramProtocol):
             report += _packet(len(bye_ssrcs), 203, b"".join(struct.pack("!I", ssrc) for ssrc in bye_ssrcs))
         return report
 
-    def datagram_received(self, data, address) -> None:
+    def datagram_received(self, data, address, *, symmetric: bool = False) -> None:
         if self.closed or media_sockets.media_source(address)[0] != self.remote_host or len(data) > 4096:
             return
         try:
@@ -363,6 +363,9 @@ class AudioRtcpSession(asyncio.DatagramProtocol):
                     self.auxiliary_peer_bye |= bool(self.auxiliary_reception
                         and self.auxiliary_reception.ssrc in sources)
             self.reports_received += 1
+            if (symmetric and self.reception.base is not None and first_source == self.reception.ssrc
+                    and 0 < address[1] <= 65535):
+                self.remote_port = int(address[1])
         except (RtcpError, struct.error):
             self.invalid_packets += 1
 

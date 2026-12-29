@@ -13,6 +13,7 @@ from typing import overload
 from ...core.audio_format import AudioFormat
 from ...core.media.audio_contract import LocalAudioContract
 from ...core.sdp_types import RtpDtmfFormat
+from .media_address import paired_phone_rtcp
 from .sip_client_types import SipDialog
 from .sip_server_state import SipInvite
 
@@ -82,6 +83,7 @@ def audio_contract_from_negotiated(
         send_dtmf_formats=source.send_dtmf_formats,
         dtmf_direction=source.dtmf_direction,
         source_host=source.source_host, audio_source_hint=source.audio_source_hint,
+        symmetric_rtcp=paired_phone_rtcp(source),
         remote_audio_rtcp_host=source.remote_audio_rtcp_host,
         remote_audio_rtcp_port=source.remote_audio_rtcp_port,
         audio_rtcp_min_interval=source.audio_rtcp_min_interval,

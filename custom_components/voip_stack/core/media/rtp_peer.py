@@ -40,6 +40,7 @@ class RtpPeer:
     signaling_host: str = ""
     advertised_host: str = ""
     audio_source_hint: str = field(default="", kw_only=True)
+    symmetric_rtcp: bool = field(default=False, kw_only=True)
     rx_ssrc: int | None = None
     sequence: int = field(default_factory=lambda: secrets.randbelow(0x10000))
     timestamp: int = field(default_factory=lambda: secrets.randbelow(0x100000000))
