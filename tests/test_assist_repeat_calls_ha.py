@@ -38,6 +38,7 @@ _PCMU = (
 class Speech(stt.SpeechToTextEntity):
     """Consume actual Core audio without calling a speech provider."""
 
+    transcript = "Hello"
     supported_languages = ["en"]
     supported_formats = [stt.AudioFormats.WAV]
     supported_codecs = [stt.AudioCodecs.PCM]
@@ -49,7 +50,7 @@ class Speech(stt.SpeechToTextEntity):
     async def async_process_audio_stream(self, metadata, stream):
         async for chunk in stream:
             if any(chunk):
-                return stt.SpeechResult("Hello", stt.SpeechResultState.SUCCESS)
+                return stt.SpeechResult(self.transcript, stt.SpeechResultState.SUCCESS)
         raise AssertionError("STT received no caller audio")
 
 
@@ -87,6 +88,20 @@ async def _install_pipeline(hass, hass_storage, monkeypatch, agent):
     monkeypatch.setattr(conversation, "async_handle_sentence_triggers", AsyncMock(return_value=None))
     monkeypatch.setattr(conversation, "async_prepare_agent", AsyncMock(return_value=None))
     monkeypatch.setattr(conversation, "async_converse", agent)
+    return speech
+
+
+async def _prepare_voice(lab, encoding, sample_rate):
+    """Send the same speech sample through the negotiated telephone codec."""
+    lab.runtime.assist_config.update(assist_name="Assistant", assist_pipeline="repeat",
+        assist_advanced_call_context=False, assist_extension="1001", assist_endpoint_enabled=True)
+    lab.roster.append(RosterEntry("Assistant", extension="1001", metadata={"virtual_endpoint": "assist_pipeline"}))
+    lab.runtime.directory.replace(lab.roster)
+    await register_shared_phone(lab, 0, network=True, expires=0)
+    return await asyncio.to_thread(subprocess.check_output, [
+        "ffmpeg", "-nostdin", "-v", "error", "-i", str(Path(__file__).parents[1] / "assets/sounds/available.flac"),
+        "-f", encoding, "-ac", "1", "-ar", str(sample_rate), "pipe:1",
+    ])
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -112,15 +127,7 @@ async def test_registered_pcmu_redial_after_hangup_during_intent(queue_lab, monk
         return conversation.ConversationResult(response=response, conversation_id=conversation_id)
 
     await _install_pipeline(hass, hass_storage, monkeypatch, agent)
-    lab.runtime.assist_config.update(assist_name="Assistant", assist_pipeline="repeat",
-        assist_advanced_call_context=False, assist_extension="1001", assist_endpoint_enabled=True)
-    lab.roster.append(RosterEntry("Assistant", extension="1001", metadata={"virtual_endpoint": "assist_pipeline"}))
-    lab.runtime.directory.replace(lab.roster)
-    await register_shared_phone(lab, 0, network=True, expires=0)
-    voice = await asyncio.to_thread(subprocess.check_output, [
-        "ffmpeg", "-nostdin", "-v", "error", "-i", str(Path(__file__).parents[1] / "assets/sounds/available.flac"),
-        "-f", "mulaw", "-ac", "1", "-ar", "8000", "pipe:1",
-    ])
+    voice = await _prepare_voice(lab, "mulaw", 8000)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as signal, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as audio:
         for channel in (signal, audio):
             channel.bind(("127.0.0.2", 0))
@@ -186,3 +193,95 @@ async def test_registered_pcmu_redial_after_hangup_during_intent(queue_lab, monk
             finally:
                 await client.close()
     assert len(set(conversations)) == 4
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("codec", ["L16", "OPUS"])
+async def test_empty_transcripts_silently_reopen_the_same_call(queue_lab, monkeypatch, hass_storage, tmp_path, codec):
+    """The telephone detects real speech. Only a nonempty transcript reaches the agent."""
+    from custom_components.voip_stack.core import rtp
+    from custom_components.voip_stack.core.opus_codec import OpusDecoder, OpusEncoder
+    from .test_automation_originate_ha import PHONE_CAPABILITIES
+
+    lab, hass = queue_lab, queue_lab.hass
+    hass.config.config_dir = str(tmp_path)
+    commands, events, expected = [], [], []
+
+    async def agent(*, text, **kwargs):
+        commands.append(text)
+        response = intent.IntentResponse(language="en")
+        response.async_set_speech("Voice reply")
+        return conversation.ConversationResult(response=response, conversation_id=kwargs["conversation_id"])
+
+    speech = await _install_pipeline(hass, hass_storage, monkeypatch, agent)
+    observe = phone_assist.AssistConversation._pipeline_event
+
+    def record(self, turn, event):
+        if event.type in {"error", "tts-end"}:
+            events.append(event.data["code"] if event.type == "error" else event.type)
+        observe(self, turn, event)
+
+    monkeypatch.setattr(phone_assist.AssistConversation, "_pipeline_event", record)
+    opus = codec == "OPUS"
+    voice = await _prepare_voice(lab, "s16le" if opus else "s16be", 16000)
+    media_options = {}
+    capabilities = PHONE_CAPABILITIES
+    if opus:
+        from custom_components.voip_stack.core.sdp import RtpPcmFormat
+        offered = RtpPcmFormat(111, "OPUS", 48000, 2, 20)
+        media_options = dict(supported_send_formats=[offered.audio_format], supported_recv_formats=[offered.audio_format],
+                             supported_send_rtp_formats=(offered,), supported_recv_rtp_formats=(offered,))
+        capabilities = _PCMU.replace(b"AVP 0", b"AVP 111").replace(b"0 PCMU/8000", b"111 opus/48000/2")
+        encoder, decoder = OpusEncoder(16000, 1), OpusDecoder(16000, 1)
+    client, audio = await lab.caller("bedroom0", **media_options)
+    await register_client_capabilities(lab, 0, client, capabilities)
+    result = await client.invite(target="1001", remote_host="127.0.0.1",
+        remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
+    if result in {"ringing", "progress"}:
+        result = await client.wait_for_final(timeout=3)
+    assert result == "in_call"
+    dialog = client.dialog
+    fmt = dialog.send_format
+    assert (fmt.encoding, fmt.rtp_clock_rate, fmt.frame_ms) == (codec, 48000 if opus else 16000, 20)
+    session = lab.calls.get_session(dialog.call_id)
+    media = session.control.application.media
+    target = (dialog.remote_rtp_host, dialog.remote_rtp_port)
+    sequence = 0
+    try:
+        await wait_until(lambda: media._accepting_input)
+        for turn, text in enumerate(("", "   ", "Check the lights", ""), start=1):
+            speech.transcript = text
+            expected.append("tts-end" if text.strip() else "stt-no-text-recognized")
+            reader = media._input
+            for offset in range(0, len(voice), 640):
+                payload = voice[offset:offset + 640].ljust(640, b"\0")
+                packet = rtp.RtpPacket(fmt.payload_type, sequence, sequence * fmt.rtp_timestamp_step,
+                                       1234567, encoder.encode(payload) if opus else payload)
+                await hass.loop.sock_sendto(audio, rtp.build_packet(packet), target)
+                sequence += 1
+                await asyncio.sleep(.02)
+                if media.counters["pipeline_runs"] == turn:
+                    break
+            await wait_until(lambda: not session.live or (media._accepting_input and media._input is not reader))
+            assert events == expected
+            assert session.live and lab.calls.get_session(dialog.call_id) is session
+            assert media.counters["speech_gate_opens"] == media.counters["pipeline_runs"] == turn
+            assert commands == (["Check the lights"] if turn >= 3 else [])
+            sounded = False
+            while True:
+                try:
+                    raw, sender = audio.recvfrom(2000)
+                except BlockingIOError:
+                    break
+                if sender == target:
+                    payload = rtp.parse_packet(raw).payload
+                    if opus:
+                        pcm = decoder.decode(payload)
+                        sounded |= any(abs(sample) > 200 for sample, in struct.iter_unpack("<h", pcm))
+                    else:
+                        sounded |= any(payload)
+            assert sounded == bool(text.strip())
+    finally:
+        await client.terminate()
+        await asyncio.wait_for(session.terminated.wait(), 3)
+    assert_call_resources_released(lab)

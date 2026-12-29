@@ -338,9 +338,15 @@ async def test_real_followup_consumes_just_one_turn(office, monkeypatch, hass_st
     async def audio(_reader):
         yield bytes(640)
 
+    results = iter([None, None, reply])
+
     async def stt(_hass, **options):
         assert options["end_stage"] == assist_pipeline.PipelineStage.STT
-        options["event_callback"](SimpleNamespace(type="stt-end", data={"stt_output": {"text": reply}}))
+        text = next(results)
+        if text is None:
+            options["event_callback"](SimpleNamespace(type="error", data={"code": "stt-no-text-recognized"}))
+            return
+        options["event_callback"](SimpleNamespace(type="stt-end", data={"stt_output": {"text": text}}))
 
     def speech(*, hass, engine, language, options):
         return SimpleNamespace(engine=engine, token="fixture", content_type="audio/wav", url="/fixture",
@@ -350,6 +356,13 @@ async def test_real_followup_consumes_just_one_turn(office, monkeypatch, hass_st
     monkeypatch.setattr(office.conversation, "_audio_stream", audio)
     monkeypatch.setattr(tts, "async_create_stream", speech)
     monkeypatch.setattr(office.conversation, "_stream_tts", AsyncMock())
+    question = office.conversation.area_question
+    for _ in range(2):
+        assert await asyncio.wait_for(office.audio_turn(office.conversation, ask.conversation_id), 4)
+        await office.conversation._finish_tts_turn()
+        assert office.conversation.area_question is question
+        assert office.session.live and not any(phone.invites for phone in office.phones)
+        office.conversation._stream_tts.assert_not_called()
     await asyncio.wait_for(office.audio_turn(office.conversation, ask.conversation_id), 4)
     assert office.conversation.area_question is None
     if reply == "un'altra domanda":

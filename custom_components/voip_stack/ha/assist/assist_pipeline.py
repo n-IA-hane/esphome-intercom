@@ -286,7 +286,10 @@ class AssistConversation:
                 turn.input.close()
             return
         if event_type == "error":
-            if turn.transcribe_only and (event.data or {}).get("code") == "stt-no-text-recognized":
+            # An empty transcript ends this utterance. The normal conversation
+            # loop opens a fresh input without speaking or ending the call.
+            if turn.input is not None and (event.data or {}).get("code") == "stt-no-text-recognized":
+                _LOGGER.debug("Assist heard no words call_id=%s", self.media.invite.call_id)
                 return
             turn.failed = True
             _LOGGER.warning(
@@ -411,9 +414,9 @@ class AssistConversation:
             reader.close()
             return False
         self.media.counters["pipeline_runs"] += 1
-        # A question belongs to exactly one following utterance. Keep native
-        # intent matching for that turn, including unrelated voice commands.
-        question, self.area_question = self.area_question, None
+        # A clarification belongs to the next recognized utterance. Background
+        # noise can open the speech gate without yielding any words.
+        question = self.area_question
         try:
             stages = {}
             if transcribe_only or self.telephone_agent is not None or question is not None:
@@ -439,6 +442,8 @@ class AssistConversation:
         if turn.failed:
             raise RuntimeError("Assist pipeline reported an error")
         if not transcribe_only and turn.recognized.strip() and (self.telephone_agent is not None or question is not None):
+            if self.area_question is question:
+                self.area_question = None
             text = (question.complete(turn.recognized)
                     if question is not None and self.telephone_agent is None else turn.recognized)
             await self._text_turn(conversation_id, text, turn)
