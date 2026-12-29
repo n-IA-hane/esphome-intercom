@@ -33,11 +33,17 @@ class DestinationSelection:
     queue_id: str = ""
     queue_exit_reason: str = ""
     follow_account_forwarding: bool = True
+    configured_mobile: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "destination", str(self.destination or "").strip())
         if not isinstance(self.source, DestinationSource) or not isinstance(self.scope, DestinationScope):
             raise TypeError("Destination selection requires a source and scope")
+
+    @property
+    def history_destination(self) -> str:
+        """Keep linked mobile numbers out of public route history."""
+        return "mobile" if self.configured_mobile else self.destination
 
     @property
     def from_keypad(self) -> bool:
@@ -57,12 +63,15 @@ class DestinationSelection:
                    follow_account_forwarding=follow_account_forwarding)
 
     @classmethod
-    def configured(cls, destination: str, *, queue_id: str = "", queue_exit_reason: str = "") -> DestinationSelection:
-        return cls(destination, DestinationSource.CONFIGURATION, queue_id=queue_id, queue_exit_reason=queue_exit_reason)
+    def configured(cls, destination: str, *, queue_id: str = "", queue_exit_reason: str = "",
+                   mobile: bool = False) -> DestinationSelection:
+        return cls(destination, DestinationSource.CONFIGURATION, queue_id=queue_id,
+                   queue_exit_reason=queue_exit_reason, configured_mobile=mobile)
 
     def redirected(self, destination: str) -> DestinationSelection:
         """A remote redirect retains the authority of the original selection."""
-        return replace(self, destination=destination)
+        return replace(self, destination=destination,
+                       configured_mobile=self.configured_mobile and destination == self.destination)
 
     def require_destination(self, destination: str) -> DestinationSelection:
         if self.destination != str(destination or "").strip():

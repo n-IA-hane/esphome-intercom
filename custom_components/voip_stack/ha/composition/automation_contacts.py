@@ -13,6 +13,7 @@ from ...pbx.plan.dial_plan import RingPolicy, resolve_route_ring_policy
 from ...pbx.plan.pbx_routing import unique_group_members
 from ...pbx.plan.plan import ApplicationResult
 from ..configuration.duration_policy import resolve_service_timeout
+from .automation_result import DestinationFailure
 from .routing.endpoint_dialing import OutboundLegPolicy
 from .routing.endpoint_routing import logical_endpoint_for_member
 from .routing.participant_dial import ParticipantDialRuntime, dial_participation
@@ -72,4 +73,5 @@ async def dial_contacts(application, dialer, resolved, destination, peers, entri
     result = await dial_participation(composition, session, members, peers, entries,
         caller=session.caller, ring_policy=policy, accept=accept, selection=decision.selection)
     if not result.outcome.answered or not application.answered:
-        raise ServiceValidationError(f"The destination did not answer: {result.outcome.disposition.value}")
+        raise DestinationFailure.from_dial(session, result.outcome,
+            f"The destination did not answer: {result.outcome.disposition.value}")

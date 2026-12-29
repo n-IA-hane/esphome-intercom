@@ -300,6 +300,7 @@ def _register_call_services(hass: HomeAssistant, handler_for: ActionHandlerFacto
             vol.Optional("call_id", default=""): SHORT_TEXT,
             vol.Required("destination"): URI_TEXT,
             vol.Optional("source_automation"): vol.All(cv.string, vol.Length(min=1, max=255)),
+            vol.Optional("return_result"): cv.boolean,
             vol.Optional("trunk_id"): IDENTIFIER_TEXT,
             vol.Optional("answer_timeout"): vol.All(vol.Coerce(float), vol.Range(min=0, max=3600)),
             vol.Optional("ha_bridge", default=False): cv.boolean,

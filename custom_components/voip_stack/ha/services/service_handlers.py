@@ -197,6 +197,11 @@ async def _handle_sip_call_target_service(
         from ..automation.automation_originate import async_originate_automation_call
 
         return await async_originate_automation_call(call)
+    if call.data.get("return_result"):
+        from ..runtime.errors import service_error
+
+        raise service_error("Return result requires an Automation contact as the caller",
+                            "call_result_requires_automation")
     result = await _originate_phone_action(
         call,
         force_ha_bridge=force_ha_bridge,

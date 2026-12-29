@@ -26,6 +26,6 @@ def mobile_resolver(hass, inherited=""):
             return RouteDecision(RouteAction.REJECT, refusal=TerminalReason.FORBIDDEN)
         trunk = select_call_trunk(hass, inherited=inherited, endpoint_id=endpoint_id)
         decision = explicit_trunk_route(number, [], trunk.identity, trunk_ready=trunk.available)
-        return replace(decision, selection=DestinationSelection.configured(number))
+        return replace(decision, selection=DestinationSelection.configured(number, mobile=True))
 
     return resolve

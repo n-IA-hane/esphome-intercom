@@ -554,6 +554,7 @@ class CallRegistryOperations(ABC):
         action: str,
         destination: str = "",
         source: str = "automation",
+        reason: TerminalReason | None = None,
     ) -> list[dict[str, Any]]:
         """Append one bounded routing decision to the call history."""
         call_id = self.resolve_session_id(str(call_id or "").strip())
@@ -570,6 +571,7 @@ class CallRegistryOperations(ABC):
                 "action": str(action or "").strip(),
                 "destination": str(destination or "").strip(),
                 "source": str(source or "automation").strip(),
+                **({"reason": reason.value} if reason is not None else {}),
             }
         ]
         session.revision += 1

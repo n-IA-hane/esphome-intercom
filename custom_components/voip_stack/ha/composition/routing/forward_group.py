@@ -392,6 +392,19 @@ class ForwardGroup:
                 )
             observer.ended(endpoint_id, outcome)
 
+    def record_failed_attempt(self, reason):
+        """Record one failed destination, never its individual contacts or private number."""
+        operation = self.operation
+        if (reason is TerminalReason.CANCELLED or not operation.abort.current()
+                or not (self.candidates.attempts or self.candidates.browser_legs)):
+            return
+        endpoint = self.endpoints.get(operation.plan.policy_endpoint_id)
+        selection = operation.plan.selection
+        mobile = selection is not None and selection.configured_mobile
+        if endpoint is not None or mobile:
+            operation.registry.record_route(self.session.call_id, action="attempt", source="phone",
+                destination="mobile" if mobile else endpoint.name, reason=reason)
+
     async def prepare_timeout(self):
         """Prepare a configured application while the expired offers still exist."""
         from ...runtime.entry import active_plan
@@ -423,6 +436,8 @@ class ForwardGroup:
             failure, on_failure=operation.plan.on_failure)
         if continuation is None:
             return
+        # A mailbox can take over before the expired fork has drained.
+        self.record_failed_attempt(TerminalReason.NO_ANSWER)
         self.timeout_continuation = continuation
         try:
             await asyncio.shield(continuation)
@@ -674,6 +689,8 @@ class ForwardGroup:
         if winner is None:
             failure = fork_result.outcome.terminal_reason or TerminalReason.TRANSPORT_UNREACHABLE
             await self.abort(failure, cleanup=False, outcome=fork_result.outcome)
+            if self.timeout_continuation is None:
+                self.record_failed_attempt(failure)
             raise RouteFailure(failure, detail=fork_result.outcome.detail, outcome=fork_result.outcome)
         # Adoption revoked losing authority atomically; the fork has now
         # finished draining its captured signaling and allocation owners.

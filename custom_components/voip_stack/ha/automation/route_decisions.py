@@ -313,7 +313,7 @@ def set_pending_route_decision(hass: HomeAssistant, data: dict, *, selection=Non
         # A missing override inherits instead of retaining the previous route's.
         if action in {"default", "answer_ha", "forward", "bridge"}:
             session.configure_policy(ringing_timeout=ringing_timeout)
-        registry.record_route(call_id, action=action, destination=destination, source="automation")
+        registry.record_route(call_id, action=action, destination=choice.selection.history_destination, source="automation")
         if action in {"forward", "bridge"}:
             registry.transition(
                 call_id,

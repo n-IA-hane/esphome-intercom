@@ -747,14 +747,15 @@ class _ForwardAdmission:
             last_route = (
                 context.route_history[-1] if context and context.route_history else {}
             )
+            public_destination = plan.selection.history_destination if plan.selection else plan.destination
             if self.request.resolved_decision is None and not (
                 last_route.get("action") in {"forward", "bridge"}
-                and last_route.get("destination") == plan.destination
+                and last_route.get("destination") == public_destination
             ):
                 self.registry.record_route(
                     call_id,
                     action="forward",
-                    destination=plan.destination,
+                    destination=public_destination,
                     source="automation",
                 )
         except BaseException:

@@ -29,6 +29,7 @@ from homeassistant.exceptions import ServiceValidationError
 
 from ...pbx.call.activity import CallActivityKind
 from ..web.authorization import async_require_service_admin
+from .automation_result import DestinationFailure, answered_result
 from ..automation.automation_call import AutomationCall
 from ..automation.automation_context import current_execution
 from ...pbx.dial.dial_fork import DialCandidate, DialDisposition, DialForkController, DialOutcome
@@ -73,6 +74,7 @@ async def _bind_outgoing_application_media(registry, session, application, clien
     if confirmed_outgoing_dialog(registry, session, client, participant=participant) is None:
         raise ServiceValidationError("The destination ended before audio became ready")
     application.answered = True
+    return participant
 
 
 async def _dial_attempt(hass, registry, session, attempt, destination, timeout, *, answer_mode="", audio_direction="sendrecv"):
@@ -101,7 +103,7 @@ async def _dial_attempt(hass, registry, session, attempt, destination, timeout, 
 
             bind_invite_audio(client, attempt.ports)
             outcome = await async_dial_outbound_leg(attempt,
-                display_name=destination, ringing_timeout=timeout if answer_mode else None,
+                display_name=destination, ringing_timeout=timeout,
                 deadline_from_invite=bool(answer_mode), answer_mode=answer_mode,
                 audio_direction=audio_direction, on_state=state_changed)
             if outcome.answered and session.control is control and not decision.done():
@@ -215,7 +217,9 @@ async def _async_originate_application_call(
         registry.bind_controller(routing_session.call_id, context=call.context)
         override = await request_route_window(hass, routing_session, invite=identity, decision=initial_route)
         if override.action in {"decline", "busy", "cancel"}:
-            raise ServiceValidationError("The routing automation declined this call")
+            cause = {"decline": TerminalReason.DECLINED, "busy": TerminalReason.BUSY,
+                     "cancel": TerminalReason.CANCELLED}[override.action]
+            raise DestinationFailure("The routing automation declined this call", cause)
         if override.trunk_id:
             trunk_selection = select_call_trunk(hass, requested=override.trunk_id)
         if override.action in {"forward", "bridge"} and override.destination:
@@ -232,7 +236,7 @@ async def _async_originate_application_call(
         call_id=routing_call_id or "", apply_policy=not explicit_route,
     )
     if resolved.failure is not None:
-        raise ServiceValidationError(f"Phone routing failed: {resolved.failure.detail}")
+        raise DestinationFailure(f"Phone routing failed: {resolved.failure.detail}", resolved.failure.cause)
     if resolved.decision != initial_route:
         destination = resolved.decision.target
     local_ip = preparation.local_ip
@@ -255,6 +259,7 @@ async def _async_originate_application_call(
             caller_name=source.display_name, caller_number=source.extension,
             policy_endpoint_ids=resolved.forwarded_endpoint_ids, application_ringing_owned=True)
         on_preliminary(session)
+        participant = None
         if decision.action is RouteAction.VOICEMAIL:
             from .automation_mailbox import MailboxAnnouncement
             application = _attach_origin(hass, session, source, local_ip, call.context.id, idle_timeout,
@@ -265,19 +270,26 @@ async def _async_originate_application_call(
             await dial_contacts(application, dialer, resolved, destination, peers, entries,
                 timeout=initial_route.ringing_timeout if initial_route.ringing_timeout is not None
                 else call.data.get("answer_timeout"))
+            participant = application.source_driver.leg
         application.require_current()
         application.arm_deadline()
-        return {"call_id": session.call_id, "generation": session.generation}
+        return answered_result(call, session, runtime, participant)
 
     def prepare(target, resolution, *, initial=False):
         from ...pbx.dial.preflight import endpoint_preflight_disposition
 
-        endpoint = resolution.endpoint or logical_endpoint_for_member(resolver.hass, target, peers, entries)
+        route = resolution.decision
+        mobile = route.selection is not None and route.selection.configured_mobile
+        # A linked cell already has a verified number and line. A matching
+        # directory alias must not claim the call or receive its announcement.
+        targets, roster = ([], []) if mobile else (peers, entries)
+        endpoint = resolution.endpoint or logical_endpoint_for_member(resolver.hass, target, targets, roster)
         disposition = endpoint_preflight_disposition(endpoint, call_id=routing_call_id or "")
         if disposition is not None:
             purpose = "paging" if answer_mode else "automation"
-            raise ServiceValidationError(f"The {purpose} destination is {disposition.value}")
-        browser_legs = dialer.browser_legs_for_member(target, peers, entries)
+            cause = DialOutcome(disposition).terminal_reason
+            raise DestinationFailure(f"The {purpose} destination is {disposition.value}", cause)
+        browser_legs = dialer.browser_legs_for_member(target, targets, roster)
         if browser_legs:
             browser_leg = browser_legs[0]
             from ..directory.account_dialing import account_uses_ha_only
@@ -285,16 +297,16 @@ async def _async_originate_application_call(
             endpoint = runtime.endpoints.get(browser_leg.endpoint_id)
             if endpoint is None or account_uses_ha_only(hass, endpoint):
                 raise ServiceValidationError("Outgoing automation calls currently require a SIP or ESPHome destination")
-        uri, _, _ = dialer.sip_uri_for_member(target, peers, entries)
-        route = resolution.decision
-        if route.reason is RouteReason.TRUNK_UNAVAILABLE:
-            raise trunk_selection.unavailable_error()
         use_trunk = route.action is RouteAction.TRUNK
+        if route.reason is RouteReason.TRUNK_UNAVAILABLE or (use_trunk and not trunk_selection.available):
+            if call.data.get("return_result") and trunk_selection.identity:
+                raise DestinationFailure("The selected SIP trunk is unavailable", TerminalReason.UNAVAILABLE)
+            raise trunk_selection.unavailable_error()
         cfg = trunk_selection.config
         if use_trunk:
-            if not trunk_selection.available:
-                raise trunk_selection.unavailable_error()
             uri = trunk_destination_uri(cfg, route.target or target)
+        else:
+            uri, _, _ = dialer.sip_uri_for_member(target, targets, roster)
         if uri is None and target.lower().startswith(('sip:', 'sips:')):
             from ...core.sip import parse_sip_uri
             uri = parse_sip_uri(target)
@@ -303,7 +315,7 @@ async def _async_originate_application_call(
         if not use_trunk and is_trunk_uri(uri, cfg):
             raise ServiceValidationError("Select an external phonebook number to use the configured trunk")
         candidate = dialer.prepare_outbound_leg(
-            member=target, peers=peers, roster_entries=entries,
+            member=target, peers=targets, roster_entries=roster,
             local_name=source.display_name, local_rtp_port_index=0,
             uri_override=str(uri),
             policy=OutboundLegPolicy(
@@ -340,8 +352,9 @@ async def _async_originate_application_call(
             outbound_trunk_id=attempt.trunk_id,
             route_ringing_timeout=(initial_route.ringing_timeout
                 if initial_route.ringing_timeout is not None else call.data.get("answer_timeout")),
-            application_ringing_owned=bool(answer_mode),
+            application_ringing_owned=bool(answer_mode or not attempt.endpoint_id),
         )
+        on_preliminary(session)
         registry.own_resource(
             call_id, f'automation_ports:{call_id}', attempt.ports,
             lambda _reason, ports=attempt.ports: ports.release(), stage=CleanupStage.RESERVATION,
@@ -361,7 +374,11 @@ async def _async_originate_application_call(
                 raise ServiceValidationError("The outgoing call changed application")
             trunk_selection = selection
             peers, entries = application_call_routes(hass, preparation)
-            decision = resolve_route(target, entries)
+            if destination_selection is not None and destination_selection.configured_mobile:
+                from ...pbx.plan.router import explicit_trunk_route
+                decision = explicit_trunk_route(target, [], selection.identity, trunk_ready=selection.available)
+            else:
+                decision = resolve_route(target, entries)
             if destination_selection is not None:
                 decision = admit_selection(hass, destination_selection.require_destination(target), decision)
             rerouted = resolve_phone_target(
@@ -370,7 +387,7 @@ async def _async_originate_application_call(
                 roster_entries=entries, route_resolver=resolve_route, call_id=call_id,
             )
             if rerouted.failure is not None:
-                raise ServiceValidationError(f"Phone routing failed: {rerouted.failure.detail}")
+                raise DestinationFailure(f"Phone routing failed: {rerouted.failure.detail}", rerouted.failure.cause)
             target = rerouted.decision.target or target
             candidate = prepare(target, rerouted)
             candidate.selection = rerouted.decision.selection
@@ -387,6 +404,7 @@ async def _async_originate_application_call(
                 sip_calls.attach_sip_client(registry, call_id, candidate_id, candidate.client, role='callee', state='calling',
                                            endpoint_id=candidate.endpoint_id,
                                            trunk_id=candidate.trunk_id, selection=rerouted.decision.selection)
+                session.configure_policy(application_ringing_owned=not candidate.endpoint_id)
                 registry.transition(call_id, state=CallState.CONNECTING.value,
                                     callee=target, dest_endpoint_id=candidate.endpoint_id,
                                     outbound_trunk_id=candidate.trunk_id,
@@ -417,12 +435,15 @@ async def _async_originate_application_call(
                 detail=detail,
             ))
 
-        # Paging owns admission, while ordinary calls use the session policy.
-        # Both resolve the same rule/account/PBX configuration without defaults.
-        timeout = (resolve_ringing_timeout(runtime.transport_config,
-            account=runtime.endpoints.get(attempt.endpoint_id),
-            override=session.policy.ringing_timeout) if answer_mode else None)
         while True:
+            # Account policy owns its own deadline and any no-answer diversion.
+            # A trunk has no local ringing account, so Dial owns that wait.
+            override = session.policy.ringing_timeout
+            if override is None and not attempt.endpoint_id:
+                override = call.data.get("answer_timeout")
+            timeout = (resolve_ringing_timeout(runtime.transport_config,
+                account=runtime.endpoints.get(attempt.endpoint_id),
+                override=override) if session.policy.application_ringing_owned else None)
             outcome, route = await _dial_attempt(
                 hass, registry, session, attempt, destination, timeout,
                 answer_mode=answer_mode, audio_direction=audio_direction,
@@ -467,7 +488,8 @@ async def _async_originate_application_call(
                 raise
         accepted = confirmed_outgoing_dialog(registry, session, client)
         if outcome.disposition is not DialDisposition.ANSWERED or accepted is None:
-            raise ServiceValidationError(f"The destination did not answer: {outcome.reason or outcome.disposition.value}")
+            raise DestinationFailure.from_dial(session, outcome,
+                f"The destination did not answer: {outcome.reason or outcome.disposition.value}")
         application.require_current()
         # Final SIP acceptance ends ringing even if media preparation
         # needs another event-loop turn. TTS still waits for media.start().
@@ -480,20 +502,19 @@ async def _async_originate_application_call(
             call_id=call_id, on_complete=complete)
         if not media.can_send:
             raise ServiceValidationError("The destination cannot receive announcement audio")
-        await _bind_outgoing_application_media(registry, session, application, client, media)
-
-
+        participant = await _bind_outgoing_application_media(registry, session, application, client, media)
         application.arm_deadline()
-        return {'call_id': call_id, 'generation': session.generation}
+        return answered_result(call, session, runtime, participant)
     except BaseException as err:
         if session is None:
             await async_close_outbound_leg(attempt, bye_or_cancel=True)
         else:
-            await registry.terminate_call_wait(call_id, reason=TerminalReason.APPLICATION_FAILED, detail='automation_originate_failed')
+            await registry.terminate_call_wait(call_id, generation=session.generation,
+                reason=TerminalReason.APPLICATION_FAILED, detail='automation_originate_failed')
         if isinstance(err, EndpointBusyError):
-            raise ServiceValidationError("The destination is already in another call") from err
+            raise DestinationFailure("The destination is already in another call", TerminalReason.BUSY) from err
         if isinstance(err, TimeoutError):
-            raise ServiceValidationError("The destination did not answer before the answer timeout") from err
+            raise DestinationFailure("The destination did not answer before the answer timeout", TerminalReason.NO_ANSWER) from err
         if isinstance(err, asyncio.CancelledError) and not asyncio.current_task().cancelling():
             raise ServiceValidationError("The destination ended while preparing call audio") from err
         raise
@@ -510,11 +531,13 @@ async def async_originate_application_call(call, *, routes, source=None, answer_
     try:
         return await _async_originate_application_call(call, source=source, answer_mode=answer_mode,
             audio_direction=audio_direction, on_preliminary=capture, routes=routes, preparation=preparation)
-    except BaseException:
+    except BaseException as error:
         if preliminary is not None and preliminary.live:
             registry = preliminary.state_runtime
             if (registry is not None
                     and registry.get_session(preliminary.call_id, generation=preliminary.generation) is preliminary):
                 await registry.terminate_call_wait(preliminary.call_id, intent=TerminationIntent(TerminalReason.CANCELLED),
                     generation=preliminary.generation)
+        if call.data.get("return_result") and isinstance(error, DestinationFailure):
+            return error.result(preliminary)
         raise

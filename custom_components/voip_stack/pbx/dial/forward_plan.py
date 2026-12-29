@@ -139,7 +139,8 @@ class ForwardAdmission[Membership = object]:
                       configured_number: bool = False) -> asyncio.Task[TransferResult]:
         """Translate an ordinary forward command and return the accepted Call-owned task."""
         destination = destination.strip()
-        if configured_number and (selection != DestinationSelection.configured(destination)
+        if configured_number and (selection is None
+                or selection != DestinationSelection.configured(destination, mobile=selection.configured_mobile)
                 or not destination.removeprefix("+").isascii() or not destination.removeprefix("+").isdigit()):
             raise ValueError("A configured external number must be a literal number")
         request: ForwardRequest[Membership] = ForwardRequest(
