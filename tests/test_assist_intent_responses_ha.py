@@ -99,9 +99,9 @@ async def test_satellite_llm_call_uses_exact_contact_and_origin_context(hass, co
                              assistant="conversation", device_id=devices[0]["device_id"])
     tools = async_get_tools(hass, llm_context, LLM_API_ASSIST)
     assert tools is not None
-    assert {tool.name for tool in tools.tools} == set(assist_intents.INTENT_TYPES)
-    call = next(tool for tool in tools.tools if tool.name == "VoipCall")
-    result = await call.async_call(hass, ToolInput("VoipCall", {"target": "Casa"}), llm_context)
+    assert {tool.name for tool in tools.tools} == {f"voip_stack__{t}" for t in assist_intents.INTENT_TYPES}
+    call = next(tool for tool in tools.tools if tool.name == "voip_stack__VoipCall")
+    result = await call.async_call(hass, ToolInput(call.name, {"target": "Casa"}), llm_context)
     assert result.data["response_type"] == "action_done"
     assert result.data["speech"]["plain"]["speech"] == "Calling Casa."
     assert len(records) == 1

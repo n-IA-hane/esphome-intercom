@@ -60,7 +60,7 @@ async def test_spoken_queue_state_and_llm_share_one_membership(team, hass_admin_
     llm = LLMContext(platform="conversation", context=context, language="it",
                      assistant="conversation", device_id="satellite")
     api = async_get_tools(team.hass, llm, LLM_API_ASSIST)
-    tool = next(t for t in api.tools if t.name == "VoipQueue")
+    tool = next(t for t in api.tools if t.name == "voip_stack__VoipQueue")
     result = await tool.async_call(team.hass, ToolInput(tool.name, {"queue": "0041", "operation": "logout"}), llm)
     assert result.data["response_type"] == "action_done"
     assert state()[team.identity] == "logged_out" and state()["other"] == other

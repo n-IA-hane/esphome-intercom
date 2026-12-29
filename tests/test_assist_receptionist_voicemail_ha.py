@@ -128,7 +128,7 @@ async def test_receptionist_can_only_deposit_in_selected_mailboxes(conversations
 
         async def invoke(action, **arguments):
             tool = tools[action]
-            return await tool.async_call(lab.hass, llm.ToolInput(tool.name, arguments), context)
+            return (await tool.async_call(lab.hass, llm.ToolInput(tool.name, arguments), context)).data
 
         assert set(tools) == set(controls)
         with pytest.raises(Exception):
@@ -206,13 +206,13 @@ async def test_transfer_permission_alone_cannot_deposit_after_no_answer(conversa
         transfer = next(tool for tool in api.tools if tool.action == "transfer")
         phone = lab.phones[1]
         phone.auto_answer = False
-        result = await asyncio.wait_for(transfer.async_call(
-            lab.hass, llm.ToolInput(transfer.name, {"destination": "205"}), context), 4)
+        result = (await asyncio.wait_for(transfer.async_call(
+            lab.hass, llm.ToolInput(transfer.name, {"destination": "205"}), context), 4)).data
         assert result == {"status": "not_answered", "resumed": True}
         assert len(phone.invites) == 1 and any(request.method == "CANCEL" for request in phone.requests)
         for target in ("voicemail+205", "*60205", "mailbox+205"):
-            assert await transfer.async_call(lab.hass, llm.ToolInput(transfer.name, {"destination": target}),
-                                             context) == {"error": "destination_not_allowed"}
+            assert (await transfer.async_call(lab.hass, llm.ToolInput(transfer.name, {"destination": target}),
+                                             context)).data == {"error": "destination_not_allowed"}
         assert session.control.application.conversation is conversation and not conversation.detached
         assert (await get_archive(lab.hass)).counts("bedroom1") == (0, 0)
         await caller.terminate()
@@ -269,11 +269,11 @@ async def test_internal_assist_deposits_audio_without_ringing_or_playing_a_mailb
         else:
             llm_context = call_context(context)
             api = async_get_tools(lab.hass, llm_context, llm.LLM_API_ASSIST)
-            message = next(tool for tool in api.tools if tool.name == "VoipLeaveMessage")
+            message = next(tool for tool in api.tools if tool.name == "voip_stack__VoipLeaveMessage")
             for invalid in ("mailbox", "mailbox+205", "*98", "voicemail+205"):
-                error = await message.async_call(lab.hass, llm.ToolInput(message.name, {"target": invalid}), llm_context)
+                error = (await message.async_call(lab.hass, llm.ToolInput(message.name, {"target": invalid}), llm_context)).data
                 assert error.get("error")
-            result = await message.async_call(lab.hass, llm.ToolInput(message.name, {"target": "205"}), llm_context)
+            result = (await message.async_call(lab.hass, llm.ToolInput(message.name, {"target": "205"}), llm_context)).data
             assert result["status"] in {"connected", "entered"}
         await asyncio.wait_for(recording.wait(), 4)
         assert not any(phone.invites for phone in lab.phones)

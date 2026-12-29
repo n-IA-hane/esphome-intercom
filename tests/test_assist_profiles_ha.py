@@ -338,8 +338,8 @@ async def test_internal_extension_uses_assist_without_an_approved_list(conversat
         tools = current_call_tools(lab.hass, application.conversation.context)
         assert {"status", "hangup", "transfer", "resume"} <= {tool.action for tool in tools}
         transfer = next(tool for tool in tools if tool.action == "transfer")
-        response = await transfer.async_call(lab.hass, llm.ToolInput(transfer.name, {"destination": "bedroom1"}),
-                                             call_context(application.conversation.context))
+        response = (await transfer.async_call(lab.hass, llm.ToolInput(transfer.name, {"destination": "bedroom1"}),
+                                             call_context(application.conversation.context))).data
         assert response["status"] == "connected"
         assert lab.phones[1].invites and not lab.phones[0].invites
         await wait_for_bridge(lab, session.call_id)
@@ -376,18 +376,18 @@ async def test_two_live_profiles_isolate_context_history_tools_and_limits(conver
         with pytest.raises(HomeAssistantError):
             await llm.async_get_api(lab.hass, receptionist.API_ID, wrong)
     for tool, wrong in ((private[-1], context), (api.tools[0], call_context(office.context))):
-        assert await tool.async_call(lab.hass, llm.ToolInput(tool.name, {}), wrong) == {"error": "call_context_expired"}
+        assert (await tool.async_call(lab.hass, llm.ToolInput(tool.name, {}), wrong)).data == {"error": "call_context_expired"}
     assert await public.telephone_agent.respond(lab.hass, public.context, public_session, "Hello") == "Welcome"
     [(user_input, agent_api)] = provider.agent.inputs
     assert user_input.context is public.context and user_input.conversation_id == public_session
     assert user_input.language == "it" and user_input.device_id is None and agent_api.api.id == receptionist.API_ID
     transfer = api.tools[1]
     for destination in ("bedroom1", "403", "+390001", "sip:someone@example.invalid", "media.speaker"):
-        assert await transfer.async_call(lab.hass, llm.ToolInput(transfer.name, {"destination": destination}),
-            context) == {"error": "destination_not_allowed"}
+        assert (await transfer.async_call(lab.hass, llm.ToolInput(transfer.name, {"destination": destination}),
+            context)).data == {"error": "destination_not_allowed"}
     assert not any(phone.invites for phone in lab.phones)
     lab.hass.config_entries.async_remove_subentry(lab.entry, lab.public.identity)
-    assert await api.tools[0].async_call(lab.hass, llm.ToolInput(api.tools[0].name, {}), context) == {
+    assert (await api.tools[0].async_call(lab.hass, llm.ToolInput(api.tools[0].name, {}), context)).data == {
         "error": "call_context_expired"}
     await second.terminate()
     await wait_until(lambda: not two.live)
@@ -504,14 +504,14 @@ async def test_receptionist_offers_only_approved_endpoints_through_the_live_plan
     context = call_context(application.conversation.context)
     api = await llm.async_get_api(lab.hass, receptionist.API_ID, context)
     transfer = next(tool for tool in api.tools if tool.action == "transfer")
-    response = await transfer.async_call(lab.hass, llm.ToolInput(transfer.name, {"destination": target}), context)
+    response = (await transfer.async_call(lab.hass, llm.ToolInput(transfer.name, {"destination": target}), context)).data
     assert response["status"] in {"connected", "entered"}
     await wait_until(lambda: bool(lab.phones[0].invites))
     await wait_for_bridge(lab, call_id)
     assert session.control.application is None and application.conversation.detached
     assert session.routing_permissions.allowed_routes == lab.public.destinations
     assert (await transfer.async_call(lab.hass, llm.ToolInput(transfer.name, {"destination": target}),
-            context)) == {"error": "call_context_expired"}
+            context)).data == {"error": "call_context_expired"}
     await phone.terminate()
     await wait_until(lambda: not lab.calls.sessions)
     assert not lab.manager.waiting and not lab.manager.reservations
@@ -583,7 +583,7 @@ async def test_receptionist_rejects_redirect_without_detaching_caller(conversati
     context = call_context(application.conversation.context)
     api = await llm.async_get_api(lab.hass, receptionist.API_ID, context)
     transfer = next(tool for tool in api.tools if tool.action == "transfer")
-    response = await transfer.async_call(lab.hass, llm.ToolInput(transfer.name, {"destination": "bedroom0"}), context)
+    response = (await transfer.async_call(lab.hass, llm.ToolInput(transfer.name, {"destination": "bedroom0"}), context)).data
     assert response == {"status": "not_answered", "resumed": True}
     assert len(lab.phones[0].invites) == 1 and not lab.phones[1].invites
     assert session.control.application is application and not application.conversation.detached
@@ -690,9 +690,9 @@ async def test_two_parallel_receptionist_histories_never_share_cached_context_or
     assert first is not second
     for own, other in ((first, second), (second, first)):
         tool = own.tools[0]
-        assert await tool.async_call(lab.hass, llm.ToolInput(tool.name, {}), other.llm_context) == {
+        assert (await tool.async_call(lab.hass, llm.ToolInput(tool.name, {}), other.llm_context)).data == {
             "error": "call_context_expired"}
-        assert "state" in await tool.async_call(lab.hass, llm.ToolInput(tool.name, {}), own.llm_context)
+        assert "state" in (await tool.async_call(lab.hass, llm.ToolInput(tool.name, {}), own.llm_context)).data
     await asyncio.gather(*(client.terminate() for client, _ in calls))
     await wait_until(lambda: not lab.calls.sessions)
 
@@ -945,7 +945,7 @@ async def test_receptionist_checks_only_selected_accounts_without_general_assist
 
         async def check(action, target):
             tool = tools[action]
-            return await tool.async_call(lab.hass, llm.ToolInput(tool.name, {"target": target}), context)
+            return (await tool.async_call(lab.hass, llm.ToolInput(tool.name, {"target": target}), context)).data
 
         for target in ("bedroom1", "person.staff", "401", "Sales", "*97", "voicemail+3000", "unknown"):
             for action in tools:

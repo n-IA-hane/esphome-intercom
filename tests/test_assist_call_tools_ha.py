@@ -33,14 +33,18 @@ async def test_only_this_live_call_context_receives_current_call_tools(lab):
     first, _media, context = add_assist(lab)
     other, _other_media, other_context = add_assist(lab, "other-call")
     tools = async_get_tools(lab.hass, context, LLM_API_ASSIST)
-    assert {tool.name for tool in tools.tools} == {"VoipCurrentCallStatus", "VoipTransferCurrentCall", "VoipHangupCurrentCall", "VoipResumeCurrentCall"}
+    assert {tool.name for tool in tools.tools} == {
+        "voip_stack__VoipCurrentCallStatus", "voip_stack__VoipTransferCurrentCall",
+        "voip_stack__VoipHangupCurrentCall", "voip_stack__VoipResumeCurrentCall",
+    }
+    assert all(tool.integration == "voip_stack" for tool in tools.tools)
     status = next(tool for tool in tools.tools if tool.action == "status")
-    assert (await status.async_call(lab.hass, ToolInput(status.name, {}), context))["state"] == "in_call"
-    assert (await status.async_call(lab.hass, ToolInput(status.name, {}), other_context))["error"] == "call_context_expired"
+    assert (await status.async_call(lab.hass, ToolInput(status.name, {}), context)).data["state"] == "in_call"
+    assert (await status.async_call(lab.hass, ToolInput(status.name, {}), other_context)).data["error"] == "call_context_expired"
     stranger = LLMContext(platform="conversation", context=Context(), language="en", assistant="conversation", device_id=None)
     assert async_get_tools(lab.hass, stranger, LLM_API_ASSIST) is None
     await lab.calls.terminate_call_wait(first.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
-    assert (await status.async_call(lab.hass, ToolInput(status.name, {}), context))["error"] == "call_context_expired"
+    assert (await status.async_call(lab.hass, ToolInput(status.name, {}), context)).data["error"] == "call_context_expired"
     assert other.live
 
 
@@ -49,7 +53,7 @@ async def test_transfer_rejects_external_uri_unknown_and_model_supplied_identity
     _session, _media, context = add_assist(lab)
     transfer = next(tool for tool in current_call_tools(lab.hass, context.context) if tool.action == "transfer")
     for destination in ("sip:attacker@example.org", "+390550000", "missing"):
-        assert (await transfer.async_call(lab.hass, ToolInput(transfer.name, {"destination": destination}), context))["error"] == "destination_not_allowed"
+        assert (await transfer.async_call(lab.hass, ToolInput(transfer.name, {"destination": destination}), context)).data["error"] == "destination_not_allowed"
     with pytest.raises(Exception):
         transfer.parameters({"destination": "bedroom0", "call_id": "other-call"})
     assert not any(phone.invites for phone in lab.phones)
@@ -60,7 +64,7 @@ async def test_hangup_only_terminates_the_bound_generation(lab):
     session, _media, context = add_assist(lab)
     other, _other_media, _other_ctx = add_assist(lab, "unrelated")
     hangup = next(tool for tool in current_call_tools(lab.hass, context.context) if tool.action == "hangup")
-    assert await hangup.async_call(lab.hass, ToolInput(hangup.name, {}), context) == {"status": "ending"}
+    assert (await hangup.async_call(lab.hass, ToolInput(hangup.name, {}), context)).data == {"status": "ending"}
     await asyncio.sleep(0)
     assert not session.live and other.live
 
@@ -70,7 +74,7 @@ async def test_detached_or_replaced_relay_revokes_tool_authority(lab):
     _session, media, context = add_assist(lab)
     tool = current_call_tools(lab.hass, context.context)[0]
     media.conversation.detached = True
-    assert (await tool.async_call(lab.hass, ToolInput(tool.name, {}), context))["error"] == "call_context_expired"
+    assert (await tool.async_call(lab.hass, ToolInput(tool.name, {}), context)).data["error"] == "call_context_expired"
 
 
 @pytest.mark.parametrize("status", ["connected", "failed_resumed"])
@@ -104,7 +108,7 @@ async def test_transfer_result_after_hangup_does_not_mutate_ended_or_successor_c
             assert successor.generation != session.generation
             successor.update_metadata(assist_transfer_result="successor_value")
         release.set()
-        assert await asyncio.wait_for(task, 1) == {"status": "ended"}
+        assert (await asyncio.wait_for(task, 1)).data == {"status": "ended"}
         if successor is not None:
             assert successor.metadata["assist_transfer_result"] == "successor_value"
             assert successor.live
@@ -140,17 +144,17 @@ async def test_internal_assist_caller_dnd_is_authenticated_and_revocable(lab):
     with pytest.raises(Exception):
         dnd.parameters({"enabled": True, "device_id": "device-bedroom1"})
     for enabled in (True, False):
-        result = await dnd.async_call(lab.hass, ToolInput(dnd.name, {"enabled": enabled}), context)
+        result = (await dnd.async_call(lab.hass, ToolInput(dnd.name, {"enabled": enabled}), context)).data
         assert result == {"dnd": enabled}
         assert lab.runtime.endpoints.get("bedroom0").dnd is enabled
         assert not lab.runtime.endpoints.get("bedroom1").dnd
 
     session.update_participants(source_endpoint_id="bedroom1")
-    assert (await dnd.async_call(lab.hass, ToolInput(dnd.name, {"enabled": True}), context)) == {
+    assert (await dnd.async_call(lab.hass, ToolInput(dnd.name, {"enabled": True}), context)).data == {
         "error": "call_context_expired"}
     session.update_participants(source_endpoint_id="bedroom0")
     async_unregister_assist_intents(lab.hass)
-    assert (await dnd.async_call(lab.hass, ToolInput(dnd.name, {"enabled": True}), context)) == {
+    assert (await dnd.async_call(lab.hass, ToolInput(dnd.name, {"enabled": True}), context)).data == {
         "error": "call_context_expired"}
 
 
@@ -166,7 +170,7 @@ async def test_phone_availability_uses_registration_and_account_not_location(lab
     directory.replace([row])
 
     async def check(name):
-        return await lookup.async_call(lab.hass, ToolInput(lookup.name, {"target": name}), context)
+        return (await lookup.async_call(lab.hass, ToolInput(lookup.name, {"target": name}), context)).data
 
     for name in ("Marco", "205"):
         assert await check(name) == {"target": "Marco", "phone_status": "registered", "registered": True,

@@ -73,8 +73,8 @@ async def test_receptionist_may_try_405_without_granting_its_forward_to_401(conv
     tool = next(tool for tool in api.tools if tool.action == "transfer")
 
     async def transfer(target):
-        return await asyncio.wait_for(tool.async_call(lab.hass, llm.ToolInput(
-            tool.name, {"destination": target}), context), 4)
+        return (await asyncio.wait_for(tool.async_call(lab.hass, llm.ToolInput(
+            tool.name, {"destination": target}), context), 4)).data
 
     assert await transfer("401") == {"error": "destination_not_allowed"}
     assert await transfer("bedroom1") == {"error": "destination_not_allowed"}
@@ -124,9 +124,9 @@ async def test_receptionist_preference_leaves_an_approved_queue_in_charge(conver
     context = call_context(session.control.application.conversation.context)
     api = await llm.async_get_api(lab.hass, receptionist.API_ID, context)
     tool = next(tool for tool in api.tools if tool.action == "transfer")
-    assert await tool.async_call(lab.hass, llm.ToolInput(
-        tool.name, {"destination": "bedroom0"}), context) == {"error": "destination_not_allowed"}
-    response = await tool.async_call(lab.hass, llm.ToolInput(tool.name, {"destination": "401"}), context)
+    assert (await tool.async_call(lab.hass, llm.ToolInput(
+        tool.name, {"destination": "bedroom0"}), context)).data == {"error": "destination_not_allowed"}
+    response = (await tool.async_call(lab.hass, llm.ToolInput(tool.name, {"destination": "401"}), context)).data
     assert response["status"] in {"connected", "entered"}
     assert await wait_for_bridge(lab, session.call_id) is session
     assert session.routing_permissions.allowed_routes == {queue}

@@ -91,7 +91,7 @@ async def test_assist_successful_forward_retires_only_old_consumer_and_commits_b
     lab.runtime.directory = PhoneDirectory(lab.roster)
     llm_context = LLMContext(platform="conversation", context=context, language="en", assistant="conversation", device_id=None)
     transfer = next(tool for tool in current_call_tools(lab.hass, context) if tool.action == "transfer")
-    result = await transfer.async_call(lab.hass, ToolInput(transfer.name, {"destination": "bedroom0"}), llm_context)
+    result = (await transfer.async_call(lab.hass, ToolInput(transfer.name, {"destination": "bedroom0"}), llm_context)).data
     assert result == {"status": "connected"}
     session = registry.get_session(call_id)
     assert session.live and session.control.application is None
@@ -146,7 +146,7 @@ async def test_assist_transfer_tool_reports_busy_and_keeps_trusted_conversation(
     lab.phones[0].final_status = 486
     transfer = next(tool for tool in current_call_tools(lab.hass, context) if tool.action == "transfer")
     llm_context = LLMContext(platform="conversation", context=context, language="en", assistant="conversation", device_id=None)
-    result = await transfer.async_call(lab.hass, ToolInput(transfer.name, {"destination": "bedroom0"}), llm_context)
+    result = (await transfer.async_call(lab.hass, ToolInput(transfer.name, {"destination": "bedroom0"}), llm_context)).data
     assert result == {"status": "not_answered", "resumed": True}
     assert application.session.live and application.session.owner == "assist"
     assert application.media is media and not media.closed.is_set()
@@ -169,7 +169,7 @@ async def test_assist_resume_tool_cancels_ringing_and_restores_same_conversation
     await asyncio.wait_for(lab.phones[0].invited.wait(), 2)
     resume = next(tool for tool in current_call_tools(lab.hass, context) if tool.action == "resume")
     llm_context = LLMContext(platform="conversation", context=context, language="en", assistant="conversation", device_id=None)
-    assert await resume.async_call(lab.hass, ToolInput(resume.name, {}), llm_context) == {"status": "resumed"}
+    assert (await resume.async_call(lab.hass, ToolInput(resume.name, {}), llm_context)).data == {"status": "resumed"}
     assert application.session.owner == "assist" and application.media is media
     assert application.conversation.context is context and not application.conversation.detached
     assert media._consumer_task is consumer and not consumer.done()
@@ -192,7 +192,7 @@ async def test_assist_transfer_tool_can_enter_queue_and_keep_the_original_call(q
     lab.manager.agent_states[lab.identity]["bedroom1"] = "paused"
     transfer = next(tool for tool in current_call_tools(lab.hass, context) if tool.action == "transfer")
     llm_context = LLMContext(platform="conversation", context=context, language="en", assistant="conversation", device_id=None)
-    result = await transfer.async_call(lab.hass, ToolInput(transfer.name, {"destination": "Reception"}), llm_context)
+    result = (await transfer.async_call(lab.hass, ToolInput(transfer.name, {"destination": "Reception"}), llm_context)).data
     assert result["status"] == "connected"
     await wait_for_bridge(lab, call_id)
     assert lab.calls.get_session(call_id).metadata["dest_endpoint_id"] == "bedroom0"
@@ -227,7 +227,7 @@ async def test_assist_browser_decline_reports_failure_and_keeps_live_source(queu
             "call_id": session.call_id, "media_client_id": "target-client",
             "expected_generation": session.generation,
             "dial_id": session.artifacts.dial_attempt.operation.operation_id}, blocking=True, context=user_context)
-        assert await asyncio.wait_for(task, 2) == {"status": "not_answered", "resumed": True}
+        assert (await asyncio.wait_for(task, 2)).data == {"status": "not_answered", "resumed": True}
         assert session.live and session.control.application is application
         assert application.media is media and application.conversation.context is context
         assert media._consumer_task is consumer and not consumer.done()
@@ -301,10 +301,10 @@ async def test_assist_browser_ready_commits_duplex_audio_and_failed_bind_can_ret
                 if inject_failure:
                     with pytest.raises((ServiceValidationError, RuntimeError)):
                         await asyncio.wait_for(answer, 2)
-                    assert await asyncio.wait_for(task, 2) == {"status": "not_answered", "resumed": True}
+                    assert (await asyncio.wait_for(task, 2)).data == {"status": "not_answered", "resumed": True}
                 else:
                     await asyncio.wait_for(answer, 2)
-                    assert await asyncio.wait_for(task, 2) == {"status": "connected"}
+                    assert (await asyncio.wait_for(task, 2)).data == {"status": "connected"}
             if inject_failure:
                 assert failures and session.control.application is app
                 assert app.media is media and not media.closed.is_set() and media._attachment.current
@@ -426,13 +426,13 @@ async def test_browser_assist_to_browser_keeps_the_original_socket_and_duplex_au
                     "device_id": phones[2].device_id, "call_id": session.call_id,
                     "media_client_id": "target-client", "expected_generation": session.generation,
                     "dial_id": session.artifacts.dial_attempt.operation.operation_id}, blocking=True, context=user_context)
-                assert await task == {"status": "not_answered", "resumed": True}
+                assert (await task).data == {"status": "not_answered", "resumed": True}
                 assert session.control.application is application and not application.conversation.detached
                 assert application.conversation.context is context and media._consumer_task is consumer and not consumer.done()
             else:
                 target = await answer_call(lab, session, phones[2], "target-client",
                     user_context, tasks, accept_video=False)
-                assert await task == {"status": "connected"}
+                assert (await task).data == {"status": "connected"}
         assert find_document_participant(session, phones[0].endpoint_id) is source_leg
         assert (source_leg, source_leg.driver, document_audio_port(source_leg), document_audio_port(source_leg).document) == original
         assert session.controllers.document_grant_for(source_leg.leg_id) is grant

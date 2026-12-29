@@ -1123,13 +1123,14 @@ async def test_assist_llm_discovers_and_executes_existing_voip_intents(
         assistant="conversation", device_id=device_id,
     )
     api = await llm_helper.async_get_api(hass, "assist", context)
-    assert not any(tool.name in assist_intents.INTENT_TYPES for tool in api.tools)
+    assert not any(tool.name.startswith("voip_stack__") or tool.name in assist_intents.INTENT_TYPES for tool in api.tools)
 
     assist_intents.async_register_assist_intents(hass)
     api = await llm_helper.async_get_api(hass, "assist", context)
-    tools = {tool.name: tool for tool in api.tools if tool.name in assist_intents.INTENT_TYPES}
-    assert set(tools) == set(assist_intents.INTENT_TYPES)
-    assert "VoipCall" in api.api_prompt
+    tools = [tool for tool in api.tools if tool.integration == DOMAIN]
+    assert {tool.name for tool in tools} == {f"voip_stack__{name}" for name in assist_intents.INTENT_TYPES}
+    assert all(tool.name == f"voip_stack__{tool.intent_type}" for tool in tools)
+    assert "voip_stack__VoipCall" in api.api_prompt
     assert async_get_tools(hass, context, "unrelated_api") is None
 
     origin = AsyncMock(return_value={"device_id": device_id, "name": "Satellite"})
@@ -1145,9 +1146,10 @@ async def test_assist_llm_discovers_and_executes_existing_voip_intents(
         calls.append(call)
 
     hass.services.async_register(DOMAIN, "call", record_call)
-    await tools["VoipCall"].async_call(
-        hass, llm_helper.ToolInput(tool_name="VoipCall", tool_args={"target": "casa"}), context
+    result = await api.async_call_tool(
+        llm_helper.ToolInput(tool_name="voip_stack__VoipCall", tool_args={"target": "casa"})
     )
+    assert isinstance(result, llm_helper.ToolResult)
     assert len(calls) == 1
     assert calls[0].data == {"destination": "Casa", "device_id": device_id}
     assert calls[0].context is context.context
@@ -1160,7 +1162,7 @@ async def test_assist_llm_discovers_and_executes_existing_voip_intents(
     assist_intents.async_unregister_assist_intents(hass)
     # The platform is cached by HA, but disabled intents must disappear immediately.
     api = await llm_helper.async_get_api(hass, "assist", context)
-    assert not any(tool.name in assist_intents.INTENT_TYPES for tool in api.tools)
+    assert not any(tool.name.startswith("voip_stack__") or tool.name in assist_intents.INTENT_TYPES for tool in api.tools)
     assert "VoipCall" not in api.api_prompt
     assert llm_component.DATA_PLATFORMS in hass.data
 

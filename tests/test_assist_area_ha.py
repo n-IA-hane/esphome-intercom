@@ -154,7 +154,7 @@ async def test_unambiguous_area_rings_both_phones_and_returns_to_assist_on_failu
     for phone in state.phones:
         phone.final_status = 486
     try:
-        result = await tool.async_call(state.hass, ToolInput(tool.name, {"destination": "Cucina"}), llm)
+        result = (await tool.async_call(state.hass, ToolInput(tool.name, {"destination": "Cucina"}), llm)).data
         assert result == {"status": "not_answered", "resumed": True}
         assert [len(phone.invites) for phone in state.phones] == [1, 1]
         assert session.live and session.control.application is owner and owner.conversation.context is context
@@ -176,10 +176,10 @@ async def test_area_rechecks_current_call_limits_after_tool_creation(queue_lab, 
     try:
         owner = state.runtime.endpoints.subentry_ids.get("bedroom1", "bedroom1")
         session.set_routing(permissions=CallPermissions(allowed_routes=frozenset({"phone:" + owner})))
-        assert await tool.async_call(state.hass, request, llm) == {"status": "not_answered", "resumed": True}
+        assert (await tool.async_call(state.hass, request, llm)).data == {"status": "not_answered", "resumed": True}
         assert [len(phone.invites) for phone in state.phones] == [0, 1]
         session.set_routing(permissions=CallPermissions(external_participant=True))
-        assert await tool.async_call(state.hass, request, llm) == {"error": "destination_not_allowed"}
+        assert (await tool.async_call(state.hass, request, llm)).data == {"error": "destination_not_allowed"}
         assert [len(phone.invites) for phone in state.phones] == [0, 1]
     finally:
         await client.terminate()
@@ -229,7 +229,7 @@ async def test_named_internal_assistant_rings_shared_area_accounts_despite_old_a
         llm = LLMContext(platform="conversation", context=context, language="it", assistant="conversation", device_id=None)
         for phone in state.phones:
             phone.final_status = 486
-        result = await tool.async_call(state.hass, ToolInput(tool.name, {"destination": "area Cucina"}), llm)
+        result = (await tool.async_call(state.hass, ToolInput(tool.name, {"destination": "area Cucina"}), llm)).data
         assert result == {"status": "not_answered", "resumed": True}
         assert [len(phone.invites) for phone in state.phones] == [1, 1]
         assert session.routing_permissions.allowed_routes is None
@@ -249,7 +249,7 @@ async def test_receptionist_cannot_discover_or_expand_an_area(conversations):
         tools = current_call_tools(state.hass, context.context, telephone_only=True)
         transfer = next(tool for tool in tools if tool.action == "transfer")
         for target in ("area Cucina", "Cucina", "Tablet", "+390001", "sip:bedroom0@example.org"):
-            result = await transfer.async_call(state.hass, ToolInput(transfer.name, {"destination": target}), context)
+            result = (await transfer.async_call(state.hass, ToolInput(transfer.name, {"destination": target}), context)).data
             assert result == {"error": "destination_not_allowed"}
         assert not any(phone.invites for phone in state.phones)
     finally:

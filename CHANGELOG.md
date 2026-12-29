@@ -2,6 +2,14 @@
 
 ## 2027.1.0-dev
 
+### Keep telephone tools available in Assist
+
+VoIP Stack now identifies its tools in the shared Home Assistant Assist
+API with the required `voip_stack__` prefix. Existing spoken sentences,
+intent names and automation actions stay the same. If a custom agent
+prompt names a tool explicitly, use its full name, such as
+`voip_stack__VoipCall`. The telephone-only receptionist keeps its own API.
+
 ### Keep the first words of an Assist reply together
 
 When a voice provider delivers the start of a sentence in quick bursts,

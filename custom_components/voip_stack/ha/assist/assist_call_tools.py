@@ -8,7 +8,7 @@ import asyncio
 from dataclasses import replace
 
 import probatio
-from homeassistant.helpers.llm import Tool
+from homeassistant.helpers.llm import Tool, ToolResult
 
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.route_selection import DestinationSelection
@@ -83,8 +83,8 @@ class CurrentCallTool(Tool):
         session, application = current
         return session if session.call_id == self.call_id and session.generation == self.generation and application is self.application else None
 
-    async def async_call(self, hass, tool_input, llm_context):
-        return await self.invoke(hass, tool_input.tool_args, llm_context)
+    async def async_call(self, hass, tool_input, llm_context) -> ToolResult:
+        return ToolResult(data=await self.invoke(hass, tool_input.tool_args, llm_context))
 
     async def invoke(self, hass, arguments, request):
         """Use the same call authority for HA sentences and LLM tools."""

@@ -10,7 +10,10 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import intent
 from homeassistant.helpers.llm import LLM_API_ASSIST, IntentTool, LLMContext
 
-from .ha.assist.assist_intents import INTENT_TYPES
+from .ha import DOMAIN
+from .ha.assist.assist_intents import INTENT_AVAILABILITY, INTENT_CALL, INTENT_MESSAGE, INTENT_TYPES
+
+_PREFIX = f"{DOMAIN}__"
 
 
 @callback
@@ -22,6 +25,10 @@ def async_get_tools(
         return None
     from .ha.assist.assist_call_tools import call_for_context, current_call_tools
     if call_tools := current_call_tools(hass, llm_context.context):
+        # These tools are created for this invocation. Only the shared HA
+        # registry needs a namespace. The receptionist uses its own API.
+        for tool in call_tools:
+            tool.name = _PREFIX + tool.name
         return LLMTools(tools=call_tools, prompt=(
             "You are speaking to an internal caller over the phone. Handle normal Assist requests as usual. "
             "For a phone request, transfer the current call to connect someone, check phone availability "
@@ -32,7 +39,7 @@ def async_get_tools(
         return None
 
     tools = [
-        IntentTool(handler.intent_type, handler)
+        IntentTool(_PREFIX + handler.intent_type, handler, integration=DOMAIN)
         for handler in intent.async_get(hass)
         if handler.intent_type in INTENT_TYPES
     ]
@@ -42,10 +49,10 @@ def async_get_tools(
     return LLMTools(
         tools=tools,
         prompt=(
-            "Use VoipCall to make a real phone call from the voice satellite "
+            f"Use {_PREFIX}{INTENT_CALL} to make a real phone call from the voice satellite "
             "that heard the request. Pass the requested contact, area or phone "
-            "number as target. For a message use VoipLeaveMessage. For phone availability check "
-            "VoipAvailability without calling. Queue and forwarding changes apply only to this phone. "
+            f"number as target. For a message use {_PREFIX}{INTENT_MESSAGE}. For phone availability check "
+            f"{_PREFIX}{INTENT_AVAILABILITY} without calling. Queue and forwarding changes apply only to this phone. "
             "Never simulate a call or use an announcement. Report only confirmed results."
         ),
     )

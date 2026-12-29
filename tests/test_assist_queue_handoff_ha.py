@@ -191,8 +191,8 @@ async def exercise_handoff(lab, ingress, outcome, destination, leave_message=Non
         transfer = next(tool for tool in api.tools if tool.action == "transfer")
 
         async def send(destination):
-            return await transfer.async_call(lab.hass, llm.ToolInput(
-                transfer.name, {"destination": destination}), context)
+            return (await transfer.async_call(lab.hass, llm.ToolInput(
+                transfer.name, {"destination": destination}), context)).data
 
         assert target not in api.api_prompt
         denied = {target, destination}

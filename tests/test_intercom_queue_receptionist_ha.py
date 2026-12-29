@@ -120,7 +120,8 @@ async def test_intercom_queue_exit_forwards_through_second_contact_to_receptioni
         context = call_context(conversation.context)
         api = await llm.async_get_api(lab.hass, receptionist.API_ID, context)
         status = next(tool for tool in api.tools if tool.action == "status")
-        assert (await status.async_call(lab.hass, llm.ToolInput(status.name, {}), context))["state"] == "in_call"
+        result = await api.async_call_tool(llm.ToolInput(status.name, {}))
+        assert isinstance(result, llm.ToolResult) and result.data["state"] == "in_call"
         assert await caller.send_dtmf_info("7")
         assert (session.owner, session.route_kind, session.callee) == ("assist", "assist", lab.public.name)
         assert lab.calls.resource_for(call_id, "automation") is None
