@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import logging
 import socket
 from typing import TYPE_CHECKING, Any, Callable
@@ -345,7 +346,13 @@ class SipTcpServer:
                 response = sip.build_uas_response(request, status,
                     "Request Entity Too Large" if status == 413 else "Message Too Large")
                 await tx.send(response)
-        except ConnectionError as err:
+        except OSError as err:
+            # A socket that loses its route fails both the reader and wait_closed().
+            # Keep unrelated I/O errors visible to the flow owner.
+            if not isinstance(err, ConnectionError) and (
+                err.errno != errno.EHOSTUNREACH or reader.exception() is not err
+            ):
+                raise
             flow_error = err
             _LOGGER.debug("SIP TCP peer disconnected %s:%s: %s", addr[0], addr[1], err)
         finally:

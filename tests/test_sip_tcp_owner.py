@@ -1,6 +1,7 @@
 """TCP composition and stream behavior through the production owner APIs."""
 
 import ast
+import errno
 import importlib
 import inspect
 import json
@@ -225,3 +226,58 @@ async def test_completed_notify_then_fin_is_fenced_before_another_send(monkeypat
             for current in readers:
                 current.feed_eof()
             await server.stop()
+
+
+@pytest.mark.parametrize(("stage", "number"), [
+    ("socket", errno.EHOSTUNREACH), ("socket", errno.EINVAL), ("dispatch", errno.EHOSTUNREACH),
+])
+async def test_only_a_lost_socket_route_is_a_normal_tcp_disconnect(monkeypatch, caplog, stage, number):
+    from custom_components.voip_stack.core.sip_transport import SipResponseMailbox
+
+    closed = []
+    server = owner_module.SipTcpServer(
+        **configuration(), endpoint_factory=sip_listener.SipUdpEndpoint,
+        on_flow_closed=lambda *args: closed.append(args),
+    )
+    assert await server.start()
+    addr = ("127.0.0.1", 5060)
+    try:
+        with recorded_tcp_connections([]):
+            reader, transport = await asyncio.open_connection(*addr)
+            protocol = asyncio.StreamReaderProtocol(reader)
+            loop = asyncio.get_running_loop()
+            writer = asyncio.StreamWriter(transport, protocol, reader, loop)
+            ready = loop.create_future()
+            task = server._start_flow(reader, writer, ready)
+            assert task and await ready == addr
+            waiting = SipResponseMailbox(lambda message: True, flow=writer)
+            server.endpoint._client_transaction_responses["pending"] = waiting
+            error = OSError(number, stage)
+            if stage == "socket":
+                # asyncio delivers the same exception to the reader and wait_closed().
+                protocol.connection_lost(error)
+            else:
+                def fail_dispatch(*args, **kwargs):
+                    raise error
+
+                monkeypatch.setattr(server.endpoint, "submit_datagram", fail_dispatch)
+                reader.feed_data(sip.build_request("OPTIONS", "sip:HA@127.0.0.1", [
+                    ("Via", "SIP/2.0/TCP 127.0.0.1;branch=z9hG4bKprobe"),
+                    ("From", "<sip:probe@127.0.0.1>;tag=probe"), ("To", "<sip:HA@127.0.0.1>"),
+                    ("Call-ID", "probe"), ("CSeq", "1 OPTIONS"), ("Max-Forwards", "70"),
+                ]))
+                protocol.connection_lost(None)
+            result, = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 1)
+            assert writer.is_closing() and closed == [(*addr, "TCP")]
+            assert not server._client_tasks and not server._writers and not server._tcp_writers
+            if stage == "socket" and number == errno.EHOSTUNREACH:
+                assert result is None
+                assert "SIP TCP flow failed" not in caplog.text
+                with pytest.raises(OSError) as exc:
+                    await waiting.receive(1)
+                assert exc.value is error
+            else:
+                assert result is error
+                assert "SIP TCP flow failed" in caplog.text
+    finally:
+        await server.stop()
