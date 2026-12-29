@@ -104,7 +104,8 @@ async def register_phone(pbx):
 
 
 
-async def make_pbx(hass, *, username, inbound_account, port, remote_port, transport, rtp_base, register=False):
+async def make_pbx(hass, *, username, inbound_account, port, remote_port, transport, rtp_base,
+                   register=False, extension=""):
     from custom_components.voip_stack.ha.composition import endpoint_runtime
     from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
     from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
@@ -126,6 +127,7 @@ async def make_pbx(hass, *, username, inbound_account, port, remote_port, transp
         hass.config_entries.async_add_subentry(entry, ConfigSubentry(
             subentry_type="phone", title=name, unique_id="phone:" + name,
             data={"kind": "sip_account", "name": name, "username": name,
+                  **({"extension": extension} if name == username and extension else {}),
                   "password": PASSWORD, "username_source": "user"},
         ))
     remote_account = "from_" + username
@@ -269,7 +271,7 @@ async def two_pbx(hass, tmp_path, monkeypatch, socket_enabled, request):
         cleanup.push_async_callback(first_pbx.close)
         second_pbx = await make_pbx(second, username="202", inbound_account="from_101",
             port=port_b, remote_port=middle.port if middle else port_a, transport=transport,
-            rtp_base=rtp_b, register=settings.get("register", False))
+            rtp_base=rtp_b, register=settings.get("register", False), extension=settings.get("extension", ""))
         cleanup.push_async_callback(second_pbx.close)
         for pbx in (first_pbx, second_pbx):
             assert await async_start_sip_trunk(pbx.hass, local_ip="127.0.0.1")
@@ -283,7 +285,8 @@ async def two_pbx(hass, tmp_path, monkeypatch, socket_enabled, request):
                               middle=middle, force_caller=settings.get("force_caller", False))
 
 
-async def call_between(pair, source, destination, *, connected=None):
+async def call_between(pair, source, destination, *, connected=None, dialed=None):
+    dialed = dialed or destination.username
     audio = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     audio.bind(("127.0.0.2", 0))
     audio.setblocking(False)
@@ -298,12 +301,12 @@ async def call_between(pair, source, destination, *, connected=None):
     )
     caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
     try:
-        state = await caller.invite(target=destination.username, remote_host="127.0.0.1",
+        state = await caller.invite(target=dialed, remote_host="127.0.0.1",
                                     remote_sip_port=source.port, timeout=5)
         if state == "ringing":
             state = await caller.wait_for_final(timeout=5)
         assert state == "in_call", (state, caller.last_sip_status_code)
-        assert destination.username in source.routed
+        assert dialed in source.routed
         if connected is not None:
             await asyncio.wait_for(connected.wait(), 5)
             assert len(source.calls.sessions) >= 2 and len(destination.calls.sessions) >= 2
@@ -312,13 +315,13 @@ async def call_between(pair, source, destination, *, connected=None):
         assert sip.parse_sip_uri(sip.name_addr_uri(request.header("From"))).user == expected_caller
         hop = next((message, result, transport) for hass, message, result, transport in reversed(pair.received)
                    if hass is destination.hass and getattr(result, "authenticated_username", "")
-                   and sip.parse_sip_uri(message.uri).user == destination.username)
+                   and sip.parse_sip_uri(message.uri).user == dialed)
         assert hop[1].authenticated_username == destination.inbound_account
         assert hop[1].received_via_trunk and hop[1].trunk_id == "remote"
         assert sip.parse_sip_uri(sip.name_addr_uri(hop[0].header("From"))).user == expected_caller
         expected_contact = "middle-pbx" if pair.middle else destination.inbound_account
         assert sip.parse_sip_uri(sip.name_addr_uri(hop[0].header("Contact"))).user == expected_contact
-        assert sip.parse_sip_uri(hop[0].uri).user == destination.username
+        assert sip.parse_sip_uri(hop[0].uri).user == dialed
         assert hop[2] == pair.transport
         assert int(request.header("Max-Forwards")) < int(hop[0].header("Max-Forwards"))
         dialog = caller.dialog
@@ -363,6 +366,41 @@ async def call_between(pair, source, destination, *, connected=None):
 async def test_two_independent_ha_pbxs_call_both_directions_with_audio_and_cleanup(two_pbx):
     await call_between(two_pbx, two_pbx.a, two_pbx.b)
     await call_between(two_pbx, two_pbx.b, two_pbx.a)
+
+
+@pytest.mark.parametrize("two_pbx", [{"transport": "UDP", "extension": "212"}], indirect=True)
+async def test_connected_identity_during_bridge_preparation_keeps_the_answered_call(two_pbx, monkeypatch):
+    """The answering PBX sends its subscriber's identity after ACK while the caller is still opening audio."""
+    from custom_components.voip_stack.drivers.sip import calls as sip_calls
+    from custom_components.voip_stack.drivers.sip.sip_listener import SipUdpEndpoint
+    from custom_components.voip_stack.ha.media import connection_negotiation
+
+    preparing, updated = asyncio.Event(), asyncio.Event()
+    identities = []
+    prepare = connection_negotiation.prepare_retained_source
+    send = SipUdpEndpoint.async_update_connected_identity
+
+    # Order the two real operations without changing the UPDATE or either dialog.
+    async def open_audio(hass, media, destination, **kwargs):
+        if hass is two_pbx.a.hass:
+            client = sip_calls.sip_client_for(two_pbx.a.calls, destination.call_id)
+            identities.append(sip.parse_sip_uri(client.dialog.remote_uri).user)
+            preparing.set()
+            await asyncio.wait_for(updated.wait(), 3)
+            identities.append(sip.parse_sip_uri(client.dialog.remote_uri).user)
+        return await prepare(hass, media, destination, **kwargs)
+
+    async def update_identity(endpoint, call_id, name, uri, **kwargs):
+        await asyncio.wait_for(preparing.wait(), 3)
+        accepted = await send(endpoint, call_id, name, uri, **kwargs)
+        if accepted and sip.parse_sip_uri(uri).user == two_pbx.b.username:
+            updated.set()
+        return accepted
+
+    monkeypatch.setattr(connection_negotiation, "prepare_retained_source", open_audio)
+    monkeypatch.setattr(SipUdpEndpoint, "async_update_connected_identity", update_identity)
+    await call_between(two_pbx, two_pbx.a, two_pbx.b, dialed="212")
+    assert identities == ["212", two_pbx.b.username]
 
 
 @pytest.mark.parametrize("two_pbx", [

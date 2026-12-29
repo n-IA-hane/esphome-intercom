@@ -2246,8 +2246,10 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 connected_uri = str(sip.parse_sip_uri(request.header("From")))
             except (TypeError, ValueError, sip.SipError):
                 connected_uri = ""
-            if connected_uri and connected_uri != self.dialog.remote_uri:
-                self.dialog = replace(self.dialog, remote_uri=connected_uri)
+            if connected_uri:
+                # RFC 4916 updates the answering party on this dialog. Replacing the
+                # media revision here would invalidate a bridge still opening audio.
+                self.dialog.remote_uri = connected_uri
             connected_name = sip.name_addr_display_name(request.header("From"))
             connected_party = connected_name or sip.name_addr_identity(
                 request.header("From")
