@@ -603,6 +603,53 @@ async def dependency_config(cached_physical_config):
     return state
 
 
+async def test_call_progress_and_presence_never_prepare_an_unchanged_handset(cached_physical_config):
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointAvailability
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+    state = cached_physical_config
+    manager, lab = state.manager, state.lab
+    registry = lab.runtime.endpoints
+    lab.runtime.directory = PhoneDirectory()
+    await manager.async_start()
+    await lab.hass.async_block_till_done()
+    identity = state.data["phone_id"]
+    before = manager.public_state(identity)
+    with (patch.object(manager, "async_prepare", wraps=manager.async_prepare) as prepare,
+          patch.object(manager, "_capture", wraps=manager._capture) as capture,
+          patch.object(manager, "_footprint", wraps=manager._footprint) as footprint):
+        registry.claim_call("sip:first", "incoming")
+        for phase in ("ringing", "answering", "in_call", "held", "in_call", "terminating"):
+            lab.hass.bus.async_fire(CALL_EVENT, {"state": phase, "endpoint_id": "sip:first", "call_id": "incoming"})
+            await lab.hass.async_block_till_done()
+        registry.release_call("sip:first", "incoming", remaining_call_id="waiting")
+        registry.update("sip:first", availability=EndpointAvailability.AVAILABLE, dnd=True)
+        registry.release_call("sip:first", "waiting")
+        lab.hass.bus.async_fire(CALL_EVENT, {"state": "idle", "endpoint_id": "sip:first"})
+        # A handset without directory-backed keys is independent of directory publication.
+        lab.runtime.directory.upsert(RosterEntry(id="office", name="Office", extension="202"))
+        await lab.hass.async_block_till_done()
+        prepare.assert_not_awaited()
+        capture.assert_not_awaited()
+        footprint.assert_not_called()
+        assert manager.public_state(identity) == before
+
+
+async def test_rotated_line_password_still_refreshes_the_phone_without_a_call(cached_physical_config):
+    from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+
+    state = cached_physical_config
+    manager, lab = state.manager, state.lab
+    await manager.async_start()
+    await lab.hass.async_block_till_done()
+    lab.registrar.update_accounts([SipAccount("first", "First", "rotated-fixture")])
+    await lab.hass.async_block_till_done()
+    body = manager.files[state.data["phone_id"]].files[state.filename]
+    assert b"sip.password=rotated-fixture" in body
+
+
 async def test_automatic_provisioning_url_error_reaches_sensor_and_recovers_without_exposing_secrets(cached_physical_config):
     from custom_components.voip_stack.ha.entities.physical_phone_entity import PhysicalPhoneProvisioningSensor
     from homeassistant.helpers.translation import async_get_translations
@@ -903,6 +950,70 @@ async def test_retired_line_busy_guard_includes_previous_endpoint(managed_slot_c
     state.lab.runtime.endpoints.release_call("sip:second", "old-owned-call")
     await state.manager.async_prepare(removed)
     assert b"line2.enabled=0" in await state.manager.async_file(removed["phone_id"], removed["provisioning_token"], state.filename)
+
+
+async def test_pending_layout_waits_for_last_call_on_retired_line(managed_slot_config):
+    import asyncio
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
+    from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
+
+    state = managed_slot_config
+    manager, lab = state.manager, state.lab
+    registry = lab.runtime.endpoints
+    registry.register(PhoneEndpoint(endpoint_id="other", name="Other", kind=EndpointKind.SIP_ACCOUNT, username="other"))
+    await manager.async_start()
+    await lab.hass.async_block_till_done()
+    registry.claim_call("sip:second", "old-line")
+    registry.claim_call("other", "unrelated")
+    removed = {**state.data, "keys": [], "lines": state.data["lines"][:1]}
+    lab.hass.config_entries.async_update_subentry(lab.entry, state.subentry, data=removed)
+    await manager.async_reconcile()
+    await lab.hass.async_block_till_done()
+    identity = removed["phone_id"]
+    assert manager.public_state(identity)["state"] == "waiting_idle"
+    with patch.object(manager, "async_prepare", wraps=manager.async_prepare) as prepare:
+        registry.release_call("other", "unrelated")
+        lab.hass.bus.async_fire(CALL_EVENT, {"state": "idle", "endpoint_id": "other"})
+        registry.release_call("sip:second", "old-line", remaining_call_id="second-call")
+        lab.hass.bus.async_fire(CALL_EVENT, {"state": "in_call", "endpoint_id": "sip:second"})
+        await lab.hass.async_block_till_done()
+        prepare.assert_not_awaited()
+        # A concurrent download can keep preparation behind the shared lock.
+        # The call event and the registry release describe the same transition.
+        async with manager._prepare_lock:
+            registry.release_call("sip:second", "second-call")
+            lab.hass.bus.async_fire(CALL_EVENT, {
+                "state": "idle", "endpoint_id": "sip:second", "call_id": "second-call"})
+            await asyncio.sleep(0)
+        await lab.hass.async_block_till_done()
+        prepare.assert_awaited_once()
+        assert b"line2.enabled=0" in manager.files[identity].files[state.filename]
+
+
+async def test_directory_and_blf_numbers_still_follow_their_owners(managed_slot_config):
+    from custom_components.voip_stack.pbx.plan.phone_directory import PhoneDirectory
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+    state = managed_slot_config
+    manager, lab = state.manager, state.lab
+    lab.runtime.directory = PhoneDirectory()
+    state.profile["capabilities"]["functions"].append("blf")
+    state.profile["capabilities"]["key_slots"][1]["functions"].append("blf")
+    data = {**state.data, "keys": [*state.data["keys"],
+        {"slot": "2", "line": "1", "function": "blf", "target": "second", "label": ""}]}
+    lab.hass.config_entries.async_update_subentry(lab.entry, state.subentry, data=data)
+    lab.runtime.endpoints.update("sip:second", extension="202")
+    await manager.async_start()
+    await lab.hass.async_block_till_done()
+    def output():
+        return manager.files[data["phone_id"]].files[state.filename]
+    assert b"key1=00123" in output() and b"key2=202" in output()
+    lab.runtime.directory.upsert(RosterEntry(id="00123", name="Office", extension="701", address="192.0.2.9"))
+    await lab.hass.async_block_till_done()
+    assert b"key1=701" in output()
+    lab.runtime.endpoints.update("sip:second", name="Workspace", extension="203")
+    await lab.hass.async_block_till_done()
+    assert b"key2=203" in output()
 
 
 @pytest.mark.parametrize("capability,error", [("clear_keys", "phone_clear_keys_unsupported"),

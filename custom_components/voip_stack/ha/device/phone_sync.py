@@ -143,11 +143,6 @@ class PhoneSync:
         return any(user and user.casefold() in usernames
                    for user in (saved.get("current"), saved.get("pending"), destination, desk_name(phone)))
 
-    def busy(self, phone):
-        old = self.effective(phone).get("endpoint") if phone.get("catalog_origin") else None
-        endpoint = self.owner.runtime.endpoints.get(old) if old else None
-        return bool(endpoint and endpoint.active_call_id)
-
     def reconcile(self, phone, profile):
         identity = phone["phone_id"]
         registrar = self.owner.runtime.services.get("registrar")

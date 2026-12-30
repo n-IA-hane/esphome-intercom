@@ -35,6 +35,7 @@ from .phone_profile import render_phone_bundle
 from ..configuration.profile_keys import resolve_phone_keys, resolve_phone_language
 from ..configuration.physical_phone_quick import account_layout, bound_owner, following
 from ...core.utilities.profile_path import safe_profile_path
+from ...pbx.account.endpoint_registry import EndpointRegistryEventType
 from .physical_phone_apply import is_safe_phone_error, safe_phone_error
 from .phone_sync import PhoneSync, desk_name, desk_password, matches_handset
 from ..configuration.phone_enrollment import phone_dhcp_unobserved, phone_enrollment_identity, yealink_sync_profile
@@ -49,6 +50,12 @@ _LEGACY_SNOM_SETTINGS = frozenset({
 
 _ADDRESS_ERRORS = {"phone_provisioning_url_invalid", "phone_provisioning_url_unavailable",
                    "phone_provisioning_url_too_long"}
+
+
+@callback
+def _idle_phone_event(data):
+    """Keep explicit idle notifications. The registry already releases identified calls."""
+    return data.get("state") == "idle" and not data.get("call_id")
 
 
 def _local_phone(entry, phone):
@@ -383,17 +390,46 @@ class PhysicalPhoneProvisioner:
 
             self._unsubscribers.append(async_at_started(self.hass, retry_missing_profiles))
         self._unsubscribers.append(self.hass.bus.async_listen(
-            CALL_EVENT, self._wake_idle))
+            CALL_EVENT, self._wake_idle, event_filter=_idle_phone_event))
         self._unsubscribers.append(self.hass.bus.async_listen(
             "core_config_updated", self._language_changed))
-        self._unsubscribers.append(self.runtime.endpoints.subscribe(lambda _event: self.schedule()))
+        self._unsubscribers.append(self.runtime.endpoints.subscribe(self._endpoint_changed))
         if self.runtime.directory is not None:
-            self._unsubscribers.append(self.runtime.directory.subscribe(lambda: self.schedule()))
+            self._unsubscribers.append(self.runtime.directory.subscribe(self._directory_changed))
         registrar = self.runtime.services.get("registrar") if self.runtime.sip else None
         if registrar is not None:
             self._unsubscribers.append(registrar.subscribe_account_changes(self._account_changed))
             self._unsubscribers.append(registrar.subscribe_contact_changes(self._account_changed))
         await self.async_reconcile()
+
+    @callback
+    def _endpoint_changed(self, event):
+        """Only identities, dial targets and queue memberships affect phone files."""
+        before, now = event.previous, event.endpoint
+        if event.event_type is EndpointRegistryEventType.UPDATED and before is not None and (
+            before.name, before.kind, before.extension, before.username, before.queues
+        ) == (now.name, now.kind, now.extension, now.username, now.queues):
+            if before.active_call_id and not now.active_call_id:
+                self._wake_idle(released=now.endpoint_id)
+            return
+        self._directory_changed(now.endpoint_id)
+
+    @callback
+    def _directory_changed(self, endpoint_id=None):
+        """A renamed alias may change another handset's keys, even without a shared line."""
+        functions = {"speed_dial", "queue_login", "queue_pause"}
+        account = endpoint_id.casefold() if endpoint_id else None
+        if endpoint_id:
+            functions.add("blf")
+        selected = set()
+        for identity, phone in physical_phone_records(self.entry).items():
+            if not phone.get("enabled", True):
+                continue
+            if (following(phone) or any(key["function"] in functions for key in phone["keys"])
+                    or (account and any(line["endpoint_id"].casefold() == account for line in phone["lines"]))):
+                selected.add(identity)
+        if selected:
+            self.schedule(selected)
 
     @callback
     def _account_changed(self, usernames):
@@ -413,9 +449,27 @@ class PhysicalPhoneProvisioner:
         self.schedule()
 
     @callback
-    def _wake_idle(self, _event=None):
-        self.schedule({identity for identity, state in self.states.items()
-                       if state.get("state") == "waiting_idle" or state.get("apply_status") == "waiting_idle"})
+    def _wake_idle(self, event=None, *, released=None):
+        """Wake a deferred edit only after the handset's last active line is free."""
+        if event is not None:
+            released = event.data.get("endpoint_id")
+        waiting = {identity for identity, state in self.states.items()
+                   if state.get("state") == "waiting_idle" or state.get("apply_status") == "waiting_idle"}
+        if not waiting:
+            return
+        records = physical_phone_records(self.entry)
+        ready = set()
+        for identity in waiting:
+            phone = records.get(identity)
+            if not phone or not phone.get("enabled", True):
+                continue
+            lines = self._line_ids(phone)
+            if released and not any(ref.casefold() == released.casefold() for ref in lines):
+                continue
+            if not self._lines_busy(lines):
+                ready.add(identity)
+        if ready:
+            self.schedule(ready)
 
     def _idle_retry_ids(self):
         if not self.owned():
@@ -894,13 +948,22 @@ class PhysicalPhoneProvisioner:
         self.schedule(changed)
         self._changed("")
 
-    def busy(self, phone, *, previous=None):
+    def _line_ids(self, phone, *, previous=None):
+        """Include retired slots and the previous account until a sync handoff finishes."""
         identities = {line["endpoint_id"] for line in phone["lines"]}
         for footprint in (self._footprint(phone), previous or {}):
             for references in footprint.get("lines", {}).values():
                 identities.update(references)
-        return self.sync.busy(phone) or any(endpoint is not None and endpoint.active_call_id for identity in identities
+        if phone.get("catalog_origin") and (old := self.sync.effective(phone).get("endpoint")):
+            identities.add(old)
+        return identities
+
+    def _lines_busy(self, identities):
+        return any(endpoint.active_call_id for identity in identities
                    if (endpoint := self.runtime.endpoints.get(identity)) is not None)
+
+    def busy(self, phone, *, previous=None):
+        return self._lines_busy(self._line_ids(phone, previous=previous))
 
     def _footprint(self, phone):
         saved = self.states.get(phone["phone_id"], {}).get("managed_slots", {})
