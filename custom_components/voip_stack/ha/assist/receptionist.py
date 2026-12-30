@@ -128,7 +128,9 @@ class TelephoneAPI(llm.API):
     async def async_get_api_instance(self, llm_context):
         current = call_for_context(self.hass, llm_context.context)
         if current is None:
-            raise HomeAssistantError("No current telephone conversation")
+            # HA can list several APIs together outside a call. Contribute
+            # neither telephone tools nor instructions to that conversation.
+            return llm.APIInstance(api=self, llm_context=llm_context, tools=[], api_prompt="")
         _, application = current
         agent = application.telephone_agent
         if agent is None or not agent.accepts(llm_context):

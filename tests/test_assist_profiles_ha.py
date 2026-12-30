@@ -244,8 +244,35 @@ async def test_wrong_pipeline_or_unverified_provider_cannot_start(phone_lab, pro
     monkeypatch.delitem(receptionist._AGENT_TYPES, (AgentFixture.__module__, AgentFixture.__name__))
     with pytest.raises(ValueError, match="assist_receptionist_pipeline"):
         receptionist.telephone_agent(hass, profile)
-    with pytest.raises(HomeAssistantError):
-        await llm.async_get_api(hass, receptionist.API_ID, call_context(Context()))
+    inactive = await llm.async_get_api(hass, receptionist.API_ID, call_context(Context()))
+    assert not inactive.tools and not inactive.api_prompt
+
+
+async def test_mcp_can_list_other_apis_outside_a_telephone_conversation(hass, provider):
+    """The MCP server asks HA for a merged API when no call belongs to the client."""
+    class Health(llm.Tool):
+        name = "CheckHealth"
+        description = "Read the service health"
+
+        async def async_call(self, hass, tool_input, llm_context):
+            return llm.ToolResult(data={"ok": True})
+
+    class OtherAPI(llm.API):
+        async def async_get_api_instance(self, llm_context):
+            return llm.APIInstance(api=self, llm_context=llm_context, tools=[Health()], api_prompt="Health checks")
+
+    context = llm.LLMContext(platform="mcp_server", context=Context(), language="*",
+                             assistant="conversation", device_id=None)
+    other = OtherAPI(hass=hass, id="independent", name="Other")
+    unregister = llm.async_register_api(hass, other)
+    try:
+        for ids in ([other.id, receptionist.API_ID], [receptionist.API_ID, other.id]):
+            merged = await llm.async_get_api(hass, ids, context)
+            assert [tool.name for tool in merged.tools] == ["CheckHealth"]
+            assert "Health checks" in merged.api_prompt
+            assert "approved destinations" not in merged.api_prompt
+    finally:
+        unregister()
 
 
 def call_context(context):
@@ -371,6 +398,8 @@ async def test_two_live_profiles_isolate_context_history_tools_and_limits(conver
     context = call_context(public.context)
     api = await llm.async_get_api(lab.hass, receptionist.API_ID, context)
     assert [tool.action for tool in api.tools] == ["status", "transfer"]
+    unrelated = await llm.async_get_api(lab.hass, receptionist.API_ID, call_context(Context()))
+    assert not unrelated.tools and not unrelated.api_prompt
     assert "bedroom0" in api.api_prompt and "bedroom1" not in api.api_prompt
     for wrong in (call_context(office.context), replace(context, agent_id="conversation.other"),
                   replace(context, platform="ollama"), replace(context, device_id="other")):

@@ -212,6 +212,12 @@ unverifiable settings prevent the receptionist from starting. Other
 internal assistants remain available. These compatibility checks cover
 the native agent interfaces in Home Assistant 2026.11.1 and 2026.12.3.
 
+Home Assistant's Model Context Protocol Server can list other APIs alongside
+the telephone API. Outside the receptionist's own call, the telephone API
+contributes no tools or instructions. An unrelated MCP client cannot control
+an active call. Keep the receptionist's conversation agent configured with
+only the telephone API.
+
 ### Test one department before allowing outside calls
 
 1. Start with **Sales desk** on `205`, an internal account with no
