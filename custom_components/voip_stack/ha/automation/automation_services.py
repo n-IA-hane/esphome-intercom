@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 
 from ...pbx.call.application import AudioStream
 from .automation_context import current_execution
-from ..media.announcement_media import async_audio_stream, tts_audio_output
+from ..media.announcement_media import async_audio_stream, speech_stream
 
 
 class AutomationServices:
@@ -30,8 +30,4 @@ class AutomationServices:
 
     def speech(self, message: str, entity_id: str, language: str | None = None,
                options: Mapping[str, object] | None = None) -> AudioStream:
-        from homeassistant.components import tts
-        stream = tts.async_create_stream(self.__hass, entity_id, language,
-            {**(options or {}), **tts_audio_output()})
-        stream.async_set_message(message)
-        return stream.async_stream_result()
+        return speech_stream(self.__hass, message, entity_id, language, options)

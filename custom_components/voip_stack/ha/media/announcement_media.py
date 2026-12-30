@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from urllib.parse import urlsplit
 
 from homeassistant.core import HomeAssistant
@@ -29,6 +29,15 @@ def tts_audio_output() -> dict[str, str | int]:
         tts.ATTR_PREFERRED_SAMPLE_CHANNELS: LOCAL_PCM_FORMAT.channels,
         tts.ATTR_PREFERRED_SAMPLE_BYTES: LOCAL_PCM_FORMAT.container_bytes_per_sample,
     }
+
+
+def speech_stream(hass: HomeAssistant, message: str, entity_id: str, language: str | None = None,
+                  options: Mapping[str, object] | None = None) -> AsyncGenerator[bytes]:
+    """Render speech on the application's native PCM output."""
+    from homeassistant.components import tts
+    stream = tts.async_create_stream(hass, entity_id, language, {**(options or {}), **tts_audio_output()})
+    stream.async_set_message(message)
+    return stream.async_stream_result()
 
 
 @asynccontextmanager
