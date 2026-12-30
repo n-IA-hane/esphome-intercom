@@ -1181,6 +1181,49 @@ def test_preferred_phone_restores_its_ringtone_after_dashboard_reload(popup_page
     expect(open_preferences()).to_be_checked()
 
 
+@pytest.mark.parametrize("other_popup", [False, True])
+def test_minimized_local_call_uses_the_microphone_owner(popup_page, other_popup):
+    from playwright.sync_api import expect
+
+    page = popup_page
+    setup_mailbox(page)
+    if other_popup:
+        page.evaluate("""async() => {
+          const other={...phone,device_id:"other-device",endpoint_id:"Other",name:"Other"};
+          const send=hass.connection.sendMessagePromise;
+          hass.connection.sendMessagePromise=r=>r.type==='voip_stack/list_devices'
+            ?Promise.resolve({devices:[phone,other],entity_ids:{}}):send(r);
+          await __voipStackPopup.bindPhone(other,true);
+          await __voipStackPopup.resolveBinding();
+        }""")
+    page.get_by_role("button", name="Listen: Fixture,").click()
+    expect_mailbox_playback(page)
+    mini = page.get_by_role("button", name="Reopen call")
+    expect(mini).to_be_hidden()
+    page.evaluate("""() => {
+      push({name:phone.name, direction:"outgoing", kind:"sip_account"});
+      mailboxCard.remove();
+      window.dispatchEvent(new Event("location-changed"));
+    }""")
+    expect(mini).to_be_visible(timeout=2100)
+    mini.click()
+    dialog = page.get_by_role("dialog", name="Desk", exact=True)
+    expect(dialog).to_be_visible()
+    dialog.get_by_role("button", name="Minimize call", exact=True).click()
+    if other_popup:
+        page.evaluate("""()=>{const p=__voipStackPopup;
+          p.onState({...p.phone,state:'in_call',direction:'outgoing',media_owner:'other',
+                     call_id:'other-call',generation:77,can_control:false});
+        }""")
+    page.get_by_role("button", name="Hang up call", exact=True).click()
+    expect(mini).to_be_hidden(timeout=2100)
+    assert page.evaluate("services.filter(s=>s.service==='hangup').map(s=>s.data.call_id)") == ["mailbox-A"]
+    if other_popup:
+        assert page.evaluate("__voipStackPopup.receivingPopups && __voipStackPopup.phone.endpoint_id==='Other'")
+    else:
+        assert page.evaluate("!__voipStackPopup.receivingPopups && bindingRequests.length===0")
+
+
 def test_cold_without_card_persistence_and_shared_owner(popup_page):
     page = popup_page
     assert page.locator("voip-stack-card").count() == 0

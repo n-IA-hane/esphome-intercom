@@ -26,8 +26,10 @@ function popupSize() {
 }
 const newBindingId = () => "browser-" + Array.from(crypto.getRandomValues(new Uint8Array(16)),
   value => value.toString(16).padStart(2, "0")).join("");
-const ACTIVE = new Set(["ringing", "incoming", "calling", "remote_ringing", "connecting", "in_call"]);
+const ACTIVE = new Set(["ringing", "incoming", "calling", "remote_ringing", "connecting", "in_call", "held"]);
 const activeCall = state => !!state?.call_id && ACTIVE.has(state.state) && state.enabled !== false;
+const sameCall = (a, b) => !!a && !!b && a.endpoint_id === b.endpoint_id &&
+  a.call_id === b.call_id && a.generation === b.generation;
 const node = (tag, text = "") => Object.assign(document.createElement(tag), { textContent: text });
 
 class VoipStackPhoneDialog extends HTMLElement {
@@ -87,7 +89,7 @@ class VoipStackPhoneDialog extends HTMLElement {
     if (this._dialog.open) this._phone?._measureLayout?.();
   }
 
-  async showDialog({ presenter, callId, request }) {
+  async showDialog({ presenter, request }) {
     if (presenter._dialogRequest !== request) return;
     presenter._dialogRequest = null;
     const generation = this._generation = (this._generation || 0) + 1;
@@ -95,13 +97,12 @@ class VoipStackPhoneDialog extends HTMLElement {
     presenter.dialog = this;
     const current = () => {
       presenter.syncPreference();
-      return generation === this._generation && presenter.receivingPopups &&
-        presenter.state?.call_id === callId && activeCall(presenter.state);
+      return generation === this._generation && sameCall(presenter.currentCall, request);
     };
     if (!current()) return;
     this._opening = true;
     this.syncSize();
-    this._title.textContent = presenter.phone.name;
+    this._title.textContent = presenter.currentCall.name || presenter.phone?.name || "";
     this._error.textContent = "";
     try {
       await import(`./voip-stack-card.js?v=${encodeURIComponent(VERSION)}`);
@@ -110,7 +111,7 @@ class VoipStackPhoneDialog extends HTMLElement {
         this._phone = document.createElement("voip-stack-card");
         this._phone.setIncomingPopupMode(true);
         this._phone.setDashboardMode(true);
-        this._phone.setConfig({ mode: "sip_account", device_id: presenter.phone.device_id });
+        this._phone.setConfig({ mode: "sip_account", device_id: request.device_id });
         this._phone.hass = this._hass;
         this._view.append(this._phone);
       }
@@ -162,7 +163,7 @@ export class VoipStackPopup extends HTMLElement {
     this._caller = node("span");
     this._duration = node("small");
     this._reopen.append(this._caller, this._duration);
-    this._reopen.onclick = () => this.open();
+    this._reopen.onclick = () => { if (sameCall(this.currentCall, this._shown)) this.open(); };
     this._hangup = node("button");
     this._hangup.type = "button";
     this._hangup.className = "hangup";
@@ -177,7 +178,10 @@ export class VoipStackPopup extends HTMLElement {
     this._answerLink = () => {
       this.syncPreference();
       engine.requestAnswerFromUrl();
-      if (this.minimized) requestAnimationFrame(() => this.renderMini());
+      if (this.minimized || engine.localCallState) requestAnimationFrame(() => this.renderMini());
+    };
+    this._mediaChanged = () => {
+      if (engine.localCallState || this._timer || this.dialog?._dialog.open) this.renderMini();
     };
     this._pageShown = () => { this.syncPreference(true); this._answerLink(); };
     this._ringtoneChanged = () => {
@@ -198,6 +202,7 @@ export class VoipStackPopup extends HTMLElement {
     window.addEventListener("pageshow", this._pageShown);
     window.addEventListener("storage", this._storageChanged);
     engine.addEventListener("phone-preferences", this._ringtoneChanged);
+    engine.addEventListener("state", this._mediaChanged);
     if (this._hass) this.hass = this._hass;
   }
   disconnectedCallback() {
@@ -209,6 +214,7 @@ export class VoipStackPopup extends HTMLElement {
       window.removeEventListener("pageshow", this._pageShown);
       window.removeEventListener("storage", this._storageChanged);
       engine.removeEventListener("phone-preferences", this._ringtoneChanged);
+      engine.removeEventListener("state", this._mediaChanged);
       this._connection?.removeEventListener?.("ready", this._ready);
       this._connection = null;
       this._bindingServerSynced = null;
@@ -217,6 +223,17 @@ export class VoipStackPopup extends HTMLElement {
   }
   get receivingPopups() {
     return this.binding?.enabled === true && !!this.binding.device_id && !!this.binding.endpoint_id;
+  }
+  get currentCall() {
+    // Popup preferences govern incoming offers. A call already using this
+    // browser's microphone keeps its controls even on a different dashboard.
+    const local = engine.localCallState;
+    if (activeCall(local)) return local;
+    if (!this.receivingPopups || !activeCall(this.state)) return null;
+    // A callback can change direction after answer. Keep that call, but
+    // never inherit another phone's outgoing call when local media ends.
+    if (phoneCallPresentation(this.state).outgoing && !sameCall(this.state, this._incomingCall)) return null;
+    return this.state;
   }
   readPreference() {
     try {
@@ -382,14 +399,11 @@ export class VoipStackPopup extends HTMLElement {
     if (state.endpoint_id !== this.phone?.endpoint_id || state.device_id !== this.phone?.device_id) return;
     this.state = state;
     const incoming = this._syncRingtone(state);
-    // A callback source becomes the caller after answering. Its incoming
-    // presentation belongs to the Call generation, not the next Dial offer.
-    const identity = JSON.stringify([state.endpoint_id, state.call_id, state.generation]);
-    if (incoming) this._incomingCall = identity;
-    const retainedIncoming = this._incomingCall === identity;
+    if (incoming) this._incomingCall = state;
+    if (engine.localCallState) { this.renderMini(); return; }
     const occurrence = JSON.stringify([state.endpoint_id, state.call_id, state.generation, state.dial_id]);
-    if (!activeCall(state) || (phoneCallPresentation(state).outgoing && !retainedIncoming)) {
-      this._incomingCall = "";
+    if (!this.currentCall) {
+      this._incomingCall = null;
       this._dialogRequest = null;
       this.dialog?.closeDialog(false);
       this.minimized = false;
@@ -412,22 +426,24 @@ export class VoipStackPopup extends HTMLElement {
   }
   open() {
     this.syncPreference();
-    if (!this.receivingPopups) return;
-    if (!activeCall(this.state)) return;
+    const state = this.currentCall;
+    if (!state) return;
     // HA awaits dialogImport before showDialog. An Answer URL and the
     // incoming offer can both request this occurrence during that gap.
     if (this.dialog?._opening || (this._dialogRequest && this._dialogRequest.occurrence === this._announcedCall)) return;
-    const request = this._dialogRequest = {occurrence:this._announcedCall};
+    const {endpoint_id, device_id, call_id, generation} = state;
+    const request = this._dialogRequest = {occurrence:this._announcedCall, endpoint_id, device_id, call_id, generation};
     this._root.dispatchEvent(new CustomEvent("show-dialog", { detail: {
       dialogTag: DIALOG, dialogImport: () => Promise.resolve(),
-      dialogParams: { presenter: this, callId: this.state.call_id, request },
+      dialogParams: { presenter: this, callId: call_id, request },
     }, bubbles: true, composed: true }));
   }
   async terminate() {
-    const state = this.state;
-    if (!activeCall(state) || this._pending) return;
+    const state = this.currentCall;
+    if (!sameCall(state, this._shown) || this._pending) return;
     this._pending = this._hangup.disabled = true;
-    try { await engine.dashboardTerminate(phoneCallPresentation(state).incoming ? "decline" : "hangup", this.phone, state); }
+    try { await engine.dashboardTerminate(phoneCallPresentation(state).incoming ? "decline" : "hangup",
+      state === engine.localCallState ? state : this.phone, state); }
     catch (error) { this.error = error?.message || String(error); this._mini.title = translate(this._hass, this.error); }
     finally { this._pending = this._hangup.disabled = false; }
   }
@@ -448,21 +464,25 @@ export class VoipStackPopup extends HTMLElement {
     this.showPopover();
   }
   renderMini() {
-    const minimized = this.minimized && activeCall(this.state);
-    const update = () => {
-      if (engine.hasVisibleCallControls(this.state)) { this._showMini(false); return; }
-      this._caller.textContent = this.state.incoming_display_name || terminalPeerLabel(this.state);
-      const start = Number(this.state?.connected_at || 0);
-      this._duration.textContent = start ? formatCallDuration(start) : translate(this._hass, "Incoming call");
-      this._showMini(true);
-    };
-    if (minimized) { this.positionMini(); update(); if (!this._timer) this._timer = setInterval(update, 1000); }
-    else {
+    const state = this.currentCall;
+    if (!state && this.dialog?._dialog.open) this.dialog.closeDialog(false);
+    if (this._detached || !state || this.dialog?._dialog.open || this.dialog?._opening ||
+        (!this.minimized && state !== engine.localCallState)) {
+      this._shown = null;
       this._showMini(false);
       this.restoreMiniHost();
-      if (!activeCall(this.state)) this._returnModal = null;
+      if (!state) this._returnModal = null;
       if (this._timer) { clearInterval(this._timer); this._timer = null; }
+      return;
     }
+    if (!this._timer) this._timer = setInterval(() => this.renderMini(), 1000);
+    if (engine.hasVisibleCallControls(state)) { this._showMini(false); return; }
+    this._shown = state;
+    this.positionMini();
+    this._caller.textContent = state.incoming_display_name || terminalPeerLabel(state);
+    const start = Number(state.connected_at || 0);
+    this._duration.textContent = start ? formatCallDuration(start) : translate(this._hass, "Incoming call");
+    this._showMini(true);
   }
   positionMini() {
     // A node outside the top native modal is inert. Follow only the current
@@ -499,7 +519,7 @@ export class VoipStackPopup extends HTMLElement {
     this._unsubscribe?.(); this._unsubscribe = null;
     engine.clearRingtoneRequest("voip-stack-global-popup");
     this.dialog?.closeDialog(false);
-    this.state = null; this.minimized = false; this._announcedCall = this._incomingCall = ""; this.renderMini();
+    this.state = null; this.minimized = false; this._announcedCall = ""; this._incomingCall = null; this.renderMini();
   }
 }
 

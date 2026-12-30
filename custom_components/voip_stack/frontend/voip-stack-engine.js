@@ -740,6 +740,15 @@ class VoipStackEngine extends EventTarget {
     return !!wanted && !!endpoint && wanted === this.localMediaCallIdFor(endpoint);
   }
 
+  get localCallState() {
+    // The page keeps its media lease and account subscription across navigation.
+    const lease = this._localMediaResources.get(this._endpointId);
+    if (!lease || lease.callId !== this._callId) return null;
+    const state = this._snapshotStore.endpoint(this._endpointId);
+    return state?.call_id === lease.callId && state.generation === lease.generation &&
+      state.can_control && state.media_owner === "self" ? state : null;
+  }
+
   localMediaCallIdFor(endpointId) {
     return this._localMediaResources.get(String(endpointId || "").trim())?.callId || "";
   }
