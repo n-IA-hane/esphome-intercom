@@ -83,6 +83,9 @@ class VoipStackPhoneDialog extends HTMLElement {
     this._close.setAttribute("aria-label", translate(value, "Minimize call"));
     if (this._phone) this._phone.hass = value;
   }
+  get open() {
+    return this._dialog.open;
+  }
   syncSize() {
     this._dialog.setAttribute("data-size", popupSize());
     // Resolve the new toolbar height before the resized video can overlap it.
@@ -181,7 +184,7 @@ export class VoipStackPopup extends HTMLElement {
       if (this.minimized || engine.localCallState) requestAnimationFrame(() => this.renderMini());
     };
     this._mediaChanged = () => {
-      if (engine.localCallState || this._timer || this.dialog?._dialog.open) this.renderMini();
+      if (engine.localCallState || this._timer || this.dialog?.open) this.renderMini();
     };
     this._pageShown = () => { this.syncPreference(true); this._answerLink(); };
     this._ringtoneChanged = () => {
@@ -420,7 +423,7 @@ export class VoipStackPopup extends HTMLElement {
         }
       });
     }
-    else if (state.state === "in_call" && !this.dialog?._dialog.open) this.minimized = true;
+    else if (state.state === "in_call" && !this.dialog?.open) this.minimized = true;
     if (this.minimized) queueMicrotask(() => this.renderMini());
     else this.renderMini();
   }
@@ -465,8 +468,8 @@ export class VoipStackPopup extends HTMLElement {
   }
   renderMini() {
     const state = this.currentCall;
-    if (!state && this.dialog?._dialog.open) this.dialog.closeDialog(false);
-    if (this._detached || !state || this.dialog?._dialog.open || this.dialog?._opening ||
+    if (!state && this.dialog?.open) this.dialog.closeDialog(false);
+    if (this._detached || !state || this.dialog?.open || this.dialog?._opening ||
         (!this.minimized && state !== engine.localCallState)) {
       this._shown = null;
       this._showMini(false);
