@@ -9,6 +9,7 @@ from homeassistant.helpers import device_registry as dr
 
 from .test_managed_phones_ha import custom_integration_path as custom_integration_path
 from .test_managed_phones_ha import phone_lab as phone_lab
+from .test_queue_call_ha import lab as lab, queue_lab as queue_lab, trunks as trunks, wait_until
 from .support.ha_frontend import prepare_frontend_dependency
 
 pytestmark = pytest.mark.ha
@@ -134,6 +135,59 @@ async def test_native_ring_editor_projects_policy_and_public_destinations(phone_
     assert policy.strategy == "sequential" and policy.overall_timeout == 30 and policy.step_timeout == 15
     assert published.metadata["members"] == row.data["members"]
     assert published.metadata["fallback_destination"] == "Literal @ account"
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_reconfigured_ring_extensions_stay_local_after_reopening(queue_lab, custom_integration_path):
+    """The editor submits nested settings. Dial both saved numbers with a trunk available."""
+    from custom_components.voip_stack.core.sip import parse_sip_uri
+    from custom_components.voip_stack.ha.configuration.group_config import group_roster_entries
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    from .test_automation_originate_ha import assert_call_resources_released
+
+    room = queue_lab
+    prepare_flows(room)
+    entry = config_entry(room.hass)
+    room.hass.config_entries.async_update_entry(entry, data={**entry.data, "group_membership_version": 1})
+    flows = room.hass.config_entries.subentries
+    groups = [("Phones", "0315", "bedroom0"), ("Team", "821", "bedroom1")]
+    for name, number, member in groups:
+        form = await flows.async_init((entry.entry_id, "group"), context={"source": "user"})
+        form = await flows.async_configure(form["flow_id"], {"kind": "ring"})
+        fields = {"name": name, "members": [{"destination": member}]}
+        result = await flows.async_configure(form["flow_id"], fields)
+        assert result["type"] == "create_entry"
+        row = next(item for item in entry.subentries.values() if item.subentry_type == "group" and item.title == name)
+        context = {"source": "reconfigure", "subentry_id": row.subentry_id}
+        form = await flows.async_init((entry.entry_id, "group"), context=context)
+        result = await flows.async_configure(form["flow_id"], {
+            **fields, "settings": {"extension": number, "keep_empty": True}})
+        assert result["reason"] == "reconfigure_successful"
+        reopened = await flows.async_init((entry.entry_id, "group"), context=context)
+        assert reopened["data_schema"]({})["extension"] == row.data["extension"] == number
+        flows.async_abort(reopened["flow_id"])
+
+    room.roster.extend(group_roster_entries(room.hass, entry))
+    room.runtime.directory.replace(room.roster)
+    for index, (_, number, member) in enumerate(groups):
+        caller, audio = await room.caller()
+        try:
+            result = await caller.invite(target=number, remote_host="127.0.0.1",
+                remote_sip_port=room.runtime.transport_config["sip_port"], timeout=3)
+            if result in ("ringing", "progress"):
+                result = await caller.wait_for_final(timeout=3)
+            assert result == "in_call"
+            assert room.calls.get_session(caller.dialog_ids.call_id).route_kind == "group"
+            assert sum(len(phone.invites) for phone in room.phones) == index + 1
+            invite, = room.phones[index].invites
+            assert parse_sip_uri(invite.uri).user == member
+        finally:
+            if caller.dialog:
+                await caller.terminate()
+            await caller.close()
+            audio.close()
+            await wait_until(lambda: not room.calls.sessions)
+        assert_call_resources_released(room)
 
 
 async def test_queue_missing_device_remains_editable_and_uses_one_ordered_list(phone_lab):
