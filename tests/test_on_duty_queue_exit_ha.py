@@ -1,7 +1,6 @@
 """HA routes the original DID through an unanswered queue to just one on-duty account."""
 
 import asyncio
-from dataclasses import replace
 
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import callback
@@ -15,6 +14,7 @@ from custom_components.voip_stack.ha.configuration.account_records import phone_
 from custom_components.voip_stack.ha.configuration.contact_devices import (
     async_sync_automation_contact_devices, automation_contact_device_identifier, automation_contact_records,
 )
+from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
 from custom_components.voip_stack.ha.sip.mobile import mobile_resolver
 from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 from custom_components.voip_stack.pbx.plan.routing import RouteAction
@@ -109,9 +109,17 @@ async def duty_lab(book_lab, queue_lab, custom_integration_path, tmp_path):
         for key, row in contacts.items()}
     lab.roster.extend(contacts.values())
     lab.runtime.directory.replace(lab.roster)
-    lab.manager.policies[lab.identity] = replace(lab.manager.policy(lab.identity),
-        join_when="always", stay_when="online", no_agent_wait=.1, max_wait=1, ring_timeout=3,
-        fallback_timeout="Queue exit", fallback_no_agents="Queue exit", fallback_join_empty="Queue exit")
+    # Directory refreshes rebuild the queue catalog from native declarations.
+    # Keep the same members and fallbacks even if a refresh runs during setup.
+    queue = normalize_group_data({
+        "kind": "queue", "name": "Reception", "extension": "401", "members": [DESK, SOFTPHONE],
+        "policy": {"join_when": "always", "stay_when": "online", "no_agent_wait": .1, "max_wait": 1,
+                   "ring_timeout": 3, "retry_delay": .1, "wrap_up": 1, "fallback_timeout": "Queue exit",
+                   "fallback_no_agents": "Queue exit", "fallback_join_empty": "Queue exit"},
+    }, identity=lab.identity)
+    hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+        subentry_type="group", title=queue["name"], unique_id="group:" + lab.identity, data=queue))
+    lab.manager.refresh()
     for phone in lab.phones:
         phone.auto_answer = False
     lab.events = []
@@ -181,7 +189,7 @@ async def test_on_duty_queue_exit_retains_original_line_and_number(duty_lab, exi
     queued = int(exit_reason == "timeout")
     lab.manager.agent_states[lab.identity] = dict.fromkeys((DESK, SOFTPHONE), "available" if queued else "logged_out")
     if exit_reason == "join_empty":
-        lab.manager.policies[lab.identity] = replace(lab.manager.policy(lab.identity), join_when="logged_in")
+        lab.manager.configure(lab.identity, {"join_when": "logged_in"})
     target = {"home": 0, "not_home": 1}.get(presence)
     # A queue that rejects entry has not answered the caller yet. Only delay
     # an answer when the same phone must first miss a real queue invitation.
