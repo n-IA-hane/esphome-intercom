@@ -11,6 +11,7 @@ from unittest.mock import Mock
 from homeassistant.helpers import llm
 import pytest
 
+from custom_components.voip_stack.apps.automation import Automation
 from custom_components.voip_stack.core import rtp
 from custom_components.voip_stack.ha.assist import receptionist
 from custom_components.voip_stack.ha.assist.assist_application import AssistCall
@@ -129,7 +130,7 @@ async def test_intercom_queue_exit_forwards_through_second_contact_to_receptioni
 
 
 @pytest.mark.parametrize("stage", ["queue", "ringing", "fallback"])
-async def test_intercom_hangup_never_starts_a_late_receptionist(conversations, stage):
+async def test_intercom_hangup_never_starts_a_late_receptionist(conversations, stage, monkeypatch):
     lab = conversations
     async with intercom_call(lab, hold_queue=stage == "queue") as (caller, session, runs, _audio):
         if stage == "queue":
@@ -139,10 +140,19 @@ async def test_intercom_hangup_never_starts_a_late_receptionist(conversations, s
             await asyncio.wait_for(asyncio.gather(*(phone.invited.wait() for phone in lab.phones)), 3)
             assert runs[2].started.is_set()
             if stage == "fallback":
-                def waiting_for_fallback():
-                    host = lab.calls.resource_for(session.call_id, "automation")
-                    return host is not None and host.deadline is not None and not host.deadline.closed
-                await wait_until(waiting_for_fallback)
+                # The contact can resume and expire in the same event-loop turn.
+                # Hang up precisely at the handoff, even with a zero idle timeout.
+                handoff = asyncio.Event()
+                forward = Automation.forward
+
+                async def before_receptionist(policy, destination, **kwargs):
+                    if destination == lab.public.name:
+                        handoff.set()
+                        await session.termination_started.wait()
+                    return await forward(policy, destination, **kwargs)
+
+                monkeypatch.setattr(Automation, "forward", before_receptionist)
+                await asyncio.wait_for(handoff.wait(), 2)
             else:
                 assert not any(r.method == "CANCEL" for phone in lab.phones for r in phone.requests)
         await finish_call(lab, caller, session)
