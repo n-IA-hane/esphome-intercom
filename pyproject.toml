@@ -13,11 +13,13 @@ skip_empty = true
 [tool.mutmut]
 source_paths = ["custom_components/voip_stack/"]
 only_mutate = [
-  "custom_components/voip_stack/call_registry.py",
-  "custom_components/voip_stack/service_endpoints.py",
-  "custom_components/voip_stack/session_cleanup.py",
+  "custom_components/voip_stack/pbx/call/registry.py",
+  "custom_components/voip_stack/pbx/runtime/registry.py",
+  "custom_components/voip_stack/ha/services/service_endpoints.py",
+  "custom_components/voip_stack/drivers/sip/session_cleanup.py",
   "custom_components/voip_stack/core/sip_transaction.py",
-  "custom_components/voip_stack/sip_video_relay.py",
+  "custom_components/voip_stack/drivers/sip/sip_video_relay.py",
+  "custom_components/voip_stack/apps/queue/coordinator.py",
 ]
 also_copy = ["pytest.ini"]
 pytest_add_cli_args = ["-q", "-x", "--tb=short"]
@@ -28,8 +30,11 @@ pytest_add_cli_args_test_selection = [
   "tests/test_session_cleanup.py",
   "tests/test_sip_transaction.py",
   "tests/test_sip_video_relay.py",
+  "tests/test_call_queues.py",
 ]
 mutate_only_covered_lines = true
-max_stack_depth = 8
+# Include nested registry operations without resolving every frame of every
+# Hypothesis example during test discovery.
+max_stack_depth = -1
 timeout_multiplier = 3.0
 timeout_constant = 1.0

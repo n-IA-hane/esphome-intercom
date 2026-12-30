@@ -12,6 +12,7 @@ SHARD_MANIFEST=
 PARALLEL_SHARDS=
 SHARD_RESULTS=
 SHARD_WORK=
+MUTANTS=()
 
 usage() {
   printf '%s\n' \
@@ -20,6 +21,7 @@ usage() {
     "Options:" \
     "  --keep-going  run independent tests after a failure" \
     "  --seed N      set PYTHONHASHSEED and the Hypothesis seed" \
+    "  --mutant NAME mutation only: test an exact mutant, repeat for a sample" \
     "  --shard I/N   software-full only: run deterministic shard I of N" \
     "  --shard-manifest PATH" \
     "                write the full selection and the shard's node IDs" \
@@ -44,6 +46,14 @@ while [[ $# -gt 0 ]]; do
     --keep-going)
       KEEP_GOING=1
       shift
+      ;;
+    --mutant)
+      [[ $MODE == mutation && $# -ge 2 && $2 =~ ^[[:alnum:]_.ǁ]+__mutmut_[0-9]+$ ]] || {
+        printf '%s\n' "Use mutation --mutant with an exact mutmut name" >&2
+        exit 2
+      }
+      MUTANTS+=("$2")
+      shift 2
       ;;
     --seed)
       [[ $# -ge 2 ]] || { printf '%s\n' "Missing value for --seed" >&2; exit 2; }
@@ -848,6 +858,7 @@ PY
       printf '%s\n' "Mutation tests require a disposable git worktree" >&2
       exit 2
     }
+    "$PYTHON" scripts/check_mutation_score.py --config pyproject.toml --preflight
     if [[ -n $HA_PYTHON ]]; then
       if [[ $HA_PYTHON != */* ]]; then
         HA_PYTHON=$(command -v "$HA_PYTHON" || true)
@@ -861,11 +872,19 @@ PY
           'import site; print(site.getsitepackages()[0])'
       )
       export PYTHONPATH="$ha_site_packages${PYTHONPATH:+:$PYTHONPATH}"
-      export PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+    fi
+    # Load only the plugins required by pytest.ini and the selected tests,
+    # plus the mutmut 3.7 adapter. Keep unrelated HA fixtures out of this lane.
+    export PYTHONPATH="$ROOT/scripts${PYTHONPATH:+:$PYTHONPATH}"
+    export PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+    export PYTEST_PLUGINS=pytest_asyncio.plugin,pytest_timeout,pytest_socket,_hypothesis_pytestplugin,check_mutation_score
+    if [[ ${#MUTANTS[@]} -gt 0 ]]; then
+      "$PYTHON" -m mutmut run --max-children 2 "${MUTANTS[@]}"
+      exec "$PYTHON" scripts/check_mutation_score.py --config pyproject.toml --sample "${MUTANTS[@]}"
     fi
     "$PYTHON" -m mutmut run
     "$PYTHON" -m mutmut export-cicd-stats
-    exec "$PYTHON" scripts/check_mutation_score.py \
+    exec "$PYTHON" scripts/check_mutation_score.py --config pyproject.toml \
       mutants/mutmut-cicd-stats.json
     ;;
   *)
