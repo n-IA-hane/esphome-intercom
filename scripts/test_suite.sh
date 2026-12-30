@@ -22,7 +22,7 @@ usage() {
     "  --keep-going  run independent tests after a failure" \
     "  --seed N      set PYTHONHASHSEED and the Hypothesis seed" \
     "  --mutant NAME mutation only: test an exact mutant, repeat for a sample" \
-    "  --shard I/N   software-full only: run deterministic shard I of N" \
+    "  --shard I/N   software-full or ha: run deterministic shard I of N" \
     "  --shard-manifest PATH" \
     "                write the full selection and the shard's node IDs" \
     "  --parallel-shards N" \
@@ -84,8 +84,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -n $SHARD$SHARD_MANIFEST$PARALLEL_SHARDS$SHARD_RESULTS$SHARD_WORK ]]; then
-  [[ $MODE == software-full ]] || {
-    printf '%s\n' "Shard options apply only to software-full" >&2; exit 2;
+  [[ $MODE == software-full || ( $MODE == ha && -z $PARALLEL_SHARDS ) ]] || {
+    printf '%s\n' "Shard options apply only to software-full or a single ha shard" >&2; exit 2;
   }
   [[ -z $PARALLEL_SHARDS || -z $SHARD$SHARD_MANIFEST ]] || {
     printf '%s\n' "--parallel-shards cannot be combined with --shard" >&2; exit 2;

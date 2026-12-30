@@ -305,7 +305,14 @@ jobs:
   home-assistant:
     needs: coordinated-sources
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      HA_SHARDS: "2"
+      VOIP_PHONE_PROFILE_CATALOG_PATH: ${{ github.workspace }}/../voip-stack-phone-profiles
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       - name: Configure bounded official APT mirrors
@@ -321,7 +328,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ha-coordinated-sources
+          name: ha-coordinated-sources-shard-${{ matrix.shard }}
           path: test-results/ha-coordinated-sources.json
           if-no-files-found: error
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
@@ -347,7 +354,7 @@ jobs:
         run: |
           asterisk_root="$RUNNER_TEMP/asterisk-runtime"
           asterisk_packages="$RUNNER_TEMP/asterisk-packages"
-          asterisk_evidence="$GITHUB_WORKSPACE/test-results/asterisk-runtime"
+          asterisk_evidence="$GITHUB_WORKSPACE/test-results/asterisk-runtime/shard-${{ matrix.shard }}"
           mkdir -p "$asterisk_root" "$asterisk_packages/partial" "$asterisk_evidence"
           # APT verifies the configured official Ubuntu indexes and package hashes.
           # Download and extract only: the fixture owns every Asterisk process.
@@ -379,34 +386,76 @@ jobs:
           python -m pip install uv==0.13.7
           uv pip install --system -r requirements-ha-test.txt
       - name: Check core call paths before the extended suite
+        if: matrix.shard == 1
         env:
           PYTEST_ADDOPTS: --junitxml=test-results/call-smoke.xml -ra
         run: PYTHON=python HA_PYTHON=python scripts/test_suite.sh calls --keep-going
       - name: Require executed core call tests
+        if: matrix.shard == 1
         run: python scripts/check_test_results.py test-results/call-smoke.xml
-      - name: Run Home Assistant suite
+      - name: Record the unsharded Home Assistant selection
+        if: matrix.shard == 2
         env:
-          PYTEST_ADDOPTS: --junitxml=test-results/home-assistant.xml -ra --deselect=tests/test_queue_call_paths_ha.py
-          VOIP_PHONE_PROFILE_CATALOG_PATH: ${{ github.workspace }}/../voip-stack-phone-profiles
-        run: PYTHON=python HA_PYTHON=python scripts/test_suite.sh ha --keep-going
+          PYTEST_ADDOPTS: --collect-only -p no:cacheprovider --deselect=tests/test_queue_call_paths_ha.py
+        run: |
+          set -o pipefail
+          PYTHON=python HA_PYTHON=python scripts/test_suite.sh ha --keep-going \
+            | tee test-results/home-assistant-selection.txt | tail -n 3
+      - name: Run Home Assistant suite shard
+        env:
+          PYTEST_ADDOPTS: --junitxml=test-results/home-assistant-shard-${{ matrix.shard }}-of-${{ env.HA_SHARDS }}.xml -ra --deselect=tests/test_queue_call_paths_ha.py
+        run: >-
+          PYTHON=python HA_PYTHON=python scripts/test_suite.sh ha --keep-going
+          --shard "${{ matrix.shard }}/$HA_SHARDS"
+          --shard-manifest "test-results/home-assistant-shard-${{ matrix.shard }}-of-$HA_SHARDS.json"
       - name: Require executed Home Assistant tests
-        run: python scripts/check_test_results.py test-results/home-assistant.xml
+        run: python scripts/check_test_results.py test-results/home-assistant-shard-*.xml
       - name: Type check all PBX and application contracts
-        if: ${{ !cancelled() && steps.ha-dependencies.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.ha-dependencies.outcome == 'success' }}
         run: |
           set -o pipefail
           mkdir -p test-results
           PYTHON=python HA_PYTHON=python scripts/test_suite.sh pbx-types | tee test-results/pbx-types.log
+      - name: Preserve Home Assistant shard results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: home-assistant-results-shard-${{ matrix.shard }}
+          path: |
+            test-results/home-assistant-*
+            test-results/call-smoke.xml
+            test-results/pbx-types.log
+            test-results/asterisk-runtime/
+          if-no-files-found: error
+
+  # Keep the release check stable and verify actual JUnit cases against the full collection.
+  home-assistant-suite:
+    name: home-assistant
+    needs: home-assistant
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: home-assistant-results-shard-*
+          path: test-results
+          merge-multiple: true
+      - name: Require successful shards and exactly one result per Home Assistant test
+        env:
+          SHARD_RESULT: ${{ needs.home-assistant.result }}
+        run: |
+          test "$SHARD_RESULT" = success
+          python3 scripts/software_shards.py verify --prefix home-assistant --count 2 \
+            --results-dir test-results --selection test-results/home-assistant-selection.txt
+          python3 scripts/check_test_results.py test-results/call-smoke.xml test-results/home-assistant-shard-*.xml
       - name: Preserve Home Assistant test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: home-assistant-results
-          path: |
-            test-results/home-assistant.xml
-            test-results/call-smoke.xml
-            test-results/pbx-types.log
-            test-results/asterisk-runtime/
+          path: test-results
           if-no-files-found: error
 
   browser-presentation:

@@ -61,6 +61,13 @@ def test_units_keep_files_and_split_functions_together() -> None:
     assert owners["tests/test_big.py"] != owners["tests/test_split.py::test_a"]
 
 
+def test_zero_median_does_not_send_every_new_ha_file_to_one_runner() -> None:
+    table = {"durations": {"tests/test_net.py": 0.0, "tests/test_small.py": 0.0}}
+    _, loads = shards.assign(NODES, 2, table)
+    assert min(loads) > 0
+    assert abs(loads[0] - loads[1]) <= 1
+
+
 def test_gate_rejects_missing_duplicated_and_divergent_shards(tmp_path: Path) -> None:
     good = _manifests(2)
     assert any("expected manifests" in error
@@ -120,7 +127,30 @@ def test_committed_table_and_workflow_agree() -> None:
     assert 'test "$SHARD_RESULT" = success' in commands
 
 
-def test_runner_forwards_one_shard_and_refuses_other_suites(tmp_path: Path) -> None:
+def test_home_assistant_keeps_one_release_gate_and_separate_queue_journeys() -> None:
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    worker = jobs["home-assistant"]
+    count = int(worker["env"]["HA_SHARDS"])
+    assert worker["strategy"]["matrix"]["shard"] == list(range(1, count + 1))
+    assert worker["strategy"]["fail-fast"] is False
+    assert worker["timeout-minutes"] < 50
+    steps = worker["steps"]
+    runs = [step for step in steps if "test_suite.sh ha " in step.get("run", "")]
+    assert len(runs) == 2
+    assert all("--deselect=tests/test_queue_call_paths_ha.py" in step["env"]["PYTEST_ADDOPTS"] for step in runs)
+    assert "--collect-only" in runs[0]["env"]["PYTEST_ADDOPTS"]
+    assert "--shard-manifest" in runs[1]["run"]
+    assert jobs["queue-journeys"]["strategy"]["matrix"]["origin"] == ["trunk", "extension"]
+    gate = jobs["home-assistant-suite"]
+    assert gate["name"] == "home-assistant" and gate["needs"] == "home-assistant"
+    commands = "\n".join(step.get("run", "") for step in gate["steps"])
+    assert f"software_shards.py verify --prefix home-assistant --count {count}" in commands
+    assert "--selection" in commands and "check_test_results.py" in commands
+    assert 'test "$SHARD_RESULT" = success' in commands
+
+
+@pytest.mark.parametrize("suite", ["software-full", "ha"])
+def test_runner_forwards_one_shard_and_refuses_other_suites(tmp_path: Path, suite: str) -> None:
     recorder = tmp_path / "python"
     recorded = tmp_path / "arguments.json"
     recorder.write_text(
@@ -130,10 +160,10 @@ def test_runner_forwards_one_shard_and_refuses_other_suites(tmp_path: Path) -> N
         "    open(os.environ['RECORDED_ARGS'], 'w').write(json.dumps(sys.argv[3:]))\n"
     )
     recorder.chmod(0o755)
-    env = {**os.environ, "PYTHON": str(recorder), "RECORDED_ARGS": str(recorded)}
+    env = {**os.environ, "PYTHON": str(recorder), "HA_PYTHON": str(recorder), "RECORDED_ARGS": str(recorded)}
     runner = str(ROOT / "scripts/test_suite.sh")
     result = subprocess.run(
-        [runner, "software-full", "--shard", "2/4", "--shard-manifest", "out.json"],
+        [runner, suite, "--shard", "2/4", "--shard-manifest", "out.json"],
         cwd=ROOT, env=env, capture_output=True, text=True, timeout=10,
     )
     assert result.returncode == 0, result.stderr
@@ -142,7 +172,7 @@ def test_runner_forwards_one_shard_and_refuses_other_suites(tmp_path: Path) -> N
     assert arguments[arguments.index("--shard-manifest") + 1] == "out.json"
     assert arguments[arguments.index("-p") + 1] == "scripts.software_shards_plugin"
     recorded.unlink()
-    plain = subprocess.run([runner, "software-full"], cwd=ROOT, env=env,
+    plain = subprocess.run([runner, suite], cwd=ROOT, env=env,
                            capture_output=True, text=True, timeout=10)
     assert plain.returncode == 0, plain.stderr
     assert not any("shard" in value for value in json.loads(recorded.read_text()))

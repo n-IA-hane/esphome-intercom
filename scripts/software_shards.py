@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic, duration-balanced shards for the software-full suite.
+"""Deterministic shards for the software-full and Home Assistant suites.
 
 The serial suite stays the reference. A shard only deselects tests owned by
 another shard, so collection, import order and markers are unchanged.
@@ -100,8 +100,10 @@ def assign(nodeids: list[str], count: int, table: dict) -> tuple[dict[str, int],
     if len(units) < count:
         raise ShardError(f"{len(units)} test units cannot fill {count} shards")
     known = [float(durations[unit]) for unit in units if unit in durations]
-    default = statistics.median(known) if known else 1.0
-    weights = {unit: float(durations.get(unit, default)) for unit in units}
+    # A suite with only zero-second historical entries would put every
+    # unknown file on the first runner. Give unmeasured files equal weight.
+    default = statistics.median(known) if known else 0.0
+    weights = {unit: float(durations.get(unit, default or 1.0)) for unit in units}
     loads = [0.0] * count
     owners: dict[str, int] = {}
     for unit in sorted(units, key=lambda unit: (-weights[unit], unit)):
@@ -255,8 +257,8 @@ def load_manifest(path: Path) -> dict:
     return manifest
 
 
-def _results(directory: Path, lane: str) -> tuple[Path, Path]:
-    return directory / f"software-{lane}.json", directory / f"software-{lane}.xml"
+def _results(directory: Path, lane: str, prefix: str = "software") -> tuple[Path, Path]:
+    return directory / f"{prefix}-{lane}.json", directory / f"{prefix}-{lane}.xml"
 
 
 def command_plan(args: argparse.Namespace) -> int:
@@ -281,11 +283,11 @@ def command_plan(args: argparse.Namespace) -> int:
 
 def command_verify(args: argparse.Namespace) -> int:
     table = load_table(args.durations)
-    paths = sorted(args.results_dir.glob("software-shard-*.json"))
+    paths = sorted(args.results_dir.glob(f"{args.prefix}-shard-*.json"))
     manifests = [load_manifest(path) for path in paths]
     reports = None
     if not args.no_reports:
-        reports = {manifest["lane"]: _results(args.results_dir, manifest["lane"])[1]
+        reports = {manifest["lane"]: _results(args.results_dir, manifest["lane"], args.prefix)[1]
                    for manifest in manifests}
     selections = [read_collection(path) for path in args.selection]
     errors = verify_manifests(
@@ -445,6 +447,7 @@ def main(argv: list[str] | None = None) -> int:
     plan.set_defaults(handler=command_plan)
 
     verify = commands.add_parser("verify")
+    verify.add_argument("--prefix", choices=("software", "home-assistant"), default="software")
     verify.add_argument("--count", type=int, required=True)
     verify.add_argument("--results-dir", type=Path, required=True)
     verify.add_argument("--selection", type=Path, action="append", default=[],
