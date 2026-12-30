@@ -519,7 +519,11 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         # so its CANCEL/487 or ACK/BYE exchange retains the reservation.
         bye = None
         if self.dialog is not None and not self._invite_transaction_active:
-            await self.terminate(wait_for_bye_response=False)
+            try:
+                await self.terminate()
+            except Exception:
+                _LOGGER.debug("SIP BYE failed during close call_id=%s",
+                              self.dialog_ids.call_id, exc_info=True)
             bye = self._dialog_termination_task
         current_task = asyncio.current_task()
         owned_signaling_task = next(
@@ -533,9 +537,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             ),
             None,
         )
-        if owned_signaling_task is None and bye is None and (
-            self.dialog is not None or self._invite_transaction_active
-        ):
+        if owned_signaling_task is None and self._invite_transaction_active:
             owned_signaling_task = create_deferred_task(
                 self.terminate(timeout=SIP_TIMER_F),
                 name=f"voip-sip-client-terminate-{self.dialog_ids.call_id}",

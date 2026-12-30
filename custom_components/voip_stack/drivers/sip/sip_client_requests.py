@@ -324,17 +324,17 @@ class SipDialogRequests:
             self.cancel()
 
 
-    async def terminate(self, timeout: float = 1.5, *, wait_for_bye_response: bool = True) -> str:
+    async def terminate(self, timeout: float = 1.5) -> str:
         """Terminate the SIP dialog/transaction and wait for the SIP response.
 
-        For confirmed dialogs media cleanup can join just the first BYE
+        When closing, media cleanup only joins the first BYE
         write while the signaling owner awaits 200 OK. An early INVITE transaction
         ends when its final response arrives after CANCEL. The CANCEL client
         transaction is independent, so a final non-2xx INVITE response is
         sufficient to stop waiting once it has been ACKed.
         """
         if self.dialog is not None or self._dialog_termination_task is not None:
-            if not wait_for_bye_response:
+            if self._closing:
                 return "bye_sent" if await self.async_release_dialog() else "transport_unreachable"
             return await self._terminate_confirmed_dialog(timeout)
 

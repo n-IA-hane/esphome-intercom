@@ -36,6 +36,7 @@ from .sip_server_state import (SipInviteResult, _ActiveDialog, _CompletedRequest
 
 
 _LOGGER = logging.getLogger(__name__)
+_BYE_RESPONSE_TIMEOUT = 1.5
 
 class SipServerDialogs:
     """Use the endpoint-owned flows, locks, transactions and dialog records."""
@@ -1187,13 +1188,22 @@ class SipServerDialogs:
         owner = self._start_bye_transaction(call_id, dialog)
         return await dialog.bye_delivery.wait(owner)
 
-    async def async_send_bye(self, call_id: str = "", *, timeout: float = 1.5) -> bool:
+    async def async_send_bye(self, call_id: str = "", *, timeout: float = _BYE_RESPONSE_TIMEOUT) -> bool:
         """Release the caller's wait while one owned BYE transaction finishes."""
         resolved = self._dialog_for_bye(call_id)
         if resolved is None:
             return False
         call_id, dialog = resolved
-        owner = self._start_bye_transaction(call_id, dialog)
+        self._start_bye_transaction(call_id, dialog)
+        return await self._wait_for_bye_response(call_id, dialog, timeout=timeout)
+
+    async def _wait_for_bye_response(
+        self, call_id: str, dialog: _ActiveDialog, *, timeout: float = _BYE_RESPONSE_TIMEOUT,
+    ) -> bool:
+        """Join only this dialog's existing transaction, even if its Call-ID is reused."""
+        owner = dialog.termination_task
+        if owner is None:
+            return True
         try:
             return await asyncio.wait_for(asyncio.shield(owner), timeout=max(0.0, timeout))
         except TimeoutError:

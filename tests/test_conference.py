@@ -530,7 +530,10 @@ def _add_sip_member(room, call_id, *, fmt=None, recv_formats=(),
         # The driver adopts the complete accepted dialog. Use those same
         # facts for its permanent audio stream, including DTMF and RTCP.
         contract = _load_module("drivers.sip.audio_contract").audio_contract_from_negotiated(signaling.dialog)
-        signaling.terminate, signaling.close = client.terminate, client.close
+        # Keep close() real. Only the peer's BYE and the final transport
+        # shutdown are controlled by these tests.
+        signaling.terminate = client.terminate
+        signaling._close_signaling = client.close
         sip_calls.attach_sip_client(registry, call_id, call_id, signaling,
             role="caller", state="in_call")
     else:
@@ -883,7 +886,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         await room._dispose_leg(leg, reason=conference.TerminalReason.LOCAL_HANGUP)
 
-        self.assertEqual(calls, ["terminate", "close", "release"])
+        self.assertEqual(calls, ["terminate", "release", "close"])
 
     async def test_inbound_cleanup_uses_the_dialog_owner_before_releasing_the_port(self) -> None:
         hass = _FakeHass(activate_calls=False)
@@ -979,7 +982,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await close_task
 
-        self.assertEqual(calls, ["detach", "terminate", "close", "transport", "release"])
+        self.assertEqual(calls, ["detach", "terminate", "transport", "release", "close"])
         self.assertTrue(room._closed)
         self.assertFalse(room.legs)
 
@@ -1087,7 +1090,7 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         await manager.close()
 
-        self.assertEqual(calls, ["terminate", "close", "release"])
+        self.assertEqual(calls, ["terminate", "release", "close"])
         self.assertTrue(mixer.done())
         self.assertFalse(manager.rooms)
 

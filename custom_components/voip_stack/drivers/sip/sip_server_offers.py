@@ -103,6 +103,9 @@ class SipServerOffers:
                     if (self.active_dialogs.get(call_id) is dialog
                             and dialog.invite is exchange.previous):
                         await self._terminate_dialog(call_id, "media_incompatible")
+                        # The owner releases media on the first write. Settle the
+                        # uncertain offer after the bounded BYE response wait.
+                        await self._wait_for_bye_response(call_id, dialog)
 
                 await run_cleanup(retire_owned, name="voip-sip-accepted-media-retire")
             return outcome

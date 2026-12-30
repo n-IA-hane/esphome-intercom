@@ -229,33 +229,15 @@ async def test_initial_uas_browser_answer_retires_only_its_actual_sip_participan
 ):
     from custom_components.voip_stack.core.sip_transfer import SipReferTarget
     from custom_components.voip_stack.ha.sip.endpoint_termination import EndpointTerminationHandler
-    from types import SimpleNamespace
     from .test_local_redirect_ha import _source
-    from . import test_udp_outbound_flow_ha as udp_wire
+    from .test_udp_outbound_flow_ha import register_caller
 
     lab = await browser_call_setup(trunks, monkeypatch)
     caller, audio = await _source(lab)
     transfer = None
     try:
         port = lab.runtime.transport_config["sip_port"]
-        # This source is a SIP phone exercising authenticated REFER. The
-        # browser participants use only the HA answer service and document ID.
-        async def receive_registration(_method=None, *, status=None):
-            async with asyncio.timeout(2):
-                while True:
-                    raw, address = await caller.queue.get()
-                    message = sip.parse_message(raw)
-                    if message.method == "OPTIONS":
-                        caller._send_response_to_request(message, *address, 200, "OK")
-                    elif message.is_response and (status is None or message.status_code == status):
-                        return message, address
-
-        peer = SimpleNamespace(address=("127.0.0.2", caller.local_sip_port),
-            transport=caller.transport, receive=receive_registration)
-        monkeypatch.setattr(udp_wire, "PASSWORD", caller.password)
-        await udp_wire.register_phone(SimpleNamespace(a=peer, lab=lab,
-            registrar=_integration_services(lab.hass).get("registrar"), listener=("127.0.0.1", port)),
-            username=caller.username, outbound=False, discover=False)
+        await register_caller(lab, caller)
         assert await caller.invite(target="retained", remote_host="127.0.0.1",
             remote_sip_port=port, timeout=3) == "ringing"
         call_id = caller.dialog_ids.call_id
