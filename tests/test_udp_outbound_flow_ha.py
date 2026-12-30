@@ -74,6 +74,7 @@ class WirePhone(asyncio.DatagramProtocol):
         self.messages = asyncio.Queue()
         self.requests = []
         self.contact = None
+        self.answer_contact = ""
         self.media_pair = None
         self.audio_codecs = ("L16", "PCMA", "PCMU")
 
@@ -121,8 +122,9 @@ class WirePhone(asyncio.DatagramProtocol):
                 fmt, fmt, remote_sdp=message.body).encode()
             self.last_invite = message
             self.last_invite_size = len(raw)
+            contact = self.answer_contact or str(sip.SipUri("wire", *self.contact.address))
             self.last_invite_response = self.respond(message, address, body=answer,
-                headers=(("Contact", f"<{sip.SipUri('wire', *self.contact.address)}>"),))
+                headers=(("Contact", f"<{contact}>"),))
         elif message.method == "OPTIONS":
             mappings = {"L16": (96, "L16/16000/1"), "PCMA": (8, "PCMA/8000"), "PCMU": (0, "PCMU/8000")}
             rows = [mappings[codec] for codec in self.audio_codecs]
@@ -227,12 +229,15 @@ async def call_from_document(lab, endpoint, document_id, context, resources, dat
         await asyncio.gather(command, return_exceptions=True)
 
 
-async def register_phone(wire, *, username="outbound-phone", outbound=True, phone=None, discover=True, cseq=1, contact_uri="", expires=120, expected_contacts=1):
+async def register_phone(wire, *, username="outbound-phone", outbound=True, phone=None, discover=True, cseq=1,
+                         contact_uri="", expires=120, expected_contacts=1, gruu=False):
     phone = phone or wire.a
     uri = f"sip:127.0.0.1:{wire.listener[1]}"
     contact = f"<{contact_uri or sip.SipUri(username, *phone.address)}>"
+    if outbound or gruu:
+        contact += ';+sip.instance="<urn:uuid:11111111-2222-3333-4444-555555555555>"'
     if outbound:
-        contact += ';+sip.instance="<urn:uuid:11111111-2222-3333-4444-555555555555>";reg-id=1'
+        contact += ";reg-id=1"
 
     def request(cseq, authorization=""):
         headers = [("Via", f"SIP/2.0/UDP {phone.address[0]}:{phone.address[1]};branch=z9hG4bK-register-{username}-{cseq};rport"),
@@ -241,6 +246,8 @@ async def register_phone(wire, *, username="outbound-phone", outbound=True, phon
             ("CSeq", f"{cseq} REGISTER"), ("Contact", contact), ("Expires", str(expires))]
         if outbound:
             headers.append(("Supported", "outbound"))
+        if gruu:
+            headers.append(("Supported", "gruu"))
         if authorization:
             headers.append(("Authorization", authorization))
         phone.transport.sendto(sip.build_request("REGISTER", uri, headers), wire.listener)
@@ -699,6 +706,52 @@ async def test_registered_udp_repeated_contact_follows_its_observed_socket(wire_
     assert not wire.manager.udp_server.endpoint._reused_dialog_keys
     if not proxy and translation != "new-contact":
         assert all(request.method == "OPTIONS" for request in wire.b.requests)
+
+
+@pytest.mark.parametrize("gruu", ["public_gruu", "temporary_gruu"])
+async def test_registered_udp_group_winner_receives_bye_at_its_gruu_on_each_call(wire_lab, gruu):
+    """Issue 206. The caller hangs up after a registered phone answers with a local GRUU."""
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+    wire = wire_lab
+    binding = await register_phone(wire, outbound=False, gruu=True)
+    wire.a.answer_contact = getattr(binding, gruu)
+    assert wire.a.answer_contact
+    wire.lab.phones[0].auto_answer = False
+    wire.lab.roster.append(RosterEntry("DoorGroup", metadata={
+        "group_type": "ring", "members": ["bedroom0", binding.username], "step_timeout": 15,
+    }))
+    wire.lab.runtime.directory.replace(wire.lab.roster)
+    account = sip_test_account(wire.lab, "bedroom1")
+    audio, control = _reserve_media_pair()
+    with audio, control:
+        for _ in range(2):
+            caller = SipCallClient(local_ip="127.0.0.1", local_name="Door",
+                username=account.username, password=account.password,
+                local_sip_port=0, local_rtp_port=audio.getsockname()[1],
+                supported_formats=[AudioFormat(16000, frame_ms=20)])
+            try:
+                result = await caller.invite(target="DoorGroup", remote_host=wire.listener[0],
+                    remote_sip_port=wire.listener[1], timeout=3)
+                if result == "ringing":
+                    result = await caller.wait_for_final(timeout=3)
+                assert result == "in_call"
+                invite, address = await wire.a.receive("INVITE")
+                ack, ack_address = await wire.a.receive("ACK")
+                assert address == ack_address == wire.listener
+                assert ack.uri == wire.a.answer_contact
+                await caller.terminate(timeout=2)
+                bye, bye_address = await wire.a.receive("BYE")
+                assert bye_address == wire.listener and bye.uri == ack.uri
+                assert bye.header("Call-ID") == invite.header("Call-ID")
+                async with asyncio.timeout(2):
+                    while wire.lab.calls.sessions:
+                        await asyncio.sleep(.01)
+                assert not wire.manager.udp_server.endpoint._dialog_queues
+                assert not wire.manager.udp_server.endpoint._reused_dialog_keys
+                assert set(wire.lab.runtime.rtp_port_pool.snapshot().used_ports) == wire.idle_ports
+            finally:
+                await caller.close()
 
 
 @pytest.mark.parametrize("outbound", [False, True], ids=["ordinary-contact-moves", "authenticated-outbound-flow"])

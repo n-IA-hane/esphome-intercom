@@ -927,7 +927,11 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             advertised, observed = self._udp_contact_alias
             if uri_transport(target) == "UDP" and sip.sip_endpoints_equal(
                     target.host, target.port, advertised.host, advertised.port):
-                return observed
+                target = observed
+        # Both immediate ACKs and transactions on the shared UDP listener
+        # must resolve a local GRUU before choosing the network destination.
+        if self.resolve_local_target is not None:
+            target = self.resolve_local_target(target) or target
         return target
 
     async def _prepare_dialog_signaling_target(self, remote_target: str, route_set: tuple[str, ...]):
@@ -1084,8 +1088,6 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             return fallback_host, int(fallback_port)
         try:
             target = self._dialog_hop_uri(routing)
-            if self.resolve_local_target is not None:
-                target = self.resolve_local_target(target) or target
         except (TypeError, ValueError, sip.SipError):
             return fallback_host, int(fallback_port)
         return target.host, int(target.port or 5060)
