@@ -97,7 +97,7 @@ def canonical_session_fields(
     }
 
 
-def _call_event_type(state: str, reason: str | None = None) -> str:
+def _call_event_type(state: str, reason: str | None = None, *, answered: bool = False) -> str:
     state = _sip_public_state(state)
     reason = (reason or "").strip().lower()
     if state in (CallState.RINGING.value, CallState.REMOTE_RINGING.value):
@@ -119,7 +119,9 @@ def _call_event_type(state: str, reason: str | None = None) -> str:
         CallState.DECLINED.value,
         CallState.CANCELLED.value,
     ):
-        return "missed" if reason == TerminalReason.TIMEOUT.value else "ended"
+        if reason == TerminalReason.TIMEOUT or (reason == TerminalReason.NO_ANSWER and not answered):
+            return "missed"
+        return "ended"
     return state or "state"
 
 
@@ -141,20 +143,24 @@ def fire_call_event(
     event.setdefault("route_kind", "")
     event["state"] = state
     event["sip_state"] = event["state"]
+    call_id = str(event.get("call_id") or "").strip()
+    registry = call_registry(hass)
+    registry_fields = call_occurrence.event_fields(registry, call_id, state)
+    # A later destination can time out after the caller was answered. Even
+    # a duration rounded to zero records an answer on this call generation.
+    answered = registry_fields.get("duration_seconds") is not None
     reason = event.get("reason") or event.get("terminal_reason")
     event["type"] = _call_event_type(
-        event["state"], str(reason) if reason is not None else None
+        state, str(reason) if reason is not None else None, answered=answered
     )
     if event["type"] in {"ended", "missed", "failed"} and event.get("call_id"):
         event.update(terminal_reason_fields(reason or event["state"],
             detail=event.get("terminal_detail", ""),
             sip_status=event.get("sip_status_code") or event.get("code") or 0))
-        event["type"] = _call_event_type(event["state"], event["reason"])
+        event["type"] = _call_event_type(state, event["reason"], answered=answered)
     # Both public names describe the committed lifecycle occurrence. Explicit
     # activity or unchanged-state occurrences keep their more specific type.
     event.setdefault("event_type", event["type"])
-    call_id = str(event.get("call_id") or "").strip()
-    registry = call_registry(hass)
     session = registry.get_session(registry.resolve_session_id(call_id))
     publisher = _integration_services(hass).get("state_publisher")
     if (
@@ -188,7 +194,6 @@ def fire_call_event(
         )
         else "observed"
     )
-    registry_fields = call_occurrence.event_fields(registry, call_id, event["state"])
     # ``endpoint_id``/``device_id`` identify the phone whose state is being
     # projected by _set_browser_phone_call_state().  A local browser call has
     # one canonical session plus two independently published phone legs; the

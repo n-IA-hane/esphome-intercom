@@ -1151,7 +1151,7 @@ actions:
 ### Notify a no-answer timeout
 
 Select the intended phone in Destination. This example sends one notification
-when `Home phone` reaches its configured no-answer timeout:
+when `Home phone` rings until its time limit and the call ends unanswered.
 
 ```yaml
 alias: VoIP - Notify Home phone no-answer timeout
@@ -1170,10 +1170,14 @@ actions:
       }}
 ```
 
-The public `missed` occurrence
-currently means that the no-answer timeout expired. If the caller hangs up
-before that timeout, the Event Entity emits `ended`; the Logbook still presents
-that unanswered incoming call as missed.
+The `missed` event carries `reason: no_answer` when the ringing limit expires
+without an answer. If a menu already answered and then forwarded the caller
+to a phone that rang out, the call can end with the same reason and an
+`ended` event. Its `duration_seconds` records the time since the first answer,
+even when that rounds to zero.
+
+If the caller hangs up before the ringing limit, the Event Entity emits
+`ended`. The Logbook still presents that unanswered incoming call as missed.
 
 ### Forward an unanswered call to a mobile number
 
