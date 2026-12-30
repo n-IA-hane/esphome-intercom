@@ -62,7 +62,7 @@ def route_choices(entry, subentry_id, *, admin=False, contacts=False):
                 PhoneDestination(DestinationKind.CONTACT, target),
                 **({"endpoint_id": item["endpoint_id"]} if item.get("endpoint_id") else {})))
             listed.add(item.get("endpoint_id"))
-    result.sort(key=lambda row: (row["kind"] != "sip_account", row["name"].casefold(), row["detail"]))
+    result.sort(key=lambda row: ("endpoint_id" not in row, row["name"].casefold(), row["detail"]))
     result.extend(_choice("numbers", item.kind, "", _mask(item, not admin), "number",
                           PhoneDestination(DestinationKind.MOBILE, item.number_id))
                   for item in linked_numbers(entry, runtime, subentry_id).values())
