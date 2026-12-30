@@ -217,6 +217,11 @@ class ForwardGroup:
             elif self.operation.plan.decision.action is not RouteAction.GROUP:
                 self.candidates.attempts.append(self.operation.prepare_sip_target())
             else:
+                # An explicit HA answer admits only this account's documents.
+                # A fresh directory snapshot still contains its SIP contacts.
+                entries = self.operation.plan.roster_entries
+                if account_plan is not None and self.entry.sip_contacts.declared == ():
+                    entries = (self.entry,)
                 await async_prepare_group_candidates(
                     self.candidates,
                     self.preparation,
@@ -224,7 +229,7 @@ class ForwardGroup:
                     call_id=self.operation.source.call_id,
                     members=members,
                     peers=self.operation.plan.peers,
-                    roster_entries=self.operation.plan.roster_entries,
+                    roster_entries=entries,
                     local_name=self.operation.invite.caller
                     or _ha_peer_name(self.operation.runtime.hass),
                     ring_policy=self.operation.plan.ring_policy,
