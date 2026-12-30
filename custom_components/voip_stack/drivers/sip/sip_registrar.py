@@ -546,7 +546,12 @@ class SipRegistrar:
             return 0
         self._prune_authentication_failures()
         state = self.authentication_failures.get(str(source))
-        return max(0, math.ceil(state.blocked_until - time.monotonic())) if state else 0
+        if not state or state.block is None:
+            return 0
+        # Adding an integer duration to a fractional clock can round up
+        # by a fraction of a nanosecond. Never advertise an extra second.
+        remaining = math.ceil(state.block.deadline - time.monotonic())
+        return min(self.policy.auth_block_duration, max(0, remaining))
 
     def _failed_authentication(self, request: sip.SipMessage, addr: tuple[str, int],
                                transport: str, status: _AuthorizationStatus) -> int:

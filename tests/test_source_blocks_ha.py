@@ -226,6 +226,9 @@ async def test_device_and_button_localizations(blocked, language):
 async def test_admin_authorization_cannot_outlive_the_block(blocked, hass_admin_user, monkeypatch):
     lab = blocked
     ip = "192.0.2.31"
+    # The replacement crosses 1024 s, where a floating-point deadline
+    # minus the start can be slightly greater than the 300 s policy.
+    lab.clock.now = 424.005
     block(lab, ip)
     await lab.hass.async_block_till_done()
     row, = rows(lab)
