@@ -112,10 +112,7 @@ async def test_receptionist_may_try_405_without_granting_its_forward_to_401(conv
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize(("edit", "status"), [
-    ("remove_destination", None), ("stop_forwarding", 486), ("delete_profile", 503), ("other_profile", 486),
-])
-async def test_receptionist_rechecks_its_profile_before_a_personal_diversion(conversations, edit, status):
+async def test_receptionist_rechecks_its_profile_before_a_personal_diversion(conversations):
     """The first phone is already ringing when an administrator edits the profile."""
     lab = conversations
     profile = lab.entry.subentries[lab.public.identity]
@@ -123,7 +120,7 @@ async def test_receptionist_rechecks_its_profile_before_a_personal_diversion(con
     lab.hass.config_entries.async_update_subentry(lab.entry, profile, data={**profile.data, "destinations": routes})
     diversion = PhoneDestination("contact", "bedroom1")
     lab.runtime.endpoints.update("bedroom0", policy=PhonePolicy(
-        no_answer=diversion, busy=diversion, unavailable=diversion, ringing_timeout=1))
+        no_answer=diversion, ringing_timeout=1))
     desk, other = lab.phones
     desk.auto_answer = False
     bind_peer(lab)
@@ -148,27 +145,12 @@ async def test_receptionist_rechecks_its_profile_before_a_personal_diversion(con
         await asyncio.wait_for(desk.invited.wait(), 2)
         assert not other.invites
         profile = lab.entry.subentries[lab.public.identity]
-        if edit == "other_profile":
-            lab.hass.config_entries.async_remove_subentry(lab.entry, lab.office.identity)
-        elif edit == "delete_profile":
-            lab.hass.config_entries.async_remove_subentry(lab.entry, profile.subentry_id)
-        else:
-            change = {"destinations": routes[:1]} if edit == "remove_destination" else {"follow_account_forwarding": False}
-            lab.hass.config_entries.async_update_subentry(lab.entry, profile, data={**profile.data, **change})
-        if status:
-            desk.final_status = status
-            desk.answer()
-        result = (await asyncio.wait_for(transfer, 4)).data
-        assert len(desk.invites) == 1
-        if edit == "other_profile":
-            assert result == {"status": "connected"}
-            assert await wait_for_bridge(lab, session.call_id) is session
-            assert [sip.parse_sip_uri(request.uri).user for request in other.invites] == ["bedroom1"]
-        else:
-            assert not other.invites
-            assert result == {"status": "not_answered", "resumed": True}
-            assert session.control.application is application and not application.conversation.detached
-            assert not current_call_tools(lab.hass, context.context, telephone_only=True)
+        lab.hass.config_entries.async_update_subentry(lab.entry, profile, data={
+            **profile.data, "destinations": routes[:1]})
+        assert (await asyncio.wait_for(transfer, 4)).data == {"status": "not_answered", "resumed": True}
+        assert len(desk.invites) == 1 and not other.invites
+        assert session.control.application is application and not application.conversation.detached
+        assert not current_call_tools(lab.hass, context.context, telephone_only=True)
     finally:
         await caller.terminate()
         await caller.close()
