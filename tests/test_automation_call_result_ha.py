@@ -2,6 +2,8 @@
 
 import asyncio
 from functools import partial
+import re
+import socket
 from types import SimpleNamespace
 
 import pytest
@@ -11,18 +13,22 @@ from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.script import Script, async_validate_actions_config
 
-from custom_components.voip_stack.core import sip
+from custom_components.voip_stack.core import rtp, sip
+from custom_components.voip_stack.drivers.sip import trunk_media
 from custom_components.voip_stack.ha.composition.routing.call_forwarder import bind_forward_admission
 from custom_components.voip_stack.ha.directory.account_runtime import recompute_account_availability
 from custom_components.voip_stack.ha.runtime.entry import sip_trunk
 from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
-from .test_automation_destinations_ha import finish
+from .native_document_test_inputs import register_documents
+from .test_automation_destinations_ha import finish, speak
 from .test_automation_originate_ha import assert_call_resources_released, dial, lab as lab, register_shared_phone, tts_fixture
 from .test_contact_book_directory_ha import book_lab as book_lab
+from .test_media_stun import _Server, _response
 from .test_mobile_forwarding_ha import link
 from .test_trunk_calls_ha import trunks as trunks
+from .test_trunk_local_port_wire_ha import provider as provider
 from .test_voicemail_ha import mailbox_lab as mailbox_lab, record_message as record_message
 
 pytestmark = pytest.mark.ha
@@ -161,6 +167,49 @@ async def test_voicemail_is_only_identified_when_the_pbx_owns_the_mailbox(mailbo
     await finish(mailbox_lab, context, result)
 
 
+@pytest.mark.parametrize("with_browser", [False, True])
+async def test_unanswered_announcement_deposits_speech_in_the_same_accounts_mailbox(
+        mailbox_lab, monkeypatch, received_voice, hass_admin_user, with_browser):
+    from custom_components.voip_stack.ha.configuration.account_records import phone_subentry_by_endpoint_id
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    from custom_components.voip_stack.ha.media.mailbox import get_archive
+
+    lab = mailbox_lab
+    entry = config_entry(lab.hass)
+    owner = phone_subentry_by_endpoint_id(entry, "bedroom0")
+    lab.hass.config_entries.async_update_subentry(entry, owner, data={
+        **owner.data, "voicemail": {"enabled": True, "max_seconds": 10},
+    })
+    if with_browser:
+        source = next(row for row in lab.roster if row.id == "Wakeup-Caller")
+        await register_documents(lab, (lab.runtime.endpoints.require("bedroom0"),),
+                                 hass_admin_user, ("desk-document",))
+        lab.roster.append(source)
+        lab.runtime.directory.replace(lab.roster)
+    lab.runtime.endpoints.update("bedroom0", policy=PhonePolicy.from_data({
+        "no_answer": {"kind": "voicemail", "target": "bedroom0"}, "ringing_timeout": 1,
+    }))
+    phone = lab.phones[0]
+    phone.auto_answer = False
+    context = Context()
+    stream = tts_fixture(monkeypatch, lab)
+    result = await asyncio.wait_for(dial(lab, context, return_result=True), 5)
+    assert (result["status"], result["answer_type"], result["answered_by"]) == (
+        "answered", "voicemail", "bedroom0")
+    if not with_browser:
+        assert result["call_id"] == phone.invites[0].header("Call-ID")
+    assert result["generation"] == lab.calls.get_session(result["call_id"]).generation
+    assert any(request.method == "CANCEL" for request in phone.requests)
+    assert not lab.runtime.rtp_port_pool.snapshot().used_ports
+    assert not lab.runtime.endpoints.require("bedroom0").active_call_id
+    await speak(lab, context, result)
+    await finish(lab, context, result)
+    archive = await get_archive(lab.hass)
+    message, = archive.list("bedroom0")
+    assert stream.pcm in received_voice(archive, message["id"], "bedroom0")
+    assert phone.audio.empty()
+
+
 async def test_trunk_answer_does_not_claim_a_person_picked_up(trunks):
     context = Context()
     result = await dial(trunks, context, destination="External", trunk_id="work", return_result=True)
@@ -222,6 +271,73 @@ async def test_mobile_diversion_omits_the_private_number(trunks, book_lab, slot)
     await finish(lab, context, result)
 
 
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize(("condition", "rule", "explicit"), [
+    ("offline", "unavailable", False), ("dnd", "busy", False),
+    ("ringing", "no_answer", True), (486, "busy", False), (480, "unavailable", True),
+])
+async def test_mobile_announcement_uses_the_selected_line_and_its_stun_socket(
+        trunks, book_lab, provider, monkeypatch, condition, rule, explicit):
+    lab = book_lab
+    _, person = link(lab, "bedroom0")
+    lab.runtime.endpoints.update("bedroom0", availability="offline" if condition == "offline" else "available",
+        dnd=condition == "dnd", policy=PhonePolicy.from_data({
+            rule: {"kind": "mobile", "target": person.numbers[1].number_id},
+            "ringing_timeout": 1, "outbound_trunk_id": "home" if explicit else "work",
+        }))
+    phone = lab.phones[0]
+    phone.auto_answer = isinstance(condition, int)
+    if phone.auto_answer:
+        def reject():
+            phone.transport.sendto(sip.build_uas_response(
+                phone.last_request, condition, "Peer diagnostic"), phone.remote)
+        monkeypatch.setattr(phone, "answer", reject)
+    context = Context()
+    tts_fixture(monkeypatch, lab)
+    mappings = {}
+
+    def reply(server, data, source):
+        mapped = mappings.setdefault(source[1], 18011 + 12 * len(mappings))
+        server.transport.sendto(_response(data, port=mapped), source)
+
+    stun = _Server(reply)
+    transport, _ = await lab.hass.loop.create_datagram_endpoint(lambda: stun, local_addr=("127.0.0.1", 0))
+    try:
+        monkeypatch.setattr(trunk_media, "needs_media_discovery", lambda host: True)
+        work = sip_trunk(lab.hass, "work")
+        for line in (work, sip_trunk(lab.hass, "home")):
+            monkeypatch.setattr(line, "media_stun_urls", lambda: (stun.uri,))
+        options = {"trunk_id": "work"} if explicit else {}
+        result = await asyncio.wait_for(dial(lab, context, return_result=True, **options), 5)
+        assert (result["status"], result["answer_type"]) == ("answered", "mobile")
+        invite, = provider.invites
+        assert provider.remote[1] == work.config.fixed_sip_port
+        assert sip.parse_sip_uri(invite.uri).user == "+393331234567"
+        assert len(phone.invites) == int(condition not in ("offline", "dnd"))
+        await speak(lab, context, result)
+        await finish(lab, context, result)
+        history = lab.calls.event_context(result["call_id"]).route_history
+        if phone.invites:
+            assert history[0]["reason"] == rule and history[1]["destination"] == "mobile"
+        assert "3331234567" not in repr(history)
+        assert phone.audio.empty() and provider.bye.is_set()
+        offered = int(re.search(rb"m=audio (\d+)", invite.body)[1])
+        voiced = bytearray()
+        async with asyncio.timeout(2):
+            while len(voiced) < 1920:
+                raw, sender = await lab.hass.loop.sock_recvfrom(provider.rtp_socket, 4096)
+                assert mappings[sender[1]] == offered
+                payload = rtp.parse_packet(raw).payload
+                if any(payload):
+                    voiced.extend(payload)
+        assert voiced == b"\x01\x80" * 960
+        for port in (sender[1], sender[1] + 1):
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as released:
+                released.bind(("0.0.0.0", port))
+    finally:
+        transport.close()
+
+
 @pytest.mark.parametrize("final", [None, 486, 603])
 async def test_trunk_failure_carries_its_own_status(trunks, final):
     phone = trunks.phones[1]
@@ -234,6 +350,32 @@ async def test_trunk_failure_carries_its_own_status(trunks, final):
     assert result.get("sip_status") == final
     assert result["answered_by"] == result["answer_type"] == ""
     assert_call_resources_released(trunks)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("offline", [True, False])
+async def test_external_diversion_respects_the_account_limit_and_number_exception(trunks, provider, offline):
+    from custom_components.voip_stack.pbx.plan.trunk_policy import (
+        EXTERNAL_CALL_ALLOWED_NUMBERS, EXTERNAL_CALL_BLOCKED_ENDPOINTS,
+    )
+
+    lab = trunks
+    lab.phones[0].final_status = 486
+    rule = "unavailable" if offline else "busy"
+    lab.runtime.endpoints.update("bedroom0", availability="offline" if offline else "available",
+        policy=PhonePolicy.from_data({rule: {"kind": "contact", "target": "External"}}))
+    lab.runtime.transport_config[EXTERNAL_CALL_BLOCKED_ENDPOINTS] = ["bedroom0"]
+    result = await dial(lab, Context(), return_result=True)
+    assert result["reason"] == "forbidden" and not provider.invites
+    assert_call_resources_released(lab)
+
+    lab.runtime.transport_config[EXTERNAL_CALL_ALLOWED_NUMBERS] = {"bedroom0": ["12345"]}
+    context = Context()
+    result = await dial(lab, context, return_result=True)
+    assert result["status"] == "answered"
+    invite, = provider.invites
+    assert sip.parse_sip_uri(invite.uri).user == "12345"
+    await finish(lab, context, result)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)

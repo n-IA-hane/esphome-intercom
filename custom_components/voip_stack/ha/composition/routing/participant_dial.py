@@ -176,8 +176,12 @@ async def dial_participation(runtime, session, member, peers, entries, *,
             step_timeout=ring_policy.step_timeout, overall_timeout=ring_policy.overall_timeout)
     finally:
         if dial is not None:
-            dial.operation.finish()
-            await dial.close_offers()
+            if membership_receipts:
+                dial.operation.finish()
+                await dial.close_offers()
+            else:
+                # The next route must not try to retire this finished Dial.
+                await dial.close()
         # Candidates which never reached a signaling observation still own
         # reservations. Committed membership keeps only its captured leases.
         for attempt in prepared.attempts:
@@ -186,3 +190,6 @@ async def dial_participation(runtime, session, member, peers, entries, *,
                     attempt.ports.release()
                 else:
                     await close_leg(attempt, LegCloseMode.CANCEL_OR_BYE)
+        if not membership_receipts:
+            for endpoint_id in prepared.claims:
+                prepared.release_group_claim(endpoint_id)

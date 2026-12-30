@@ -1035,6 +1035,58 @@ async def test_implicit_action_never_falls_back_to_another_execution(lab, monkey
     await lab.hass.services.async_call("voip_stack", "hangup", {}, blocking=True, context=second)
 
 
+@pytest.mark.parametrize("selection", ["implicit", "explicit", "during_cleanup"])
+async def test_hangup_acknowledges_only_the_controllers_remotely_ended_call(lab, selection):
+    first, second = Context(), Context()
+    one = await dial(lab, first)
+    two = await dial(lab, second, destination="bedroom1")
+    session = lab.calls.get_session(one["call_id"])
+    lab.phones[0].remote_hangup()
+    await asyncio.wait_for(session.termination_started.wait(), 2)
+    if selection != "during_cleanup":
+        await asyncio.wait_for(session.terminated.wait(), 2)
+    explicit = {"call_id": one["call_id"], "expected_generation": one["generation"]}
+    await lab.hass.services.async_call("voip_stack", "hangup",
+        explicit if selection == "explicit" else {}, blocking=True, context=first)
+    assert session.terminated.is_set()
+    for controller, data in (
+        (first, {**explicit, "expected_generation": one["generation"] + 1}),
+        (first, {**explicit, "call_id": "unknown-call"}), (second, explicit), (Context(), {}),
+    ):
+        with pytest.raises(ServiceValidationError):
+            await lab.hass.services.async_call("voip_stack", "hangup", data, blocking=True, context=controller)
+    assert lab.calls.get_session(two["call_id"]).live
+    assert not any(phone.bye.is_set() for phone in lab.phones)
+    await lab.hass.services.async_call("voip_stack", "hangup", {}, blocking=True, context=second)
+    assert_call_resources_released(lab)
+
+
+@pytest.mark.parametrize("second_remote", [False, True])
+async def test_implicit_hangup_tracks_the_latest_call_in_one_script(lab, second_remote):
+    context = Context()
+
+    async def hangup(**data):
+        await lab.hass.services.async_call("voip_stack", "hangup", data, blocking=True, context=context)
+
+    first = await dial(lab, context)
+    original = lab.calls.get_session(first["call_id"])
+    lab.phones[0].remote_hangup()
+    await asyncio.wait_for(original.terminated.wait(), 2)
+    second = await dial(lab, context, destination="bedroom1")
+    current = lab.calls.get_session(second["call_id"])
+    await hangup(expected_generation=first["generation"])
+    assert current.live
+    if second_remote:
+        lab.phones[1].remote_hangup()
+        await asyncio.wait_for(current.terminated.wait(), 2)
+        await hangup()
+    else:
+        await hangup()
+        with pytest.raises(ServiceValidationError, match="no outgoing Automation call"):
+            await hangup()
+    assert_call_resources_released(lab)
+
+
 async def test_multiple_calls_in_same_execution_require_explicit_selection(lab):
     context = Context()
     one = await dial(lab, context)

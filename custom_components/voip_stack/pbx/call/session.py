@@ -336,6 +336,8 @@ class CallEventContext:
     terminal_absorbed_into_call_id: str = ""
     terminal_absorbed_call_ids: tuple[str, ...] = ()
     terminal_presentation: dict[str, Any] = field(default_factory=dict)
+    # Controller identity and whether the connected peer ended this generation.
+    terminal_automation: tuple[str, bool] | None = field(default=None, kw_only=True, repr=False)
     trigger_sequences: WeakKeyDictionary[object, dict[str, tuple[int, str]]] | None = field(default=None, repr=False)
     connected_at_epoch: float = 0.0
     terminal_revision: int = field(default=0, kw_only=True)

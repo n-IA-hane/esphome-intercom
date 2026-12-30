@@ -88,6 +88,7 @@ async def test_automation_calls_document(lab, hass_admin_user, monkeypatch, rout
                 blocking=True, context=owner)
             await lab.hass.async_block_till_done()
             assert_call_resources_released(lab)
+            await lab.hass.services.async_call("voip_stack", "hangup", {}, blocking=True, context=context)
     finally:
         await drain_tasks(tasks)
 

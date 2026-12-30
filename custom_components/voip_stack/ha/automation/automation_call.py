@@ -14,6 +14,8 @@ from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
 from ...pbx.call.activity import CallActivityKind
+from ...pbx.call.causes import TerminalReason
+from ...pbx.call.termination import TerminationInitiator
 from ..web.authorization import async_require_service_admin
 from .automation_context import current_execution
 from ..configuration.duration_policy import resolve_service_timeout
@@ -110,7 +112,24 @@ class AutomationCall(LocalCallApplication):
     async def expire(self):
         await self._invoke(self.policy.expire())
 
+    @property
+    def ended_by_peer(self) -> bool:
+        intent = self.session.termination_intent
+        if not self.answered or self.session.control.application is not self or intent is None:
+            return False
+        if intent.initiator is TerminationInitiator.REMOTE_PEER:
+            return intent.reason is TerminalReason.REMOTE_HANGUP
+        # A browser hangs up through a local service as the connected phone.
+        phones = self.session.participants
+        peer = phones.dest_endpoint_id if self.outgoing else phones.source_endpoint_id
+        return (intent.initiator is TerminationInitiator.LOCAL_USER
+                and intent.reason is TerminalReason.LOCAL_HANGUP
+                and bool(peer) and intent.actor_endpoint_id == peer)
+
     async def close(self, _reason):
+        if self.controller and self.session.control.application is self:
+            # A later local hangup supersedes an earlier BYE in the same script.
+            self.session.event_context.terminal_automation = (self.controller, self.ended_by_peer)
         if self.policy is not None:
             await self.policy.close()
 

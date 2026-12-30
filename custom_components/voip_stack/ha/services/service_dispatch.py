@@ -78,7 +78,7 @@ def bind_service_handlers(hass: HomeAssistant, handlers: ServiceHandlers) -> Act
                 await async_require_service_admin(hass, call)
             else:
                 await async_require_service_control(hass, call)
-            from ..automation.automation_context import bind_call_action
+            from ..automation.automation_context import acknowledge_remote_hangup, bind_call_action
             from ..configuration.account_references import canonical_ha_destination
 
             fields = {"destination", "fallback_destination", "return_destination", "forward_to", "busy_to",
@@ -99,6 +99,8 @@ def bind_service_handlers(hass: HomeAssistant, handlers: ServiceHandlers) -> Act
             if values != dict(call.data):
                 call = ServiceCall(hass, call.domain, call.service, values,
                                    context=call.context, return_response=call.return_response)
+            if name == "hangup" and await acknowledge_remote_hangup(call):
+                return None
             call = bind_call_action(call)
             selected = tuple(str(call.data.get(field) or "").strip()
                              for field in ("call_id", "replaces_call_id"))

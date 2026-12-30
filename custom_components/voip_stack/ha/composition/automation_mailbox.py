@@ -33,8 +33,10 @@ class MailboxOutput:
         await self.policy.close()
 
 
-class MailboxAnnouncement(AutomationCall):
-    """The source keeps exclusive control while the mailbox consumes its PCM."""
+class OutgoingAnnouncement(AutomationCall):
+    """Keep the original controller when a mailbox answers instead of a phone."""
+
+    deposit: VoicemailDeposit | None = None
 
     async def open_mailbox(self, decision):
         target = decision.entry.mailbox if decision.entry else None
@@ -50,19 +52,20 @@ class MailboxAnnouncement(AutomationCall):
         settings = _validated_application_settings(hass, endpoint, target.mode)
         call = self.policy.call
         services = MailboxServices(hass, archive, {}, generation=session.generation, party=session.caller)
-        self.deposit = VoicemailDeposit(call, services, target.endpoint_id,
+        deposit = VoicemailDeposit(call, services, target.endpoint_id,
             DepositSettings(settings["max_seconds"], resolve_service_timeout(hass, "voicemail_greeting_timeout"),
                 account_name=endpoint.name),
             recorded_caller=session.caller, caller_number=self.contact.extension,
             caller_name=session.caller, caller_origin=session.routing_origin.ingress)
-        output = MailboxOutput(self.deposit)
+        output = MailboxOutput(deposit)
         session.add_resource(f"voicemail:{session.call_id}", output, output.close, stage=CleanupStage.RESERVATION)
-        writer = await call.spawn(self.deposit.open_writer(), name="voicemail-writer")
+        writer = await call.spawn(deposit.open_writer(), name="voicemail-writer")
         call.require_current()
         if not session.claim_answer(session.token, lambda: claim_runtime_answer(
                 session.state_runtime, session, owner=self.owner, caller=session.caller,
-                callee=endpoint.name, route_kind="voicemail")):
+                callee=endpoint.name, route_kind="voicemail", dest_endpoint_id="")):
             raise ServiceValidationError("The mailbox can no longer accept this call")
+        self.deposit = deposit
         self.answered = True
         session.record_activity(CallActivityKind.VOICEMAIL_RECORDING, activity_account=target.endpoint_id)
 
@@ -78,8 +81,11 @@ class MailboxAnnouncement(AutomationCall):
         call.spawn(monitor(), name="voicemail-limit")
 
     async def _play_announcement(self, call, stream_factory):
+        if self.deposit is None:
+            return await super()._play_announcement(call, stream_factory)
+        writer = self.deposit.writer
+
         async def record():
-            writer = self.deposit.writer
             fmt = LOCAL_PCM_FORMAT
             pending = bytearray()
             async with aclosing(stream_factory()) as chunks:

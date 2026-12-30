@@ -103,6 +103,50 @@ CALL_ACTIONS = frozenset(
 )
 
 
+async def acknowledge_remote_hangup(call: ServiceCall) -> bool:
+    """Only the controlling execution can acknowledge its peer's hangup."""
+    if call.data.get("device_id") or call.data.get("line_id"):
+        return False
+    requested = call.data.get("call_id")
+    expected = call.data.get("expected_generation")
+    execution = current_execution.get()
+    if execution is not None:
+        token = execution.token
+        if (not execution.active or requested and requested != token.call_id
+                or expected is not None and expected != token.generation):
+            return False
+        requested, expected = token.call_id, token.generation
+    controller = execution.controller if execution else call.context.id
+    registry = call_registry(call.hass)
+    if not controller or (requested and registry.absorbed_into_call_id(requested)):
+        return False
+    # A hangup may still be draining its media. Join that exact cleanup without
+    # claiming another call or reissuing a terminal command.
+    matches = [
+        app for identity, app in registry.resource_items("automation")
+        if app.controller == controller and (not requested or requested == identity)
+        and (expected is None or expected == app.session.generation)
+    ]
+    if matches:
+        if len(matches) != 1 or not matches[0].ended_by_peer:
+            return False
+        await matches[0].session.terminated.wait()
+        return True
+    # Implicit hangup concerns the latest call of this execution. Physical
+    # cleanup of two generations can finish in the opposite order.
+    completed = (
+        (generation, context.terminal_automation[1])
+        for identity, (generation, context) in registry.terminated_call_ids.items()
+        if context is not None and context.terminal_automation is not None
+        and context.terminal_automation[0] == controller
+        and (not requested or requested == identity)
+        and (expected is None or expected == generation)
+        and registry.get_session(identity) is None
+    )
+    _, ended_by_peer = max(completed, default=(0, False))
+    return ended_by_peer
+
+
 def _bind_outgoing_action(call: ServiceCall) -> ServiceCall:
     """Resolve from existing session owners, never a global preferred phone."""
     if call.service not in {"tts_say", "ask_question", "play_media", "hangup", "forward",
