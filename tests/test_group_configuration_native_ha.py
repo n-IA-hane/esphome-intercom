@@ -323,6 +323,10 @@ async def test_native_application_entities_follow_existing_owners_without_pollin
         manager.set_agent_state(queue["group_id"], username, "paused")
         await lab.hass.async_block_till_done()
         assert queue_counts["available_agents"].native_value == 0
+        # A new queue excludes the last paused operator. Explicitly allow
+        # waiting without staff for the counter and entity lifetime checks.
+        assert manager.admission_rejection(queue["group_id"]).cause == "queue_join_empty"
+        manager.configure(queue["group_id"], {"join_when": "always"})
         ticket = manager.enqueue(queue["group_id"], "queued-native-state", 1)
         await lab.hass.async_block_till_done()
         assert queue_counts["waiting"].native_value == 1

@@ -51,7 +51,9 @@ async def test_public_membership_uses_explicit_native_queue_policy_before_runtim
     assert stored.data["members"] == ["Operator"]
     durations = {key: stored.data["policy"][key]
                  for key in ("max_wait", "no_agent_wait", "retry_delay", "wrap_up")}
-    assert durations == {"max_wait": 60, "no_agent_wait": 1, "retry_delay": 1, "wrap_up": 0}
+    assert durations == {"max_wait": 60, "no_agent_wait": 0, "retry_delay": 1, "wrap_up": 0}
+    assert stored.data["policy"]["join_when"] == stored.data["policy"]["stay_when"] == "custom"
+    assert set(stored.data["policy"]["join_exclude"]) == {"paused", "offline", "dnd"}
     assert "queues" not in account.data
     assert lab.runtime.queues is None
 

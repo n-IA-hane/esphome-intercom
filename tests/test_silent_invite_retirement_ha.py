@@ -46,7 +46,7 @@ async def test_unstaffed_queue_continues_to_mailbox_while_silent_invite_retires(
             if row.metadata.get("endpoint_id") == "bedroom1":
                 lab.roster[index] = replace(row, extension="409")
     lab.roster.append(RosterEntry("On call", extension="999", metadata={
-        "virtual_endpoint": "automation", "automation_timeout": 1, "fallback_destination": "voicemail+bedroom0"}))
+        "virtual_endpoint": "automation", "automation_timeout": 6, "fallback_destination": "voicemail+bedroom0"}))
     lab.runtime.directory.replace(lab.roster)
     lab.manager.agent_states[lab.identity] = dict.fromkeys(("bedroom0", "bedroom1"), "logged_out")
     lab.manager.policies[lab.identity] = replace(lab.manager.policy(lab.identity),
@@ -91,7 +91,9 @@ async def test_unstaffed_queue_continues_to_mailbox_while_silent_invite_retires(
         assert client.awaiting_initial_response
         async with asyncio.timeout(3.5):
             assert await asyncio.shield(dialing) == "in_call"
-        assert 1.8 < hass.loop.time() - started < 3.5
+        # Spend the one-second INVITE budget, never another idle contact
+        # timeout once the owning execution has finished.
+        assert .9 < hass.loop.time() - started < 3.5
         assert session.live and session.owner == "voicemail"
         assert lab.calls.resource_for(session.call_id, "voicemail").policy.mailbox_id == "bedroom0"
         assert not any(item.method == "CANCEL" for item in phone.requests)

@@ -202,7 +202,8 @@ def test_real_manifest_all_bundles_decode_without_catalog_widening(real_assets):
 
 
 @pytest.mark.parametrize("family", ["fanvil", "grandstream", "snom", "yealink"])
-def test_automatic_positions_render_and_clear_only_the_selected_slot(real_assets, family):
+@pytest.mark.parametrize("action", ["blf", "speed_dial", "clear"])
+def test_automatic_positions_render_and_clear_only_the_selected_slot(real_assets, family, action):
     import re
     from custom_components.voip_stack.ha.configuration.physical_phone_quick import key_positions
 
@@ -232,22 +233,21 @@ def test_automatic_positions_render_and_clear_only_the_selected_slot(real_assets
         _, profile, templates = decoded(real_assets, metadata["id"])
         context = context_for(real_assets, profile)
         for slot in slots:
-            for action in ("blf", "speed_dial", "clear"):
-                context["keys"] = [] if action == "clear" else [{
-                    "slot": slot, "line": 1, "function": action, "dial_target": "401",
-                    "label": "Office", "event_package": profile_keys.key_event_package(action)}]
-                context["retired"] = {"keys": [slot] if action == "clear" else []}
-                expected = {slot: action == "clear"}
-                first = profile["capabilities"].get("complete_key_range_start")
-                if first and int(slot) >= first:
-                    with pytest.raises(ValueError, match="phone_key_unsupported"):
-                        phone_profile.render_phone_bundle(profile, templates, context)
-                    rest = {s: True for s in slots if int(s) >= first and s != slot}
-                    context["retired"]["keys"].extend(rest)
-                    expected.update(rest)
-                files, _ = phone_profile.render_phone_bundle(profile, templates, context)
-                for body in files.values():
-                    assert positions(profile["vendor"], body, slots) == expected, metadata["id"]
+            context["keys"] = [] if action == "clear" else [{
+                "slot": slot, "line": 1, "function": action, "dial_target": "401",
+                "label": "Office", "event_package": profile_keys.key_event_package(action)}]
+            context["retired"] = {"keys": [slot] if action == "clear" else []}
+            expected = {slot: action == "clear"}
+            first = profile["capabilities"].get("complete_key_range_start")
+            if first and int(slot) >= first:
+                with pytest.raises(ValueError, match="phone_key_unsupported"):
+                    phone_profile.render_phone_bundle(profile, templates, context)
+                rest = {s: True for s in slots if int(s) >= first and s != slot}
+                context["retired"]["keys"].extend(rest)
+                expected.update(rest)
+            files, _ = phone_profile.render_phone_bundle(profile, templates, context)
+            for body in files.values():
+                assert positions(profile["vendor"], body, slots) == expected, metadata["id"]
     assert eligible == sum(bool(p["capabilities"].get("clear_keys") and p["capabilities"]["key_slots"])
                            for p in real_assets[1]["profiles"] if p["status"] == "software_validated" and p["vendor"] == family)
     assert eligible >= {"fanvil": 1, "grandstream": 0, "snom": 3, "yealink": 5}[family]
