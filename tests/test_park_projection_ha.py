@@ -8,10 +8,10 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.voip_stack.ha.presentation.dialog_info import activity_snapshot, snapshot_all
 from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
 from custom_components.voip_stack.ha.configuration.const import PARKING_CHANGED
+from custom_components.voip_stack.ha.configuration.parking_config import resolve_parking_route
 from custom_components.voip_stack.ha.composition.parking import (
     compose_parking,
     get_parking_lot,
-    resolve_parking_route,
 )
 from custom_components.voip_stack.pbx.call.causes import TerminalReason
 from custom_components.voip_stack.pbx.call.session import SessionHandoff

@@ -1,10 +1,21 @@
-"""Shared host compiler support, without loading another repository's tests."""
+"""Shared checkout fixtures, without loading another repository's tests."""
 
 import importlib.util
 import os
 from pathlib import Path
 
 import pytest
+
+
+@pytest.fixture(scope="session")
+def product_architecture():
+    """Scan the checkout once per test session. Synthetic violations use their own source trees."""
+    import json
+    from scripts import audit_architecture
+
+    root = Path(__file__).resolve().parents[1]
+    policy = json.loads((root / "docs/refactor/architecture-policy.json").read_text())
+    return audit_architecture.scan(root, policy)
 
 
 @pytest.fixture(scope="session", autouse=True)

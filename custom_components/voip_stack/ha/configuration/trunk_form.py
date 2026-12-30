@@ -484,7 +484,8 @@ class TrunkFormMixin:
         from functools import cache
         from .inbound_identity_form import did_preview
         from .mailbox_config import mailbox_destinations
-        from ..composition.routing.endpoint_routing import ha_router_decision
+        from .config import configured_number_route
+        from .queue_config import resolve_queue_agent_route
         from ..runtime.entry import runtime_data
         from homeassistant.helpers.translation import async_get_translations
 
@@ -510,7 +511,8 @@ class TrunkFormMixin:
         @cache
         def resolve(target):
             # Several examples can share a fallback. Resolve it once per preview.
-            return ha_router_decision(self.hass, target, entries, incoming_trunk=True)
+            return resolve_queue_agent_route(self.hass, target) or configured_number_route(
+                self.hass, target, entries, incoming_trunk=True)
 
         prefix = f"component.{DOMAIN}.selector.did_preview.options."
         sample = str(values.get("number") or "").strip()

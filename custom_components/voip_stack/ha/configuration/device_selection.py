@@ -7,13 +7,21 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 
 from .const import DOMAIN, INTEGRATION_VERSION
+
+
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry
+    from homeassistant.core import HomeAssistant
+    from homeassistant.helpers.device_registry import DeviceEntry
+    from ...pbx.account.endpoint_registry import EndpointRegistry
+    from ...pbx.account.phone_endpoint import PhoneEndpoint
 
 
 ENDPOINT_DEVICE_PREFIX = "phone_endpoint:"
@@ -88,3 +96,38 @@ def account_device_fields(endpoint_id: str, name: str, *, hardware_device_id: st
 def account_device_info(endpoint_id: str, name: str, *, hardware_device_id: str = "") -> DeviceInfo:
     """Publish the complete native DTO without its deprecated mapping shim."""
     return DeviceInfo(**account_device_fields(endpoint_id, name, hardware_device_id=hardware_device_id))
+
+
+def endpoint_config_subentry_id(
+    hass: HomeAssistant,
+    endpoint_id: str,
+    registry: EndpointRegistry | None = None,
+) -> str | None:
+    """Return the config subentry currently backing an endpoint."""
+    if registry is None:
+        from ..runtime.entry import endpoint_directory
+        registry = endpoint_directory(hass)
+    return registry.subentry_ids.get(str(endpoint_id or "").strip())
+
+
+def async_ensure_account_device(
+    hass: HomeAssistant, entry: ConfigEntry, endpoint: PhoneEndpoint, registry: EndpointRegistry | None,
+) -> DeviceEntry:
+    """Attach the account service device independently of its current hardware."""
+    device_registry = dr.async_get(hass)
+    fields = account_device_fields(endpoint.endpoint_id, endpoint.name,
+        hardware_device_id=endpoint.device_id if endpoint.account_device_id else "")
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        config_subentry_id=endpoint_config_subentry_id(
+            hass, endpoint.endpoint_id, registry
+        ),
+        **fields,
+    )
+    if registry is not None and not endpoint.account_device_id and endpoint.device_id != device.id:
+        hardware = device_registry.async_get(endpoint.device_id) if endpoint.device_id else None
+        if hardware is not None and hardware.config_entry_id != entry.entry_id:
+            registry.update(endpoint.endpoint_id, account_device_id=device.id)
+        else:
+            registry.update(endpoint.endpoint_id, device_id=device.id)
+    return device

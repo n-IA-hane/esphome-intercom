@@ -15,10 +15,11 @@ from ..configuration.account_records import phone_subentry_by_endpoint_id
 from ..configuration.const import EVENT_VOICEMAIL_CHANGED
 from ..configuration.duration_policy import resolve_service_timeout
 from ..configuration.entry import config_entry
-from ..configuration.mailbox_config import effective_transcription, initial_mailbox_settings, set_greeting
+from ..configuration.mailbox_config import async_encode_pin, effective_transcription, initial_mailbox_settings, set_greeting
 from ..configuration.phone_config import update_phone_subentry
-from ..media.mailbox import async_encode_pin, async_remove_mailbox, get_archive, message_audio_reference, message_duration
-from ..media.mailbox_actions import current_message, transcribe_message, transcription_provider
+from ..media.mailbox import async_remove_mailbox, get_archive, message_audio_reference, message_duration
+from ..media.mailbox_actions import current_message, transcribe_message
+from ..configuration.voicemail_config import transcription_provider
 from ..runtime.entry import require_runtime_data
 from .service_endpoints import async_require_phone_service_control
 from ..configuration.account_references import resolve_service_phone

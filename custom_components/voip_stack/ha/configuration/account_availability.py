@@ -17,7 +17,7 @@ def has_saved_receiver(runtime, endpoint_id):
 
 def project_account_availability(hass, entry, subentries, selected=None):
     """Keep SIP registrations intact when an account follows the Home zone."""
-    from ..configuration.account_records import account_identity, phone_endpoint_id
+    from .account_records import account_identity, phone_endpoint_id
 
     runtime = entry.runtime_data
     configured = {phone_endpoint_id(row): row for row in subentries}

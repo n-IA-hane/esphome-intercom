@@ -16,7 +16,8 @@ from ..automation.automation_context import current_execution
 from ..configuration.duration_policy import resolve_service_timeout
 from .application_host import attach_application_policy
 from ..services.mailbox_services import MailboxServices
-from ..media.mailbox import get_archive, mailbox_settings, mailbox_display_name
+from ..configuration.mailbox_config import mailbox_display_name, mailbox_settings
+from ..media.mailbox import get_archive
 from ..services.mailbox_commands import selected_mailbox
 from ...pbx.call.activity import CallActivityKind
 from ...pbx.call.causes import TerminalReason

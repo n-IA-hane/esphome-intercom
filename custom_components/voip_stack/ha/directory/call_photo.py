@@ -13,7 +13,7 @@ from PIL import Image
 from yarl import URL
 
 from ...drivers.sip.calls import current_icon_uri
-from .photos import normalize_photo
+from ..contacts.photos import normalize_photo
 
 _MAX_BYTES = 1024 * 1024
 
@@ -127,6 +127,40 @@ def call_photo_id(hass, runtime, session, direction, viewer, offer, fallback):
     return pid
 
 
+def offered_photo(hass, viewer_endpoint: str, reference: tuple[str, str], *, caller=None) -> str:
+    """Resolve the existing caller match against the answering account's current directory."""
+    from ..configuration.destination_visibility import viewer_id
+    from ..configuration.entry import config_entry
+    from ..contacts.runtime import current_book
+
+    entry = config_entry(hass)
+    viewer = viewer_id(entry, viewer_endpoint)
+    if not viewer or (caller and (caller.key != reference or not caller.current(entry.runtime_data.directory))):
+        return ""
+    source, identity = reference
+    if source == "sip_account":
+        store = entry.runtime_data.contacts
+        contact = store.contact_for_account(entry.entry_id, identity)
+        viewers = store.destination_viewers(identity)
+        if (contact and contact.enabled and not contact.has_directory_target()
+                and store.destination_visibility(identity) != "hidden" and (not viewers or viewer in viewers)):
+            return contact.photo
+        return ""
+    book = current_book(entry)
+    if book is None:
+        return ""
+    keys = (reference, ("imported", identity)) if source == "manual" else (reference,)
+    for _, row in book.listed_contacts(viewer, keys):
+        return row.photo
+    if source == "manual" and book.linked_listing(identity) is not None:
+        # A TEL absorbed by a SIP line no longer publishes a separate card.
+        # Both that line and the original contact must be visible to this viewer.
+        visible = (r.linked_contact_id for r in entry.runtime_data.directory.listed_destinations(viewer)
+                   if r.addressing.managed_account and r.linked_contact_id == identity)
+        return next((row.photo for row in book.line_contacts(viewer, visible)), "")
+    return ""
+
+
 def caller_photo_visible(hass, runtime, session, viewer, source=""):
     """Apply SIP privacy and the current account audience to every picture source."""
     from ..configuration.entry import config_entry
@@ -143,7 +177,6 @@ def caller_photo_visible(hass, runtime, session, viewer, source=""):
 def _recipient_fallback(hass, session, viewer, offer):
     """Look up the current visible picture for the original recipient and caller."""
     from ..configuration.entry import config_entry
-    from .photo_http import offered_photo
 
     source = session.caller_icon_endpoint_id
     if source:
@@ -172,7 +205,6 @@ def _listed_account(entry, identity, viewer):
 
 def account_photo_id(hass, entry, identity, *, viewer=""):
     """Use the account's own picture or an explicitly linked, visible contact."""
-    from .photo_http import offered_photo
 
     store = entry.runtime_data.contacts
     key = _listed_account(entry, identity, viewer)
@@ -221,7 +253,7 @@ def connected_phone_name(hass, lease, call_id, viewer, user):
 def connected_phone_photo(hass, lease, call_id, viewer, user, listed_photo, *, handset):
     """Offer the current callee only to the same registered phone that called."""
     from ..configuration.entry import config_entry
-    from .photo_http import phone_photo_url
+    from ..contacts.photo_http import phone_photo_url
 
     entry = config_entry(hass)
     runtime = entry.runtime_data if entry else None

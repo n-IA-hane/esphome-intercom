@@ -167,7 +167,7 @@ async def test_unique_private_number_names_peer_without_rewriting_original_from(
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.core.sip import parse_sip_uri
     from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
-    from custom_components.voip_stack.ha.contacts.photo_http import offered_photo
+    from custom_components.voip_stack.ha.directory.call_photo import offered_photo
     from custom_components.voip_stack.ha.sip.ingress import SipIngressPolicy
     from custom_components.voip_stack.drivers.sip.sip_server_state import SipInitialInvite
 

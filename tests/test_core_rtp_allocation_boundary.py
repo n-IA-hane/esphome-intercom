@@ -38,9 +38,8 @@ def forbidden_allocator_dependencies(result):
 
 @pytest.mark.architecture
 @pytest.mark.timeout(120)
-def test_allocator_has_one_definition_and_no_host_or_call_dependency():
-    policy = json.loads((ROOT / "docs/refactor/architecture-policy.json").read_text())
-    assert not forbidden_allocator_dependencies(audit.scan(ROOT, policy))
+def test_allocator_has_one_definition_and_no_host_or_call_dependency(product_architecture):
+    assert not forbidden_allocator_dependencies(product_architecture)
     definitions = {
         name: [] for name in ("RtpPortPool", "RtpPortLease", "RtpPortReservation")
     }

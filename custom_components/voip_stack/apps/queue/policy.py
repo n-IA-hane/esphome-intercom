@@ -13,6 +13,8 @@ import math
 
 from ...pbx.plan.ringing_policy import RINGING_TIMEOUT_LIMITS
 
+QUEUE_EXIT_REASONS = ("queue_join_empty", "queue_no_agents", "queue_timeout", "queue_key",
+                      "queue_disabled", "queue_full", "queue_removed")
 QUEUE_CRITERIA = ("always", "logged_in", "online", "ready", "custom")
 QUEUE_EXCLUSIONS = ("paused", "offline", "busy", "dnd", "ringing", "reserved", "wrap_up")
 QUEUE_PROMPTS = ("welcome", "periodic", "position", "join_empty", "no_agents", "timeout",

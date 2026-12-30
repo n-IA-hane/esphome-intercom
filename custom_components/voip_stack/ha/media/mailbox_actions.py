@@ -11,6 +11,7 @@ from contextlib import aclosing
 from homeassistant.exceptions import ServiceValidationError
 
 from ...core.media_archive import ArchiveError
+from ..configuration.voicemail_config import transcription_provider
 from contextvars import ContextVar
 
 from ...core.audio_format import AudioFormat
@@ -33,24 +34,6 @@ async def transcription_pcm(archive, message):
                     pcm += bytes(source.nominal_frame_bytes - len(pcm))
                 for converted in converter.convert(pcm):
                     yield converted
-
-
-def transcription_provider(hass, entity_id, language):
-    """Use Home Assistant's configured STT entity and supported PCM contract."""
-    from homeassistant.components import stt
-
-    engine = (stt.async_get_speech_to_text_entity(hass, entity_id)
-              if stt.DATA_COMPONENT in hass.data else None)
-    if engine is None or not engine.available:
-        raise ServiceValidationError("The selected speech-to-text entity is unavailable")
-    metadata = stt.SpeechMetadata(
-        language=language, format=stt.AudioFormats.WAV, codec=stt.AudioCodecs.PCM,
-        bit_rate=stt.AudioBitRates.BITRATE_16, sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
-        channel=stt.AudioChannels.CHANNEL_MONO,
-    )
-    if not engine.check_metadata(metadata):
-        raise ServiceValidationError("The speech-to-text entity must support the selected language and 16 kHz mono PCM")
-    return engine, metadata
 
 
 async def transcribe_message(hass, archive, message, entity_id, language, timeout):

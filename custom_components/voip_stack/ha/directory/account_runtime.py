@@ -7,7 +7,7 @@
 
 from homeassistant.core import callback
 
-from ..runtime.account_availability import has_saved_receiver, project_account_availability
+from ..configuration.account_availability import has_saved_receiver, project_account_availability
 from ..runtime.entry import runtime_data
 
 

@@ -8,7 +8,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import hashlib
+import hmac
 import math
+import secrets
 from typing import TYPE_CHECKING, Any
 
 from .account_records import phone_subentry_by_endpoint_id
@@ -140,7 +143,7 @@ def _can_transcribe(hass: HomeAssistant, mailbox: Mapping[str, object]) -> bool:
     if speech is None:
         return False
     from homeassistant.exceptions import ServiceValidationError
-    from ..media.mailbox_actions import transcription_provider
+    from .voicemail_config import transcription_provider
 
     try:
         transcription_provider(hass, *speech)
@@ -151,16 +154,15 @@ def _can_transcribe(hass: HomeAssistant, mailbox: Mapping[str, object]) -> bool:
 
 def new_account_mailbox(hass: HomeAssistant) -> dict[str, Any]:
     """Choose defaults only for new SIP accounts, never on load or migration."""
-    from ..media.voicemail_prompts import phrase
-    from .voicemail_config import IVR_LANGUAGES, voicemail_config
+    from .voicemail_config import DEFAULT_GREETINGS, voicemail_config
 
     settings = initial_mailbox_settings({"enabled": True})
     # Save the editable text once. An absent greeting on a saved account means tone only.
     voice = voicemail_config(hass)
     language = voice.get("language")
-    if (voice.get("tts_entity_id") and isinstance(language, str)
-            and language.replace("_", "-").split("-", 1)[0].lower() in IVR_LANGUAGES):
-        settings["greeting_text"] = phrase(language, "leave")
+    if voice.get("tts_entity_id") and isinstance(language, str):
+        if greeting := DEFAULT_GREETINGS.get(language.replace("_", "-").split("-", 1)[0].lower()):
+            settings["greeting_text"] = greeting
     if _can_transcribe(hass, settings):
         settings["transcription_enabled"] = True
     return settings
@@ -225,3 +227,65 @@ def set_greeting(hass, mailbox, mode, *, text="", media=""):
         mailbox.pop("greeting_media", None)
     else:
         raise ValueError("phone_mail_recording")
+
+
+def mailbox_display_name(endpoint):
+    """Keep the mailbox service distinct from its owning phone."""
+    return f"Voicemail: {endpoint.name}" if endpoint is not None else "Voicemail"
+
+
+def _pin_hash(pin: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(pin.encode("ascii"), salt=salt, n=16384, r=8, p=1, dklen=32)
+    return f"scrypt-v1:{salt.hex()}:{digest.hex()}"
+
+
+async def async_encode_pin(hass, pin: str) -> str:
+    """Validate a new PIN and keep its expensive hash off the HA event loop."""
+    if not (pin.isascii() and pin.isdigit() and 4 <= len(pin) <= 10):
+        raise ValueError("Use a PIN of 4 to 10 digits")
+    return await hass.async_add_executor_job(_pin_hash, pin)
+
+
+def verify_pin(pin: str, encoded: str) -> bool:
+    try:
+        version, salt, expected = encoded.split(":")
+        if version != "scrypt-v1" or len(salt) != 32 or len(expected) != 64 or not pin.isascii() or not pin.isdigit():
+            return False
+        digest = hashlib.scrypt(pin.encode("ascii"), salt=bytes.fromhex(salt), n=16384, r=8, p=1, dklen=32)
+        return hmac.compare_digest(digest, bytes.fromhex(expected))
+    except (ValueError, TypeError):
+        return False
+
+
+def resolve_mailbox_route(hass, target: str, entries, *, source_endpoint_id=""):
+    """Resolve mailbox access/deposit through the canonical PBX dial plan."""
+    from ...pbx.plan.routing import RouteAction, RouteDecision, RouteReason
+    from ...pbx.plan.roster import RosterEntry
+    from ..runtime.entry import runtime_data
+    from .voicemail_config import mailbox_codes, mailbox_routes_available
+    from ...pbx.plan.mailbox_address import parse_mailbox_address
+    from ...pbx.plan.directory import MailboxDestination, MailboxMode
+
+    raw = str(target or "").strip()
+    address = parse_mailbox_address(raw, mailbox_codes(hass))
+    if address is None or not mailbox_routes_available(hass):
+        return None
+    if any(str(value or "").strip().casefold() == raw.casefold()
+           for entry in entries for value in (entry.id, entry.name, entry.extension, entry.number)):
+        return None
+    runtime = runtime_data(hass)
+    if runtime is None:
+        return None
+    mode, selector = address
+    selection = selector if mode == "own" else ""
+    if mode == "own":
+        selector = source_endpoint_id
+    endpoint = runtime.endpoints.resolve(selector) if selector else None
+    if mode == "deposit" and (endpoint is None or not mailbox_settings(hass, endpoint.endpoint_id).get("enabled", False)):
+        return RouteDecision(RouteAction.REJECT, target=raw, reason=RouteReason.TARGET_UNREACHABLE)
+    if mode == "access" and endpoint is None:
+        return RouteDecision(RouteAction.REJECT, target=raw, reason=RouteReason.ROUTE_NOT_FOUND)
+    entry = RosterEntry(raw, name=mailbox_display_name(endpoint),
+                        mailbox=MailboxDestination(MailboxMode(mode), endpoint.endpoint_id if endpoint else "", selection))
+    return RouteDecision(RouteAction.VOICEMAIL, target=raw, entry=entry, reason=RouteReason.EXPLICIT_ROUTE)

@@ -230,7 +230,7 @@ async def test_one_smtp_delivery_uses_existing_audio_and_saved_transcript(
 
 async def test_two_department_mailboxes_without_registered_phones_remain_independent(mailbox_lab):
     from homeassistant.exceptions import ServiceValidationError
-    from custom_components.voip_stack.ha.media.mailbox import resolve_mailbox_route
+    from custom_components.voip_stack.ha.configuration.mailbox_config import resolve_mailbox_route
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.pbx.plan.routing import RouteAction
     from custom_components.voip_stack.pbx.plan.directory import MailboxMode
@@ -551,7 +551,7 @@ def mailbox_lab(lab, tmp_path, monkeypatch):
 async def test_tts_then_voicemail_reuses_media_and_saves_received_pcm(mailbox_lab, monkeypatch, termination, received_voice):
     lab = mailbox_lab
     if termination == "unlimited_remote":
-        from custom_components.voip_stack.ha.media.mailbox import mailbox_settings
+        from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_settings
         await lab.hass.services.async_call("voip_stack", "set_voicemail_settings", {
             "device_id": "mailbox-device", "max_seconds": 0}, blocking=True)
         assert mailbox_settings(lab.hass, "kitchen")["max_seconds"] == 0
@@ -822,7 +822,7 @@ async def test_native_phone_flow_can_enable_mailbox(mailbox_lab, custom_integrat
     assert created.data["kind"] == "sip_account"
     expected = {"enabled": True, "max_seconds": 180, "greeting_text": "Please leave your message after the tone."}
     assert created.data["voicemail"] == expected
-    from custom_components.voip_stack.ha.media.mailbox import mailbox_settings
+    from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_settings
     assert mailbox_settings(lab.hass, phone_endpoint_id(created)) == expected
 
 
@@ -1020,7 +1020,7 @@ async def test_sip_phone_deposits_through_real_listener_without_browser(trunks, 
 
 async def test_mailbox_settings_reject_contact_collision_before_persisting(mailbox_lab):
     from homeassistant.exceptions import ServiceValidationError
-    from custom_components.voip_stack.ha.media.mailbox import mailbox_settings
+    from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_settings
 
     lab = mailbox_lab
     entry = config_entry(lab.hass)
@@ -1042,7 +1042,7 @@ async def test_mailbox_settings_reject_contact_collision_before_persisting(mailb
 
 
 async def test_enabled_mailbox_reserves_contact_aliases_and_can_be_reconfigured(mailbox_lab):
-    from custom_components.voip_stack.ha.media.mailbox import mailbox_settings, resolve_mailbox_route
+    from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_settings, resolve_mailbox_route
     from custom_components.voip_stack.ha.services.phonebook_services import _validate_contact_namespace
     from custom_components.voip_stack.pbx.plan.roster import RosterEntry
     from custom_components.voip_stack.pbx.plan.routing import RouteAction
@@ -1343,7 +1343,7 @@ async def test_voicemail_menu_passes_selected_voice_to_native_tts(mailbox_lab, m
 
 @pytest.mark.parametrize("address", ["*97", "*98", "mailbox", "mailbox.Other", "voicemail.Other", "*60101"])
 async def test_mailbox_addresses_are_reserved_but_do_not_steal_existing_routes(mailbox_lab, address):
-    from custom_components.voip_stack.ha.media.mailbox import resolve_mailbox_route
+    from custom_components.voip_stack.ha.configuration.mailbox_config import resolve_mailbox_route
     from custom_components.voip_stack.ha.services.phonebook_services import _validate_contact_namespace
     from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
@@ -1360,7 +1360,7 @@ async def test_mailbox_addresses_are_reserved_but_do_not_steal_existing_routes(m
 
 async def test_feature_code_does_not_shadow_plain_numeric_extension(mailbox_lab):
     from custom_components.voip_stack.ha.configuration.config_validation import route_namespace_conflicts
-    from custom_components.voip_stack.ha.media.mailbox import resolve_mailbox_route
+    from custom_components.voip_stack.ha.configuration.mailbox_config import resolve_mailbox_route
     from custom_components.voip_stack.pbx.plan.roster import RosterEntry
     from custom_components.voip_stack.pbx.plan.routing import RouteAction
 
@@ -1389,7 +1389,7 @@ async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_pat
     from custom_components.voip_stack.pbx.plan.mailbox_address import message_address
     from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
-    from custom_components.voip_stack.ha.media.mailbox import _pin_hash
+    from custom_components.voip_stack.ha.configuration.mailbox_config import _pin_hash
     pin = "819273"
     lab = trunks
     lab.hass.config.config_dir = str(tmp_path)
@@ -1681,7 +1681,7 @@ async def test_removing_integration_deletes_its_mailboxes_after_shutdown(mailbox
 async def test_permanent_esphome_device_removal_purges_mailbox(mailbox_lab):
     from homeassistant.helpers import device_registry as dr
     from pytest_homeassistant.common import MockConfigEntry
-    from custom_components.voip_stack.ha.media.mailbox import mailbox_settings
+    from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_settings
     from custom_components.voip_stack.ha.composition.mailbox import async_setup_mailboxes
     from custom_components.voip_stack.ha.configuration.const import EVENT_VOICEMAIL_CHANGED
     from custom_components.voip_stack.core.audio_format import AudioFormat
@@ -1732,7 +1732,7 @@ async def test_disabling_mailbox_deletes_only_its_messages_and_recreates_empty(
     mailbox_lab, custom_integrations, via_flow,
 ):
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.ha.media.mailbox import mailbox_settings
+    from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_settings
 
     lab = mailbox_lab
     archive = await get_archive(lab.hass)
@@ -1780,7 +1780,7 @@ async def test_disabling_mailbox_deletes_only_its_messages_and_recreates_empty(
 
 async def test_mailbox_delete_storage_failure_is_retryable(mailbox_lab):
     from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.ha.media.mailbox import mailbox_settings
+    from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_settings
     from homeassistant.exceptions import ServiceValidationError
 
     lab = mailbox_lab
@@ -2108,7 +2108,7 @@ async def test_private_messages_follow_the_account_and_permission(mailbox_lab, m
 
 async def test_custom_keypad_codes_replace_the_old_digits_and_preserve_named_routes(mailbox_lab):
     from custom_components.voip_stack.ha.composition.config_entry_runtime import entry_runtime_signature
-    from custom_components.voip_stack.ha.media.mailbox import resolve_mailbox_route
+    from custom_components.voip_stack.ha.configuration.mailbox_config import resolve_mailbox_route
     from custom_components.voip_stack.pbx.plan.directory import MailboxMode
     from custom_components.voip_stack.pbx.plan.feature_address import FeatureCodes
 

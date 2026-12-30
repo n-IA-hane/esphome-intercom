@@ -36,6 +36,13 @@ def findings(result, rule):
     return [item for item in result["findings"] if item["rule"] == rule]
 
 
+@pytest.mark.architecture
+@pytest.mark.timeout(120)
+def test_product_component_dependencies_are_acyclic(product_architecture):
+    """Include imports inside functions, type annotations and re-exported members."""
+    assert not product_architecture["graphs"]["normalized_all"]["component_cycles"]
+
+
 def test_checkpoint_counts_match_source_lines_and_split_driver_paths(source):
     root, policy, write = source
     write("legacy.py", "def read(metadata):\n    return metadata.get('a'), metadata.get('b')\n")

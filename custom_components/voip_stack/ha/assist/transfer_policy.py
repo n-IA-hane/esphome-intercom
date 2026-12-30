@@ -192,7 +192,7 @@ def transfer_allowed(runtime, decision, selected: frozenset[str]) -> bool:
 
 def _queue_handoff(runtime, decision, selected):
     """Allow only an approved queue's own exit and its local HA continuation."""
-    from ..automation.call_filters import QUEUE_EXIT_REASONS
+    from ...apps.queue.policy import QUEUE_EXIT_REASONS
 
     choice = decision.selection
     row = decision.entry

@@ -6,7 +6,8 @@
 """Native Home Assistant call triggers backed by canonical PBX events."""
 
 from __future__ import annotations
-from .ha.automation.call_filters import QUEUE_EXIT_REASONS, trunk_selector_id, validate_call_selectors
+from .apps.queue.policy import QUEUE_EXIT_REASONS
+from .ha.automation.call_filters import trunk_selector_id, validate_call_selectors
 from .pbx.call.causes import TerminalReason
 
 

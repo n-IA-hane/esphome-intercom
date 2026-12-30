@@ -259,7 +259,7 @@ async def test_only_tel_is_a_linked_line_and_the_contact_name_keeps_its_own_audi
 
     from custom_components.voip_stack.ha.assist.contact_choices import contact_choice
     from custom_components.voip_stack.ha.configuration.phone_config import sync_registry_from_entry
-    from custom_components.voip_stack.ha.contacts.photo_http import offered_photo
+    from custom_components.voip_stack.ha.directory.call_photo import offered_photo
     from custom_components.voip_stack.ha.directory.directory_runtime import async_refresh_directory
     from custom_components.voip_stack.pbx.contacts.model import AccountLink, ContactNumber
 

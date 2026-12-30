@@ -162,7 +162,7 @@ class CurrentCallTool(Tool):
         external = None
         contact = None
         if self.action == "voicemail":
-            from ..media.mailbox import resolve_mailbox_route
+            from ..configuration.mailbox_config import resolve_mailbox_route
             from ...pbx.plan.routing import RouteAction
 
             destination = "voicemail+" + endpoint.username

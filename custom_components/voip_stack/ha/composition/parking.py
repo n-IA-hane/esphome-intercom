@@ -16,7 +16,7 @@ from ...apps.parking import Parking, ParkingSettings
 from .local_application import attach_local_application
 from ..media.local_application import LocalCallApplication
 from ...pbx.plan.parking_address import DEFAULT_SLOTS
-from ..configuration.parking_config import parking_address, parking_settings
+from ..configuration.parking_config import parking_contact, parking_settings
 from .participant_control import (
     ApplicationBinding, ApplicationHandoff, ParticipantUnavailable,
     prepare_application_handoff,
@@ -33,11 +33,10 @@ from ...pbx.park import (
     ParkReturnRequest, ParkReturnRouteReceipt, ParkingReturn,
     commit_parking, park_call as park_participant,
 )
-from ...pbx.plan.routing import ParkingDestination, ParkingMode, RouteAction, RouteDecision
+from ...pbx.plan.routing import ParkingMode
 from ...pbx.call.route_selection import DestinationSelection
 from ...pbx.runtime.registry import CallRegistry
 from ...pbx.plan.plan import ApplicationRequest, ApplicationResult
-from ...pbx.plan.roster import RosterEntry
 from ..runtime.entry import require_runtime_data
 from ..services.parking import ParkingConfigurationError, get_parking_lot
 from .application_host import bind_application_policy
@@ -116,23 +115,6 @@ def compose_parking(hass: HomeAssistant, runtime: VoipStackRuntime) -> None:
         services.adopt("parking", lot, closer=lot.close)
     else:
         lot.configure_slots(slots)
-
-
-def _parking_contact(slot: str) -> RosterEntry:
-    return RosterEntry("park." + slot, name=f"Parking {slot}".strip())
-
-
-def resolve_parking_route(hass: HomeAssistant, target: str) -> RouteDecision | None:
-    """Supply a typed parking Step input and independent presentation contact."""
-    address = parking_address(hass, target)
-    if address is None:
-        return None
-    mode, slot = address
-    return RouteDecision(
-        RouteAction.PARKING, target=str(target), source="builtin",
-        entry=RosterEntry(str(target), name=_parking_contact(slot).display_name),
-        parking=ParkingDestination(ParkingMode(mode), slot),
-    )
 
 
 def _settings(hass: HomeAssistant) -> ParkingSettings:
@@ -241,7 +223,7 @@ def _attach(
 ) -> ParkingCall:
     if binding is not None:
         application = binding.attach(
-            ParkingCall, _parking_contact(parked.slot),
+            ParkingCall, parking_contact(parked.slot),
             lot=lot, parked=parked, settings=settings,
         )
     else:
@@ -249,7 +231,7 @@ def _attach(
             raise RuntimeError("Parking requires its prepared media attachment")
         application = attach_local_application(
             ParkingCall, hass, session, request.source,
-            _parking_contact(parked.slot), local_ip,
+            parking_contact(parked.slot), local_ip,
             previous=request.previous, local_source=request.participant,
             lot=lot, parked=parked, settings=settings,
             source_driver=request.source_driver,

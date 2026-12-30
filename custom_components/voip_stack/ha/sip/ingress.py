@@ -99,7 +99,7 @@ class SipIngressPolicy:
 
     def identity_for_invite(self, request: SipMessage, initial: SipInitialInvite) -> SipInitialInvite:
         from ..configuration.config import trunk_config
-        from ..contacts.call_photo import icon_url_allowed
+        from ..directory.call_photo import icon_url_allowed
         from ..runtime.entry import runtime_data
 
         try:
@@ -142,7 +142,7 @@ class SipIngressPolicy:
             from ...drivers.sip.caller_icons import icon_identity
             from ...drivers.sip.sip_server_state import CalledDisplay
             from ...pbx.plan.router import looks_public_number
-            from ..contacts.call_photo import connected_phone_name, connected_phone_photo
+            from ..directory.call_photo import connected_phone_name, connected_phone_photo
             lease = result.offer_contact.contact_leases[0]
             runtime = runtime_data(self.hass)
             phones = runtime.physical_phones if runtime else None

@@ -705,7 +705,7 @@ def sync_registry_from_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
                     _clear_browser_runtime(
                         presence, runtime.browser_phone_states, removed.endpoint_id
                     )
-    from ..runtime.account_availability import project_account_availability
+    from .account_availability import project_account_availability
     project_account_availability(hass, entry, subentries)
 
 

@@ -46,10 +46,8 @@ def reverse_negotiation_dependencies(result):
 
 @pytest.mark.architecture
 @pytest.mark.timeout(120)
-def test_protocol_has_no_reverse_negotiation_dependency_or_operational_facade():
-    policy = json.loads((ROOT / "docs/refactor/architecture-policy.json").read_text())
-    result = audit.scan(ROOT, policy)
-    assert not reverse_negotiation_dependencies(result)
+def test_protocol_has_no_reverse_negotiation_dependency_or_operational_facade(product_architecture):
+    assert not reverse_negotiation_dependencies(product_architecture)
     assert not (ROOT / audit.PRODUCT / "core/sdp_audio.py").exists()
     from custom_components.voip_stack.core import sdp
 

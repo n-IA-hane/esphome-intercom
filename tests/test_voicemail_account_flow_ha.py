@@ -288,7 +288,7 @@ async def test_account_rejects_partial_action_override_without_mixing_defaults(
 
 
 async def test_account_greeting_duration_and_private_pin(mailbox_lab, custom_integrations):
-    from custom_components.voip_stack.ha.media.mailbox import verify_pin
+    from custom_components.voip_stack.ha.configuration.mailbox_config import verify_pin
 
     hass = mailbox_lab.hass
     form = await account_form(hass)

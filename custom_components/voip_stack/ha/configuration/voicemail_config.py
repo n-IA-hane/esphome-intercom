@@ -10,7 +10,14 @@ from homeassistant.exceptions import ServiceValidationError
 from ...pbx.plan.feature_address import FeatureCodes
 from .entry import config_entry
 
-IVR_LANGUAGES = frozenset({"en", "it", "de", "pt", "ar"})
+DEFAULT_GREETINGS = {
+    "en": "Please leave your message after the tone.",
+    "it": "Lascia il tuo messaggio dopo il segnale acustico.",
+    "de": "Bitte hinterlassen Sie Ihre Nachricht nach dem Signalton.",
+    "pt": "Deixe sua mensagem após o sinal.",
+    "ar": "يرجى ترك رسالتك بعد سماع النغمة.",
+}
+IVR_LANGUAGES = frozenset(DEFAULT_GREETINGS)
 
 
 def voice_engine(hass, identity):
@@ -25,6 +32,24 @@ def voice_engine(hass, identity):
     if isinstance(engine, tts.TextToSpeechEntity) and not engine.available:
         return None
     return engine
+
+
+def transcription_provider(hass, entity_id, language):
+    """Use Home Assistant's configured STT entity and supported PCM contract."""
+    from homeassistant.components import stt
+
+    engine = (stt.async_get_speech_to_text_entity(hass, entity_id)
+              if stt.DATA_COMPONENT in hass.data else None)
+    if engine is None or not engine.available:
+        raise ServiceValidationError("The selected speech-to-text entity is unavailable")
+    metadata = stt.SpeechMetadata(
+        language=language, format=stt.AudioFormats.WAV, codec=stt.AudioCodecs.PCM,
+        bit_rate=stt.AudioBitRates.BITRATE_16, sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+        channel=stt.AudioChannels.CHANNEL_MONO,
+    )
+    if not engine.check_metadata(metadata):
+        raise ServiceValidationError("The speech-to-text entity must support the selected language and 16 kHz mono PCM")
+    return engine, metadata
 
 
 def prompt_languages(engine):

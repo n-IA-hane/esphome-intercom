@@ -71,7 +71,7 @@ async def test_full_phone_projection_reads_each_canonical_subentry_once(hass, mo
 
 async def test_subentry_index_reads_current_config_and_supports_staged_changes(hass):
     from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_by_endpoint_id
-    from custom_components.voip_stack.ha.media.mailbox import mailbox_settings
+    from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_settings
 
     entry, _runtime, registry, owner = prepare(hass, 2)
     try:

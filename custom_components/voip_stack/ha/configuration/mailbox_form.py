@@ -37,7 +37,7 @@ def add_mailbox_fields(fields, mailbox):
 
 async def async_apply_mailbox_fields(hass, values, mailbox, errors):
     """Preserve omitted values. Only an explicit removal clears a saved PIN."""
-    from ..media.mailbox import async_encode_pin
+    from .mailbox_config import async_encode_pin
 
     if not mailbox.get("enabled"):
         return

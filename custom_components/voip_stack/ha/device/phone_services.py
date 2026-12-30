@@ -66,8 +66,7 @@ class PhoneServices:
         from homeassistant.config_entries import ConfigEntryState
 
         from ...core.utilities.ldap_codec import MAX_JPEG_BYTES
-        from ..contacts.call_photo import account_photo_id
-        from ..contacts.photo_http import offered_photo
+        from ..directory.call_photo import account_photo_id, offered_photo
         from ..contacts.photos import photo_id
 
         photos, contacts = self.runtime.contact_photos, self.runtime.contacts

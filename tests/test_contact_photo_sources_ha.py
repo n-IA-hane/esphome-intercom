@@ -14,6 +14,7 @@ import pytest
 
 from custom_components.voip_stack.ha.configuration.account_records import phone_endpoint_id, sip_account_subentries
 from custom_components.voip_stack.ha.contacts import photo_http
+from custom_components.voip_stack.ha.directory.call_photo import offered_photo
 from custom_components.voip_stack.ha.contacts.photo_sources import ContactPhotoSources
 from custom_components.voip_stack.ha.contacts.photos import normalize_photo, photo_id
 from custom_components.voip_stack.ha.contacts.store import ContactStore
@@ -423,13 +424,13 @@ async def test_caller_photo_follows_the_admitted_number_and_current_viewer(hass,
 
     ref = offer(MOM, "Customer")
     assert ref == ("manual", contact.id)
-    assert photo_http.offered_photo(hass, selected, ref) == contact.photo
-    assert not photo_http.offered_photo(hass, other, ref)
-    assert not photo_http.offered_photo(hass, "unknown", ref)
+    assert offered_photo(hass, selected, ref) == contact.photo
+    assert not offered_photo(hass, other, ref)
+    assert not offered_photo(hass, "unknown", ref)
     assert not offer("anonymous", "Anonymous")
     assert not offer(MOM, "Wrong person")
     local.store.upsert_manual([replace(contact, visible_to=(), share_override="hide")])
-    assert not photo_http.offered_photo(hass, selected, ref)
+    assert not offered_photo(hass, selected, ref)
     local.store.upsert_manual([replace(contact, visible_to=(), share_override="share"),
                                replace(contact, id="duplicate", name="Another person")])
     assert not offer(MOM, "Customer")
@@ -448,6 +449,6 @@ async def test_linked_account_photo_without_a_second_number_obeys_extension_visi
     invite = SimpleNamespace(routing_caller=source, caller="Alex", received_via_trunk=False)
     target = RouteDecision(RouteAction.FORWARD, target=viewer)
     ref = incoming_presentation(hass, invite, source, target, None).caller_photo_ref
-    assert photo_http.offered_photo(hass, viewer, ref) == contact.photo
+    assert offered_photo(hass, viewer, ref) == contact.photo
     local.store.set_destination_visibility(first.subentry_id, "hidden")
-    assert not photo_http.offered_photo(hass, viewer, ref)
+    assert not offered_photo(hass, viewer, ref)

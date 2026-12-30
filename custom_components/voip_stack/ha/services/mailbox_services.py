@@ -15,8 +15,8 @@ from ...pbx.call.application import AudioStream
 from ...apps.voicemail import MailboxAccess
 from ..media.announcement_media import async_audio_stream, tts_audio_output
 from ..configuration.const import EVENT_VOICEMAIL_CHANGED, EVENT_VOICEMAIL_RECEIVED, EVENT_VOICEMAIL_TRANSCRIBED
-from ..media.mailbox import message_audio_reference, message_duration, verify_pin
-from ..configuration.mailbox_config import effective_transcription, mailbox_settings
+from ..media.mailbox import message_audio_reference, message_duration
+from ..configuration.mailbox_config import effective_transcription, mailbox_settings, verify_pin
 from ..configuration.duration_policy import resolve_service_timeout
 from ..media.mailbox_actions import transcribe_message
 from ..runtime.entry import require_runtime_data

@@ -17,9 +17,9 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from ..configuration.device_selection import endpoint_config_subentry_id
 from .endpoint_device import (
     async_ensure_endpoint_device,
-    endpoint_config_subentry_id,
     endpoint_device_info,
     is_managed_endpoint,
 )

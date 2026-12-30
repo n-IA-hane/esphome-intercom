@@ -180,6 +180,31 @@ def trunk_config(hass: HomeAssistant, trunk_id: str | None = None) -> dict:
     return runtime.trunk_config if runtime is not None else entry_trunk_config(None)
 
 
+def configured_number_route(hass: HomeAssistant, target: str, entries, *, source_endpoint_id="", incoming_trunk=False):
+    """Resolve local features and inbound numbers identically for preview and dialing."""
+    from ...pbx.plan.roster import find_entry
+    from .parking_config import resolve_parking_route
+
+    parking = resolve_parking_route(hass, target)
+    if parking is not None and find_entry(entries, target, literal_only=True) is None:
+        return parking
+
+    if str(target or "").strip().casefold().startswith(("voicemail.", "voicemail+", "mailbox", "*")):
+        from .mailbox_config import resolve_mailbox_route
+
+        mailbox = resolve_mailbox_route(hass, target, entries, source_endpoint_id=source_endpoint_id)
+        if mailbox is not None:
+            return mailbox
+    if incoming_trunk:
+        from ...pbx.plan.routing import CallContext
+        from ...pbx.plan.router import route_inbound_trunk
+
+        return route_inbound_trunk(
+            CallContext(call_id="", direction="inbound", origin="trunk", route_hint=target), entries,
+        )
+    return None
+
+
 def debug_mode(hass: HomeAssistant) -> bool:
     runtime = runtime_data(hass)
     return bool(runtime.debug_mode) if runtime is not None else False

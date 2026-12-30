@@ -5,7 +5,8 @@ import pytest
 
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
-from custom_components.voip_stack.ha.contacts import call_photo, photo_http
+from custom_components.voip_stack.ha.contacts import photo_http
+from custom_components.voip_stack.ha.directory import call_photo
 from custom_components.voip_stack.ha.sip.signaling import send_final_response
 from .test_automation_originate_ha import (
     PHONE_CAPABILITIES, PHONE_PASSWORD, lab as lab, register_client_capabilities,

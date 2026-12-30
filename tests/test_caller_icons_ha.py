@@ -234,7 +234,7 @@ async def test_trunk_secondary_mobile_photo_reaches_screen_and_monitor(trunks, t
     if visibility == "withheld":
         build = caller._build_pending_invite
         caller._build_pending_invite = lambda: build().replace(b"\r\n\r\n", b"\r\nPrivacy: id\r\n\r\n", 1)
-    from custom_components.voip_stack.ha.contacts import call_photo
+    from custom_components.voip_stack.ha.directory import call_photo
     from custom_components.voip_stack.ha.contacts.photos import normalize_photo
     from .test_contact_photo_http_ha import get
     from unittest.mock import AsyncMock

@@ -5,11 +5,20 @@
 
 """Parking configuration and feature addresses, independent of call state."""
 
+from __future__ import annotations
+
 import math
+from typing import TYPE_CHECKING
+
+from ...pbx.plan.roster import RosterEntry
+from ...pbx.plan.routing import ParkingDestination, ParkingMode, RouteAction, RouteDecision
 
 from ...pbx.plan.ringing_policy import RINGING_TIMEOUT_LIMITS
 from ...pbx.park import PARKING_TIMEOUT_LIMITS
 from ...pbx.plan.parking_address import parking_addresses, parse_parking_address
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
 
 PARKING_DURATION_LIMITS = {"timeout": PARKING_TIMEOUT_LIMITS, "return_timeout": RINGING_TIMEOUT_LIMITS}
 
@@ -62,6 +71,23 @@ def _validated_settings(entry):
 def parking_address(hass, target: str) -> tuple[str, str] | None:
     """Translate a configured feature address without deciding Call ownership."""
     return parse_parking_address(parking_settings(hass), target)
+
+
+def parking_contact(slot: str) -> RosterEntry:
+    return RosterEntry("park." + slot, name=f"Parking {slot}".strip())
+
+
+def resolve_parking_route(hass: HomeAssistant, target: str) -> RouteDecision | None:
+    """Supply a typed parking Step input and independent presentation contact."""
+    address = parking_address(hass, target)
+    if address is None:
+        return None
+    mode, slot = address
+    return RouteDecision(
+        RouteAction.PARKING, target=str(target), source="builtin",
+        entry=RosterEntry(str(target), name=parking_contact(slot).display_name),
+        parking=ParkingDestination(ParkingMode(mode), slot),
+    )
 
 
 def normalize_parking_config(value):

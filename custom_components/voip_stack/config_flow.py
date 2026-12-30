@@ -683,7 +683,7 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         from homeassistant.util.language import matches
 
         from .ha.configuration.account_records import phone_subentries
-        from .ha.media.mailbox_actions import transcription_provider
+        from .ha.configuration.voicemail_config import transcription_provider
 
         entry = self._get_reconfigure_entry()
         errors = {}

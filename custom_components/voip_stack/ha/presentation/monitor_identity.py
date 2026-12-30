@@ -4,7 +4,7 @@ from homeassistant.helpers import device_registry as dr
 
 from ...core import sip
 from ..configuration.account_records import phone_subentry_by_endpoint_id
-from ..contacts.call_photo import account_photo_id, call_photo_id
+from ..directory.call_photo import account_photo_id, call_photo_id
 from ..contacts.photo_http import photo_path
 from ..runtime.esphome_inventory import device_info, runtime_for_entry
 

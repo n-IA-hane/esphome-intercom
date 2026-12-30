@@ -12,13 +12,13 @@ import logging
 
 from homeassistant.core import HomeAssistant
 
-from ....pbx.plan.directory import QueueAgentDestination
 from ....drivers.sip.trunk_identity import trunk_available
-from ...configuration.config import trunk_config, trunk_enabled
+from ...configuration.config import configured_number_route, trunk_config, trunk_enabled
+from ...configuration.queue_config import resolve_queue_agent_route
 from ....pbx.plan.peer import Peer
-from ....pbx.plan.roster import RosterEntry, find_entry
+from ....pbx.plan.roster import find_entry
 from ....pbx.plan.directory_aliases import peer_for_target, same_route_name
-from ....pbx.plan.routing import RouteAction, RouteDecision, RouteReason
+from ....pbx.plan.routing import RouteDecision
 from ....pbx.plan.router import explicit_trunk_route, resolve_ha_router
 from ...runtime.entry import endpoint_directory, preferred_browser_phone, sip_trunk, runtime_data
 
@@ -38,12 +38,8 @@ def ha_router_decision(hass: HomeAssistant, target: str, entries: list, *, sourc
                        trunk_id: str = "", incoming_trunk: bool = False):
     """Resolve one target against the canonical HA dial plan."""
 
-    from ...configuration.voicemail_config import mailbox_codes
-
-    if (agent_key := QueueAgentDestination.parse(str(target or "").strip(), mailbox_codes(hass))) is not None:
-        return RouteDecision(RouteAction.QUEUE_AGENT, target=str(target).strip(), queue_agent=agent_key,
-            entry=RosterEntry("queue_agent", name="Queue membership"),
-            reason=RouteReason.EXPLICIT_ROUTE)
+    if agent := resolve_queue_agent_route(hass, target):
+        return agent
 
     if source_endpoint_id or trunk_id:
         from ...sip.trunk_selection import parse_public_trunk_destination, select_call_trunk
@@ -53,24 +49,10 @@ def ha_router_decision(hass: HomeAssistant, target: str, entries: list, *, sourc
             selected = select_call_trunk(hass, requested=explicit, endpoint_id=source_endpoint_id)
             return explicit_trunk_route(dial_target, entries, selected.identity, trunk_ready=selected.available)
 
-    from ..parking import resolve_parking_route
-    parking = resolve_parking_route(hass, target)
-    if parking is not None and find_entry(entries, target, literal_only=True) is None:
-        return parking
-
-    if str(target or "").strip().casefold().startswith(("voicemail.", "voicemail+", "mailbox", "*")):
-        from ...media.mailbox import resolve_mailbox_route
-
-        mailbox = resolve_mailbox_route(hass, target, entries, source_endpoint_id=source_endpoint_id)
-        if mailbox is not None:
-            return mailbox
-    if incoming_trunk and not trunk_id:
-        from ....pbx.plan.routing import CallContext
-        from ....pbx.plan.router import route_inbound_trunk
-
-        return route_inbound_trunk(
-            CallContext(call_id="", direction="inbound", origin="trunk", route_hint=target), entries,
-        )
+    local = configured_number_route(hass, target, entries, source_endpoint_id=source_endpoint_id,
+                                    incoming_trunk=incoming_trunk and not trunk_id)
+    if local is not None:
+        return local
     runtime = runtime_data(hass)
     if source_endpoint_id or trunk_id or (runtime is not None and runtime.trunk_configs):
         from ...sip.trunk_selection import select_call_trunk

@@ -328,7 +328,7 @@ async def test_phone_png_cache_evicts_the_least_recently_used_photo(photo_lab, m
     ("file:///avatars/me.jpg", False),
 ])
 async def test_caller_icon_requires_an_allowed_origin_and_path(hass, value, allowed):
-    from custom_components.voip_stack.ha.contacts.call_photo import icon_url_allowed
+    from custom_components.voip_stack.ha.directory.call_photo import icon_url_allowed
 
     hass.config.allowlist_external_urls.add("https://pbx.example/avatars/")
     assert icon_url_allowed(hass, value) is allowed
@@ -337,7 +337,7 @@ async def test_caller_icon_requires_an_allowed_origin_and_path(hass, value, allo
 @pytest.mark.parametrize("case", ["valid", "redirect", "invalid", "large", "timeout"])
 async def test_caller_icon_fetch_is_bounded_and_normalizes_the_response(hass, monkeypatch, case):
     from unittest.mock import MagicMock
-    from custom_components.voip_stack.ha.contacts import call_photo
+    from custom_components.voip_stack.ha.directory import call_photo
 
     async def chunks(size):
         if case == "timeout":

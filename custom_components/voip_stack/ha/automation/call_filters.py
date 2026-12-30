@@ -9,9 +9,6 @@ import voluptuous as vol
 
 from ..configuration.device_identifiers import device_identifier_values
 
-QUEUE_EXIT_REASONS = ("queue_join_empty", "queue_no_agents", "queue_timeout", "queue_key",
-                      "queue_disabled", "queue_full", "queue_removed")
-
 
 def trunk_selector_id(hass, value):
     """Convert the native line device selector to its stable trunk identity."""

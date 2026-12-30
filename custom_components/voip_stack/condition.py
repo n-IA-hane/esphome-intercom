@@ -12,7 +12,8 @@ from homeassistant.helpers.condition import Condition
 
 from .ha.automation.automation_context import current_execution
 from .ha.automation.automation_routing import matches_call
-from .ha.automation.call_filters import QUEUE_EXIT_REASONS, trunk_selector_id, validate_call_selectors
+from .apps.queue.policy import QUEUE_EXIT_REASONS
+from .ha.automation.call_filters import trunk_selector_id, validate_call_selectors
 from .ha.runtime.entry import call_runtime_artifacts as call_registry
 from .pbx.account.phone_endpoint import EndpointAvailability
 

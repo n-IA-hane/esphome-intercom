@@ -55,10 +55,8 @@ def unexpected_dependencies(result):
 
 @pytest.mark.architecture
 @pytest.mark.timeout(120)
-def test_rtp_fact_owners_have_no_reverse_dependency_or_legacy_definition():
-    policy = json.loads((ROOT / "docs/refactor/architecture-policy.json").read_text())
-    result = audit.scan(ROOT, policy)
-    assert not unexpected_dependencies(result)
+def test_rtp_fact_owners_have_no_reverse_dependency_or_legacy_definition(product_architecture):
+    assert not unexpected_dependencies(product_architecture)
     for name in ("codecs", "payload_map", "packet_time"):
         assert not (ROOT / audit.PRODUCT / "core/media" / f"{name}.py").exists()
 

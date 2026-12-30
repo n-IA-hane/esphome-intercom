@@ -29,8 +29,7 @@ from ..configuration.const import CONF_REGISTRAR_ENABLED
 from ..runtime.esphome_inventory import (
     connected, connected_address, device_info, entity_role, runtime_for_entry, slugify_route_id,
 )
-from ..configuration.device_selection import account_device_fields
-from ..entities.endpoint_device import async_ensure_endpoint_device
+from ..configuration.device_selection import account_device_fields, async_ensure_account_device
 from ..configuration.change_signature import entry_configuration_signature
 from .esphome_native import ProvisioningActions
 from .esphome_lines import HandsetLines
@@ -415,7 +414,8 @@ class EspHomeProvisioner:
                              if (entity := entities.async_get(identity)) is None or entity.device_id != phone.device_id)
             detached = self.runtime.endpoints.update(phone.endpoint_id, device_id=account_device,
                 account_device_id='', entity_ids=kept)
-            async_ensure_endpoint_device(self.hass, self.entry, detached, self.runtime.endpoints)
+            if detached.supports_ha_client:
+                async_ensure_account_device(self.hass, self.entry, detached, self.runtime.endpoints)
         self._delivered.pop(phone.device_id, None)
 
     async def _reset_released_line(self, device_id, origin, mac, line_id=MANAGED_ACCOUNT_ID) -> bool:

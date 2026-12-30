@@ -47,7 +47,6 @@ _PHRASES = {
         "invalid": "Invalid selection.", "last": "There are no more messages.",
         "mailbox": "Enter the mailbox extension, followed by hash.",
         "pin": "Enter the mailbox PIN, followed by hash.", "denied": "Mailbox access denied.",
-        "leave": "Please leave your message after the tone.",
     },
     "it": {
         "count": "Hai {count} messaggi.", "empty": "Non hai messaggi.",
@@ -57,7 +56,6 @@ _PHRASES = {
         "invalid": "Selezione non valida.", "last": "Non ci sono altri messaggi.",
         "mailbox": "Digita l'interno della casella, seguito da cancelletto.",
         "pin": "Digita il PIN della casella, seguito da cancelletto.", "denied": "Accesso alla casella negato.",
-        "leave": "Lascia il tuo messaggio dopo il segnale acustico.",
     },
     "de": {
         "count": "Sie haben {count} Nachrichten.", "empty": "Sie haben keine Nachrichten.",
@@ -67,7 +65,6 @@ _PHRASES = {
         "invalid": "Ungültige Auswahl.", "last": "Keine weiteren Nachrichten.",
         "mailbox": "Geben Sie die Nebenstelle ein und bestätigen Sie mit Raute.",
         "pin": "Geben Sie die PIN ein und bestätigen Sie mit Raute.", "denied": "Zugriff verweigert.",
-        "leave": "Bitte hinterlassen Sie Ihre Nachricht nach dem Signalton.",
     },
     "pt": {
         "count": "Você tem {count} mensagens.", "empty": "Você não tem mensagens.",
@@ -77,7 +74,6 @@ _PHRASES = {
         "invalid": "Seleção inválida.", "last": "Não há mais mensagens.",
         "mailbox": "Digite o ramal da caixa e termine com cardinal.",
         "pin": "Digite o PIN e termine com cardinal.", "denied": "Acesso negado.",
-        "leave": "Deixe sua mensagem após o sinal.",
     },
     "ar": {
         "count": "لديك {count} رسائل.", "empty": "ليس لديك رسائل.",
@@ -87,13 +83,15 @@ _PHRASES = {
         "invalid": "اختيار غير صالح.", "last": "لا توجد رسائل أخرى.",
         "mailbox": "أدخل الرقم الداخلي لصندوق البريد الصوتي، ثم اضغط مفتاح المربع.",
         "pin": "أدخل الرمز السري لصندوق البريد الصوتي، ثم اضغط مفتاح المربع.", "denied": "تم رفض الوصول إلى صندوق البريد الصوتي.",
-        "leave": "يرجى ترك رسالتك بعد سماع النغمة.",
     },
 }
 
 
 def phrase(language: str, key: str, **values: object) -> str:
     language = language.replace("_", "-").split("-", 1)[0].lower()
+    if key == "leave":
+        from ..configuration.voicemail_config import DEFAULT_GREETINGS
+        return DEFAULT_GREETINGS[language]
     if key == "count" and values.get("count") == 1:
         return _SINGLE_MESSAGE[language]
     if key == "count":

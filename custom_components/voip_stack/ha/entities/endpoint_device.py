@@ -14,8 +14,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntry, DeviceInfo
 
-from ..configuration.device_selection import account_device_fields, account_device_info
-from ..runtime.entry import endpoint_directory
+from ..configuration.device_selection import account_device_info, async_ensure_account_device
 
 if TYPE_CHECKING:
     from ...pbx.account.endpoint_registry import EndpointRegistry
@@ -33,17 +32,6 @@ def enum_value(value: object) -> str:
 def is_managed_endpoint(endpoint: PhoneEndpoint) -> bool:
     """Return whether VoIP Stack owns the endpoint's HA device."""
     return enum_value(endpoint.kind) in MANAGED_ENDPOINT_KINDS or bool(endpoint.account_device_id)
-
-
-def endpoint_config_subentry_id(
-    hass: HomeAssistant,
-    endpoint_id: str,
-    registry: EndpointRegistry | None = None,
-) -> str | None:
-    """Return the config subentry currently backing an endpoint."""
-    if registry is None:
-        registry = endpoint_directory(hass)
-    return registry.subentry_ids.get(str(endpoint_id or "").strip())
 
 
 def endpoint_device_info(endpoint: PhoneEndpoint) -> DeviceInfo | None:
@@ -66,27 +54,10 @@ def async_ensure_endpoint_device(
     A direct ESPHome phone has only its hardware device. For a managed phone
     the PBX service device and the ESPHome hardware retain separate owners.
     """
-    device_registry = dr.async_get(hass)
     if not is_managed_endpoint(endpoint):
         device_id = str(getattr(endpoint, "device_id", "") or "")
-        return device_registry.async_get(device_id) if device_id else None
-
-    fields = account_device_fields(endpoint.endpoint_id, endpoint.name,
-        hardware_device_id=endpoint.device_id if endpoint.account_device_id else "")
-    device = device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        config_subentry_id=endpoint_config_subentry_id(
-            hass, endpoint.endpoint_id, registry
-        ),
-        **fields,
-    )
-    if registry is not None and not endpoint.account_device_id and endpoint.device_id != device.id:
-        hardware = device_registry.async_get(endpoint.device_id) if endpoint.device_id else None
-        if hardware is not None and hardware.config_entry_id != entry.entry_id:
-            registry.update(endpoint.endpoint_id, account_device_id=device.id)
-        else:
-            registry.update(endpoint.endpoint_id, device_id=device.id)
-    return device
+        return dr.async_get(hass).async_get(device_id) if device_id else None
+    return async_ensure_account_device(hass, entry, endpoint, registry)
 
 
 def endpoint_public_attributes(endpoint: PhoneEndpoint) -> dict[str, Any]:

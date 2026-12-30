@@ -139,7 +139,8 @@ async def test_registered_source_and_local_fallback_obey_photo_visibility(photo_
     from custom_components.voip_stack.core.sip_invite_size import InviteSizePolicy
     from custom_components.voip_stack.drivers.sip.sip_udp_io import SipDatagramQueueProtocol
     from custom_components.voip_stack.ha.configuration.destination_visibility import viewer_id
-    from custom_components.voip_stack.ha.contacts import call_photo, photo_http
+    from custom_components.voip_stack.ha.contacts import photo_http
+    from custom_components.voip_stack.ha.directory import call_photo
     from custom_components.voip_stack.ha.contacts.photos import normalize_photo
     from custom_components.voip_stack.ha.runtime.entry import sip_registrar
     from .test_automation_originate_ha import (

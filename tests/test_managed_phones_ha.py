@@ -1293,7 +1293,8 @@ async def test_permanent_removal_drains_calls_subscriptions_and_media_before_for
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.pbx.call.session import CleanupStage
-    from custom_components.voip_stack.ha.media.mailbox import get_archive, mailbox_settings
+    from custom_components.voip_stack.ha.configuration.mailbox_config import mailbox_settings
+    from custom_components.voip_stack.ha.media.mailbox import get_archive
     from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
     from custom_components.voip_stack.ha.composition.sip_events import compose_sip_application
     lab = managed

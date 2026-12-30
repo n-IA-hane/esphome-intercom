@@ -56,7 +56,7 @@ async def async_mailbox_options(hass, entry):
     _check_runtime(hass, entry, runtime)
     recipients = smtp_delivery.smtp_recipient_details(hass)
     from ..configuration.mailbox_config import effective_transcription
-    from ..media.mailbox_actions import transcription_provider
+    from ..configuration.voicemail_config import transcription_provider
 
     # Check each effective pair once per read. Availability can change without
     # editing a mailbox, so it must not become part of the revision token.

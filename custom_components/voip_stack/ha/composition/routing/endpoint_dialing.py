@@ -95,7 +95,7 @@ def _incoming_icon(hass, member_entry, uri, invite, source_call_id, source_drive
     if source_driver is not None and (source_driver.session is not session or not source_driver.current()):
         return "", False
 
-    from ...contacts.call_photo import call_photo_id, caller_photo_visible
+    from ...directory.call_photo import call_photo_id, caller_photo_visible
     from ...contacts.photo_http import person_photo_url, phone_photo_url
 
     trunk = (session.routing_origin.inbound_trunk_id or session.routing_origin.ingress == "trunk"

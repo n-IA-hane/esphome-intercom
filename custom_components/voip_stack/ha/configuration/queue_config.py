@@ -17,6 +17,20 @@ INITIAL_QUEUE_DURATIONS = {
 }
 
 
+def resolve_queue_agent_route(hass, target: str):
+    """Check queue keys before interpreting an explicit outgoing line."""
+    from ...pbx.plan.directory import QueueAgentDestination
+    from ...pbx.plan.roster import RosterEntry
+    from ...pbx.plan.routing import RouteAction, RouteDecision, RouteReason
+    from .voicemail_config import mailbox_codes
+
+    if (agent_key := QueueAgentDestination.parse(str(target or "").strip(), mailbox_codes(hass))) is not None:
+        return RouteDecision(RouteAction.QUEUE_AGENT, target=str(target).strip(), queue_agent=agent_key,
+            entry=RosterEntry("queue_agent", name="Queue membership"),
+            reason=RouteReason.EXPLICIT_ROUTE)
+    return None
+
+
 def new_queue_defaults() -> dict:
     """Wait for a busy colleague, skip an unstaffed queue before answering."""
     excluded = ("paused", "offline", "dnd")
