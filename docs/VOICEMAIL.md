@@ -162,10 +162,12 @@ menu's input or transcription waits. Existing positive limits are preserved.
 ![Configure a phone mailbox using named GUI fields](images/voicemail-settings-action.png)
 
 In this action, select the phone in **Phone mailbox**, enable the optional
-**Enable mailbox** field and turn its switch on. The checkboxes beside optional
-fields mean "change this setting"; leaving one unchecked preserves its current
-value. Choose greeting media and a message duration only if you want to change
-those settings. The screenshot is an unsubmitted form, not an active mailbox.
+**Enable mailbox** field and turn its switch on. A checkbox beside an optional
+field means "change this setting". Leave it unchecked to preserve the saved
+value. In the current editor, expand **Greeting and access** for a text
+greeting, recording or PIN, and **Transcription** for speech recognition.
+The earlier layout shown above displays these fields together. **Compatibility**
+keeps the old format choice for existing automations. New recordings use Ogg Opus.
 
 Turning **Enable mailbox** off permanently removes that phone's mailbox,
 messages, files, PIN and mailbox settings. Turning it on again creates an empty

@@ -49,21 +49,30 @@ Devices & services > VoIP Stack** in Home Assistant (HA). A phone card's
 
 ## Your first call
 
+With VoIP Stack installed, you need two accounts and two open cards.
+Use **Kitchen (101)** on your phone and **Office (102)** on your computer.
+If you already have both accounts, go straight to
+[adding the cards](#add-the-dashboard-phone). Once the call works, you can
+[let callers wait for an operator](#call-queues) or
+[play a greeting from an automation](AUTOMATION_DIALPLAN.md#create-your-first-greeting-in-the-editor).
+
 ### Install Home Assistant VoIP Stack
 
 1. Install **VoIP Stack** under **Settings > Marketplace** (formerly HACS). If it is missing, follow the
    [installation instructions](../README.md#install) to add the repository.
 2. Restart Home Assistant. Open **Settings > Devices & services > Add integration**
    and select **VoIP Stack**.
-3. Keep the default SIP port `5060` and RTP base port `40000` unless something
-   else uses them. SIP sets up the call. RTP carries sound and video for SIP phones.
+3. Keep **SIP and media network** closed unless another service uses SIP port
+   `5060` or RTP base port `40000`. SIP sets up the call. RTP carries sound
+   and video for SIP phones.
 4. Save the setup. The first account takes its name from your HA location.
    Open its configuration gear and give it a recognizable name and a unique
    extension. In this example, use **Kitchen** and **101**.
 
-If a phone registers but cannot reach the address HA announces, set
-**Advertise host** to an address that SIP phone can reach. Dashboard cards
-use your existing Home Assistant connection.
+If a SIP phone registers but cannot reach the address HA announces, open
+**Reconfigure > General settings > SIP and media network** and set
+**Advertised HA host/IP** to a reachable address. Dashboard cards use your
+existing Home Assistant connection.
 
 ### Add more accounts
 
@@ -90,6 +99,9 @@ microphone access. Check the URL first, then the site's permissions.
 4. On your computer, open the **Office** view. On your phone, open **Kitchen**
    in the Home Assistant Companion app or a browser. Keep both cards open and
    allow microphone access on each device. Use HTTPS for browser microphone access.
+5. Tap the page or press a key on each device to allow sound. A new card
+   with an account selected rings by default. Check **Options > Ringtone**
+   if you previously muted it in that browser.
 
 **Using one computer?** Open Office in Chrome and Kitchen in Firefox.
 Use headphones to avoid feedback. Each browser tab handles one call at a time.
@@ -678,18 +690,28 @@ rules, so configure its fallback even if individual members have voicemail.
 
 ### Call queues
 
-Create a **Call queue** named **Support**, extension **120**. Add the accounts
-that take support calls. One agent with a tablet and a desk phone counts once.
+Let **Kitchen** call **Support** and have **Office** take the call.
 
-1. Under **Ringing and timing**, choose **Call distribution**. When order
-   matters, drag the members into the intended order.
-2. In **Queue limits**, decide how many callers can wait and for how long.
-   An example starting point is three callers waiting up to 60 seconds.
-3. Choose **Hold audio** and a **Common fallback**. If the office closes,
-   you can give **Fallback when disabled** its own destination. You can also
-   choose separate destinations for a full queue, a timeout or no operators.
-4. Save and call **120**. While one agent is talking, call again from
-   another phone to verify who takes the second call.
+1. In VoIP Stack settings, select **Add ring group or queue > Call queue**.
+   Enter **Support** as the name and set **Group settings > Extension** to **120**.
+2. Under **Members in order**, add **Office** as an **Account device**.
+   An operator with a tablet and a desk phone counts once.
+3. Under **Fallback destinations**, set **Common fallback** to **Voicemail
+   for Office (102)**. Keep the Office mailbox enabled and save.
+4. Open the Office phone and make sure its operator is online, logged in
+   and available. Call **120** from Kitchen and answer on Office.
+
+Now pause Office and call again. The caller should reach the Office mailbox.
+Resume Office before your next test. New queues need at least one logged-in
+operator who is online with pause and Do Not Disturb turned off. If Office
+is busy on another call, the caller can wait. Existing queues keep their
+saved entry rules.
+
+For several operators, add one account per row and choose **Ringing and
+timing > Call distribution**. Drag rows into order if needed. Under **Queue
+limits**, try three waiting callers and 60 seconds of total wait. **Hold
+audio** controls what they hear. Set separate fallbacks for a full queue,
+a timeout or a closed office as needed.
 
 | Distribution | Who gets the next offer? |
 | --- | --- |
@@ -698,7 +720,8 @@ that take support calls. One agent with a tablet and a desk phone counts once.
 | **Longest idle** | The eligible agent who has gone longest since finishing a call |
 | **Configured order with escalation** | The first eligible agent in the list, then the next after an unsuccessful attempt |
 
-A phone can be **Available**, **Paused** or **Logged out** for each queue.
+On the Dashboard, open **Options > Your status in each queue** and choose
+**Logged in**, **Paused** or **Signed out** for each queue.
 Pause an agent for lunch without removing the account. Use **Pause after a
 call** to give operators time to finish notes. If an available agent stays
 silent, check whether that phone is busy, offline or in Do Not Disturb.
@@ -969,16 +992,18 @@ the phone ring indefinitely, so a timeout rule will never run. Check
 
 ### Voicemail
 
-1. Turn on **Enable this phone's mailbox** in Kitchen's options.
+1. New accounts already have a mailbox. On an older account, check
+   **Enable this phone's mailbox** in Kitchen's options.
 2. Set the [forwarding rule](#choose-what-happens-when-nobody-answers).
    Creating the mailbox alone leaves the ringing behavior unchanged.
 3. From Office, call 101 and let it ring. Leave a message after the tone.
 
 Open Kitchen's SIP account and expand **Voicemail greeting and access**.
-Choose **Tone only**, **Play a recording** or **Read my text**. For a spoken
-greeting, choose a [voicemail voice](VOICEMAIL.md#configure-the-mailbox-and-menu-voice)
-first, then enter a short message such as "Please leave your name and number
-after the tone." Set the recording limit and optional mailbox PIN here too.
+Choose **Tone only**, **Play a recording** or **Read my text**. If a
+[voicemail voice](VOICEMAIL.md#configure-the-mailbox-and-menu-voice) was
+already configured when you created Kitchen, the greeting starts with a
+short invitation to leave a message in that voice's language. Edit the
+text, recording limit and optional mailbox PIN here.
 The **Configure voicemail** action remains available for automations.
 
 **Turning off Enable mailbox permanently deletes the messages, files, PIN
@@ -1013,13 +1038,14 @@ if recognition fails. Transcription leaves the message unread.
 
 Open the mailbox icon on the phone. The red count shows unread messages.
 The icon stays until you delete the last message. Press the triangle to
-listen, or open a preview to read the full text and mark it read.
+call the mailbox and hear that message. Your line stays busy during playback.
+Open a preview to read the full text and mark it read, even during another call.
 
 <img src="images/mail-inbox.png" width="360" alt="Mailbox with two unread messages and a voice-only message from Reception">
 
 <img src="images/mail-theatre.png" width="360" alt="Opened transcript with the new venue and time for a screening">
 
-To listen in Home Assistant, open **Media**, choose **My media** if
+To listen without placing a call, open **Media** in Home Assistant, choose **My media** if
 prompted, then open **VoIP_Stack** and the account folder. Playing a file
 here leaves the mailbox's unread count unchanged. Read transcripts on the
 phone card. Home Assistant filters text files out of the Media browser.
@@ -1044,6 +1070,12 @@ Acceptance by the client gives no read receipt. See
 Open **Settings > Automations & scenes > Create automation**. Start with
 an empty automation. Under **When**, use **Add trigger > By type** and
 search for the relevant call or phone event.
+
+For a [first greeting](AUTOMATION_DIALPLAN.md#create-your-first-greeting-in-the-editor),
+choose **VoIP call received**, set **Automation contact device** to your
+contact and leave the other filters empty. Add **Speak to the caller**.
+Select a text-to-speech provider, enter the message and call the contact
+from a phone to try it.
 
 | What should happen? | When to run the automation |
 | --- | --- |
@@ -1219,8 +1251,8 @@ Open **Activity** for the affected device and find the call by time.
 In the Home Assistant logs, follow the same call number. An arrow
 `->` shows where the call went. A double arrow `<->` marks the two
 parties talking. Use debug logging to investigate a specific failure,
-then turn it off. Leave **Show sensitive data (DTMF, PINs, etc.)** off
-when collecting logs to share.
+then turn it off. In **Reconfigure > General settings > Diagnostics**, leave
+**Show sensitive data (DTMF, PINs, etc.)** off when collecting logs to share.
 
 See [troubleshooting](troubleshooting.md) for diagnostic steps and
 [the service reference](SERVICES.md) for action parameters.

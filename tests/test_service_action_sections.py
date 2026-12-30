@@ -136,11 +136,25 @@ def test_keypad_prompt_accepts_speech_or_audio_without_changing_plain_waits():
 @pytest.mark.parametrize("name,sections", [
     ("add_contact", {"automation", "connection", "compatibility", "membership", "media"}),
     ("configure_queue", {"settings", "ringing", "capacity", "fallbacks", "hold_audio"}),
+    ("set_voicemail_settings", {"greeting_and_access", "transcription", "compatibility"}),
 ])
 def test_large_actions_use_the_same_categories_as_their_editors(name, sections):
     fields = action_metadata()[name]["fields"]
     assert {key for key, row in fields.items() if "fields" in row} == sections
     assert all(fields[key]["collapsed"] is True for key in sections)
+
+
+def test_voicemail_options_keep_flat_actions_and_never_fill_in_a_choice():
+    fields = action_metadata()["set_voicemail_settings"]["fields"]
+    assert [key for key, field in fields.items() if "fields" not in field] == ["device_id", "enabled", "max_seconds"]
+    assert set(fields["greeting_and_access"]["fields"]) == {"greeting_text", "greeting_media", "clear_greeting", "pin"}
+    assert set(fields["transcription"]["fields"]) == {"transcription_enabled", "stt_entity_id", "stt_language"}
+    assert set(fields["compatibility"]["fields"]) == {"audio_format"}
+    assert not any("default" in field for field in flat_fields(fields).values())
+    schema = load_service_schemas()["set_voicemail_settings"]
+    for data in ({"device_id": "mailbox"}, {"device_id": "mailbox", "clear_greeting": True},
+                 {"device_id": "mailbox", "greeting_text": "Please leave a message.", "max_seconds": 0}):
+        assert schema(data) == data
 
 
 @pytest.mark.parametrize("locale", ["strings", "en", "it", "de", "cs", "pt-BR", "fr", "ar"])

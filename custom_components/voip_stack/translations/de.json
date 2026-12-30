@@ -14,39 +14,25 @@
     "step": {
       "user": {
         "title": "VoIP-Stack",
-        "description": "SIP-Endpunkt, Vermittlung und lokaler Registrar für ESPHome-VoIP-Telefone. Home Assistant empfängt SIP-Signalisierung automatisch über UDP und TCP.",
+        "description": "Verwenden Sie für jede Nebenstelle ein eigenes SIP-Konto. Für Anrufe zwischen Dashboards können Sie die Netzwerkeinstellungen beibehalten.",
         "data": {
-          "sip_port": "SIP-Port",
-          "rtp_port": "RTP-Port",
-          "advertise_host": "Angekündigter HA-Host/IP",
           "sip_remote_phones": "SIP-Telefone über das Internet",
           "assist_intents": "Assist-Intents aktivieren",
           "assist_endpoint_enabled": "Sprachassistent einbinden",
-          "debug_mode": "Detaillierte SIP- und Mediendiagnose",
-          "media_capture": "Ton privater Anrufe zur Diagnose aufzeichnen",
           "experimental_sip_video": "SIP-Video für Browser-Clients aktivieren",
           "sip_registrar_enabled": "Lokale SIP-Konten aktivieren",
           "trunk_enabled": "Optionalen SIP-Trunk aktivieren",
           "default_ringing_timeout": "Standard-Klingeldauer",
-          "max_dialog_subscription_expires": "Maximale BLF-Abonnementdauer",
-          "show_sensitive_data": "Vertrauliche Daten anzeigen (DTMF, PINs usw.)",
           "assist_max_calls": "Maximale gleichzeitige Anrufe beim Empfang"
         },
         "data_description": {
-          "sip_port": "Abhörport für den HA-SIP-Endpunkt. HA akzeptiert SIP-Signalisierung über UDP und TCP an diesem Port.",
-          "rtp_port": "Basis-RTP-UDP-Port für HA-Medien und Relays.",
-          "advertise_host": "Optionale Überschreibung in ESP-Telefonbüchern veröffentlicht. Nützlich, wenn sich HA hinter Routing, NAT, LXC, VPN oder mehreren Subnetzen befindet und die automatisch angekündigte Adresse für ESP-Geräte nicht erreichbar ist.",
           "sip_remote_phones": "Verwendet den Hostnamen der externen URL von Home Assistant für SIP-Signalisierung, Audio und Video außerhalb des lokalen Netzwerks. Telefone im LAN behalten die lokale Adresse. Richten Sie am Router eine Weiterleitung für die SIP- und RTP-Ports ein. Es werden keine Ports automatisch geöffnet.",
           "assist_intents": "Nutze Assist für Anrufe, Sprachnachrichten, Erreichbarkeit, Nicht stören, Warteschlangen und die Weiterleitung zum Mobiltelefon. Für die lokale Erkennung installiere oder aktualisiere die Sprachdatei in custom_sentences und führe conversation.reload aus. Aktiviere für KI-Agenten die Assist-API von Home Assistant.",
           "assist_endpoint_enabled": "Fügt eine SIP-Nebenstelle hinzu, die direkt von einer Home Assistant Assist-Pipeline bedient wird. Es ist keine separate VoIP-Integration oder ein SIP-Listener erforderlich.",
-          "debug_mode": "Ergänzt Details zu SIP, RTP und Medien. Für das Anrufrouting auf der Integrationsseite von VoIP Stack die Debug-Protokollierung aktivieren.",
-          "media_capture": "Zeichnet ausdrücklich private Anrufmedien auf: bis zu 15 Sekunden je Richtung des Browser-Clients und 8 Sekunden je Relay-Abschnitt, gespeichert als WAV/JSON in Medien > Lokale Medien > voip_stack > debug (oder im ersten konfigurierten Medienverzeichnis; Modus 0700) und begrenzt auf 24 Dateien / 64 MiB. Nur für Diagnoseaufzeichnungen aktivieren.",
           "experimental_sip_video": "Erlaubt optionales Video für kompatible Geräte und Verbindungen. H.264, VP8 und JPEG im Browser erfordern einen sicheren Kontext und einen kompatiblen Browser. Bei ESP hängt die Unterstützung vom konfigurierten Gerät und Codec-Profil ab: unterstützte S3-Profile mit Display empfangen JPEG; P4-Profile können JPEG oder H.264 verwenden. Reine Audio- und Kameraprofile behalten ihre jeweiligen Grenzen.",
           "sip_registrar_enabled": "Akzeptiert REGISTER von lokalen SIP-Endpunkten wie VoIP-Telefonen, Zoiper, Linphone oder baresip über Konten, die von VoIP Stack verwaltet werden.",
           "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
-          "max_dialog_subscription_expires": "Maximum dialog/BLF lease, from 60 to 3600 seconds. The initial value remains 60. Longer leases reduce periodic renewals; state changes still notify immediately. A shorter phone request is honored. SIP registration expiry is separate.",
           "trunk_enabled": "Show provider/PBX trunk settings. When disabled, no trunk registration or external route starts.",
-          "show_sensitive_data": "Eingegebene Ziffern und PINs sind im gespeicherten Protokoll im Klartext sichtbar. In der Aktivität bleiben sie verborgen.",
           "assist_max_calls": "Insgesamt 1 bis 16 Anrufe für alle Empfangsassistenten. VoIP Stack begrenzt interne Assist-Anrufe nicht."
         },
         "sections": {
@@ -102,6 +88,36 @@
               "sip_ipv6_address": "Stabile IPv6-Adresse von Home Assistant eingeben oder für reines IPv4 leer lassen. In der IPv6-Firewall nur Anrufe und Medien aus gewünschten Netzen zulassen.",
               "sip_local_networks": "Telefone in diesen Netzen verwenden die lokale Adresse von Home Assistant. Gib pro Eintrag ein IPv4/IPv6-Netz in CIDR-Schreibweise an, zum Beispiel 10.20.0.0/16. Diese Einstellung gewährt keinen Zugriff.",
               "local_redirect_max_hops": "Limit redirects to verified local accounts. Remote trunk redirects remain rejected."
+            }
+          },
+          "network": {
+            "name": "Netzwerk für SIP und Medien",
+            "description": "Ports, die an Telefone übermittelte Adresse und die maximale Dauer von BLF-Abonnements einstellen.",
+            "data": {
+              "sip_port": "SIP-Port",
+              "rtp_port": "RTP-Port",
+              "advertise_host": "Angekündigter HA-Host/IP",
+              "max_dialog_subscription_expires": "Maximale BLF-Abonnementdauer"
+            },
+            "data_description": {
+              "sip_port": "Abhörport für den HA-SIP-Endpunkt. HA akzeptiert SIP-Signalisierung über UDP und TCP an diesem Port.",
+              "rtp_port": "Basis-RTP-UDP-Port für HA-Medien und Relays.",
+              "advertise_host": "Optionale Überschreibung in ESP-Telefonbüchern veröffentlicht. Nützlich, wenn sich HA hinter Routing, NAT, LXC, VPN oder mehreren Subnetzen befindet und die automatisch angekündigte Adresse für ESP-Geräte nicht erreichbar ist.",
+              "max_dialog_subscription_expires": "Maximum dialog/BLF lease, from 60 to 3600 seconds. The initial value remains 60. Longer leases reduce periodic renewals; state changes still notify immediately. A shorter phone request is honored. SIP registration expiry is separate."
+            }
+          },
+          "diagnostics": {
+            "name": "Diagnose",
+            "description": "Anrufdetails, die Protokollierung sensibler Daten und private Audioaufnahmen verwalten.",
+            "data": {
+              "debug_mode": "Detaillierte SIP- und Mediendiagnose",
+              "show_sensitive_data": "Vertrauliche Daten anzeigen (DTMF, PINs usw.)",
+              "media_capture": "Ton privater Anrufe zur Diagnose aufzeichnen"
+            },
+            "data_description": {
+              "debug_mode": "Ergänzt Details zu SIP, RTP und Medien. Für das Anrufrouting auf der Integrationsseite von VoIP Stack die Debug-Protokollierung aktivieren.",
+              "show_sensitive_data": "Eingegebene Ziffern und PINs sind im gespeicherten Protokoll im Klartext sichtbar. In der Aktivität bleiben sie verborgen.",
+              "media_capture": "Zeichnet ausdrücklich private Anrufmedien auf: bis zu 15 Sekunden je Richtung des Browser-Clients und 8 Sekunden je Relay-Abschnitt, gespeichert als WAV/JSON in Medien > Lokale Medien > voip_stack > debug (oder im ersten konfigurierten Medienverzeichnis; Modus 0700) und begrenzt auf 24 Dateien / 64 MiB. Nur für Diagnoseaufzeichnungen aktivieren."
             }
           }
         }
@@ -1339,7 +1355,7 @@
               "data_description": {
                 "max_waiting": "Wie viele Anrufe in dieser Warteschlange warten können.",
                 "max_wait": "Maximale gesamte Wartezeit einschließlich Klingeln und Pausen. 0 hebt die Grenze auf.",
-                "join_when": "Prüfung nur beim Eintritt. Standardmäßig ist der Eintritt erlaubt, solange Platz ist.",
+                "join_when": "Neue Warteschlangen erfordern einen angemeldeten Teilnehmer, der online ist und weder pausiert noch 'Nicht stören' verwendet. Auch besetzte Teilnehmer zählen. Die Prüfung erfolgt nur beim Eintritt.",
                 "join_exclude": "Nur für den benutzerdefinierten Eintritt. Abgemeldete Agenten sind immer ausgeschlossen.",
                 "join_wait": "Null prüft sofort. Eine positive Dauer reserviert einen Platz für die Prüfung.",
                 "stay_when": "Wenn die Bedingung nicht mehr erfüllt ist, beginnt die Wartezeit ohne Agenten.",
@@ -3152,7 +3168,7 @@
     },
     "call_received": {
       "name": "VoIP-Anruf empfangen",
-      "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically.",
+      "description": "Für eine Begrüßung oder ein Tastenmenü einen Automatisierungskontakt auswählen und die anderen Filter leer lassen. Die Aktionen verwenden automatisch den eingehenden Anruf.",
       "fields": {
         "caller": {
           "name": "Caller name or alias",
@@ -3223,7 +3239,7 @@
           "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
         },
         "destination_device": {
-          "name": "Automation contact device",
+          "name": "Gerät des Automatisierungskontakts",
           "description": "Choose an existing Automation contact. Use one destination filter; actions control the same call."
         },
         "destination_entity": {
@@ -4002,7 +4018,7 @@
         },
         "join_when": {
           "name": "Eintritt erlauben",
-          "description": "Prüfung nur beim Eintritt. Standardmäßig ist der Eintritt erlaubt, solange Platz ist."
+          "description": "Neue Warteschlangen erfordern einen angemeldeten Teilnehmer, der online ist und weder pausiert noch 'Nicht stören' verwendet. Auch besetzte Teilnehmer zählen. Die Prüfung erfolgt nur beim Eintritt."
         },
         "join_exclude": {
           "name": "Beim Eintritt ausschließen",
@@ -5165,7 +5181,7 @@
         },
         "transcription_enabled": {
           "name": "Neue Nachrichten transkribieren",
-          "description": "Neue Sprachnachrichten mit dem gewählten Home-Assistant-Dienst transkribieren. Standardmäßig deaktiviert."
+          "description": "Neue Nachrichten mit dem gewählten Spracherkennungsdienst transkribieren. Das Feld abgewählt lassen, um die aktuelle Einstellung beizubehalten."
         },
         "stt_entity_id": {
           "name": "Spracherkennungsdienst"
@@ -5177,6 +5193,20 @@
         "greeting_text": {
           "name": "Begrüßungstext",
           "description": "Die Mailboxstimme liest den Text vor dem Signalton vor. Zum Beispiel \"Bitte hinterlassen Sie nach dem Signalton eine Nachricht.\""
+        }
+      },
+      "sections": {
+        "greeting_and_access": {
+          "name": "Begrüßung und Zugriff",
+          "description": "Die Ansage vor dem Signalton auswählen und eine PIN für den Zugriff von einem anderen Telefon festlegen."
+        },
+        "transcription": {
+          "name": "Transkription",
+          "description": "Festlegen, ob neue Nachrichten transkribiert werden und welcher Spracherkennungsdienst verwendet wird."
+        },
+        "compatibility": {
+          "name": "Kompatibilität",
+          "description": "Ältere Automatisierungen können das Formatfeld behalten. Neue Nachrichten verwenden immer Ogg Opus."
         }
       }
     },

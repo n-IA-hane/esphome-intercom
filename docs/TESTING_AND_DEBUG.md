@@ -503,11 +503,11 @@ logger:
     custom_components.voip_stack: debug
 ```
 
-The **Debug mode** option enables detailed SIP/RTP diagnostics; it does not
-change Home Assistant's logger level and it does not record conversations.
-**Media capture** is a separate explicit option. Disable both after collecting
-the required evidence because logs contain call metadata and captures contain
-conversation audio.
+Open **VoIP Stack > Reconfigure > General settings > Diagnostics**.
+**Detailed SIP and media diagnostics** adds protocol details without changing
+Home Assistant's logger level or recording conversations. **Record private
+call audio for diagnostics** is a separate choice. Disable both after collecting
+the evidence you need. Logs contain call metadata and captures contain conversation audio.
 
 Useful filters:
 

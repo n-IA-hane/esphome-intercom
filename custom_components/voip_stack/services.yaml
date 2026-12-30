@@ -305,7 +305,7 @@ configure_queue:
       fields:
         join_when:
           name: Allow callers to join
-          description: Check at entry only. By default everyone may join until the queue is full.
+          description: New queues require an online, logged-in operator who is neither paused nor in Do Not Disturb. Busy operators count. This check applies at entry only.
           selector:
             select:
               options: [always, logged_in, online, ready, custom]
@@ -2336,55 +2336,70 @@ set_voicemail_settings:
           max: 3600
           mode: box
           unit_of_measurement: s
-    audio_format:
-      name: Recording format
-      description: No longer has an effect. New messages are always saved as Ogg Opus.
-      selector:
-        select:
-          options:
-            - label: WAV
-              value: wav
-            - label: Ogg Opus
-              value: opus
-    transcription_enabled:
-      name: Automatically transcribe voicemail
-      description: Optional. Send newly saved messages to the configured Home Assistant speech-to-text provider. Off by default.
-      selector:
-        boolean: null
-    stt_entity_id:
-      name: Speech-to-text entity
-      selector:
-        entity:
-          domain: stt
-    stt_language:
-      name: Transcription language
-      description: Language code supported by the selected provider.
-      selector:
-        text: null
-    greeting_text:
-      name: Greeting text
-      description: The configured voicemail voice reads this text before the tone. For example, "Please leave your message after the tone."
-      selector:
-        text:
-          multiline: true
-    greeting_media:
-      name: Mailbox greeting
-      description: Optional audio from Home Assistant's media browser, played before the recording tone.
-      selector:
-        media:
-          accept:
-          - audio/*
-    clear_greeting:
-      name: Clear the greeting
-      description: Use the recording tone alone. Do not combine with a new greeting.
-      selector:
-        boolean: null
-    pin:
-      name: Mailbox PIN
-      description: Optional 4 to 10 digits for access from another SIP account. An empty PIN disables that access.
-      selector:
-        text:
-          type: password
+    greeting_and_access:
+      name: Greeting and access
+      description: Choose what callers hear before the tone and set a PIN for access from another phone.
+      collapsed: true
+      fields:
+        greeting_text:
+          name: Greeting text
+          description: The configured voicemail voice reads this text before the tone. For example, "Please leave your message after the tone."
+          selector:
+            text:
+              multiline: true
+        greeting_media:
+          name: Mailbox greeting
+          description: Optional audio from Home Assistant's media browser, played before the recording tone.
+          selector:
+            media:
+              accept:
+              - audio/*
+        clear_greeting:
+          name: Clear the greeting
+          description: Use the recording tone alone. Do not combine with a new greeting.
+          selector:
+            boolean: null
+        pin:
+          name: Mailbox PIN
+          description: Optional 4 to 10 digits for access from another SIP account. An empty PIN disables that access.
+          selector:
+            text:
+              type: password
+    transcription:
+      name: Transcription
+      description: Choose whether to transcribe new messages and which speech provider to use.
+      collapsed: true
+      fields:
+        transcription_enabled:
+          name: Automatically transcribe voicemail
+          description: Send new messages to the selected speech-to-text provider. Leave this field unchecked to keep the current setting.
+          selector:
+            boolean: null
+        stt_entity_id:
+          name: Speech-to-text entity
+          selector:
+            entity:
+              domain: stt
+        stt_language:
+          name: Transcription language
+          description: Language code supported by the selected provider.
+          selector:
+            text: null
+    compatibility:
+      name: Compatibility
+      description: Older automations can keep their recording format field. New messages always use Ogg Opus.
+      collapsed: true
+      fields:
+        audio_format:
+          name: Recording format
+          description: No longer has an effect. New messages are always saved as Ogg Opus.
+          selector:
+            select:
+              options:
+                - label: WAV
+                  value: wav
+                - label: Ogg Opus
+                  value: opus
 send_message:
   name: Send SIP message
   description: Send text or a saved transcript to the registered SIP clients of one account. Acceptance does not confirm reading.

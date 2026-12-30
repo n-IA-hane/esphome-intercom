@@ -34,8 +34,9 @@ call details. The phone can then subscribe again. The expired watch gets
 no new lifetime. A missing or replaced registration cannot receive this
 notification. See [RFC 6665 section 4.2.1.4](https://www.rfc-editor.org/rfc/rfc6665.html#section-4.2.1.4).
 
-Dialog subscriptions keep a 60-second maximum by default. Reconfigure exposes
-**Maximum BLF subscription lease**, accepting 60-3600 seconds. A user may choose
+Dialog subscriptions keep a 60-second maximum by default. Under **Reconfigure >
+General settings > SIP and media network**, set **Maximum BLF subscription lease**
+to a value from 60 to 3600 seconds. A user may choose
 600 or 3600 to reduce periodic renewal traffic. Shorter phone requests are still
 honored. Every state change still sends NOTIFY immediately; a longer lease
 lengthens the interval between periodic full snapshots after a missed update.

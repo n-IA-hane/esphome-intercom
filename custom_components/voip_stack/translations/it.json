@@ -14,39 +14,25 @@
     "step": {
       "user": {
         "title": "VoIP Stack",
-        "description": "Endpoint SIP, bridge/router e registrar locale per telefoni VoIP ESPHome. Home Assistant ascolta automaticamente la segnalazione SIP su UDP e TCP.",
+        "description": "Usa un account SIP per ogni interno. Per chiamare tra due dashboard puoi lasciare le impostazioni di rete predefinite.",
         "data": {
-          "sip_port": "Porta SIP",
-          "rtp_port": "Porta RTP",
-          "advertise_host": "Host/IP HA annunciato",
           "sip_remote_phones": "Telefoni SIP da Internet",
           "assist_intents": "Abilita intent Assist",
           "assist_endpoint_enabled": "Includi assistente vocale",
-          "debug_mode": "Diagnostica SIP e media dettagliata",
-          "media_capture": "Registra audio privato per la diagnostica",
           "experimental_sip_video": "Abilita il video SIP per i client browser",
           "sip_registrar_enabled": "Abilita account SIP locali",
           "trunk_enabled": "Abilita trunk SIP opzionale",
           "default_ringing_timeout": "Durata squillo predefinita",
-          "max_dialog_subscription_expires": "Durata massima sottoscrizione BLF",
-          "show_sensitive_data": "Mostra dati sensibili (DTMF, PIN, ecc.)",
           "assist_max_calls": "Chiamate simultanee alle receptionist"
         },
         "data_description": {
-          "sip_port": "Porta di ascolto dell'endpoint SIP HA. HA accetta signaling SIP sia su UDP sia su TCP su questa porta.",
-          "rtp_port": "Porta UDP RTP base per media e relay HA.",
-          "advertise_host": "Override opzionale pubblicato nelle rubriche ESP. Usalo quando HA è dietro routing, NAT, LXC, VPN o più subnet e l'indirizzo annunciato automaticamente non è raggiungibile dagli ESP.",
           "sip_remote_phones": "Usa il nome host dell'URL esterno di Home Assistant per la segnalazione SIP, l'audio e il video fuori dalla rete locale. I telefoni in LAN mantengono l'indirizzo locale. Inoltra le porte SIP e RTP sul router. Nessuna porta viene aperta automaticamente.",
           "assist_intents": "Usa Assist per telefonare, lasciare messaggi, verificare la disponibilità e gestire Non disturbare, code e deviazioni sul cellulare. Per il motore nativo installa o aggiorna il file della tua lingua in custom_sentences ed esegui conversation.reload. Per un agente IA abilita l'API Assist di Home Assistant.",
           "assist_endpoint_enabled": "Aggiunge un interno SIP collegato direttamente a una pipeline Assist di Home Assistant, senza integrazioni VoIP o listener SIP separati.",
-          "debug_mode": "Aggiunge dettagli su SIP, RTP e media. Non registra l'audio delle chiamate. Per seguire le decisioni di instradamento, abilita la registrazione di debug dalla pagina dell'integrazione VoIP Stack.",
-          "media_capture": "Registra esplicitamente audio privato delle chiamate: fino a 15 secondi per direzione del client browser e 8 secondi per tratta relay, salvati come WAV/JSON in Media > Contenuti multimediali locali > voip_stack > debug (o nella prima cartella multimediale configurata; permessi 0700) e limitati a 24 file / 64 MiB. Mantienilo disabilitato salvo durante una cattura diagnostica.",
           "experimental_sip_video": "Abilita il video opzionale per dispositivi e percorsi compatibili. H.264, VP8 e JPEG nel browser richiedono un contesto sicuro e un browser compatibile. Sugli ESP il supporto dipende dal dispositivo e dal profilo codec configurato: i profili S3 con display supportati ricevono JPEG; i profili P4 possono usare JPEG o H.264. I profili solo audio e solo camera mantengono i rispettivi limiti.",
           "sip_registrar_enabled": "Accetta REGISTER da softphone locali come Zoiper, Linphone o baresip usando account gestiti dai servizi VoIP Stack.",
-          "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
-          "max_dialog_subscription_expires": "Maximum dialog/BLF lease, from 60 to 3600 seconds. The initial value remains 60. Longer leases reduce periodic renewals; state changes still notify immediately. A shorter phone request is honored. SIP registration expiry is separate.",
-          "trunk_enabled": "Show provider/PBX trunk settings. When disabled, no trunk registration or external route starts.",
-          "show_sensitive_data": "Scrive nei log le cifre e i PIN digitati in chiaro. Chi accede ai log salvati può leggerli. Le Attività restano oscurate.",
+          "default_ringing_timeout": "Tempo di squillo per le nuove chiamate, inizialmente 120 secondi. Zero indica durata illimitata. Hanno la precedenza i tempi scelti per il singolo account o per la chiamata. Le chiamate in corso mantengono il limite già assegnato.",
+          "trunk_enabled": "Mostra le impostazioni del trunk del gestore o del centralino. Se disattivato, il trunk non si registra e le chiamate non usano questa linea.",
           "assist_max_calls": "Massimo complessivo per tutte le receptionist, da 1 a 16. VoIP Stack non limita le chiamate agli assistenti interni."
         },
         "sections": {
@@ -102,6 +88,36 @@
               "sip_ipv6_address": "Inserisci un indirizzo IPv6 stabile assegnato a Home Assistant. Lascia vuoto per usare solo IPv4. Nel firewall IPv6 consenti chiamate e flussi multimediali solo dalle reti desiderate.",
               "sip_local_networks": "I telefoni su queste reti usano l'indirizzo locale di Home Assistant. Aggiungi una rete IPv4/IPv6 per voce in formato CIDR, ad esempio 10.20.0.0/16. Questa impostazione non concede l'accesso.",
               "local_redirect_max_hops": "Limite degli inoltri verso account locali verificati. Gli inoltri remoti dei trunk restano rifiutati."
+            }
+          },
+          "network": {
+            "name": "Rete SIP e multimediale",
+            "description": "Configura le porte, l'indirizzo comunicato ai telefoni e il limite delle sottoscrizioni BLF.",
+            "data": {
+              "sip_port": "Porta SIP",
+              "rtp_port": "Porta RTP",
+              "advertise_host": "Host/IP HA annunciato",
+              "max_dialog_subscription_expires": "Durata massima sottoscrizione BLF"
+            },
+            "data_description": {
+              "sip_port": "Porta di ascolto dell'endpoint SIP HA. HA accetta signaling SIP sia su UDP sia su TCP su questa porta.",
+              "rtp_port": "Porta UDP RTP base per media e relay HA.",
+              "advertise_host": "Override opzionale pubblicato nelle rubriche ESP. Usalo quando HA è dietro routing, NAT, LXC, VPN o più subnet e l'indirizzo annunciato automaticamente non è raggiungibile dagli ESP.",
+              "max_dialog_subscription_expires": "Durata massima delle sottoscrizioni BLF da 60 a 3600 secondi, inizialmente 60. Una durata maggiore riduce i rinnovi periodici. I cambi di stato vengono comunicati subito. Il telefono può chiedere una durata più breve. La registrazione SIP ha una scadenza separata."
+            }
+          },
+          "diagnostics": {
+            "name": "Diagnostica",
+            "description": "Controlla i dettagli delle chiamate, i dati sensibili nei log e la registrazione di audio privato.",
+            "data": {
+              "debug_mode": "Diagnostica SIP e media dettagliata",
+              "show_sensitive_data": "Mostra dati sensibili (DTMF, PIN, ecc.)",
+              "media_capture": "Registra audio privato per la diagnostica"
+            },
+            "data_description": {
+              "debug_mode": "Aggiunge dettagli su SIP, RTP e media. Non registra l'audio delle chiamate. Per seguire le decisioni di instradamento, abilita la registrazione di debug dalla pagina dell'integrazione VoIP Stack.",
+              "show_sensitive_data": "Scrive nei log le cifre e i PIN digitati in chiaro. Chi accede ai log salvati può leggerli. Le Attività restano oscurate.",
+              "media_capture": "Registra esplicitamente audio privato delle chiamate: fino a 15 secondi per direzione del client browser e 8 secondi per tratta relay, salvati come WAV/JSON in Media > Contenuti multimediali locali > voip_stack > debug (o nella prima cartella multimediale configurata; permessi 0700) e limitati a 24 file / 64 MiB. Mantienilo disabilitato salvo durante una cattura diagnostica."
             }
           }
         }
@@ -317,8 +333,8 @@
           "inherit_ringing_timeout": "Eredita durata squillo del PBX"
         },
         "data_description": {
-          "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-          "return_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently. An explicit return value overrides the destination account and PBX, including 0 for unlimited; inheritance uses those parent settings.",
+          "inherit_ringing_timeout": "Usa il tempo di squillo del centralino se la chiamata non ha un limite proprio. Disattiva per impostare una durata, anche zero per lo squillo illimitato.",
+          "return_timeout": "Durata dello squillo al rientro dal parcheggio prima di applicare la regola di mancata risposta. Se imposti un valore, prevale su quello dell'account e del centralino. Zero indica durata illimitata. Puoi scegliere la destinazione in modo indipendente.",
           "timeout": "Zero indica durata illimitata."
         }
       },
@@ -333,7 +349,7 @@
           "voicemail_transcription": "Trascrizione della segreteria",
           "phone_services": "Rubrica LDAP",
           "phone_provisioning": "Rilevamento e provisioning telefoni",
-          "esphome_enrollment": "Re-enroll an ESPHome phone"
+          "esphome_enrollment": "Associa di nuovo un telefono ESPHome"
         }
       },
       "phone_services": {
@@ -572,10 +588,10 @@
         }
       },
       "esphome_enrollment": {
-        "title": "Re-enroll an ESPHome phone",
-        "description": "Choose the ESPHome device whose managed SIP account was removed. VoIP Stack creates a new account from its native name and associates it with the existing hardware device.",
+        "title": "Associa di nuovo un telefono ESPHome",
+        "description": "Scegli il dispositivo ESPHome di cui hai rimosso l'account SIP gestito. VoIP Stack crea un nuovo account con il nome del dispositivo e lo associa allo stesso telefono.",
         "data": {
-          "device_id": "ESPHome phone"
+          "device_id": "Telefono ESPHome"
         }
       },
       "did_preview": {
@@ -659,9 +675,9 @@
       "invalid_phone_key_order": "Seleziona ogni tasto esistente esattamente una volta.",
       "invalid_phone_admin_credentials": "Inserisci credenziali amministrative valide per questo telefono.",
       "phone_provisioning_disabled": "Il provisioning è disattivato. Per gestire questo telefono, abilitalo da VoIP Stack > Riconfigura > Rilevamento e provisioning telefoni, poi torna qui.",
-      "managed_esphome_missing": "Select a connected ESPHome phone whose managed SIP account was removed.",
-      "phone_policy_invalid": "Choose a ringing time from 0 to 3600 seconds. Zero means unlimited.",
-      "subscription_expiry_invalid": "Choose a whole number from 60 to 3600 seconds for the BLF lease.",
+      "managed_esphome_missing": "Scegli un telefono ESPHome connesso di cui è stato rimosso l'account SIP gestito.",
+      "phone_policy_invalid": "Scegli una durata dello squillo tra 0 e 3600 secondi. Zero indica durata illimitata.",
+      "subscription_expiry_invalid": "Inserisci un numero intero tra 60 e 3600 secondi per la durata della sottoscrizione BLF.",
       "trunk_caller_id_invalid": "Scegli una policy supportata e un numero o username SIP senza indirizzo né caratteri di controllo.",
       "trunk_inbound_account_invalid": "Seleziona un account SIP locale esistente e abilitato.",
       "trunk_inbound_account_in_use": "Questo account è già associato a un altro trunk abilitato.",
@@ -985,8 +1001,8 @@
         "phone_line_has_keys": "Riassegna o rimuovi i tasti che usano questa linea prima di eliminare l'associazione.",
         "invalid_phone_configuration": "Controlla la configurazione del telefono e i riferimenti selezionati.",
         "phone_groups_invalid": "Seleziona gruppi esistenti. Per crearne uno usa Aggiungi gruppo nelle impostazioni di VoIP Stack.",
-        "phone_policy_invalid": "Choose a valid action and ringing time.",
-        "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
+        "phone_policy_invalid": "Scegli un'azione e una durata dello squillo valide.",
+        "phone_forward_loop": "Scegli una destinazione esterna alla catena di inoltro di questo account.",
         "phone_mailbox_required": "Scegli un account con la segreteria attiva.",
         "invalid_external_number": "Inserisci un numero per riga con sole cifre e un eventuale + iniziale.",
         "phone_transcription_requires_voicemail": "Attiva la segreteria prima di abilitare la trascrizione.",
@@ -1339,7 +1355,7 @@
               "data_description": {
                 "max_waiting": "Quante chiamate possono attendere in questa coda.",
                 "max_wait": "Tempo totale massimo in coda, compresi squilli e pause. 0 elimina il limite.",
-                "join_when": "Controllo solo all'ingresso. Per impostazione iniziale possono entrare tutti fino alla capienza massima.",
+                "join_when": "Nelle nuove code serve almeno un operatore online che abbia effettuato l'accesso, senza pausa né Non disturbare. Conta anche se è occupato. Il controllo vale solo all'ingresso.",
                 "join_exclude": "Solo per ingresso personalizzato. Chi non ha effettuato l'accesso è sempre escluso.",
                 "join_wait": "Zero controlla subito. Un tempo positivo riserva un posto durante la verifica.",
                 "stay_when": "Quando la condizione non è più soddisfatta inizia l'attesa senza operatori.",
@@ -1416,7 +1432,7 @@
         "invalid_extension": "Per l'interno usa al massimo 32 cifre."
       },
       "abort": {
-        "reconfigure_successful": "Group updated"
+        "reconfigure_successful": "Gruppo aggiornato"
       }
     },
     "paging": {
@@ -1464,59 +1480,59 @@
         "user": "Aggiungi rubrica",
         "reconfigure": "Modifica rubrica"
       },
-      "title": "Address book",
+      "title": "Rubrica",
       "step": {
         "user": {
-          "title": "Address book connection",
-          "description": "Copy contacts one way from a CardDAV server. The server stays the master copy. Synced contacts name callers and can be dialed; they never create phones, devices or entities.",
+          "title": "Connessione alla rubrica",
+          "description": "Importa i contatti da un server CardDAV. Le modifiche si fanno sul server. Puoi chiamare i contatti sincronizzati e riconoscere chi chiama. La sincronizzazione non crea telefoni, dispositivi o entità.",
           "data": {
-            "url": "Server or address book URL",
-            "username": "Username",
+            "url": "Indirizzo del server o della rubrica",
+            "username": "Nome utente",
             "password": "Password",
-            "verify_tls": "Verify the server certificate",
-            "allow_http": "Allow unencrypted HTTP"
+            "verify_tls": "Verifica il certificato del server",
+            "allow_http": "Consenti HTTP senza cifratura"
           },
           "data_description": {
-            "url": "A server address finds the address books for you. A direct address book URL is also accepted. Do not put the username or password in the URL.",
-            "password": "Leave empty when editing to keep the saved password.",
-            "verify_tls": "Turn this off only for a server with a self-signed certificate.",
-            "allow_http": "Required for an http:// address. Credentials are then sent without encryption."
+            "url": "Inserisci l'indirizzo del server per trovare le rubriche o l'indirizzo diretto di una rubrica. Non includere nome utente o password nell'indirizzo.",
+            "password": "Durante la modifica lascia il campo vuoto per mantenere la password salvata.",
+            "verify_tls": "Disattiva la verifica solo se il server usa un certificato autofirmato.",
+            "allow_http": "Necessario per un indirizzo http://. Il nome utente e la password verranno inviati senza cifratura."
           }
         },
         "collections": {
-          "title": "Choose address books",
-          "description": "This server has more than one address book. Select the ones to sync.",
+          "title": "Scegli le rubriche",
+          "description": "Il server contiene più rubriche. Seleziona quelle da sincronizzare.",
           "data": {
-            "collections": "Address books"
+            "collections": "Rubriche"
           }
         },
         "options": {
-          "title": "Sync options",
+          "title": "Opzioni di sincronizzazione",
           "data": {
-            "interval_minutes": "Sync interval (minutes)",
-            "share_mode": "Share with phones",
-            "share_categories": "Shared categories",
-            "enabled": "Enabled"
+            "interval_minutes": "Intervallo di sincronizzazione (minuti)",
+            "share_mode": "Condivisione con i telefoni",
+            "share_categories": "Categorie condivise",
+            "enabled": "Attiva"
           },
           "data_description": {
-            "interval_minutes": "From 5 minutes to 24 hours (1440 minutes).",
-            "share_mode": "Caller ID only keeps these contacts off phone screens. They still name callers.",
-            "share_categories": "Used only when sharing by category. Contacts in any listed category are shared.",
-            "enabled": "Turning this off removes the synced contacts until it is turned on again."
+            "interval_minutes": "Da 5 minuti a 24 ore (1440 minuti).",
+            "share_mode": "Con «Solo identificazione chiamante» i contatti identificano chi chiama senza apparire nella rubrica dei telefoni.",
+            "share_categories": "Se condividi per categoria, i telefoni ricevono i contatti che appartengono ad almeno una delle categorie indicate.",
+            "enabled": "Se disattivi la sincronizzazione, i contatti importati scompaiono finché non la riattivi."
           }
         }
       },
       "error": {
-        "cannot_connect": "Could not read an address book from this address. Check the address and that the server is reachable.",
-        "invalid_auth": "The server rejected the username or password.",
-        "tls_error": "The secure connection failed. Check the certificate, or turn off certificate verification for a self-signed server.",
-        "http_not_allowed": "An http:// address needs Allow unencrypted HTTP turned on.",
-        "password_required": "Enter the password again. A saved password is only kept for the same server and username.",
-        "no_collection_selected": "Select at least one address book."
+        "cannot_connect": "Non riesco a leggere la rubrica. Controlla l'indirizzo e verifica che il server sia raggiungibile.",
+        "invalid_auth": "Il server ha rifiutato il nome utente o la password.",
+        "tls_error": "Connessione sicura non riuscita. Controlla il certificato. Disattiva la verifica solo se il server usa un certificato autofirmato.",
+        "http_not_allowed": "Per un indirizzo http:// attiva «Consenti HTTP senza cifratura».",
+        "password_required": "Inserisci di nuovo la password. Quella salvata è valida solo per lo stesso server e lo stesso nome utente.",
+        "no_collection_selected": "Seleziona almeno una rubrica."
       },
       "abort": {
-        "reconfigure_successful": "Address book updated",
-        "already_configured": "This address book is already configured for this username."
+        "reconfigure_successful": "Rubrica aggiornata",
+        "already_configured": "Questa rubrica è già configurata con lo stesso nome utente."
       }
     },
     "physical_phone": {
@@ -1962,8 +1978,8 @@
         "G722": "G.722",
         "PCMA": "G.711 A-law (PCMA)",
         "PCMU": "G.711 µ-law (PCMU)",
-        "L16": "Linear PCM 16-bit (L16)",
-        "L24": "Linear PCM 24-bit (L24)",
+        "L16": "PCM lineare a 16 bit (L16)",
+        "L24": "PCM lineare a 24 bit (L24)",
         "PCM": "PCM (Dahua)"
       }
     },
@@ -2151,9 +2167,9 @@
     },
     "address_book_share_mode": {
       "options": {
-        "caller_id_only": "Caller ID only",
-        "all": "All contacts",
-        "categories": "Selected categories"
+        "caller_id_only": "Solo identificazione chiamante",
+        "all": "Tutti i contatti",
+        "categories": "Categorie selezionate"
       }
     },
     "queue_criteria": {
@@ -2986,7 +3002,7 @@
         }
       },
       "physical_phone_provisioning": {
-        "name": "Provisioning",
+        "name": "Configurazione automatica",
         "state": {
           "pending": "In attesa",
           "waiting_idle": "In attesa della fine della chiamata",
@@ -3008,10 +3024,10 @@
         }
       },
       "pbx_active_calls": {
-        "name": "Active calls"
+        "name": "Chiamate attive"
       },
       "pbx_registered_contacts": {
-        "name": "Registered SIP contacts"
+        "name": "Contatti SIP registrati"
       },
       "queue_waiting": {
         "name": "Chiamanti in attesa"
@@ -3152,7 +3168,7 @@
     },
     "call_received": {
       "name": "Chiamata VoIP ricevuta",
-      "description": "Gestisci una chiamata in arrivo, riproduci un saluto o raccogli cifre. Per scegliere dove far squillare usa la richiesta di destinazione.",
+      "description": "Per un saluto o un menu a tasti, scegli un solo contatto Automazione e lascia vuoti gli altri filtri. Le azioni usano la chiamata in arrivo.",
       "fields": {
         "caller": {
           "name": "Nome o alias di chi chiama",
@@ -3223,7 +3239,7 @@
           "description": "Limite superiore incluso. Inserisci il primo valore nel campo numero o interno."
         },
         "destination_device": {
-          "name": "Dispositivo contatto Automazione",
+          "name": "Dispositivo del contatto Automazione",
           "description": "Seleziona un contatto Automazione esistente. Usa un solo filtro destinazione; le azioni operano sulla stessa chiamata."
         },
         "destination_entity": {
@@ -4002,7 +4018,7 @@
         },
         "join_when": {
           "name": "Consenti l'ingresso",
-          "description": "Controllo solo all'ingresso. Per impostazione iniziale possono entrare tutti fino alla capienza massima."
+          "description": "Nelle nuove code serve almeno un operatore online che abbia effettuato l'accesso, senza pausa né Non disturbare. Conta anche se è occupato. Il controllo vale solo all'ingresso."
         },
         "join_exclude": {
           "name": "Escludi all'ingresso",
@@ -5165,7 +5181,7 @@
         },
         "transcription_enabled": {
           "name": "Trascrivi i nuovi messaggi",
-          "description": "Invia i nuovi messaggi vocali al motore di riconoscimento vocale selezionato in Home Assistant. Disattivato per impostazione predefinita."
+          "description": "Invia i nuovi messaggi al motore di riconoscimento vocale scelto. Lascia il campo deselezionato per mantenere l'impostazione attuale."
         },
         "stt_entity_id": {
           "name": "Motore di riconoscimento vocale"
@@ -5177,6 +5193,20 @@
         "greeting_text": {
           "name": "Testo del saluto",
           "description": "La voce della segreteria legge il testo prima del segnale. Per esempio, «Lasci un messaggio dopo il segnale»."
+        }
+      },
+      "sections": {
+        "greeting_and_access": {
+          "name": "Saluto e accesso",
+          "description": "Scegli cosa sente chi chiama prima del segnale e imposta un PIN per accedere da un altro telefono."
+        },
+        "transcription": {
+          "name": "Trascrizione",
+          "description": "Scegli se trascrivere i nuovi messaggi e quale motore di riconoscimento vocale usare."
+        },
+        "compatibility": {
+          "name": "Compatibilità",
+          "description": "Le automazioni esistenti possono mantenere il campo del formato. I nuovi messaggi usano sempre Ogg Opus."
         }
       }
     },

@@ -31,7 +31,7 @@ async def register_actions(hass):
         hass.services.async_register('voip_stack', name, handler)
 
 
-@pytest.mark.parametrize('language', ['en', 'it', 'de', 'cs', 'pt-BR'])
+@pytest.mark.parametrize('language', ['en', 'it', 'de', 'cs', 'pt-BR', 'fr', 'ar'])
 async def test_all_native_action_sections_load_and_translate(phone_lab, language):
     from homeassistant.helpers.translation import async_get_translations
     from .test_service_action_sections import action_metadata, flat_fields

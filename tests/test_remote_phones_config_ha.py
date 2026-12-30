@@ -24,6 +24,48 @@ DEFAULTS = {
 }
 
 
+@pytest.mark.parametrize("active", ["debug_mode", "show_sensitive_data", "media_capture"])
+async def test_general_settings_keep_network_and_diagnostics_choices_flat(hass, flows, active):
+    saved = {"sip_port": 5070, "rtp_port": 41000, "advertise_host": "10.1.2.3",
+             "max_dialog_subscription_expires": 600, "debug_mode": False, "media_capture": False,
+             "show_sensitive_data": False, "default_ringing_timeout": 0}
+    saved[active] = True
+    entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=7, data=saved)
+    entry.add_to_hass(hass)
+    form = await open_settings(flows, entry)
+    schema = form["data_schema"]
+    assert saved.items() <= schema({}).items()
+    assert schema.schema["network"].options["collapsed"]
+    assert not schema.schema["diagnostics"].options["collapsed"]
+    assert {"sip_port", "rtp_port", "advertise_host", "max_dialog_subscription_expires"} == set(
+        schema.schema["network"].schema.schema)
+    assert {"debug_mode", "media_capture", "show_sensitive_data"} == set(schema.schema["diagnostics"].schema.schema)
+    assert "default_ringing_timeout" in schema.schema and "sip_registrar_enabled" in schema.schema
+    assert schema({"sip_port": 5071}) == schema({"network": {"sip_port": 5071}})
+    result = await flows.async_configure(form["flow_id"], {
+        "network": {"sip_port": 5071}, "diagnostics": {active: False},
+    })
+    assert result["reason"] == "reconfigure_successful"
+    assert {**saved, "sip_port": 5071, active: False}.items() <= entry.data.items()
+    assert not {"network", "diagnostics", "advanced"}.intersection(entry.data)
+
+
+async def test_general_settings_reopen_the_network_section_with_the_rejected_ports(hass, flows):
+    form = await flows.async_init("voip_stack", context={"source": "user"})
+    assert form["data_schema"].schema["diagnostics"].options["collapsed"]
+    rejected = await flows.async_configure(form["flow_id"], {
+        "network": {"sip_port": 5070, "rtp_port": 5070},
+    })
+    assert rejected["errors"] == {"base": "sip_rtp_port_conflict"}
+    network = rejected["data_schema"].schema["network"]
+    assert not network.options["collapsed"]
+    suggested = {key.schema: key.description["suggested_value"] for key in network.schema.schema}
+    assert suggested["sip_port"] == suggested["rtp_port"] == 5070
+    corrected = await flows.async_configure(form["flow_id"], {"network": {"sip_port": 5070, "rtp_port": 40000}})
+    assert corrected["type"] == "create_entry"
+    assert corrected["data"]["sip_port"] == 5070
+
+
 async def test_remote_phones_are_optional_on_an_isolated_lan(hass, flows):
     hass.config.external_url = None
     form = await flows.async_init("voip_stack", context={"source": "user"})
@@ -51,6 +93,15 @@ async def test_native_sip_settings_have_labels_help_and_errors_in_every_language
                 assert texts[f"{prefix}step.user.{section}{name}.{key}"].strip()
         for error in ("invalid_sip_ipv6_address", "invalid_sip_public_address", "invalid_sip_local_networks"):
             assert texts[f"{prefix}error.{error}"].strip()
+        for section, keys in {
+            "network": ("sip_port", "rtp_port", "advertise_host", "max_dialog_subscription_expires"),
+            "diagnostics": ("debug_mode", "media_capture", "show_sensitive_data"),
+        }.items():
+            path = f"{prefix}step.user.sections.{section}"
+            assert texts[f"{path}.name"].strip() and texts[f"{path}.description"].strip()
+            for key in keys:
+                assert texts[f"{path}.data.{key}"].strip()
+                assert texts[f"{path}.data_description.{key}"].strip()
 
 
 async def test_external_url_follows_ha_changes_without_copying_it_into_sip_settings(hass, flows):

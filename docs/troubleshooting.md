@@ -125,7 +125,7 @@ separate events because the phone might decline or time out. A keypad choice
 and its accepted forward share a line when the same automation execution
 establishes that link. Otherwise the log records them separately.
 
-In **VoIP Stack > Reconfigure > General settings**, **Show sensitive data
+In **VoIP Stack > Reconfigure > General settings > Diagnostics**, **Show sensitive data
 (DTMF, PINs, etc.)** is off by default. Enabling it can reveal the actual
 keys entered, including a mailbox PIN, to anyone who can read the saved logs.
 For example, the third line above becomes `[001] DTMF: 101 pressed "1" -> Kitchen`.

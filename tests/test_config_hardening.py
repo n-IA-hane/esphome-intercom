@@ -369,7 +369,7 @@ def test_phone_actions_have_one_device_selector() -> None:
 )
 def test_debug_and_media_capture_options_disclose_separate_behaviors(path: Path) -> None:
     document = json.loads(path.read_text())
-    user_step = document["config"]["step"]["user"]
+    user_step = document["config"]["step"]["user"]["sections"]["diagnostics"]
     debug_title = user_step["data"]["debug_mode"].lower()
     debug_description = user_step["data_description"]["debug_mode"].lower()
     capture_title = user_step["data"]["media_capture"].lower()
@@ -388,6 +388,26 @@ def test_debug_and_media_capture_options_disclose_separate_behaviors(path: Path)
     assert "0700" in capture_description
     assert "24" in capture_description
     assert "64 mib" in capture_description
+
+
+def test_italian_setup_and_address_book_help_is_translated() -> None:
+    english, italian = [json.loads((TRANSLATIONS / f"{language}.json").read_text()) for language in ("en", "it")]
+    for path in (
+        ("config", "step", "esphome_enrollment"),
+        ("config", "step", "parking", "data_description"),
+        ("config", "step", "user", "data_description"),
+        ("config", "step", "user", "sections", "network", "data_description"),
+        ("config_subentries", "address_book"),
+        ("selector", "address_book_share_mode"),
+        ("entity", "sensor", "pbx_active_calls"),
+        ("entity", "sensor", "pbx_registered_contacts"),
+    ):
+        source, translated = english, italian
+        for key in path:
+            source, translated = source[key], translated[key]
+        reference = _leaf_values(source)
+        for key, text in _leaf_values(translated).items():
+            assert text.strip() and (text == "Password" or text != reference[key]), (path, key)
 
 
 @pytest.mark.parametrize("status", [300, 486, 603, 699])

@@ -5,7 +5,7 @@
 
 """Config flow for VoIP Stack."""
 
-from .ha.configuration.form_fields import _port_selector
+from .ha.configuration.form_fields import SectionedSchema, _port_selector
 from .ha.configuration.phone_flow import PhoneSubentryFlowHandler
 from .ha.runtime.entry import integration_services as _integration_services
 
@@ -130,6 +130,10 @@ def _apply_pbx_advanced(user_input, existing):
 
 
 INITIAL_RINGING_TIMEOUT = 120
+GENERAL_FORM_SECTIONS = {
+    "network": {"sip_port", "rtp_port", "advertise_host", CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES},
+    "diagnostics": {CONF_DEBUG_MODE, "show_sensitive_data", CONF_MEDIA_CAPTURE},
+}
 
 
 class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -549,6 +553,12 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
             schema = self.add_suggested_values_to_schema(schema, submitted)
             if "advanced" in errors:
                 schema.schema["advanced"].options["collapsed"] = False
+        schema = SectionedSchema(schema, GENERAL_FORM_SECTIONS, errors=errors)
+        if errors.get("base") == "sip_rtp_port_conflict":
+            schema.schema["network"].options["collapsed"] = False
+        # Never conceal active logging of sensitive input or audio capture.
+        if any((user_input or existing).get(key) for key in GENERAL_FORM_SECTIONS["diagnostics"]):
+            schema.schema["diagnostics"].options["collapsed"] = False
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors,
                                     description_placeholders=placeholders)
 

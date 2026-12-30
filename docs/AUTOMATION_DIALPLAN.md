@@ -24,6 +24,12 @@ native call context without changing every rule at once.
 
 ## Start with the smallest rule
 
+To hear your first greeting, [create a contact called Welcome](#create-your-first-greeting-in-the-editor).
+Choose **VoIP call received** and set only **Automation contact device** to
+**Welcome**. Add **Speak to the caller**, choose a voice provider and type
+your message. Save and call **Welcome** from a phone. The incoming call
+supplies the context that **Run actions** would skip.
+
 For a fixed phone setting, such as "Kitchen rings for 20 seconds, then takes a
 message", use [phone routing defaults](PHONE_ROUTING.md). An automation is useful
 when the result depends on time, presence or a caller's keypad selection.
@@ -113,11 +119,14 @@ all the call triggers together:
 7. Under **Then do**, choose **Add action**, search for **Speak to the caller**,
    and select the VoIP Stack action.
 8. Choose your configured **Text-to-speech provider** and enter a short
-   **Message**, such as `Hello. This is a test.` Leave **Advanced options** closed.
+   **Message**, such as `Hello. This is a test.` Leave **Speech options**,
+   **Time limits** and **Specific call** closed.
 9. Save the automation as `Welcome greeting` and make sure it is enabled.
 10. From your VoIP card or phone, call the phonebook contact **Welcome**.
 
-This example uses the destination name. Any supported caller can reach Welcome.
+The device picker follows the contact if you rename it. The earlier editor
+shown below calls the name filter **Destination**. In the current editor,
+choose **Destination name or alias** if you prefer the name used in the YAML.
 
 ![Call-received trigger with Welcome as its destination](images/automation-call-filter.png)
 
@@ -132,8 +141,9 @@ The provider must be configured and available. TTS provider selection controls
 the greeting voice. Your Assist pipeline independently selects the assistant's
 speech recognition, conversation agent and response voice.
 
-The TTS action needs the provider and message. The less common settings remain
-under Advanced options:
+The TTS action needs the provider and message. The earlier editor shown
+below grouped other settings under **Advanced options**. Use **Speech options**
+to change the language or **Time limits** to change the maximum duration.
 
 ![TTS action with a provider and greeting message](images/automation-tts-action.png)
 
@@ -655,7 +665,7 @@ store is needed.
 | --- | --- |
 | Time without an answer | How long this destination must ring before the trigger fires |
 | Wait for an automation | Maximum wait for a contact to be taken into control, default 30 seconds |
-| Maximum announcement duration | Browser readiness, TTS generation and transmission together, default 120 seconds, under Advanced options |
+| Maximum announcement duration | Browser readiness, TTS generation and transmission together, default 120 seconds, under Time limits |
 | Wait for digits | Input wait after answering, default 10 seconds |
 | Wait without answering | Ringing wait before answering, default 60 seconds |
 
