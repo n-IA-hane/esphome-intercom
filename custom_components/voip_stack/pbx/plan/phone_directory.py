@@ -250,7 +250,7 @@ class PhoneDirectory:
         self.contact_generation += 1
         self.caller_revision = object()
 
-    def _with_lines(self, book):
+    def _with_lines(self, book: "ContactBook | None") -> "ContactBook | None":
         if book is None:
             return None
         return book.with_lines((row.linked_contact_id, row.account_username, row.extension)
