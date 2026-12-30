@@ -38,7 +38,7 @@ class ParkingServices:
         """Resolve HA content for the application's owned playback lease."""
         from ..media.announcement_media import async_audio_stream
 
-        return async_audio_stream(self.__hass, reference)
+        return async_audio_stream(self.__hass, reference, repeat=True)
 
     def release(self) -> None:
         """Release only this host's exact reservation through its lot."""

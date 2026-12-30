@@ -108,7 +108,7 @@ async def waiting_audio(hass: HomeAssistant, policy: QueuePolicy, name: str, pos
             await sleep_until(min(next_update, next_tone), clock=clock)
             continue
         try:
-            async with aclosing(AutomationServices(hass).audio(music)) as source:
+            async with aclosing(AutomationServices(hass).audio(music, repeat=True)) as source:
                 produced = False
                 async for chunk in source:
                     if chunk:

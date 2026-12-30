@@ -313,7 +313,8 @@ async def test_queue_waiting_tone_yields_to_music_and_due_prompts(monkeypatch):
     policy = QueuePolicy(max_wait=60, no_agent_wait=10, retry_delay=1, wrap_up=0,
                          waiting_tone=True, announcement_interval=10,
                          announcements=(QueuePrompt("position", media="position.wav", position=1),))
-    async def recording(_self, name):
+    async def recording(_self, name, *, repeat=False):
+        assert repeat == (name == "music.wav")
         yield name.encode()
 
     monkeypatch.setattr(prompts.AutomationServices, "audio", recording)

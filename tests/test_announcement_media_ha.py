@@ -214,13 +214,19 @@ async def test_incoming_automation_uses_same_file_path(application, media_file):
     assert released
 
 
-@pytest.mark.parametrize('status', [404, 200])
+@pytest.mark.parametrize('status', [404, 200, "stream"])
 async def test_http_error_or_stalled_download_releases_decoder(lab, media_file, aiohttp_server, monkeypatch, status):
     release = asyncio.Event()
     app = web.Application()
     async def serve(request):
         if status == 404:
             return web.Response(status=404)
+        if status == "stream":
+            response = web.StreamResponse()
+            await response.prepare(request)
+            await response.write(b"RIFF")
+            await release.wait()
+            return response
         await release.wait()
         return web.Response(body=b'')
     app.router.add_get('/sound.wav', serve)
@@ -240,7 +246,10 @@ async def test_http_error_or_stalled_download_releases_decoder(lab, media_file, 
                 'call_id':result['call_id'], 'expected_generation':result['generation'], 'timeout':1,
                 'media': {'media_content_id':str(server.make_url('/sound.wav')), 'media_content_type':'audio/wav'},
             },blocking=True,context=context)
-        assert processes and all(p.returncode is not None for p in processes)
+        # Failed or missing headers must not start a decoder. A stalled body
+        # does start one and must still release it on the playback deadline.
+        assert len(processes) == int(status == "stream")
+        assert all(p.returncode is not None for p in processes)
         assert not lab.calls.sessions
     finally:
         release.set()

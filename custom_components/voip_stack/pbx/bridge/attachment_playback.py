@@ -84,33 +84,36 @@ class PlaybackLease:
         if self.task is not None and self.task is not asyncio.current_task():
             await async_wait_for_cleanup(asyncio.gather(self.task, return_exceptions=True))
 
-    async def _run(self) -> None:
-        try:
-            while self.current:
-                frames = False
-                async with aclosing(self.source()) as source:
-                    async def observed() -> AsyncGenerator[bytes, None]:
-                        nonlocal frames
-                        async for chunk in source:
-                            if not self.current:
-                                raise PlaybackRevoked("The playback attachment has changed")
-                            frames = frames or bool(chunk)
-                            yield chunk
-                    if self.source_format is None:
-                        await self.owner.media.play_pcm_stream(observed())
-                    else:
-                        await self.owner.media.play_pcm_stream(observed(), source_format=self.source_format)
+    async def _chunks(self) -> AsyncGenerator[bytes, None]:
+        """Join repeats before framing. Never drain or zero-pad between plays."""
+        while self.current:
+            produced = False
+            async with aclosing(self.source()) as source:
+                async for chunk in source:
                     if not self.current:
                         raise PlaybackRevoked("The playback attachment has changed")
-                    await self.owner.media.drain_output()
-                if self.repeat and not frames:
-                    raise ValueError("The hold recording contains no audio")
-                if not self.repeat:
-                    if self._gap_packets > 0 and self.current:
-                        call_progress(_LOGGER, self.application.session.generation,
-                                      "%s | Audio ran out during playback. Sent %s silent packets",
-                                      self.application.owner, self._gap_packets)
-                    return
+                    if chunk:
+                        produced = True
+                        yield chunk
+            if not self.repeat:
+                return
+            if not produced:
+                raise ValueError("The hold recording contains no audio")
+
+    async def _run(self) -> None:
+        try:
+            async with aclosing(self._chunks()) as stream:
+                if self.source_format is None:
+                    await self.owner.media.play_pcm_stream(stream)
+                else:
+                    await self.owner.media.play_pcm_stream(stream, source_format=self.source_format)
+            if not self.current:
+                return
+            await self.owner.media.drain_output()
+            if self._gap_packets > 0 and self.current:
+                call_progress(_LOGGER, self.application.session.generation,
+                              "%s | Audio ran out during playback. Sent %s silent packets",
+                              self.application.owner, self._gap_packets)
         except PlaybackRevoked:
             return
         except asyncio.CancelledError:

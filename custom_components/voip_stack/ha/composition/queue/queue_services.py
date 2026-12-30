@@ -107,7 +107,7 @@ class QueueServices(QueueTicketLifecycle):
         if state.policy.use_waiting_tone or state.policy.has_waiting_prompts:
             return waiting_audio(self._hass, state.policy, state.name,
                 self.position, self._session.state_runtime.clock, self.ticket.enqueued)
-        return async_audio_stream(self._hass, state.policy.hold_media)
+        return async_audio_stream(self._hass, state.policy.hold_media, repeat=True)
 
     async def announce(self, event: str, *, remaining: float | None = None) -> None:
         from .prompts import announce

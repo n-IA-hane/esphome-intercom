@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import aclosing, suppress
+from contextlib import asynccontextmanager, suppress
 from collections.abc import AsyncGenerator
 from urllib.parse import urlsplit
 
@@ -31,7 +31,8 @@ def tts_audio_output() -> dict[str, str | int]:
     }
 
 
-async def _input_chunks(hass: HomeAssistant, media_id: str) -> AsyncGenerator[bytes]:
+@asynccontextmanager
+async def _media_input(hass: HomeAssistant, media_id: str):
     from homeassistant.components import media_source
     from homeassistant.components.media_player import async_process_play_media_url
     from homeassistant.exceptions import HomeAssistantError
@@ -61,8 +62,9 @@ async def _input_chunks(hass: HomeAssistant, media_id: str) -> AsyncGenerator[by
             await async_wait_for_cleanup(hass.async_create_task(close_opening(), "voip-announcement-discard-input"))
             raise
         try:
-            while chunk := await async_wait_for_cleanup(hass.async_add_executor_job(handle.read, 16384)):
-                yield chunk
+            # Pass the authorized file descriptor to FFmpeg. It can seek for
+            # repeating audio without loading a recording into Python memory.
+            yield handle, None
         finally:
             await async_wait_for_cleanup(hass.async_add_executor_job(handle.close))
         return
@@ -71,56 +73,59 @@ async def _input_chunks(hass: HomeAssistant, media_id: str) -> AsyncGenerator[by
         raise HomeAssistantError("Use an HA media source or an HTTP(S) audio URL")
     async with async_get_clientsession(hass).get(url) as response:
         response.raise_for_status()
-        async for chunk in response.content.iter_chunked(16384):
-            yield chunk
+        yield None, response.content
 
 
-async def async_audio_stream(hass: HomeAssistant, media_id: str) -> AsyncGenerator[bytes]:
-    """Yield bounded 16 kHz mono s16le chunks; release decoder on cancellation."""
+async def async_audio_stream(hass: HomeAssistant, media_id: str, *, repeat: bool = False) -> AsyncGenerator[bytes]:
+    """Decode a local descriptor or an HA-owned download into bounded mono PCM."""
     from homeassistant.components import ffmpeg
     from homeassistant.exceptions import HomeAssistantError
 
-    process = await asyncio.create_subprocess_exec(
-        ffmpeg.get_ffmpeg_manager(hass).binary,
-        "-hide_banner", "-loglevel", "error", "-nostdin",
-        # Fetching and authentication belong to HA. Do not let a downloaded
-        # playlist cause FFmpeg to open more URLs or local files itself.
-        "-protocol_whitelist", "pipe", "-i", "pipe:0",
-        "-map", "0:a:0", "-vn", "-sn", "-dn",
-        "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1",
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-    )
+    async with _media_input(hass, media_id) as (handle, response):
+        # Only the authorized descriptor may be read. A playlist may never
+        # cause the decoder to open a second file or make network requests.
+        source = ("-stream_loop", "-1", "-protocol_whitelist", "fd", "-i", "fd:") if (
+            handle is not None and repeat) else ("-protocol_whitelist", "pipe", "-i", "pipe:0")
+        process = await asyncio.create_subprocess_exec(
+            ffmpeg.get_ffmpeg_manager(hass).binary,
+            "-hide_banner", "-loglevel", "error", "-nostdin", *source,
+            "-map", "0:a:0", "-vn", "-sn", "-dn",
+            "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1",
+            stdin=handle if handle is not None else asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        )
 
-    async def feed():
-        try:
-            async with aclosing(_input_chunks(hass, media_id)) as chunks:
-                async for chunk in chunks:
+        async def feed():
+            try:
+                async for chunk in response.iter_chunked(16384):
                     process.stdin.write(chunk)
                     await process.stdin.drain()
+            finally:
+                process.stdin.close()
+
+        writer = hass.async_create_task(feed(), "voip-announcement-input") if response is not None else None
+        produced = False
+        try:
+            while chunk := await process.stdout.read(4096):
+                produced = True
+                yield chunk
+            if writer is not None:
+                await writer
+            if await process.wait() != 0 or not produced:
+                raise HomeAssistantError("Media could not be decoded as audio")
         finally:
-            process.stdin.close()
+            async def cleanup():
+                if writer is not None:
+                    writer.cancel()
+                if process.returncode is None:
+                    with suppress(ProcessLookupError):
+                        process.kill()
+                if writer is not None:
+                    await asyncio.gather(writer, return_exceptions=True)
+                # A paused stdout pipe can keep wait() pending after the child exits.
+                # Drain bounded chunks before reaping; no playback consumer remains.
+                while await process.stdout.read(4096):
+                    pass
+                await process.wait()
 
-    writer = hass.async_create_task(feed(), "voip-announcement-input")
-    produced = False
-    try:
-        while chunk := await process.stdout.read(4096):
-            produced = True
-            yield chunk
-        await writer
-        if await process.wait() != 0 or not produced:
-            raise HomeAssistantError("Media could not be decoded as audio")
-    finally:
-        async def cleanup():
-            writer.cancel()
-            if process.returncode is None:
-                with suppress(ProcessLookupError):
-                    process.kill()
-            await asyncio.gather(writer, return_exceptions=True)
-            # A paused stdout pipe can keep wait() pending after the child exits.
-            # Drain bounded chunks before reaping; no playback consumer remains.
-            while await process.stdout.read(4096):
-                pass
-            await process.wait()
-
-        await async_wait_for_cleanup(hass.async_create_task(cleanup(), "voip-announcement-cleanup"))
+            await async_wait_for_cleanup(hass.async_create_task(cleanup(), "voip-announcement-cleanup"))

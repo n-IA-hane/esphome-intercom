@@ -25,8 +25,8 @@ class AutomationServices:
         execution = current_execution.get()
         return bool(execution is not None and execution.active and execution.controller == controller)
 
-    def audio(self, reference: str) -> AudioStream:
-        return async_audio_stream(self.__hass, reference)
+    def audio(self, reference: str, *, repeat: bool = False) -> AudioStream:
+        return async_audio_stream(self.__hass, reference, repeat=repeat)
 
     def speech(self, message: str, entity_id: str, language: str | None = None,
                options: Mapping[str, object] | None = None) -> AudioStream:
