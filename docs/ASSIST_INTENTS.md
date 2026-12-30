@@ -82,9 +82,11 @@ off if you prefer to speak first without sending that introduction.
 
 When a colleague starts ringing, you hear the call progress. The internal
 assistant can announce the name using your pipeline's voice. A fast answer
-takes priority. If nobody answers and the call returns to Assist, the
-transfer result goes straight back into the same conversation. You can ask
-for another number without starting over. Home Assistant releases the
+takes priority. If the account always forwards to a mobile, only the mobile
+rings. A no-answer rule tries the desk first, then the mobile. If neither
+answers, the transfer result goes back to the same conversation. You can
+retry or ask for another number. A mobile carrier's voicemail can answer
+the call just like a person. Home Assistant releases the
 conversation history when you leave Assist. This does not erase the PBX call
 log or change your speech provider's retention settings.
 
