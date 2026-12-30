@@ -232,6 +232,9 @@ class VoipCallTrigger(Trigger):
                     f"Call from {payload.get('caller') or 'unknown'} to {payload.get('callee') or 'unknown'}",
                     event.context,
                 )
+                # The completion callback needs the same controller as the
+                # action, including when a destination fails before it rings.
+                observer = self._hass.async_create_task(finish(task, execution, offered_policy), eager_start=False)
             except BaseException:
                 if route_window is not None:
                     route_window.complete(self)
@@ -240,8 +243,6 @@ class VoipCallTrigger(Trigger):
                 current_execution.reset(binding)
             if offered_policy is not None:
                 offered_policy.pending_handlers += 1
-            # Run after dispatch of all listeners, even for an empty HA branch.
-            observer = self._hass.async_create_task(finish(task, execution, offered_policy), eager_start=False)
             runs.add(observer)
             observer.add_done_callback(runs.discard)
 

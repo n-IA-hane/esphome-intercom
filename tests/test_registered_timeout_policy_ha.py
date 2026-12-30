@@ -77,6 +77,7 @@ async def contacts(trunks, replies):
     pytest.param((0, 180), "unavailable", "mailbox", id="one-rang"),
     pytest.param((0, 486), "busy", "mobile", id="one-busy"),
     pytest.param((0,), "unavailable", "blocked", id="outgoing-blocked"),
+    pytest.param((0,), "unavailable", "blocked_terminate", id="outgoing-blocked-terminate"),
     pytest.param((0,), "unavailable", "cancelled", id="caller-cancel"),
     pytest.param((0,), "unavailable", "wire-timeout", id="initial-transaction-silent"),
     pytest.param((100,), "unavailable", "wire-timeout", id="initial-transaction-trying"),
@@ -95,9 +96,15 @@ async def test_empty_queue_automation_respects_progress_of_registered_contacts(
     bind_peer(lab)
     lab.runtime.trunk_configs["remote"]["trunk_did_exceptions"] = [
         {"number": "00990044", "destination": "Reception"}]
-    if expected == "blocked":
-        lab.runtime.transport_config[EXTERNAL_CALL_BLOCKED_ENDPOINTS] = ["bedroom1"]
     config = recipe()
+    if expected in ("blocked", "blocked_terminate"):
+        lab.runtime.transport_config[EXTERNAL_CALL_BLOCKED_ENDPOINTS] = ["bedroom1"]
+        if expected == "blocked_terminate":
+            config["actions"][0]["data"]["on_failure"] = "terminate"
+        else:
+            # The account cannot place an external call. The original
+            # automation can still use its own local mailbox.
+            expected = "mailbox"
     if expected == "wire-timeout":
         lab.runtime.transport_config[SIP_INVITE_TIMEOUT] = 1
         config["actions"][0]["data"]["ringing_timeout"] = 5
@@ -143,8 +150,8 @@ async def test_empty_queue_automation_respects_progress_of_registered_contacts(
                 state = await caller.wait_for_final(timeout=6)
             if expected == "cancelled":
                 assert state == "cancelled"
-            elif expected == "blocked":
-                assert state != "in_call"
+            elif expected == "blocked_terminate":
+                assert state == "sip_480"
             else:
                 assert state == "in_call"
                 voicemail = lab.calls.resource_for(caller.dialog_ids.call_id, "voicemail")

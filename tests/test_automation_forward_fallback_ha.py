@@ -50,9 +50,8 @@ async def test_last_forward_controls_contact_fallback(queue_lab, case, actions, 
     if case == "handled":
         await async_register_services(runtime.hass, {
             "wait_unanswered": async_wait_unanswered, "forward": _handle_sip_forward_service})
-    timeout = 30 if case in {"error", "cancel", "handled"} else 1
     runtime.roster.append(RosterEntry("On call", extension="999", metadata={
-        "virtual_endpoint": "automation", "automation_timeout": timeout, "fallback_destination": "bedroom0"}))
+        "virtual_endpoint": "automation", "automation_timeout": 30, "fallback_destination": "bedroom0"}))
     runtime.runtime.directory.replace(runtime.roster)
     if case == "offline":
         runtime.runtime.endpoints.update("bedroom1", availability="offline")
@@ -85,12 +84,9 @@ async def test_last_forward_controls_contact_fallback(queue_lab, case, actions, 
             assert not runtime.phones[0].invites
             runtime.phones[1].answer()
         if case in {"unknown", "offline", "dnd", "twice", "observe"}:
-            await until(lambda: dialing.done() or runtime.phones[0].invited.is_set() or
-                (app := runtime.calls.resource_for(caller.dialog_ids.call_id, "automation")) is not None
-                and app.deadline is not None and not app.deadline.closed)
-            assert not dialing.done() and not runtime.phones[0].invites
-            session = runtime.calls.get_session(caller.dialog_ids.call_id)
-            assert len([r for r in session.resources if r.name.startswith("deadline:automation:")]) == 1
+            # The script already finished. Observe the actual fallback phone,
+            # not a transient timer that can expire in the same event-loop turn.
+            await asyncio.wait_for(runtime.phones[0].invited.wait(), 2)
         assert await dialing == final
         assert tuple(len(phone.invites) for phone in runtime.phones) == offers
         assert len(run.snapshots) == 1
