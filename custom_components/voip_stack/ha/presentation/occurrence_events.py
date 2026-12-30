@@ -48,16 +48,28 @@ def fire_with_call_context(
     event_type: str,
     payload: dict[str, Any],
     context: Any | None,
-) -> None:
-    """Publish with call provenance while preserving context-free test buses."""
+) -> dict[str, Any]:
+    """Resolve account fields once for this occurrence and its derived events."""
 
     from .account_fields import ha_event_payload
 
     projected = ha_event_payload(hass, payload)
+    fire_projected_event(hass, event_type, projected, context)
+    return projected
+
+
+def fire_projected_event(
+    hass: HomeAssistant,
+    event_type: str,
+    projected: dict[str, Any],
+    context: Any | None,
+) -> None:
+    """Keep each bus listener's event fields separate from the shared projection."""
+    data = projected.copy()
     if context is None:
-        hass.bus.async_fire(event_type, projected)
+        hass.bus.async_fire(event_type, data)
     else:
-        hass.bus.async_fire(event_type, projected, context=context)
+        hass.bus.async_fire(event_type, data, context=context)
 
 
 def fire_call_occurrence(

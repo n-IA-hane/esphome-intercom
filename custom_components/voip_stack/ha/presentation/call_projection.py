@@ -71,6 +71,7 @@ class CallStatePublisher:
         self.registry = registry
         self.delivered = {}
         self.activities = {}
+        self._incoming = {}
         self._active_snapshot = None
         self.unsubscribe = registry.subscribe_committed(self.changed)
 
@@ -81,6 +82,7 @@ class CallStatePublisher:
         if snapshot.phase == SessionPhase.TERMINATED.value:
             self.delivered.pop(token, None)
             self.activities.pop(token, None)
+            self._incoming.pop(token, None)
             return
         with committed_observation(self.registry, snapshot):
             self._active_snapshot = snapshot
@@ -90,6 +92,27 @@ class CallStatePublisher:
                 self.flush(token, snapshot=snapshot, activities=record.activities)
             finally:
                 self._active_snapshot = None
+
+    def should_publish_incoming(self, event, *, incoming: bool) -> bool:
+        """Only suppress repeated projections of an unchanged incoming state."""
+        token = (event.get("call_id"), event.get("generation"))
+        key = (event["scope"], event.get("endpoint_id"))
+        if not incoming or event["event_type"] != "state_changed" or token not in self.delivered:
+            # An admitted offer or a transition starts a new observation for
+            # this view, even on a return route to the same account.
+            if views := self._incoming.get(token):
+                views.pop(key, None)
+            return incoming
+        # A committed leg change can advance both counters without changing
+        # anything visible to this phone or the aggregate SIP bridge.
+        views = self._incoming.setdefault(token, {})
+        previous = views.get(key)
+        if previous is not None and previous.keys() == event.keys() and all(
+            previous[name] == value for name, value in event.items() if name not in {"sequence", "revision"}
+        ):
+            return False
+        views[key] = event
+        return True
 
     def acknowledge(self, session, scope, endpoint_id="", *, snapshot=None):
         # Terminal events still publish after committed cleanup. They must not
@@ -112,6 +135,7 @@ class CallStatePublisher:
         if session is None:
             self.delivered.pop(token, None)
             self.activities.pop(token, None)
+            self._incoming.pop(token, None)
             return
         presentation = dict(snapshot.presentation_facts)
         projections = dict(snapshot.projection_facts)
@@ -202,6 +226,7 @@ class CallStatePublisher:
         self.unsubscribe()
         self.delivered.clear()
         self.activities.clear()
+        self._incoming.clear()
 
 
 def publish_call_projection(

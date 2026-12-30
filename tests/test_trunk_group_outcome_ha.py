@@ -4,10 +4,12 @@ import asyncio
 
 import pytest
 from homeassistant.config_entries import ConfigSubentry
+from homeassistant.core import callback
 from homeassistant.helpers.trigger import TriggerConfig
 
 from custom_components.voip_stack.ha.services import service_handlers as voip_stack
 from custom_components.voip_stack.ha.services import services
+from custom_components.voip_stack.ha.configuration.const import SIP_INCOMING_CALL_EVENT
 from custom_components.voip_stack.ha.configuration.group_config import group_roster_entries, normalize_group_data
 from custom_components.voip_stack.ha.configuration.store import config_entry
 from custom_components.voip_stack.trigger import VoipCallTrigger
@@ -51,6 +53,13 @@ async def test_initial_dtmf_automation_group_rejection_finishes_caller(lab):
     trigger = VoipCallTrigger(lab.hass, TriggerConfig("voip_stack.route_requested",
         options={"trunk": "outcomes"}))
     detach = await trigger.async_attach_runner(select)
+    received = []
+
+    @callback
+    def observe(event):
+        received.append(event.data)
+
+    unsubscribe = lab.hass.bus.async_listen(SIP_INCOMING_CALL_EVENT, observe)
     try:
         async with incoming(lab, "UDP", dtmf=True) as (caller, _):
             result = await invite(lab, caller)
@@ -65,5 +74,13 @@ async def test_initial_dtmf_automation_group_rejection_finishes_caller(lab):
             assert not initial.active_call_id
             assert lab.runtime.browser_phone_states.get(initial.endpoint_id, {}).get("state") != "ringing"
     finally:
+        unsubscribe()
         detach()
         await asyncio.gather(*tasks, return_exceptions=True)
+    assert sorted(data["dest_account_username"] for data in received
+                  if data["event_type"] == "account_offered") == ["bedroom0", "bedroom1"]
+    # A new leg can advance both counters without changing the group's view.
+    states = [{key: value for key, value in data.items() if key not in {"sequence", "revision"}}
+              for data in received if data["event_type"] == "state_changed"]
+    assert {data["state"] for data in states} == {"connecting", "ringing"}
+    assert all(state not in states[:index] for index, state in enumerate(states))

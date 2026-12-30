@@ -11,7 +11,9 @@ from ..runtime.entry import integration_services as _integration_services
 
 
 from . import call_occurrence
-from .occurrence_events import _CANONICAL_STATES, fire_with_call_context, json_event_value
+from .occurrence_events import (
+    _CANONICAL_STATES, fire_projected_event, fire_with_call_context, json_event_value,
+)
 
 
 import logging
@@ -234,8 +236,8 @@ def fire_call_event(
         # Cleanup may already have retired the session. Keep all event types
         # emitted for this terminal occurrence on one native Activity context.
         context = Context()
-    fire_with_call_context(hass, CALL_EVENT, event, context)
-    fire_with_call_context(hass, SIP_CALL_STATE_EVENT, event, context)
+    projected = fire_with_call_context(hass, CALL_EVENT, event, context)
+    fire_projected_event(hass, SIP_CALL_STATE_EVENT, projected, context)
     if scope == "session":
         # Media and phone publication are separate commits. Wake the exact
         # endpoint worker after the authoritative phone state is available;
@@ -248,8 +250,8 @@ def fire_call_event(
         if audio is not None:
             audio.update_event.set()
     if event.get("route_request") or event["state"] == "route_requested":
-        fire_with_call_context(hass, SIP_ROUTE_REQUEST_EVENT, event, context)
-    if event.get("direction") == "incoming" and (
+        fire_projected_event(hass, SIP_ROUTE_REQUEST_EVENT, projected, context)
+    incoming = event.get("direction") == "incoming" and (
         event.get("route_request")
         or event["state"]
         in (
@@ -257,8 +259,11 @@ def fire_call_event(
             CallState.CONNECTING.value,
             CallState.RINGING.value,
         )
-    ):
-        fire_with_call_context(hass, SIP_INCOMING_CALL_EVENT, event, context)
+    )
+    if publisher is not None:
+        incoming = publisher.should_publish_incoming(projected, incoming=incoming)
+    if incoming:
+        fire_projected_event(hass, SIP_INCOMING_CALL_EVENT, projected, context)
     if terminal_summary and registry.claim_terminal_summary(call_id):
         call_progress(_LOGGER, event.get("generation", 0), "%s", call_end_message(event))
         from ..runtime.entity_identity import shared_entity_ids
@@ -266,8 +271,8 @@ def fire_call_event(
         # Recorder filters raw identity before its Logbook describer runs.
         # Associate this one terminal summary with the real PBX Call entity;
         # adding the entity only inside the describer is too late for Activity.
-        summary = dict(event)
+        summary = dict(projected)
         if entity_id := shared_entity_ids(hass)["call_event"]:
             summary["entity_id"] = entity_id
-        fire_with_call_context(hass, SIP_CALL_ENDED_EVENT, summary, context)
+        fire_projected_event(hass, SIP_CALL_ENDED_EVENT, summary, context)
     return event
