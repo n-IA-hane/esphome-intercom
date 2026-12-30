@@ -24,7 +24,8 @@ from ...pbx.dial.dial_attempt import DialAttempt
 from ..presentation.occurrence_events import fire_call_occurrence
 from ...pbx.call.snapshots import CallPrecondition
 from ...pbx.call.application_receipt import ApplicationCommitReceipt
-from ...pbx.call.route_receipt import ForwardAdmissionReceipt
+from ...pbx.call.route_receipt import ForwardAdmissionReceipt, TransferResult
+from ...pbx.plan.errors import PlanAdmissionError
 from ...pbx.call.queries import has_ringing_destination
 from ...pbx.call.phases import SessionPhase
 from ...pbx.call.termination import TerminationIntent
@@ -183,11 +184,12 @@ async def _forward_phone_failure(hass, route, session, endpoint, destination, *,
 
         mobile = mobile_resolver(hass, session.policy.outbound_trunk_id)(endpoint, destination.target)
         if mobile.action is not RouteAction.TRUNK:
-            raise ValueError("The selected mobile or outgoing line is unavailable")
+            raise PlanAdmissionError(mobile.refusal or TerminalReason.UNAVAILABLE,
+                                     "The selected mobile or outgoing line is unavailable")
     return await route.forward(
         call_id=session.call_id,
         destination=mobile.target if mobile else phone_failure_target(hass, destination),
-        on_failure="terminate" if mobile else on_failure,
+        on_failure=on_failure,
         precondition=precondition, expected_state=expected_state, expected_sequence=expected_sequence,
         trunk_id=mobile.trunk_id if mobile else "",
         selection=mobile.selection if mobile else None, configured_number=mobile is not None,
@@ -229,12 +231,14 @@ def dispatch_phone_failure(hass, session, endpoint, destination, *, on_failure="
         operation = session.executor.admit("phone-failure", scope="phone-failure")
     except RuntimeError:
         return None
-    operation.commit(lambda: session.configure_policy(failure_routes=(*attempted, key)))
+    path = (*attempted, key)
+    operation.commit(lambda: session.configure_policy(failure_routes=path))
     token, phase = session.token, session.phase
     async def forward():
         nonlocal operation
         current_phase = phase
         route_token = session.artifacts.route_token
+        receipt = None
         precondition = CallPrecondition.capture(session)
         try:
             if not operation.current or session.phase is not phase:
@@ -266,12 +270,21 @@ def dispatch_phone_failure(hass, session, endpoint, destination, *, on_failure="
                 route_token = session.artifacts.route_token
                 from ...pbx.plan.outcomes import await_forward_result
                 return await await_forward_result(task)
-        except Exception:
-            _LOGGER.exception('Phone failure route failed call_id=%s', token.call_id)
+        except Exception as error:
             if (operation.current and session.phase is current_phase
                     and session.artifacts.route_token is route_token
                     and precondition.matches(session)):
+                # The original application may already own the call again
+                # when the next destination cannot even be offered.
+                if (isinstance(error, PlanAdmissionError) and on_failure == "resume"
+                        and isinstance(receipt, ApplicationCommitReceipt) and receipt.current):
+                    return TransferResult("failed_resumed", reason=error.cause.value, cause=error.cause)
                 operation.terminate(TerminationIntent(TerminalReason.ROUTE_FAILED))
+            _LOGGER.exception('Phone failure route failed call_id=%s', token.call_id)
         finally:
             operation.finish()
+            # Guard cycles until this entire diversion has settled. A later
+            # request in the same conversation may try the same account again.
+            if session.live and session.policy.failure_routes == path:
+                session.configure_policy(failure_routes=attempted)
     return session.create_task(forward(), name=f'phone-failure-route:{len(attempted)}')
