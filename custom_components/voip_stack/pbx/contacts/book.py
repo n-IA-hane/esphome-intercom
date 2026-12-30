@@ -297,26 +297,27 @@ class ContactBook:
         """
         return next((key for key in caller_keys(number, self._region) if key in self._index), "")
 
+    def _number_owners(self, key: str) -> tuple[Contact, ...]:
+        """Resolve source priority once, before applying a viewer's permissions."""
+        tiers = self._index.get(key)
+        return tuple(tiers[min(tiers)].values()) if tiers else ()
+
     def listed_number(self, number: str, viewer: str) -> tuple[Contact, str] | None:
-        """Return the unique visible contact and its original spelling of this number."""
+        """Display only the public number belonging to the caller ID match."""
         key = self._number_key(number)
-        candidates = {identity for tier in self._index.get(key, {}).values() for identity in tier}
-        # A manual directory-only card is published under the imported source.
-        candidates.update(("imported", identity) for source, identity in tuple(candidates)
-                          if source == MANUAL_SOURCE)
-        match = None
-        for _, contact in self.listed_contacts(viewer, candidates):
-            raw = next((item.raw for item in contact.numbers if item.e164 == key), "")
-            if raw:
-                if match is not None:
-                    return None
-                match = contact, raw
-        return match
+        owners = self._number_owners(key)
+        if len(owners) != 1:
+            return None
+        owner = owners[0]
+        source = "imported" if owner.source_id == MANUAL_SOURCE and owner.directory_only else owner.source_id
+        for original, contact in self.listed_contacts(viewer, [(source, owner.id)]):
+            if original is owner:
+                return next(((contact, item.raw) for item in contact.numbers if item.e164 == key), None)
+        return None
 
     def caller_candidates(self, caller: str) -> tuple[Contact, ...]:
         """Return the matching owners in the highest priority source only."""
-        tiers = self._index.get(self._number_key(caller))
-        return tuple(tiers[min(tiers)].values()) if tiers else ()
+        return self._number_owners(self._number_key(caller))
 
     def caller_contact(self, caller: str) -> Contact | None:
         """Use the same unambiguous match for the name and the ringtone."""

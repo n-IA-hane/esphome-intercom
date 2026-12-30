@@ -113,6 +113,18 @@ def mk(cid, source, name, *raws, **kw):
     return Contact(id=cid, source_id=source, name=name, numbers=numbers, **kw)
 
 
+@pytest.mark.parametrize("source", [MANUAL_SOURCE, "first"])
+def test_called_number_uses_the_caller_id_source_before_visibility(source):
+    number = "+9613111111"
+    preferred = mk("primary", source, "Alex", number, share_override="share", visible_to=("desk",))
+    duplicate = mk("secondary", "last", "Jordan", number)
+    policies = {name: SourcePolicy(name, priority, "all") for priority, name in enumerate(("first", "last"))}
+    book = ContactBook([duplicate, preferred], policies, REGION)
+    assert book.caller_contact(number) is preferred
+    assert book.listed_number(number, "desk")[0].display_name() == "Alex"
+    assert book.listed_number(number, "other") is None
+
+
 def test_constants():
     assert ESP_MAX_CONTACTS == 64
     assert DEFAULT_ESP_RESERVE == 8

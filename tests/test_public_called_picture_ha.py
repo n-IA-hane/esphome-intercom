@@ -32,7 +32,7 @@ from custom_components.voip_stack.pbx.contacts.model import AccountLink, Contact
 
 from .support.sip_invite_auth import send_authenticated_invite
 from .test_automation_originate_ha import assert_call_resources_released
-from .test_contact_book_directory_ha import book_lab as book_lab
+from .test_contact_book_directory_ha import book_lab as book_lab, remote
 from .test_contact_photo_http_ha import png
 from .test_phone_profile_cache import supplemental_bundle
 from .test_physical_phone_runtime_ha import (
@@ -72,6 +72,11 @@ async def called_directory(trunks, book_lab, tmp_path):
     contact = Contact("avery", "manual", NAME, share_override="share", account_links=(linked,),
                       numbers=(ContactNumber("+39" + NUMBER, label="cell"),))
     book_lab.store.upsert_manual([contact], person="person.avery")
+    # A synced card with the same mobile must not displace the local person.
+    book_lab.store.replace_partition(book_lab.source_id, [
+        remote(book_lab.source_id, "copy", "Other name", "+39" + NUMBER, share_override="share")])
+    assert sum(any(n.raw == "+39" + NUMBER for n in c.numbers)
+               for c in runtime.directory.contact_book.shared()) == 2
     runtime.contact_photos = PhotoStore(hass, entry.entry_id)
     sources = ContactPhotoSources(hass, entry, runtime,
         lambda: ((phone_endpoint_id(item), item.data) for item in sip_account_subentries(entry)))
