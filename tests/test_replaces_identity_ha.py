@@ -319,6 +319,7 @@ async def test_same_user_replaces_retains_one_call_without_self_absorption(conve
 async def test_public_controls_and_remote_hold_follow_current_uas_wire(
     conversations, monkeypatch, telephone_events,
 ):
+    from homeassistant.core import callback
     from custom_components.voip_stack.ha.composition.native_services import register_native_services
     from custom_components.voip_stack.core.media.local_offer import LocalOfferStatus
     from custom_components.voip_stack.core.dtmf import RtpDtmfDecoder
@@ -366,7 +367,11 @@ async def test_public_controls_and_remote_hold_follow_current_uas_wire(
     old_digits, current_digits, events = [], [], []
     state.original_peer.on_info_dtmf = lambda digit, _duration: old_digits.append(digit)
     peer.on_info_dtmf = lambda digit, _duration: current_digits.append(digit)
-    remove = lab.hass.bus.async_listen(SIP_DTMF_EVENT, lambda event: events.append(dict(event.data)))
+    @callback
+    def record_digit(event):
+        events.append(dict(event.data))
+
+    remove = lab.hass.bus.async_listen(SIP_DTMF_EVENT, record_digit)
     destination = lab.phones[1]
     receive = destination.datagram_received
 
