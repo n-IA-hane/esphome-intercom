@@ -288,6 +288,11 @@ class AssistConversation:
         if event_type in {"stt-vad-end", "stt-end"}:
             if event_type == "stt-end":
                 turn.recognized = str(((event.data or {}).get("stt_output") or {}).get("text") or "")
+                # Core before 2026.12.3 passes whitespace to the conversation
+                # agent. End this turn with Core's own empty-transcript event.
+                if turn.recognized.isspace() and turn.input is not None:
+                    from homeassistant.components.assist_pipeline.error import SpeechToTextError
+                    raise SpeechToTextError(code="stt-no-text-recognized", message="No text recognized")
             if turn.input is not None:
                 turn.input.close()
             return
