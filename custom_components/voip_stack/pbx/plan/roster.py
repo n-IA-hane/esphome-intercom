@@ -381,7 +381,7 @@ def merge_roster_overrides(entries: list[RosterEntry], overrides: list[RosterEnt
     if not overrides:
         return merged
 
-    def keys(row: RosterEntry):
+    def keys(row: RosterEntry) -> Iterable[tuple[str, str]]:
         for alias in {normalize_roster_key(row.id), normalize_roster_key(row.dial_name)}:
             if alias:
                 yield "alias", alias

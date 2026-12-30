@@ -130,7 +130,7 @@ class ApplicationPcmAttachment(ABC):
         if self.closed.is_set():
             return
         # A caller on hold can send music in place of microphone audio.
-        if not self.can_send and getattr(self.application, "reply_preroll_ms", 0):
+        if not self.can_send and getattr(self.application, "reply_preroll_ms", 0) > 0:
             self.counters["rx_suppressed"] += 1
             return
         if self._reply is not None:
