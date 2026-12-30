@@ -109,6 +109,7 @@ async def registered_phones(trunks, tmp_path, request):
                 raise RuntimeError("No free UDP/TCP port in the registered phone range")
             (config / "config").write_text(f"""net_interface 127.0.0.1
 sip_listen 127.0.0.1:{sip_port}
+sip_transports udp,tcp
 call_max_calls 2
 rtp_ports 20000-30000
 audio_player aubridge,nil
