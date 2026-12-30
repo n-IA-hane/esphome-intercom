@@ -612,6 +612,13 @@ class SdpPcmProfileTest(unittest.TestCase):
             audio_only_answer,
             allow_omitted_trailing_media=True,
         )
+        for invalid_offer in (
+            offer.replace("m=video ", "m=audio "),
+            offer.replace("m=video ", "m=application "),
+            offer + "m=application 42000 UDP example\r\n",
+        ):
+            with self.subTest(offer=invalid_offer), self.assertRaises(sdp.SdpError):
+                sdp.validate_sdp_answer(invalid_offer, audio_only_answer, allow_omitted_trailing_media=True)
 
     def test_uac_interop_may_keep_inactive_port_for_removed_video(self) -> None:
         audio = audio_format.AudioFormat(8000, "s16le", 1, 20)

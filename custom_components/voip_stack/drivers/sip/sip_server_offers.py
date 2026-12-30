@@ -277,6 +277,7 @@ class SipServerOffers:
         sdp.validate_sdp_answer(
             offer,
             response.body,
+            allow_omitted_trailing_media=previous.recv_video_format is None and previous.remote_rtp_port > 0,
             allow_inactive_rejected_media_port=int(local_video_rtp_port) == 0,
             allow_video_direction_capability=True,
         )

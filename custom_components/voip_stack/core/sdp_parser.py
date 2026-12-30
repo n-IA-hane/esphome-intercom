@@ -487,21 +487,18 @@ def validate_sdp_answer(
     _answer_connection, _answer_direction, answered = parse_media_sections(answer)
     if not offered:
         raise SdpError("SDP offer has no media sections")
-    if len(answered) > len(offered) or (
-        len(answered) < len(offered) and not allow_omitted_trailing_media
-    ):
+    # Some audio-only phones omit the final optional video section instead
+    # of rejecting it with port zero (RFC 3264 section 6). Only tolerate
+    # that exact shape. The audio still passes every check below.
+    omitted_video = (
+        allow_omitted_trailing_media and len(offered) == 2 and len(answered) == 1
+        and offered[0]["media"] == "audio" and answered[0]["port"] != 0
+        and offered[1]["media"] == "video"
+    )
+    if len(answered) != len(offered) and not omitted_video:
         raise SdpError(
             "SDP answer must preserve the offer's media-section count and order"
         )
-    if allow_omitted_trailing_media and len(answered) < len(offered):
-        # A few PSTN gateways return only the accepted leading audio section
-        # instead of retaining later rejected media with port zero.  This is
-        # not RFC 3264 compliant, but treating those *trailing* sections as
-        # rejected is unambiguous and preserves useful audio interoperability.
-        # Never allow an omitted leading/accepted audio section.
-        omitted = offered[len(answered) :]
-        if not answered or any(section["media"] == "audio" for section in omitted):
-            raise SdpError("SDP answer omitted a required audio media section")
     allowed_directions = {
         "sendrecv": {"sendrecv", "sendonly", "recvonly", "inactive"},
         "sendonly": {"recvonly", "inactive"},

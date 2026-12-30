@@ -2959,6 +2959,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             sdp.validate_sdp_answer(
                 offer_document,
                 answer_document,
+                allow_omitted_trailing_media=current.recv_video_format is None and current.remote_rtp_port > 0,
                 # Some deployed SIP UAs retain their allocated RTP port while
                 # answering an m=video 0 removal with a=inactive. The stream
                 # is still unambiguously disabled, so normalize that legacy

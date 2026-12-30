@@ -339,13 +339,14 @@ advertised to that PBX on outgoing calls:
   reachable unchanged. Existing saved address overrides retain this manual
   behavior. Update the override if the public egress address changes.
 
-Automatic discovery validates every required socket and does not substitute a
-guessed public address or port when discovery fails. STUN mapping discovery is
-not ICE connectivity negotiation or a TURN relay, and does not configure router
-port forwarding or guarantee reachability through every NAT/firewall. Working
-audio through symmetric RTP does not establish that an independent receive-only
-video stream can reach its advertised destination. These per-trunk settings do
-not change ordinary LAN calls.
+Automatic discovery keeps each successful mapping. On a timeout it can
+[fall back to the local media ports](SIP_TRUNK.md#incoming-and-outgoing-media-through-nat)
+if a public address is available. A missing RTCP mapping alone leaves the
+discovered RTP destination usable. STUN checks mappings only. It provides
+no ICE connectivity negotiation or TURN relay and cannot configure router
+port forwarding. A receive-only video stream needs its own reachable
+destination even when symmetric RTP already works for audio. These
+per-trunk settings leave ordinary LAN calls unchanged.
 
 ### Dahua door-station interoperability
 

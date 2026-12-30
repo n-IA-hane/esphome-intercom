@@ -11,7 +11,6 @@ import socket
 import struct
 import re
 from io import BytesIO
-from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
 
@@ -24,7 +23,7 @@ from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient, S
 from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 from .test_sip_audio_recording_ha import isolated_audio as isolated_audio
-from .test_udp_outbound_flow_ha import register_phone, PASSWORD
+from .test_udp_outbound_flow_ha import register_caller, PASSWORD
 
 pytestmark = pytest.mark.ha
 
@@ -124,6 +123,11 @@ async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_caller_transfer_keeps_audio_when_retained_phone_omits_video(trunks, monkeypatch, tmp_path):
+    await exercise_native_transfer(trunks, monkeypatch, "source", None, 501, tmp_path, omit_video=True)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("transferor", ["source", "destination"])
 async def test_worker_clocks_the_retained_phone_after_refer_bye(
     trunks, isolated_audio, monkeypatch, tmp_path, transferor,
@@ -133,7 +137,7 @@ async def test_worker_clocks_the_retained_phone_after_refer_bye(
 
 
 async def exercise_native_transfer(
-    trunks, monkeypatch, transferor, video_case, refer_status, tmp_path, *, destination="bedroom1",
+    trunks, monkeypatch, transferor, video_case, refer_status, tmp_path, *, destination="bedroom1", omit_video=False,
 ):
     """Issue a real REFER, observe both media directions and release the entire call."""
     lab = trunks
@@ -174,7 +178,7 @@ async def exercise_native_transfer(
     transfer_finished = asyncio.Event()
     final_notify_statuses = []
     refused_refers, video_sockets, senders = [], [], []
-    if video_case:
+    if video_case or omit_video:
         from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_TRANSCODING
         from .test_video_originate_unknown_ha import set_configured_video_policy
         lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
@@ -186,6 +190,7 @@ async def exercise_native_transfer(
         for endpoint in _integration_services(lab.hass).get("udp_listener")._dialog_endpoints():
             endpoint.enable_video = True
             endpoint.enable_video_transcoding = video_case == "transcoded"
+    if video_case:
         for host in ("127.0.0.1", "127.0.0.1", "127.0.0.1"):
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sock.bind((host, 0))
@@ -203,20 +208,7 @@ async def exercise_native_transfer(
         caller.video_format = caller.video_formats[0]
         caller.video_direction = "sendonly" if video_case == "transcoded" else "sendrecv"
     try:
-        async def receive_registration(_method=None, *, status=None):
-            async with asyncio.timeout(2):
-                while True:
-                    raw, address = await caller.queue.get()
-                    message = sip.parse_message(raw)
-                    if message.method == "OPTIONS":
-                        caller._send_response_to_request(message, *address, 200, "OK")
-                    elif message.is_response and (status is None or message.status_code == status):
-                        return message, address
-        registering = SimpleNamespace(address=("127.0.0.1", caller.local_sip_port),
-            transport=caller.transport, receive=receive_registration)
-        binding = await register_phone(SimpleNamespace(a=registering, registrar=registrar, lab=lab,
-            listener=("127.0.0.1", lab.runtime.transport_config["sip_port"])),
-            username=account.username, outbound=False, discover=False)
+        binding = await register_caller(lab, caller)
         assert binding.source_host == "127.0.0.1" and binding.source_port == caller.local_sip_port
         assert registrar.registered_contacts(account.username)
         state = await caller.invite(target="bedroom0", remote_host="127.0.0.1",
@@ -382,6 +374,12 @@ async def exercise_native_transfer(
             assert not refused_refers, "Local forwarding must preserve the call without delegating REFER to the provider"
         if transferor == "source":
             assert sip_calls.source_sip_client_for(registry, current.call_id) is retained_client
+            if omit_video:
+                # The default peer answers with just m=audio, even on a video upgrade.
+                first, *offers = lab.phones[0].invites
+                assert b"m=video " not in first.body
+                assert any(sdp.offered_video_formats(offer.body) for offer in offers)
+                assert retained_client.dialog.video_format is None and relay.video_relay is None
         else:
             assert caller.dialog is not None
         assert current is original
@@ -395,6 +393,12 @@ async def exercise_native_transfer(
                 sequence=100, timestamp=32000, ssrc=0x10203040 + (side == "right"), payload=samples))
             await lab.hass.loop.sock_sendto(sock, packet, ("127.0.0.1", getattr(relay, f"{side}_port")))
         await until(lambda: relay.left_tx_packets > 0 and relay.right_tx_packets > 0)
+        if omit_video:
+            async with asyncio.timeout(2):
+                while True:
+                    raw, _ = await target.audio.get()
+                    if rtp.parse_packet(raw).payload == samples:
+                        break
         if ringing:
             async with asyncio.timeout(2):
                 while ringing[-1].payload != samples:
