@@ -279,8 +279,19 @@ async def register_client_capabilities(lab, index, client, capabilities):
         contact_uri=client._initial_contact_uri())
 
 
+async def test_sip_lab_reserves_both_transports_before_endpoint_setup(socket_enabled):
+    import errno
+    from .sip_peer_sockets import reserved_listener
+
+    with reserved_listener(asyncio.get_running_loop()) as port:
+        for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+            with socket.socket(socket.AF_INET, kind) as contender, pytest.raises(OSError) as exc:
+                contender.bind(("0.0.0.0", port))
+            assert exc.value.errno == errno.EADDRINUSE
+
+
 @pytest.fixture
-async def lab(hass, monkeypatch, socket_enabled):
+async def lab(hass, monkeypatch, socket_enabled, request):
     from custom_components.voip_stack.ha.services import service_handlers as voip_stack
     from custom_components.voip_stack.ha.services import services
     from custom_components.voip_stack.ha.automation import automation_call
@@ -322,8 +333,12 @@ async def lab(hass, monkeypatch, socket_enabled):
         probe.bind(("127.0.0.1", 0))
         base_rtp_port = probe.getsockname()[1]
     from custom_components.voip_stack.ha.configuration.duration_config import initialize_duration_config
-    entry = MockConfigEntry(domain="voip_stack", data=initialize_duration_config(
-        {'initial_phone_created': True, 'sip_registrar_enabled': True}))
+    from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO
+    options = getattr(getattr(request.node, "callspec", None), "params", {}).get("trunks")
+    config = {"initial_phone_created": True, "sip_registrar_enabled": True}
+    if options == "video":
+        config[CONF_SIP_VIDEO] = True
+    entry = MockConfigEntry(domain="voip_stack", data=initialize_duration_config(config))
     entry.add_to_hass(hass)
     from homeassistant.config_entries import ConfigSubentry
     for name in ('bedroom0', 'bedroom1'):
@@ -339,23 +354,12 @@ async def lab(hass, monkeypatch, socket_enabled):
         "event", "voip_stack", "voip_stack_call_event", config_entry=entry,
         suggested_object_id="voip_stack_call",
     )
-    calls = CallRegistry(allow_dark_sessions=True)
-    for _ in range(128):
-        sip_port = 10000 + secrets.randbelow(2000)
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp_probe, socket.socket() as tcp_probe:
-                udp_probe.bind(("0.0.0.0", sip_port))
-                tcp_probe.bind(("0.0.0.0", sip_port))
-        except OSError:
-            continue
-        break
-    else:
-        raise RuntimeError("No free UDP/TCP SIP laboratory port")
+    calls = CallRegistry(allow_dark_sessions=not options)
     from custom_components.voip_stack.ha.configuration.config import entry_transport_config
     from custom_components.voip_stack.drivers.sip.streams import PermanentMediaStreams
     runtime = VoipStackRuntime(
         media_streams=PermanentMediaStreams(dual_stack=bool(entry_transport_config(entry).get("sip_ipv6_address"))),
-        transport_config={**entry_transport_config(entry), "sip_port": sip_port, "rtp_port": base_rtp_port,
+        transport_config={**entry_transport_config(entry), "rtp_port": base_rtp_port,
             "advertise_host": "127.0.0.1", 'sip_registrar_enabled': True},
         assist_config={}, trunk_config={}, endpoints=endpoints,
         phones=PhoneAdapterRegistry(hass, endpoints), sip=calls, directory=PhoneDirectory(roster),
@@ -409,7 +413,10 @@ async def lab(hass, monkeypatch, socket_enabled):
     monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", AsyncMock(return_value=[]))
     monkeypatch.setattr("custom_components.voip_stack.ha.composition.conference_ringing.roster_from_peers", lambda *_args: roster)
     monkeypatch.setattr(invite_router, "_roster_from_peers", lambda *_args: roster)
-    assert await endpoint_runtime.async_start_sip_endpoint(hass)
+    from .sip_peer_sockets import reserved_listener
+    with reserved_listener(hass.loop) as port:
+        runtime.transport_config["sip_port"] = port
+        assert await endpoint_runtime.async_start_sip_endpoint(hass)
     registrar = _integration_services(hass).get("registrar")
     for index in range(2):
         await register_shared_phone(obj, index, network=True)

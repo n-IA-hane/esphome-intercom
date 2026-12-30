@@ -18,7 +18,6 @@ from custom_components.voip_stack.ha.presentation.call_occurrence import event_f
 import asyncio
 import re
 import socket
-import secrets
 import struct
 
 import pytest
@@ -61,49 +60,7 @@ def sip_test_account(lab, endpoint_id, *, audio_codecs=None):
 @pytest.fixture
 async def trunks(lab, monkeypatch, request):
     options = getattr(request, "param", False)
-    full_runtime = bool(options)
     audio_codecs = options.get("audio_codecs", ["L16"]) if isinstance(options, dict) else ["L16"]
-    if full_runtime:
-        from unittest.mock import AsyncMock
-        from custom_components.voip_stack.ha.composition import endpoint_runtime
-        from custom_components.voip_stack.ha.sip import invite_router
-        from custom_components.voip_stack.ha.directory import peer_snapshot
-
-        if request.param == "video":
-            from custom_components.voip_stack.ha.configuration.const import CONF_SIP_VIDEO
-            from custom_components.voip_stack.ha.configuration.store import config_entry
-
-            entry = config_entry(lab.hass)
-            lab.hass.config_entries.async_update_entry(entry,
-                data={**entry.data, CONF_SIP_VIDEO: True})
-            lab.runtime.transport_config[CONF_SIP_VIDEO] = True
-
-        # A listener reload replaces both its Calls and the composed services.
-        # Stop the existing endpoint before publishing a replacement; assigning
-        # only runtime.sip leaves the old manager alive and lets its shutdown
-        # clear the newly assigned registry while this fixture retains it.
-        await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
-        # The listener needs the same port on UDP and TCP. Keep it outside
-        # peer media and OS ephemeral ranges to avoid cross-transport collisions.
-        for _ in range(128):
-            selected_port = 10000 + secrets.randbelow(2000)
-            try:
-                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp_probe, socket.socket() as tcp_probe:
-                    udp_probe.bind(("0.0.0.0", selected_port))
-                    tcp_probe.bind(("0.0.0.0", selected_port))
-            except OSError:
-                continue
-            lab.runtime.transport_config["sip_port"] = selected_port
-            break
-        else:
-            raise RuntimeError("No free UDP/TCP port in the SIP laboratory range")
-        # Import before patching, then restore both lookup namespaces on teardown.
-        snapshot = AsyncMock(return_value=[])
-        monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", snapshot)
-        monkeypatch.setattr("custom_components.voip_stack.ha.composition.conference_ringing.roster_from_peers", lambda *_args: lab.roster)
-        monkeypatch.setattr(invite_router, "_roster_from_peers", lambda *_args: lab.roster)
-        assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
-        lab.calls = lab.runtime.sip
     configs = {}
     for index, identity in enumerate(("home", "work")):
         phone = lab.phones[index]
@@ -143,19 +100,10 @@ async def trunks(lab, monkeypatch, request):
     await async_start_sip_trunk(lab.hass, local_ip="127.0.0.1")
     try:
         assert all(await asyncio.gather(*(client.wait_for_registration(timeout=2) for client in sip_trunks(lab.hass).values())))
-        if full_runtime:
-            for index in range(2):
-                await register_shared_phone(lab, index, network=True)
-            from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
-            automation = [row for row in lab.roster if row.metadata.get('virtual_endpoint') == 'automation']
-            lab.roster[:] = [*compose_directory_entries(lab.hass, [], _integration_services(lab.hass).get('registrar').registered_roster_entries()), *automation]
-            lab.runtime.directory.replace(lab.roster)
         yield lab
     finally:
         lab.runtime.browser_documents.close()
         await async_stop_sip_trunk(lab.hass)
-        if full_runtime:
-            await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
 
 
 @pytest.mark.parametrize("identity,index", [("home", 0), ("work", 1)])
