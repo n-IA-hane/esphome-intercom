@@ -392,11 +392,15 @@ def bridge_media_answer[Contract: (SipInvite, SipDialog)](
     updated: Contract, opposite_audio: RtpPeer, *, local_ip: str, audio_port: int,
     video_port: int, video_format: RtpVideoFormat | None, video_direction: str,
     alternatives: tuple[sdp.RtpVideoDirection, ...] = (),
+    opposite_on_hold: bool = False,
 ) -> BridgeSdpAnswer[Contract]:
     """Build the exact directional contract and SDP sent to the offering SIP leg."""
+    # The PBX terminates both dialogs. During a peer's hold it can supply
+    # local audio and accept a resume without propagating a temporary
+    # restriction back into the other leg (RFC 6337 section 5.3).
     audio_direction = sdp.constrained_media_direction(updated.remote_audio_direction,
-        allow_send=opposite_audio.can_send and not updated.remote_audio_connection_held,
-        allow_receive=opposite_audio.can_receive)
+        allow_send=(opposite_on_hold or opposite_audio.can_send) and not updated.remote_audio_connection_held,
+        allow_receive=opposite_on_hold or opposite_audio.can_receive)
     updated = bridge_answer_contract(updated, audio_direction=audio_direction, video_direction=video_direction,
                                      video_port=video_port, video_answer=video_format)
     if alternatives and video_format is not None and video_port and video_direction != "inactive":

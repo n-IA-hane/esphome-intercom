@@ -56,6 +56,90 @@ async def test_worker_clocks_hold_towards_document_and_resumes_sip(worker, lab, 
     assert not worker.ports
 
 
+async def _change_other_phone(phone, operator, sequence, direction):
+    """Send a re-INVITE as the answering phone on its original dialog."""
+    initial = phone.last_request
+    host, port = phone.transport.get_extra_info("sockname")
+    uri = str(sip.parse_sip_uri(initial.header("Contact")))
+    headers = [
+        ("Via", f"SIP/2.0/UDP {host}:{port};branch=z9hG4bK-remote-hold-{sequence};rport"),
+        ("From", initial.header("To") + ";tag=bedroom"),
+        ("To", initial.header("From")), ("Call-ID", initial.header("Call-ID")),
+        ("Contact", f"<sip:bedroom@{host}:{port}>"),
+    ]
+    offer = operator.audio_sdp(phone.rtp_socket.getsockname()[1], 20).replace(
+        "901 1", f"901 {sequence}").replace("a=sendrecv", f"a={direction}").replace(
+        "AVP 96", f"AVP {phone.payload_type}").replace("map:96 ", f"map:{phone.payload_type} ")
+    phone.transport.sendto(sip.build_request("INVITE", uri, headers + [
+        ("CSeq", f"{sequence} INVITE"), ("Content-Type", "application/sdp")], offer.encode()), phone.remote)
+    async with asyncio.timeout(2):
+        while True:
+            answer = next((r for r in phone.requests if r.status_code and r.status_code >= 200
+                           and r.header("CSeq") == f"{sequence} INVITE"), None)
+            if answer is not None:
+                break
+            await asyncio.sleep(.005)
+    assert answer.status_code == 200
+    phone.transport.sendto(sip.build_request("ACK", uri, headers + [("CSeq", f"{sequence} ACK")]), phone.remote)
+    return sdp.parse_sdp(answer.body)["direction"]
+
+
+@pytest.mark.parametrize("worker", [True], indirect=True)
+@pytest.mark.parametrize("first,second", [
+    ("inactive", "sendonly"), ("sendonly", "sendonly"),
+    ("sendonly", "inactive"), ("inactive", "inactive"),
+])
+async def test_two_independent_holds_preserve_the_tone_then_both_voices(lab, worker, first, second):
+    sock = media_socket()
+    port = sock.getsockname()[1]
+    transport, operator = await lab.hass.loop.create_datagram_endpoint(
+        lambda: Operator(port, port, 0, "PCMA"), local_addr=("127.0.0.1", 0))
+    listener = lab.runtime.transport_config["sip_port"]
+    phone = lab.phones[0]
+    try:
+        await operator.register(listener)
+        call_id = await operator.invite("bedroom0", listener)
+        relay = lab.calls.resource_for(call_id, "relay")
+        _, answer = await operator.offer(listener, 3, first)
+        assert answer.status_code == 200
+        await until(lambda: not phone.audio.empty())
+        assert await _change_other_phone(phone, operator, 20, second) == (
+            "inactive" if second == "inactive" else "recvonly")
+        await until(lambda: not relay.right_media.can_send)
+        while not phone.audio.empty():
+            phone.audio.get_nowait()
+        assert await _change_other_phone(phone, operator, 21, "sendrecv") == "sendrecv"
+        async with asyncio.timeout(1):
+            while True:
+                raw, _ = await phone.audio.get()
+                frame = struct.unpack(">320h", rtp.parse_packet(raw).payload)
+                if max(frame) >= 1900:
+                    break
+        _, answer = await operator.offer(listener, 4, "sendrecv")
+        assert sdp.parse_sdp(answer.body)["direction"] == "sendrecv"
+        await until(lambda: relay.left_media.can_send and relay.right_media.can_receive)
+        left = struct.pack(">h", 5678) * 320
+        right = struct.pack(">h", 3571) * 320
+        await lab.hass.loop.sock_sendto(sock, rtp.build_packet(rtp.RtpPacket(96, 2, 640, 42, left)),
+                                       ("127.0.0.1", relay.left_port))
+        await lab.hass.loop.sock_sendto(phone.rtp_socket, rtp.build_packet(
+            rtp.RtpPacket(phone.payload_type, 11, 3520, 100, right)), ("127.0.0.1", relay.right_port))
+        async with asyncio.timeout(2):
+            while rtp.parse_packet((await phone.audio.get())[0]).payload != left:
+                pass
+            while rtp.parse_packet(await lab.hass.loop.sock_recv(sock, 4096)).payload != right:
+                pass
+        phone.remote_hangup(cseq=22)
+        await until(lambda: not lab.calls.sessions)
+        assert_call_resources_released(lab)
+    finally:
+        for session in list(lab.calls.sessions.values()):
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(
+                lab.calls.terminate_call_wait, "test_done"))
+        transport.close()
+        sock.close()
+
+
 @pytest.mark.parametrize("worker", [False, True], indirect=True)
 @pytest.mark.parametrize("direction", ["inactive", "sendonly"])
 async def test_connected_hold_uses_one_rtp_sender_and_yields_to_peer_music(lab, direction, worker):
@@ -107,6 +191,17 @@ async def test_connected_hold_uses_one_rtp_sender_and_yields_to_peer_music(lab, 
             for index in range(3, 6):
                 await transmit(index, 3456)
                 assert set(await receive()) == {3456}
+            if worker:
+                # The last few packets after hold can be the end of a word.
+                # Once they stop, the next ten-second cue must still arrive.
+                async with asyncio.timeout(12):
+                    while True:
+                        frame = await receive()
+                        if any(frame):
+                            assert 1900 <= max(frame) <= 2100
+                            break
+                    while any(await receive()):
+                        pass
 
         _, answer = await operator.offer(listener, 4, "sendrecv")
         assert answer.status_code == 200

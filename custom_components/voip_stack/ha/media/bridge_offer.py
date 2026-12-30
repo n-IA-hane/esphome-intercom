@@ -126,6 +126,7 @@ async def prepare_bridge_offer[Contract: (SipInvite, SipDialog)](
         alternatives = selection.alternatives
         local_video_port = int(getattr(video_relay, f"{side}_port"))
     answer = bridge_media_answer(updated, right_peer, local_ip=local_ip,
+        opposite_on_hold=relay.waiting.holding(getattr(relay, f"{opposite}_media")),
         audio_port=int(getattr(relay, f"{side}_port")), video_port=local_video_port,
         video_format=updated.answer_video_format, video_direction=video_direction, alternatives=alternatives)
     updated = answer.contract

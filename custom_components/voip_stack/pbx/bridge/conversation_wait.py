@@ -24,7 +24,7 @@ class ConversationWait:
         self._feed = feed
         self._ports = (left, right)
         self._select = select
-        self._held_by: object | None = None
+        self._holding = [False, False]
         self._ringing: object | None = None
 
     def port_of(self, leg: CallLeg) -> object | None:
@@ -35,21 +35,22 @@ class ConversationWait:
         return None
 
     def _restore(self) -> None:
-        if self._held_by is None:
+        left_holds, right_holds = self._holding
+        if left_holds == right_holds:
             self._select(None, "", "")
         else:
             left, right = self._ports
-            self._select(right if self._held_by is left else left, "hold", "")
+            self._select(right if left_holds else left, "hold", "")
+
+    def holding(self, port: object) -> bool:
+        """Only hold requested on this leg, independent of the other leg's SDP."""
+        return self._holding[0 if self._ports[0] is port else 1]
 
     def hold(self, port: object, enabled: bool) -> None:
-        if enabled:
-            if self._held_by is port:
-                return
-            self._held_by = port
-        elif self._held_by is port:
-            self._held_by = None
-        else:
+        side = 0 if self._ports[0] is port else 1
+        if self._holding[side] == enabled:
             return
+        self._holding[side] = enabled
         if self._ringing is None:
             self._restore()
 

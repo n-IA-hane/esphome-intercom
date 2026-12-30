@@ -605,6 +605,8 @@ class SipRtpRelay:
             # Decode until we can distinguish actual remote hold music from
             # silence or comfort noise. Never forward a simultaneous packet.
             return False
+        if self.wait_output.held is target and fmt.encoding != "CN":
+            self.wait_output.remote_frame()
         outgoing = target.encoder.fmt
         clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
         setattr(self, side + "_rx_packets", getattr(self, side + "_rx_packets") + 1)
