@@ -341,3 +341,91 @@ async def test_remote_hold_during_assist_greeting_preserves_the_conversation(
     finally:
         held.set()
         await client.close()
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("path,via,name,cause", [
+    ("direct", None, None, None),
+    ("no_answer", "phone", "Target Example", "no_answer"),
+    ("queue", "queue", "Reception", "queue_join_empty"),
+    ("automation", "automation", "On call", None),
+    ("group", "ring_group", "Dispatch", "no_answer"),
+    ("off", None, None, None),
+])
+async def test_native_call_context_follows_committed_route_and_ends_on_bye(
+    isolated_room, hass_storage, tmp_path, monkeypatch, path, via, name, cause,
+):
+    """Check the data actually passed to HA, including chat lifetime and no duplicate greeting."""
+    from dataclasses import replace
+    import json
+    from homeassistant.helpers import chat_session
+    from custom_components.voip_stack.pbx.account.phone_policy import PhonePolicy
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry
+
+    room, hass = isolated_room, isolated_room.hass
+    hass.config.config_dir = str(tmp_path)
+    received, closed = [], []
+
+    async def agent(*, text, conversation_id, **kwargs):
+        received.append((text, conversation_id))
+        chat = chat_session.current_session.get()
+        assert chat and chat.conversation_id == conversation_id
+        chat.async_on_cleanup(lambda: closed.append(conversation_id))
+        response = intent.IntentResponse(language="en")
+        response.async_set_speech("Voice reply")
+        return conversation.ConversationResult(response=response, conversation_id=conversation_id)
+
+    await _install_pipeline(hass, hass_storage, monkeypatch, agent)
+    profile = add_profile(hass, name="Office", extension="1000", pipeline="repeat", advanced_call_context=path != "off")
+    room.roster.append(profile.roster_entry())
+    await register_shared_phone(room, 1, network=True, expires=0)
+    client, _ = await room.caller("bedroom1")
+    await register_client_capabilities(room, 1, client, PHONE_CAPABILITIES)
+    room.runtime.endpoints.update("bedroom1", name="Caller Example", extension="200")
+    room.runtime.endpoints.update("bedroom0", name="Target Example", extension="205")
+    room.phones[0].auto_answer = False
+    dest = "1000"
+    if path == "no_answer":
+        room.runtime.endpoints.update("bedroom0", policy=PhonePolicy.from_data({
+            "ringing_timeout": 1, "no_answer": {"kind": "contact", "target": "1000"}}))
+        dest = "bedroom0"
+    elif path == "automation":
+        room.roster.append(RosterEntry("On call", extension="999", metadata={
+            "virtual_endpoint": "automation", "automation_timeout": 1, "fallback_destination": "1000"}))
+        dest = "999"
+    elif path == "group":
+        room.roster.append(RosterEntry("Dispatch", extension="1010", ha_bridge=True, metadata={
+            "group_type": "ring", "members": ["bedroom0"], "step_timeout": 1, "ring_timeout": 1,
+            "fallback_destination": "1000"}))
+        dest = "1010"
+    elif path == "queue":
+        dest = "401"
+        room.manager.agent_states[room.identity] = dict.fromkeys(("bedroom0", "bedroom1"), "logged_out")
+        room.manager.policies[room.identity] = replace(room.manager.policy(room.identity),
+            join_when="online", fallback_no_agents="1000")
+    room.runtime.directory.replace(room.roster)
+    try:
+        result = await client.invite(target=dest, remote_host="127.0.0.1",
+            remote_sip_port=room.runtime.transport_config["sip_port"], timeout=4)
+        if result in ("ringing", "progress"):
+            result = await client.wait_for_final(timeout=4)
+        assert result == "in_call"
+        call = room.calls.get_session(client.dialog_ids.call_id)
+        app = call.control.application
+        await wait_until(lambda: app.media._accepting_input)
+        assert len(received) == int(path != "off")
+        if received:
+            text, conversation_id = received[0]
+            assert "Caller Example" in text and "caller_id: 200" in text
+            if via:
+                last = json.loads(text.split("call_path: ")[1])[-1]
+                assert last["via"] == via and last["name"] == name and last.get("result") == cause
+            else:
+                assert "call_path:" not in text
+        assert not closed
+        await client.terminate()
+        await wait_until(lambda: not room.calls.sessions)
+        assert closed == [identity for _, identity in received]
+        assert_call_resources_released(room)
+    finally:
+        await client.close()

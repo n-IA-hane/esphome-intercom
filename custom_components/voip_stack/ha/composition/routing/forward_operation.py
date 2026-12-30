@@ -349,6 +349,9 @@ class ForwardOperation:
             entry = self.plan.decision.entry
             fallback = entry.fallback if entry is not None else ""
             if fallback:
+                if entry.group is not None:
+                    self.registry.record_route(session.call_id, action="attempt", source="ring_group",
+                                               destination=entry.display_name, reason=reason)
                 from ...automation.route_decisions import dispatch_route_fallback
                 continuation = dispatch_route_fallback(self.runtime.hass, session, fallback,
                     on_failure=self.plan.on_failure)

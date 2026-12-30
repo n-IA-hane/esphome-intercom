@@ -6,8 +6,7 @@
 """Select one audible offer without changing a connected caller's ownership."""
 
 from ....core.media.waiting_output import ProgressFrames, audible
-from ....core.waiting_tone import ringback_audio
-from ....pbx.bridge.conversation_wait import start_transfer_ringback, transfer_progress
+from ....pbx.bridge.conversation_wait import transfer_progress
 from ....pbx.call.phases import LegPhase
 
 
@@ -71,16 +70,7 @@ class AnsweredProgress:
                 or not any(leg is not offer.destination.leg and leg.phase is LegPhase.RINGING
                     and leg.offer_peer_leg_id == source.driver.leg_id for leg in session.legs.values())):
             return
-        country = group.operation.runtime.hass.config.country or ""
-        if source.application is None:
-            group._stop_ringback = start_transfer_ringback(session, source.driver, country)
-        else:
-            media = source.application.media
-            if (media is not None and media.can_send and media.application is source.application
-                    and media.output_playback.active is None):
-                lease = media.output_playback.start(source.application, lambda: ringback_audio(country),
-                    name=f"answered-remaining-ringback:{id(offer):x}")
-                group._stop_ringback = lease.interrupt
+        group.start_ringback(announce=False)
 
     def close(self):
         self.closed = True

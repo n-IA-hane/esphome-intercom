@@ -34,17 +34,17 @@ async def test_only_this_live_call_context_receives_current_call_tools(lab):
     other, _other_media, other_context = add_assist(lab, "other-call")
     tools = async_get_tools(lab.hass, context, LLM_API_ASSIST)
     assert {tool.name for tool in tools.tools} == {
-        "voip_stack__VoipCurrentCallStatus", "voip_stack__VoipTransferCurrentCall",
-        "voip_stack__VoipHangupCurrentCall", "voip_stack__VoipResumeCurrentCall",
+        "voip_stack__VoipTransferCurrentCall", "voip_stack__VoipHangupCurrentCall",
     }
     assert all(tool.integration == "voip_stack" for tool in tools.tools)
-    status = next(tool for tool in tools.tools if tool.action == "status")
-    assert (await status.async_call(lab.hass, ToolInput(status.name, {}), context)).data["state"] == "in_call"
-    assert (await status.async_call(lab.hass, ToolInput(status.name, {}), other_context)).data["error"] == "call_context_expired"
+    transfer = next(tool for tool in tools.tools if tool.action == "transfer")
+    request = ToolInput(transfer.name, {"destination": "missing"})
+    assert (await transfer.async_call(lab.hass, request, context)).data["error"] == "destination_not_allowed"
+    assert (await transfer.async_call(lab.hass, request, other_context)).data["error"] == "call_context_expired"
     stranger = LLMContext(platform="conversation", context=Context(), language="en", assistant="conversation", device_id=None)
     assert async_get_tools(lab.hass, stranger, LLM_API_ASSIST) is None
     await lab.calls.terminate_call_wait(first.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
-    assert (await status.async_call(lab.hass, ToolInput(status.name, {}), context)).data["error"] == "call_context_expired"
+    assert (await transfer.async_call(lab.hass, request, context)).data["error"] == "call_context_expired"
     assert other.live
 
 

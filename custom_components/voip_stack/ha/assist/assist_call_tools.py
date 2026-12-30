@@ -38,6 +38,15 @@ def call_for_context(hass, context):
     return None
 
 
+def _pending_transfer(session):
+    """The route that installed Assist may still be releasing its previous owner."""
+    claim = session.artifacts.forward_claim
+    if claim is None or not claim.current:
+        return None
+    task = session.state_runtime.task_for(session.call_id, "forward")
+    return task if task is not None and not task.done() else None
+
+
 class CurrentCallTool(Tool):
     """Never accept a model-provided Call-ID, user or privilege selection."""
 
@@ -46,6 +55,7 @@ class CurrentCallTool(Tool):
     def __init__(self, session, application, action, *, contact_numbers=False):
         self.call_id, self.generation = session.call_id, session.generation
         self.application, self.action = application, action
+        self.pending = _pending_transfer(session) if action == "resume" else None
         self.source_id = session.participants.source_endpoint_id
         self.contact_numbers = contact_numbers
         self.name = {"status": "VoipCurrentCallStatus", "transfer": "VoipTransferCurrentCall",
@@ -147,14 +157,15 @@ class CurrentCallTool(Tool):
             from ...pbx.call.termination import TerminationIntent
             registry.request_termination(self.call_id, TerminationIntent(TerminalReason.LOCAL_HANGUP, detail='assist_hangup'), generation=self.generation)
             return {"status": "ending"}
-        task = registry.task_for(self.call_id, "forward")
+        task = _pending_transfer(session)
         if self.action == "resume":
-            if task is not None and not task.done():
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+            if task is None or task is not self.pending:
+                return {"error": "no_pending_transfer"}
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
             return {"status": "resumed" if session.live and application is not None
                     and session.control.application is application else "unavailable"}
-        if task is not None and not task.done():
+        if task is not None:
             return {"error": "transfer_in_progress"}
         runtime = require_runtime_data(hass)
         area_decision = None
@@ -275,6 +286,10 @@ class CurrentCallTool(Tool):
             return {"error": "routing_unavailable"}
         from ...pbx.call.snapshots import CallPrecondition
         from ...pbx.plan.errors import PlanAdmissionError
+        if agent and (turn := application.conversation._turn) is not None:
+            await application.conversation._stop_waiting(turn)
+            if self._current(hass, request.context) is None:
+                return {"error": "call_context_expired"}
         session.update_metadata(assist_transfer_destination=contact.name if contact else destination,
                                 assist_transfer_result="pending")
         try:
@@ -300,9 +315,12 @@ class CurrentCallTool(Tool):
                 return {"error": "call_context_expired"}
             session.update_metadata(assist_transfer_result="destination_not_allowed")
             return {"error": "destination_not_allowed"}
+        # A group can hand the same caller to a second offer. Only its final
+        # outcome tells Assist whether to resume the conversation.
+        from ...pbx.plan.outcomes import await_forward_result
         try:
-            result = await asyncio.shield(task)
-            status = result.status
+            result = await await_forward_result(task)
+            status = result.status if result is not None else "ended"
         except asyncio.CancelledError:
             if not (task.cancelled() and session.live and application is not None
                     and session.control.application is application
@@ -332,10 +350,15 @@ def current_call_tools(hass, context, *, telephone_only=False):
     if telephone_only:
         excluded = INTERNAL_TOOLS
     else:
-        excluded = RECEPTION_TOOLS
+        # A transfer returns its own outcome to this same conversation.
+        # Polling the call at greeting time can trigger a second spoken answer.
+        excluded = (*RECEPTION_TOOLS, "status")
         caller = internal_caller(hass, *current)
         if not caller:
             excluded += (*INTERNAL_TOOLS, "availability", "voicemail")
-    numbers = caller is not None and current[0].routing_permissions.allowed_routes is None
+    session = current[0]
+    if _pending_transfer(session) is None:
+        excluded += ("resume",)
+    numbers = caller is not None and session.routing_permissions.allowed_routes is None
     return [CurrentCallTool(*current, action, contact_numbers=numbers) for action in CALL_TOOLS
             if action in enabled and action not in excluded]

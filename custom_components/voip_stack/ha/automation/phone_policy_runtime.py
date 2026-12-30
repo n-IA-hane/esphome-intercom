@@ -118,6 +118,8 @@ def apply_phone_policy_state(hass, token: CallToken, *, forwarding: bool = False
             route = runtime.forwarding
             if route is None:
                 raise RuntimeError("SIP forwarding is unavailable")
+            registry.record_route(session.call_id, action="attempt", destination=endpoint.name,
+                                  source="phone", reason=TerminalReason.NO_ANSWER)
             await _forward_phone_failure(hass, route, session, endpoint, destination,
                                          on_failure="terminate", precondition=precondition)
         except Exception:

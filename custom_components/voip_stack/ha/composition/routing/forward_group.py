@@ -80,6 +80,8 @@ class ForwardGroup:
         )
         self.branch_results = {}
         self.ringing_indicated = False
+        self._stop_ringback = None
+        self._answered_progress = None
         self.timeout_continuation = None
         self.dial_attempt = None
         self.live_contacts = None
@@ -329,14 +331,57 @@ class ForwardGroup:
 
     def publish_ringing(self):
         session = self.operation.source.session
+        if (self.ringing_indicated or not session.live
+                or self._answered_progress is not None and self._answered_progress.selected is not None):
+            return
+        self.ringing_indicated = True
         if not session.answer_committed:
             self.operation.registry.transition(session.call_id, state=CallState.REMOTE_RINGING,
                 caller=self.operation.invite.caller, callee=self.callee,
                 route_kind=self.route_kind)
-            if not self.ringing_indicated:
-                self.ringing_indicated = True
-                self.dial_attempt.operation.spawn(self.operation.source.driver.indicate("ringing"),
-                    name="source-ringing")
+            self.dial_attempt.operation.spawn(self.operation.source.driver.indicate("ringing"),
+                name="source-ringing")
+            return
+        self.start_ringback(announce=True)
+
+    def start_ringback(self, *, announce):
+        session = self.operation.source.session
+        # A 180 would be too late on an answered dialog. Keep a queue's own
+        # programme (including explicit silence) while calling its operators.
+        if self.operation.queue_offer is not None:
+            return
+        country = self.operation.runtime.hass.config.country or ""
+        source = self.operation.source
+        if source.application is not None:
+            app = source.application
+            if session.control.application is not app or app.media is None:
+                return
+            playing = app.media.output_playback.active
+            if playing is not None and not playing.repeat and playing.task is not None:
+                # The agent may already be speaking when the 180 arrives.
+                # Finish that sentence, then ring only if this offer still owns the call.
+                def spoken(task):
+                    if (self._stop_ringback is cancel and not task.cancelled()
+                            and self.operation.abort.current() and session.control.application is app):
+                        self._stop_ringback = app.start_ringback(country, announce=False)
+
+                def cancel():
+                    playing.task.remove_done_callback(spoken)
+
+                self._stop_ringback = cancel
+                playing.task.add_done_callback(spoken)
+            else:
+                self._stop_ringback = app.start_ringback(country, announce=announce)
+        else:
+            from ....pbx.bridge.conversation_wait import start_transfer_ringback
+            self._stop_ringback = start_transfer_ringback(session, source.driver, country)
+
+    def stop_ringback(self):
+        if self._answered_progress is not None:
+            self._answered_progress.close()
+        stop, self._stop_ringback = self._stop_ringback, None
+        if stop is not None:
+            stop()
 
     def offer_start(self, endpoint_id, *, rang=False):
         if self.operation.queue_offer is not None and endpoint_id:
@@ -413,6 +458,7 @@ class ForwardGroup:
         from ...automation.phone_policy_runtime import dispatch_phone_failure, phone_failure_target
         from ....pbx.plan.plan import ApplicationRequest, StepKind
 
+        self.stop_ringback()
         operation, session = self.operation, self.session
         if not operation.abort.current():
             return
@@ -539,6 +585,11 @@ class ForwardGroup:
             if outbound.offer_progress is None:
                 outbound.offer_progress = participant.driver.bind_offer_progress(
                     self.operation.source.driver, operation=owner.operation)
+                if self.session.answer_committed and self.operation.queue_offer is None:
+                    from .answered_progress import AnsweredProgress
+                    if self._answered_progress is None:
+                        self._answered_progress = AnsweredProgress(self)
+                    outbound.offer_progress.answered_progress = self._answered_progress
         # A visible offer already belongs to its installed Dial. Keep this
         # preparation synchronous; waiting for its winner happens after flush.
         with self.operation.registry.state_operation():
@@ -626,12 +677,19 @@ class ForwardGroup:
         return fork_result, winner, pickup_gate, browser_decision
 
     async def adopt_winner(self, winner):
+        from ....pbx.call.phases import LegPhase
+
         binding = winner.admitted_candidate(
             self.dial_attempt, present=partial(counterpart_display, endpoint=self.endpoints.get(winner.endpoint_id)),
         )
         if binding is None:
             return False
         participant = binding.leg
+        # End the local indication before preparing the handoff. A failed
+        # candidate can leave another ringing offer on this same Dial.
+        stop, self._stop_ringback = self._stop_ringback, None
+        if stop is not None:
+            stop()
 
         def committed(receipt):
             undo_endpoint = binding.bind_connection(receipt) if binding.bind_connection is not None else None
@@ -646,12 +704,21 @@ class ForwardGroup:
                 on_connected=lambda _receipt: self.dial_attempt.complete_adoption(winner))
             return self.dial_attempt.owns_adoption(winner)
         finally:
+            if (stop is not None and self.dial_attempt.accepting and self.operation.abort.current()
+                    and (self._answered_progress is None or self._answered_progress.selected is None)
+                    and any(leg is not participant and leg.phase is LegPhase.RINGING
+                        and leg.offer_peer_leg_id == self.operation.source.driver.leg_id
+                        for leg in self.session.legs.values())):
+                self.start_ringback(announce=False)
             if binding.drain_after_connection is not None:
                 await binding.drain_after_connection()
 
     async def run(self):
         await self.prepare()
-        fork_result, winner, pickup_gate, browser_decision = await self.select_winner()
+        try:
+            fork_result, winner, pickup_gate, browser_decision = await self.select_winner()
+        finally:
+            self.stop_ringback()
         if fork_result.retirement is not None:
             self.finish_route_retirement(fork_result.retirement)
             return TransferResult("started", browser_decision.destination)

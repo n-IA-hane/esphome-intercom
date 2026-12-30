@@ -334,7 +334,10 @@ class PreparedMediaConnection:
         try:
             from .connection_negotiation import prepare_retained_audio, prepare_retained_source
             if not provisional:
-                source_update = await prepare_retained_audio(hass, media)
+                # Application pickup keeps a PCM attachment. Only a retained
+                # peer can have inherited a departing browser's negotiated hold.
+                if isinstance(media, LocalMediaEndpoint):
+                    source_update = await prepare_retained_audio(hass, media)
                 if source_update is None and not deferred_video:
                     source_update = await prepare_retained_source(hass, media, remote_invite)
             if source_update is not None:

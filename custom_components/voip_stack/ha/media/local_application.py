@@ -130,6 +130,22 @@ class LocalCallApplication:
         """The current consumer available to this application's PCM policy."""
         return self.media
 
+    def ringing_audio(self, country):
+        """Local audio for a new offer after this application answered."""
+        from ...core.waiting_tone import ringback_audio
+        return ringback_audio(country)
+
+    def start_ringback(self, country, *, announce):
+        media = self.media
+        if (media is None or not media.can_send or media.application is not self
+                or media.output_playback.active is not None):
+            return None
+        # A replacement branch can ring after the first one's announcement.
+        from ...core.waiting_tone import ringback_audio
+        audio = self.ringing_audio if announce else ringback_audio
+        lease = media.output_playback.start(self, lambda: audio(country), name="answered-call-ringback")
+        return lease.interrupt
+
     async def retire_for_route(self, *, pending_browser=False):
         await self.close("forwarded")
         self.session.state_runtime.release_resource(self.session.call_id,

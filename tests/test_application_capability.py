@@ -227,7 +227,9 @@ class PipelinePort:
         self.turns = 0
 
     def open(self):
+        from contextlib import nullcontext
         self.operations.append("open")
+        return nullcontext()
 
     async def opening(self):
         self.operations.append("opening")

@@ -12,7 +12,7 @@ uses its VoiceCommandSegmenter to retain the first syllable.
 from __future__ import annotations
 
 import asyncio
-from contextlib import aclosing
+from contextlib import aclosing, contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from collections import deque
@@ -29,7 +29,7 @@ from ...core.audio_format import LOCAL_PCM_FORMAT
 from ...core.task_runtime import create_deferred_task
 from ..media.local_call_media import LocalCallMedia
 from ...core.media.pcm_input import PcmInput
-from ..media.announcement_media import tts_audio_output
+from ..media.announcement_media import speech_stream, tts_audio_output
 
 ASSIST_PCM_FORMAT = LOCAL_PCM_FORMAT
 _LOGGER = logging.getLogger(__name__)
@@ -39,6 +39,11 @@ _SPEECH_GATE_PREROLL_FRAMES = round(1500 / ASSIST_PCM_FORMAT.frame_ms)
 _SPEECH_GATE_START_SECONDS = 0.2
 _SPEECH_GATE_START_PROBABILITY = 0.5
 _CALL_NOISE_SUPPRESSION_LEVEL = 1
+_TRANSFER_CUES = {
+    "ar": "سأوصلك بـ {name}.", "cs": "Spojuji s {name}.", "de": "Ich verbinde mit {name}.",
+    "en": "Connecting you to {name}.", "fr": "Je vous passe {name}.",
+    "it": "Ti passo {name}.", "pt": "Vou transferir para {name}.",
+}
 
 
 async def _speech_chunks(source: AsyncGenerator[bytes]) -> AsyncGenerator[bytes]:
@@ -324,6 +329,37 @@ class AssistConversation:
             raise RuntimeError("Assist TTS stream is unavailable")
         await self._call.play(_speech_chunks(stream.async_stream_result()))
 
+    async def transfer_audio(self, country: str, destination: str) -> AsyncGenerator[bytes]:
+        """Prefix real ringback with at most one short, interruptible confirmation."""
+        from ...core.waiting_tone import ringback_audio
+
+        # A voice provider can already be speaking before it requests the
+        # transfer. Never read a number, SIP URI or private routing detail.
+        name = _metadata_value(destination, "").replace("\u2019", "'")
+        if (not self._turn or self._turn.output is None) and name and len(name) <= 80 and all(
+                c.isalpha() or c in " .'-" for c in name):
+            try:
+                pipeline = configured_pipeline(self.hass, self.pipeline_id)
+                language = pipeline.tts_language or pipeline.language
+                cue = _TRANSFER_CUES.get(language.split("-")[0])
+                if pipeline.tts_engine and cue:
+                    voice = {"voice": pipeline.tts_voice} if pipeline.tts_voice else None
+                    stream = speech_stream(self.hass, cue.format(name=name), pipeline.tts_engine, language, voice)
+                    async with aclosing(stream):
+                        # The SIP offer is already running. A slow voice service
+                        # must yield to the local indication or an immediate answer.
+                        async with asyncio.timeout(.5):
+                            first = await anext(stream, b"")
+                        if first:
+                            yield first
+                            async for chunk in stream:
+                                yield chunk
+            except Exception as error:
+                _LOGGER.debug("Assist transfer announcement unavailable (%s)", type(error).__name__)
+        async with aclosing(ringback_audio(country)) as source:
+            async for chunk in source:
+                yield chunk
+
     async def _finish_tts_turn(self) -> None:
         turn = self._turn
         if turn is not None:
@@ -465,11 +501,20 @@ class AssistServices:
         conversation = self.__conversation
         return not conversation.detached and not conversation.media.closed.is_set()
 
-    def open(self) -> None:
+    @contextmanager
+    def open(self):
+        """Keep HA's native chat alive across silent waits and unsuccessful transfers."""
         from homeassistant.helpers import chat_session
         self.__call.require_current()
         with chat_session.async_get_chat_session(self.__conversation.hass, context=self.__conversation.context) as session:
             self.__conversation_id = session.conversation_id
+            try:
+                yield
+            finally:
+                # The call owns this fresh conversation. Let HA drop its
+                # chat log and registered agent state as soon as Assist leaves.
+                session.async_cleanup()
+                self.__conversation_id = ""
 
     async def opening(self) -> None:
         await self.__call.wait_current()

@@ -79,7 +79,10 @@ async def test_assist_noanswer_retains_same_consumer_context_media_and_call(queu
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_assist_successful_forward_retires_only_old_consumer_and_commits_bridge(queue_lab, monkeypatch):
+    from .support.answered_ringback import check_sip_progress
+
     lab = queue_lab
+    lab.hass.config.country = "IT"
     client, audio = await enter_assist(lab, monkeypatch)
     registry, call_id = lab.calls, client.dialog_ids.call_id
     application = registry.resource_for(call_id, "assist_application")
@@ -102,6 +105,7 @@ async def test_assist_successful_forward_retires_only_old_consumer_and_commits_b
     assert application.conversation.context is context and application.conversation.detached
     assert registry.resource_for(call_id, "relay") is not media
     assert len(lab.phones[0].invites) == 1
+    await check_sip_progress(lab.phones[0], audio)
     dialog = client.dialog
     sample_count = dialog.send_format.audio_format.nominal_frame_bytes // 2
     for index in range(5):
@@ -502,5 +506,43 @@ async def test_authenticated_sip_call_to_assist_controls_only_caller_and_transfe
         assert len(lab.phones[0].invites) == 1 and not lab.phones[1].invites
         assert app.conversation.detached
     finally:
+        await client.terminate()
+        await wait_until(lambda: not lab.calls.sessions)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("answer", [True, False])
+async def test_assist_waits_for_the_last_group_destination(queue_lab, monkeypatch, answer):
+    """The first refusal must not report a successful transfer or start a new turn."""
+    from homeassistant.helpers.llm import ToolInput
+    from custom_components.voip_stack.ha.assist.assist_call_tools import current_call_tools
+    from .test_assist_profiles_ha import call_context
+
+    lab = queue_lab
+    lab.roster.append(RosterEntry("Dispatch", extension="1700", ha_bridge=True, metadata={
+        "group_type": "ring", "members": ["bedroom0"], "step_timeout": 1, "ring_timeout": 1,
+        "fallback_destination": "bedroom1"}))
+    lab.runtime.directory.replace(lab.roster)
+    lab.phones[0].final_status = 486
+    lab.phones[1].auto_answer = False
+    client, _ = await enter_assist(lab, monkeypatch)
+    session = lab.calls.get_session(client.dialog.call_id)
+    app = session.control.application
+    context = app.conversation.context
+    transfer = next(t for t in current_call_tools(lab.hass, context) if t.action == "transfer")
+    task = asyncio.create_task(transfer.async_call(lab.hass,
+        ToolInput(transfer.name, {"destination": "Dispatch"}), call_context(context)))
+    try:
+        await asyncio.wait_for(lab.phones[1].invited.wait(), 3)
+        assert not task.done()
+        lab.phones[1].final_status = 200 if answer else 486
+        lab.phones[1].answer()
+        result = await asyncio.wait_for(task, 3)
+        assert result.data == ({"status": "connected"} if answer else {"status": "not_answered", "resumed": True})
+        assert session.live
+        assert (session.control.application is app) == (not answer)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
         await client.terminate()
         await wait_until(lambda: not lab.calls.sessions)

@@ -36,6 +36,13 @@ class AssistCall(LocalCallApplication):
     async def resume(self):
         self.require_current()
 
+    def ringing_audio(self, country):
+        destination = self.session.metadata.get("assist_transfer_destination", "")
+        if (self.conversation is not None and self.telephone_agent is None
+                and self.session.metadata.get("assist_transfer_result") == "pending"):
+            return self.conversation.transfer_audio(country, destination)
+        return super(AssistCall, self).ringing_audio(country)
+
     async def release_media_for_forward(self):
         if self.policy is not None:
             self.policy.stopping("forwarded")

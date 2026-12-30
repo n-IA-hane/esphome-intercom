@@ -817,7 +817,8 @@ def test_spoken_turn_gates_call_details_without_changing_audio_input() -> None:
         def async_get_chat_session(_hass, conversation_id=None, *, context):
             assert context is session.conversation.context
             yield types.SimpleNamespace(
-                conversation_id=conversation_id or "conversation-spoken"
+                conversation_id=conversation_id or "conversation-spoken",
+                async_cleanup=lambda: captured.update(cleaned=True),
             )
 
         chat_session_module = types.ModuleType("homeassistant.helpers.chat_session")
@@ -837,6 +838,7 @@ def test_spoken_turn_gates_call_details_without_changing_audio_input() -> None:
 
         assert "conversation_extra_system_prompt" not in captured
         assert captured["conversation_id"] == "conversation-spoken"
+        assert captured["cleaned"]
         assert captured["audio_settings"].is_vad_enabled is True
         assert captured["first_frame"] == b"first-preroll-frame"
         assert turns == (["call_details", "audio"] if enabled else ["audio"])

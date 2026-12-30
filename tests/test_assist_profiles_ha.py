@@ -336,7 +336,8 @@ async def test_internal_extension_uses_assist_without_an_approved_list(conversat
         assert application.telephone_agent is None
         assert session.routing_permissions.allowed_routes is None
         tools = current_call_tools(lab.hass, application.conversation.context)
-        assert {"status", "hangup", "transfer", "resume"} <= {tool.action for tool in tools}
+        assert {"hangup", "transfer"} <= {tool.action for tool in tools}
+        assert {"status", "resume"}.isdisjoint(tool.action for tool in tools)
         transfer = next(tool for tool in tools if tool.action == "transfer")
         response = (await transfer.async_call(lab.hass, llm.ToolInput(transfer.name, {"destination": "bedroom1"}),
                                              call_context(application.conversation.context))).data
@@ -366,10 +367,10 @@ async def test_two_live_profiles_isolate_context_history_tools_and_limits(conver
     assert office_session != public_session
     assert not current_call_tools(lab.hass, public.context)
     private = current_call_tools(lab.hass, office.context)
-    assert [tool.action for tool in private] == ["status", "transfer", "hangup", "resume"]
+    assert [tool.action for tool in private] == ["transfer", "hangup"]
     context = call_context(public.context)
     api = await llm.async_get_api(lab.hass, receptionist.API_ID, context)
-    assert [tool.action for tool in api.tools] == ["status", "transfer", "resume"]
+    assert [tool.action for tool in api.tools] == ["status", "transfer"]
     assert "bedroom0" in api.api_prompt and "bedroom1" not in api.api_prompt
     for wrong in (call_context(office.context), replace(context, agent_id="conversation.other"),
                   replace(context, platform="ollama"), replace(context, device_id="other")):
@@ -665,7 +666,7 @@ async def test_telephone_only_native_stt_chat_log_and_tts_skip_generic_intents(
     assert len(provider.agent.inputs) == 2
     for user_input, api in provider.agent.inputs:
         assert user_input.conversation_id == conversation_id and user_input.text == "Please connect Sales"
-        assert [tool.action for tool in api.tools] == ["status", "transfer", "resume"]
+        assert [tool.action for tool in api.tools] == ["status", "transfer"]
         assert api.llm_context.context is current.context
         assert voip_llm.async_get_tools(lab.hass, api.llm_context, llm.LLM_API_ASSIST) is None
         with pytest.raises(HomeAssistantError):

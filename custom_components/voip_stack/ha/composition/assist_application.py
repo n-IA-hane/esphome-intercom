@@ -71,6 +71,59 @@ async def prepare_assist_application(hass, request):
     _admit_assist(hass, request)
 
 
+def _call_path(hass, request, profile):
+    """Project committed events, never SIP URIs, PINs, dialled mobiles or internal IDs."""
+    from ...pbx.call.activity import CallActivityKind
+
+    session = request.session
+    runtime = require_runtime_data(hass)
+    path = []
+
+    def add(kind, label="", reason=""):
+        row = {"via": kind}
+        if label and not any(ch in label for ch in "@:*/#") and not any(ch.isdigit() for ch in label):
+            row["name"] = " ".join(label.split())[:80]
+        if reason:
+            row["result"] = reason
+        if not path or path[-1] != row:
+            path.append(row)
+
+    def queue_exit(event):
+        if event is not None and event.queue_exit_reason:
+            queue = runtime.queues.resolve(event.queue_id) if runtime.queues is not None else None
+            add("queue", queue.name if queue else "", event.queue_exit_reason)
+
+    group_failures = {row["destination"]: row.get("reason", "") for row in session.event_context.route_history
+                      if row.get("source") == "ring_group" and row.get("action") == "attempt"}
+    for event in session.call_activities:
+        if event.kind == CallActivityKind.AUTOMATION_REQUESTED:
+            queue_exit(event)
+            add("automation", event.destination if not profile.receptionist else "")
+        elif event.kind == CallActivityKind.TRANSFERRED:
+            add("transfer")
+        elif event.kind == CallActivityKind.ACCOUNT_OFFERED and event.destination:
+            add("ring_group", event.destination, group_failures.pop(event.destination, ""))
+    for name, result in group_failures.items():
+        add("ring_group", name, result)
+    for route in session.event_context.route_history:
+        if route.get("action") == "attempt" and route.get("source") == "phone":
+            label = route.get("destination", "")
+            if profile.receptionist:
+                # Keep the telephone-only agent inside the configured list.
+                from ..assist.transfer_policy import approved_account
+                if approved_account(runtime, label, profile.destinations, hass=hass) is None:
+                    label = ""
+            add("phone", label, route.get("reason", ""))
+    if request.membership_change is not None:
+        add("transfer")
+    if request.selection is not None and request.selection.from_keypad:
+        add("keypad")
+    queue_exit(request.selection)
+    if not path and (request.previous is not None or session.event_context.route_hops):
+        add("forward")
+    return path[-8:]
+
+
 def _internal_opening(hass, session, profile):
     """Describe the admitted account, never a caller's self-reported SIP display name."""
     from ..assist.assist_pipeline import build_call_connected_intent
@@ -118,6 +171,9 @@ async def enter_assist_application(hass, request, local_ip):
         prompt = build_call_connected_intent(caller=caller, caller_id=caller_id,
             caller_in_phonebook=caller_entry is not None, source=session.routing_origin.ingress or "sip",
             called_extension=request.decision.target or source.target, include_advanced_context=True)
+    if prompt and (path := _call_path(hass, request, profile)):
+        import json
+        prompt += f"call_path: {json.dumps(path, ensure_ascii=False)}\n"
     contact = request.decision.entry or RosterEntry("Assist", name=profile.name)
     application = attach_local_application(AssistCall, hass, session,
         source, contact, local_ip, previous=request.previous, local_source=request.participant,

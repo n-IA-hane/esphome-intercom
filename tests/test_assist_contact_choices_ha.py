@@ -66,7 +66,7 @@ async def office(queue_lab, book_lab, tmp_path, monkeypatch, request):
     caller = options.get("caller", "bedroom1")
     if caller == "bedroom1":
         await register_shared_phone(state, 1, network=True, expires=0)
-    client, _ = await state.caller(caller)
+    client, state.caller_audio = await state.caller(caller)
     if caller == "bedroom1":
         await register_client_capabilities(state, 1, client, PHONE_CAPABILITIES)
     if line := options.get("line"):
@@ -292,9 +292,9 @@ async def test_no_answer_returns_to_the_same_conversation_without_starting_a_dup
         assert office.session.control.application.conversation is office.conversation
         assert not office.conversation.detached
         assert len(office.phones[0].invites) == 1
-        status = next(t for t in current_call_tools(office.hass, office.context) if t.action == "status")
-        result = await status.invoke(office.hass, {}, call_context(office.context))
-        assert result["destination"] == "Alex" and CELL not in str(result)
+        assert office.session.metadata["assist_transfer_destination"] == "Alex"
+        assert office.session.metadata["assist_transfer_result"] == "not_answered"
+        assert not any(t.action in {"status", "resume"} for t in current_call_tools(office.hass, office.context))
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

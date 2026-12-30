@@ -6,6 +6,7 @@
 """Assist turn selection and completion over a revocable application Call."""
 
 import asyncio
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 import logging
 from typing import Protocol
@@ -21,7 +22,7 @@ _LOGGER = logging.getLogger(__name__)
 class AssistPipeline(Protocol):
     @property
     def available(self) -> bool: ...
-    def open(self) -> None: ...
+    def open(self) -> AbstractContextManager[None]: ...
     async def opening(self) -> None: ...
     async def listen(self) -> bool: ...
     async def drain(self) -> None: ...
@@ -39,17 +40,17 @@ class Assist:
         reason = "pipeline_complete"
         try:
             await self.call.wait_current()
-            self.pipeline.open()
-            if self.speak_first:
-                await self.pipeline.opening()
-                await self.call.wait_current()
-                await self.pipeline.drain()
-            while not self.detached and self.pipeline.available:
-                await self.call.wait_current()
-                if not await self.pipeline.listen():
-                    break
-                await self.call.wait_current()
-                await self.pipeline.drain()
+            with self.pipeline.open():
+                if self.speak_first:
+                    await self.pipeline.opening()
+                    await self.call.wait_current()
+                    await self.pipeline.drain()
+                while not self.detached and self.pipeline.available:
+                    await self.call.wait_current()
+                    if not await self.pipeline.listen():
+                        break
+                    await self.call.wait_current()
+                    await self.pipeline.drain()
         except OperationRevoked:
             return
         except asyncio.CancelledError:
