@@ -30,6 +30,7 @@ class AutomationServices(Protocol):
     """Existing execution ownership and closeable host content providers."""
 
     def execution_controls(self, controller: str) -> bool: ...
+    def execution_finished(self, controller: str) -> bool: ...
     def audio(self, reference: str) -> AudioStream: ...
     def speech(self, message: str, entity_id: str, language: str | None = None,
                options: Mapping[str, object] | None = None) -> AudioStream: ...
@@ -86,12 +87,12 @@ class Automation:
         if deadline is not None:
             deadline.cancel()
 
-    def arm_deadline(self) -> None:
+    def arm_deadline(self, *, immediate: bool = False) -> None:
         """Time idle custody only while no active execution controls the Call."""
         self.cancel_deadline()
         if not self.call.current or self.services.execution_controls(self.controller):
             return
-        self.deadline = self.call.deadline("idle", self.settings.idle_timeout,
+        self.deadline = self.call.deadline("idle", 0 if immediate else self.settings.idle_timeout,
             lambda: self.call.spawn(self.expire(), name="automation-timeout"))
 
     async def expire(self) -> None:
@@ -268,10 +269,12 @@ class Automation:
             return
         if result is None or result.status != "failed_resumed":
             self._resume_route = None
-        # The HA sequence may have finished while the phones were ringing.
-        # arm_deadline also checks attachment ownership and active executions.
+        # A late refusal can return the contact after its own script has ended.
+        # Retain ordinary custody for manual actions and a script that can still retry.
         if self.deadline is None and not self.lock.locked():
-            self.arm_deadline()
+            finished = (self._resume_route is route and bool(self.settings.fallback)
+                        and not self.call.outgoing and self.services.execution_finished(self.controller))
+            self.arm_deadline(immediate=finished)
 
     async def resume(self) -> None:
         """Restore required media and idle expiry on the retained attachment."""

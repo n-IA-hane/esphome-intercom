@@ -25,6 +25,12 @@ class AutomationServices:
         execution = current_execution.get()
         return bool(execution is not None and execution.active and execution.controller == controller)
 
+    @staticmethod
+    def execution_finished(controller: str) -> bool:
+        """Only the forwarding script's captured context can confirm its completion."""
+        execution = current_execution.get()
+        return bool(execution is not None and not execution.active and execution.controller == controller)
+
     def audio(self, reference: str, *, repeat: bool = False) -> AudioStream:
         return async_audio_stream(self.__hass, reference, repeat=repeat)
 

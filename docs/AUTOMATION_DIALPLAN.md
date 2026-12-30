@@ -243,6 +243,7 @@ refer to the changed value.
 | The sequence contains only TTS | VoIP Stack answers, speaks, then ends the Automation contact call |
 | TTS is followed by Delay | The answered call stays open while HA waits |
 | A forward succeeds | The same caller is connected to the new destination |
+| A phone declines or fails to answer after the forwarding automation has finished | With `on_failure: resume`, the Automation contact tries its configured fallback immediately. If the script is still running, it can choose its own next action. |
 | The caller hangs up during TTS or keypad input | Call-owned audio or input work is cancelled and released |
 | The caller hangs up during an ordinary HA delay | The call ends; a later VoIP action rejects the ended call instead of selecting a different one |
 | All matching Call received automations finish without handling the contact | The configured fallback starts immediately, even when no branch matched |
