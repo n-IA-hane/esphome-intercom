@@ -343,7 +343,7 @@ class AudioControl:
                 waiter.set_result(values[1])
             return
         if op == "stats":
-            counts, leg.remote_host, leg.remote_port, sender, payload, source, bridge = values
+            counts, leg.remote_host, leg.remote_port, sender, payload, source, bridge, leg.last_peer_media = values
             leg.counters.update(counts)
             for name, value in sender.items():
                 setattr(leg.sender, name, value)

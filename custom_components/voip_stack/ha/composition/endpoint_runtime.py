@@ -200,6 +200,8 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
                     username = ""
                 if username:
                     schedule_capability_probe(hass, username)
+                    if result.directory_changed:
+                        application_methods.registration_changed(username)
             return result
 
         def _on_flow_closed(host: str, port: int, transport: str) -> None:

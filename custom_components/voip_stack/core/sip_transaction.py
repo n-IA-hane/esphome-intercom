@@ -26,6 +26,7 @@ SIP_TIMER_H = 64 * SIP_T1
 
 # Application default for initial outbound INVITEs, independent of Timer B.
 DEFAULT_SIP_INVITE_TIMEOUT = 8
+SIP_DIALOG_IDLE = 300.0
 
 
 def reinvite_retry_delay(*, owns_call_id: bool) -> float:
@@ -44,6 +45,22 @@ SessionRefreshSend = Callable[
 type SipTransactionKey = tuple[str, int, str]
 
 
+class ByeDelivery:
+    """Release the session at the first BYE write, independently of Timer F."""
+
+    def __init__(self) -> None:
+        self._written = asyncio.get_running_loop().create_future()
+
+    def sent(self) -> None:
+        if not self._written.done():
+            self._written.set_result(True)
+
+    async def wait(self, owner: asyncio.Task) -> bool:
+        # A failed send or crossed BYE can complete the owner without a write.
+        await asyncio.wait((owner, self._written), return_when=asyncio.FIRST_COMPLETED)
+        return self._written.done()
+
+
 @dataclass(frozen=True, slots=True)
 class SessionTimerDriver:
     state: sip.SipSessionTimer
@@ -51,18 +68,53 @@ class SessionTimerDriver:
     local_role: str
     now: Callable[[], float]
     refresh_method: str = "UPDATE"
+    last_media: Callable[[], float] | None = None
+    request_pending: Callable[[], bool] | None = None
+
+    def __post_init__(self) -> None:
+        if self.last_media is not None and not self.state.interval and not self.state.probe_at:
+            self.state.probe_at = self.now() + SIP_DIALOG_IDLE
 
     @property
     def deadline(self) -> float:
+        if not self.state.interval:
+            return self.state.probe_at
         return self.state.refresh_at if self.state.local_refresher else self.state.expiration_notice_at
 
     async def advance(self) -> str:
         deadline = self.deadline
         if not deadline or self.now() < deadline:
             return "waiting"
+        if not self.state.interval and self.last_media is not None:
+            # RFC 3261 sections 11 and 12.2.1.2. Silence, hold and
+            # one-way media can prompt a check but cannot end the call.
+            if self.request_pending is not None and self.request_pending():
+                # Waiting behind another request cannot count as a failed probe.
+                self.state.probe_at = self.now() + SIP_T2
+                return "waiting"
+            received = self.last_media()
+            since = self.state.contact_changed_at or self.now() - SIP_DIALOG_IDLE
+            self.state.contact_changed_at = 0.0
+            if received and received > since:
+                self.state.probe_at = received + SIP_DIALOG_IDLE
+                return "waiting"
+            try:
+                response = await self.send("OPTIONS", extra_headers=(("Accept", "application/sdp;q=0"),))
+            except ConnectionAbortedError:
+                raise
+            except OSError:
+                response = None
+            self.state.probe_at = self.now() + SIP_DIALOG_IDLE
+            if (not self.state.interval and self.last_media() == received
+                    and (response is None or response.status_code in {408, 481})):
+                return "transport_unreachable"
+            return "waiting"
         if not self.state.local_refresher:
             return "session_timer_expired"
-        return await self.refresh()
+        result = await self.refresh()
+        if not self.state.interval and self.last_media is not None:
+            self.state.probe_at = self.now() + SIP_DIALOG_IDLE
+        return result
 
     async def refresh(self) -> str:
         method = self.state.refresh_method or self.refresh_method

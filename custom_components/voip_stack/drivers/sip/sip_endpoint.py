@@ -756,6 +756,10 @@ class SipEndpointManager:
         owner = self.dialog_owner(call_id)
         return owner.peer_offer_for_call(call_id) if owner is not None else None
 
+    def recheck_contact(self, call_id: str) -> None:
+        if owner := self.dialog_owner(call_id):
+            owner.recheck_contact(call_id)
+
     def local_sdp_for_call(self, call_id: str) -> str:
         """Read an actually transmitted description from its one SIP owner."""
         dialogs = [dialog for endpoint in self._dialog_endpoints()

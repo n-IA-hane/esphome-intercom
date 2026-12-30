@@ -15,36 +15,15 @@ from homeassistant.core import HomeAssistant
 
 from ..runtime.tasks import create_runtime_task
 from ..runtime.entry import call_runtime_artifacts as call_registry
-from ...pbx.call.phases import LegKind, LegPhase, SessionPhase
+from ...pbx.call.phases import LegPhase
 from ...pbx.call.termination import TerminationInitiator, TerminationIntent, TerminationPreparation
-from ...drivers.sip.termination import SipTerminalEvent, SipTerminationPreparation, parse_sip_terminal
+from ...drivers.sip.termination import SipTerminationPreparation, parse_sip_terminal
 from .signaling import prepare_sip_termination
 from ..runtime.entry import call_runtime_artifacts
 from ...pbx.call.causes import TerminalReason
 _LOGGER = logging.getLogger(__name__)
 
 __all__ = ["EndpointTerminationHandler"]
-
-
-def _departed_caller(registry, session, leg, prepared):
-    """Capture only the incoming SIP account whose confirmed dialog ended."""
-    if (leg is None or leg.kind is not LegKind.SIP or leg.dialog is not None
-            or leg.phase not in {LegPhase.ANSWERED, LegPhase.HELD}
-            or session.phase not in {SessionPhase.ESTABLISHED, SessionPhase.HELD}
-            or not session.answer_committed or session.control.application is not None
-            or not isinstance(prepared, SipTerminationPreparation)
-            or prepared.incoming or prepared.outgoing is None):
-        return None
-    source = session.participants.source_endpoint_id
-    if (not source or leg.endpoint_id != source or not leg.sip_call_id
-            or any(other is not leg and other.endpoint_id == source for other in prepared.legs)
-            or not any(item.remote and item.event is SipTerminalEvent.BYE
-                       and item.call_id == leg.sip_call_id for item in prepared.received)):
-        return None
-    claim = registry.endpoint_claim_receipt(session.call_id, source)
-    if claim is None or claim.role != "source" or claim.session is not session:
-        return None
-    return leg, claim
 
 
 def _redial_pair(session, prepared):
@@ -149,10 +128,6 @@ class _EndpointTerminationHandler:
         if (intent.initiator is TerminationInitiator.REMOTE_PEER
                 and leg is not None and leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}):
             return None
-        departed = None
-        if (intent.initiator is TerminationInitiator.REMOTE_PEER
-                and intent.reason is TerminalReason.REMOTE_HANGUP):
-            departed = _departed_caller(registry, session, leg, preparation)
         source_call_id, _ = registry.bridge_for(call_id)
         call_id = source_call_id or registry.resolve_session_id(call_id) or call_id
         if not registry.begin_termination(call_id, intent, preparation=preparation):
@@ -162,31 +137,16 @@ class _EndpointTerminationHandler:
                 intent.reason,
             )
             return None
-        return call_id, registry, session.generation if session is not None else None, departed
+        return call_id, registry, session.generation if session is not None else None
 
     async def _drain(
         self,
         call_id,
         registry,
         generation,
-        departed,
         intent: TerminationIntent,
     ) -> None:
         session = registry.get_session(call_id, generation=generation)
-        if departed is not None:
-            # The listener already retired the caller's dialog and answered
-            # its BYE. Keep both media leases and the callee's reservation with
-            # the terminating generation while its own BYE is retransmitted.
-            leg, claim = departed
-            try:
-                if (session is claim.session and claim.retained
-                        and session.legs.get(leg.leg_id) is leg):
-                    if leg.media is not None:
-                        leg.media.quiesce()
-                    await claim.resource.close(intent.reason.value)
-            finally:
-                await registry.terminate_call_wait(call_id, intent=intent, generation=generation)
-            return
         prepared = session.termination_preparation if session is not None else None
         if intent.reason is TerminalReason.LOCAL_HANGUP and isinstance(prepared, SipTerminationPreparation):
             try:

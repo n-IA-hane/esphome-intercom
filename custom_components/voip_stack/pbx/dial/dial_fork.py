@@ -184,7 +184,13 @@ class DialForkController:
                               accepted: AcceptedCandidates | None = None) -> ForkResult | ForkAllResult:
         """Run media branches which do not include route-control waiters."""
 
-        self.session.ensure_live(self.token)
+        # A controlled Dial admits the call before deferring its branches.
+        # Hangup can win that turn while the prepared offers still need closing.
+        if accepted is not None:
+            self.session.ensure_live(self.token)
+        elif not self.session.owns(self.token):
+            await self.close_candidates(self.branches, LegCloseMode.CANCEL_OR_BYE)
+            return ForkResult(DialOutcome(DialDisposition.CANCELLED))
         if not self.branches:
             return ForkAllResult(()) if accepted is not None else ForkResult(reduce_dial_failures([]))
         deadline = self.clock.time() + self.overall_timeout if deadline is None else deadline

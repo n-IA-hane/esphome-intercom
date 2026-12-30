@@ -283,7 +283,7 @@ class SipSessionExpires:
 
 @dataclass(slots=True)
 class SipSessionTimer:
-    """One dialog-owned RFC 4028 timer state."""
+    """One dialog timer, with idle checks only outside RFC 4028 leases."""
 
     interval: int = 0
     local_refresher: bool = False
@@ -291,6 +291,19 @@ class SipSessionTimer:
     refresh_at: float = 0.0
     refresh_method: str = ""
     transient_retry_used: bool = False
+    probe_at: float = 0.0
+    contact_changed_at: float = 0.0
+
+    def contact_changed(self, now: float) -> bool:
+        """Bring forward one pending check, allowing fresh media to cancel it."""
+        if self.interval or not self.probe_at:
+            return False
+        self.contact_changed_at = now
+        earlier = now + 5.0
+        if self.probe_at <= earlier:
+            return False
+        self.probe_at = earlier
+        return True
 
     def configure(
         self,
@@ -300,6 +313,7 @@ class SipSessionTimer:
         now: float = 0.0,
     ) -> None:
         self.transient_retry_used = False
+        self.probe_at = self.contact_changed_at = 0.0
         if timer is None:
             self.interval = 0
             self.local_refresher = False

@@ -96,7 +96,9 @@ async def _async_cleanup_sip_runtime_impl(
             result.watcher_cancelled = True
 
     if client is not None:
-        if terminate_client:
+        # A confirmed dialog's close() already requests termination and
+        # joins its first BYE write. Early offers still require CANCEL.
+        if terminate_client and getattr(client, "dialog", None) is None:
             try:
                 await client.terminate()
             except asyncio.CancelledError as error:

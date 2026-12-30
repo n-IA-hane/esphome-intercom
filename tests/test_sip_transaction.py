@@ -462,11 +462,39 @@ class SipTransactionTest(unittest.IsolatedAsyncioTestCase):
         )
         send = AsyncMock()
         driver = sip_transaction.SessionTimerDriver(
-            state, send, "uas", lambda: 160.0
+            state, send, "uas", lambda: 160.0, last_media=lambda: 159.0
         )
+        self.assertFalse(state.contact_changed(120.0))
         self.assertEqual(driver.deadline, 160.0)
         self.assertEqual(await driver.advance(), "session_timer_expired")
         send.assert_not_awaited()
+
+    async def test_idle_probe_waits_for_writer_and_ignores_timeout_if_media_resumes(self):
+        state = sip_transaction.sip.SipSessionTimer()
+        now, received, busy = 100.0, 100.0, True
+        requests = []
+
+        async def send(method, *, extra_headers):
+            nonlocal received
+            requests.append(method)
+            received = now
+            return None
+
+        driver = sip_transaction.SessionTimerDriver(state, send, "uac", lambda: now,
+            last_media=lambda: received, request_pending=lambda: busy)
+        # A registration just before the check cannot rely on older packets.
+        now = driver.deadline - 2
+        received = now - 1
+        self.assertFalse(state.contact_changed(now))
+        now = driver.deadline
+        self.assertEqual(await driver.advance(), "waiting")
+        self.assertEqual(requests, [])
+        self.assertGreater(driver.deadline, now)
+        busy = False
+        now = driver.deadline
+        self.assertEqual(await driver.advance(), "waiting")
+        self.assertEqual(requests, ["OPTIONS"])
+        self.assertGreater(driver.deadline, now)
 
     def test_dialog_request_uses_remote_target_without_route_set(self) -> None:
         request = sip_dialog.build_dialog_request(

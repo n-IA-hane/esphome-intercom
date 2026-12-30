@@ -344,8 +344,13 @@ class ForwardGroup:
             self.operation.registry.transition(session.call_id, state=CallState.REMOTE_RINGING,
                 caller=self.operation.invite.caller, callee=self.callee,
                 route_kind=self.route_kind)
-            self.dial_attempt.operation.spawn(self.operation.source.driver.indicate("ringing"),
-                name="source-ringing")
+            attempt, driver = self.dial_attempt, self.operation.source.driver
+
+            async def indicate():
+                if attempt.accepting and not session.answer_committed and driver.current():
+                    await driver.indicate("ringing")
+
+            attempt.operation.spawn(indicate(), name="source-ringing")
             return
         self.start_ringback(announce=True)
 

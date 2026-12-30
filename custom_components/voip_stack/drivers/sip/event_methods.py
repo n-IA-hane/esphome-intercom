@@ -740,6 +740,28 @@ class SipApplicationMethods:
     def dialog_credentials(self, call_id, address, transport):
         return self.bind_dialog_credentials(call_id, address, transport)()
 
+    def last_peer_media(self, call_id: str) -> float:
+        """Only admitted traffic on this incoming dialog can postpone its probe."""
+        calls = self.host.calls
+        media = calls.get_leg_media(call_id, call_id) if calls is not None else None
+        return getattr(media.audio, "last_peer_media", 0.0) if media is not None else 0.0
+
+    def registration_changed(self, username: str) -> None:
+        """A new Contact can prompt a probe only on the current SIP participation."""
+        directory, calls = self.host.endpoints, self.host.calls
+        endpoint = directory.by_username(username) if directory is not None else None
+        if endpoint is None or not endpoint.active_call_id or calls is None:
+            return
+        session = calls.get_session(endpoint.active_call_id)
+        if session is None or not session.live:
+            return
+        for leg in session.legs.values():
+            if leg.endpoint_id != endpoint.endpoint_id or not leg.sip_call_id or leg.closed or leg.trunk_id:
+                continue
+            owner = leg.dialog or self.host.inbound_server(leg.sip_call_id)
+            if owner is not None:
+                owner.recheck_contact(leg.sip_call_id)
+
     def bind_dialog_credentials(self, call_id, address, transport):
         """Retain the verified principal for an event usage, rechecking revocation."""
 

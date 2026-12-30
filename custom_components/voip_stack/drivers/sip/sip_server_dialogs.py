@@ -29,7 +29,7 @@ from ...core.sip_dialog import (
     prepared_media_is_current,
     uas_request_matches_dialog,
 )
-from ...core.sip_transaction import SIP_TIMER_B as _INVITE_2XX_TIMEOUT, async_run_dialog_request_transaction, matches_invite_error_ack
+from ...core.sip_transaction import ByeDelivery, SIP_TIMER_B as _INVITE_2XX_TIMEOUT, async_run_dialog_request_transaction, matches_invite_error_ack
 import logging
 
 from .sip_server_state import (SipInviteResult, _ActiveDialog, _CompletedRequest, _PendingDelayedOffer, _PendingInvite, _SipRequestNotSent, _same_audio_media, _same_dialog_ack, _same_dialog_request, _same_video_media, _uri_from_header, _uri_text_from_header)
@@ -1166,19 +1166,34 @@ class SipServerDialogs:
                 )
 
 
+    def _start_bye_transaction(self, call_id: str, dialog: _ActiveDialog) -> asyncio.Task[bool]:
+        """One transaction serves both call teardown and explicit response waiters."""
+        owner = dialog.termination_task
+        if owner is None:
+            self._cancel_session_timer(dialog)
+            dialog.bye_delivery = ByeDelivery()
+            owner = self._start_maintenance(
+                self._finish_local_bye(call_id, dialog),
+                name=f"voip-sip-bye-{call_id}",
+            )
+            dialog.termination_task = owner
+        return owner
+
+    async def async_release_dialog(self, call_id: str) -> bool:
+        """Leave Timer F to the listener once BYE has been sent."""
+        dialog = self.active_dialogs.get(call_id)
+        if dialog is None:
+            return False
+        owner = self._start_bye_transaction(call_id, dialog)
+        return await dialog.bye_delivery.wait(owner)
+
     async def async_send_bye(self, call_id: str = "", *, timeout: float = 1.5) -> bool:
         """Release the caller's wait while one owned BYE transaction finishes."""
         resolved = self._dialog_for_bye(call_id)
         if resolved is None:
             return False
         call_id, dialog = resolved
-        owner = dialog.termination_task
-        if owner is None:
-            owner = self._start_maintenance(
-                self._finish_local_bye(call_id, dialog),
-                name=f"voip-sip-bye-{call_id}",
-            )
-            dialog.termination_task = owner
+        owner = self._start_bye_transaction(call_id, dialog)
         try:
             return await asyncio.wait_for(asyncio.shield(owner), timeout=max(0.0, timeout))
         except TimeoutError:
@@ -1196,6 +1211,7 @@ class SipServerDialogs:
         try:
             response = await self._send_dialog_request(
                 call_id, dialog, "BYE", timeout=_INVITE_2XX_TIMEOUT,
+                on_sent=dialog.bye_delivery.sent,
             )
             if response is None:
                 _LOGGER.debug("SIP BYE completed without a final response call_id=%s", call_id)

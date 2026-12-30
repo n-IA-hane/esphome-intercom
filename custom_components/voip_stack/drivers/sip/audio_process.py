@@ -33,7 +33,7 @@ _LOGGER = logging.getLogger(__name__)
 _WORKER = "custom_components.voip_stack.drivers.sip.audio_worker"
 _CHILD_FD = "_VOIP_STACK_AUDIO_WORKER_FD"
 # Increment on incompatible changes to commands, events or their payloads.
-AUDIO_PROTOCOL_VERSION = "1"
+AUDIO_PROTOCOL_VERSION = "2"
 _MISMATCH = ("The VoIP Stack audio worker protocol or build differs from the loaded integration. "
              "Restart Home Assistant to load matching versions.")
 _START_SECONDS = 10

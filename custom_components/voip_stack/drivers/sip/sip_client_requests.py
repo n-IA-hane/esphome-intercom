@@ -18,7 +18,7 @@ from ...core import sip
 from ...core.sip_auth import DigestChallengeTracker, build_digest_authorization
 from ...core.sip_dialog import SubscriptionDialog, build_dialog_request
 from ...core.dtmf import build_sip_info_dtmf_body
-from ...core.sip_transaction import SIP_TIMER_F
+from ...core.sip_transaction import ByeDelivery, SIP_TIMER_F
 import logging
 
 from .sip_client_types import (SipDialog)
@@ -275,6 +275,7 @@ class SipDialogRequests:
         dialog = self.dialog
         if dialog is None or not self._has_signaling_path():
             return None
+        self._bye_delivery = ByeDelivery()
         task = create_deferred_task(
             self._run_bye_transaction(dialog, timeout, on_sent=on_sent),
             name=f"voip-sip-client-bye-{self.dialog_ids.call_id}",
@@ -323,15 +324,18 @@ class SipDialogRequests:
             self.cancel()
 
 
-    async def terminate(self, timeout: float = 1.5) -> str:
+    async def terminate(self, timeout: float = 1.5, *, wait_for_bye_response: bool = True) -> str:
         """Terminate the SIP dialog/transaction and wait for the SIP response.
 
-        A confirmed dialog ends with BYE + 200 OK. An early INVITE transaction
+        For confirmed dialogs media cleanup can join just the first BYE
+        write while the signaling owner awaits 200 OK. An early INVITE transaction
         ends when its final response arrives after CANCEL. The CANCEL client
         transaction is independent, so a final non-2xx INVITE response is
         sufficient to stop waiting once it has been ACKed.
         """
         if self.dialog is not None or self._dialog_termination_task is not None:
+            if not wait_for_bye_response:
+                return "bye_sent" if await self.async_release_dialog() else "transport_unreachable"
             return await self._terminate_confirmed_dialog(timeout)
 
         invite_task = self._invite_task

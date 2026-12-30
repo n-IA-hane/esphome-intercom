@@ -22,7 +22,7 @@ from ...core.sip_dialog import (
     commit_accepted_media,
     notify_media_commit,
 )
-from ...core.sip_transaction import SessionTimerDriver
+from ...core.sip_transaction import SIP_TIMER_F, SessionTimerDriver
 from ...core.sip_reliable import next_reliable_provisional
 from .audio_rtcp import remote_audio_rtcp_fields
 from .reinvite_request import local_hold_answer
@@ -619,6 +619,9 @@ class SipServerOffers:
         """Use the listener's existing offer, ACK and media commit owners."""
         if self.active_dialogs.get(call_id) is not dialog or dialog.invite is None:
             return None
+        if method == "OPTIONS":
+            return await self._send_dialog_request(call_id, dialog, method,
+                extra_headers=extra_headers, timeout=SIP_TIMER_F)
         remaining = dialog.session_timer.deadline - asyncio.get_running_loop().time()
         timeout = min(8.0, remaining) if dialog.session_timer.deadline else 8.0
         if timeout <= 0:
@@ -660,15 +663,25 @@ class SipServerOffers:
         *,
         local_role: str,
     ) -> None:
-        """Own one RFC 4028 refresh or expiry timer on the dialog."""
+        """Own the negotiated timer or the idle check on this dialog."""
 
-        self._cancel_session_timer(dialog)
         dialog.session_timer.configure(
             timer,
             local_role=local_role,
             now=asyncio.get_running_loop().time(),
         )
-        if timer is None:
+        self._start_session_timer(call_id, dialog, local_role)
+
+    def recheck_contact(self, call_id: str) -> None:
+        dialog = self.active_dialogs.get(call_id)
+        if (dialog is not None and dialog.termination_task is None
+                and dialog.session_timer.contact_changed(asyncio.get_running_loop().time())):
+            self._start_session_timer(call_id, dialog, "uas")
+
+    def _start_session_timer(self, call_id: str, dialog: _ActiveDialog, local_role: str) -> None:
+        self._cancel_session_timer(dialog)
+        last_media = getattr(self.request_router, "last_peer_media", None)
+        if not dialog.session_timer.interval and last_media is None:
             return
 
         async def _run() -> None:
@@ -680,6 +693,8 @@ class SipServerOffers:
                     asyncio.get_running_loop().time,
                     "UPDATE" if any("UPDATE" in {token.strip().upper() for token in value.split(",")}
                         for value in dialog.request.header_values("Allow")) else "INVITE",
+                    last_media=partial(last_media, call_id) if last_media else None,
+                    request_pending=dialog.update_lock.locked,
                 ).run()
                 if (
                     outcome != "disabled"

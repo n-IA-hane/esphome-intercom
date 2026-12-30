@@ -19,6 +19,7 @@ from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from functools import partial
 import logging
+import time
 from typing import TYPE_CHECKING, Protocol
 
 from ...core import rtp
@@ -521,6 +522,7 @@ class AudioMediaLeg:
         self._revision_listeners: set[Callable[[], None]] = set()
         self._decode_error_listeners: set[Callable[[str], None]] = set()
         self.rtcp: AudioRtcpSession | None = None
+        self.last_peer_media = 0.0
         self._reports_started = False
         self._wire_attachment: MediaAttachment | None = None
         self._initial_receive = True
@@ -844,16 +846,16 @@ class AudioMediaLeg:
                 self.counters["drop_rtcp_addr"] += 1
                 return
         if self.rtcp is not None:
+            previous = self.rtcp.reports_received
             if self._learning is None:
                 self.rtcp.datagram_received(data, addr, symmetric=(
                     self.contract.symmetric_rtcp and self.rtcp.remote_host == self.contract.source_host))
-                return
-            if self._learning.locked is None or addr[0] != self._learning.locked[0]:
-                return
-            previous = self.rtcp.reports_received
-            self.rtcp.datagram_received(data, addr)
+            elif self._learning.locked is not None and addr[0] == self._learning.locked[0]:
+                self.rtcp.datagram_received(data, addr)
+                if self.rtcp.reports_received != previous:
+                    self.rtcp.remote_port = int(addr[1])
             if self.rtcp.reports_received != previous:
-                self.rtcp.remote_port = int(addr[1])
+                self.last_peer_media = time.monotonic()
 
     def receive_rtp(self, data, addr):
         from ...core.sip_stun import is_stun_message
@@ -894,6 +896,7 @@ class AudioMediaLeg:
             from ...core.dtmf import observe_validated_event
             observe_validated_event(self.rtcp, self.dtmf_decoder)
             if report is not None:
+                self.last_peer_media = time.monotonic()
                 if report.shared_audio:
                     if report.source_changed:
                         self._clear_initial_receive()
@@ -939,6 +942,7 @@ class AudioMediaLeg:
             if self.rtcp is not None:
                 self._update_rtcp()
         self.counters["rtp_rx"] += 1
+        self.last_peer_media = time.monotonic()
         self.counters["rtp_rx_bytes"] += len(data)
         self.remote_host, self.remote_port = str(addr[0]), int(addr[1])
         if contract.symmetric_rtcp and self.rtcp is not None and self.rtcp.remote_host != self.remote_host:

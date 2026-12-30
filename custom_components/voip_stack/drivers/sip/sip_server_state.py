@@ -33,7 +33,7 @@ from ...core import sdp, sip, sip_transfer
 from ...core.codec_policy import CodecPolicy
 from ...core.sip_auth import SipDigestCredentials
 from ...core.sip_dialog import PreparedDialogIdentity, DialogSignalingState, uas_request_matches_dialog
-from ...core.sip_transaction import SipInvite2xxTransaction
+from ...core.sip_transaction import ByeDelivery, SipInvite2xxTransaction
 
 
 _MAX_SIP_UDP_TASKS = 32
@@ -510,6 +510,7 @@ class _ActiveDialog(DialogSignalingState):
     refer_subscription: sip_transfer.ReferSubscription | None = None
     refer_count: int = 0
     termination_task: asyncio.Task[bool] | None = None
+    bye_delivery: ByeDelivery | None = None
     delayed_offer: _PendingDelayedOffer | None = None
     prepared_video_reinvite: tuple[SipInvite, SipInvite, str] | None = None
     local_offer_in_progress: bool = False
@@ -757,6 +758,7 @@ def _response_contact_uri(request: sip.SipMessage, *, local_ip: str, local_sip_p
 
 
 class ApplicationRequestRouter(Protocol):
+    def last_peer_media(self, call_id: str) -> float: ...
     def resolve_local_target(self, uri: sip.SipUri) -> sip.SipUri: ...
     def local_contact_uri(self, request: sip.SipMessage, host: str, port: int, transport: str,
                           *, flow_trunk_id: str = "") -> str: ...

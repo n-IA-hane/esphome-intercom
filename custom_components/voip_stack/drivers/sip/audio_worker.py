@@ -111,14 +111,14 @@ class _Port:
         leg = self.leg
         counts = leg.counters
         relay = self.route if isinstance(self.route, SipRtpRelay) and self.route.left_media is leg else None
-        current = (self.epoch, tuple(counts.values()), None if relay is None else (
+        current = (self.epoch, leg.last_peer_media, tuple(counts.values()), None if relay is None else (
             relay.forwarded, relay.dropped, relay.left_dtmf_tx_events, relay.right_dtmf_tx_events))
         if self.last == current:
             return
         self.last = current
         bridge = relay_fields(relay) if relay else None
         self.event("stats", counts, leg.remote_host, leg.remote_port, asdict(leg.sender),
-                   leg.encoder.fmt.payload_type, leg.receiver.source_ssrc, bridge)
+                   leg.encoder.fmt.payload_type, leg.receiver.source_ssrc, bridge, leg.last_peer_media)
 
 
 class AudioWorker:

@@ -11,7 +11,7 @@ from custom_components.voip_stack.ha.presentation.phone_state import phone_state
 from custom_components.voip_stack.ha.runtime.entry import integration_services
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from .native_document_test_inputs import until
-from .test_automation_originate_ha import assert_call_resources_released
+from .test_automation_originate_ha import assert_call_resources_released, register_shared_phone
 from .test_conference_media_transition_ha import duplex
 from .test_native_route_precedence_ha import attach
 from .test_queue_call_ha import lab as lab, queue_lab as queue_lab, trunks as trunks, wait_for_bridge
@@ -60,18 +60,23 @@ async def test_caller_can_redial_after_its_200_while_callee_bye_retries(queue_la
             {"action": "voip_stack.forward", "data": {"destination": "{{ states('input_text.on_call') }}"}}],
             trigger_name="voip_stack.call_received")
     slow, other = runtime.phones
+    next_target = "bedroom0" if route == "direct" else "bedroom1"
+    if route == "direct":
+        other = slow
     listener = integration_services(runtime.hass).get("udp_listener").udp_server.endpoint
     observer = phone_state_observer(runtime.hass)
     transitions = []
     unsubscribe = observer.subscribe(lambda payload, _context: transitions.append(payload))
     directory = runtime.runtime.endpoints
     blocked, responses = [], []
+    first_bye = asyncio.Event()
     receive = slow.datagram_received
     caller_receive = caller.protocol.datagram_received
 
     def withhold_bye(raw, address):
         if sip.parse_message(raw).method == "BYE":
             blocked.append((raw, address))
+            first_bye.set()
         else:
             receive(raw, address)
 
@@ -87,7 +92,7 @@ async def test_caller_can_redial_after_its_200_while_callee_bye_retries(queue_la
 
     def assert_current(session):
         assert session.live and directory.require("source").active_call_id == session.call_id
-        assert directory.require("bedroom1").active_call_id == session.call_id
+        assert directory.require(next_target).active_call_id == session.call_id
         for state in (observer.previous["source"], phone_state(runtime.hass, "source")):
             assert state["state"] == "in_call"
             assert [(item["call_id"], item["generation"]) for item in state["calls"]] == [
@@ -97,6 +102,7 @@ async def test_caller_can_redial_after_its_200_while_callee_bye_retries(queue_la
     monkeypatch.setattr(caller.protocol, "datagram_received", observe_response)
     try:
         old = await _dial(runtime, caller, "bedroom0", route)
+        old_client = old.artifacts.dial_attempt.selected_payload.client
         await duplex(runtime, caller, first_audio, slow, phase=0)
         source = runtime.calls.endpoint_claim_receipt(old.call_id, "source")
         callee = runtime.calls.endpoint_claim_receipt(old.call_id, "bedroom0")
@@ -115,13 +121,15 @@ async def test_caller_can_redial_after_its_200_while_callee_bye_retries(queue_la
         if route == "consultation":
             # A SIP account can already own a second call while the first is
             # held. The original claim must yield directly to that owner.
-            current = await _dial(runtime, retry, "bedroom1", route)
+            current = await _dial(runtime, retry, next_target, route)
             assert source.current and directory.require("source").active_call_id == old.call_id
         assert await caller.terminate() == "remote_hangup"
         assert responses == [200]
         if route != "consultation":
             assert observer.previous["source"]["state"] == "idle"
-            current = await _dial(runtime, retry, "bedroom1", route)
+            if route == "direct":
+                await asyncio.wait_for(first_bye.wait(), 1)
+            current = await _dial(runtime, retry, next_target, route)
         assert current.token != old.token
         if run is not None:
             assert [snapshot["call_id"] for snapshot in run.snapshots] == [old.call_id, current.call_id]
@@ -134,17 +142,20 @@ async def test_caller_can_redial_after_its_200_while_callee_bye_retries(queue_la
         replay(original_bye)
         await until(lambda: len(responses) == 2 and len(blocked) >= 2)
         assert responses == [200, 200] and blocked[0] == blocked[1]
-        assert not old.terminated.is_set() and callee.retained
-        assert directory.require("bedroom0").active_call_id == old.call_id
-        assert not relay.right_media.stream.lease.released
+        # RFC 3261 section 15.1.1 leaves only the original BYE transaction.
+        assert old.terminated.is_set() and not callee.retained
+        assert relay.right_media.stream.lease.released
+        assert not old_client._closed
+        assert directory.require("bedroom0").active_call_id != old.call_id
         assert_current(current)
         await duplex(runtime, retry, second_audio, other, phase=1)
 
         monkeypatch.setattr(slow, "datagram_received", receive)
         receive(*blocked[-1])
         blocked.clear()
-        await asyncio.wait_for(old.terminated.wait(), 3)
-        assert not callee.retained and not directory.require("bedroom0").active_call_id
+        await until(lambda: old_client._closed)
+        if route != "direct":
+            assert not directory.require("bedroom0").active_call_id
         replay(original_bye)
         await until(lambda: len(responses) == 3)
         assert responses[-1] == 200
@@ -168,3 +179,127 @@ async def test_caller_can_redial_after_its_200_while_callee_bye_retries(queue_la
         if run is not None:
             run.detach()
             await asyncio.gather(*run.tasks)
+
+
+async def _quiet_call(runtime):
+    caller, audio = await runtime.caller()
+    session = await _dial(runtime, caller, "bedroom0", "direct")
+    await duplex(runtime, caller, audio, runtime.phones[0], phase=0)
+    # Complete the connected identity UPDATE before the simulated outage.
+    caller._ensure_dialog_dispatcher()
+    listener = integration_services(runtime.hass).get("udp_listener").udp_server.endpoint
+    incoming = listener.active_dialogs[session.call_id]
+    outgoing = session.artifacts.dial_attempt.selected_payload.client
+    assert incoming.session_timer.interval == outgoing.dialog.session_timer.interval == 0
+    await until(lambda: incoming.connected_identity_sent and incoming.connected_identity_task is None)
+    await until(lambda: outgoing.audio_media.last_peer_media and listener.request_router.last_peer_media(session.call_id))
+    return caller, audio, session, listener, outgoing
+
+
+async def test_callee_hangup_allows_redial_before_the_caller_answers_bye(queue_lab, isolated_audio, monkeypatch):
+    runtime = queue_lab
+    caller, _, old, listener, _ = await _quiet_call(runtime)
+    retry, audio = await runtime.caller()
+    receive = caller.protocol.datagram_received
+    blocked = asyncio.Queue()
+
+    def delay_bye(raw, address):
+        if sip.parse_message(raw).method == "BYE":
+            blocked.put_nowait((raw, address))
+        else:
+            receive(raw, address)
+
+    monkeypatch.setattr(caller.protocol, "datagram_received", delay_bye)
+    runtime.phones[0].remote_hangup()
+    bye = await asyncio.wait_for(blocked.get(), 2)
+    current = await _dial(runtime, retry, "bedroom0", "direct")
+    assert old.call_id in listener.active_dialogs
+    receive(*bye)
+    await until(lambda: old.call_id not in listener.active_dialogs)
+    await duplex(runtime, retry, audio, runtime.phones[0], phase=1)
+    await retry.terminate()
+    await asyncio.wait_for(current.terminated.wait(), 3)
+    assert_call_resources_released(runtime)
+
+
+async def test_switch_loss_releases_both_dialogs_without_a_bye_reply(queue_lab, isolated_audio, monkeypatch):
+    runtime = queue_lab
+    loop = asyncio.get_running_loop()
+    clock, elapsed = loop.time, 0
+    monkeypatch.setattr(loop, "time", lambda: clock() + elapsed)
+    caller, _, session, listener, outgoing = await _quiet_call(runtime)
+    blocked = {session.call_id: [], outgoing.dialog_ids.call_id: []}
+
+    def discard(raw, address):
+        msg = sip.parse_message(raw)
+        if msg.is_request and sip.extract_tag(msg.header("To")):
+            blocked[msg.header("Call-ID")].append(msg.method)
+
+    with monkeypatch.context() as outage:
+        outage.setattr(runtime.phones[0], "datagram_received", discard)
+        outage.setattr(caller.protocol, "datagram_received", discard)
+        elapsed = 301
+        await until(lambda: all(blocked.values()))
+        assert all(methods == ["OPTIONS"] for methods in blocked.values())
+        elapsed += 1
+        await until(lambda: all(len(methods) >= 2 for methods in blocked.values()))
+        assert session.live
+        assert all(methods == ["OPTIONS", "OPTIONS"] for methods in blocked.values())
+        elapsed += 32
+        await asyncio.wait_for(session.terminated.wait(), 3)
+        await until(lambda: all("BYE" in methods for methods in blocked.values()))
+        assert_call_resources_released(runtime)
+        assert not isolated_audio.ports
+        elapsed += 33
+        await until(lambda: session.call_id not in listener.active_dialogs and outgoing._closed)
+    retry, audio = await runtime.caller()
+    replacement = await _dial(runtime, retry, "bedroom0", "direct")
+    await duplex(runtime, retry, audio, runtime.phones[0], phase=1)
+    await retry.terminate()
+    await asyncio.wait_for(replacement.terminated.wait(), 3)
+    assert_call_resources_released(runtime)
+
+
+@pytest.mark.parametrize("answer", [481, 405, 501, None])
+async def test_replaced_registration_checks_only_the_quiet_dialog(queue_lab, isolated_audio, monkeypatch, answer):
+    runtime = queue_lab
+    loop = asyncio.get_running_loop()
+    clock, elapsed = loop.time, 0
+    monkeypatch.setattr(loop, "time", lambda: clock() + elapsed)
+    caller, audio, session, _, outgoing = await _quiet_call(runtime)
+    phone = runtime.phones[0]
+    receive = phone.datagram_received
+    probes = []
+
+    def respond(raw, address):
+        request = sip.parse_message(raw)
+        if request.method == "OPTIONS" and sip.extract_tag(request.header("To")):
+            probes.append(request.header("Call-ID"))
+            phone.transport.sendto(sip.build_response(answer or 481, "Response",
+                [(key, request.header(key)) for key in ("Via", "From", "To", "Call-ID", "CSeq")]), address)
+        else:
+            receive(raw, address)
+
+    monkeypatch.setattr(phone, "datagram_received", respond)
+    await register_shared_phone(runtime, 0, network=True)
+    assert session.live and not probes
+    if answer is None:
+        previous = outgoing.audio_media.last_peer_media
+        await duplex(runtime, caller, audio, phone, phase=1)
+        await until(lambda: outgoing.audio_media.last_peer_media > previous)
+    elapsed += 6
+    if answer is None:
+        await until(lambda: outgoing.dialog.session_timer.probe_at > loop.time() + 200)
+        assert not probes
+    else:
+        await until(lambda: probes)
+        assert probes == [outgoing.dialog_ids.call_id]
+    if answer == 481:
+        await asyncio.wait_for(session.terminated.wait(), 3)
+        assert session.terminal_reason == "transport_unreachable"
+    else:
+        await duplex(runtime, caller, audio, phone, phase=2)
+        assert session.live
+        await caller.terminate()
+        await asyncio.wait_for(session.terminated.wait(), 3)
+    assert_call_resources_released(runtime)

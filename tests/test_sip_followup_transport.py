@@ -6,6 +6,7 @@ from .sip_peer_sockets import reserve_udp_tcp_sockets
 from .voip_phase1_support import asyncio, audio_format, sip, sip_endpoint, sip_listener, unittest, patch
 from custom_components.voip_stack.core.sip_auth import SipDigestCredentials, verify_digest_authorization
 from custom_components.voip_stack.core.sip_dialog import SubscriptionDialog
+from custom_components.voip_stack.drivers.sip import sip_server_dialogs
 
 
 class FollowUpTransportTest(unittest.IsolatedAsyncioTestCase):
@@ -209,7 +210,7 @@ class FollowUpTransportTest(unittest.IsolatedAsyncioTestCase):
 
         server = await asyncio.start_server(target, sock=self.tcp_sock)
         try:
-            with patch.object(sip_listener, "_INVITE_2XX_TIMEOUT", .5):
+            with patch.object(sip_server_dialogs, "_INVITE_2XX_TIMEOUT", .5):
                 response = await manager.udp_server.endpoint._send_application_follow_up(
                     request, ("127.0.0.1", port), result)
             self.assertIsNone(response)
@@ -271,7 +272,7 @@ class FollowUpTransportTest(unittest.IsolatedAsyncioTestCase):
 
         server = await asyncio.start_server(silent_peer, sock=self.tcp_sock)
         try:
-            with patch.object(sip_listener, "_INVITE_2XX_TIMEOUT", .5):
+            with patch.object(sip_server_dialogs, "_INVITE_2XX_TIMEOUT", .5):
                 response = await manager.udp_server.endpoint._send_application_follow_up(
                     request, ("127.0.0.1", port), result)
             self.assertIsNone(response)

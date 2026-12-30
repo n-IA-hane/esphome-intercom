@@ -92,6 +92,7 @@ from .sip_tcp_io import (
 )
 from .sip_udp_io import SipDatagramQueueProtocol
 from ...core.sip_transaction import (
+    ByeDelivery,
     SIP_T1,
     SIP_T2,
     SIP_TIMER_B,
@@ -357,6 +358,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self._close_task: asyncio.Task[None] | None = None
         self._deferred_close_task: asyncio.Task[None] | None = None
         self._dialog_termination_task: asyncio.Task[str] | None = None
+        self._bye_delivery: ByeDelivery | None = None
         self._exceptional_bye_tasks: set[asyncio.Task[None]] = set()
         self._closing = False
         self._closed = False
@@ -460,7 +462,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                             exc_info=(type(error), error, error.__traceback__))
 
     async def wait_media_closed(self):
-        """Keep call leases until the SIP close task has retired the dialog."""
+        """Join media cleanup independently of any retained SIP transactions."""
         if self._close_task is not None:
             self._close_task.add_done_callback(lambda _task: self._media_closed.set())
             await self._media_closed.wait()
@@ -511,23 +513,27 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             if (video_socket is not None and (video_stream is None
                     or video_socket is not getattr(video_stream, stream_name))):
                 video_socket.close()
-        # ``invite()`` and ``wait_for_final()`` shield the SIP transaction
-        # from a cancelled UI/service waiter.  Closing therefore first gives
-        # the current owner a bounded opportunity to complete the standard
-        # CANCEL/487 or ACK/BYE exchange while signaling is still available.
-        # Only an unresponsive transaction is force-cancelled afterwards.
+        # RFC 3261 section 15.1.1 ends a confirmed session when BYE is
+        # handed off. Keep only the transaction on the signaling lease.
+        # An outstanding INVITE can still produce a late 2xx and media,
+        # so its CANCEL/487 or ACK/BYE exchange retains the reservation.
+        bye = None
+        if self.dialog is not None and not self._invite_transaction_active:
+            await self.terminate(wait_for_bye_response=False)
+            bye = self._dialog_termination_task
         current_task = asyncio.current_task()
         owned_signaling_task = next(
             (
                 task
                 for task in (self._dialog_termination_task, self._invite_task)
                 if task is not None
+                and task is not bye
                 and task is not current_task
                 and not task.done()
             ),
             None,
         )
-        if owned_signaling_task is None and (
+        if owned_signaling_task is None and bye is None and (
             self.dialog is not None or self._invite_transaction_active
         ):
             owned_signaling_task = create_deferred_task(
@@ -569,6 +575,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                     *self._exceptional_bye_tasks,
                 )
                 if task is not None
+                and task is not bye
                 and task is not current_task
                 and not task.done()
             )
@@ -580,7 +587,8 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         if self._dialog_result is not None and not self._dialog_result.done():
             self._dialog_result.set_result("closed")
         self._dialog_monitor_task = None
-        self.dialog = None
+        if bye is None or bye.done():
+            self.dialog = None
         # A client may close on its own, or inside CallLeg.close. Once a
         # permanent participation owns its media both paths join its drain.
         # Unadopted streams still belong to this SIP transaction.
@@ -611,8 +619,19 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             return
         await self._close_signaling()
 
+    async def async_release_dialog(self) -> bool:
+        """Join the first BYE write while retaining one signaling owner."""
+        if self._dialog_monitor_task is not None:
+            self._dialog_monitor_task.cancel()
+        bye = self._start_bye_transaction()
+        if bye is None or self._bye_delivery is None:
+            return False
+        return await self._bye_delivery.wait(bye)
+
     def _event_waiters(self):
         pending = [item.result for item in self._outside_refer.values() if not item.result.done()]
+        if self._dialog_termination_task is not None and not self._dialog_termination_task.done():
+            pending.append(self._dialog_termination_task)
         if self._incoming_refer_task is not None and not self._incoming_refer_task.done():
             pending.append(self._incoming_refer_task)
         return pending
@@ -642,6 +661,10 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         await async_wait_for_cleanup(self._event_finalize_task)
 
     async def _close_signaling(self):
+        bye = self._dialog_termination_task
+        if bye is not None and not bye.done():
+            bye.cancel()
+            await asyncio.gather(bye, return_exceptions=True)
         if self.archive_responses is not None:
             self.archive_responses(tuple(self._in_dialog_responses))
         if self.release_event_owner is not None:
@@ -658,6 +681,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self._invite_transaction = None
         self._invite_progress = None
         self._dialog_termination_task = None
+        self._bye_delivery = None
         self._exceptional_bye_tasks.clear()
         self.dialog = None
         self._prepared_reinvite = None
@@ -2401,6 +2425,9 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             sip.mark_sip_event(self, method)
             if method == "INVITE":
                 self._warn_large_udp_invite(request.raw, request.ids.cseq)
+            if (method == "BYE" and self._dialog_termination_task is asyncio.current_task()
+                    and self._bye_delivery is not None):
+                self._bye_delivery.sent()
             if on_sent is not None:
                 on_sent()
         try:
@@ -2528,6 +2555,8 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         current = self.dialog
         if current is None:
             return None
+        if method == "OPTIONS":
+            return await self._send_in_dialog_request(method, extra_headers=extra_headers, timeout=SIP_TIMER_F)
         remaining = current.session_timer.deadline - asyncio.get_running_loop().time()
         timeout = min(8.0, remaining) if current.session_timer.deadline else 8.0
         if timeout <= 0:
@@ -2551,6 +2580,11 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         settled = await apply_endpoint_local_offer(self, prepare)
         return response if settled or response is not None and int(response.status_code or 0) >= 300 else None
 
+    def recheck_contact(self, call_id: str) -> None:
+        if (self.dialog is not None and self.dialog_ids.call_id == call_id
+                and self.dialog.session_timer.contact_changed(asyncio.get_running_loop().time())):
+            self._dialog_changed.set()
+
     async def _monitor_dialog(self) -> str:
         ack_timeout = create_deferred_task(self._uas_invite_ack_timeout.wait(), name="voip-sip-ack-timeout")
         changed = None
@@ -2561,7 +2595,9 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 self._dialog_changed.clear()
                 timer = self.dialog.session_timer
                 driver = SessionTimerDriver(timer, self._send_session_refresh, "uac", asyncio.get_running_loop().time,
-                    "UPDATE" if getattr(self.dialog, "peer_supports_update", False) else "INVITE")
+                    "UPDATE" if getattr(self.dialog, "peer_supports_update", False) else "INVITE",
+                    last_media=lambda: getattr(self.audio_media, "last_peer_media", 0.0),
+                    request_pending=self._dialog_request_lock.locked)
                 timeout = max(0.0, driver.deadline - asyncio.get_running_loop().time()) if driver.deadline else None
                 changed = create_deferred_task(self._dialog_changed.wait(), name="voip-sip-dialog-changed")
                 try:
@@ -2578,13 +2614,15 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                     return "remote_hangup"
                 if self._dialog_changed.is_set():
                     continue
-                driver = SessionTimerDriver(self.dialog.session_timer, self._send_session_refresh,
-                    "uac", asyncio.get_running_loop().time,
-                    "UPDATE" if getattr(self.dialog, "peer_supports_update", False) else "INVITE")
                 try:
                     result = await driver.advance()
                 except ConnectionAbortedError as error:
                     return str(error) or "remote_hangup"
+                if result == "transport_unreachable":
+                    if self._dialog_changed.is_set():
+                        continue
+                    self.bye()
+                    return result
                 if result in {"session_timer_expired", "session_timer_failed"}:
                     await self._terminate_confirmed_dialog()
                     return result

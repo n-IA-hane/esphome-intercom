@@ -83,9 +83,6 @@ from ...core.sip_dialog import (
     uas_request_matches_dialog,
 )
 from .sip_tcp_server import _read_sip_stream_message as _read_sip_stream_message
-from ...core.sip_transaction import (
-    SIP_TIMER_B as _INVITE_2XX_TIMEOUT,
-)
 from ...core.utilities.queue_utils import put_drop_oldest
 from ...core.dtmf import build_sip_info_dtmf_body
 
@@ -665,10 +662,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
     async def _terminate_dialog(self, call_id: str, reason: str) -> None:
         """Signal and retire a confirmed dialog, then notify its owner."""
 
-        await self.async_send_bye(
-            call_id,
-            timeout=min(1.5, _INVITE_2XX_TIMEOUT),
-        )
+        await self.async_release_dialog(call_id)
         if self.on_terminated is not None:
             await self.on_terminated(call_id, reason)
 
@@ -1417,13 +1411,7 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         if resolved is None:
             return False
         call_id, dialog = resolved
-        if dialog.termination_task is not None:
-            return True
-        task = self._start_maintenance(
-            self.async_send_bye(call_id),
-            name=f"voip-sip-listener-bye-{call_id}",
-        )
-        dialog.termination_task = task
+        self._start_bye_transaction(call_id, dialog)
         return True
 
     def snapshot(self) -> dict[str, Any]:
