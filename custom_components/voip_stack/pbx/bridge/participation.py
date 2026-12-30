@@ -156,7 +156,8 @@ class ParticipantDriver:
         self.require_current()
         return None
 
-    def prepare_failure(self, intent: TerminationIntent, outcome: ParticipantFailure | None = None) -> TerminationPreparation | None:
+    def prepare_failure(self, intent: TerminationIntent, outcome: ParticipantFailure | None = None, *,
+                        relay_response: bool = True) -> TerminationPreparation | None:
         """Capture optional protocol work before revoking this participation.
 
         A frame driver has no terminal wire response to synthesize. The core

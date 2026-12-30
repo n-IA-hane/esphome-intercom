@@ -164,7 +164,10 @@ async def async_abort_route(
         if action == "busy":
             terminal = replace(terminal, reason=TerminalReason.BUSY)
         if context.source_driver is not None:
-            prepared = context.source_driver.prepare_failure(terminal, intent.outcome)
+            # Keep the destination's failure as evidence even when the caller
+            # must receive the explicit busy decision instead of that response.
+            prepared = context.source_driver.prepare_failure(
+                terminal, intent.outcome, relay_response=action != "busy")
         if prepared is None and intent.outcome is not None:
             prepared = intent.outcome.prepare_observation(session)
     finally:

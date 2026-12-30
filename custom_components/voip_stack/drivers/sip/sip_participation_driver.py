@@ -129,14 +129,15 @@ class SipLegDriver(ParticipantDriver):
             servers=self.ports.servers() if self.client is None else (), transaction=transaction,
         )
 
-    def prepare_failure(self, intent: TerminationIntent, outcome: ParticipantFailure | None = None) -> TerminationPreparation | None:
+    def prepare_failure(self, intent: TerminationIntent, outcome: ParticipantFailure | None = None, *,
+                        relay_response: bool = True) -> TerminationPreparation | None:
         """Map an offer result and capture this call's exact SIP owners."""
         from .dial_result import ReceivedFinalResponse
         from .outcomes import forward_failure_response
         from .termination import prepare_termination
         self.require_current()
         return prepare_termination(self.session, intent, servers=self.ports.servers(),
-            response=forward_failure_response(intent, outcome),
+            response=forward_failure_response(intent, outcome) if relay_response else None,
             observation=outcome.observation if isinstance(outcome, ReceivedFinalResponse) else None)
 
     def bind_offer_progress(self, source_driver: LegDriver, *, operation: CallOperation) -> SipOfferProgress:
