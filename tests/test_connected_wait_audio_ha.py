@@ -170,6 +170,8 @@ async def test_connected_hold_keeps_the_microphone_private_and_one_rtp_clock(lab
         _, answer = await operator.offer(listener, 3, direction)
         assert answer.status_code == 200
         assert sdp.parse_sdp(answer.body)["direction"] == ("recvonly" if direction == "sendonly" else "inactive")
+        # The first quiet frame separates the two sources before the full 140 ms cue.
+        assert not any(await receive())
         samples = []
         for _ in range(7):
             samples.extend(await receive())
@@ -207,6 +209,24 @@ async def test_connected_hold_keeps_the_microphone_private_and_one_rtp_clock(lab
                 lab.calls.terminate_call_wait, "test_done"))
         transport.close()
         socket.close()
+
+
+@pytest.mark.fault
+async def test_failed_transfer_tone_cannot_reopen_a_held_microphone(caplog):
+    from custom_components.voip_stack.core.audio_format import LOCAL_PCM_FORMAT as fmt
+    from custom_components.voip_stack.core.media.waiting_output import WaitingOutput
+
+    output, caller = WaitingOutput(), object()
+
+    def broken_send(frame, audio_format):
+        raise OSError("tone unavailable")
+
+    output.start(caller, "held_ringback", "IT", current=lambda: True, output_format=lambda: fmt, send=broken_send)
+    try:
+        await until(lambda: "Waiting audio stopped" in caplog.text)
+        assert output.suppress(caller, b"\x00\x20" * fmt.nominal_frame_samples, fmt)
+    finally:
+        await output.close()
 
 
 @pytest.mark.parametrize("worker", [False, True], indirect=True)

@@ -137,8 +137,7 @@ class WaitingOutput:
         def finished(task: asyncio.Task[None]) -> None:
             self._tasks.discard(task)
             if not task.cancelled() and (error := task.exception()) is not None:
-                if not self._tasks and self.kind != "hold":
-                    self.target = None
+                # Losing a cue cannot release the call's microphone gate.
                 _LOGGER.warning("Waiting audio stopped (%s)", type(error).__name__)
 
         task = create_deferred_task(run(), name="voip-conversation-wait")

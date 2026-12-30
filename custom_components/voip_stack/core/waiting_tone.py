@@ -44,6 +44,9 @@ async def _cadence(frequencies: tuple[int, ...], intervals: tuple[int, ...]) -> 
     """The consumer owns timing and cancellation. Reuse the quiet frames."""
     frame = LOCAL_PCM_FORMAT.nominal_frame_bytes
     silence = bytes(frame)
+    # Separate forwarded speech from the local encoder. With Opus the
+    # decoder can otherwise predict the first tone from the last talker.
+    yield silence
     while True:
         for index, ms in enumerate(intervals):
             if index % 2:
